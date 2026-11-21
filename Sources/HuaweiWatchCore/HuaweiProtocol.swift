@@ -31,7 +31,7 @@ public enum HuaweiCRC16 {
 }
 
 public struct HuaweiTLV {
-    private(set) var values: [(tag: UInt8, value: Data)] = []
+    public private(set) var values: [(tag: UInt8, value: Data)] = []
 
     public func firstValue(for tag: UInt8) -> Data? {
         values.first(where: { $0.tag == tag })?.value

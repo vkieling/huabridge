@@ -59,7 +59,17 @@ public final class HuaweiCommandSession {
     private var inFlight = false
     private var closed = false
     private var attemptedRequestKeys: Set<Data> = []
+    private var decodedMessages: [HuaweiMessage] = []
     private(set) var sliceSize: Int
+
+    /// Watch-initiated messages (`2C/05` file data, `2C/07` offers, `34/01` P2P) that are not the
+    /// reply to the request in flight. The handler returns `true` when it consumed the message.
+    /// Unconsumed messages still stop the session unless they are in `ignorableUnsolicited`.
+    public var pushHandler: ((HuaweiMessage) throws -> Bool)?
+
+    /// Data sync repeats the same service/command for each record (for example `07/0B` per index).
+    /// The default stays false so pairing keeps its strict one-shot correlation guarantee.
+    public var allowsRepeatedRequests = false
 
     public init(transport: HuaweiByteTransport, clock: HuaweiClock = SystemHuaweiClock(), timeout: TimeInterval, sliceSize: Int = 244) {
         self.transport = transport
@@ -99,7 +109,7 @@ public final class HuaweiCommandSession {
         }
         var requestKey = Data([serviceID, commandID])
         if let correlationID { requestKey.append(correlationID) }
-        guard !attemptedRequestKeys.contains(requestKey) else {
+        guard allowsRepeatedRequests || !attemptedRequestKeys.contains(requestKey) else {
             stateLock.unlock()
             close()
             throw HuaweiCommandSessionError.ambiguousResponseCorrelation(service: serviceID, command: commandID)
@@ -134,17 +144,24 @@ public final class HuaweiCommandSession {
             var response: HuaweiMessage?
             var discardedStaleResponses = 0
             while clock.now < deadline {
-                guard let incoming = try transport.read(until: deadline) else {
-                    throw HuaweiCommandSessionError.timeout
+                let messages: [HuaweiMessage]
+                if !decodedMessages.isEmpty {
+                    messages = decodedMessages
+                    decodedMessages.removeAll(keepingCapacity: true)
+                } else {
+                    guard let incoming = try transport.read(until: deadline) else {
+                        throw HuaweiCommandSessionError.timeout
+                    }
+                    guard !incoming.isEmpty else { throw HuaweiCommandSessionError.emptyRead }
+                    messages = try decoder.append(incoming)
                 }
-                guard !incoming.isEmpty else { throw HuaweiCommandSessionError.emptyRead }
-                let messages = try decoder.append(incoming)
                 guard messages.count <= 64 else {
                     throw HuaweiCommandSessionError.tooManyUnmatchedMessages
                 }
                 for message in messages {
                     HuaweiTrace.log("recv", message.serviceID, message.commandID, message.payload)
                     guard message.serviceID == serviceID && message.commandID == commandID else {
+                        if let pushHandler, try pushHandler(message) { continue }
                         if ignoreUnsolicited || Self.ignorableUnsolicited.contains([message.serviceID, message.commandID]) {
                             discardedStaleResponses += 1
                             guard discardedStaleResponses <= 64 else {
@@ -174,6 +191,61 @@ public final class HuaweiCommandSession {
             close()
             throw error
         }
+    }
+
+    /// Writes one command without waiting for a reply. Used by the file downloader, whose "reply"
+    /// is a series of watch-initiated `2C/05` data pushes.
+    public func send(serviceID: UInt8, commandID: UInt8, payload: Data) throws {
+        stateLock.lock()
+        guard !closed else { stateLock.unlock(); throw HuaweiCommandSessionError.closed }
+        let inProgress = inFlight
+        let requestSliceSize = sliceSize
+        if !inProgress { inFlight = true }
+        stateLock.unlock()
+        defer {
+            if !inProgress {
+                stateLock.lock(); inFlight = false; stateLock.unlock()
+            }
+        }
+        guard let transport else { throw HuaweiCommandSessionError.transportReleased }
+        let deadline = clock.now + timeout
+        HuaweiTrace.log("send", serviceID, commandID, payload)
+        for frame in try HuaweiFrameEncoder.encode(
+            serviceID: serviceID, commandID: commandID, payload: payload, sliceSize: requestSliceSize
+        ) {
+            try transport.write(frame, until: deadline)
+        }
+    }
+
+    /// Returns the next decoded message, including watch-initiated pushes. Used to drain file
+    /// data and P2P traffic after `send`. Does not close the session on timeout so the caller can
+    /// treat silence as the end of a burst.
+    public func readMessage(until deadline: TimeInterval) throws -> HuaweiMessage {
+        stateLock.lock()
+        guard !closed else { stateLock.unlock(); throw HuaweiCommandSessionError.closed }
+        let inProgress = inFlight
+        if !inProgress { inFlight = true }
+        stateLock.unlock()
+        defer {
+            if !inProgress {
+                stateLock.lock(); inFlight = false; stateLock.unlock()
+            }
+        }
+        if !decodedMessages.isEmpty { return decodedMessages.removeFirst() }
+        guard let transport else { throw HuaweiCommandSessionError.transportReleased }
+        while clock.now < deadline {
+            guard let incoming = try transport.read(until: deadline) else {
+                throw HuaweiCommandSessionError.timeout
+            }
+            guard !incoming.isEmpty else { throw HuaweiCommandSessionError.emptyRead }
+            let messages = try decoder.append(incoming)
+            for message in messages {
+                HuaweiTrace.log("recv", message.serviceID, message.commandID, message.payload)
+            }
+            decodedMessages.append(contentsOf: messages)
+            if !decodedMessages.isEmpty { return decodedMessages.removeFirst() }
+        }
+        throw HuaweiCommandSessionError.timeout
     }
 
     /// Device-initiated notifications that Gadgetbridge routes to AsynchronousResponse and that

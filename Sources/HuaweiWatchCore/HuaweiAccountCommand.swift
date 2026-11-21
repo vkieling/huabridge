@@ -12,18 +12,6 @@ public enum HuaweiAccountCommandError: Error, LocalizedError, Equatable {
     }
 }
 
-public struct HuaweiAccountCapabilities: Equatable {
-    public let supportedServices: Set<UInt8>
-    public let supportedCommandsByService: [UInt8: Set<UInt8>]
-    public let expandedCapabilityIDs: Set<UInt16>
-
-    private var accountCommands: Set<UInt8> { supportedCommandsByService[HuaweiAccountCommand.serviceID] ?? [] }
-    public var supportsAccountJudgment: Bool { supportedServices.contains(HuaweiAccountCommand.serviceID) && accountCommands.contains(0x05) }
-    public var supportsAccountSwitch: Bool { supportedServices.contains(HuaweiAccountCommand.serviceID) && accountCommands.contains(0x06) }
-    public var supportsDiffAccountPairingOptimization: Bool { expandedCapabilityIDs.contains(0x00ac) }
-    public var supportsSameAccountPairing: Bool { supportsAccountJudgment && supportsAccountSwitch }
-}
-
 public enum HuaweiAccountResponseAssessment: Equatable {
     /// Gadgetbridge currently accepts the packet without parsing any result/status field.
     /// Receipt alone must therefore not be presented as accepted account identity.

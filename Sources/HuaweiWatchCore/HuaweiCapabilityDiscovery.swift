@@ -84,7 +84,7 @@ public enum HuaweiCapabilityDiscovery {
         return HuaweiTLV.encode([(0x81, HuaweiTLV.encode(entries))])
     }
 
-    public static func parseSupportedCommands(_ payload: Data, requestedServices: [UInt8]) throws -> [UInt8: Set<UInt8>] {
+    public static func parseSupportedCommands(_ payload: Data, requestedServices: [UInt8], strict: Bool = true) throws -> [UInt8: Set<UInt8>] {
         let outer = try HuaweiTLV.parse(payload)
         let containers = outer.allValues(for: 0x81)
         guard containers.count == 1, let container = containers.first else {
@@ -122,8 +122,10 @@ public enum HuaweiCapabilityDiscovery {
         guard pendingService == nil else {
             throw HuaweiCapabilityError.malformedCommandList("service entry has no command bitmap")
         }
-        for service in requestedServices where result[service] == nil {
-            throw HuaweiCapabilityError.commandListMissingService(service)
+        if strict {
+            for service in requestedServices where result[service] == nil {
+                throw HuaweiCapabilityError.commandListMissingService(service)
+            }
         }
         return result
     }

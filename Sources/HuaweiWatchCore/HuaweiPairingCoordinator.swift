@@ -647,34 +647,20 @@ public enum HuaweiSameAccountPairingFlow {
     public static func submitSameAccount(
         accountID: String,
         capabilities: HuaweiAccountCapabilities,
-        using session: HuaweiEncryptedCommandSession,
-        state: inout HuaweiPairingStateMachine,
+        using channel: HuaweiDataChannel,
         explicitConsent: Bool,
         overallDeadline: TimeInterval? = nil
     ) throws -> HuaweiAccountSubmissionReport {
-        guard state.stage == .capabilities else { throw HuaweiPairingCoordinatorError.accountSubmissionNotReady }
         guard explicitConsent else { throw HuaweiPairingCoordinatorError.explicitConsentRequired }
-
-        do {
-            let payload = try HuaweiAccountCommand.requestPayload(accountID: accountID, capabilities: capabilities)
-            let response = try session.request(
-                serviceID: HuaweiAccountCommand.serviceID,
-                commandID: HuaweiAccountCommand.commandID,
-                payload: payload,
-                encrypted: true,
-                responseProtection: .allowPlaintext,
-                overallDeadline: overallDeadline,
-                // After authentication the watch immediately pushes DataSync/weather/etc. requests
-                // (Gadgetbridge routes them to AsynchronousResponse). Skip them while waiting.
-                ignoreUnsolicited: true
-            )
-            let assessment = try HuaweiAccountCommand.assessResponse(response.payload)
-            try state.advance(to: .accountSubmitted)
-            return HuaweiAccountSubmissionReport(assessment: assessment, stage: state.stage)
-        } catch {
-            state.disconnectAfterFailure()
-            session.close()
-            throw error
-        }
+        let payload = try HuaweiAccountCommand.requestPayload(accountID: accountID, capabilities: capabilities)
+        let response = try channel.request(
+            serviceID: HuaweiAccountCommand.serviceID,
+            commandID: HuaweiAccountCommand.commandID,
+            payload: payload,
+            encrypted: true,
+            overallDeadline: overallDeadline
+        )
+        let assessment = try HuaweiAccountCommand.assessResponse(response.payload)
+        return HuaweiAccountSubmissionReport(assessment: assessment, stage: .accountSubmitted)
     }
 }

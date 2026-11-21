@@ -1,0 +1,93 @@
+# Reading data from a Huawei watch
+
+This directory documents every data area the CLI can read, the protocol bytes involved, and how
+the results are stored. Everything here is read-only with respect to health records: the only
+writes are the protocol acknowledgements the watch requires (see [files.md](files.md) and
+[p2p.md](p2p.md)).
+
+The implementation lives in `Sources/HuaweiWatchData`:
+
+| File | Protocol | Purpose |
+|---|---|---|
+| `HuaweiDataEncoding.swift` | — | TLV/big-endian helpers, `0x7f` error handling |
+| `HuaweiDeviceReader.swift` | `01` | product info, battery, sync flags, wear/connect status |
+| `HuaweiActivityReader.swift` | `07` | daily totals, per-minute activity, basic sleep |
+| `HuaweiWorkoutReader.swift` | `17` | workout summaries, samples, pace, SpO2, sections, VO₂max |
+| `HuaweiAlarmReader.swift` | `08` | event and smart alarms |
+| `HuaweiWatchfaceReader.swift` | `27` | watchface parameters, installed faces, names |
+| `HuaweiSimpleReaders.swift` | `2A`, `25`, `03` | apps, watch music, contact capacity |
+| `HuaweiFileDownloader.swift` | `2C`/`0A` | chunked file transfer |
+| `HuaweiFileParsers.swift` | — | `sequence_data`, stress, ECG, GPS, PDR parsers |
+| `HuaweiFileReader.swift` | `2C`/`0A` | sleep/stress/ECG/workout-file orchestration |
+| `HuaweiP2PReader.swift` | `34` | data dictionary (temperature, HRV, emotion, apnea) |
+| `HuaweiWatchDataFetcher.swift` | — | area dispatch, capability summary |
+
+## Command
+
+```sh
+# capability map only (no health data)
+huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+
+# one area into samples/<timestamp>/
+huawei-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+
+# everything, including raw files
+huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+```
+
+`fetch` uses the verified credential from Keychain and never binds or submits the account. It
+requires `pair` to have succeeded once. Live commands must run through the app bundle:
+
+```sh
+./scripts/build-app.sh
+.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
+```
+
+Options:
+
+| Option | Meaning |
+|---|---|
+| `--since`, `--until` | `YYYY-MM-DD`, ISO 8601 or a day offset (`7d`). Default: last 7 days. |
+| `--max-records` | Cap on indexed records (steps/sleep/workouts/music), default 2000 |
+| `--no-workout-samples` | Fetch workout summaries without the sample series |
+| `--ecg-samples` | Include ECG waveform floats in JSON (raw file is always stored) |
+| `--out` | Sample root, default `samples` (git-ignored) |
+| `--json` | Print the full result instead of the summary |
+
+## Areas
+
+| Area | Service | Capability gate | Read it in |
+|---|---|---|---|
+| `capabilities` | `01/02`,`01/03`,`01/37` | always | [capabilities.md](capabilities.md) |
+| `device` | `01` | service `0x01` | [device.md](device.md) |
+| `activity` | `07` | service `0x07` | [activity.md](activity.md) |
+| `sleep` | `07` | service `0x07` | [sleep.md](sleep.md) |
+| `workouts` | `17` | service `0x17`, `17/15` | [workouts.md](workouts.md) |
+| `alarms` | `08` | `08/03`, `08/04` | [other.md](other.md) |
+| `watchfaces` | `27` | `27/01`, `27/02` | [other.md](other.md) |
+| `apps` | `2A` | `2A/06`, `2A/03` | [other.md](other.md) |
+| `music` | `25` | `25/04`, `25/05` | [other.md](other.md) |
+| `contacts` | `03` | `03/02` | [other.md](other.md) |
+| `files` | `2C`/`0A` | `07/16`, `20/09`, bit 106, bit 143 | [files.md](files.md) |
+| `p2p` | `34` | service `0x34`, bits 29/107/206/235 | [p2p.md](p2p.md) |
+| `all` | — | every area above | — |
+
+Each area reports `error` (or `skipped`) independently; one failing area does not stop the rest.
+
+## What Gadgetbridge covers, and what is missing
+
+Gadgetbridge is the reference implementation (`HuaweiSupportProvider`, `HuaweiWorkoutSyncManager`,
+`HuaweiFileDownloadManager`, `HuaweiP2PDataDictionarySyncService`). The CLI ports the read paths
+and the parsers. Not ported:
+
+- playback/notification/settings writes, OTA, watchface and music uploads;
+- live RR-interval measurement (`19/01`), which starts a measurement on the watch;
+- the dual RFCOMM channel (`01/3C`); the Fit 4 answers `2C` on the main channel while dual
+  channel is inactive;
+- sleep analysis from `sleep_data.bin` PPG/ACC streams (Gadgetbridge leaves it as a FIXME).
+
+## Privacy
+
+Health values, the serial number, the device name and raw files are personal. `samples/` is in
+`.gitignore`; do not commit it or paste its contents into issues. The terminal summary prints
+counts only; `--json` prints full values.

@@ -9,11 +9,7 @@ public enum HuaweiResponseProtection {
 /// remain explicitly clear; callers must opt into encrypted transactions command by command.
 public final class HuaweiEncryptedCommandSession {
     private let wire: HuaweiCommandSession
-    private let key: Data
-    private let encryptionMethod: UInt8
-    private let supportType: UInt8
-    private let random: (Int) throws -> Data
-    private var encryptionCounter: UInt32
+    private var cipher: HuaweiEnvelopeCipher
 
     public init(
         wire: HuaweiCommandSession,
@@ -23,16 +19,14 @@ public final class HuaweiEncryptedCommandSession {
         initialCounter: UInt32 = 0,
         random: @escaping (Int) throws -> Data = { try HuaweiSecureRandom.bytes(count: $0) }
     ) throws {
-        guard [16, 24, 32].contains(key.count) else { throw HuaweiTransactionCryptoError.invalidKeyLength }
-        guard HuaweiEncryptionMethod(rawValue: encryptionMethod) != nil else {
-            throw HuaweiTransactionCryptoError.unsupportedEncryptionMethod(encryptionMethod)
-        }
         self.wire = wire
-        self.key = key
-        self.encryptionMethod = encryptionMethod
-        self.supportType = supportType
-        self.encryptionCounter = initialCounter
-        self.random = random
+        self.cipher = try HuaweiEnvelopeCipher(
+            key: key,
+            encryptionMethod: encryptionMethod,
+            supportType: supportType,
+            initialCounter: initialCounter,
+            random: random
+        )
     }
 
     public func request(
@@ -47,23 +41,7 @@ public final class HuaweiEncryptedCommandSession {
         ignoreUnsolicited: Bool = false
     ) throws -> HuaweiMessage {
         do {
-            var outboundPayload = payload
-            if encrypted {
-                let next = try HuaweiTransactionCrypto.nextIV(
-                    counter: encryptionCounter,
-                    supportType: supportType,
-                    random: random
-                )
-                encryptionCounter = next.nextCounter
-                let method = supportType == 0x04 ? HuaweiEncryptionMethod.aesGCM.rawValue : encryptionMethod
-                outboundPayload = try HuaweiTransactionCrypto.encryptEnvelope(
-                    plaintext: payload,
-                    key: key,
-                    method: method,
-                    iv: next.iv
-                )
-            }
-
+            let outboundPayload = encrypted ? try cipher.seal(payload) : payload
             let response = try wire.request(
                 serviceID: serviceID,
                 commandID: commandID,
@@ -87,12 +65,7 @@ public final class HuaweiEncryptedCommandSession {
                 return response
             }
 
-            let method = supportType == 0x04 ? HuaweiEncryptionMethod.aesGCM.rawValue : encryptionMethod
-            let plaintext = try HuaweiTransactionCrypto.decryptEnvelope(
-                payload: response.payload,
-                key: key,
-                method: method
-            )
+            let plaintext = try cipher.open(response.payload)
             return HuaweiMessage(
                 serviceID: response.serviceID,
                 commandID: response.commandID,

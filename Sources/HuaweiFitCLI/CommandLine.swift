@@ -13,6 +13,13 @@ private struct Options {
     var json = false
     var verbose = false
     var confirmPair = false
+    var area: String?
+    var since: String?
+    var until: String?
+    var outDirectory = "samples"
+    var maxRecords = 2_000
+    var workoutSamples = true
+    var ecgSamples = false
 }
 
 enum CLI {
@@ -75,13 +82,57 @@ enum CLI {
             guard options.confirmPair else {
                 throw CLIError.usage("pair can change the watch's trust state; re-run with --confirm-same-account-pair")
             }
-            let store = KeychainHuaweiCredentialStore()
             let accountID = try HuaweiAccountSource.resolve().accountID
             fputs("Same-account pairing with \(HuaweiAccountID.masked(accountID)). Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. No retries.\n", stderr)
             let result = try PairingClient.pairSameAccount(
-                address: address, timeout: options.timeout, accountID: accountID, store: store
+                address: address, timeout: options.timeout, accountID: accountID
             ) { stage in fputs("… \(stage)\n", stderr) }
             emit(result, json: true) {}
+
+        case "fetch":
+            guard let areaName = options.area, let area = HuaweiDataArea(rawValue: areaName) else {
+                throw CLIError.usage("fetch requires an area: \(HuaweiDataArea.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+            let address = try requiredAddress(options)
+            let accountID = try HuaweiAccountSource.resolve().accountID
+            let now = Date()
+            let until = try parseDate(options.until) ?? now
+            let since = try parseDate(options.since) ?? until.addingTimeInterval(-7 * 24 * 60 * 60)
+            guard since < until else { throw CLIError.usage("--since must be before --until") }
+
+            let connection = try WatchConnection.open(
+                address: address, timeout: options.timeout, accountID: accountID, allowBind: false
+            ) { stage in fputs("… \(stage)\n", stderr) }
+            defer { connection.close() }
+
+            let runDirectory = try SampleStore(root: options.outDirectory).makeRunDirectory()
+            let fetchOptions = HuaweiFetchOptions(
+                since: since,
+                until: until,
+                maxRecords: options.maxRecords,
+                includeWorkoutSamples: options.workoutSamples,
+                includeECGSamples: options.ecgSamples,
+                rawDirectory: runDirectory.appendingPathComponent("raw"),
+                progress: { stage in fputs("… \(stage)\n", stderr) }
+            )
+            var output = HuaweiWatchDataFetcher.fetch(
+                areas: area.readers, channel: connection.channel,
+                capabilities: connection.capabilities, options: fetchOptions
+            )
+            output["meta"] = [
+                "device": connection.deviceName,
+                "intent": connection.intent,
+                "since": ISO8601DateFormatter().string(from: since),
+                "until": ISO8601DateFormatter().string(from: until),
+                "sampleDirectory": runDirectory.path,
+            ]
+            try SampleStore.write(output, to: runDirectory)
+            if options.json {
+                emit(output, json: true) {}
+            } else {
+                print("Stored samples in \(runDirectory.path)")
+                print(SampleStore.summary(output))
+            }
 
         case "diagnose":
             let address = try requiredAddress(options)
@@ -208,12 +259,36 @@ enum CLI {
                     throw CLIError.usage("--timeout requires a number greater than 0 and at most 120 seconds")
                 }
                 options.timeout = timeout
+            case "--since":
+                index += 1
+                guard index < arguments.count, !arguments[index].isEmpty else { throw CLIError.usage("--since requires a date or day offset") }
+                options.since = arguments[index]
+            case "--until":
+                index += 1
+                guard index < arguments.count, !arguments[index].isEmpty else { throw CLIError.usage("--until requires a date or day offset") }
+                options.until = arguments[index]
+            case "--out":
+                index += 1
+                guard index < arguments.count, !arguments[index].isEmpty else { throw CLIError.usage("--out requires a directory") }
+                options.outDirectory = arguments[index]
+            case "--max-records":
+                index += 1
+                guard index < arguments.count, let count = Int(arguments[index]), count > 0, count <= 100_000 else {
+                    throw CLIError.usage("--max-records requires a positive integer (at most 100000)")
+                }
+                options.maxRecords = count
+            case "--no-workout-samples": options.workoutSamples = false
+            case "--ecg-samples": options.ecgSamples = true
             case "--capture":
                 index += 1
                 guard index < arguments.count, !arguments[index].isEmpty else { throw CLIError.usage("--capture requires a file path") }
                 options.capturePath = arguments[index]
             default:
-                throw CLIError.usage("Unknown option: \(argument)")
+                if !argument.hasPrefix("-"), options.area == nil, options.command == "fetch" {
+                    options.area = argument
+                } else {
+                    throw CLIError.usage("Unknown option: \(argument)")
+                }
             }
             index += 1
         }
@@ -221,10 +296,27 @@ enum CLI {
         if options.capturePath != nil && command != "probe" {
             throw CLIError.usage("--capture is supported only for probe")
         }
-        if options.deviceAddress != nil && !["services", "probe", "diagnose", "pair"].contains(command) {
-            throw CLIError.usage("--device is supported only for services and probe")
+        if options.deviceAddress != nil && !["services", "probe", "diagnose", "pair", "fetch"].contains(command) {
+            throw CLIError.usage("--device is supported only for services, probe, diagnose, pair and fetch")
+        }
+        if command == "fetch", options.area == nil {
+            throw CLIError.usage("fetch requires an area")
         }
         return options
+    }
+
+    static func parseDate(_ value: String?) throws -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        if value.lowercased().hasSuffix("d"), let days = Double(value.dropLast()), days > 0 {
+            return Date().addingTimeInterval(-days * 24 * 60 * 60)
+        }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: value) { return date }
+        let day = DateFormatter()
+        day.dateFormat = "yyyy-MM-dd"
+        day.timeZone = TimeZone.current
+        if let date = day.date(from: value) { return date }
+        throw CLIError.usage("Unrecognized date \(value); use YYYY-MM-DD, ISO 8601 or a day offset such as 7d")
     }
 
     private static func requiredAddress(_ options: Options) throws -> String {
@@ -252,6 +344,8 @@ enum CLI {
         Usage:
           huawei-fit account status [--json]
           huawei-fit diagnose --device <address>
+          huawei-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
+                 areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all
           huawei-fit pair --device <address> --confirm-same-account-pair [--timeout seconds]
           huawei-fit doctor
           huawei-fit devices [--json]
@@ -264,6 +358,8 @@ enum CLI {
         The Huawei user ID is read from HUAWEI_USER_ID (environment, else the nearest .env); it is only shown masked.
         pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
         diagnose reads only state macOS already has. HUAWEI_FIT_TRACE=1 prints a redacted wire trace.
+        fetch reads health data with the stored credential (never binds) and writes samples under --out.
+        Dates accept YYYY-MM-DD, ISO 8601, or a day offset such as 7d.
         Cancel any unexpected pairing/transfer/reset prompt.
         """, handle)
     }

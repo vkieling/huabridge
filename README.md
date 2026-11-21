@@ -45,6 +45,9 @@ swift run huawei-fit services --device AA:BB:CC:DD:EE:FF
 swift run huawei-fit probe --device AA:BB:CC:DD:EE:FF --timeout 12
 swift run huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
 swift run huawei-fit pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confirm-same-account-pair
+swift run huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+swift run huawei-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+swift run huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
 Run live commands from the app wrapper (`.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit`) so macOS applies the Bluetooth usage description. Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace.
@@ -60,6 +63,34 @@ JSON output is available with `--json`. Add `--verbose` for progress messages on
 `devices` lists Bluetooth devices paired with this Mac; `scan` performs a bounded inquiry. The Fit 4 may not appear in either list while connected to the phone. A failed scan is not proof that RFCOMM is unsupported. The device generally needs to be known to macOS for IOBluetooth to create its device object; this CLI intentionally does not initiate pairing.
 
 Set `HUAWEI_USER_ID` only to the same Huawei account used by Huawei Health. Stored credentials are bound to a fingerprint of that ID; `diagnose` reports `credentialState: accountMismatch` if the ID changes.
+
+## Reading data
+
+`fetch` authenticates with the stored credential (it never binds or sends the account command)
+and reads one area:
+
+| Area | Contents |
+|---|---|
+| `capabilities` | services, commands and expanded capabilities; shows which readers apply |
+| `device` | product/firmware info, battery, sync flags, wear/connect status |
+| `activity` | daily totals, per-minute steps/calories/distance/heart rate/SpO₂/resting heart rate |
+| `sleep` | basic light/deep periods (TruSleep is under `files`) |
+| `workouts` | summaries, sample series, pace, SpO₂, laps and **VO₂max** (from `maxMET`) |
+| `alarms` | event and smart alarms |
+| `watchfaces` | parameters, installed faces and display names |
+| `apps` | app platform info and installed packages |
+| `music` | the watch's stored tracks and playlists |
+| `contacts` | contact capacity |
+| `files` | TruSleep dictionary, stress (RRI), ECG, workout GPS/PDR (raw files stored) |
+| `p2p` | skin temperature, HRV, emotion, sleep apnea (capability-gated) |
+| `all` | every area above |
+
+Each run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files). `samples/`
+is git-ignored: it contains personal health data and device identifiers. Use `--since`/`--until`
+(`YYYY-MM-DD`, ISO 8601 or `7d`), `--max-records`, `--no-workout-samples` and `--ecg-samples` to
+bound a fetch. The terminal summary shows counts only; `--json` prints full values.
+
+Full protocol notes are in [`docs/data/`](docs/data/README.md).
 
 ## What success means
 
