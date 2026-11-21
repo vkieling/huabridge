@@ -1,0 +1,194 @@
+import Foundation
+
+protocol HuaweiClock {
+    var now: TimeInterval { get }
+}
+
+struct SystemHuaweiClock: HuaweiClock {
+    var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+}
+
+protocol HuaweiByteTransport: AnyObject {
+    func write(_ bytes: Data, until deadline: TimeInterval) throws
+    /// Returns the next received byte chunk, or nil when the deadline expires.
+    func read(until deadline: TimeInterval) throws -> Data?
+    func close()
+}
+
+enum HuaweiCommandSessionError: Error, LocalizedError, Equatable {
+    case timeout
+    case closed
+    case transportReleased
+    case emptyRead
+    case requestAlreadyInFlight
+    case ambiguousResponseCorrelation(service: UInt8, command: UInt8)
+    case invalidCorrelationMatcher
+    case tooManyUnmatchedMessages
+    case unexpectedMessage(service: UInt8, command: UInt8)
+    case duplicateResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .timeout: return "Timed out waiting for a Huawei response."
+        case .closed: return "The Huawei transport is closed."
+        case .transportReleased: return "The Huawei transport was released before the request completed."
+        case .emptyRead: return "The Huawei transport returned an empty read before its deadline."
+        case .requestAlreadyInFlight: return "Huawei requests must be serialized; another request is already in flight."
+        case .ambiguousResponseCorrelation(let service, let command):
+            return String(format: "Huawei request 0x%02x/0x%02x was already used on this connection; a late response could not be correlated safely.", service, command)
+        case .invalidCorrelationMatcher: return "A correlation ID and response matcher must be supplied together."
+        case .tooManyUnmatchedMessages: return "Too many unmatched Huawei messages; the session was stopped safely."
+        case .unexpectedMessage(let service, let command):
+            return String(format: "Received unexpected Huawei message 0x%02x/0x%02x; the session was stopped safely.", service, command)
+        case .duplicateResponse: return "Received duplicate Huawei responses; the session was stopped safely."
+        }
+    }
+}
+
+/// One-request-at-a-time Huawei framing, response routing, and deadline handling.
+/// It depends only on bytes, so tests can exercise this exact production session without Bluetooth.
+final class HuaweiCommandSession {
+    // The transport is owned by its caller. A weak reference avoids a retain cycle when an
+    // RFCOMM session owns this command session and also supplies the byte transport.
+    private weak var transport: HuaweiByteTransport?
+    private let clock: HuaweiClock
+    private let timeout: TimeInterval
+    private var decoder = HuaweiFrameDecoder()
+    private let stateLock = NSLock()
+    private var inFlight = false
+    private var closed = false
+    private var attemptedRequestKeys: Set<Data> = []
+    private(set) var sliceSize: Int
+
+    init(transport: HuaweiByteTransport, clock: HuaweiClock = SystemHuaweiClock(), timeout: TimeInterval, sliceSize: Int = 244) {
+        self.transport = transport
+        self.clock = clock
+        self.timeout = timeout
+        self.sliceSize = sliceSize
+    }
+
+    func setSliceSize(_ size: UInt16) throws {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard !closed else { throw HuaweiCommandSessionError.closed }
+        guard size > 0 else { throw HuaweiProtocolError.malformed("negotiated slice size must be positive") }
+        sliceSize = Int(size)
+    }
+
+    func request(
+        serviceID: UInt8,
+        commandID: UInt8,
+        payload: Data,
+        correlationID: Data? = nil,
+        responseMatcher: ((HuaweiMessage) throws -> Bool)? = nil,
+        overallDeadline: TimeInterval? = nil,
+        ignoreUnsolicited: Bool = false
+    ) throws -> HuaweiMessage {
+        guard (correlationID == nil) == (responseMatcher == nil) else {
+            throw HuaweiCommandSessionError.invalidCorrelationMatcher
+        }
+        stateLock.lock()
+        guard !closed else {
+            stateLock.unlock()
+            throw HuaweiCommandSessionError.closed
+        }
+        guard !inFlight else {
+            stateLock.unlock()
+            throw HuaweiCommandSessionError.requestAlreadyInFlight
+        }
+        var requestKey = Data([serviceID, commandID])
+        if let correlationID { requestKey.append(correlationID) }
+        guard !attemptedRequestKeys.contains(requestKey) else {
+            stateLock.unlock()
+            close()
+            throw HuaweiCommandSessionError.ambiguousResponseCorrelation(service: serviceID, command: commandID)
+        }
+        inFlight = true
+        attemptedRequestKeys.insert(requestKey)
+        let requestSliceSize = sliceSize
+        stateLock.unlock()
+        defer {
+            stateLock.lock()
+            inFlight = false
+            stateLock.unlock()
+        }
+
+        do {
+            guard let transport else { throw HuaweiCommandSessionError.transportReleased }
+            let deadline = min(clock.now + timeout, overallDeadline ?? .infinity)
+            guard clock.now < deadline else { throw HuaweiCommandSessionError.timeout }
+            HuaweiTrace.log("send", serviceID, commandID, payload)
+            let frames = try HuaweiFrameEncoder.encode(
+                serviceID: serviceID,
+                commandID: commandID,
+                payload: payload,
+                sliceSize: requestSliceSize
+            )
+            for frame in frames {
+                guard clock.now < deadline else { throw HuaweiCommandSessionError.timeout }
+                try transport.write(frame, until: deadline)
+                guard clock.now < deadline else { throw HuaweiCommandSessionError.timeout }
+            }
+
+            var response: HuaweiMessage?
+            var discardedStaleResponses = 0
+            while clock.now < deadline {
+                guard let incoming = try transport.read(until: deadline) else {
+                    throw HuaweiCommandSessionError.timeout
+                }
+                guard !incoming.isEmpty else { throw HuaweiCommandSessionError.emptyRead }
+                let messages = try decoder.append(incoming)
+                guard messages.count <= 64 else {
+                    throw HuaweiCommandSessionError.tooManyUnmatchedMessages
+                }
+                for message in messages {
+                    HuaweiTrace.log("recv", message.serviceID, message.commandID, message.payload)
+                    guard message.serviceID == serviceID && message.commandID == commandID else {
+                        if ignoreUnsolicited || Self.ignorableUnsolicited.contains([message.serviceID, message.commandID]) {
+                            discardedStaleResponses += 1
+                            guard discardedStaleResponses <= 64 else {
+                                throw HuaweiCommandSessionError.tooManyUnmatchedMessages
+                            }
+                            continue
+                        }
+                        throw HuaweiCommandSessionError.unexpectedMessage(
+                            service: message.serviceID,
+                            command: message.commandID
+                        )
+                    }
+                    if let responseMatcher, try !responseMatcher(message) {
+                        discardedStaleResponses += 1
+                        guard discardedStaleResponses <= 64 else {
+                            throw HuaweiCommandSessionError.tooManyUnmatchedMessages
+                        }
+                        continue
+                    }
+                    guard response == nil else { throw HuaweiCommandSessionError.duplicateResponse }
+                    response = message
+                }
+                if let response { return response }
+            }
+            throw HuaweiCommandSessionError.timeout
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    /// Device-initiated notifications that Gadgetbridge routes to AsynchronousResponse and that
+    /// carry no state this CLI acts on. Anything not listed still stops the session.
+    /// 0x01/0x3D WearStatus: pushed by the Watch Fit 4 right after the HiChain bind completes.
+    /// 0x37/0x04 DataSync DictDataCommand: pushed by the Watch Fit 4 right after 0x1A/0x05.
+    static let ignorableUnsolicited: Set<[UInt8]> = [[0x01, 0x3d], [0x37, 0x04]]
+
+    func close() {
+        stateLock.lock()
+        guard !closed else {
+            stateLock.unlock()
+            return
+        }
+        closed = true
+        stateLock.unlock()
+        transport?.close()
+    }
+}

@@ -1,0 +1,67 @@
+# Debugging the Bluetooth path
+
+Work from the cheapest, least intrusive tool upward. Every example uses a placeholder address.
+
+## 1. `diagnose`: no radio traffic
+
+```sh
+.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
+```
+
+Reports only what macOS already holds for this process:
+
+- `bluetoothAuthorization`: the privacy (TCC) grant. Anything other than `allowedAlways` explains silent IOBluetooth failures.
+- `foundInPairedDevices`, `isPaired`, `isConnected`: IOBluetooth's view. `isConnected` can be `false` while System Settings shows "Connected" (seen with an HFP link).
+- `cachedServiceCount`, `cachedHuaweiRecord`, `cachedHuaweiRFCOMMChannel`, `lastServicesUpdate`: whether the SDP cache already holds the Huawei service. If it does, SDP is not on the critical path.
+
+`system_profiler SPBluetoothDataType` gives the system's connected/not-connected grouping for comparison. Redact addresses before sharing.
+
+## 2. `probe`: one unencrypted LinkParams round trip
+
+Proves RFCOMM opens and the watch speaks the protocol. Add `--capture <new file>` to save the raw reply locally (git-ignored `*.bin`).
+
+## 3. `HUAWEI_FIT_TRACE=1`: redacted wire trace
+
+```sh
+HUAWEI_FIT_TRACE=1 .build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
+```
+
+One line per message on stderr: direction, `service/command`, payload length, and TLV `tag:length` pairs. For safe single bytes it also prints the value: HiChain framing, the negotiation auth type, and the HiChain request ID, which is a timestamp. For JSON-bearing tags it prints key names, `message`/`operationCode` numbers, and `+NUL` when the string was NUL-terminated. It never prints values. An encrypted IV that happens to start with `{` is shown as "json(INVALID…)"; that is cosmetic.
+
+How to read a failure:
+
+| Last trace lines | Meaning |
+|---|---|
+| nothing after `opening RFCOMM` | RFCOMM/SDP problem, see §4 |
+| `send` with no matching `recv`, then timeout | watch silent, or our matcher discarded the reply (compare request IDs on `01/28`) |
+| `recv x/y` then "unexpected Huawei message x/y" | unsolicited push. Check Gadgetbridge's `AsynchronousResponse`; add to `ignorableUnsolicited` only if it is a harmless notification |
+| Foundation "data couldn't be read…" | JSON parse failure; look for `json(INVALID…)` on the last `recv` |
+| `peerProofRejected` | crypto/PSK mismatch: wrong base key, salt order, or encoding |
+
+## 4. System logs and HCI traces
+
+- `bluetoothd` logs:
+
+  ```sh
+  /usr/bin/log show --last 5m --style compact --predicate 'process == "bluetoothd"'
+  ```
+
+  Use `/usr/bin/log`, because zsh's `log` builtin shadows it. The interesting fields are rendered `<private>`, and lines saying "sending sdp data" also appear for cached lookups, so these logs alone cannot prove a remote SDP exchange.
+
+- PacketLogger (Additional Tools for Xcode → Hardware). The GUI's live capture recorded nothing without admin rights. The bundled helper needs `sudo` and must be run by the user:
+
+  ```sh
+  sudo "/Volumes/Additional Tools/Hardware/PacketLogger.app/Contents/Resources/packetlogger" convert -o /tmp/trace.pklg
+  ```
+
+  The trace includes every nearby device and its identifiers; keep it local.
+
+## Credential state
+
+List which slots exist, by account name only:
+
+```sh
+security dump-keychain | grep '"acct"<blob>=' | grep -E 'auth-credential|client-identity'
+```
+
+`security find-generic-password -a …` reported existing items as absent here; use `dump-keychain`.

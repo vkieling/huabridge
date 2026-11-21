@@ -1,0 +1,6 @@
+.build/
+.DS_Store
+.env
+# Raw protocol captures and Bluetooth traces may contain identifiers and key material.
+*.pklg
+*.bin
