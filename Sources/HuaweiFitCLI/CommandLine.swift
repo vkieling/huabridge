@@ -1,6 +1,9 @@
 import Foundation
 import IOBluetooth
 import Darwin
+import HuaweiWatchCore
+import HuaweiWatchData
+import HuaweiWatchMacBT
 
 private struct Options {
     let command: String
@@ -75,7 +78,7 @@ enum CLI {
             let store = KeychainHuaweiCredentialStore()
             let accountID = try HuaweiAccountSource.resolve().accountID
             fputs("Same-account pairing with \(HuaweiAccountID.masked(accountID)). Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. No retries.\n", stderr)
-            let result = try BluetoothClient.pairSameAccount(
+            let result = try PairingClient.pairSameAccount(
                 address: address, timeout: options.timeout, accountID: accountID, store: store
             ) { stage in fputs("… \(stage)\n", stderr) }
             emit(result, json: true) {}

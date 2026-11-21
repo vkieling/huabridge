@@ -2,6 +2,9 @@ import CryptoKit
 import Foundation
 import XCTest
 @testable import HuaweiFitCLI
+@testable import HuaweiWatchCore
+@testable import HuaweiWatchData
+@testable import HuaweiWatchMacBT
 
 private enum MockClassicHiChainPeerError: Error, LocalizedError {
     case malformed(String)

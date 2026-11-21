@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 
-enum HuaweiAuthenticationError: Error, LocalizedError, Equatable {
+public enum HuaweiAuthenticationError: Error, LocalizedError, Equatable {
     case invalidNonce
     case invalidSecretKey
     case missingSecretKey
@@ -13,7 +13,7 @@ enum HuaweiAuthenticationError: Error, LocalizedError, Equatable {
     case unsupportedAuthenticationVersion(UInt8)
     case unsupportedAuthenticationAlgorithm(UInt8)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidNonce: return "Huawei authentication requires 16-byte nonces."
         case .invalidSecretKey: return "The stored Huawei authentication credential has an invalid length."
@@ -28,11 +28,11 @@ enum HuaweiAuthenticationError: Error, LocalizedError, Equatable {
     }
 }
 
-enum HuaweiSecurityNegotiation {
-    static let serviceID: UInt8 = 0x01
-    static let commandID: UInt8 = 0x33
+public enum HuaweiSecurityNegotiation {
+    public static let serviceID: UInt8 = 0x01
+    public static let commandID: UInt8 = 0x33
 
-    static func requestPayload(authMode: UInt8, deviceUUID: Data, phoneModel: String, encryptionMethod: UInt8?) -> Data {
+    public static func requestPayload(authMode: UInt8, deviceUUID: Data, phoneModel: String, encryptionMethod: UInt8?) -> Data {
         var fields: [(tag: UInt8, value: Data)] = [(0x01, Data([authMode]))]
         if authMode == 0x02 || authMode == 0x04 {
             fields.append((0x02, Data([0x01])))
@@ -50,7 +50,7 @@ enum HuaweiSecurityNegotiation {
         return HuaweiTLV.encode(fields)
     }
 
-    static func parseResponse(_ payload: Data) throws -> HuaweiSecurityNegotiationResult {
+    public static func parseResponse(_ payload: Data) throws -> HuaweiSecurityNegotiationResult {
         let tlv = try HuaweiTLV.parse(payload)
         var authType = -1
         var xorValue: UInt8?
@@ -91,21 +91,21 @@ enum HuaweiSecurityNegotiation {
     }
 }
 
-struct HuaweiSecurityNegotiationResult: Equatable {
-    let negotiatedAuthType: Int
-    let responseNonce: Data?
+public struct HuaweiSecurityNegotiationResult: Equatable {
+    public let negotiatedAuthType: Int
+    public let responseNonce: Data?
 }
 
-enum HuaweiAuthenticationPath: String, Codable, Equatable {
+public enum HuaweiAuthenticationPath: String, Codable, Equatable {
     case legacy
     case hiChainLite
     case hiChain
 }
 
-enum HuaweiAuthenticationPathSelector {
+public enum HuaweiAuthenticationPathSelector {
     /// Classifies Gadgetbridge's dispatch choice. The HiChain PAKE/STS exchange is not implemented
     /// in this CLI, so a future coordinator must reject `.hiChain` rather than downgrade it.
-    static func select(deviceSupportType: UInt8, negotiatedAuthType: Int?) throws -> HuaweiAuthenticationPath {
+    public static func select(deviceSupportType: UInt8, negotiatedAuthType: Int?) throws -> HuaweiAuthenticationPath {
         switch deviceSupportType {
         case 0x00:
             return .legacy
@@ -126,21 +126,21 @@ enum HuaweiAuthenticationPathSelector {
     }
 }
 
-struct HuaweiAuthExchange {
-    let requestPayload: Data
-    let clientNonce: Data
-    let firstKey: Data
+public struct HuaweiAuthExchange {
+    public let requestPayload: Data
+    public let clientNonce: Data
+    public let firstKey: Data
 
     private let expectedResponse: Data
 
-    init(requestPayload: Data, clientNonce: Data, firstKey: Data, expectedResponse: Data) {
+    public init(requestPayload: Data, clientNonce: Data, firstKey: Data, expectedResponse: Data) {
         self.requestPayload = requestPayload
         self.clientNonce = clientNonce
         self.firstKey = firstKey
         self.expectedResponse = expectedResponse
     }
 
-    func verify(responsePayload: Data) throws {
+    public func verify(responsePayload: Data) throws {
         let tlv: HuaweiTLV
         do {
             tlv = try HuaweiTLV.parse(responsePayload)
@@ -164,11 +164,11 @@ struct HuaweiAuthExchange {
     }
 }
 
-enum HuaweiLegacyAuthentication {
-    static let serviceID: UInt8 = 0x01
-    static let commandID: UInt8 = 0x13
+public enum HuaweiLegacyAuthentication {
+    public static let serviceID: UInt8 = 0x01
+    public static let commandID: UInt8 = 0x13
 
-    static func makeExchange(
+    public static func makeExchange(
         parameters: HuaweiLinkParametersValue,
         authMode: UInt8,
         authAlgorithm: UInt8,
@@ -304,16 +304,16 @@ enum HuaweiLegacyAuthentication {
     }
 }
 
-struct HuaweiLegacyAuthenticationResult: Equatable {
-    let authenticationVersion: UInt8
-    let supportType: UInt8
-    let authenticationAlgorithm: UInt8
+public struct HuaweiLegacyAuthenticationResult: Equatable {
+    public let authenticationVersion: UInt8
+    public let supportType: UInt8
+    public let authenticationAlgorithm: UInt8
 }
 
 /// Executes only the unauthenticated LinkParams request and the legacy challenge exchange for
 /// support type 0. It does not bind, send an account ID, query capabilities, or modify settings.
-enum HuaweiLegacyAuthenticationFlow {
-    static func authenticate(
+public enum HuaweiLegacyAuthenticationFlow {
+    public static func authenticate(
         session: HuaweiCommandSession,
         clientNonce: Data? = nil
     ) throws -> HuaweiLegacyAuthenticationResult {
@@ -363,8 +363,8 @@ enum HuaweiLegacyAuthenticationFlow {
     }
 }
 
-enum HuaweiSecureRandom {
-    static func bytes(count: Int) throws -> Data {
+public enum HuaweiSecureRandom {
+    public static func bytes(count: Int) throws -> Data {
         guard count >= 0 else { throw HuaweiProtocolError.malformed("random byte count cannot be negative") }
         guard count > 0 else { return Data() }
         var bytes = [UInt8](repeating: 0, count: count)

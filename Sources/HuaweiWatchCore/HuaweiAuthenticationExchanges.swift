@@ -1,12 +1,12 @@
 import Foundation
 
-enum HuaweiAuthenticationExchangeError: Error, LocalizedError, Equatable {
+public enum HuaweiAuthenticationExchangeError: Error, LocalizedError, Equatable {
     case ambiguousDeviceStatus(UInt8)
     case malformedPacket(String)
     case invalidBondCredential
     case unsupportedBondingStatus(UInt8)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .ambiguousDeviceStatus(let status):
             return String(format: "Huawei DeviceStatus returned unrecognized value 0x%02x.", status)
@@ -18,7 +18,7 @@ enum HuaweiAuthenticationExchangeError: Error, LocalizedError, Equatable {
     }
 }
 
-enum HuaweiDeviceStatusAssessment: Equatable {
+public enum HuaweiDeviceStatusAssessment: Equatable {
     /// Gadgetbridge treats a missing status TLV as -1 and continues authentication.
     case notReported
     /// Only the known Gadgetbridge continuation values 0 and 1 are accepted. Their semantics are
@@ -26,30 +26,30 @@ enum HuaweiDeviceStatusAssessment: Equatable {
     case reported(UInt8)
 }
 
-struct HuaweiBondParameters: Equatable {
-    let status: UInt8
-    let encryptionCounter: UInt32
+public struct HuaweiBondParameters: Equatable {
+    public let status: UInt8
+    public let encryptionCounter: UInt32
 
     /// Gadgetbridge skips this bond request for status 1 except in HiChain Lite mode.
-    func requiresBondRequest(isHiChainLite: Bool) -> Bool {
+    public func requiresBondRequest(isHiChainLite: Bool) -> Bool {
         isHiChainLite || status != 0x01
     }
 }
 
 /// Exact request/response codecs for the unauthenticated DeviceStatus, PIN, and bonding exchanges.
 /// They do not themselves open a connection or decide whether the selected device branch is safe.
-enum HuaweiAuthenticationExchanges {
-    static let serviceID: UInt8 = 0x01
-    static let deviceStatusCommandID: UInt8 = 0x16
-    static let pinCodeCommandID: UInt8 = 0x2c
-    static let bondCommandID: UInt8 = 0x0e
-    static let bondParametersCommandID: UInt8 = 0x0f
+public enum HuaweiAuthenticationExchanges {
+    public static let serviceID: UInt8 = 0x01
+    public static let deviceStatusCommandID: UInt8 = 0x16
+    public static let pinCodeCommandID: UInt8 = 0x2c
+    public static let bondCommandID: UInt8 = 0x0e
+    public static let bondParametersCommandID: UInt8 = 0x0f
 
-    static func deviceStatusRequestPayload() -> Data {
+    public static func deviceStatusRequestPayload() -> Data {
         HuaweiTLV.encodeEmptyTags([0x01])
     }
 
-    static func parseDeviceStatus(_ payload: Data) throws -> HuaweiDeviceStatusAssessment {
+    public static func parseDeviceStatus(_ payload: Data) throws -> HuaweiDeviceStatusAssessment {
         let tlv: HuaweiTLV
         do {
             tlv = try HuaweiTLV.parse(payload)
@@ -68,11 +68,11 @@ enum HuaweiAuthenticationExchanges {
         return .reported(statusData[0])
     }
 
-    static func pinCodeRequestPayload() -> Data {
+    public static func pinCodeRequestPayload() -> Data {
         HuaweiTLV.encodeEmptyTags([0x01])
     }
 
-    static func parsePinCode(_ payload: Data, authVersion: UInt8, encryptionMethod: UInt8) throws -> Data {
+    public static func parsePinCode(_ payload: Data, authVersion: UInt8, encryptionMethod: UInt8) throws -> Data {
         let tlv: HuaweiTLV
         do {
             tlv = try HuaweiTLV.parse(payload)
@@ -95,7 +95,7 @@ enum HuaweiAuthenticationExchanges {
         }
     }
 
-    static func bondParametersRequestPayload(identity: HuaweiClientIdentity) throws -> Data {
+    public static func bondParametersRequestPayload(identity: HuaweiClientIdentity) throws -> Data {
         try identity.validate()
         return HuaweiTLV.encode([
             (0x01, Data()),
@@ -107,7 +107,7 @@ enum HuaweiAuthenticationExchanges {
         ])
     }
 
-    static func parseBondParameters(_ payload: Data) throws -> HuaweiBondParameters {
+    public static func parseBondParameters(_ payload: Data) throws -> HuaweiBondParameters {
         let tlv: HuaweiTLV
         do {
             tlv = try HuaweiTLV.parse(payload)
@@ -132,7 +132,7 @@ enum HuaweiAuthenticationExchanges {
         return HuaweiBondParameters(status: status, encryptionCounter: counter)
     }
 
-    static func bondRequestPayload(
+    public static func bondRequestPayload(
         identity: HuaweiClientIdentity,
         credential: Data,
         authenticationMode: UInt8,
@@ -171,7 +171,7 @@ enum HuaweiAuthenticationExchanges {
         ])
     }
 
-    static func parseBondResponse(_ payload: Data) throws {
+    public static func parseBondResponse(_ payload: Data) throws {
         do {
             _ = try HuaweiTLV.parse(payload)
         } catch {

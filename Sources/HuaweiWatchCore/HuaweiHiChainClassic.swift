@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-enum HuaweiHiChainClassicError: Error, LocalizedError, Equatable {
+public enum HuaweiHiChainClassicError: Error, LocalizedError, Equatable {
     case invalidOperation(UInt8)
     case invalidIdentity
     case invalidPinCode
@@ -11,7 +11,7 @@ enum HuaweiHiChainClassicError: Error, LocalizedError, Equatable {
     case unsupportedResponseType(UInt8)
     case invalidCredential
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidOperation(let operation):
             return String(format: "Unsupported classic Huawei HiChain operation 0x%02x.", operation)
@@ -35,16 +35,16 @@ fileprivate enum HuaweiHiChainResponseStep: Equatable {
 }
 
 fileprivate struct HuaweiHiChainResponse {
-    let step: HuaweiHiChainResponseStep
-    let requestID: Data?
+    public let step: HuaweiHiChainResponseStep
+    public let requestID: Data?
     /// Non-JSON (framing type != 0) result frame ending an operation, with its tag-0x02 op code.
-    var isResultFrame = false
-    var operationCode: UInt8?
+    public var isResultFrame = false
+    public var operationCode: UInt8?
 
     /// Gadgetbridge does not correlate by request ID at all. JSON steps keep our strict echo
     /// check; the final non-JSON result frame is matched by operation code instead, because the
     /// Watch Fit 4's op-2 result frame was not accepted under the request-ID check.
-    func correlates(requestID ours: Data, operationCode ourOperation: UInt8) -> Bool {
+    public func correlates(requestID ours: Data, operationCode ourOperation: UInt8) -> Bool {
         if isResultFrame {
             if let operationCode { return operationCode == ourOperation }
             return true
@@ -52,23 +52,23 @@ fileprivate struct HuaweiHiChainResponse {
         guard let requestID else { return true }
         return requestID == ours
     }
-    let isoSalt: Data?
-    let peerAuthID: Data?
-    let peerToken: Data?
-    let returnCodeMAC: Data?
-    let nonce: Data?
-    let encryptedAuthToken: Data?
+    public let isoSalt: Data?
+    public let peerAuthID: Data?
+    public let peerToken: Data?
+    public let returnCodeMAC: Data?
+    public let nonce: Data?
+    public let encryptedAuthToken: Data?
 }
 
-struct HuaweiHiChainOutboundRequest {
-    let operationCode: UInt8
-    let messageID: UInt8
-    let requestID: UInt64
-    let payload: Data
-    let correlationID: Data
+public struct HuaweiHiChainOutboundRequest {
+    public let operationCode: UInt8
+    public let messageID: UInt8
+    public let requestID: UInt64
+    public let payload: Data
+    public let correlationID: Data
     fileprivate let expectedResponse: HuaweiHiChainResponseStep
 
-    func matches(_ message: HuaweiMessage) throws -> Bool {
+    public func matches(_ message: HuaweiMessage) throws -> Bool {
         guard message.serviceID == HuaweiHiChainClassicExchange.serviceID,
               message.commandID == HuaweiHiChainClassicExchange.commandID else { return false }
         let response = try HuaweiHiChainClassicExchange.parseResponse(message.payload)
@@ -82,7 +82,7 @@ struct HuaweiHiChainOutboundRequest {
     }
 }
 
-enum HuaweiHiChainClassicProgress {
+public enum HuaweiHiChainClassicProgress {
     /// Send the next message in this operation. `issuedCredential` is persisted before that
     /// message is sent, so an interruption cannot lose newly issued trust material.
     case send(HuaweiHiChainOutboundRequest, issuedCredential: Data?)
@@ -93,10 +93,10 @@ enum HuaweiHiChainClassicProgress {
 /// Stateful classic Huawei HiChain (device_auth) operation. Honor's separate PAKE/STS framing is
 /// intentionally unsupported here. The caller runs each outbound request serially on the shared
 /// byte session and feeds only its correlated response back into `receive`.
-final class HuaweiHiChainClassicExchange {
-    static let serviceID: UInt8 = 0x01
-    static let commandID: UInt8 = 0x28
-    static let groupID = "7B0BC0CBCE474F6C238D9661C63400B797B166EA7849B3A370FC73A9A236E989"
+public final class HuaweiHiChainClassicExchange {
+    public static let serviceID: UInt8 = 0x01
+    public static let commandID: UInt8 = 0x28
+    public static let groupID = "7B0BC0CBCE474F6C238D9661C63400B797B166EA7849B3A370FC73A9A236E989"
 
     private let operationCode: UInt8
     private let requestID: UInt64
@@ -116,13 +116,13 @@ final class HuaweiHiChainClassicExchange {
     private var started = false
     private var finished = false
 
-    static func initialBindBaseKey(pinCode: Data) throws -> Data {
+    public static func initialBindBaseKey(pinCode: Data) throws -> Data {
         guard !pinCode.isEmpty else { throw HuaweiHiChainClassicError.invalidPinCode }
         let upperHex = pinCode.map { String(format: "%02X", $0) }.joined()
         return Data(SHA256.hash(data: Data(upperHex.utf8)))
     }
 
-    init(
+    public init(
         operationCode: UInt8,
         requestID: UInt64,
         selfAuthID: Data,
@@ -153,13 +153,13 @@ final class HuaweiHiChainClassicExchange {
         }
     }
 
-    func start() throws -> HuaweiHiChainOutboundRequest {
+    public func start() throws -> HuaweiHiChainOutboundRequest {
         guard !started, !finished else { throw HuaweiHiChainClassicError.unexpectedResponseStep }
         started = true
         return try makeOutbound(messageID: 1, responseStep: .one)
     }
 
-    func receive(_ payload: Data) throws -> HuaweiHiChainClassicProgress {
+    public func receive(_ payload: Data) throws -> HuaweiHiChainClassicProgress {
         guard started, !finished else { throw HuaweiHiChainClassicError.unexpectedResponseStep }
         let response = try Self.parseResponse(payload)
         guard response.correlates(requestID: Self.bigEndian(requestID), operationCode: operationCode) else {
@@ -540,8 +540,8 @@ final class HuaweiHiChainClassicExchange {
     }
 }
 
-enum HuaweiHiChainClassicFlow {
-    static func runOperation(
+public enum HuaweiHiChainClassicFlow {
+    public static func runOperation(
         _ exchange: HuaweiHiChainClassicExchange,
         using session: HuaweiCommandSession,
         overallDeadline: TimeInterval? = nil,
@@ -572,7 +572,7 @@ enum HuaweiHiChainClassicFlow {
         }
     }
 
-    static func bindOrReconnect(
+    public static func bindOrReconnect(
         intent: HuaweiPairingIntent,
         pinCode: Data?,
         accountID: String,

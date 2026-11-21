@@ -1,8 +1,9 @@
 import Foundation
+import HuaweiWatchCore
 import IOBluetooth
 import CoreBluetooth
 
-enum BluetoothClientError: Error, LocalizedError {
+public enum BluetoothClientError: Error, LocalizedError {
     case bluetoothUnavailable
     case deviceNotFound(String)
     case timeout(String)
@@ -15,7 +16,7 @@ enum BluetoothClientError: Error, LocalizedError {
     case responseNotReceived
     case tooManyUnmatchedMessages
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .bluetoothUnavailable:
             return "No powered-on Bluetooth controller is available. Check macOS Bluetooth settings."
@@ -47,25 +48,25 @@ enum BluetoothClientError: Error, LocalizedError {
     }
 }
 
-struct BluetoothDeviceInfo {
-    let name: String
-    let address: String
-    let paired: Bool
+public struct BluetoothDeviceInfo {
+    public let name: String
+    public let address: String
+    public let paired: Bool
 
-    var json: [String: Any] {
+    public var json: [String: Any] {
         ["name": name, "address": address, "paired": paired]
     }
 }
 
-struct BluetoothScanResult {
-    let devices: [BluetoothDeviceInfo]
-    let timedOut: Bool
+public struct BluetoothScanResult {
+    public let devices: [BluetoothDeviceInfo]
+    public let timedOut: Bool
 }
 
-enum BluetoothClient {
-    static let huaweiServiceUUID = "82FF3820-8411-400C-B85A-55BDB32CF060"
+public enum BluetoothClient {
+    public static let huaweiServiceUUID = "82FF3820-8411-400C-B85A-55BDB32CF060"
 
-    static func controllerStatus() -> (available: Bool, state: String) {
+    public static func controllerStatus() -> (available: Bool, state: String) {
         guard let controller = IOBluetoothHostController.default() else {
             return (false, "unavailable")
         }
@@ -73,17 +74,17 @@ enum BluetoothClient {
         return (poweredOn, poweredOn ? "on" : "off")
     }
 
-    static func pairedDevices() -> [IOBluetoothDevice] {
+    public static func pairedDevices() -> [IOBluetoothDevice] {
         (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
     }
 
-    static func listPairedDevices() -> [BluetoothDeviceInfo] {
+    public static func listPairedDevices() -> [BluetoothDeviceInfo] {
         pairedDevices().map(deviceInfo).sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
     }
 
-    static func scan(timeout: TimeInterval) throws -> BluetoothScanResult {
+    public static func scan(timeout: TimeInterval) throws -> BluetoothScanResult {
         try requireBluetooth()
         let scanner = InquiryScanner(timeout: timeout)
         let result = try scanner.scan()
@@ -95,7 +96,7 @@ enum BluetoothClient {
         )
     }
 
-    static func queryService(address: String, timeout: TimeInterval) throws -> (device: IOBluetoothDevice, channelID: BluetoothRFCOMMChannelID) {
+    public static func queryService(address: String, timeout: TimeInterval) throws -> (device: IOBluetoothDevice, channelID: BluetoothRFCOMMChannelID) {
         try requireBluetooth()
         let device = try resolveDevice(address)
         let client = HuaweiBluetoothSession(device: device, timeout: timeout)
@@ -103,7 +104,7 @@ enum BluetoothClient {
         return (device, channelID)
     }
 
-    static func openSession(address: String, timeout: TimeInterval) throws -> HuaweiBluetoothSession {
+    public static func openSession(address: String, timeout: TimeInterval) throws -> HuaweiBluetoothSession {
         try requireBluetooth()
         let device = try resolveDevice(address)
         let session = HuaweiBluetoothSession(device: device, timeout: timeout)
@@ -111,7 +112,7 @@ enum BluetoothClient {
         return session
     }
 
-    static func probe(address: String, timeout: TimeInterval, capturePath: String?) throws -> [String: Any] {
+    public static func probe(address: String, timeout: TimeInterval, capturePath: String?) throws -> [String: Any] {
         try requireBluetooth()
         let device = try resolveDevice(address)
         let session = HuaweiBluetoothSession(device: device, timeout: timeout)
@@ -138,111 +139,8 @@ enum BluetoothClient {
         }
     }
 
-    /// One same-account pairing attempt following Gadgetbridge's BR path for the Watch Fit 4:
-    /// LinkParams → DeviceStatus → SecurityNegotiation → (PIN) → HiChain auth/bind → encrypted
-    /// capability discovery → account 0x1A/0x05. No time/settings/sync/reset command is sent.
-    /// Never retries. `progress` receives redacted stage names only.
-    static func pairSameAccount(
-        address: String,
-        timeout: TimeInterval,
-        accountID: String,
-        store: KeychainHuaweiCredentialStore,
-        progress: (String) -> Void
-    ) throws -> [String: Any] {
-        try requireBluetooth()
-        let device = try resolveDevice(address)
-        let deviceAddress = canonicalAddress(device)
-        let credentials = HuaweiCredentialLifecycle(store: store)
-        let intent: HuaweiPairingIntent
-        if try credentials.verifiedCredential(accountID: accountID, deviceAddress: deviceAddress) != nil {
-            intent = .reconnect
-        } else if try credentials.pendingCredential(accountID: accountID, deviceAddress: deviceAddress) != nil {
-            intent = .resumeBind
-        } else {
-            intent = .firstBind
-        }
-        let intentName: String = {
-            switch intent {
-            case .firstBind: return "firstBind"
-            case .reconnect: return "reconnect"
-            case .resumeBind: return "resumeBind"
-            }
-        }()
-
-        let identity: HuaweiClientIdentity
-        if let existing = try store.clientIdentity(deviceAddress: deviceAddress) {
-            identity = existing
-        } else {
-            identity = try HuaweiClientIdentity.generate()
-            try store.saveClientIdentity(identity, deviceAddress: deviceAddress)
-        }
-
-        var nextRequestID = UInt64(Date().timeIntervalSince1970 * 1000)
-        let transport = HuaweiBluetoothSession(device: device, timeout: timeout)
-        progress("opening RFCOMM")
-        try transport.connect()
-        defer { transport.close() }
-        let wire = try transport.makeCommandSession()
-        var state = HuaweiPairingStateMachine()
-        // First bind waits for on-watch confirmation (Gadgetbridge allows 30 s for that step).
-        let overallDeadline = ProcessInfo.processInfo.systemUptime + max(timeout, 20) + 60
-
-        progress("authenticating (\(intentName))")
-        let authenticated = try HuaweiAuthenticationCoordinator.authenticate(
-            using: wire,
-            state: &state,
-            intent: intent,
-            accountID: accountID,
-            deviceAddress: deviceAddress,
-            clientIdentity: identity,
-            credentials: credentials,
-            explicitConsent: true,
-            deviceStatusRequired: true,
-            legacyBondPolicy: .notRequired,
-            phoneModel: "Mac",
-            requestID: {
-                defer { nextRequestID += 1 }
-                return nextRequestID
-            },
-            overallDeadline: overallDeadline
-        )
-        progress("authenticated via \(authenticated.authenticationPath.rawValue)")
-
-        let encrypted = try authenticated.makeEncryptedSession(wire: wire)
-        progress("discovering capabilities")
-        let capabilities = try HuaweiSameAccountPairingFlow.discoverCapabilities(
-            using: encrypted, state: &state, overallDeadline: overallDeadline
-        )
-        progress("submitting configured account")
-        let accountResponse: String
-        do {
-            let report = try HuaweiSameAccountPairingFlow.submitSameAccount(
-                accountID: accountID,
-                capabilities: capabilities,
-                using: encrypted,
-                state: &state,
-                explicitConsent: true,
-                overallDeadline: overallDeadline
-            )
-            accountResponse = report.assessment == .receivedButUnclassified ? "receivedButUnclassified" : "unknown"
-        } catch HuaweiCommandSessionError.timeout {
-            // Authentication already succeeded and the credential is stored; only the reply is missing.
-            accountResponse = "sentNoReplyBeforeTimeout"
-        }
-        return [
-            "device": device.nameOrAddress ?? "Unknown device",
-            "intent": intentName,
-            "authenticationPath": authenticated.authenticationPath.rawValue,
-            "authenticated": true,
-            "accountSubmitted": true,
-            "accountResponse": accountResponse,
-            "stages": state.history.map(\.rawValue),
-            "settingsOrTimeWritten": false,
-        ]
-    }
-
     /// Radio-free diagnostics: reads only state macOS already holds for this process.
-    static func diagnose(address: String) -> [String: Any] {
+    public static func diagnose(address: String) -> [String: Any] {
         let normalized = normalizeAddress(address)
         let paired = pairedDevices()
         let pairedMatch = paired.first { normalizeAddress($0.addressString ?? "") == normalized }
@@ -276,7 +174,7 @@ enum BluetoothClient {
         return result
     }
 
-    static let huaweiServiceUUIDBytes: [UInt8] = [0x82, 0xff, 0x38, 0x20, 0x84, 0x11, 0x40, 0x0c, 0xb8, 0x5a, 0x55, 0xbd, 0xb3, 0x2c, 0xf0, 0x60]
+    public static let huaweiServiceUUIDBytes: [UInt8] = [0x82, 0xff, 0x38, 0x20, 0x84, 0x11, 0x40, 0x0c, 0xb8, 0x5a, 0x55, 0xbd, 0xb3, 0x2c, 0xf0, 0x60]
 
     private static func bluetoothAuthorizationDescription() -> String {
         switch CBManager.authorization {
@@ -288,7 +186,7 @@ enum BluetoothClient {
         }
     }
 
-    static func deviceInfo(_ device: IOBluetoothDevice) -> BluetoothDeviceInfo {
+    public static func deviceInfo(_ device: IOBluetoothDevice) -> BluetoothDeviceInfo {
         BluetoothDeviceInfo(
             name: device.nameOrAddress ?? "Unknown device",
             address: canonicalAddress(device),
@@ -300,7 +198,7 @@ enum BluetoothClient {
         guard controllerStatus().available else { throw BluetoothClientError.bluetoothUnavailable }
     }
 
-    private static func resolveDevice(_ suppliedAddress: String) throws -> IOBluetoothDevice {
+    public static func resolveDevice(_ suppliedAddress: String) throws -> IOBluetoothDevice {
         let address = normalizeAddress(suppliedAddress)
         if let device = pairedDevices().first(where: { normalizeAddress($0.addressString ?? "") == address }) {
             return device
@@ -317,7 +215,7 @@ enum BluetoothClient {
             .uppercased()
     }
 
-    static func canonicalAddress(_ device: IOBluetoothDevice) -> String {
+    public static func canonicalAddress(_ device: IOBluetoothDevice) -> String {
         (device.addressString ?? "unknown")
             .replacingOccurrences(of: "-", with: ":")
             .uppercased()
@@ -330,11 +228,11 @@ private final class InquiryScanner: NSObject {
     private var completed = false
     private var completionError: IOReturn = kIOReturnSuccess
 
-    init(timeout: TimeInterval) {
+    public init(timeout: TimeInterval) {
         self.timeout = timeout
     }
 
-    func scan() throws -> (devices: [IOBluetoothDevice], timedOut: Bool) {
+    public func scan() throws -> (devices: [IOBluetoothDevice], timedOut: Bool) {
         guard let inquiry = IOBluetoothDeviceInquiry(delegate: self) else {
             throw BluetoothClientError.operation("Creating Bluetooth inquiry", kIOReturnError)
         }
@@ -364,7 +262,7 @@ private final class InquiryScanner: NSObject {
     @objc func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry, device: IOBluetoothDevice) {}
 }
 
-final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
+public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     private let device: IOBluetoothDevice
     private let timeout: TimeInterval
     private var connectionStarted = false
@@ -382,12 +280,12 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     private var negotiatedSliceSize: UInt16 = 244
     private var commandSession: HuaweiCommandSession?
 
-    init(device: IOBluetoothDevice, timeout: TimeInterval) {
+    public init(device: IOBluetoothDevice, timeout: TimeInterval) {
         self.device = device
         self.timeout = timeout
     }
 
-    func discoverHuaweiRFCOMMChannel() throws -> BluetoothRFCOMMChannelID {
+    public func discoverHuaweiRFCOMMChannel() throws -> BluetoothRFCOMMChannelID {
         guard !sdpQueryStarted else {
             throw BluetoothClientError.operation("starting a second SDP query on one session", kIOReturnBusy)
         }
@@ -440,13 +338,13 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         return channelID
     }
 
-    func probe() throws -> HuaweiMessage {
+    public func probe() throws -> HuaweiMessage {
         try connect()
         defer { close() }
         return try request(serviceID: 0x01, commandID: 0x01, payload: HuaweiTLV.encodeEmptyTags([0x01, 0x02, 0x03, 0x04]))
     }
 
-    func connect() throws {
+    public func connect() throws {
         guard !connectionStarted, !isClosed else {
             throw BluetoothClientError.operation("opening a Huawei session more than once", kIOReturnBusy)
         }
@@ -473,7 +371,7 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     }
 
     /// The single command session used by the authentication coordinator over this RFCOMM channel.
-    func makeCommandSession() throws -> HuaweiCommandSession {
+    public func makeCommandSession() throws -> HuaweiCommandSession {
         guard let channel, channel.isOpen(), !isClosed else { throw BluetoothClientError.channelClosed }
         guard commandSession == nil else {
             throw BluetoothClientError.operation("creating a second Huawei command session", kIOReturnBusy)
@@ -483,7 +381,7 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         return session
     }
 
-    func setNegotiatedSliceSize(_ size: UInt16) throws {
+    public func setNegotiatedSliceSize(_ size: UInt16) throws {
         guard size > 0 else { throw HuaweiProtocolError.malformed("negotiated slice size must be positive") }
         negotiatedSliceSize = size
         try commandSession?.setSliceSize(size)
@@ -491,7 +389,7 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
 
     /// Sends one request and waits for the matching service/command response. The caller must
     /// keep only one request outstanding, matching Gadgetbridge's serialized Huawei request queue.
-    func request(serviceID: UInt8, commandID: UInt8, payload: Data) throws -> HuaweiMessage {
+    public func request(serviceID: UInt8, commandID: UInt8, payload: Data) throws -> HuaweiMessage {
         guard let channel, channel.isOpen() else { throw BluetoothClientError.channelClosed }
         if commandSession == nil {
             commandSession = HuaweiCommandSession(
@@ -503,11 +401,11 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         return try commandSession!.request(serviceID: serviceID, commandID: commandID, payload: payload)
     }
 
-    func write(_ bytes: Data) throws {
+    public func write(_ bytes: Data) throws {
         try write(bytes, until: ProcessInfo.processInfo.systemUptime + timeout)
     }
 
-    func write(_ bytes: Data, until deadline: TimeInterval) throws {
+    public func write(_ bytes: Data, until deadline: TimeInterval) throws {
         guard let channel, channel.isOpen(), !isClosed else { throw BluetoothClientError.channelClosed }
         let mtu = Int(channel.getMTU())
         guard mtu > 0 else { throw HuaweiProtocolError.malformed("RFCOMM reported a zero-byte MTU") }
@@ -541,7 +439,7 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         }
     }
 
-    func read(until deadline: TimeInterval) throws -> Data? {
+    public func read(until deadline: TimeInterval) throws -> Data? {
         if !receivedChunks.isEmpty {
             let data = receivedChunks.removeFirst()
             receivedByteCount -= data.count
@@ -563,7 +461,7 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         return data
     }
 
-    func close() {
+    public func close() {
         guard !isClosed else { return }
         isClosed = true
         commandSession?.close()
@@ -608,26 +506,26 @@ final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
 
 /// Explicit Objective-C protocol conformance ensures IOBluetooth sees the callback selector
 /// it documents (`sdpQueryComplete:status:`). Kept strongly by the session while waiting.
-final class BluetoothSDPQueryDelegate: NSObject, IOBluetoothDeviceAsyncCallbacks {
+public final class BluetoothSDPQueryDelegate: NSObject, IOBluetoothDeviceAsyncCallbacks {
     private let lifecycle: BluetoothSDPQueryLifecycle
 
-    init(lifecycle: BluetoothSDPQueryLifecycle) {
+    public init(lifecycle: BluetoothSDPQueryLifecycle) {
         self.lifecycle = lifecycle
     }
 
-    @objc func sdpQueryComplete(_ device: IOBluetoothDevice, status: IOReturn) {
+    public func sdpQueryComplete(_ device: IOBluetoothDevice, status: IOReturn) {
         _ = lifecycle.complete(status: status)
     }
 
-    @objc func remoteNameRequestComplete(_ device: IOBluetoothDevice, status: IOReturn) {}
+    public func remoteNameRequestComplete(_ device: IOBluetoothDevice, status: IOReturn) {}
 
-    @objc func connectionComplete(_ device: IOBluetoothDevice, status: IOReturn) {}
+    public func connectionComplete(_ device: IOBluetoothDevice, status: IOReturn) {}
 }
 
 /// Thread-safe, one-shot SDP callback state. A timeout wins atomically against any later
 /// callback, so stale callbacks cannot change the result of an already-failed discovery.
-final class BluetoothSDPQueryLifecycle {
-    enum Snapshot: Equatable {
+public final class BluetoothSDPQueryLifecycle {
+    public enum Snapshot: Equatable {
         case pending
         case completed(IOReturn)
         case timedOut
@@ -636,13 +534,15 @@ final class BluetoothSDPQueryLifecycle {
     private let lock = NSLock()
     private var state: Snapshot = .pending
 
-    var snapshot: Snapshot {
+    public init() {}
+
+    public var snapshot: Snapshot {
         lock.lock()
         defer { lock.unlock() }
         return state
     }
 
-    var isTerminal: Bool {
+    public var isTerminal: Bool {
         switch snapshot {
         case .pending: return false
         case .completed, .timedOut: return true
@@ -650,7 +550,7 @@ final class BluetoothSDPQueryLifecycle {
     }
 
     @discardableResult
-    func complete(status: IOReturn) -> Bool {
+    public func complete(status: IOReturn) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard case .pending = state else { return false }
@@ -659,7 +559,7 @@ final class BluetoothSDPQueryLifecycle {
     }
 
     @discardableResult
-    func timeout() -> Bool {
+    public func timeout() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard case .pending = state else { return false }
@@ -672,26 +572,26 @@ private final class RFCOMMWriteContext {
     private let lock = NSLock()
     private var completionStatus: IOReturn?
     private var completionFinished = false
-    let buffer: UnsafeMutableRawPointer
+    public let buffer: UnsafeMutableRawPointer
 
-    var status: IOReturn? {
+    public var status: IOReturn? {
         lock.lock()
         defer { lock.unlock() }
         return completionStatus
     }
 
-    var isCompleted: Bool {
+    public var isCompleted: Bool {
         lock.lock()
         defer { lock.unlock() }
         return completionFinished
     }
 
-    init(bytes: Data) {
+    public init(bytes: Data) {
         buffer = .allocate(byteCount: bytes.count, alignment: 1)
         bytes.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), count: bytes.count)
     }
 
-    func complete(status: IOReturn) {
+    public func complete(status: IOReturn) {
         lock.lock()
         completionStatus = status
         completionFinished = true

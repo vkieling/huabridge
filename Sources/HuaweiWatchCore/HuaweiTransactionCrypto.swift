@@ -2,7 +2,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 
-enum HuaweiTransactionCryptoError: Error, LocalizedError, Equatable {
+public enum HuaweiTransactionCryptoError: Error, LocalizedError, Equatable {
     case unsupportedEncryptionMethod(UInt8)
     case invalidKeyLength
     case invalidIVLength
@@ -10,7 +10,7 @@ enum HuaweiTransactionCryptoError: Error, LocalizedError, Equatable {
     case cryptographicOperationFailed
     case invalidBluetoothAddress
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .unsupportedEncryptionMethod(let method):
             return String(format: "Unsupported Huawei encryption method 0x%02x.", method)
@@ -23,7 +23,7 @@ enum HuaweiTransactionCryptoError: Error, LocalizedError, Equatable {
     }
 }
 
-enum HuaweiEncryptionMethod: UInt8 {
+public enum HuaweiEncryptionMethod: UInt8 {
     case aesCBC = 0x00
     case aesGCM = 0x01
 }
@@ -31,8 +31,8 @@ enum HuaweiEncryptionMethod: UInt8 {
 /// Transaction and bonding crypto matching Gadgetbridge's HuaweiCrypto/HuaweiTLV envelope.
 /// All APIs are deterministic when the caller injects the IV; production IV generation uses
 /// SecRandomCopyBytes through HuaweiSecureRandom.
-enum HuaweiTransactionCrypto {
-    static func encryptEnvelope(
+public enum HuaweiTransactionCrypto {
+    public static func encryptEnvelope(
         plaintext: Data,
         key: Data,
         method: UInt8,
@@ -46,7 +46,7 @@ enum HuaweiTransactionCrypto {
         ])
     }
 
-    static func decryptEnvelope(payload: Data, key: Data, method: UInt8) throws -> Data {
+    public static func decryptEnvelope(payload: Data, key: Data, method: UInt8) throws -> Data {
         let fields: HuaweiTLV
         do {
             fields = try HuaweiTLV.parse(payload)
@@ -63,20 +63,20 @@ enum HuaweiTransactionCrypto {
         return try decrypt(ciphertext, key: key, method: method, iv: iv)
     }
 
-    static func encrypt(_ plaintext: Data, key: Data, method: UInt8, iv: Data) throws -> Data {
+    public static func encrypt(_ plaintext: Data, key: Data, method: UInt8, iv: Data) throws -> Data {
         try crypt(plaintext, key: key, method: method, iv: iv, operation: CCOperation(kCCEncrypt))
     }
 
-    static func decrypt(_ ciphertext: Data, key: Data, method: UInt8, iv: Data) throws -> Data {
+    public static func decrypt(_ ciphertext: Data, key: Data, method: UInt8, iv: Data) throws -> Data {
         try crypt(ciphertext, key: key, method: method, iv: iv, operation: CCOperation(kCCDecrypt))
     }
 
-    static func decryptPIN(ciphertext: Data, iv: Data, authVersion: UInt8, method: UInt8) throws -> Data {
+    public static func decryptPIN(ciphertext: Data, iv: Data, authVersion: UInt8, method: UInt8) throws -> Data {
         try validateAuthVersion(authVersion)
         return try decrypt(ciphertext, key: digestSecret(for: authVersion), method: method, iv: iv)
     }
 
-    static func nextIV(
+    public static func nextIV(
         counter: UInt32,
         supportType: UInt8,
         random: (Int) throws -> Data = { try HuaweiSecureRandom.bytes(count: $0) }
@@ -100,7 +100,7 @@ enum HuaweiTransactionCrypto {
 
     /// Gadgetbridge's legacy/Lite bond-key derivation. This is not a client identity and must
     /// remain stored in the per-device credential slot, never be regenerated on reconnect.
-    static func deriveBondEncryptionKey(authVersion: UInt8, bluetoothAddress: String) throws -> Data {
+    public static func deriveBondEncryptionKey(authVersion: UInt8, bluetoothAddress: String) throws -> Data {
         try validateAuthVersion(authVersion)
         let compact = bluetoothAddress
             .replacingOccurrences(of: ":", with: "")
@@ -130,7 +130,7 @@ enum HuaweiTransactionCrypto {
         return Data(SHA256.hash(data: finalMixed).prefix(16))
     }
 
-    static func digestSecret(for authVersion: UInt8) throws -> Data {
+    public static func digestSecret(for authVersion: UInt8) throws -> Data {
         try validateAuthVersion(authVersion)
         switch authVersion {
         case 0x01, 0x04:

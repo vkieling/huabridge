@@ -2,10 +2,10 @@ import Foundation
 
 /// Opt-in (HUAWEI_FIT_TRACE=1) redacted wire trace on stderr: service/command, TLV tag/length
 /// pairs, and for JSON-bearing tags only the key names and value types. Never prints values.
-enum HuaweiTrace {
-    static let enabled = ProcessInfo.processInfo.environment["HUAWEI_FIT_TRACE"] == "1"
+public enum HuaweiTrace {
+    public static let enabled = ProcessInfo.processInfo.environment["HUAWEI_FIT_TRACE"] == "1"
 
-    static func log(_ direction: String, _ service: UInt8, _ command: UInt8, _ payload: Data) {
+    public static func log(_ direction: String, _ service: UInt8, _ command: UInt8, _ payload: Data) {
         guard enabled else { return }
         var line = String(format: "[trace] %@ %02x/%02x len=%d", direction, service, command, payload.count)
         guard let tlv = try? HuaweiTLV.parse(payload) else {

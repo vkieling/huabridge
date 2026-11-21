@@ -1,6 +1,6 @@
 import Foundation
 
-enum HuaweiCapabilityError: Error, LocalizedError, Equatable {
+public enum HuaweiCapabilityError: Error, LocalizedError, Equatable {
     case missingServiceList
     case malformedServiceList
     case serviceNotAdvertised(UInt8)
@@ -9,7 +9,7 @@ enum HuaweiCapabilityError: Error, LocalizedError, Equatable {
     case expandedCapabilitiesUnavailable
     case malformedExpandedCapabilities
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .missingServiceList: return "The watch did not return its supported-service list."
         case .malformedServiceList: return "The watch returned an invalid supported-service list."
@@ -24,19 +24,19 @@ enum HuaweiCapabilityError: Error, LocalizedError, Equatable {
     }
 }
 
-struct HuaweiDiscoveredCapabilities: Equatable {
-    let accountCapabilities: HuaweiAccountCapabilities
-    let supportsExpandedCapabilities: Bool
+public struct HuaweiDiscoveredCapabilities: Equatable {
+    public let accountCapabilities: HuaweiAccountCapabilities
+    public let supportsExpandedCapabilities: Bool
 }
 
 /// Read-only capability request/response codecs for the subset required by same-account pairing.
 /// The service and command order matches Gadgetbridge's DeviceConfig capability tables.
-enum HuaweiCapabilityDiscovery {
-    static let supportedServicesCommand: UInt8 = 0x02
-    static let supportedCommandsCommand: UInt8 = 0x03
-    static let expandCapabilitiesCommand: UInt8 = 0x37
+public enum HuaweiCapabilityDiscovery {
+    public static let supportedServicesCommand: UInt8 = 0x02
+    public static let supportedCommandsCommand: UInt8 = 0x03
+    public static let expandCapabilitiesCommand: UInt8 = 0x37
 
-    static let knownServices: [UInt8] = [
+    public static let knownServices: [UInt8] = [
         0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
         0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14,
         0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1d, 0x20,
@@ -44,16 +44,16 @@ enum HuaweiCapabilityDiscovery {
         0x30, 0x32, 0x33, 0x34, 0x35,
     ]
 
-    static let knownCommandsByService: [UInt8: [UInt8]] = [
+    public static let knownCommandsByService: [UInt8: [UInt8]] = [
         0x01: [0x04, 0x07, 0x08, 0x09, 0x0a, 0x0d, 0x0e, 0x10, 0x11, 0x12, 0x13, 0x14, 0x1b, 0x1a, 0x1d, 0x21, 0x22, 0x23, 0x24, 0x29, 0x2a, 0x2b, 0x32, 0x2e, 0x31, 0x30, 0x35, 0x36, 0x37, 0x2f],
         0x1a: [0x01, 0x03, 0x07, 0x05, 0x06],
     ]
 
-    static func supportedServicesRequestPayload() -> Data {
+    public static func supportedServicesRequestPayload() -> Data {
         HuaweiTLV.encode([(0x01, Data(knownServices))])
     }
 
-    static func parseSupportedServices(_ payload: Data) throws -> Set<UInt8> {
+    public static func parseSupportedServices(_ payload: Data) throws -> Set<UInt8> {
         let tlv = try HuaweiTLV.parse(payload)
         let values = tlv.allValues(for: 0x02)
         guard values.count == 1, let bitmap = values.first else {
@@ -69,7 +69,7 @@ enum HuaweiCapabilityDiscovery {
         return supported
     }
 
-    static func supportedCommandsRequestPayload(for services: [UInt8]) throws -> Data {
+    public static func supportedCommandsRequestPayload(for services: [UInt8]) throws -> Data {
         guard !services.isEmpty else {
             throw HuaweiCapabilityError.malformedCommandList("no services were requested")
         }
@@ -84,7 +84,7 @@ enum HuaweiCapabilityDiscovery {
         return HuaweiTLV.encode([(0x81, HuaweiTLV.encode(entries))])
     }
 
-    static func parseSupportedCommands(_ payload: Data, requestedServices: [UInt8]) throws -> [UInt8: Set<UInt8>] {
+    public static func parseSupportedCommands(_ payload: Data, requestedServices: [UInt8]) throws -> [UInt8: Set<UInt8>] {
         let outer = try HuaweiTLV.parse(payload)
         let containers = outer.allValues(for: 0x81)
         guard containers.count == 1, let container = containers.first else {
@@ -128,11 +128,11 @@ enum HuaweiCapabilityDiscovery {
         return result
     }
 
-    static func expandCapabilitiesRequestPayload() -> Data {
+    public static func expandCapabilitiesRequestPayload() -> Data {
         HuaweiTLV.encodeEmptyTags([0x01])
     }
 
-    static func parseExpandedCapabilities(_ payload: Data) throws -> Set<UInt16> {
+    public static func parseExpandedCapabilities(_ payload: Data) throws -> Set<UInt16> {
         let tlv = try HuaweiTLV.parse(payload)
         let values = tlv.allValues(for: 0x01)
         guard values.count == 1, let bitmap = values.first, !bitmap.isEmpty else {
@@ -148,7 +148,7 @@ enum HuaweiCapabilityDiscovery {
         return result
     }
 
-    static func discover(
+    public static func discover(
         servicePayload: Data,
         commandPayload: Data,
         expandedPayload: Data?

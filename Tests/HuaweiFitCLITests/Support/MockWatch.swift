@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+@testable import HuaweiWatchCore
+@testable import HuaweiWatchData
+@testable import HuaweiWatchMacBT
 @testable import HuaweiFitCLI
 
 final class ManualHuaweiClock: HuaweiClock {

@@ -1,10 +1,10 @@
 import Foundation
 
-enum HuaweiAccountSourceError: Error, LocalizedError, Equatable {
+public enum HuaweiAccountSourceError: Error, LocalizedError, Equatable {
     case notConfigured
     case invalidValue(source: String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .notConfigured:
             return "No Huawei user ID found. Set HUAWEI_USER_ID in the environment or in a .env file in the current directory (or a parent)."
@@ -16,16 +16,16 @@ enum HuaweiAccountSourceError: Error, LocalizedError, Equatable {
 
 /// The Huawei user ID comes from `HUAWEI_USER_ID`: the process environment first, otherwise the
 /// nearest `.env` walking up from the current directory. The value is never printed unmasked.
-enum HuaweiAccountSource {
-    static let key = "HUAWEI_USER_ID"
+public enum HuaweiAccountSource {
+    public static let key = "HUAWEI_USER_ID"
 
-    struct Resolved: Equatable {
-        let accountID: String
+    public struct Resolved: Equatable {
+        public let accountID: String
         /// "environment" or the `.env` path it was read from.
-        let source: String
+        public let source: String
     }
 
-    static func resolve(
+    public static func resolve(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         startDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     ) throws -> Resolved {
@@ -48,7 +48,7 @@ enum HuaweiAccountSource {
 
     /// Minimal dotenv reading: `KEY=value` or `export KEY=value`, optional matching quotes,
     /// `#` comment lines and trailing ` #` comments ignored. Other lines are skipped.
-    static func value(in contents: String) -> String? {
+    public static func value(in contents: String) -> String? {
         for rawLine in contents.split(whereSeparator: \.isNewline) {
             var line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }

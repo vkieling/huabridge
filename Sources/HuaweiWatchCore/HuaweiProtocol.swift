@@ -1,11 +1,11 @@
 import Foundation
 
-enum HuaweiProtocolError: Error, LocalizedError, Equatable {
+public enum HuaweiProtocolError: Error, LocalizedError, Equatable {
     case malformed(String)
     case unsupported(String)
     case checksum(expected: UInt16, actual: UInt16)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .malformed(let message): return "Malformed Huawei packet: \(message)"
         case .unsupported(let message): return "Unsupported Huawei packet: \(message)"
@@ -15,9 +15,9 @@ enum HuaweiProtocolError: Error, LocalizedError, Equatable {
     }
 }
 
-enum HuaweiCRC16 {
+public enum HuaweiCRC16 {
     /// Matches Gadgetbridge CheckSums.getCRC16(data, 0x0000).
-    static func calculate(_ bytes: some Sequence<UInt8>, initialValue: UInt16 = 0) -> UInt16 {
+    public static func calculate(_ bytes: some Sequence<UInt8>, initialValue: UInt16 = 0) -> UInt16 {
         var crc = UInt32(initialValue)
         for byte in bytes {
             crc = ((crc >> 8) | (crc << 8)) & 0xffff
@@ -30,18 +30,18 @@ enum HuaweiCRC16 {
     }
 }
 
-struct HuaweiTLV {
+public struct HuaweiTLV {
     private(set) var values: [(tag: UInt8, value: Data)] = []
 
-    func firstValue(for tag: UInt8) -> Data? {
+    public func firstValue(for tag: UInt8) -> Data? {
         values.first(where: { $0.tag == tag })?.value
     }
 
-    func allValues(for tag: UInt8) -> [Data] {
+    public func allValues(for tag: UInt8) -> [Data] {
         values.filter { $0.tag == tag }.map(\.value)
     }
 
-    static func parse(_ data: Data, maximumValueLength: Int = 1_048_576) throws -> HuaweiTLV {
+    public static func parse(_ data: Data, maximumValueLength: Int = 1_048_576) throws -> HuaweiTLV {
         var result = HuaweiTLV()
         let bytes = [UInt8](data)
         var offset = 0
@@ -62,11 +62,11 @@ struct HuaweiTLV {
         return result
     }
 
-    static func encodeEmptyTags(_ tags: [UInt8]) -> Data {
+    public static func encodeEmptyTags(_ tags: [UInt8]) -> Data {
         encode(tags.map { (tag: $0, value: Data()) })
     }
 
-    static func encode(_ fields: [(tag: UInt8, value: Data)]) -> Data {
+    public static func encode(_ fields: [(tag: UInt8, value: Data)]) -> Data {
         var data = Data()
         for field in fields {
             data.append(field.tag)
@@ -76,7 +76,7 @@ struct HuaweiTLV {
         return data
     }
 
-    static func encodeString(_ value: String) -> Data {
+    public static func encodeString(_ value: String) -> Data {
         Data(value.utf8)
     }
 
@@ -123,10 +123,10 @@ struct HuaweiTLV {
     }
 }
 
-enum HuaweiFrameEncoder {
+public enum HuaweiFrameEncoder {
     /// Encodes one Huawei message, splitting its service/command/payload body into
     /// protocol fragments when it exceeds the negotiated per-frame content size.
-    static func encode(serviceID: UInt8, commandID: UInt8, payload: Data, sliceSize: Int = 244) throws -> [Data] {
+    public static func encode(serviceID: UInt8, commandID: UInt8, payload: Data, sliceSize: Int = 244) throws -> [Data] {
         guard sliceSize > 0 else {
             throw HuaweiProtocolError.malformed("slice size must be positive")
         }
@@ -177,15 +177,15 @@ enum HuaweiFrameEncoder {
     }
 }
 
-struct HuaweiMessage: Equatable {
-    let serviceID: UInt8
-    let commandID: UInt8
-    let payload: Data
+public struct HuaweiMessage: Equatable {
+    public let serviceID: UInt8
+    public let commandID: UInt8
+    public let payload: Data
     /// Full wire bytes, including CRC; captured only when the user explicitly opts in.
-    let wireData: Data
+    public let wireData: Data
 }
 
-struct HuaweiFrameDecoder {
+public struct HuaweiFrameDecoder {
     private static let maximumFrameLength = 1_048_576
     private static let maximumMessageLength = 1_048_576
 
@@ -194,7 +194,7 @@ struct HuaweiFrameDecoder {
     private var fragmentWireData = Data()
     private var nextFragmentFlag: UInt8 = 0
 
-    mutating func append(_ incoming: Data) throws -> [HuaweiMessage] {
+    public mutating func append(_ incoming: Data) throws -> [HuaweiMessage] {
         guard input.count + incoming.count <= Self.maximumFrameLength * 2 else {
             throw HuaweiProtocolError.malformed("receive buffer exceeded the configured limit")
         }
@@ -310,8 +310,8 @@ struct HuaweiFrameDecoder {
     }
 }
 
-enum HuaweiLinkParameters {
-    static func request() -> Data {
+public enum HuaweiLinkParameters {
+    public static func request() -> Data {
         let payload = HuaweiTLV.encodeEmptyTags([0x01, 0x02, 0x03, 0x04])
         var frame = Data([0x5a, 0x00, UInt8(3 + payload.count), 0x00, 0x01, 0x01])
         frame.append(payload)
@@ -321,7 +321,7 @@ enum HuaweiLinkParameters {
         return frame
     }
 
-    static func parse(_ payload: Data) throws -> [String: Any] {
+    public static func parse(_ payload: Data) throws -> [String: Any] {
         let tlv = try HuaweiTLV.parse(payload)
         var result: [String: Any] = [:]
 
@@ -357,7 +357,7 @@ enum HuaweiLinkParameters {
         return result
     }
 
-    static func parseTyped(_ payload: Data) throws -> HuaweiLinkParametersValue {
+    public static func parseTyped(_ payload: Data) throws -> HuaweiLinkParametersValue {
         let tlv = try HuaweiTLV.parse(payload)
         guard let authData = try uniqueValue(0x05, in: tlv), authData.count == 18 else {
             throw HuaweiProtocolError.malformed("link-parameters authentication field must contain a version and exactly 16 nonce bytes")
@@ -412,15 +412,15 @@ enum HuaweiLinkParameters {
     }
 }
 
-struct HuaweiLinkParametersValue: Equatable {
-    let protocolVersion: UInt8?
-    let sliceSize: UInt16?
-    let mtu: UInt16?
-    let interval: UInt16?
-    let authVersion: UInt8
-    let serverNonce: Data
-    let deviceSupportType: UInt8?
-    let authenticationAlgorithm: UInt8?
-    let bondState: UInt8?
-    let encryptionMethod: UInt8?
+public struct HuaweiLinkParametersValue: Equatable {
+    public let protocolVersion: UInt8?
+    public let sliceSize: UInt16?
+    public let mtu: UInt16?
+    public let interval: UInt16?
+    public let authVersion: UInt8
+    public let serverNonce: Data
+    public let deviceSupportType: UInt8?
+    public let authenticationAlgorithm: UInt8?
+    public let bondState: UInt8?
+    public let encryptionMethod: UInt8?
 }

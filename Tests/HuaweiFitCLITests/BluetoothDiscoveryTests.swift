@@ -1,6 +1,9 @@
 import IOBluetooth
 import XCTest
 @testable import HuaweiFitCLI
+@testable import HuaweiWatchCore
+@testable import HuaweiWatchData
+@testable import HuaweiWatchMacBT
 
 final class BluetoothDiscoveryTests: XCTestCase {
     func testSDPDelegateExposesAppleDocumentedObjectiveCSelector() throws {

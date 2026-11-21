@@ -1,6 +1,9 @@
 import Foundation
 import XCTest
 @testable import HuaweiFitCLI
+@testable import HuaweiWatchCore
+@testable import HuaweiWatchData
+@testable import HuaweiWatchMacBT
 
 final class TransactionCryptoTests: XCTestCase {
     func testAESCBCAgainstNISTBlockAndPKCS7RoundTrip() throws {

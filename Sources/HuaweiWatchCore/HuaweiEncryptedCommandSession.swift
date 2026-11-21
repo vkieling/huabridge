@@ -1,13 +1,13 @@
 import Foundation
 
-enum HuaweiResponseProtection {
+public enum HuaweiResponseProtection {
     case allowPlaintext
     case requireEncrypted
 }
 
 /// Adds the Huawei transaction TLV envelope above the byte-framing session. Handshake packets
 /// remain explicitly clear; callers must opt into encrypted transactions command by command.
-final class HuaweiEncryptedCommandSession {
+public final class HuaweiEncryptedCommandSession {
     private let wire: HuaweiCommandSession
     private let key: Data
     private let encryptionMethod: UInt8
@@ -15,7 +15,7 @@ final class HuaweiEncryptedCommandSession {
     private let random: (Int) throws -> Data
     private var encryptionCounter: UInt32
 
-    init(
+    public init(
         wire: HuaweiCommandSession,
         key: Data,
         encryptionMethod: UInt8,
@@ -35,7 +35,7 @@ final class HuaweiEncryptedCommandSession {
         self.random = random
     }
 
-    func request(
+    public func request(
         serviceID: UInt8,
         commandID: UInt8,
         payload: Data,
@@ -105,7 +105,7 @@ final class HuaweiEncryptedCommandSession {
         }
     }
 
-    func close() {
+    public func close() {
         wire.close()
     }
 }

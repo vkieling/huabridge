@@ -2,16 +2,16 @@ import Foundation
 import Security
 import CryptoKit
 
-struct HuaweiClientIdentity: Codable, Equatable {
-    let syntheticAddress: String
-    let serial: String
-    let androidID: String
+public struct HuaweiClientIdentity: Codable, Equatable {
+    public let syntheticAddress: String
+    public let serial: String
+    public let androidID: String
 
-    static func generate() throws -> HuaweiClientIdentity {
+    public static func generate() throws -> HuaweiClientIdentity {
         try make(addressSuffix: HuaweiSecureRandom.bytes(count: 3), androidIDBytes: HuaweiSecureRandom.bytes(count: 16))
     }
 
-    static func make(addressSuffix: Data, androidIDBytes: Data) throws -> HuaweiClientIdentity {
+    public static func make(addressSuffix: Data, androidIDBytes: Data) throws -> HuaweiClientIdentity {
         guard addressSuffix.count == 3, androidIDBytes.count == 16 else {
             throw HuaweiCredentialStoreError.invalidClientIdentity
         }
@@ -22,11 +22,11 @@ struct HuaweiClientIdentity: Codable, Equatable {
         return HuaweiClientIdentity(syntheticAddress: address, serial: serial, androidID: androidID)
     }
 
-    var securityNegotiationUUID: Data { Data(androidID.utf8) }
-    var bondAddress: Data { Data(syntheticAddress.utf8) }
-    var bondSerial: Data { Data(serial.utf8) }
+    public var securityNegotiationUUID: Data { Data(androidID.utf8) }
+    public var bondAddress: Data { Data(syntheticAddress.utf8) }
+    public var bondSerial: Data { Data(serial.utf8) }
 
-    func validate() throws {
+    public func validate() throws {
         let addressBytes = Array(syntheticAddress.utf8)
         let serialBytes = Array(serial.utf8)
         let androidBytes = Array(androidID.utf8)
@@ -44,14 +44,14 @@ struct HuaweiClientIdentity: Codable, Equatable {
     }
 }
 
-enum HuaweiCredentialSlot: String, CaseIterable {
+public enum HuaweiCredentialSlot: String, CaseIterable {
     case clientIdentity = "client-identity"
     case persistentAuthCredential = "persistent-auth-credential"
     case pendingAuthCredential = "pending-auth-credential"
     case peerAuthIdentity = "peer-auth-identity"
 }
 
-enum HuaweiCredentialLifecycleError: Error, LocalizedError, Equatable {
+public enum HuaweiCredentialLifecycleError: Error, LocalizedError, Equatable {
     case accountMismatch
     case credentialAlreadyVerified
     case authenticationModeUnavailable
@@ -61,7 +61,7 @@ enum HuaweiCredentialLifecycleError: Error, LocalizedError, Equatable {
     case noPendingCredential
     case invalidCredentialRecord
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .accountMismatch: return "The stored Huawei credential belongs to a different configured account; reconnect stopped."
         case .credentialAlreadyVerified: return "A verified Huawei credential already exists; use reconnect instead of starting another bind."
@@ -75,34 +75,34 @@ enum HuaweiCredentialLifecycleError: Error, LocalizedError, Equatable {
     }
 }
 
-enum HuaweiCredentialPromotionEvidence: Equatable {
+public enum HuaweiCredentialPromotionEvidence: Equatable {
     /// The classic shared-HiChain bind exchange completed after both peer proofs were verified.
     case classicHiChainBindProofsVerified
 }
 
-struct HuaweiStoredAuthenticationMode: Codable, Equatable {
-    let path: HuaweiAuthenticationPath
-    let supportType: UInt8
-    let authenticationMode: UInt8
+public struct HuaweiStoredAuthenticationMode: Codable, Equatable {
+    public let path: HuaweiAuthenticationPath
+    public let supportType: UInt8
+    public let authenticationMode: UInt8
 }
 
 private struct HuaweiCredentialRecord: Codable {
-    let version: Int
-    let accountFingerprint: String
-    let credential: Data
-    let authenticationMode: HuaweiStoredAuthenticationMode?
+    public let version: Int
+    public let accountFingerprint: String
+    public let credential: Data
+    public let authenticationMode: HuaweiStoredAuthenticationMode?
 }
 
 /// Account-scoped credential lifecycle over the injected store. Verified credentials are never
 /// overwritten at bind start; a pending record survives interruptions until explicitly promoted.
-struct HuaweiCredentialLifecycle {
+public struct HuaweiCredentialLifecycle {
     private let store: HuaweiCredentialStore
 
-    init(store: HuaweiCredentialStore) {
+    public init(store: HuaweiCredentialStore) {
         self.store = store
     }
 
-    func verifiedCredential(accountID: String, deviceAddress: String) throws -> Data? {
+    public func verifiedCredential(accountID: String, deviceAddress: String) throws -> Data? {
         guard let encoded = try store.read(.persistentAuthCredential, deviceAddress: deviceAddress) else {
             return nil
         }
@@ -113,7 +113,7 @@ struct HuaweiCredentialLifecycle {
         return record.credential
     }
 
-    func beginRegistration(
+    public func beginRegistration(
         credential: Data,
         accountID: String,
         deviceAddress: String,
@@ -140,7 +140,7 @@ struct HuaweiCredentialLifecycle {
         try store.write(try JSONEncoder().encode(record), to: .pendingAuthCredential, deviceAddress: deviceAddress)
     }
 
-    func replacePending(credential: Data, accountID: String, deviceAddress: String) throws {
+    public func replacePending(credential: Data, accountID: String, deviceAddress: String) throws {
         guard !credential.isEmpty,
               let encoded = try store.read(.pendingAuthCredential, deviceAddress: deviceAddress) else {
             throw HuaweiCredentialLifecycleError.noPendingCredential
@@ -158,7 +158,7 @@ struct HuaweiCredentialLifecycle {
         try store.write(try JSONEncoder().encode(updated), to: .pendingAuthCredential, deviceAddress: deviceAddress)
     }
 
-    func promotePending(
+    public func promotePending(
         accountID: String,
         deviceAddress: String,
         evidence: HuaweiCredentialPromotionEvidence
@@ -186,7 +186,7 @@ struct HuaweiCredentialLifecycle {
         return record.credential
     }
 
-    func pendingCredential(accountID: String, deviceAddress: String) throws -> Data? {
+    public func pendingCredential(accountID: String, deviceAddress: String) throws -> Data? {
         guard let encoded = try store.read(.pendingAuthCredential, deviceAddress: deviceAddress) else {
             return nil
         }
@@ -197,7 +197,7 @@ struct HuaweiCredentialLifecycle {
         return record.credential
     }
 
-    func pendingAuthenticationMode(accountID: String, deviceAddress: String) throws -> HuaweiStoredAuthenticationMode? {
+    public func pendingAuthenticationMode(accountID: String, deviceAddress: String) throws -> HuaweiStoredAuthenticationMode? {
         guard let encoded = try store.read(.pendingAuthCredential, deviceAddress: deviceAddress) else {
             return nil
         }
@@ -208,7 +208,7 @@ struct HuaweiCredentialLifecycle {
         return record.authenticationMode
     }
 
-    func verifiedAuthenticationMode(accountID: String, deviceAddress: String) throws -> HuaweiStoredAuthenticationMode? {
+    public func verifiedAuthenticationMode(accountID: String, deviceAddress: String) throws -> HuaweiStoredAuthenticationMode? {
         guard let encoded = try store.read(.persistentAuthCredential, deviceAddress: deviceAddress) else {
             return nil
         }
@@ -235,19 +235,19 @@ struct HuaweiCredentialLifecycle {
     }
 }
 
-protocol HuaweiCredentialStore {
+public protocol HuaweiCredentialStore {
     func read(_ slot: HuaweiCredentialSlot, deviceAddress: String?) throws -> Data?
     func write(_ value: Data, to slot: HuaweiCredentialSlot, deviceAddress: String?) throws
     func delete(_ slot: HuaweiCredentialSlot, deviceAddress: String?) throws
 }
 
-enum HuaweiCredentialStoreError: Error, LocalizedError, Equatable {
+public enum HuaweiCredentialStoreError: Error, LocalizedError, Equatable {
     case keychain(operation: String, status: OSStatus)
     case missingDeviceAddress
     case invalidDeviceAddress
     case invalidClientIdentity
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .keychain(let operation, let status):
             return String(format: "macOS Keychain %@ failed (status %d).", operation, status)
@@ -258,10 +258,12 @@ enum HuaweiCredentialStoreError: Error, LocalizedError, Equatable {
     }
 }
 
-struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
-    static let service = "org.huawei-fit-cli.credentials"
+public struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
+    public static let service = "org.huawei-fit-cli.credentials"
 
-    func read(_ slot: HuaweiCredentialSlot, deviceAddress: String? = nil) throws -> Data? {
+    public init() {}
+
+    public func read(_ slot: HuaweiCredentialSlot, deviceAddress: String? = nil) throws -> Data? {
         let account = try keychainAccount(for: slot, deviceAddress: deviceAddress)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -279,7 +281,7 @@ struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
         return data
     }
 
-    func write(_ value: Data, to slot: HuaweiCredentialSlot, deviceAddress: String? = nil) throws {
+    public func write(_ value: Data, to slot: HuaweiCredentialSlot, deviceAddress: String? = nil) throws {
         let account = try keychainAccount(for: slot, deviceAddress: deviceAddress)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -304,7 +306,7 @@ struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
         }
     }
 
-    func delete(_ slot: HuaweiCredentialSlot, deviceAddress: String? = nil) throws {
+    public func delete(_ slot: HuaweiCredentialSlot, deviceAddress: String? = nil) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
@@ -316,7 +318,7 @@ struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
         }
     }
 
-    func clientIdentity(deviceAddress: String) throws -> HuaweiClientIdentity? {
+    public func clientIdentity(deviceAddress: String) throws -> HuaweiClientIdentity? {
         guard let data = try read(.clientIdentity, deviceAddress: deviceAddress) else { return nil }
         guard let identity = try? JSONDecoder().decode(HuaweiClientIdentity.self, from: data) else {
             throw HuaweiCredentialStoreError.invalidClientIdentity
@@ -325,7 +327,7 @@ struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
         return identity
     }
 
-    func saveClientIdentity(_ identity: HuaweiClientIdentity, deviceAddress: String) throws {
+    public func saveClientIdentity(_ identity: HuaweiClientIdentity, deviceAddress: String) throws {
         try identity.validate()
         let data = try JSONEncoder().encode(identity)
         try write(data, to: .clientIdentity, deviceAddress: deviceAddress)

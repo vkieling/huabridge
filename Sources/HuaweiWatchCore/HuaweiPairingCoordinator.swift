@@ -1,6 +1,6 @@
 import Foundation
 
-enum HuaweiPairingStage: String, Equatable {
+public enum HuaweiPairingStage: String, Equatable {
     case connected
     case linkParameters
     case deviceStatus
@@ -13,21 +13,13 @@ enum HuaweiPairingStage: String, Equatable {
     case disconnected
 }
 
-enum HuaweiPairingIntent: Equatable {
-    case firstBind
-    case reconnect
-    /// Classic HiChain only: op 1 already issued an authToken (saved as pending) but the op-2
-    /// bind was interrupted. Resume with op 2 using that token — Gadgetbridge's ordinary
-    /// non-first connection — and promote only after its peer proofs verify. No PIN, no new op 1.
-    case resumeBind
-}
 
-enum HuaweiLegacyBondPolicy: Equatable {
+public enum HuaweiLegacyBondPolicy: Equatable {
     case required
     case notRequired
 }
 
-enum HuaweiPairingCoordinatorError: Error, LocalizedError, Equatable {
+public enum HuaweiPairingCoordinatorError: Error, LocalizedError, Equatable {
     case invalidTransition(from: HuaweiPairingStage, to: HuaweiPairingStage)
     case explicitConsentRequired
     case authenticationRequired
@@ -35,7 +27,7 @@ enum HuaweiPairingCoordinatorError: Error, LocalizedError, Equatable {
     case bondRequiredForReconnect
     case bondStatusDoesNotMatchIntent
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidTransition(let from, let to):
             return "Invalid Huawei pairing state transition: \(from.rawValue) → \(to.rawValue)."
@@ -48,11 +40,13 @@ enum HuaweiPairingCoordinatorError: Error, LocalizedError, Equatable {
     }
 }
 
-struct HuaweiPairingStateMachine: Equatable {
-    private(set) var stage: HuaweiPairingStage = .connected
-    private(set) var history: [HuaweiPairingStage] = [.connected]
+public struct HuaweiPairingStateMachine: Equatable {
+    public private(set) var stage: HuaweiPairingStage = .connected
+    public private(set) var history: [HuaweiPairingStage] = [.connected]
 
-    mutating func advance(to next: HuaweiPairingStage) throws {
+    public init() {}
+
+    public mutating func advance(to next: HuaweiPairingStage) throws {
         let allowed: [HuaweiPairingStage: Set<HuaweiPairingStage>] = [
             .connected: [.linkParameters],
             .linkParameters: [.deviceStatus],
@@ -72,28 +66,28 @@ struct HuaweiPairingStateMachine: Equatable {
         history.append(next)
     }
 
-    mutating func disconnectAfterFailure() {
+    public mutating func disconnectAfterFailure() {
         guard stage != .disconnected else { return }
         stage = .disconnected
         history.append(.disconnected)
     }
 }
 
-struct HuaweiAccountSubmissionReport: Equatable {
-    let assessment: HuaweiAccountResponseAssessment
-    let stage: HuaweiPairingStage
+public struct HuaweiAccountSubmissionReport: Equatable {
+    public let assessment: HuaweiAccountResponseAssessment
+    public let stage: HuaweiPairingStage
 }
 
-struct HuaweiAuthenticatedConnection {
-    let authenticationPath: HuaweiAuthenticationPath
-    let supportType: UInt8
-    let authenticationMode: UInt8
-    let authenticationVersion: UInt8
-    let encryptionMethod: UInt8
-    let transactionKey: Data
-    let encryptionCounter: UInt32
+public struct HuaweiAuthenticatedConnection {
+    public let authenticationPath: HuaweiAuthenticationPath
+    public let supportType: UInt8
+    public let authenticationMode: UInt8
+    public let authenticationVersion: UInt8
+    public let encryptionMethod: UInt8
+    public let transactionKey: Data
+    public let encryptionCounter: UInt32
 
-    func makeEncryptedSession(
+    public func makeEncryptedSession(
         wire: HuaweiCommandSession,
         random: @escaping (Int) throws -> Data = { try HuaweiSecureRandom.bytes(count: $0) }
     ) throws -> HuaweiEncryptedCommandSession {
@@ -108,10 +102,10 @@ struct HuaweiAuthenticatedConnection {
     }
 }
 
-enum HuaweiAuthenticationCoordinator {
+public enum HuaweiAuthenticationCoordinator {
     /// Runs the negotiated authentication branch only after explicit pairing/reconnect consent.
     /// It deliberately has no CLI entry point until Fit 4 parameters and branch evidence are known.
-    static func authenticate(
+    public static func authenticate(
         using session: HuaweiCommandSession,
         state: inout HuaweiPairingStateMachine,
         intent: HuaweiPairingIntent,
@@ -590,8 +584,8 @@ enum HuaweiAuthenticationCoordinator {
 
 /// Capability discovery and same-account submission after authentication. It has no settings,
 /// sync, reset, account-switch, or fallback command. Account receipt remains unclassified.
-enum HuaweiSameAccountPairingFlow {
-    static func discoverCapabilities(
+public enum HuaweiSameAccountPairingFlow {
+    public static func discoverCapabilities(
         using session: HuaweiEncryptedCommandSession,
         state: inout HuaweiPairingStateMachine,
         overallDeadline: TimeInterval? = nil
@@ -650,7 +644,7 @@ enum HuaweiSameAccountPairingFlow {
         }
     }
 
-    static func submitSameAccount(
+    public static func submitSameAccount(
         accountID: String,
         capabilities: HuaweiAccountCapabilities,
         using session: HuaweiEncryptedCommandSession,

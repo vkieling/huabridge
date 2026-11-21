@@ -1,21 +1,22 @@
 import Foundation
 
-protocol HuaweiClock {
+public protocol HuaweiClock {
     var now: TimeInterval { get }
 }
 
-struct SystemHuaweiClock: HuaweiClock {
-    var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+public struct SystemHuaweiClock: HuaweiClock {
+    public init() {}
+    public var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 }
 
-protocol HuaweiByteTransport: AnyObject {
+public protocol HuaweiByteTransport: AnyObject {
     func write(_ bytes: Data, until deadline: TimeInterval) throws
     /// Returns the next received byte chunk, or nil when the deadline expires.
     func read(until deadline: TimeInterval) throws -> Data?
     func close()
 }
 
-enum HuaweiCommandSessionError: Error, LocalizedError, Equatable {
+public enum HuaweiCommandSessionError: Error, LocalizedError, Equatable {
     case timeout
     case closed
     case transportReleased
@@ -27,7 +28,7 @@ enum HuaweiCommandSessionError: Error, LocalizedError, Equatable {
     case unexpectedMessage(service: UInt8, command: UInt8)
     case duplicateResponse
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .timeout: return "Timed out waiting for a Huawei response."
         case .closed: return "The Huawei transport is closed."
@@ -47,7 +48,7 @@ enum HuaweiCommandSessionError: Error, LocalizedError, Equatable {
 
 /// One-request-at-a-time Huawei framing, response routing, and deadline handling.
 /// It depends only on bytes, so tests can exercise this exact production session without Bluetooth.
-final class HuaweiCommandSession {
+public final class HuaweiCommandSession {
     // The transport is owned by its caller. A weak reference avoids a retain cycle when an
     // RFCOMM session owns this command session and also supplies the byte transport.
     private weak var transport: HuaweiByteTransport?
@@ -60,14 +61,14 @@ final class HuaweiCommandSession {
     private var attemptedRequestKeys: Set<Data> = []
     private(set) var sliceSize: Int
 
-    init(transport: HuaweiByteTransport, clock: HuaweiClock = SystemHuaweiClock(), timeout: TimeInterval, sliceSize: Int = 244) {
+    public init(transport: HuaweiByteTransport, clock: HuaweiClock = SystemHuaweiClock(), timeout: TimeInterval, sliceSize: Int = 244) {
         self.transport = transport
         self.clock = clock
         self.timeout = timeout
         self.sliceSize = sliceSize
     }
 
-    func setSliceSize(_ size: UInt16) throws {
+    public func setSliceSize(_ size: UInt16) throws {
         stateLock.lock()
         defer { stateLock.unlock() }
         guard !closed else { throw HuaweiCommandSessionError.closed }
@@ -75,7 +76,7 @@ final class HuaweiCommandSession {
         sliceSize = Int(size)
     }
 
-    func request(
+    public func request(
         serviceID: UInt8,
         commandID: UInt8,
         payload: Data,
@@ -179,9 +180,9 @@ final class HuaweiCommandSession {
     /// carry no state this CLI acts on. Anything not listed still stops the session.
     /// 0x01/0x3D WearStatus: pushed by the Watch Fit 4 right after the HiChain bind completes.
     /// 0x37/0x04 DataSync DictDataCommand: pushed by the Watch Fit 4 right after 0x1A/0x05.
-    static let ignorableUnsolicited: Set<[UInt8]> = [[0x01, 0x3d], [0x37, 0x04]]
+    public static let ignorableUnsolicited: Set<[UInt8]> = [[0x01, 0x3d], [0x37, 0x04]]
 
-    func close() {
+    public func close() {
         stateLock.lock()
         guard !closed else {
             stateLock.unlock()
