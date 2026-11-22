@@ -338,25 +338,34 @@ struct MusicCapabilities {
     current_music_count: Option<u32>,
 }
 
+/// Gadgetbridge `HuaweiMusicUtils.parseFormatBits`, reimplemented for the test decoder.
+fn format_names(bits: &[u8]) -> Vec<String> {
+    const TABLES: [&[&str]; 3] = [
+        &["mp3", "wav", "aac", "sbc", "msbc", "hwa", "cvsd"],
+        &["pcm", "ape", "m4a", "flac", "opus", "ogg", "butt"],
+        &["amr", "imy"],
+    ];
+    let mut names = Vec::new();
+    for (index, byte) in bits.iter().take(TABLES.len()).enumerate() {
+        for (bit, name) in TABLES[index].iter().enumerate() {
+            if byte & (1_u8 << bit) != 0 {
+                names.push((*name).to_owned());
+            }
+        }
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+    names
+}
+
 /// Port of `HuaweiMusicReader.infoParams`.
 fn decode_music_capabilities(payload: &[u8]) -> MusicCapabilities {
     let tlv = tlv(payload);
     let format_bits = tlv.first(0x03).map(<[u8]>::to_vec);
-    let names = ["mp3", "aac", "wav", "flac"];
     let formats = format_bits
         .as_ref()
-        .map(|bits| {
-            (0..bits.len() * 8)
-                .filter(|bit| bits[bit / 8] & (1 << (bit % 8)) != 0)
-                .map(|bit| {
-                    if bit < names.len() {
-                        names[bit].to_owned()
-                    } else {
-                        format!("bit{bit}")
-                    }
-                })
-                .collect()
-        })
+        .map(|bits| format_names(bits))
         .unwrap_or_default();
     MusicCapabilities {
         frame_count: tlv.first(0x01).map(int).unwrap_or(0),
@@ -1087,7 +1096,7 @@ fn responder_reports_no_music_and_one_empty_playlist() {
         capabilities.max_music_count,
         Some(u32::from(MUSIC_MAX_COUNT))
     );
-    assert_eq!(capabilities.formats, vec!["mp3", "aac", "wav", "flac"]);
+    assert_eq!(capabilities.formats, vec!["mp3", "wav", "aac", "sbc"]);
 
     let tracks = handle_single(
         &mut responder,

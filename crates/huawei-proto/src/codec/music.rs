@@ -46,11 +46,21 @@ const INITIAL_END_INDEX: u16 = 65_535;
 /// The `0x7f` result code that means "OK".
 const SUCCESS: u64 = 100_000;
 
-/// Format names for the first four bits; higher bits stay unnamed.
+/// Format names for byte 0 of the `25/04` bitmap, low bit first.
 ///
-/// Port of the `names` array in `HuaweiMusicReader.infoParams`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
-pub const FORMAT_NAMES: [&str; 4] = ["mp3", "aac", "wav", "flac"];
+/// Port of `HuaweiMusicUtils.formatsByte0` (`devices/huawei/HuaweiMusicUtils.java`). Gadgetbridge
+/// is the spec here; the Swift reader's four-name list disagrees and is not followed.
+pub const FORMAT_NAMES_BYTE0: [&str; 7] = ["mp3", "wav", "aac", "sbc", "msbc", "hwa", "cvsd"];
+
+/// Format names for byte 1 of the bitmap.
+///
+/// Port of `HuaweiMusicUtils.formatsByte1` (`devices/huawei/HuaweiMusicUtils.java`).
+pub const FORMAT_NAMES_BYTE1: [&str; 7] = ["pcm", "ape", "m4a", "flac", "opus", "ogg", "butt"];
+
+/// Format names for byte 2 of the bitmap.
+///
+/// Port of `HuaweiMusicUtils.formatsByte2` (`devices/huawei/HuaweiMusicUtils.java`).
+pub const FORMAT_NAMES_BYTE2: [&str; 2] = ["amr", "imy"];
 
 /// Capabilities reported by a `25/04` reply.
 ///
@@ -66,7 +76,7 @@ pub struct MusicCapabilities {
     /// Tag `03`: the raw format bitmap bytes, one integer per byte.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format_bits: Option<Vec<u64>>,
-    /// Tag `03`: set format bits as names (`mp3`, `aac`, `wav`, `flac`, then `bitN`).
+    /// Tag `03`: set format bits as names (`mp3`, `wav`, …; see [`format_names`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub formats: Option<Vec<String>>,
     /// Tag `04`: maximum number of tracks.
@@ -362,19 +372,31 @@ where
 
 /// Names the set bits of the format bitmap.
 ///
-/// Port of the `formats` expression in `HuaweiMusicReader.infoParams`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`): at most the first eight bits are
-/// examined, and bits past `flac` are named `bitN` because Gadgetbridge does not name them.
+/// Port of `HuaweiMusicUtils.parseFormatBits` and `parseFormats`
+/// (`devices/huawei/HuaweiMusicUtils.java`). Byte 0 is `mp3, wav, aac, sbc, msbc, hwa, cvsd`;
+/// byte 1 is `pcm, ape, m4a, flac, opus, ogg, butt`; byte 2 is `amr, imy`. Gadgetbridge stops
+/// after the first byte whose high bit is clear and never parses a fourth byte, so this port does
+/// the same. Unknown bits are dropped rather than named `bitN`.
 #[must_use]
 pub fn format_names(value: &[u8]) -> Vec<String> {
-    let bits = (value.len() * 8).min(8);
-    (0..bits)
-        .filter(|bit| value[bit / 8] & (1 << (bit % 8)) != 0)
-        .map(|bit| match FORMAT_NAMES.get(bit) {
-            Some(name) => (*name).to_owned(),
-            None => format!("bit{bit}"),
-        })
-        .collect()
+    const TABLES: [&[&str]; 3] = [
+        &FORMAT_NAMES_BYTE0,
+        &FORMAT_NAMES_BYTE1,
+        &FORMAT_NAMES_BYTE2,
+    ];
+    let mut names = Vec::new();
+    for (index, byte) in value.iter().take(TABLES.len()).enumerate() {
+        let table = TABLES[index];
+        for (bit, name) in table.iter().enumerate() {
+            if *byte & (1_u8 << bit) != 0 {
+                names.push((*name).to_owned());
+            }
+        }
+        if *byte & 0x80 == 0 {
+            break;
+        }
+    }
+    names
 }
 
 /// Value of `0x7f`, rejecting anything but the documented success code.
@@ -453,10 +475,20 @@ mod tests {
     }
 
     #[test]
-    fn format_names_label_only_the_first_eight_bits() {
-        assert_eq!(format_names(&[0x0f]), vec!["mp3", "aac", "wav", "flac"]);
-        assert_eq!(format_names(&[0xf0]), vec!["bit4", "bit5", "bit6", "bit7"]);
-        assert_eq!(format_names(&[0xff, 0xff]), format_names(&[0xff]));
+    fn format_names_follow_the_gadgetbridge_bit_order() {
+        assert_eq!(format_names(&[0x0f]), vec!["mp3", "wav", "aac", "sbc"]);
+        assert_eq!(format_names(&[0xf0]), vec!["msbc", "hwa", "cvsd"]);
+        assert_eq!(format_names(&[0x80, 0x04]), vec!["m4a"]);
+        assert_eq!(format_names(&[0x81, 0x80, 0x01]), vec!["mp3", "amr"]);
+        assert_eq!(
+            format_names(&[0xff, 0xff]),
+            vec![
+                "mp3", "wav", "aac", "sbc", "msbc", "hwa", "cvsd", "pcm", "ape", "m4a", "flac",
+                "opus", "ogg", "butt"
+            ]
+        );
+        // A clear high bit ends the bitmap; later bytes are not parsed.
+        assert_eq!(format_names(&[0x01, 0x01]), vec!["mp3"]);
         assert_eq!(format_names(&[]), Vec::<String>::new());
     }
 

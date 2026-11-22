@@ -636,7 +636,7 @@ const MUSIC: MusicLibrary = {
     { name: "Morning", tracks: 2 },
     { name: "Long run", tracks: 3 },
   ],
-  formats: ["mp3", "aac", "wav", "flac"],
+  formats: ["mp3", "wav", "aac", "sbc"],
   maxTracks: 200,
   availableSpaceKb: 4_198,
   frameCount: 4,
