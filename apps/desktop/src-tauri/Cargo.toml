@@ -1,0 +1,33 @@
+[package]
+name = "huawei-desktop"
+description = "Tauri desktop shell for Huawei watches"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+name = "huawei_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+tauri.workspace = true
+specta.workspace = true
+tauri-specta.workspace = true
+specta-typescript.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+huawei-proto.workspace = true
+huawei-devices.workspace = true
+huawei-transport.workspace = true
+huawei-session.workspace = true
+huawei-store.workspace = true
