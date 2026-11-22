@@ -622,6 +622,10 @@ export type MusicUploadProgress = {
 	total: number,
 	/**  Milliseconds since the upload started; the screen derives the rate from this. */
 	elapsedMs: number,
+	/**  Connection this event belongs to, 1-based. */
+	connection: number,
+	/**  Most connections this upload may open. */
+	maxConnections: number,
 	/**  `sent / total`, between 0 and 1. */
 	fraction: number | null,
 };

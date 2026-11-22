@@ -1328,12 +1328,13 @@ export const mockSource: DataSource = {
     failIfAsked("The music upload");
     const total = request.data.length;
     const stages: MusicUploadProgress[] = [
-      { stage: "announced", sent: 0, total, elapsedMs: 0, fraction: 0 },
-      { stage: "identified", sent: 0, total, elapsedMs: 420, fraction: 0.02 },
-      { stage: "metadata", sent: 0, total, elapsedMs: 900, fraction: 0.04 },
-      { stage: "transferring", sent: Math.round(total / 2), total, elapsedMs: 18_000, fraction: 0.52 },
-      { stage: "transferring", sent: total, total, elapsedMs: 34_000, fraction: 1 },
-      { stage: "complete", sent: total, total, elapsedMs: 35_200, fraction: 1 },
+      { stage: "announced", sent: 0, total, elapsedMs: 0, connection: 1, maxConnections: 40, fraction: 0 },
+      { stage: "identified", sent: 0, total, elapsedMs: 420, connection: 1, maxConnections: 40, fraction: 0.02 },
+      { stage: "metadata", sent: 0, total, elapsedMs: 900, connection: 1, maxConnections: 40, fraction: 0.04 },
+      { stage: "transferring", sent: Math.round(total / 2), total, elapsedMs: 18_000, connection: 1, maxConnections: 40, fraction: 0.52 },
+      { stage: "transferring", sent: Math.round(total / 2), total, elapsedMs: 24_400, connection: 2, maxConnections: 40, fraction: 0.52 },
+      { stage: "transferring", sent: total, total, elapsedMs: 34_000, connection: 2, maxConnections: 40, fraction: 1 },
+      { stage: "complete", sent: total, total, elapsedMs: 35_200, connection: 2, maxConnections: 40, fraction: 1 },
     ];
     for (const stage of stages) {
       onProgress(stage);
