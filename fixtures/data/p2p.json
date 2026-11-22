@@ -82,11 +82,68 @@
           29,
           235
         ],
+        "script" : {
+          "page1" : "one recorded value",
+          "page2" : "command-3 with an empty data body",
+          "pingCode" : 202
+        },
         "since" : 1700000000,
         "until" : 1700003600
       },
       "name" : "read-temperature-and-hrv",
       "source" : "HuaweiP2PReader.read; docs\/data\/p2p.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "available" : true,
+          "classes" : {
+            "emotion" : {
+              "skipped" : "expanded capability 206 is not set"
+            },
+            "hrv" : {
+              "class" : 500044,
+              "empty" : true,
+              "note" : "the watch did not acknowledge this class",
+              "valueCount" : 0,
+              "values" : [
+
+              ]
+            },
+            "skinTemperature" : {
+              "class" : 400012,
+              "empty" : true,
+              "note" : "the watch did not acknowledge this class",
+              "valueCount" : 0,
+              "values" : [
+
+              ]
+            },
+            "sleepApnea" : {
+              "skipped" : "expanded capability 107 is not set"
+            }
+          },
+          "pingCode" : "0xca"
+        }
+      },
+      "input" : {
+        "capabilities" : [
+          52
+        ],
+        "expandedIds" : [
+          29,
+          235
+        ],
+        "script" : {
+          "page1" : "one recorded value",
+          "page2" : "command-3 acknowledgement without a data field",
+          "pingCode" : 202
+        },
+        "since" : 1700000000,
+        "until" : 1700003600
+      },
+      "name" : "page-two-ack-without-data",
+      "source" : "HuaweiP2PReader.read empty-ack branch; docs\/data\/p2p.md"
     },
     {
       "expected" : {

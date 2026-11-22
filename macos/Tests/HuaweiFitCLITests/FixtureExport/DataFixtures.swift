@@ -617,8 +617,31 @@ enum DataFixtures {
             name: "read-temperature-and-hrv",
             source: "HuaweiP2PReader.read; docs/data/p2p.md",
             input: ["capabilities": [0x34], "expandedIds": [29, 235],
-                    "since": 1_700_000_000, "until": 1_700_003_600],
+                    "since": 1_700_000_000, "until": 1_700_003_600,
+                    "script": ["pingCode": 0xca, "page1": "one recorded value",
+                               "page2": "command-3 with an empty data body"]],
             expected: ["output": output]
+        ))
+
+        let ackOnly = P2PScript(secondPage: .ackWithoutData)
+        let ackOnlyChannel = try! makeFixtureChannel(responder: ackOnly.respond)
+        let ackOnlyOutput = try! HuaweiP2PReader.read(
+            using: ackOnlyChannel.channel,
+            capabilities: capabilities,
+            options: HuaweiFetchOptions(
+                since: Date(timeIntervalSince1970: 1_700_000_000),
+                until: Date(timeIntervalSince1970: 1_700_003_600),
+                maxRecords: 10
+            )
+        )
+        cases.append(FixtureCase(
+            name: "page-two-ack-without-data",
+            source: "HuaweiP2PReader.read empty-ack branch; docs/data/p2p.md",
+            input: ["capabilities": [0x34], "expandedIds": [29, 235],
+                    "since": 1_700_000_000, "until": 1_700_003_600,
+                    "script": ["pingCode": 0xca, "page1": "one recorded value",
+                               "page2": "command-3 acknowledgement without a data field"]],
+            expected: ["output": ackOnlyOutput]
         ))
 
         let unavailable = try! makeFixtureChannel(responder: { message in
@@ -820,9 +843,20 @@ private final class DownloadScript {
     }
 }
 
-/// Scripted P2P peer: answers the ping, one data page per class, then an empty ack.
+/// Scripted P2P peer: answers the ping, one data page per class, then either an empty data packet
+/// or the documented acknowledgement without a data tag.
 private final class P2PScript {
+    enum SecondPage {
+        case emptyData
+        case ackWithoutData
+    }
+
+    private let secondPage: SecondPage
     private var pages: [String: Int] = [:]
+
+    init(secondPage: SecondPage = .emptyData) {
+        self.secondPage = secondPage
+    }
 
     func respond(_ message: HuaweiMessage) throws -> [HuaweiMessage] {
         guard message.serviceID == 0x34, message.commandID == 0x01 else { return [] }
@@ -841,15 +875,24 @@ private final class P2PScript {
                                          startMilliseconds: 1_700_000_000_000)
                 return [HuaweiMessage(serviceID: 0x34, commandID: 0x01, payload: reply, wireData: Data())]
             }
-            let reply = p2pFrame(
-                command: 0x03, sequence: packet.sequence, code: 0xcf,
-                source: packet.destination, destination: packet.source,
-                data: Data([0x01]) + HuaweiTLV.encode([
-                    (0x01, Data([0x01])),
-                    (0x02, minimalBytes(classID)),
-                ])
-            )
-            return [HuaweiMessage(serviceID: 0x34, commandID: 0x01, payload: reply, wireData: Data())]
+            switch secondPage {
+            case .emptyData:
+                let reply = p2pFrame(
+                    command: 0x03, sequence: packet.sequence, code: 0xcf,
+                    source: packet.destination, destination: packet.source,
+                    data: Data([0x01]) + HuaweiTLV.encode([
+                        (0x01, Data([0x01])),
+                        (0x02, minimalBytes(classID)),
+                    ])
+                )
+                return [HuaweiMessage(serviceID: 0x34, commandID: 0x01, payload: reply, wireData: Data())]
+            case .ackWithoutData:
+                let reply = p2pFrame(
+                    command: 0x03, sequence: packet.sequence, code: 0xcf,
+                    source: packet.destination, destination: packet.source
+                )
+                return [HuaweiMessage(serviceID: 0x34, commandID: 0x01, payload: reply, wireData: Data())]
+            }
         default:
             return []
         }
