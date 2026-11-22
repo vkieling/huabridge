@@ -269,7 +269,7 @@ belong to the named lane; shared files are owned by the coordinator.
 | C3 | `crates/huawei-proto/src/codec/{file_transfer,p2p}.rs` |
 | C4 | `crates/huawei-proto/src/codec/{alarms,watchface,apps,music,contacts}.rs` |
 | D | `crates/huawei-devices/src/registry.rs` |
-| E | `macos/Sources/huawei-bt-helper/**` |
+| E | `macos/Sources/HuaweiBTHelper/**` |
 | F | `crates/huawei-transport/src/{memory,mock,swift_helper}` |
 | G | `crates/huawei-store/src/{schema,records,credential_file,export}.rs` |
 | H | `apps/desktop/ui/**` (shell) |

@@ -16,6 +16,13 @@ simulator.
 
 ## Handshake and results
 
+- Each request line names its kind under the key `request`, e.g.
+  `{"request":"open","id":3,"address":"AA:BB:CC:DD:EE:FF","timeout_ms":12000}`.
+- A line that can't be attributed (malformed JSON, missing or non-integer `id`) gets
+  `{"event":"result","id":0,"ok":false,"error":{"code":"bad_request",…}}`.
+- Default `timeout_ms`: 12000 for `open`, `services` and `write`; 10000 for `scan`. Values are
+  capped at 120000. `close` is idempotent: always `ok`, then `closed` with reason `local`.
+
 - First event: `{"event":"hello","version":1,"platform":"macos"}`.
 - Requests carry an `id`; each gets exactly one `result` event:
   `{"event":"result","id":N,"ok":true|false,"error":{"code":"…","message":"…"}?}`.
@@ -24,7 +31,7 @@ simulator.
 
 | Request | Fields | Result / events |
 |---|---|---|
-| `diagnose` | `address` | `result` with `diagnosis`: the fields of `BluetoothClient.diagnose` (`bluetoothAuthorization`, `controllerPowered`, `pairedDeviceCount`, `foundInPairedDevices`, `isPaired`, `isConnected`, `classOfDevice`, `lastServicesUpdate`, `cachedServiceCount`, `cachedServiceNames`, `cachedHuaweiRecord`, `cachedHuaweiRFCOMMChannel`). No radio traffic: it reports only what macOS already holds. |
+| `diagnose` | `address` | `result` with `diagnosis`: the fields of `BluetoothClient.diagnose` (`bluetoothAuthorization`, `controllerPowered`, `pairedDeviceCount`, `foundInPairedDevices`, `isPaired`, `isConnected`, `classOfDevice`, `lastServicesUpdate`, `cachedServiceCount`, `cachedServiceNames`, `cachedHuaweiRecord`, `cachedHuaweiRFCOMMChannel`, and `deviceObject`; treat it as an open map). No radio traffic: it reports only what macOS already holds. |
 | `paired_devices` | — | `result` with `devices: [{address, name, kind}]` |
 | `scan` | `timeout_ms` | `result` with `devices` |
 | `services` | `address` | `result` with `services: [{uuid, name?, rfcomm_channel?}]` |

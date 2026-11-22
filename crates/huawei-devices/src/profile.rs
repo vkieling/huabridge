@@ -17,7 +17,7 @@ pub enum TransportKind {
 /// Authentication family the model is expected to use.
 ///
 /// Source: `docs/fit4-connection-flow.md` steps 3–6 and Gadgetbridge's
-/// `HuaweiBRCoordinator.chooseAuthMethod`.
+/// `HuaweiSupportProvider.isHiChain` (negotiated per connection from LinkParams).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthHint {
@@ -72,7 +72,7 @@ impl DeviceProfile {
         DeviceProfile {
             id: "watch-fit-4".to_owned(),
             display_name: "HUAWEI WATCH FIT 4".to_owned(),
-            name_patterns: vec!["WATCH FIT 4".to_owned(), "HUAWEI WATCH FIT".to_owned()],
+            name_patterns: vec!["HUAWEI WATCH FIT 4-".to_owned(), "HUAWEI WATCH FIT 4 PRO-".to_owned()],
             transport: TransportKind::Classic,
             auth_hint: AuthHint::HiChainClassic,
             quirks: Quirks::WATCH_FIT_4,
@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn fit4_profile_matches_huawei_device_names() {
         let profile = DeviceProfile::watch_fit_4();
-        assert!(profile.matches_name("HUAWEI WATCH FIT 4"));
+        assert!(profile.matches_name("HUAWEI WATCH FIT 4-A1B"));
         assert!(profile.matches_name("huawei watch fit 4-1A2B"));
         assert!(!profile.matches_name("HUAWEI WATCH GT 2"));
         assert_eq!(profile.transport, TransportKind::Classic);

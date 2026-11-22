@@ -43,7 +43,7 @@ The rule from `AGENTS.md` still holds: Swift wins only where `docs/fit4-connecti
 | `HuaweiWatchData/HuaweiP2PReader.swift` | `crates/huawei-proto/src/codec/p2p.rs` | C3 | `service/devices/huawei/HuaweiP2PDataDictionarySyncService.java`, `p2p/HuaweiBaseP2PService.java`, `packets/P2P.java` |
 | `HuaweiWatchData/HuaweiWatchData.swift` | `crates/huawei-session/src/{fetch.rs,areas/mod.rs}` | Session-2 | — (Swift-only area enum and options) |
 | `HuaweiWatchData/HuaweiWatchDataFetcher.swift` | `crates/huawei-session/src/areas/mod.rs` | Session-2 | `HuaweiSupportProvider.java` (initialization order and gates) |
-| `HuaweiWatchMacBT/BluetoothClient.swift` | `crates/huawei-transport/src/swift_helper/{protocol,process}.rs`, `macos/Sources/huawei-bt-helper/` | F, E | — (macOS IOBluetooth only) |
+| `HuaweiWatchMacBT/BluetoothClient.swift` | `crates/huawei-transport/src/swift_helper/{protocol,process}.rs`, `macos/Sources/HuaweiBTHelper/` | F, E | — (macOS IOBluetooth only) |
 | `HuaweiFitCLI/CommandLine.swift` | `apps/cli/src/main.rs` | P | — |
 | `HuaweiFitCLI/main.swift` | `apps/cli/src/main.rs` | P | — |
 | `HuaweiFitCLI/PairingClient.swift` | `apps/cli/src/main.rs` | P | `HuaweiBRSupport.java` (intent selection) |

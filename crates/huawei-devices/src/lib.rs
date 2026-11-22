@@ -11,3 +11,4 @@ pub mod registry;
 
 pub use profile::{AuthHint, DeviceProfile, TransportKind};
 pub use quirks::Quirks;
+pub use registry::{DeviceMatch, Registry, RegistryEntry, UnknownDevice};
