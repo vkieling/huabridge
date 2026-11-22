@@ -50,7 +50,13 @@ fn two_pushes(case: &Case) -> Result<(), String> {
         let offset = u32::try_from(reassembly.received()).map_err(debug)?;
         let size = u32::try_from(reassembly.remaining().min(info.max_block_size as usize))
             .map_err(debug)?;
-        let request = block_request(init.file_id, offset, size, 0);
+        let request = block_request(
+            init.file_id,
+            init.file_type.ok_or("init file type must be known")?,
+            offset,
+            size,
+            0,
+        );
         requests.push(request.tlv().map_err(debug)?.fields().to_vec());
         let body = push_body(init.file_id, offset, &chunks[pushes as usize]);
         match reassembly.push(&body).map_err(debug)? {
@@ -178,11 +184,20 @@ fn new_sync_messages_use_the_documented_layout() {
 
 #[test]
 fn sequence_data_block_request_repeats_the_dictionary_id() {
-    let request = block_request(0x16, 0, 0x1c, SEQUENCE_DATA_DICTIONARY_ID);
+    // The watch allocates the per-transfer file id (1, 2, …) in `2C/01`; the dictionary id is
+    // decided by the *requested* file type, like `HuaweiFileDownloader.download`, so tag `04`
+    // must be present even though the file id is not `0x16`.
+    let request = block_request(
+        1,
+        FileType::SequenceData,
+        0,
+        0x1c,
+        SEQUENCE_DATA_DICTIONARY_ID,
+    );
     assert_eq!(request.service, 0x2c);
     assert_eq!(request.command, 0x04);
     let tlv = request.tlv().must("valid TLV");
-    assert_eq!(tlv.first(0x01), Some([0x16].as_slice()));
+    assert_eq!(tlv.first(0x01), Some([0x01].as_slice()));
     assert_eq!(tlv.first(0x02), Some(be(0).as_slice()));
     assert_eq!(tlv.first(0x03), Some(be(0x1c).as_slice()));
     assert_eq!(
@@ -190,11 +205,12 @@ fn sequence_data_block_request_repeats_the_dictionary_id() {
         Some(be(SEQUENCE_DATA_DICTIONARY_ID).as_slice())
     );
 
-    let plain = block_request(0x10, 0, 6, SEQUENCE_DATA_DICTIONARY_ID);
+    // A plain file never carries the tag, even if the caller has a dictionary id at hand.
+    let plain = block_request(1, FileType::Rri, 0, 6, SEQUENCE_DATA_DICTIONARY_ID);
     assert!(plain.tlv().must("valid TLV").first(0x04).is_none());
 
     // Without a dictionary id the tag is omitted even for the sequence file.
-    let no_dictionary = block_request(0x16, 0, 6, 0);
+    let no_dictionary = block_request(1, FileType::SequenceData, 0, 6, 0);
     assert!(no_dictionary.tlv().must("valid TLV").first(0x04).is_none());
 }
 

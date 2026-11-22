@@ -1,0 +1,864 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! End-to-end `fetch` tests against the virtual Watch Fit 4.
+//!
+//! The opener below implements [`SessionOpener`] over [`SimTransport`], one fresh, already-bound
+//! virtual watch per area, exactly as the CLI opens one authenticated connection per area. Every
+//! run narrows the simulator policy to `Intent::Fetch(area)` and checks `violations()` stays empty,
+//! so a reader that sends a command its area may not send fails the test.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+
+use huawei_devices::DeviceProfile;
+use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
+use huawei_proto::crypto::primitives::AuthToken;
+use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
+use huawei_proto::message::Message;
+use huawei_proto::policy::{Area, Intent};
+use huawei_proto::tlv::{Tlv, TlvField};
+use huawei_session::account::Account;
+use huawei_session::clock::Clock;
+use huawei_session::connect::{
+    AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
+};
+use huawei_session::credentials::{
+    CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
+};
+use huawei_session::fetch::{
+    AreaOutcome, AreaStatus, FETCH_ORDER, FetchEvent, FetchOptions, FetchReport, FetchWindow,
+    SessionOpener, fetch_all, fetch_areas,
+};
+use huawei_sim::areas::SESSION_COMMAND_LIMIT;
+use huawei_sim::areas::other::WATCHFACE_COUNT;
+use huawei_sim::dataset::{
+    LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
+    TRU_SLEEP_RECORD_COUNT,
+};
+use huawei_sim::engine::SimConfig;
+use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
+use huawei_sim::{Scenario, SimDataset as ReexportedDataset};
+use huawei_transport::{Transport, TransportError};
+
+const ACCOUNT: &str = "12345678901234567890";
+
+/// The Fit 4's negotiated authentication mode (`supportType` 4, auth mode 4).
+fn fit4_mode() -> AuthenticationMode {
+    AuthenticationMode {
+        path: AuthPath::HiChain,
+        support_type: 4,
+        authentication_mode: 4,
+    }
+}
+
+type RecordKey = (String, Option<String>);
+
+/// In-memory credential store; the session must not depend on `huawei-store`.
+#[derive(Default)]
+struct MemoryStore(Mutex<HashMap<RecordKey, Vec<u8>>>);
+
+impl CredentialStore for MemoryStore {
+    fn read(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        Ok(guard.get(&key).cloned())
+    }
+
+    fn write(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+        value: &[u8],
+    ) -> Result<(), CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        guard.insert(key, value.to_vec());
+        Ok(())
+    }
+
+    fn delete(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+    ) -> Result<(), CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        guard.remove(&key);
+        Ok(())
+    }
+}
+
+/// A store with the bound Fit 4's verified credential.
+fn store_with_verified() -> MemoryStore {
+    let store = MemoryStore::default();
+    let lifecycle = CredentialLifecycle::new(&store);
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(huawei_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&fit4_mode()),
+        )
+        .expect("register pending");
+    lifecycle
+        .promote_pending(
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+        )
+        .expect("promote");
+    store
+}
+
+fn account() -> Account {
+    Account::new(ACCOUNT).expect("valid account id")
+}
+
+struct FixedClock(DateTime<Utc>);
+
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+fn clock() -> &'static FixedClock {
+    static CLOCK: std::sync::OnceLock<FixedClock> = std::sync::OnceLock::new();
+    CLOCK.get_or_init(|| {
+        FixedClock(DateTime::from_timestamp(1_700_000_000, 0).expect("fixed clock"))
+    })
+}
+
+/// A scripted reply used instead of forwarding one request.
+///
+/// The request never reaches the virtual watch, so the watch's state and counters stay untouched.
+/// The reply is plaintext, which `HuaweiDataChannel` accepts; the script is one-shot.
+#[derive(Debug, Clone, Copy)]
+enum Poison {
+    /// Answer the first `07/03` with `0x000186A4` (session too long).
+    ActivityTotals,
+    /// Answer the `n`-th (1-based) `2C/01` init on the connection with a `0x7F` rejection.
+    ///
+    /// The request payload is sealed with the session key, so the test cannot read the file name
+    /// off the wire; on the default dataset the files area initialises `sequence_data` first and
+    /// `rrisqi_data.bin` second (ECG is gated off).
+    NthFileInit(usize),
+}
+
+impl Poison {
+    /// Encodes the reply at the Fit 4's slice size.
+    fn frames(self) -> Vec<u8> {
+        let message = match self {
+            Self::ActivityTotals => Message::new(
+                0x07,
+                0x03,
+                Tlv::encode(&[TlvField::new(0x7f, 0x0001_86A4_u32.to_be_bytes())]),
+            ),
+            Self::NthFileInit(_) => Message::new(
+                0x2c,
+                0x01,
+                Tlv::encode(&[TlvField::new(0x7f, 0x0001_E079_u32.to_be_bytes())]),
+            ),
+        };
+        encode_frames(&message, 1022)
+            .expect("valid frames")
+            .concat()
+    }
+}
+
+/// Frames in one written chunk, or `None` when the chunk is not a frame batch.
+fn messages_of(bytes: &[u8]) -> Option<Vec<Message>> {
+    FrameDecoder::new().push(bytes).ok()
+}
+
+/// True when the write chunk carries a `07/03` request (its payload may be sealed).
+fn is_activity_totals_request(bytes: &[u8]) -> bool {
+    messages_of(bytes).is_some_and(|messages| {
+        messages
+            .iter()
+            .any(|message| (message.service, message.command) == (0x07, 0x03))
+    })
+}
+
+/// True when the write chunk carries a `2C/01` file init (its payload may be sealed).
+fn is_file_init_request(bytes: &[u8]) -> bool {
+    messages_of(bytes).is_some_and(|messages| {
+        messages
+            .iter()
+            .any(|message| (message.service, message.command) == (0x2c, 0x01))
+    })
+}
+
+/// A transport with an optional one-shot scripted reply.
+struct PoisonTransport {
+    inner: SimTransport,
+    poison: Option<Poison>,
+    file_inits: usize,
+    pending: Option<Vec<u8>>,
+}
+
+impl PoisonTransport {
+    fn new(inner: SimTransport, poison: Option<Poison>) -> Self {
+        Self {
+            inner,
+            poison,
+            file_inits: 0,
+            pending: None,
+        }
+    }
+}
+
+impl Transport for PoisonTransport {
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+        let hit = match self.poison {
+            Some(Poison::ActivityTotals) => is_activity_totals_request(bytes),
+            Some(Poison::NthFileInit(ordinal)) => {
+                let is_init = is_file_init_request(bytes);
+                if is_init {
+                    self.file_inits += 1;
+                }
+                is_init && self.file_inits == ordinal
+            }
+            None => false,
+        };
+        if hit && let Some(poison) = self.poison.take() {
+            self.pending = Some(poison.frames());
+            return Ok(());
+        }
+        self.inner.write(bytes).await
+    }
+
+    async fn read(&mut self) -> Option<Vec<u8>> {
+        if let Some(pending) = self.pending.take() {
+            return Some(pending);
+        }
+        self.inner.read().await
+    }
+
+    async fn close(&mut self) {
+        self.inner.close().await;
+    }
+}
+
+/// Opens one fresh virtual Fit 4 per area, scoped to that area's read-only intent.
+struct SimOpener {
+    scenario: Scenario,
+    store: MemoryStore,
+    account: Account,
+    handles: Vec<SimWatchHandle>,
+    opened: Vec<Area>,
+    poison: Option<(Area, Poison)>,
+}
+
+impl SimOpener {
+    fn new(scenario: Scenario) -> Self {
+        Self {
+            scenario,
+            store: store_with_verified(),
+            account: account(),
+            handles: Vec::new(),
+            opened: Vec::new(),
+            poison: None,
+        }
+    }
+
+    /// Answers one request on `area`'s connection with a scripted reply instead of forwarding it.
+    fn poisoning(mut self, area: Area, poison: Poison) -> Self {
+        self.poison = Some((area, poison));
+        self
+    }
+}
+
+impl SessionOpener for SimOpener {
+    async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        let (transport, watch) = SimTransport::start(
+            SimConfig::for_scenario(self.scenario).with_intent(Intent::Fetch(area)),
+        )
+        .expect("start the virtual watch");
+        self.handles.push(watch);
+        self.opened.push(area);
+        let poison = if self.poison.is_some_and(|(target, _)| target == area) {
+            self.poison.take().map(|(_, poison)| poison)
+        } else {
+            None
+        };
+        let transport = PoisonTransport::new(transport, poison);
+        connect_with(
+            transport,
+            &DeviceProfile::watch_fit_4(),
+            &self.store,
+            &self.account,
+            ConnectOptions::new(SessionIntent::Fetch(area), clock())
+                .with_device_address(SIM_ADDRESS)
+                .with_timeout(Duration::from_secs(5)),
+        )
+        .await
+    }
+}
+
+fn now() -> DateTime<Utc> {
+    SimConfig::default().now
+}
+
+fn window(days: i64, max_records: usize) -> FetchWindow {
+    FetchWindow::new(now() - chrono::Duration::days(days), now(), max_records)
+        .expect("valid window")
+}
+
+fn options(window: FetchWindow) -> FetchOptions {
+    FetchOptions::new(window).with_pause(Duration::ZERO)
+}
+
+/// The typed result of one area, panicking with the outcome on a non-success.
+fn area_json(report: &FetchReport, area: Area) -> Value {
+    match report.area(area) {
+        Some(AreaOutcome::Ok(value)) => value.clone(),
+        other => panic!("expected {area:?} to be read, got {other:?}"),
+    }
+}
+
+fn area_error(report: &FetchReport, area: Area) -> String {
+    match report.area(area) {
+        Some(AreaOutcome::Error(message)) => message.clone(),
+        other => panic!("expected {area:?} to fail, got {other:?}"),
+    }
+}
+
+fn assert_no_violations(opener: &SimOpener) {
+    for handle in &opener.handles {
+        assert!(
+            handle.violations().is_empty(),
+            "{:?} violations: {:?}",
+            handle.scenario(),
+            handle.violations()
+        );
+    }
+}
+
+fn dataset() -> SimDataset {
+    ReexportedDataset::generate(SimConfig::default().seed, now())
+}
+
+#[tokio::test]
+async fn fetch_all_returns_every_area_from_the_dataset() {
+    let truth = dataset();
+    let mut opener = SimOpener::new(Scenario::Default);
+    let mut progress = Vec::new();
+    let report = fetch_all(&mut opener, &options(window(30, 2_000)), &mut progress).await;
+
+    // Every area was requested and reported.
+    let names: Vec<&str> = report.results.keys().map(String::as_str).collect();
+    assert_eq!(names.len(), Area::ALL.len());
+    for area in Area::ALL {
+        assert!(report.area(area).is_some(), "missing {area:?}");
+    }
+
+    // capabilities: the observed Fit 4 map.
+    let capabilities = area_json(&report, Area::Capabilities);
+    assert_eq!(capabilities["services"].as_array().map(Vec::len), Some(27));
+    assert_eq!(capabilities["expandedCapabilityCount"], 8);
+    assert_eq!(capabilities["expandedCapabilities"]["ecg"], false);
+    assert_eq!(capabilities["expandedCapabilities"]["dictSleepSync"], true);
+    assert_eq!(capabilities["areas"]["contacts"]["supported"], false);
+    assert_eq!(
+        capabilities["areas"]["files"]["reason"],
+        "0x2C is probed; settings decide old/new sync"
+    );
+
+    // device: product information and battery, both only answered inside the envelope.
+    let device = area_json(&report, Area::Device);
+    assert_eq!(
+        device["productInformation"]["productModel"],
+        SIM_PRODUCT_MODEL
+    );
+    assert_eq!(device["battery"]["level"], SIM_BATTERY_PERCENT);
+    assert_eq!(device["settingRelated"]["truSleepNewSync"], true);
+    assert_eq!(device["settingRelated"]["gpsNewSync"], true);
+
+    // activity: the dataset's totals and every per-minute record.
+    let activity = area_json(&report, Area::Activity);
+    assert_eq!(
+        activity["recordCount"].as_u64().map(|value| value as usize),
+        Some(truth.activity.records.len())
+    );
+    assert_eq!(activity["recordsTruncated"], false);
+    assert_eq!(
+        activity["records"].as_array().map(Vec::len),
+        Some(truth.activity.records.len())
+    );
+    assert_eq!(activity["totals"]["steps"], truth.activity.totals.steps);
+    assert_eq!(
+        activity["totals"]["calories"],
+        truth.activity.totals.calories
+    );
+    assert_eq!(
+        activity["totals"]["distanceMeters"],
+        truth.activity.totals.distance_meters
+    );
+    let first_record = &truth.activity.records[0];
+    let first_json = &activity["records"][0];
+    assert_eq!(first_json["baseTimestamp"], first_record.base_timestamp);
+    assert_eq!(first_json["index"], first_record.index);
+    let first_sample = &first_record.samples[0];
+    assert_eq!(first_json["samples"][0]["t"], first_sample.timestamp);
+    assert_eq!(first_json["samples"][0]["steps"], first_sample.steps);
+    assert_eq!(
+        first_json["samples"][0]["kcalRaw"],
+        first_sample.calories_millicalories
+    );
+    assert_eq!(first_json["samples"][0]["m"], first_sample.distance_meters);
+    assert_eq!(first_json["samples"][0]["hr"], first_sample.heart_rate);
+    assert_eq!(first_json["samples"][0]["spo2"], first_sample.spo2);
+    assert_eq!(
+        first_json["samples"][0]["rhr"],
+        first_sample.resting_heart_rate
+    );
+
+    // sleep: basic records and flattened periods.
+    let sleep = area_json(&report, Area::Sleep);
+    let sleep_window = window(30, 2_000);
+    let since_epoch = u32::try_from(sleep_window.since.timestamp()).expect("window start");
+    let until_epoch = u32::try_from(sleep_window.until.timestamp()).expect("window end");
+    let expected_sleep: Vec<_> = truth
+        .sleep
+        .records
+        .iter()
+        .filter(|record| record.start() < until_epoch && record.end() > since_epoch)
+        .collect();
+    assert_eq!(
+        sleep["recordCount"].as_u64().map(|value| value as usize),
+        Some(expected_sleep.len())
+    );
+    let period_total: usize = expected_sleep
+        .iter()
+        .map(|record| record.periods.len())
+        .sum();
+    assert_eq!(
+        sleep["periods"].as_array().map(Vec::len),
+        Some(period_total)
+    );
+    assert_eq!(
+        sleep["periods"][0]["start"],
+        expected_sleep[0].periods[0].start
+    );
+
+    // workouts: the observed long run's VO2max and every workout.
+    let workouts = area_json(&report, Area::Workouts);
+    let expected_workouts: Vec<_> = truth
+        .workouts
+        .workouts
+        .iter()
+        .filter(|workout| workout.start < until_epoch && workout.end > since_epoch)
+        .collect();
+    assert_eq!(
+        workouts["count"].as_u64().map(|value| value as usize),
+        Some(expected_workouts.len())
+    );
+    assert_eq!(workouts["supportsNewStep"], true);
+    assert_eq!(
+        workouts["workouts"].as_array().map(Vec::len),
+        Some(expected_workouts.len())
+    );
+    let long_run = expected_workouts
+        .iter()
+        .copied()
+        .find(|workout| workout.max_met == LONG_RUN_MAX_MET)
+        .expect("the long run is in the dataset");
+    let long_json = workouts["workouts"]
+        .as_array()
+        .expect("workouts array")
+        .iter()
+        .find(|workout| workout["number"] == long_run.number)
+        .expect("long run in the result");
+    assert_eq!(long_json["summary"]["maxMET"], LONG_RUN_MAX_MET);
+    let vo2 = long_json["summary"]["vo2MaxMlKgMin"]
+        .as_f64()
+        .expect("VO2max number");
+    assert!(
+        (vo2 - 51.76).abs() < 0.01,
+        "VO2max should be 51.76, got {vo2}"
+    );
+    assert_eq!(
+        long_json["data"].as_array().map(Vec::len),
+        Some(long_run.data_pages.len())
+    );
+    assert_eq!(long_json["summary"]["steps"], long_run.steps);
+
+    // alarms: the Fit 4 has no event alarms and does not advertise the smart alarm.
+    let alarms = area_json(&report, Area::Alarms);
+    assert_eq!(alarms["eventAlarms"].as_array().map(Vec::len), Some(0));
+    assert!(alarms.get("smartAlarm").is_none());
+
+    // watchfaces, apps, music and contacts.
+    let watchfaces = area_json(&report, Area::Watchfaces);
+    assert_eq!(
+        watchfaces["faces"].as_array().map(Vec::len),
+        Some(WATCHFACE_COUNT)
+    );
+    assert_eq!(
+        watchfaces["names"].as_object().map(serde_json::Map::len),
+        Some(WATCHFACE_COUNT)
+    );
+    let apps = area_json(&report, Area::Apps);
+    assert_eq!(apps["apps"].as_array().map(Vec::len), Some(2));
+    assert_eq!(apps["parameters"]["osVersion"], "5.1");
+    let music = area_json(&report, Area::Music);
+    assert_eq!(music["frameCount"], 0);
+    assert_eq!(music["tracks"].as_array().map(Vec::len), Some(0));
+    assert_eq!(music["playlists"][0]["name"], "Favourites");
+    assert!(matches!(
+        report.area(Area::Contacts),
+        Some(AreaOutcome::Skipped(_))
+    ));
+
+    // p2p: ping answers, the gated classes are empty and skin temperature is skipped.
+    let p2p = area_json(&report, Area::P2p);
+    assert_eq!(p2p["available"], true);
+    assert_eq!(p2p["pingCode"], "0xca");
+    assert_eq!(
+        p2p["classes"]["skinTemperature"]["skipped"],
+        "expanded capability 29 is not set"
+    );
+    assert_eq!(p2p["classes"]["hrv"]["empty"], true);
+    assert_eq!(p2p["classes"]["emotion"]["empty"], true);
+    assert_eq!(p2p["classes"]["sleepApnea"]["empty"], true);
+
+    // files: stale dictionary sleep, unparsed stress, ECG skipped, GPS/PDR per workout.
+    let files = area_json(&report, Area::Files);
+    assert_eq!(files["syncSettings"]["rriNewSync"], true);
+    assert_eq!(files["sleep"]["header"]["dictID"], TRU_SLEEP_DICT_ID);
+    assert_eq!(
+        files["sleep"]["sleeps"].as_array().map(Vec::len),
+        Some(TRU_SLEEP_RECORD_COUNT)
+    );
+    assert_eq!(
+        files["stress"]["note"],
+        "only version 3 is parsed by Gadgetbridge"
+    );
+    assert_eq!(
+        files["ecg"]["skipped"],
+        "expanded capability 106 (ECG) is not set"
+    );
+    let workout_files = files["workoutFiles"].as_array().expect("workout files");
+    let with_tracks: Vec<_> = truth
+        .workouts
+        .workouts
+        .iter()
+        .filter(|workout| {
+            workout.start < until_epoch && workout.end > since_epoch && workout.has_trajectory()
+        })
+        .collect();
+    assert_eq!(workout_files.len(), with_tracks.len());
+    // Fit 4 quirk 7: exactly one old workout lost its PDR file while its GPS still downloaded.
+    let missing_pdr: Vec<&Value> = workout_files
+        .iter()
+        .filter(|entry| entry.get("pdrError").is_some())
+        .collect();
+    assert_eq!(missing_pdr.len(), 1, "{missing_pdr:?}");
+    assert_eq!(missing_pdr[0]["pdrError"], "2C/01 response has no file id");
+    assert!(missing_pdr[0].get("gps").is_some());
+    let long_files = workout_files
+        .iter()
+        .find(|entry| entry["workoutNumber"] == long_run.number)
+        .expect("the long run's tracks");
+    // The generator writes the first point into the file header, so the file carries one delta
+    // record per following point and the parser reports `len - 1` points.
+    assert_eq!(
+        long_files["gps"]["points"].as_array().map(Vec::len),
+        Some(long_run.gps_track.len() - 1)
+    );
+    assert_eq!(
+        long_files["pdr"]["points"].as_array().map(Vec::len),
+        Some(long_run.pdr_track.len() - 1)
+    );
+
+    // Raw bytes travel outside the JSON so the CLI can store them.
+    let raw_names: Vec<&str> = report
+        .raw_files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert!(raw_names.contains(&"sequence_data.bin"));
+    assert!(raw_names.contains(&"rrisqi_data.bin"));
+    assert!(!raw_names.contains(&"ecg_analysis_data.bin"));
+    assert!(raw_names.contains(&format!("{}_gps.bin", long_run.number).as_str()));
+    assert!(raw_names.contains(&format!("{}_pdr.bin", long_run.number).as_str()));
+    assert_eq!(
+        report
+            .raw_files
+            .iter()
+            .find(|file| file.name == "sequence_data.bin")
+            .map(|file| file.data.len()),
+        files["sleep"]["header"]["dataSize"]
+            .as_u64()
+            .map(|size| size as usize)
+    );
+    let json = serde_json::to_value(&report).expect("the report serializes");
+    assert!(json.get("rawFiles").is_none());
+
+    // One connection per area, each below the watch's per-session command limit.
+    assert_eq!(opener.handles.len(), Area::ALL.len());
+    for handle in &opener.handles {
+        assert!(
+            handle.commands_served() < SESSION_COMMAND_LIMIT,
+            "{} commands on one connection",
+            handle.commands_served()
+        );
+    }
+    assert_no_violations(&opener);
+
+    // Progress covers every area, in FETCH_ORDER, with files last.
+    let started: Vec<Area> = progress
+        .iter()
+        .filter_map(|event| match event {
+            FetchEvent::AreaStarted(area) => Some(*area),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, FETCH_ORDER.to_vec());
+    assert_eq!(
+        progress.last(),
+        Some(&FetchEvent::AreaFinished {
+            area: Area::Files,
+            status: AreaStatus::Ok,
+        })
+    );
+    assert!(progress.iter().any(|event| matches!(
+        event,
+        FetchEvent::Message(message) if message.starts_with("step record 1/")
+    )));
+}
+
+#[tokio::test]
+async fn drop_mid_file_errors_the_files_area_and_keeps_the_earlier_ones() {
+    let mut opener = SimOpener::new(Scenario::DropMidFile);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity, Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let activity = area_json(&report, Area::Activity);
+    assert_eq!(
+        activity["records"].as_array().map(Vec::len),
+        Some(dataset().activity.records.len())
+    );
+    let message = area_error(&report, Area::Files);
+    assert!(
+        message.contains("closed") || message.contains("stopped early"),
+        "unexpected files error: {message}"
+    );
+    assert!(report.raw_files.is_empty(), "no file was completed");
+    assert_no_violations(&opener);
+}
+
+#[tokio::test]
+async fn workouts_split_a_window_the_watch_refuses() {
+    // 200 days is above the simulator's 45-day `17/07` limit, so the reader must split it.
+    let truth = dataset();
+    let mut opener = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Workouts],
+        &options(window(200, 2_000)).with_workout_samples(false),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let workouts = area_json(&report, Area::Workouts);
+    assert_eq!(
+        workouts["count"].as_u64().map(|value| value as usize),
+        Some(truth.workouts.workouts.len())
+    );
+    assert_eq!(
+        workouts["workouts"].as_array().map(Vec::len),
+        Some(truth.workouts.workouts.len())
+    );
+    // `--no-workout-samples` keeps the pages out.
+    assert!(workouts["workouts"][0].get("data").is_none());
+    assert_no_violations(&opener);
+    assert_eq!(opener.handles.len(), 1);
+}
+
+#[tokio::test]
+async fn the_activity_limit_truncates_records_but_keeps_the_count() {
+    let truth = dataset();
+    let mut opener = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(window(30, 10)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let activity = area_json(&report, Area::Activity);
+    assert_eq!(
+        activity["recordCount"].as_u64().map(|value| value as usize),
+        Some(truth.activity.records.len())
+    );
+    assert_eq!(activity["recordsTruncated"], true);
+    assert_eq!(activity["records"].as_array().map(Vec::len), Some(10));
+    assert_no_violations(&opener);
+}
+
+#[tokio::test]
+async fn a_session_too_long_reply_reconnects_the_area_once() {
+    let mut opener =
+        SimOpener::new(Scenario::Default).poisoning(Area::Activity, Poison::ActivityTotals);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let activity = area_json(&report, Area::Activity);
+    assert_eq!(
+        activity["recordCount"].as_u64().map(|value| value as usize),
+        Some(dataset().activity.records.len())
+    );
+    assert_eq!(
+        opener
+            .opened
+            .iter()
+            .filter(|area| **area == Area::Activity)
+            .count(),
+        2,
+        "the fetcher must reconnect once after 0x000186A4"
+    );
+    assert_no_violations(&opener);
+}
+
+#[tokio::test]
+async fn a_files_only_run_lists_the_workouts_on_the_files_connection() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let files = area_json(&report, Area::Files);
+    assert!(
+        !files["workoutFiles"]
+            .as_array()
+            .expect("workout files")
+            .is_empty()
+    );
+    // The files intent may send `17/07` (the Swift reader lists workouts there), so the list is
+    // read on the files connection itself: no extra session.
+    assert_eq!(opener.opened, vec![Area::Files]);
+    assert_no_violations(&opener);
+}
+
+#[tokio::test]
+async fn a_failed_stress_transfer_is_nested_and_keeps_the_completed_files() {
+    // A rejected `2C/01` for the stress file is a codec failure, not a link failure: Swift keeps
+    // going and reports it under `stress`, so the dictionary sleep, the GPS/PDR tracks and their
+    // raw bytes must all survive.
+    let mut opener =
+        SimOpener::new(Scenario::Default).poisoning(Area::Files, Poison::NthFileInit(2));
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let files = area_json(&report, Area::Files);
+    assert_eq!(
+        files["sleep"]["sleeps"].as_array().map(Vec::len),
+        Some(TRU_SLEEP_RECORD_COUNT)
+    );
+    assert_eq!(files["stress"]["error"], "2C/01 response has no file id");
+    assert!(files["stress"].get("entries").is_none());
+    assert!(
+        !files["workoutFiles"]
+            .as_array()
+            .expect("workout files")
+            .is_empty()
+    );
+
+    let raw: Vec<&str> = report
+        .raw_files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert!(raw.contains(&"sequence_data.bin"));
+    assert!(!raw.contains(&"rrisqi_data.bin"));
+    assert!(raw.iter().any(|name| name.ends_with("_gps.bin")));
+    assert_no_violations(&opener);
+    assert_eq!(opener.opened, vec![Area::Files]);
+}
+
+#[tokio::test]
+async fn stale_dictionary_sleep_is_kept_next_to_the_basic_records() {
+    let truth = dataset();
+    let mut opener = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Sleep, Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let sleep = area_json(&report, Area::Sleep);
+    let sleep_window = window(30, 2_000);
+    let since_epoch = u32::try_from(sleep_window.since.timestamp()).expect("window start");
+    let until_epoch = u32::try_from(sleep_window.until.timestamp()).expect("window end");
+    let expected_sleep = truth
+        .sleep
+        .records
+        .iter()
+        .filter(|record| record.start() < until_epoch && record.end() > since_epoch)
+        .count();
+    assert_eq!(
+        sleep["recordCount"].as_u64().map(|value| value as usize),
+        Some(expected_sleep)
+    );
+    let files = area_json(&report, Area::Files);
+    let sleeps = files["sleep"]["sleeps"]
+        .as_array()
+        .expect("dictionary sleeps");
+    assert_eq!(sleeps.len(), TRU_SLEEP_RECORD_COUNT);
+    let since = window(30, 2_000).since.timestamp();
+    for night in sleeps {
+        let start = night["start"].as_i64().expect("dictionary start");
+        assert!(
+            start < since,
+            "the dictionary is stale: {start} should be before {since}"
+        );
+    }
+    // Both sources are present, which is the documented quirk.
+    assert!(
+        !sleep["periods"]
+            .as_array()
+            .expect("basic periods")
+            .is_empty()
+    );
+    assert_no_violations(&opener);
+}

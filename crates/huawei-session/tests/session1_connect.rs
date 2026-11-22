@@ -18,10 +18,7 @@ use huawei_devices::DeviceProfile;
 use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
 use huawei_proto::codec::capabilities::ExpandedCapability;
 use huawei_proto::crypto::primitives::AuthToken;
-use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
-use huawei_proto::message::Message;
 use huawei_proto::policy::{Area, Intent};
-use huawei_proto::tlv::{Tlv, TlvField};
 use huawei_session::account::Account;
 use huawei_session::clock::Clock;
 use huawei_session::connect::{
@@ -34,7 +31,6 @@ use huawei_session::credentials::{
 use huawei_sim::engine::{DEFAULT_STORED_TOKEN, SimConfig};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_sim::{PeerState, Scenario};
-use huawei_transport::{Transport, TransportError};
 
 const ACCOUNT: &str = "12345678901234567890";
 const OTHER_ACCOUNT: &str = "98765432109876543210";
@@ -160,60 +156,11 @@ fn clock() -> &'static FixedClock {
     })
 }
 
-fn simulator(scenario: Scenario, intent: Intent) -> (Fit4Negotiation, SimWatchHandle) {
-    let (transport, watch) =
-        SimTransport::start(SimConfig::for_scenario(scenario).with_intent(intent))
-            .expect("start simulator");
-    (Fit4Negotiation(transport), watch)
-}
-
-/// Adds the `01/33` echo the real Fit 4 sends.
-///
-/// `docs/fit4-connection-flow.md` step 3 records that the reply selects classic HiChain through
-/// Gadgetbridge's XOR rule; that needs tag `01` = `04` (the requested auth mode) in the reply,
-/// which the simulator omits today. While the simulator is unfixed (see the lane report's
-/// contract request), this wrapper adds the missing echo only for an unpatched `01/33` reply, so
-/// it becomes a no-op once `huawei-sim` sends it.
-struct Fit4Negotiation(SimTransport);
-
-impl Transport for Fit4Negotiation {
-    async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
-        self.0.write(bytes).await
-    }
-
-    async fn read(&mut self) -> Option<Vec<u8>> {
-        let chunk = self.0.read().await?;
-        Some(patch_negotiation_reply(&chunk).unwrap_or(chunk))
-    }
-
-    async fn close(&mut self) {
-        self.0.close().await;
-    }
-}
-
-fn patch_negotiation_reply(chunk: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = FrameDecoder::new();
-    let messages = decoder.push(chunk).ok()?;
-    let [message] = messages.as_slice() else {
-        return None;
-    };
-    if (message.service, message.command) != (0x01, 0x33) {
-        return None;
-    }
-    let tlv = Tlv::parse(&message.payload).ok()?;
-    if tlv.first(0x01).is_some() {
-        return None;
-    }
-    let mut fields: Vec<TlvField> = tlv
-        .fields()
-        .iter()
-        .map(|field| TlvField::new(field.tag, field.value.clone()))
-        .collect();
-    fields.insert(0, TlvField::new(0x01, vec![0x04]));
-    let patched = Message::new(0x01, 0x33, Tlv::encode(&fields));
-    encode_frames(&patched, 244)
-        .ok()
-        .map(|frames| frames.concat())
+fn simulator(scenario: Scenario, intent: Intent) -> (SimTransport, SimWatchHandle) {
+    // The simulator echoes the requested auth mode in its `01/33` reply, like the Fit 4, so the
+    // classic-HiChain XOR rule selects the expected path without a test adapter.
+    SimTransport::start(SimConfig::for_scenario(scenario).with_intent(intent))
+        .expect("start simulator")
 }
 
 fn options(intent: SessionIntent) -> ConnectOptions<'static> {

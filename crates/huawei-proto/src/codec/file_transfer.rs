@@ -358,19 +358,27 @@ pub fn parse_info_response(payload: &[u8]) -> Result<InfoResponse, FileTransferE
 
 /// Builds a `2C/04` block request.
 ///
-/// For `sequence_data` (file id `0x16`) the dictionary id is repeated as tag `04`; without it the
-/// Fit 4 sends nothing (quirk 2). Plain files never carry it.
+/// For `sequence_data` the dictionary id is repeated as tag `04`; without it the Fit 4 sends
+/// nothing (quirk 2). The decision is made on the requested [`FileType`], like
+/// `HuaweiFileDownloader.download`, not on the per-transfer file id the watch allocated in
+/// `2C/01`. Plain files never carry the tag.
 ///
 /// Port of the block-request fields in `HuaweiFileDownloader.download`
-/// (`HuaweiFileDownloader.swift`); spec: `FileDownloadService2C.RequestBlock`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
-pub fn block_request(file_id: u8, offset: u32, size: u32, dictionary_id: u32) -> Message {
+/// (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`); spec:
+/// `FileDownloadService2C.RequestBlock` (`devices/huawei/packets/FileDownloadService2C.java`).
+pub fn block_request(
+    file_id: u8,
+    file_type: FileType,
+    offset: u32,
+    size: u32,
+    dictionary_id: u32,
+) -> Message {
     let mut fields = vec![
         TlvField::new(0x01, vec![file_id]),
         TlvField::new(0x02, big_endian(u64::from(offset), 4)),
         TlvField::new(0x03, big_endian(u64::from(size), 4)),
     ];
-    if file_id == FileType::SequenceData.id() && dictionary_id > 0 {
+    if file_type.is_sequence_data() && dictionary_id > 0 {
         fields.push(TlvField::new(0x04, big_endian(u64::from(dictionary_id), 4)));
     }
     Message::new(SERVICE_NEW_SYNC, COMMAND_BLOCK, Tlv::encode(&fields))
