@@ -36,7 +36,7 @@ huawei-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
 huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
-`fetch` uses the verified credential from Keychain and never binds or submits the account. It
+`fetch` uses the verified credential from `~/.config/huawei-fit/credentials.json` and never binds or submits the account. It
 requires `pair` to have succeeded once. Live commands must run through the app bundle:
 
 ```sh

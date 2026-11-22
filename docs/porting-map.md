@@ -44,11 +44,11 @@ The rule from `AGENTS.md` still holds: Swift wins only where `docs/fit4-connecti
 | `HuaweiWatchData/HuaweiWatchData.swift` | `crates/huawei-session/src/{fetch.rs,areas/mod.rs}` | Session-2 | — (Swift-only area enum and options) |
 | `HuaweiWatchData/HuaweiWatchDataFetcher.swift` | `crates/huawei-session/src/areas/mod.rs` | Session-2 | `HuaweiSupportProvider.java` (initialization order and gates) |
 | `HuaweiWatchMacBT/BluetoothClient.swift` | `crates/huawei-transport/src/swift_helper/{protocol,process}.rs`, `macos/Sources/HuaweiBTHelper/` | F, E | — (macOS IOBluetooth only) |
-| `HuaweiFitCLI/CommandLine.swift` | `apps/cli/src/main.rs` | P | — |
+| `HuaweiFitCLI/CommandLine.swift` | `apps/cli/src/{main,commands,output}.rs` | P | — |
 | `HuaweiFitCLI/main.swift` | `apps/cli/src/main.rs` | P | — |
-| `HuaweiFitCLI/PairingClient.swift` | `apps/cli/src/main.rs` | P | `HuaweiBRSupport.java` (intent selection) |
+| `HuaweiFitCLI/PairingClient.swift` | `apps/cli/src/{commands,backend}.rs` | P | `HuaweiBRSupport.java` (intent selection) |
 | `HuaweiFitCLI/WatchConnection.swift` | `crates/huawei-session/src/connect.rs` | Session-1 | `HuaweiBRSupport.java` |
-| `HuaweiFitCLI/SampleStore.swift` | `crates/huawei-store/src/export.rs` | G | — |
+| `HuaweiFitCLI/SampleStore.swift` | `apps/cli/src/samples.rs` | P | — |
 
 ## Test peers
 
