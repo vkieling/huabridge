@@ -124,6 +124,23 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 11)).ok)
     }
 
+    func testOpenForwardsAnExplicitNonHuaweiUUID() throws {
+        let harness = Harness()
+        harness.backend.openResult = .success(101)
+
+        harness.send("open", id: 12, fields: [
+            "address": "AA:BB:CC:DD:EE:FF",
+            "uuid": "00001101-0000-1000-8000-00805F9B34FB",
+        ])
+
+        let expected: [UInt8] = [
+            0x00, 0x00, 0x11, 0x01, 0x00, 0x00, 0x10, 0x00,
+            0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb,
+        ]
+        XCTAssertEqual(harness.backend.openCalls[0].serviceUUIDBytes, expected)
+        XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 12)).ok)
+    }
+
     func testSecondOpenIsBusyAndDoesNotReachTheBackend() throws {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
