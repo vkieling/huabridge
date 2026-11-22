@@ -285,7 +285,7 @@ pub struct DaySummary {
     pub active_minutes: i64,
     /// Average heart rate over the day's samples.
     pub average_heart_rate: Option<f64>,
-    /// Minutes of basic sleep overlapping the day.
+    /// Minutes of basic sleep overlapping the day (only light and deep periods).
     pub sleep_minutes: i64,
 }
 
@@ -317,7 +317,7 @@ pub struct SleepNight {
     pub start: i64,
     /// Latest period end, epoch seconds.
     pub end: i64,
-    /// Sum of every period.
+    /// Sum of the light and deep periods; unclassified periods are excluded.
     pub total_minutes: i64,
     /// Minutes of light sleep (type code 6).
     pub light_minutes: i64,
@@ -1244,8 +1244,15 @@ impl Database {
         let sleep_seconds: i64 = self.connection().query_row(
             "SELECT COALESCE(SUM(MIN(end_ts, ?3) - MAX(start_ts, ?2)), 0)
              FROM sleep_periods
-             WHERE device_address = ?1 AND end_ts > ?2 AND start_ts < ?3",
-            params![device_address, day_start, day_end],
+             WHERE device_address = ?1 AND end_ts > ?2 AND start_ts < ?3
+               AND type_code IN (?4, ?5)",
+            params![
+                device_address,
+                day_start,
+                day_end,
+                LIGHT_SLEEP_CODE,
+                DEEP_SLEEP_CODE
+            ],
             |row| row.get(0),
         )?;
         let (steps, calories, distance_meters) =
@@ -1313,8 +1320,12 @@ impl Database {
     /// Basic-sleep nights between two night dates, oldest first.
     ///
     /// A period belongs to the night of `date(start - 12h)`, so a night that crosses midnight is
-    /// one entry. Deep and light minutes use the only two type codes Gadgetbridge names
-    /// (`docs/data/sleep.md`).
+    /// one entry. Only the two type codes Gadgetbridge names as sleep (`0x06` light, `0x07` deep)
+    /// contribute: `HuaweiSampleProvider.normalizeType`
+    /// (`devices/huawei/HuaweiSampleProvider.java`) normalises every other code to
+    /// `ActivityKind.UNKNOWN`, so the Fit 4's daytime 1/2/3 periods are not nights
+    /// (`docs/data/fit4-observed.md` quirk 5). The raw periods stay in `sleep_periods` for
+    /// inspection; this query and `day_summary` ignore them.
     ///
     /// # Errors
     ///
@@ -1335,10 +1346,18 @@ impl Database {
              FROM sleep_periods
              WHERE device_address = ?1
                AND date(start_ts - ?4, 'unixepoch') BETWEEN ?2 AND ?3
+               AND type_code IN (?5, ?6)
              ORDER BY night, start_ts, type_code",
         )?;
         let rows = statement.query_map(
-            params![device_address, from_night, to_night, NIGHT_SHIFT_SECONDS],
+            params![
+                device_address,
+                from_night,
+                to_night,
+                NIGHT_SHIFT_SECONDS,
+                LIGHT_SLEEP_CODE,
+                DEEP_SLEEP_CODE
+            ],
             |row| {
                 Ok((
                     row.get::<_, String>(6)?,
@@ -1662,6 +1681,7 @@ mod tests {
         SleepPeriod {
             type_name: name.to_owned(),
             type_code,
+            is_sleep: Some(huawei_proto::codec::sleep::is_sleep(type_code)),
             start,
             start_iso: iso(start).expect("iso"),
             minutes,
@@ -1838,7 +1858,7 @@ mod tests {
             .connection()
             .query_row("SELECT COUNT(*) FROM sleep_periods", [], |row| row.get(0))
             .expect("count");
-        assert_eq!(rows, 3);
+        assert_eq!(rows, 3, "the raw unclassified period is still stored");
 
         let nights = database
             .sleep_nights(DEVICE, "2026-11-20", DAY)
@@ -1846,13 +1866,46 @@ mod tests {
         assert_eq!(nights.len(), 1);
         let night = &nights[0];
         assert_eq!(night.night, "2026-11-20");
-        assert_eq!(night.total_minutes, 135);
+        // The Fit 4's code 2 is a daytime watch state, not sleep, so it is not part of the night.
+        assert_eq!(night.total_minutes, 120);
         assert_eq!(night.light_minutes, 90);
         assert_eq!(night.deep_minutes, 30);
         assert_eq!(night.start, night_start);
-        assert_eq!(night.end, night_start + 135 * 60);
-        assert_eq!(night.periods.len(), 3);
-        assert_eq!(night.periods[2].type_name, "unknown");
+        assert_eq!(night.end, night_start + 120 * 60);
+        assert_eq!(night.periods.len(), 2);
+        assert!(
+            night
+                .periods
+                .iter()
+                .all(|period| period.type_code == LIGHT_SLEEP_CODE
+                    || period.type_code == DEEP_SLEEP_CODE)
+        );
+    }
+
+    #[test]
+    fn unclassified_periods_do_not_make_a_night_or_day_sleep_minutes() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        // The Fit 4's observed daytime codes, all under 30 minutes, starting after 06:00.
+        let records = vec![SleepRecord {
+            index: 0,
+            periods: vec![
+                sleep_period(base + 7 * 3_600, 20, 1, "unknown"),
+                sleep_period(base + 12 * 3_600, 8, 3, "unknown"),
+                sleep_period(base + 18 * 3_600, 3, 2, "unknown"),
+            ],
+        }];
+        assert_eq!(database.upsert_sleep(DEVICE, &records).expect("upsert"), 3);
+
+        assert!(
+            database
+                .sleep_nights(DEVICE, DAY, DAY)
+                .expect("nights")
+                .is_empty(),
+            "codes 1/2/3 are not sleep"
+        );
+        let summary = database.day_summary(DEVICE, DAY).expect("day summary");
+        assert_eq!(summary.sleep_minutes, 0);
     }
 
     fn workout_summary() -> WorkoutSummary {
