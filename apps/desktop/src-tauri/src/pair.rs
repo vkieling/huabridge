@@ -10,16 +10,18 @@ use std::sync::Arc;
 
 use huawei_session::clock::SystemClock;
 use huawei_session::connect::{
-    BindConsent, ConnectOptions, ConnectStage, ProgressEvent, ProgressSink, SessionIntent,
-    connect_with,
+    BindConsent, ConnectError, ConnectOptions, ConnectStage, PAIR_RECOVERY_PAUSE,
+    PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
+    connect_with, pair_recovering,
 };
 use huawei_store::records::DeviceRecord;
+use huawei_transport::{DynTransport, TransportError};
 
 use crate::dto::{
     ConnectionPhase, ConnectionSnapshot, PairOutcome, PairProgress, PairStage, TraceDirection,
 };
 use crate::error::{CommandError, CommandResult};
-use crate::opener::open_helper_transport;
+use crate::opener::{SessionSetup, open_helper_transport};
 use crate::state::AppState;
 use crate::time;
 
@@ -100,29 +102,42 @@ pub async fn pair(
         state: Arc::clone(&state),
         observer: Arc::clone(&observer),
     };
-    let transport = match open_helper_transport(&device_id, crate::opener::LIVE_TIMEOUT).await {
-        Ok(transport) => transport,
-        Err(error) => {
-            return Ok(failed_outcome(
-                &state,
-                observer.as_ref(),
-                &name,
-                &error.to_string(),
-            ));
+    let open_address = device_id.clone();
+    let mut open = move || {
+        let address = open_address.clone();
+        async move {
+            open_helper_transport(&address, crate::opener::LIVE_TIMEOUT)
+                .await
+                .map(huawei_transport::boxed)
+                .map_err(|error| match error {
+                    ConnectError::Transport(error) => error,
+                    other => TransportError::Failed(other.to_string()),
+                })
         }
     };
+    let mut attempt = DesktopPairConnect {
+        setup: &setup,
+        device_id: &device_id,
+    };
+    let mut announce = |message: &str| {
+        emit(
+            &state,
+            observer.as_ref(),
+            PairStage::Authenticating,
+            0.45,
+            "Pair again",
+            message,
+        );
+    };
 
-    let options = ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
-        .with_request_spacing(huawei_session::LIVE_REQUEST_SPACING)
-        .with_device_address(&device_id)
-        .with_progress(&mut progress);
-
-    match connect_with(
-        transport,
-        &profile,
+    match pair_recovering(
+        &mut open,
         setup.credentials.as_ref(),
         &setup.account,
-        options,
+        Some(&device_id),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
     )
     .await
     {
@@ -169,6 +184,37 @@ pub async fn pair(
             &name,
             &error.to_string(),
         )),
+    }
+}
+
+/// The desktop app's one confirmed `pair` attempt, shared by the first try and the rebind.
+struct DesktopPairConnect<'a> {
+    setup: &'a SessionSetup,
+    device_id: &'a str,
+}
+
+impl PairConnect for DesktopPairConnect<'_> {
+    fn connect<'a>(
+        &'a mut self,
+        transport: DynTransport,
+        progress: &'a mut dyn ProgressSink,
+    ) -> PairAttemptFuture<'a> {
+        let options =
+            ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
+                .with_request_spacing(huawei_session::LIVE_REQUEST_SPACING)
+                .with_device_address(self.device_id)
+                .with_progress(progress);
+        boxed_pair_attempt(connect_with(
+            transport,
+            &self.setup.profile,
+            self.setup.credentials.as_ref(),
+            &self.setup.account,
+            options,
+        ))
+    }
+
+    fn recovery_pause(&self) -> std::time::Duration {
+        PAIR_RECOVERY_PAUSE
     }
 }
 

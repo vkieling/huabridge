@@ -107,6 +107,19 @@ pub trait CredentialStore: Send + Sync {
         slot: CredentialSlot,
         device_address: Option<&str>,
     ) -> Result<(), CredentialError>;
+
+    /// Copies the whole store aside before a stale pairing is retired.
+    ///
+    /// Returns the backup's file name when the store made one, or `None` when it has nothing to
+    /// back up or no file to copy. The default is a no-op so an in-memory store can run without
+    /// implementing backups; the file store writes a mode-0600 sibling of the credential file.
+    ///
+    /// # Errors
+    ///
+    /// Any store failure. The caller aborts without deleting anything.
+    fn backup(&self, _label: &str) -> Result<Option<String>, CredentialError> {
+        Ok(None)
+    }
 }
 
 /// Errors from a credential store.
@@ -499,6 +512,29 @@ impl<'a> CredentialLifecycle<'a> {
         self.store
             .delete(CredentialSlot::PendingAuthCredential, device_address)?;
         Ok(AuthToken::new(record.credential))
+    }
+
+    /// Removes the verified and pending auth credentials for one watch.
+    ///
+    /// Used only by the stale-pairing recovery in `pair`, after the store has been backed up: a
+    /// watch that no longer accepts the stored token must be able to start a first bind, and a
+    /// first bind refuses while either auth record exists. The client identity and every other
+    /// device's records stay untouched. Unlike [`Self::promote_pending`] this is not part of the
+    /// Swift credential lifecycle; it is the Rust recovery path requested in
+    /// `docs/fit4-connection-flow.md`.
+    ///
+    /// # Errors
+    ///
+    /// A store failure while deleting either slot.
+    pub fn retire_verified(
+        &self,
+        device_address: Option<&str>,
+    ) -> Result<(), CredentialLifecycleError> {
+        self.store
+            .delete(CredentialSlot::PersistentAuthCredential, device_address)?;
+        self.store
+            .delete(CredentialSlot::PendingAuthCredential, device_address)?;
+        Ok(())
     }
 
     /// The pending auth token, or `None`.

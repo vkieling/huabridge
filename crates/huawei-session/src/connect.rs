@@ -14,6 +14,7 @@
 //! bind runs only when the caller asked for `pair` and confirmed it. `fetch` never binds, never
 //! fetches a PIN and never submits the account.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,7 +41,7 @@ use huawei_proto::crypto::random::{OsRandom, SecureRandom};
 use huawei_proto::message::Message;
 use huawei_proto::policy::{Area, Intent};
 use huawei_proto::tlv::Tlv;
-use huawei_transport::{Transport, TransportError};
+use huawei_transport::{DynTransport, Transport, TransportError};
 
 use crate::account::{Account, AccountError};
 use crate::capabilities::{self, DiscoveryError, SessionCapabilities};
@@ -300,6 +301,16 @@ pub enum ConnectError {
         "No verified credential for this account/watch. Run `pair --confirm-same-account-pair` first; fetch never binds or finishes a pending bind."
     )]
     CredentialRequired,
+    /// A reconnect used a verified credential the watch no longer accepts.
+    ///
+    /// The stored record is left untouched; `pair` backs it up and starts a first bind.
+    #[error(
+        "The watch no longer accepts this computer's stored pairing (it was probably reset or re-paired). Run `huawei-fit pair --confirm-same-account-pair`; it backs up the old record and pairs again."
+    )]
+    StoredCredentialRejected {
+        /// Stage that rejected the credential.
+        stage: ConnectStage,
+    },
     /// A reconnect has no stored credential.
     #[error("This Huawei authentication mode requires a stored credential.")]
     MissingSecretKey,
@@ -315,7 +326,8 @@ impl ConnectError {
         match self {
             Self::Timeout { stage }
             | Self::Channel { stage, .. }
-            | Self::Protocol { stage, .. } => *stage,
+            | Self::Protocol { stage, .. }
+            | Self::StoredCredentialRejected { stage } => *stage,
             Self::UnsupportedSupportType(_)
             | Self::MissingSupportType
             | Self::MissingSliceSize
@@ -402,6 +414,13 @@ pub struct ConnectOptions<'a> {
 /// of commands that fit). The knob stays for experiments; the fix for long areas is to reconnect
 /// and resume, not to slow down.
 pub const LIVE_REQUEST_SPACING: Duration = Duration::ZERO;
+
+/// Time to let macOS tear down a failed RFCOMM channel before `pair` opens a new one.
+///
+/// Same 1.5 s the fetcher waits between area connections against the real Fit 4. The failed
+/// channel is closed explicitly first; the pause covers the helper/IOBluetooth teardown that
+/// happens after that.
+pub const PAIR_RECOVERY_PAUSE: Duration = Duration::from_millis(1500);
 
 impl<'a> ConnectOptions<'a> {
     /// The Swift CLI's defaults: 10 s requests, a 90 s overall budget, no device scope, OS
@@ -545,6 +564,115 @@ pub async fn connect_device<T: Transport + 'static>(
     .await
 }
 
+/// One boxed connect attempt over a freshly opened link.
+pub type PairAttemptFuture<'p> =
+    std::pin::Pin<Box<dyn Future<Output = Result<AuthenticatedSession, ConnectError>> + Send + 'p>>;
+
+/// Boxes one attempt so [`pair_recovering`] can call it twice with different sink borrows.
+pub fn boxed_pair_attempt<'p, F>(future: F) -> PairAttemptFuture<'p>
+where
+    F: Future<Output = Result<AuthenticatedSession, ConnectError>> + Send + 'p,
+{
+    Box::pin(future)
+}
+
+/// Runs one confirmed `pair` over a freshly opened link.
+///
+/// Implemented by the CLI and the desktop app so [`pair_recovering`] can call the same connect
+/// sequence twice without owning their borrowed [`ConnectOptions`] fields.
+pub trait PairConnect {
+    /// Connects, authenticates and discovers capabilities over `transport`.
+    ///
+    /// The returned future borrows `self` and `progress` for the attempt only.
+    fn connect<'a>(
+        &'a mut self,
+        transport: DynTransport,
+        progress: &'a mut dyn ProgressSink,
+    ) -> PairAttemptFuture<'a>;
+
+    /// How long to wait after a rejected credential before opening the next link.
+    ///
+    /// The live callers return [`PAIR_RECOVERY_PAUSE`]; the simulator and tests keep zero.
+    fn recovery_pause(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// Pairs once, recovering from a watch that no longer accepts the stored credential.
+///
+/// The first attempt runs the normal confirmed `pair`. Only when it fails with exactly the
+/// classic HiChain peer-proof mismatch **and** a verified credential is still stored does this
+/// back up the store, retire the verified and pending records for this watch, close the failed
+/// link (by dropping its transport) and open one fresh transport for a first bind. A second
+/// failure is returned as-is; there is never a third attempt. The backup stays either way.
+///
+/// The caller owns both link creation and option building, because `ConnectOptions` borrows the
+/// progress sink for the lifetime of one attempt; boxing the attempt keeps those borrows out of
+/// this signature. `open` is called at most twice. `attempt` must build a confirmed `pair` with
+/// the given progress sink. `announce` receives the one user-facing recovery sentence before
+/// anything is backed up or deleted. [`PairConnect::recovery_pause`] waits between the closed
+/// failed link and the next open; the live implementations return [`PAIR_RECOVERY_PAUSE`], the
+/// simulator and tests keep zero.
+///
+/// # Errors
+///
+/// The transport failure from `open`, the connect failure, or a backup failure. A backup failure
+/// leaves every credential record in place.
+pub async fn pair_recovering<F, Fut, A>(
+    mut open: F,
+    store: &dyn CredentialStore,
+    account: &Account,
+    device_address: Option<&str>,
+    progress: &mut dyn ProgressSink,
+    attempt: &mut A,
+    announce: &mut (dyn FnMut(&str) + Send),
+) -> Result<AuthenticatedSession, ConnectError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<DynTransport, TransportError>>,
+    A: PairConnect,
+{
+    let first_error = match attempt.connect(open().await?, &mut *progress).await {
+        Ok(session) => return Ok(session),
+        Err(error) => error,
+    };
+    if !is_stale_pairing_rejection(&first_error) {
+        return Err(first_error);
+    }
+    let lifecycle = CredentialLifecycle::new(store);
+    if !matches!(
+        lifecycle.verified_credential(account.id(), device_address),
+        Ok(Some(_))
+    ) {
+        return Err(first_error);
+    }
+
+    announce(
+        "The watch no longer accepts the stored pairing; backing up the old record and pairing \
+         again. Accept the pairing confirmation on the watch; decline any reset/restore prompt.",
+    );
+    if let Err(error) = store.backup("stale") {
+        return Err(ConnectError::Credential(error.into()));
+    }
+    lifecycle.retire_verified(device_address)?;
+
+    // The connect error path closed the failed channel before returning; give macOS and the
+    // helper time to finish tearing the RFCOMM link down before opening the next one.
+    let pause = attempt.recovery_pause();
+    if !pause.is_zero() {
+        tokio::time::sleep(pause).await;
+    }
+    attempt.connect(open().await?, &mut *progress).await
+}
+
+/// True for the exact classic HiChain peer-proof mismatch a forgotten token produces.
+fn is_stale_pairing_rejection(error: &ConnectError) -> bool {
+    matches!(
+        error,
+        ConnectError::Authentication(AuthError::Classic(ClassicError::PeerProofRejected))
+    )
+}
+
 /// Connects with full options: deadlines, randomness, request ids and progress.
 ///
 /// # Errors
@@ -587,7 +715,11 @@ pub async fn connect_with<T: Transport + 'static>(
         bond_policy: legacy_bond_policy,
         request_spacing,
     };
-    let result = connect_inner(transport, profile, store, account, run, &mut progress).await;
+    let result = connect_inner(transport, profile, store, account, run, &mut progress)
+        .await
+        .map_err(|error| {
+            stored_credential_rejection(intent, store, account, device_address, error)
+        });
     if let Err(error) = &result {
         emit(
             &mut progress,
@@ -598,6 +730,37 @@ pub async fn connect_with<T: Transport + 'static>(
         );
     }
     result
+}
+
+/// Maps a verified credential the watch rejected to [`ConnectError::StoredCredentialRejected`].
+///
+/// All three conditions must hold: the run did not ask for `pair`, a verified (persistent)
+/// credential is still stored for this watch, and the failure is exactly the classic HiChain peer
+/// proof mismatch a forgotten token produces. Timeouts, transport errors, other auth errors and a
+/// pending-only credential keep their own variant.
+fn stored_credential_rejection(
+    intent: SessionIntent,
+    store: &dyn CredentialStore,
+    account: &Account,
+    device_address: Option<&str>,
+    error: ConnectError,
+) -> ConnectError {
+    if matches!(intent, SessionIntent::Pair(_)) {
+        return error;
+    }
+    if !matches!(
+        error,
+        ConnectError::Authentication(AuthError::Classic(ClassicError::PeerProofRejected))
+    ) {
+        return error;
+    }
+    let lifecycle = CredentialLifecycle::new(store);
+    match lifecycle.verified_credential(account.id(), device_address) {
+        Ok(Some(_)) => ConnectError::StoredCredentialRejected {
+            stage: error.stage(),
+        },
+        _ => error,
+    }
 }
 
 async fn connect_inner<T: Transport + 'static>(
@@ -744,7 +907,16 @@ async fn connect_inner<T: Transport + 'static>(
         deadline,
         bond_policy: run.bond_policy,
     };
-    let authenticated = authenticate(context, path).await?;
+    let authenticated = match authenticate(context, path).await {
+        Ok(authenticated) => authenticated,
+        Err(error) => {
+            // A rejected credential leaves a live but unusable HiChain session. Close the channel
+            // explicitly before returning, so a recovery can reopen RFCOMM safely; the error is
+            // returned unchanged.
+            channel.close().await;
+            return Err(error);
+        }
+    };
     emit(
         progress,
         ProgressEvent::Finished(ConnectStage::Authenticating),

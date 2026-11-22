@@ -10,6 +10,7 @@
 //! `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`) behind `huawei_transport`'s helper
 //! client. The `--sim` paths use `huawei_sim` (`docs/sim.md`).
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,8 +23,9 @@ use huawei_session::LIVE_REQUEST_SPACING;
 use huawei_session::account::Account;
 use huawei_session::clock::SystemClock;
 use huawei_session::connect::{
-    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, ProgressEvent, ProgressSink,
-    SessionIntent, connect_with,
+    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, PAIR_RECOVERY_PAUSE,
+    PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
+    connect_with, pair_recovering,
 };
 use huawei_session::fetch::SessionOpener;
 use huawei_sim::Scenario;
@@ -32,7 +34,9 @@ use huawei_sim::replay::ReplayStore;
 use huawei_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
 use huawei_store::credential_file::FileCredentialStore;
 use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperDiscovery};
-use huawei_transport::{DeviceRef, Discovery, ServiceRecord, TransportError};
+use huawei_transport::{
+    DeviceRef, Discovery, DynTransport, ServiceRecord, Transport, TransportError,
+};
 
 use crate::output::CliError;
 
@@ -312,7 +316,13 @@ impl Backend {
         Ok((powered, if powered { "on" } else { "off" }.to_owned()))
     }
 
-    /// Opens the single session `pair` uses, keeping the helper alive beside it.
+    /// Opens the session `pair` uses, recovering once from a rejected stored credential.
+    ///
+    /// The shared [`pair_recovering`] flow owns the retry. This method owns link creation: each
+    /// attempt gets a fresh helper link or virtual watch, so the failed HiChain exchange can never
+    /// leak into the first bind. For `--sim`, the retry uses the `first-bind` scenario because a
+    /// watch that forgot the pairing is an unbound watch; the real watch is in that state after a
+    /// reset, and no simulator scenario models "holds a token it will not accept".
     ///
     /// # Errors
     ///
@@ -321,53 +331,70 @@ impl Backend {
         &self,
         account: &Account,
         progress: &mut dyn ProgressSink,
+        announce: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Connected, CliError> {
         let profile = self
             .profile
             .as_ref()
             .ok_or_else(|| CliError::failure("the model profile was not resolved"))?;
-        let intent = SessionIntent::Pair(BindConsent::Confirmed);
         let spacing = if matches!(self.kind, Kind::Sim { .. }) {
             std::time::Duration::ZERO
         } else {
             LIVE_REQUEST_SPACING
         };
-        let options = ConnectOptions::new(intent, &SystemClock)
-            .with_device_address(&self.address)
-            .with_timeout(self.timeout)
-            .with_overall_timeout(overall_timeout(self.timeout))
-            .with_request_spacing(spacing)
-            .with_progress(progress);
-        match &self.kind {
-            Kind::Sim { scenario, replay } => {
-                let (transport, _watch) =
-                    SimTransport::start(sim_config(*scenario, replay.as_ref()))
-                        .map_err(|error| CliError::failure(error.to_string()))?;
-                let session = connect_with(transport, profile, &self.store, account, options)
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
-                Ok(Connected {
-                    session,
-                    _helper: None,
-                })
-            }
-            Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
-                let transport = helper
-                    .open(OpenOptions::new(self.address.clone(), self.timeout))
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
-                let session = connect_with(transport, profile, &self.store, account, options)
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
-                Ok(Connected {
-                    session,
-                    _helper: Some(helper),
-                })
-            }
-        }
+        let address = self.address.clone();
+        let timeout = self.timeout;
+        let open_kind = self.kind.clone();
+        let opens = std::cell::Cell::new(0_u32);
+        let mut open = move || {
+            let attempt = opens.get() + 1;
+            opens.set(attempt);
+            let kind = match &open_kind {
+                Kind::Sim { scenario, replay } => {
+                    // A rejected stored pairing means the watch forgot this Mac: model that as the
+                    // unbound `first-bind` scenario on the retry.
+                    let scenario = if attempt == 1 {
+                        *scenario
+                    } else {
+                        Scenario::FirstBind
+                    };
+                    Kind::Sim {
+                        scenario,
+                        replay: replay.clone(),
+                    }
+                }
+                Kind::Live => Kind::Live,
+            };
+            open_pair_link(kind, address.clone(), timeout)
+        };
+        let mut attempt = CliPairConnect {
+            profile,
+            store: &self.store,
+            account,
+            address: &self.address,
+            timeout,
+            spacing,
+            pause: if matches!(self.kind, Kind::Sim { .. }) {
+                Duration::ZERO
+            } else {
+                PAIR_RECOVERY_PAUSE
+            },
+        };
+        let session = pair_recovering(
+            &mut open,
+            &self.store,
+            account,
+            Some(&self.address),
+            progress,
+            &mut attempt,
+            announce,
+        )
+        .await
+        .map_err(|error| CliError::failure(error.to_string()))?;
+        Ok(Connected {
+            session,
+            _helper: None,
+        })
     }
 
     /// Opens one byte link without authenticating.
@@ -439,6 +466,89 @@ pub struct Connected {
     pub session: AuthenticatedSession,
     /// The helper child process on the live path; dropping it closes the link.
     pub(crate) _helper: Option<SwiftHelper>,
+}
+
+/// One pairing link: a boxed transport and, live, the helper process that owns it.
+struct PairTransport {
+    transport: DynTransport,
+    _helper: Option<SwiftHelper>,
+}
+
+impl Transport for PairTransport {
+    fn write<'a>(
+        &'a mut self,
+        bytes: &'a [u8],
+    ) -> impl Future<Output = Result<(), TransportError>> + Send + 'a {
+        self.transport.write(bytes)
+    }
+
+    fn read<'a>(&'a mut self) -> impl Future<Output = Option<Vec<u8>>> + Send + 'a {
+        self.transport.read()
+    }
+
+    fn close<'a>(&'a mut self) -> impl Future<Output = ()> + Send + 'a {
+        self.transport.close()
+    }
+}
+
+/// Opens one fresh pairing link. Dropping the result closes it and its helper.
+async fn open_pair_link(
+    kind: Kind,
+    address: String,
+    timeout: Duration,
+) -> Result<DynTransport, TransportError> {
+    match kind {
+        Kind::Sim { scenario, replay } => {
+            let (transport, _watch) = SimTransport::start(sim_config(scenario, replay.as_ref()))?;
+            Ok(huawei_transport::boxed(transport))
+        }
+        Kind::Live => {
+            let helper = SwiftHelper::spawn_resolved().await?;
+            let transport = helper.open(OpenOptions::new(address, timeout)).await?;
+            Ok(huawei_transport::boxed(PairTransport {
+                transport: huawei_transport::boxed(transport),
+                _helper: Some(helper),
+            }))
+        }
+    }
+}
+
+/// The CLI's one confirmed `pair` attempt, shared by the first try and the rebind.
+struct CliPairConnect<'a> {
+    profile: &'a DeviceProfile,
+    store: &'a FileCredentialStore,
+    account: &'a Account,
+    address: &'a str,
+    timeout: Duration,
+    spacing: Duration,
+    pause: Duration,
+}
+
+impl PairConnect for CliPairConnect<'_> {
+    fn connect<'a>(
+        &'a mut self,
+        transport: DynTransport,
+        progress: &'a mut dyn ProgressSink,
+    ) -> PairAttemptFuture<'a> {
+        let options =
+            ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
+                .with_device_address(self.address)
+                .with_timeout(self.timeout)
+                .with_overall_timeout(overall_timeout(self.timeout))
+                .with_request_spacing(self.spacing)
+                .with_progress(progress);
+        boxed_pair_attempt(connect_with(
+            transport,
+            self.profile,
+            self.store,
+            self.account,
+            options,
+        ))
+    }
+
+    fn recovery_pause(&self) -> Duration {
+        self.pause
+    }
 }
 
 /// One open byte link and the helper process that owns it, when there is one.

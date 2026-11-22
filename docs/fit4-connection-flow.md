@@ -39,7 +39,7 @@ Gadgetbridge's own initialization continues with product info, **SetTime**, batt
 
 The Huawei user ID comes from `HUAWEI_USER_ID` (environment, else nearest `.env`; `HuaweiAccountSource`). Credential records store only a SHA-256 fingerprint of it, so changing the ID makes them read as `accountMismatch`.
 
-Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600, directory 0700; override with `HUAWEI_CREDENTIALS_FILE`). The file maps `slot[:deviceAddress]` to base64 record data. Builds before this change used Keychain service `org.huawei-fit-cli.credentials`; `credentials migrate --device <addr>` copies those records once and deletes them, so live commands never touch Keychain:
+Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600, directory 0700; override with `HUAWEI_CREDENTIALS_FILE`). The file maps `slot[:deviceAddress]` to base64 record data. It is the only credential source: the Keychain is no longer read, and the one-time Keychain import (`credentials migrate`) was removed with the Swift CLI in commit `e8412f6`:
 
 | Slot | Content |
 |---|---|
@@ -52,6 +52,7 @@ The persistent secret is the **op-1 authToken** (Gadgetbridge's `authkey`), neve
 - **verified credential** → `reconnect`: op 2 with the stored token; no PIN.
 - **pending only** → `resumeBind`: op 2 with the pending token, then promote. This covers a bind that was interrupted after op 1.
 - **nothing stored** → `firstBind`: PIN, op 1, then op 2.
+- **verified but rejected** → the watch no longer holds this Mac's token (it was reset or re-paired). A read stops with `StoredCredentialRejected` and leaves the file alone. `pair` copies the whole file to `credentials.stale-YYYYMMDD-HHMMSS.json` beside it (mode 0600, never overwriting), deletes only that watch's `persistent-auth-credential` and `pending-auth-credential` (the `client-identity` and other watches stay), closes the failed link and runs one `firstBind` on a fresh one. A second failure is returned as-is: the backup stays, the store has no verified credential, and the next `pair` starts at `firstBind` directly.
 
 ## Open points
 

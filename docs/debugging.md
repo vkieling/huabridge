@@ -69,3 +69,10 @@ huawei-fit credentials status --device AA:BB:CC:DD:EE:FF
 It prints the path and slot names only. `HUAWEI_CREDENTIALS_FILE`
 overrides the location. The Swift-only Keychain import (`credentials migrate`) was removed with
 the Swift CLI; older Keychain records are no longer read.
+
+`The watch no longer accepts this computer's stored pairing …` is `StoredCredentialRejected`: the
+stored op-1 authToken is stale, usually because the watch was reset or re-paired with the phone.
+A read leaves the file untouched. `pair` writes the whole file to
+`credentials.stale-YYYYMMDD-HHMMSS.json` (mode 0600), removes only that watch's auth slots and runs
+one first bind. If that bind also fails, run `pair` again: the next run starts at a first bind
+because the old record is already retired and the backup is still beside the file.
