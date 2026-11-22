@@ -231,3 +231,7 @@ These are gaps in the sources, not guessed behaviour:
 - `crates/huawei-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
   bytes it receives and exposes them through `SimWatch::uploaded_music`.
 - `apps/desktop/src-tauri`: the `upload_music` command and its progress event.
+
+## First live upload checklist
+
+- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`).

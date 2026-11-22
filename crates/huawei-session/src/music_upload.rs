@@ -11,6 +11,12 @@
 //! than issuing a fixed request list. `28/06` is special: its payload is the raw chunk header plus
 //! bytes, and Gadgetbridge seals that raw payload separately when the consult's `no_encrypt` is
 //! zero (`HuaweiPacket.serializeFileChunk`).
+//!
+//! The Fit 4 pushes unrelated messages during a long session (`37/01` and others) even though the
+//! upload did not ask for them (`docs/data/fit4-observed.md`). Gadgetbridge routes them to
+//! `AsynchronousResponse` and never replies; this loop skips them the same way, records each one on
+//! the channel and stops after [`MAX_SKIPPED_PUSHES`] so a flood still fails safely. Skipping is
+//! receive-only: nothing is sent in response.
 
 use std::time::Duration;
 
@@ -19,7 +25,6 @@ use tokio::time::Instant;
 
 use huawei_proto::codec::music_upload::{self, CHUNK_HEADER_LEN, SUCCESS, UploadParams};
 use huawei_proto::crypto::primitives::sha256;
-use huawei_proto::policy;
 
 use crate::channel::ChannelError;
 use crate::connect::AuthenticatedSession;
@@ -29,6 +34,13 @@ pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Deadline for the whole upload.
 pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Unsolicited messages one upload may skip before it stops.
+///
+/// The same limit as the channel's [`crate::channel::MAX_UNMATCHED_MESSAGES`], which guards a
+/// `request` wait. A watch that sends more than this instead of the documented upload steps is not
+/// following the sequence, so the run fails safely rather than reading pushes for ever.
+pub const MAX_SKIPPED_PUSHES: usize = crate::channel::MAX_UNMATCHED_MESSAGES;
 
 /// Metadata the watch stores for the track.
 ///
@@ -125,13 +137,21 @@ pub enum MusicUploadError {
     /// The metadata is unusable for the wire format.
     #[error("The track metadata is unusable: {0}")]
     InvalidMetadata(String),
-    /// The watch sent an unexpected command.
+    /// The watch sent an unexpected command that the upload must answer but cannot.
     #[error("The watch sent unexpected message 0x{service:02x}/0x{command:02x} during the upload.")]
     UnexpectedMessage {
         /// Service of the unexpected message.
         service: u8,
         /// Command of the unexpected message.
         command: u8,
+    },
+    /// The watch sent more unsolicited pushes than one upload may skip.
+    #[error(
+        "The watch sent more than {limit} unsolicited messages during the music upload; the upload was stopped safely."
+    )]
+    TooManySkippedPushes {
+        /// Skip limit that was exceeded.
+        limit: usize,
     },
     /// The watch never asked to finish.
     #[error("The watch did not finish the music upload before the deadline.")]
@@ -150,12 +170,14 @@ impl MusicUploadError {
 ///
 /// `file` is the complete file; `metadata` supplies the name the watch will ask for and the title
 /// and artist it stores. `progress` is called after every acknowledged stage and after each chunk
-/// batch.
+/// batch. Watch messages the upload does not answer are skipped, recorded with
+/// [`crate::channel::Channel::ignored_pushes`] and never replied to.
 ///
 /// # Errors
 ///
 /// [`MusicUploadError`] for a channel failure, a malformed reply, a watch rejection, out-of-range
-/// chunk requests or a watch that never finishes.
+/// chunk requests, more than [`MAX_SKIPPED_PUSHES`] unsolicited pushes, or a watch that never
+/// finishes.
 pub async fn upload_music(
     session: &mut AuthenticatedSession,
     file: &[u8],
@@ -179,6 +201,7 @@ pub async fn upload_music(
     let mut params: Option<UploadParams> = None;
     let mut song_index: Option<u16> = None;
     let mut sent = 0_u64;
+    let mut skipped = 0_usize;
     progress(UploadProgress {
         sent,
         total,
@@ -339,18 +362,22 @@ pub async fn upload_music(
                     code: error.code,
                 });
             }
-            (service, command) if is_ignorable(service, command) => {}
+            // Every other message is unsolicited. The Fit 4 pushes `37/01` and similar during a
+            // long session; Gadgetbridge hands them to `AsynchronousResponse`, which only handles
+            // the ones it knows and never replies. Skip without answering, count the skip and keep
+            // the documented steps correlated: a push read while the host waits for the `28/02`
+            // reply is simply not that reply.
             (service, command) => {
-                return Err(MusicUploadError::UnexpectedMessage { service, command });
+                skipped += 1;
+                if skipped > MAX_SKIPPED_PUSHES {
+                    return Err(MusicUploadError::TooManySkippedPushes {
+                        limit: MAX_SKIPPED_PUSHES,
+                    });
+                }
+                session.channel_mut().record_ignored_push(service, command);
             }
         }
     }
-}
-
-/// True for the pushes every session may skip.
-fn is_ignorable(service: u8, command: u8) -> bool {
-    policy::IGNORABLE_UNSOLICITED.contains(&[service, command])
-        || (service, command) == (0x0f, 0x04)
 }
 
 /// Checks the metadata Gadgetbridge requires before it starts an install.

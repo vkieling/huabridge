@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
@@ -22,10 +23,11 @@ use huawei_session::credentials::{
     CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
 };
 use huawei_session::music_upload::{
-    MusicUploadMetadata, UploadProgress, UploadStage, upload_music,
+    MAX_SKIPPED_PUSHES, MusicUploadError, MusicUploadMetadata, MusicUploadOutcome, UploadProgress,
+    UploadStage, upload_music,
 };
-use huawei_sim::engine::SimConfig;
-use huawei_sim::transport::{SIM_ADDRESS, SimTransport};
+use huawei_sim::engine::{SimConfig, UploadPushPoint};
+use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 
 const ACCOUNT: &str = "12345678901234567890";
 
@@ -190,4 +192,117 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
         watch.violations().is_empty(),
         "no command left the upload intent"
     );
+}
+
+fn metadata() -> MusicUploadMetadata {
+    MusicUploadMetadata {
+        file_name: "glass_harbour.mp3".to_owned(),
+        title: "Glass Harbour".to_owned(),
+        artist: "Neon Ferry".to_owned(),
+    }
+}
+
+/// Connects to one virtual watch, uploads `file` and returns the upload result, the watch's
+/// post-mortem state and the pushes the session skipped.
+async fn upload_against(
+    config: SimConfig,
+    file: &[u8],
+    metadata: &MusicUploadMetadata,
+) -> (
+    Result<MusicUploadOutcome, MusicUploadError>,
+    SimWatchHandle,
+    Vec<(u8, u8)>,
+) {
+    let store = store_with_verified();
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated upload session");
+    let outcome = upload_music(&mut session, file, metadata, &mut |_: UploadProgress| {}).await;
+    let ignored = session.channel().ignored_pushes().to_vec();
+    session.close().await;
+    (outcome, watch, ignored)
+}
+
+#[tokio::test]
+async fn unsolicited_pushes_at_every_upload_point_are_skipped_and_the_upload_completes() {
+    let file = track();
+    let metadata = metadata();
+    for point in [
+        // The Fit 4 pushes while the host waits for the `28/02` reply.
+        UploadPushPoint::BeforeFileInfoAck,
+        UploadPushPoint::AfterFileInfo,
+        UploadPushPoint::BetweenChunks,
+        UploadPushPoint::BeforeMetadata,
+    ] {
+        let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+            .with_intent(Intent::UploadMusic)
+            .with_upload_pushes(point);
+        let (outcome, watch, ignored) = upload_against(config, &file, &metadata).await;
+        let outcome =
+            outcome.unwrap_or_else(|error| panic!("a push at {point:?} broke the upload: {error}"));
+
+        assert_eq!(outcome.bytes_sent, file.len() as u64);
+        let uploaded = watch
+            .uploaded_music()
+            .unwrap_or_else(|| panic!("{point:?}: the watch stored no track"));
+        assert_eq!(
+            uploaded.bytes, file,
+            "{point:?}: the stored bytes differ from the file"
+        );
+        assert_eq!(uploaded.title, metadata.title, "{point:?}");
+        // The push is recorded once per injection and never answered.
+        assert!(
+            !ignored.is_empty(),
+            "{point:?}: the skipped push was not recorded"
+        );
+        assert!(
+            ignored.iter().all(|&push| push == (0x37, 0x01)),
+            "{point:?}: unexpected skipped messages {ignored:?}"
+        );
+        assert!(
+            watch.violations().is_empty(),
+            "{point:?}: skipping a push must not send anything"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_push_flood_over_the_skip_limit_fails_the_upload_without_hanging() {
+    let file = track();
+    // 40 pushes per chunk: two chunk replies already exceed the 64-message skip limit, while each
+    // read batch stays under the channel's per-read message cap so this exercises the upload's own
+    // limit rather than the framing one.
+    let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_intent(Intent::UploadMusic)
+        .with_upload_push_flood(UploadPushPoint::BetweenChunks, 40);
+    let (outcome, watch, ignored) = tokio::time::timeout(
+        Duration::from_secs(30),
+        upload_against(config, &file, &metadata()),
+    )
+    .await
+    .expect("a push flood must not hang the upload");
+
+    assert_eq!(
+        ignored.len(),
+        MAX_SKIPPED_PUSHES,
+        "exactly the skipped pushes are recorded"
+    );
+    match outcome {
+        Err(MusicUploadError::TooManySkippedPushes { limit }) => {
+            assert_eq!(limit, MAX_SKIPPED_PUSHES);
+        }
+        other => panic!("expected the skip limit to stop the upload, got {other:?}"),
+    }
+    assert!(
+        watch.uploaded_music().is_none(),
+        "a stopped upload must not look complete"
+    );
+    assert!(watch.violations().is_empty());
 }
