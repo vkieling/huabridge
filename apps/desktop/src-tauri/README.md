@@ -1,0 +1,49 @@
+# Desktop shell
+
+Tauri 2 backend for the watch screens. In demo mode it reads the `huawei-sim` virtual Fit 4 into a
+temporary SQLite database and credential file, so every screen works without Bluetooth.
+
+## Build and test (offline)
+
+```sh
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+cargo build -p huawei-desktop
+cargo test -p huawei-desktop
+(cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm run test)
+```
+
+The Rust tests create a demo workspace and run the whole `fetch` pipeline against `SimTransport`
+and a temp store. They never open Bluetooth, the real store or the credential file.
+
+## Demo mode
+
+Demo mode is the default. `HUAWEI_DESKTOP_DEMO=0` starts a live build instead; the
+`set_demo_mode` command switches at runtime. The startup seed runs once per process (the demo
+database is in a fresh temp directory), so the screens open with 30 days of simulated data.
+
+To run only the backend without Bluetooth, use the example binding exporter:
+
+```sh
+cargo run -p huawei-desktop --example export-bindings
+```
+
+To screenshot the screens with sim data, build the bundle and launch it with demo mode on; the
+sidecar and Bluetooth usage description are only needed for a real watch:
+
+```sh
+apps/desktop/src-tauri/scripts/stage-helper.sh   # optional for demo; required for a live bundle
+(cd apps/desktop/ui && npm run build)
+(cd apps/desktop/ui && npx tauri build --config ../src-tauri/tauri.bundle.conf.json --bundles app)
+HUAWEI_DESKTOP_DEMO=1 "apps/desktop/ui/src-tauri/target/release/bundle/macos/Huawei Watch.app/Contents/MacOS/Huawei Watch"
+```
+
+The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the link detail
+(`Demo mode · in-process simulator`).
+
+## Real watch
+
+A live build resolves the helper from `HUAWEI_BT_HELPER`, next to the executable, or
+`Contents/MacOS/huawei-bt-helper`. It still needs the account id (`HUAWEI_USER_ID` in the process
+environment or nearest `.env`) and the credential file (`HUAWEI_CREDENTIALS_FILE` or
+`~/.config/huawei-fit/credentials.json`). Pairing is refused in demo mode and requires the
+Connect screen's preflight confirmation in a live build.

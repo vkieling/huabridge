@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The helper process opens the RFCOMM channel; macOS asks the host app for this. -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Huawei Watch connects to your watch over Bluetooth to read activity, sleep and workouts. Nothing is sent to a server.</string>
+	<!-- Kept for macOS versions before NSBluetoothAlwaysUsageDescription existed. -->
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Huawei Watch connects to your watch over Bluetooth to read activity, sleep and workouts. Nothing is sent to a server.</string>
+</dict>
+</plist>
