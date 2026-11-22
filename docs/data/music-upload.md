@@ -262,15 +262,19 @@ lines. Look for, in order:
 the watch reports the bytes it already stored  connection=1 received=0
 the watch asked for its first chunk            connection=1 offset=0
 … (chunk rounds; the host stops at its 22 s budget)
-stopping the upload at its connection budget   connection=1 sent=… budget=22
+stopping the upload at its connection budget   connection=1 sent=… budget=Some(22.0)
 reconnecting to resume the upload              connection=1 bytes=…
 the watch reports the bytes it already stored  connection=2 received=…
 the watch asked for its first chunk            connection=2 offset=…
 … and the upload completes on connection 2.
 ```
 
-If instead the watch sent its marker, the line is
-`the watch sent its 28/06 cut-off marker connection=… sent=… code=…`, followed by the same
+The CLI also prints one plain stderr line per reconnect, with or without the trace:
+`… reconnecting for the upload: connection 2 of 40`.
+
+If instead the watch sent its marker, the lines are
+`the watch ended the upload connection connection=… stored=… code=Some(…)` followed by
+`the watch sent its 28/06 cut-off marker connection=… sent=… code=Some(…)`, and then the same
 `connection=2` lines. A watch that never kept the bytes shows `received=0` and `offset=0` on
 connection 2, and the progress carries `restarted=true` (the CLI prints "The watch restarted the
 upload from zero at least once.").
