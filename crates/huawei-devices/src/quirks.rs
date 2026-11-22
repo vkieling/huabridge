@@ -36,13 +36,15 @@ pub struct Quirks {
     pub wide_workout_window_returns_error: bool,
     /// The dictionary sleep file can be stale; recent nights may only exist in `07/0D`.
     pub dictionary_sleep_file_can_be_stale: bool,
-    /// Basic sleep stage codes are `1/2/3` (plus TruSleep status `5`) instead of Gadgetbridge's
-    /// `6/7`; the raw code must be kept as `typeCode`.
+    /// Basic `07/0D` records carry codes other than Gadgetbridge's sleep codes `6/7` (observed:
+    /// `0–4`, short daytime periods). Only `6/7` count as sleep (`codec::sleep::is_sleep`); the
+    /// other codes are kept as raw `typeCode` and never shown as sleep (2026-11-22).
     pub basic_sleep_stage_codes_differ: bool,
     /// A P2P dictionary request answered only with `cmd 3` code `0xCF` means "nothing to send",
     /// not an error.
     pub p2p_ack_is_not_data: bool,
-    /// `<n>_pdr.bin` requests can be answered by a `2C/01` reply without a file id.
+    /// `<n>_pdr.bin` requests can be answered by a `2C/01` reply without a file id. Not reproduced
+    /// after 2026-11-22: the earlier observation was most likely the `0x000186A4` session limit.
     pub pdr_reply_without_file_id: bool,
 }
 
