@@ -264,11 +264,14 @@ impl PeerCommon {
         } else {
             NEGOTIATION_UNBOUND
         };
-        Ok(Message::new(
-            SERVICE,
-            SECURITY_NEGOTIATION,
-            Tlv::encode(&[TlvField::new(0x02, vec![value])]),
-        ))
+        // The Fit 4 echoes auth mode 4 in tag 0x01; Gadgetbridge's `isHiChain3` XOR rule
+        // (tag 0x02 ^ 0x04) then selects classic HiChain (docs/fit4-connection-flow.md step 3).
+        let mut fields = Vec::with_capacity(2);
+        if mode[0] == 0x04 {
+            fields.push(TlvField::new(0x01, vec![0x04]));
+        }
+        fields.push(TlvField::new(0x02, vec![value]));
+        Ok(Message::new(SERVICE, SECURITY_NEGOTIATION, Tlv::encode(&fields)))
     }
 }
 
@@ -541,7 +544,7 @@ mod tests {
             vec![0x02, 0x01, 0x02]
         );
 
-        // The Fit 4 sends auth mode 4; the reply shape is unchanged.
+        // The Fit 4 sends auth mode 4 and gets it echoed in tag 0x01 (isHiChain3 XOR rule).
         let fit4_request = Message::new(
             SERVICE,
             SECURITY_NEGOTIATION,
@@ -560,7 +563,7 @@ mod tests {
                 .security_negotiation_reply(&fit4_request, false)
                 .expect("fit4 reply")
                 .payload,
-            vec![0x02, 0x01, 0x01]
+            vec![0x01, 0x01, 0x04, 0x02, 0x01, 0x01]
         );
     }
 

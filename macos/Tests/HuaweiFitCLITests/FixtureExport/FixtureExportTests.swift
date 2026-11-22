@@ -66,6 +66,8 @@ final class FixtureExportTests: XCTestCase {
             while let item = enumerator?.nextObject() as? URL {
                 guard item.pathExtension == "json" else { continue }
                 let relative = item.path.replacingOccurrences(of: fixturesRoot.path + "/", with: "")
+                // fixtures/sim/ is written by `huawei-sim-helper export`, not by FixtureExport.
+                if relative.hasPrefix("sim/") { continue }
                 if !expectedPaths.contains(relative) {
                     problems.append("\(relative) has no producer in FixtureExport")
                 }
