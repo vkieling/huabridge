@@ -271,7 +271,11 @@ impl PeerCommon {
             fields.push(TlvField::new(0x01, vec![0x04]));
         }
         fields.push(TlvField::new(0x02, vec![value]));
-        Ok(Message::new(SERVICE, SECURITY_NEGOTIATION, Tlv::encode(&fields)))
+        Ok(Message::new(
+            SERVICE,
+            SECURITY_NEGOTIATION,
+            Tlv::encode(&fields),
+        ))
     }
 }
 
