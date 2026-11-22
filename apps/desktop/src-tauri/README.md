@@ -36,7 +36,7 @@ sidecar and Bluetooth usage description are only needed for a real watch:
 apps/desktop/src-tauri/scripts/stage-helper.sh   # optional for demo; required for a live bundle
 (cd apps/desktop/ui && npm run build)
 (cd apps/desktop/src-tauri && ../ui/node_modules/.bin/tauri build --config tauri.bundle.conf.json --bundles app)
-HUAWEI_DESKTOP_DEMO=1 "target/release/bundle/macos/Huawei Watch.app/Contents/MacOS/Huawei Watch"
+HUAWEI_DESKTOP_DEMO=1 "target/release/bundle/macos/Huawei Watch.app/Contents/MacOS/huawei-desktop"
 ```
 
 The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the link detail

@@ -13,7 +13,7 @@ if [ ! -x "$REPO/macos/scripts/build-helper.sh" ]; then
     exit 1
 fi
 
-HELPER=$("$REPO/macos/scripts/build-helper.sh")
+HELPER=$("$REPO/macos/scripts/build-helper.sh" | tail -n 1)
 TARGET=$(rustc -vV | awk '/^host: / { print $2 }')
 mkdir -p "$ROOT/binaries"
 cp "$HELPER" "$ROOT/binaries/huawei-bt-helper-$TARGET"
