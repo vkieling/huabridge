@@ -25,8 +25,7 @@ use huawei_session::fetch::{
     fetch_areas,
 };
 use huawei_session::music_upload::{
-    LIVE_UPLOAD_BUDGET, MAX_UPLOAD_CONNECTIONS, UPLOAD_RECONNECT_PAUSE, UploadOptions,
-    UploadSessions,
+    LIVE_UPLOAD_BUDGET, UPLOAD_RECONNECT_PAUSE, UploadOptions, UploadSessions,
 };
 use huawei_store::credential_file::FileCredentialStore;
 
@@ -1145,7 +1144,10 @@ mod tests {
             live.pause_between_connections,
             huawei_session::music_upload::UPLOAD_RECONNECT_PAUSE
         );
-        assert_eq!(live.max_connections, MAX_UPLOAD_CONNECTIONS);
+        assert_eq!(
+            live.max_connections,
+            huawei_session::music_upload::MAX_UPLOAD_CONNECTIONS
+        );
         let sim = upload_options(true);
         assert_eq!(sim.session_budget, None);
         assert_eq!(sim.pause_between_connections, Duration::ZERO);
