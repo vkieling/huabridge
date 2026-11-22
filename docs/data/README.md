@@ -5,7 +5,8 @@ the results are stored. Everything here is read-only with respect to health reco
 writes are the protocol acknowledgements the watch requires (see [files.md](files.md) and
 [p2p.md](p2p.md)).
 
-The implementation lives in `Sources/HuaweiWatchData`:
+The implementation lives in `macos/Sources/HuaweiWatchData` (the Rust port lives in
+`crates/huawei-proto/src/codec` and `crates/huawei-session/src/areas`):
 
 | File | Protocol | Purpose |
 |---|---|---|
@@ -39,8 +40,8 @@ huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 requires `pair` to have succeeded once. Live commands must run through the app bundle:
 
 ```sh
-./scripts/build-app.sh
-.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
+macos/scripts/build-app.sh
+macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
 ```
 
 Options:
