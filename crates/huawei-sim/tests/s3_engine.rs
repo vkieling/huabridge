@@ -15,7 +15,7 @@ use huawei_proto::message::Message;
 use huawei_proto::policy::{Area, Intent};
 use huawei_proto::tlv::{Tlv, TlvField};
 use huawei_sim::dataset::{KNOWN_SERVICES, TRU_SLEEP_DICT_ID};
-use huawei_sim::engine::{DEFAULT_PIN, SimConfig, Violation};
+use huawei_sim::engine::{DEFAULT_PIN, SimConfig, UploadPushPoint, Violation};
 use huawei_sim::scenario::UNKNOWN_MODEL_DEVICE_NAME;
 use huawei_sim::transport::{
     SIM_ADDRESS, SIM_RFCOMM_CHANNEL, SimDiscovery, SimTransport, SimWatchHandle,
@@ -402,6 +402,121 @@ async fn drop_mid_file_closes_after_half_of_the_first_file() {
     assert!(client.link_mut().read().await.is_none());
     assert!(handle.is_closed());
     assert!(handle.violations().is_empty());
+}
+
+/// Runs the first four upload steps and returns each reply batch.
+async fn upload_batches(config: SimConfig) -> Vec<Vec<Message>> {
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
+
+    // `28/02`: a 200-byte track, so the first `28/06` never completes the transfer.
+    let info = Tlv::encode(&[
+        TlvField::new(0x01, b"glass_harbour.mp3".to_vec()),
+        TlvField::new(0x02, 200_u32.to_be_bytes()),
+        TlvField::new(0x03, vec![0x02]),
+    ]);
+    let mut batches = vec![client.encrypted(0x28, 0x02, info).await.expect("file info")];
+
+    // `28/03`: the file id the watch assigned and a 32-byte hash.
+    let hash = Tlv::encode(&[
+        TlvField::new(0x01, vec![1]),
+        TlvField::new(0x03, vec![0x33; 32]),
+    ]);
+    batches.push(client.encrypted(0x28, 0x03, hash).await.expect("file hash"));
+
+    // `28/04`: the consult acknowledgement.
+    let ack = Tlv::encode(&[
+        TlvField::new(0x7f, 0x0001_86a0_u32.to_be_bytes()),
+        TlvField::new(0x01, vec![1]),
+    ]);
+    batches.push(
+        client
+            .encrypted(0x28, 0x04, ack)
+            .await
+            .expect("consult ack"),
+    );
+
+    // `28/06`: four raw bytes at offset zero: id, index, offset, data.
+    let chunk = vec![1, 0, 0, 0, 0, 0, b'a', b'b', b'c', b'd'];
+    batches.push(client.encrypted(0x28, 0x06, chunk).await.expect("chunk"));
+
+    assert!(handle.violations().is_empty(), "{:?}", handle.violations());
+    batches
+}
+
+fn pairs(batch: &[Message]) -> Vec<(u8, u8)> {
+    batch
+        .iter()
+        .map(|message| (message.service, message.command))
+        .collect()
+}
+
+#[tokio::test]
+async fn upload_push_fault_injects_37_01_at_every_documented_point() {
+    // While the host waits for the `28/02` reply.
+    let batches = upload_batches(
+        SimConfig::for_scenario(Scenario::Default)
+            .with_upload_pushes(UploadPushPoint::BeforeFileInfoAck),
+    )
+    .await;
+    assert_eq!(
+        pairs(&batches[0]),
+        vec![(0x37, 0x01), (0x28, 0x02), (0x28, 0x03)]
+    );
+    assert_eq!(batches[0][0].payload, vec![0x01, 0x00], "dummy push body");
+
+    // After the file info, in the same batch as the `28/03` request.
+    let batches = upload_batches(
+        SimConfig::for_scenario(Scenario::Default)
+            .with_upload_pushes(UploadPushPoint::AfterFileInfo),
+    )
+    .await;
+    assert_eq!(
+        pairs(&batches[0]),
+        vec![(0x28, 0x02), (0x28, 0x03), (0x37, 0x01)]
+    );
+
+    // Immediately before `25/09`.
+    let batches = upload_batches(
+        SimConfig::for_scenario(Scenario::Default)
+            .with_upload_pushes(UploadPushPoint::BeforeMetadata),
+    )
+    .await;
+    assert_eq!(
+        pairs(&batches[1]),
+        vec![(0x37, 0x01), (0x25, 0x09), (0x28, 0x04)]
+    );
+
+    // Between two chunks; the consult acknowledgement itself stays clean.
+    let batches = upload_batches(
+        SimConfig::for_scenario(Scenario::Default)
+            .with_upload_pushes(UploadPushPoint::BetweenChunks),
+    )
+    .await;
+    assert_eq!(pairs(&batches[2]), vec![(0x28, 0x05)]);
+    assert_eq!(pairs(&batches[3]), vec![(0x37, 0x01), (0x28, 0x05)]);
+
+    // The count is honoured, which is what the client's skip-limit test relies on.
+    let batches = upload_batches(
+        SimConfig::for_scenario(Scenario::Default)
+            .with_upload_push_flood(UploadPushPoint::BetweenChunks, 3),
+    )
+    .await;
+    assert_eq!(
+        pairs(&batches[3]),
+        vec![(0x37, 0x01), (0x37, 0x01), (0x37, 0x01), (0x28, 0x05)]
+    );
+
+    // Without the option nothing is injected.
+    for batch in upload_batches(SimConfig::for_scenario(Scenario::Default)).await {
+        assert!(
+            !pairs(&batch).contains(&(0x37, 0x01)),
+            "unexpected push without the option: {:?}",
+            pairs(&batch)
+        );
+    }
 }
 
 #[tokio::test]

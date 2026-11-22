@@ -63,6 +63,59 @@ const DROP_FRACTION_DENOMINATOR: u32 = 2;
 const ACCOUNT_SERVICE: u8 = 0x1a;
 /// Command of the account command (`docs/fit4-connection-flow.md` step 8).
 const ACCOUNT_COMMAND: u8 = 0x05;
+/// Service of the music upload (`28`).
+const UPLOAD_SERVICE: u8 = 0x28;
+/// `28/02` file info.
+const FILE_INFO: u8 = 0x02;
+/// `28/03` file hash.
+const FILE_HASH: u8 = 0x03;
+/// `28/05` next-chunk request.
+const NEXT_CHUNK: u8 = 0x05;
+/// `28/06` chunk payload.
+const UPLOAD_CHUNK_COMMAND: u8 = 0x06;
+/// Service of the music metadata exchange (`25`).
+const MUSIC_SERVICE: u8 = 0x25;
+/// `25/09` track metadata request.
+const MUSIC_FILE_INFO: u8 = 0x09;
+
+/// Service of the unsolicited push the virtual watch injects during a music upload: DataSync.
+pub const UPLOAD_PUSH_SERVICE: u8 = 0x37;
+/// Command of that push: `DataSync.ConfigCommand`, watch-initiated.
+pub const UPLOAD_PUSH_COMMAND: u8 = 0x01;
+/// Dummy body of the injected push.
+///
+/// The Fit 4's `37/01` body was never captured and `docs/data/fit4-observed.md` records no payload
+/// details, so the client must ignore the bytes. One empty TLV field keeps it well formed.
+pub const UPLOAD_PUSH_PAYLOAD: [u8; 2] = [0x01, 0x00];
+
+/// Where the virtual watch injects its unsolicited `37/01` upload pushes.
+///
+/// Mirrors the points a real Fit 4 was seen pushing at during a long session: while the host waits
+/// for a reply, after the file announcement, between chunks and before the metadata request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadPushPoint {
+    /// Before the `28/02` acknowledgement, so the host reads it while waiting for that reply.
+    BeforeFileInfoAck,
+    /// After the `28/02` acknowledgement, in the same batch as the `28/03` file-id request.
+    AfterFileInfo,
+    /// Before every `28/05` chunk request, between two chunks.
+    BetweenChunks,
+    /// Immediately before the `25/09` metadata request.
+    BeforeMetadata,
+}
+
+/// The unsolicited upload pushes a watch injects: where, and how many each time.
+///
+/// Follows the `drop-mid-file` fault pattern: [`SimConfig`] carries the option and the engine
+/// applies it to the reply batch. The default is no push, so every other scenario and the fixture
+/// export stay byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadPushes {
+    /// Point in the upload where the pushes are injected.
+    pub point: UploadPushPoint,
+    /// Pushes per injection; a value above the client's skip limit is a flood.
+    pub count: u32,
+}
 
 /// Handshake commands the HiChain classic peer answers on service `0x01`.
 const AUTH_COMMANDS: [u8; 8] = [0x01, 0x0e, 0x0f, 0x13, 0x16, 0x28, 0x2c, 0x33];
@@ -111,6 +164,8 @@ pub struct SimConfig {
     /// When set, the run's `since`/`until` window also replaces [`SimConfig::now`] so the
     /// generated areas are dated like the replayed capture.
     pub replay: Option<Arc<ReplayStore>>,
+    /// Unsolicited `37/01` pushes injected during a music upload; `None` sends none.
+    pub upload_pushes: Option<UploadPushes>,
 }
 
 impl Default for SimConfig {
@@ -124,6 +179,7 @@ impl Default for SimConfig {
             stored_token: DEFAULT_STORED_TOKEN,
             link_parameters: crate::auth::LinkParametersReply::fit4(),
             replay: None,
+            upload_pushes: None,
         }
     }
 }
@@ -140,6 +196,7 @@ impl std::fmt::Debug for SimConfig {
             .field("stored_token", &"<redacted>")
             .field("link_parameters", &self.link_parameters)
             .field("replay", &self.replay)
+            .field("upload_pushes", &self.upload_pushes)
             .finish()
     }
 }
@@ -179,6 +236,23 @@ impl SimConfig {
     #[must_use]
     pub fn with_replay(mut self, replay: Arc<ReplayStore>) -> Self {
         self.replay = Some(replay);
+        self
+    }
+
+    /// Injects one unsolicited `37/01` push at `point` in every music upload.
+    #[must_use]
+    pub fn with_upload_pushes(mut self, point: UploadPushPoint) -> Self {
+        self.upload_pushes = Some(UploadPushes { point, count: 1 });
+        self
+    }
+
+    /// Injects `count` unsolicited `37/01` pushes per `point`.
+    ///
+    /// A count at or above the client's skip limit is a flood; the upload must fail safely with an
+    /// error instead of reading pushes for ever.
+    #[must_use]
+    pub fn with_upload_push_flood(mut self, point: UploadPushPoint, count: u32) -> Self {
+        self.upload_pushes = Some(UploadPushes { point, count });
         self
     }
 
@@ -606,6 +680,7 @@ impl SimWatch {
 
         let mut replies = self.answer(&message);
         let close = self.apply_drop_mid_file(&message, &mut replies);
+        self.inject_upload_pushes(&message, &mut replies);
         self.context.commands_served = self.context.commands_served.saturating_add(1);
 
         if encrypted {
@@ -723,6 +798,64 @@ impl SimWatch {
         self.drop_state = Some(state);
         state.sent >= half
     }
+
+    /// Adds the configured unsolicited `37/01` pushes to the batch answering `request`.
+    ///
+    /// The pushes are ordinary watch-to-host messages, so they travel sealed in the same batch as
+    /// the reply they follow (or precede) and the client must skip them without a reply. Nothing is
+    /// injected unless [`SimConfig::upload_pushes`] is set.
+    fn inject_upload_pushes(&self, request: &Message, replies: &mut Vec<Message>) {
+        let Some(fault) = self.config.upload_pushes else {
+            return;
+        };
+        if request.service != UPLOAD_SERVICE {
+            return;
+        }
+        let pushes: Vec<Message> = (0..fault.count)
+            .map(|_| {
+                Message::new(
+                    UPLOAD_PUSH_SERVICE,
+                    UPLOAD_PUSH_COMMAND,
+                    UPLOAD_PUSH_PAYLOAD.to_vec(),
+                )
+            })
+            .collect();
+        match fault.point {
+            // Same batch, ahead of the acknowledgement: the host is waiting for `28/02` when it
+            // reads these.
+            UploadPushPoint::BeforeFileInfoAck if request.command == FILE_INFO => {
+                insert_pushes(replies, 0, pushes);
+            }
+            // Same batch, after the acknowledgement and before the `28/03` file-id request.
+            UploadPushPoint::AfterFileInfo if request.command == FILE_INFO => {
+                let index = replies.len();
+                insert_pushes(replies, index, pushes);
+            }
+            // Between two chunks: only when the host's chunk is answered by the next `28/05`.
+            UploadPushPoint::BetweenChunks
+                if request.command == UPLOAD_CHUNK_COMMAND
+                    && replies.iter().any(|reply| reply.command == NEXT_CHUNK) =>
+            {
+                insert_pushes(replies, 0, pushes);
+            }
+            // Immediately ahead of the `25/09` metadata request.
+            UploadPushPoint::BeforeMetadata if request.command == FILE_HASH => {
+                if let Some(index) = replies.iter().position(|reply| {
+                    reply.service == MUSIC_SERVICE && reply.command == MUSIC_FILE_INFO
+                }) {
+                    insert_pushes(replies, index, pushes);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Inserts `pushes` into `replies` at `index`, keeping the order of the existing messages.
+fn insert_pushes(replies: &mut Vec<Message>, index: usize, pushes: Vec<Message>) {
+    let tail = replies.split_off(index);
+    replies.extend(pushes);
+    replies.extend(tail);
 }
 
 /// True when `request` belongs to the classic HiChain handshake.
