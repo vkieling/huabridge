@@ -415,6 +415,13 @@ pub struct ConnectOptions<'a> {
 /// and resume, not to slow down.
 pub const LIVE_REQUEST_SPACING: Duration = Duration::ZERO;
 
+/// Time to let macOS tear down a failed RFCOMM channel before `pair` opens a new one.
+///
+/// Same 1.5 s the fetcher waits between area connections against the real Fit 4. The failed
+/// channel is closed explicitly first; the pause covers the helper/IOBluetooth teardown that
+/// happens after that.
+pub const PAIR_RECOVERY_PAUSE: Duration = Duration::from_millis(1500);
+
 impl<'a> ConnectOptions<'a> {
     /// The Swift CLI's defaults: 10 s requests, a 90 s overall budget, no device scope, OS
     /// randomness and no progress sink.
@@ -582,6 +589,13 @@ pub trait PairConnect {
         transport: DynTransport,
         progress: &'a mut dyn ProgressSink,
     ) -> PairAttemptFuture<'a>;
+
+    /// How long to wait after a rejected credential before opening the next link.
+    ///
+    /// The live callers return [`PAIR_RECOVERY_PAUSE`]; the simulator and tests keep zero.
+    fn recovery_pause(&self) -> Duration {
+        Duration::ZERO
+    }
 }
 
 /// Pairs once, recovering from a watch that no longer accepts the stored credential.
@@ -596,7 +610,9 @@ pub trait PairConnect {
 /// progress sink for the lifetime of one attempt; boxing the attempt keeps those borrows out of
 /// this signature. `open` is called at most twice. `attempt` must build a confirmed `pair` with
 /// the given progress sink. `announce` receives the one user-facing recovery sentence before
-/// anything is backed up or deleted.
+/// anything is backed up or deleted. [`PairConnect::recovery_pause`] waits between the closed
+/// failed link and the next open; the live implementations return [`PAIR_RECOVERY_PAUSE`], the
+/// simulator and tests keep zero.
 ///
 /// # Errors
 ///
@@ -640,6 +656,12 @@ where
     }
     lifecycle.retire_verified(device_address)?;
 
+    // The connect error path closed the failed channel before returning; give macOS and the
+    // helper time to finish tearing the RFCOMM link down before opening the next one.
+    let pause = attempt.recovery_pause();
+    if !pause.is_zero() {
+        tokio::time::sleep(pause).await;
+    }
     attempt.connect(open().await?, &mut *progress).await
 }
 
@@ -885,7 +907,16 @@ async fn connect_inner<T: Transport + 'static>(
         deadline,
         bond_policy: run.bond_policy,
     };
-    let authenticated = authenticate(context, path).await?;
+    let authenticated = match authenticate(context, path).await {
+        Ok(authenticated) => authenticated,
+        Err(error) => {
+            // A rejected credential leaves a live but unusable HiChain session. Close the channel
+            // explicitly before returning, so a recovery can reopen RFCOMM safely; the error is
+            // returned unchanged.
+            channel.close().await;
+            return Err(error);
+        }
+    };
     emit(
         progress,
         ProgressEvent::Finished(ConnectStage::Authenticating),

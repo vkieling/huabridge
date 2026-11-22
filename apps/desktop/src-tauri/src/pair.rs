@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use huawei_session::clock::SystemClock;
 use huawei_session::connect::{
-    BindConsent, ConnectError, ConnectOptions, ConnectStage, PairAttemptFuture, PairConnect,
-    ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt, connect_with, pair_recovering,
+    BindConsent, ConnectError, ConnectOptions, ConnectStage, PAIR_RECOVERY_PAUSE,
+    PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
+    connect_with, pair_recovering,
 };
 use huawei_store::records::DeviceRecord;
 use huawei_transport::{DynTransport, TransportError};
@@ -210,6 +211,10 @@ impl PairConnect for DesktopPairConnect<'_> {
             &self.setup.account,
             options,
         ))
+    }
+
+    fn recovery_pause(&self) -> std::time::Duration {
+        PAIR_RECOVERY_PAUSE
     }
 }
 

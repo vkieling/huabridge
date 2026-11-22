@@ -23,9 +23,9 @@ use huawei_session::LIVE_REQUEST_SPACING;
 use huawei_session::account::Account;
 use huawei_session::clock::SystemClock;
 use huawei_session::connect::{
-    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, PairAttemptFuture,
-    PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt, connect_with,
-    pair_recovering,
+    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, PAIR_RECOVERY_PAUSE,
+    PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
+    connect_with, pair_recovering,
 };
 use huawei_session::fetch::SessionOpener;
 use huawei_sim::Scenario;
@@ -374,6 +374,11 @@ impl Backend {
             address: &self.address,
             timeout,
             spacing,
+            pause: if matches!(self.kind, Kind::Sim { .. }) {
+                Duration::ZERO
+            } else {
+                PAIR_RECOVERY_PAUSE
+            },
         };
         let session = pair_recovering(
             &mut open,
@@ -516,6 +521,7 @@ struct CliPairConnect<'a> {
     address: &'a str,
     timeout: Duration,
     spacing: Duration,
+    pause: Duration,
 }
 
 impl PairConnect for CliPairConnect<'_> {
@@ -538,6 +544,10 @@ impl PairConnect for CliPairConnect<'_> {
             self.account,
             options,
         ))
+    }
+
+    fn recovery_pause(&self) -> Duration {
+        self.pause
     }
 }
 
