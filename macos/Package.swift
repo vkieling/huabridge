@@ -55,5 +55,9 @@ let package = Package(
             name: "HuaweiFitCLITests",
             dependencies: ["HuaweiFitCLI", "HuaweiWatchCore", "HuaweiWatchData", "HuaweiWatchMacBT"]
         ),
+        .testTarget(
+            name: "HuaweiBTHelperTests",
+            dependencies: ["HuaweiBTHelper"]
+        ),
     ]
 )
