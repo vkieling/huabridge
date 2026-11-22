@@ -1728,6 +1728,7 @@ name = "huawei-fit"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
+ "chrono",
  "clap",
  "directories",
  "huawei-devices",

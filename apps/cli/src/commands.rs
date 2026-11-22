@@ -1,0 +1,876 @@
+//! Command bodies: the port of `CLI.run` (`macos/Sources/HuaweiFitCLI/CommandLine.swift`).
+//!
+//! Every command keeps the Swift output: the same JSON key names (camelCase), the same human
+//! summary lines, and the same safety prompts. `fetch` and `pair` open sessions through
+//! [`huawei_session`]; `probe` sends its one `01/01` request through [`huawei_session::channel`].
+//! No command writes a time, settings, sync, reset or account-switch command — the policy refuses
+//! them before the transport sees a byte.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
+use serde_json::{Map, Value};
+
+use huawei_proto::codec::link;
+use huawei_proto::frame;
+use huawei_proto::policy::{Area, Intent};
+use huawei_proto::tlv::Tlv;
+use huawei_session::account::{self as account_source, AccountError};
+use huawei_session::channel::{Channel, Request};
+use huawei_session::connect::{ProgressEvent, ProgressSink};
+use huawei_session::credentials::CredentialLifecycle;
+use huawei_session::fetch::{
+    AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, fetch_areas,
+};
+use huawei_store::credential_file::FileCredentialStore;
+
+use crate::backend::{Backend, HUAWEI_SERVICE_UUID, find_device, normalize_address};
+use crate::output::{CliError, emit};
+use crate::samples::{SampleStore, summary};
+
+/// Default sample root, `SampleStore`'s Swift default.
+pub const DEFAULT_SAMPLE_ROOT: &str = "samples";
+/// Default cap on indexed records (`HuaweiFetchOptions.maxRecords`).
+pub const DEFAULT_MAX_RECORDS: u64 = 2_000;
+
+/// `doctor`: platform and controller state, no connection.
+///
+/// Port of the `doctor` case. The simulator reports itself instead of a macOS controller.
+///
+/// # Errors
+///
+/// The helper spawn/diagnose failure on macOS.
+pub async fn doctor(backend: &Backend, json: bool) -> Result<(), CliError> {
+    let (available, power_state) = backend.controller().await?;
+    let mut result = Map::new();
+    result.insert(
+        "platform".to_owned(),
+        Value::String(
+            if backend.is_sim() {
+                "simulator"
+            } else {
+                "macOS"
+            }
+            .to_owned(),
+        ),
+    );
+    result.insert(
+        "bluetoothControllerAvailable".to_owned(),
+        Value::Bool(available),
+    );
+    result.insert(
+        "bluetoothPowerState".to_owned(),
+        Value::String(power_state.clone()),
+    );
+    result.insert(
+        "huaweiServiceUUID".to_owned(),
+        Value::String(HUAWEI_SERVICE_UUID.to_owned()),
+    );
+    result.insert("authenticationAttempted".to_owned(), Value::Bool(false));
+    result.insert("healthDataAccessed".to_owned(), Value::Bool(false));
+    emit(&result, json, || {
+        println!(
+            "Platform: {}",
+            if backend.is_sim() {
+                "simulator"
+            } else {
+                "macOS"
+            }
+        );
+        println!(
+            "Bluetooth controller: {}",
+            if available {
+                "available"
+            } else {
+                "unavailable"
+            }
+        );
+        println!("Bluetooth power: {power_state}");
+        println!("Huawei RFCOMM service UUID: {HUAWEI_SERVICE_UUID}");
+        println!("This command does not connect to or modify the watch.");
+    });
+    Ok(())
+}
+
+/// `devices`: the paired-device list.
+///
+/// Port of the `devices` case, including the empty-list sentence.
+///
+/// # Errors
+///
+/// The helper failure on macOS.
+pub async fn devices(backend: &Backend, json: bool) -> Result<(), CliError> {
+    let devices = backend.paired_devices().await?;
+    let list = device_values(&devices);
+    let mut result = Map::new();
+    result.insert("devices".to_owned(), Value::Array(list));
+    emit(&result, json, || {
+        if devices.is_empty() {
+            println!("No Bluetooth devices are paired with this Mac.");
+        } else {
+            for device in &devices {
+                println!(
+                    "{}  {}  paired=true",
+                    device.name.as_deref().unwrap_or("Unknown device"),
+                    device.address
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+/// `scan`: one bounded inquiry.
+///
+/// Port of the `scan` case. The helper reports no separate timeout flag, so `scanTimedOut` is
+/// `false` on a successful inquiry.
+///
+/// # Errors
+///
+/// The helper failure on macOS.
+pub async fn scan(backend: &Backend, timeout: Duration, json: bool) -> Result<(), CliError> {
+    let devices = backend.scan(timeout).await?;
+    let list = device_values(&devices);
+    let mut result = Map::new();
+    result.insert("devices".to_owned(), Value::Array(list));
+    result.insert("scanTimedOut".to_owned(), Value::Bool(false));
+    emit(&result, json, || {
+        if devices.is_empty() {
+            println!("No devices found. A failed inquiry does not prove RFCOMM is unavailable.");
+        } else {
+            for device in &devices {
+                println!(
+                    "{}  {}  paired=true",
+                    device.name.as_deref().unwrap_or("Unknown device"),
+                    device.address
+                );
+            }
+        }
+    });
+    Ok(())
+}
+
+/// `services`: SDP only, no RFCOMM data channel.
+///
+/// Port of the `services` case. The address is echoed in the JSON (Swift does) but never written
+/// to stderr or a sample file.
+///
+/// # Errors
+///
+/// The helper failure, or [`CliError::Failure`] when the Huawei record is absent or has no
+/// RFCOMM channel.
+pub async fn services(backend: &Backend, verbose: bool, json: bool) -> Result<(), CliError> {
+    if verbose {
+        eprintln!("Querying Huawei's SDP service UUID…");
+    }
+    let records = backend.services().await?;
+    let record = records
+        .iter()
+        .find(|record| record.uuid.eq_ignore_ascii_case(HUAWEI_SERVICE_UUID))
+        .ok_or_else(|| {
+            CliError::failure(
+                "The SDP query returned no Huawei RFCOMM service record for this device.",
+            )
+        })?;
+    let channel = record.rfcomm_channel.ok_or_else(|| {
+        CliError::failure(
+            "The Huawei SDP record has no RFCOMM channel; the data path is unavailable.",
+        )
+    })?;
+    let device_name = resolved_device_name(backend).await;
+    let mut result = Map::new();
+    result.insert("device".to_owned(), Value::String(device_name.clone()));
+    result.insert(
+        "address".to_owned(),
+        Value::String(normalize_address(backend.address())),
+    );
+    result.insert(
+        "serviceUUID".to_owned(),
+        Value::String(HUAWEI_SERVICE_UUID.to_owned()),
+    );
+    result.insert("found".to_owned(), Value::Bool(true));
+    result.insert("rfcommChannel".to_owned(), Value::from(channel));
+    result.insert("authenticated".to_owned(), Value::Bool(false));
+    emit(&result, json, || {
+        println!("Device: {device_name}");
+        println!("Huawei service: found ({HUAWEI_SERVICE_UUID})");
+        println!("RFCOMM channel: {channel}");
+        println!("No RFCOMM data channel was opened; authentication was not attempted.");
+    });
+    Ok(())
+}
+
+/// `probe`: exactly one unencrypted `01/01` request, with an optional capture.
+///
+/// Port of the `probe` case and `BluetoothClient.probe`: one link-parameters request, CRC-checked
+/// by the frame decoder, an optional new-file capture of the raw reply bytes, and no
+/// authentication. `--capture` never overwrites.
+///
+/// # Errors
+///
+/// A transport/channel/frame failure, or [`CliError::Failure`] when the capture file exists.
+pub async fn probe(
+    backend: &Backend,
+    capture: Option<&Path>,
+    json: bool,
+    verbose: bool,
+) -> Result<(), CliError> {
+    eprintln!(
+        "Safety: this sends one unencrypted link-parameters query only. No authentication, pairing API, reset, or sync command is used. macOS/watch may still request Bluetooth pairing as part of opening RFCOMM; cancel that prompt if it appears."
+    );
+    if verbose {
+        eprintln!("Connecting…");
+    }
+    let link = backend.open_link().await?;
+    let crate::backend::Link { transport, _helper } = link;
+    let mut channel = Channel::new(transport, backend.timeout(), Intent::Probe);
+    let payload = Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]);
+    let reply = channel
+        .request(Request::new(link::SERVICE, link::COMMAND, &payload))
+        .await
+        .map_err(|error| CliError::failure(error.to_string()))?;
+    let parameters =
+        link::parse(&reply.payload).map_err(|error| CliError::failure(error.to_string()))?;
+    let wire = frame::encode(&reply, 244)
+        .map_err(|error| CliError::failure(error.to_string()))?
+        .concat();
+    if let Some(path) = capture {
+        write_capture(path, &wire)?;
+    }
+    let parameters = serde_json::to_value(&parameters).map_err(|error| {
+        CliError::failure(format!("the reply summary did not serialize: {error}"))
+    })?;
+    let mut result = Map::new();
+    result.insert(
+        "device".to_owned(),
+        Value::String(backend.device_name().to_owned()),
+    );
+    result.insert(
+        "address".to_owned(),
+        Value::String(normalize_address(backend.address())),
+    );
+    result.insert(
+        "serviceUUID".to_owned(),
+        Value::String(HUAWEI_SERVICE_UUID.to_owned()),
+    );
+    result.insert("responseBytes".to_owned(), Value::from(wire.len()));
+    result.insert("crcValid".to_owned(), Value::Bool(true));
+    result.insert("parameters".to_owned(), parameters);
+    result.insert("authenticated".to_owned(), Value::Bool(false));
+    result.insert("healthDataSynced".to_owned(), Value::Bool(false));
+    if let Some(path) = capture {
+        result.insert(
+            "capturePath".to_owned(),
+            Value::String(path.display().to_string()),
+        );
+    }
+    let response_bytes = wire.len();
+    channel.close().await;
+    let parameters = result
+        .get("parameters")
+        .cloned()
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    emit(&result, json, || {
+        println!(
+            "Device: {} ({})",
+            backend.device_name(),
+            normalize_address(backend.address())
+        );
+        println!("Huawei service: found");
+        println!("Link-parameters response: valid; CRC passed; {response_bytes} bytes");
+        if let Value::Object(object) = &parameters
+            && !object.is_empty()
+        {
+            for (key, value) in object {
+                println!("{key}: {}", display_json(value));
+            }
+        } else {
+            println!("No recognized link-parameter TLVs were returned.");
+        }
+        println!("Authenticated: no");
+        println!("Health data synced: no");
+        if let Some(path) = capture {
+            println!("Raw response capture: {}", path.display());
+        }
+        println!("Disconnected.");
+    });
+    Ok(())
+}
+
+/// `diagnose`: what macOS already knows plus the stored-credential state.
+///
+/// Port of the `diagnose` case and `credentialState(address:)`. Like Swift, the result is always
+/// JSON; `--json` changes nothing.
+///
+/// # Errors
+///
+/// The helper failure on macOS.
+pub async fn diagnose(backend: &Backend, _json: bool) -> Result<(), CliError> {
+    let mut result = backend.diagnose().await?;
+    result.insert(
+        "credentialState".to_owned(),
+        Value::String(credential_state(backend)),
+    );
+    result.insert(
+        "credentialFile".to_owned(),
+        Value::String(backend.store().url().display().to_string()),
+    );
+    emit(&result, true, || {});
+    Ok(())
+}
+
+/// `pair`: one same-account attempt, never retried, with the on-watch prompt warning first.
+///
+/// Port of the `pair` case and `PairingClient.pairSameAccount`. The confirmation flag is checked
+/// before any account or transport work.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] without `--confirm-same-account-pair`; [`CliError::Failure`] when the
+/// account is unconfigured or the session fails.
+pub async fn pair(backend: &mut Backend, confirm: bool) -> Result<(), CliError> {
+    if !confirm {
+        return Err(CliError::usage(
+            "pair can change the watch's trust state; re-run with --confirm-same-account-pair",
+        ));
+    }
+    let resolved = resolve_account()?;
+    eprintln!(
+        "Same-account pairing with {}. Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. No retries.",
+        resolved.account.masked()
+    );
+    let mut progress = StderrProgress;
+    let mut connected = backend
+        .connect_pair(&resolved.account, &mut progress)
+        .await?;
+    let session = &connected.session;
+    let capabilities = &session.capabilities().capabilities;
+    let supported_services: Vec<Value> = capabilities
+        .supported_services
+        .iter()
+        .map(|service| Value::String(format!("0x{service:02x}")))
+        .collect();
+    let account_response = session
+        .account_report()
+        .map_or("unknown", |report| report.response.as_str());
+    let mut result = Map::new();
+    result.insert(
+        "device".to_owned(),
+        Value::String(backend.device_name().to_owned()),
+    );
+    result.insert(
+        "intent".to_owned(),
+        Value::String(session.pairing_intent_name().to_owned()),
+    );
+    result.insert(
+        "authenticationPath".to_owned(),
+        Value::String(session.authentication_path().as_str().to_owned()),
+    );
+    result.insert("authenticated".to_owned(), Value::Bool(true));
+    result.insert("accountSubmitted".to_owned(), Value::Bool(true));
+    result.insert(
+        "accountResponse".to_owned(),
+        Value::String(account_response.to_owned()),
+    );
+    result.insert(
+        "supportedServices".to_owned(),
+        Value::Array(supported_services),
+    );
+    result.insert(
+        "expandedCapabilityCount".to_owned(),
+        Value::from(capabilities.expanded_capability_ids.len()),
+    );
+    result.insert("settingsOrTimeWritten".to_owned(), Value::Bool(false));
+    // Swift always emits pair as JSON.
+    emit(&result, true, || {});
+    connected.session.close().await;
+    Ok(())
+}
+
+/// Options of one `fetch` command.
+#[derive(Debug, Clone)]
+pub struct FetchArgs {
+    /// Area name (`all` for every area).
+    pub area: String,
+    /// `--since`.
+    pub since: Option<String>,
+    /// `--until`.
+    pub until: Option<String>,
+    /// `--out`.
+    pub out: PathBuf,
+    /// `--max-records`.
+    pub max_records: u64,
+    /// `--no-workout-samples`.
+    pub no_workout_samples: bool,
+    /// `--ecg-samples`.
+    pub ecg_samples: bool,
+}
+
+/// `fetch`: one authenticated connection per area and a sample run directory.
+///
+/// Port of the `fetch` case, with the Rust runner opening one read-only session per area. The
+/// credential is checked before a session or a run directory is created, so a fetch without a
+/// stored credential fails instead of writing an empty sample set.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for an unknown area or a reversed window; [`CliError::Failure`] when the
+/// account or credential is missing, the model is unknown or a sample file cannot be written.
+pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Result<(), CliError> {
+    let areas = requested_areas(&args.area)?;
+    let resolved = resolve_account()?;
+    let now = Utc::now();
+    let until = parse_date(args.until.as_deref(), now)?.unwrap_or(now);
+    let since = parse_date(args.since.as_deref(), now)?
+        .unwrap_or_else(|| until - chrono::Duration::days(7));
+    let max_records = usize::try_from(args.max_records).unwrap_or(usize::MAX);
+    let window = FetchWindow::new(since, until, max_records)
+        .map_err(|error| CliError::usage(error.to_string()))?;
+
+    // The Swift CLI refuses a read without a verified credential (`WatchConnectionError`).
+    let lifecycle = CredentialLifecycle::new(backend.store());
+    match lifecycle.verified_credential(resolved.account.id(), Some(backend.address())) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(credential_required()),
+        Err(error) => return Err(CliError::failure(error.to_string())),
+    }
+
+    let profile = backend.prepare_session().await?;
+    let store = SampleStore::new(&args.out)?;
+    let run_directory = store.make_run_directory(now)?;
+
+    let options = FetchOptions::new(window)
+        .with_workout_samples(!args.no_workout_samples)
+        .with_ecg_samples(args.ecg_samples);
+    let mut opener = backend.opener(resolved.account.clone(), profile)?;
+    let mut progress = StderrFetchProgress;
+    let report = fetch_areas(&mut opener, &areas, &options, &mut progress).await;
+
+    let violations = opener.violations();
+    if !violations.is_empty() {
+        let commands: Vec<String> = violations
+            .iter()
+            .map(|(service, command)| format!("{service:02x}/{command:02x}"))
+            .collect();
+        return Err(CliError::failure(format!(
+            "the simulator refused a command the policy does not allow: {}",
+            commands.join(", ")
+        )));
+    }
+
+    store.write_raw(&run_directory, &report.raw_files)?;
+
+    let mut output = Map::new();
+    for (area, outcome) in &report.results {
+        output.insert(area.clone(), area_value(outcome));
+    }
+    output.insert(
+        "meta".to_owned(),
+        Value::Object(meta(backend.device_name(), &report, &run_directory)),
+    );
+    store.write(&output, &run_directory)?;
+    if json {
+        emit(&output, true, || {});
+    } else {
+        println!("Stored samples in {}", run_directory.display());
+        println!("{}", summary(&output));
+    }
+    Ok(())
+}
+
+/// `credentials status` / `credentials migrate`.
+///
+/// Port of `CLI.runCredentials` (`macos/Sources/HuaweiFitCLI/CommandLine.swift`). `migrate` needs
+/// the macOS Keychain, which only the frozen Swift CLI reads, so it prints a pointer there.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for an unknown action; the credential-file failure for `status`;
+/// [`CliError::Failure`] for `migrate`.
+pub fn credentials(action: &str, device: Option<&str>, json: bool) -> Result<(), CliError> {
+    match action {
+        "status" => {
+            let store = FileCredentialStore::from_environment().map_err(|error| {
+                CliError::failure(format!(
+                    "the credential file location is unavailable: {error}"
+                ))
+            })?;
+            let address = device.map(normalize_address);
+            let slots = store
+                .present_slots(address.as_deref())
+                .map_err(|error| CliError::failure(error.to_string()))?;
+            let mut result = Map::new();
+            result.insert(
+                "path".to_owned(),
+                Value::String(store.url().display().to_string()),
+            );
+            result.insert(
+                "slots".to_owned(),
+                Value::Array(slots.iter().cloned().map(Value::String).collect()),
+            );
+            result.insert("usesKeychain".to_owned(), Value::Bool(false));
+            emit(&result, json, || {
+                println!("Credential file: {}", store.url().display());
+                if slots.is_empty() {
+                    println!("Stored slots: none");
+                } else {
+                    println!("Stored slots: {}", slots.join(", "));
+                }
+            });
+            Ok(())
+        }
+        "migrate" => {
+            if device.is_none() {
+                return Err(CliError::usage("credentials migrate requires --device"));
+            }
+            Err(CliError::failure(
+                "`credentials migrate` imports old Keychain records and is still Swift-only; run \
+                 `swift run huawei-fit credentials migrate --device <address>` in macos/",
+            ))
+        }
+        other => Err(CliError::usage(format!(
+            "credentials requires status or migrate, not {other}"
+        ))),
+    }
+}
+
+/// `account status`: the configured account id, masked.
+///
+/// Port of `CLI.runAccount`. A missing key is `configured: false`, exit 0; an invalid key is an
+/// error, as in Swift.
+///
+/// # Errors
+///
+/// [`CliError::Failure`] when the value is present but invalid.
+pub fn account_status(json: bool) -> Result<(), CliError> {
+    match account_source::resolve() {
+        Ok(resolved) => {
+            let masked = resolved.account.masked();
+            let mut result = Map::new();
+            result.insert("configured".to_owned(), Value::Bool(true));
+            result.insert("maskedAccountID".to_owned(), Value::String(masked.clone()));
+            result.insert("source".to_owned(), Value::String(resolved.source.clone()));
+            emit(&result, json, || {
+                println!("Huawei account ID: {masked} (from {})", resolved.source);
+            });
+            Ok(())
+        }
+        Err(AccountError::NotConfigured) => {
+            let mut result = Map::new();
+            result.insert("configured".to_owned(), Value::Bool(false));
+            emit(&result, json, || {
+                println!("Huawei account ID: not configured (set HUAWEI_USER_ID in .env)");
+            });
+            Ok(())
+        }
+        Err(error) => Err(CliError::failure(error.to_string())),
+    }
+}
+
+/// Resolves the account or reports the Swift message.
+fn resolve_account() -> Result<account_source::ResolvedAccount, CliError> {
+    account_source::resolve().map_err(|error| CliError::failure(error.to_string()))
+}
+
+/// The `WatchConnectionError.credentialRequired` text.
+fn credential_required() -> CliError {
+    CliError::failure(
+        "No verified credential for this account/watch. Run `pair --confirm-same-account-pair` \
+         first; fetch never binds or finishes a pending bind.",
+    )
+}
+
+/// Keychain-only credential check for `diagnose`, as `CLI.credentialState` does it.
+fn credential_state(backend: &Backend) -> String {
+    let Ok(resolved) = account_source::resolve() else {
+        return "accountIDNotConfigured".to_owned();
+    };
+    let lifecycle = CredentialLifecycle::new(backend.store());
+    let address = Some(backend.address());
+    match lifecycle.verified_credential(resolved.account.id(), address) {
+        Ok(Some(_)) => "verified".to_owned(),
+        Ok(None) => match lifecycle.pending_credential(resolved.account.id(), address) {
+            Ok(Some(_)) => "pending".to_owned(),
+            Ok(None) => "none".to_owned(),
+            Err(error) => format!("error: {error}"),
+        },
+        Err(huawei_session::credentials::CredentialLifecycleError::AccountMismatch) => {
+            "accountMismatch".to_owned()
+        }
+        Err(error) => format!("error: {error}"),
+    }
+}
+
+/// The requested areas in CLI order, `all` expanding to every area.
+fn requested_areas(name: &str) -> Result<Vec<Area>, CliError> {
+    if name == "all" {
+        return Ok(Area::ALL.to_vec());
+    }
+    Area::from_name(name).map(|area| vec![area]).ok_or_else(|| {
+        let names: Vec<&str> = Area::ALL.iter().map(|area| area.name()).collect();
+        CliError::usage(format!("fetch requires an area: {}, all", names.join(", ")))
+    })
+}
+
+/// One area outcome in the Swift shape: the value, `{"skipped": …}` or `{"error": …}`.
+fn area_value(outcome: &AreaOutcome<Value>) -> Value {
+    match outcome {
+        AreaOutcome::Ok(value) => value.clone(),
+        AreaOutcome::Skipped(reason) => {
+            let mut object = Map::new();
+            object.insert("skipped".to_owned(), Value::String(reason.clone()));
+            Value::Object(object)
+        }
+        AreaOutcome::Error(message) => {
+            let mut object = Map::new();
+            object.insert("error".to_owned(), Value::String(message.clone()));
+            Value::Object(object)
+        }
+    }
+}
+
+/// `meta.json`: the Swift keys, no address, account id or key.
+fn meta(
+    device_name: &str,
+    report: &huawei_session::FetchReport,
+    directory: &Path,
+) -> Map<String, Value> {
+    let mut meta = Map::new();
+    meta.insert("device".to_owned(), Value::String(device_name.to_owned()));
+    meta.insert("intent".to_owned(), Value::String("reconnect".to_owned()));
+    meta.insert("since".to_owned(), Value::String(report.since.clone()));
+    meta.insert("until".to_owned(), Value::String(report.until.clone()));
+    meta.insert(
+        "sampleDirectory".to_owned(),
+        Value::String(directory.display().to_string()),
+    );
+    meta.insert("connectionsPerArea".to_owned(), Value::Bool(true));
+    meta
+}
+
+/// The device list in the Swift `json` shape.
+fn device_values(devices: &[huawei_transport::DeviceRef]) -> Vec<Value> {
+    devices
+        .iter()
+        .map(|device| {
+            let mut object = Map::new();
+            object.insert(
+                "name".to_owned(),
+                Value::String(
+                    device
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| "Unknown device".to_owned()),
+                ),
+            );
+            object.insert("address".to_owned(), Value::String(device.address.clone()));
+            object.insert("paired".to_owned(), Value::Bool(true));
+            Value::Object(object)
+        })
+        .collect()
+}
+
+/// The watch name for output: the paired name when macOS knows it, else `Unknown device`.
+async fn resolved_device_name(backend: &Backend) -> String {
+    if backend.is_sim() {
+        return backend.device_name().to_owned();
+    }
+    if let Ok(devices) = backend.paired_devices().await
+        && let Some(device) = find_device(&devices, backend.address())
+        && let Some(name) = &device.name
+    {
+        return name.clone();
+    }
+    "Unknown device".to_owned()
+}
+
+/// Parses `--since`/`--until`: a day offset, ISO 8601, or `YYYY-MM-DD` in the local time zone.
+///
+/// Port of `CLI.parseDate` (`macos/Sources/HuaweiFitCLI/CommandLine.swift`).
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for an unrecognised value.
+fn parse_date(value: Option<&str>, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, CliError> {
+    let Some(value) = value.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if value.to_lowercase().ends_with('d')
+        && let Ok(days) = value[..value.len() - 1].parse::<f64>()
+        && days > 0.0
+    {
+        let millis = (days * 86_400_000.0).round() as i64;
+        return Ok(Some(now - chrono::Duration::milliseconds(millis)));
+    }
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(value) {
+        return Ok(Some(parsed.with_timezone(&Utc)));
+    }
+    if let Ok(day) = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        && let Some(midnight) = day.and_hms_opt(0, 0, 0)
+    {
+        // Swift's DateFormatter uses the current time zone; fall back to UTC across a DST gap.
+        let local = Local
+            .from_local_datetime(&midnight)
+            .earliest()
+            .map(|value| value.with_timezone(&Utc))
+            .unwrap_or_else(|| Utc.from_utc_datetime(&midnight));
+        return Ok(Some(local));
+    }
+    Err(CliError::usage(format!(
+        "Unrecognized date {value}; use YYYY-MM-DD, ISO 8601 or a day offset such as 7d"
+    )))
+}
+
+/// Writes probe bytes to a new file, refusing to overwrite.
+///
+/// The Swift CLI writes with `.withoutOverwriting`; this keeps the same guarantee with an atomic
+/// create-new open.
+fn write_capture(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                CliError::failure(format!(
+                    "refusing to overwrite the existing capture {}; choose a new file",
+                    path.display()
+                ))
+            } else {
+                CliError::failure(format!(
+                    "the capture {} could not be created: {error}",
+                    path.display()
+                ))
+            }
+        })?;
+    file.write_all(bytes).map_err(|error| {
+        CliError::failure(format!(
+            "the capture {} could not be written: {error}",
+            path.display()
+        ))
+    })
+}
+
+/// Renders one JSON value for the human probe summary, like `\(parameters[key]!)`.
+fn display_json(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Progress lines for `pair`, printed to stderr as the Swift closures do.
+struct StderrProgress;
+
+impl ProgressSink for StderrProgress {
+    fn event(&mut self, event: ProgressEvent) {
+        if let Some(line) = crate::backend::describe_progress(&event) {
+            eprintln!("{line}");
+        }
+    }
+}
+
+/// Fetch progress lines: area boundaries and the readers' per-record lines.
+struct StderrFetchProgress;
+
+impl FetchProgressSink for StderrFetchProgress {
+    fn event(&mut self, event: FetchEvent) {
+        match event {
+            FetchEvent::AreaStarted(area) => {
+                eprintln!("… connecting for {}", area.name());
+                eprintln!("… reading {}", area.name());
+            }
+            FetchEvent::Message(message) => eprintln!("… {message}"),
+            FetchEvent::AreaFinished { .. } => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0)
+            .single()
+            .expect("timestamp")
+    }
+
+    #[test]
+    fn day_offsets_and_iso_and_calendar_dates_parse() {
+        let seven = parse_date(Some("7d"), now()).expect("7d").expect("some");
+        assert_eq!(seven, now() - chrono::Duration::days(7));
+        let iso = parse_date(Some("2026-11-01T00:00:00Z"), now())
+            .expect("iso")
+            .expect("some");
+        assert_eq!(iso.timestamp(), 1_793_491_200);
+        let day = parse_date(Some("2026-11-01"), now())
+            .expect("day")
+            .expect("some");
+        // Swift parses a calendar date at local midnight, so the UTC instant may be the day
+        // before depending on the machine's time zone.
+        assert_eq!(
+            day.with_timezone(&Local).date_naive(),
+            NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()
+        );
+        assert!(parse_date(None, now()).expect("none").is_none());
+        assert!(parse_date(Some(""), now()).expect("empty").is_none());
+        assert!(parse_date(Some("nope"), now()).is_err());
+        assert!(parse_date(Some("0d"), now()).is_err());
+    }
+
+    #[test]
+    fn area_names_cover_all_and_every_single_area() {
+        assert_eq!(requested_areas("all").expect("all").len(), Area::ALL.len());
+        assert_eq!(requested_areas("files").expect("files"), vec![Area::Files]);
+        let error = requested_areas("steps").expect_err("unknown area");
+        assert!(error.to_string().contains("capabilities"));
+    }
+
+    #[test]
+    fn area_outcomes_use_the_swift_error_and_skipped_keys() {
+        let ok = area_value(&AreaOutcome::Ok(serde_json::json!({"count": 1})));
+        assert_eq!(ok["count"], 1);
+        let skipped = area_value(&AreaOutcome::Skipped("service 0x07".to_owned()));
+        assert_eq!(skipped["skipped"], "service 0x07");
+        let failed = area_value(&AreaOutcome::Error("refused".to_owned()));
+        assert_eq!(failed["error"], "refused");
+    }
+
+    #[test]
+    fn meta_has_the_swift_keys_and_no_address() {
+        let report = huawei_session::FetchReport::new(
+            &FetchWindow::new(now(), now() + chrono::Duration::days(1), 10).expect("window"),
+        );
+        let meta = meta("watch", &report, Path::new("/tmp/run"));
+        let keys: Vec<&str> = meta.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            vec![
+                "connectionsPerArea",
+                "device",
+                "intent",
+                "sampleDirectory",
+                "since",
+                "until"
+            ]
+        );
+        assert_eq!(meta["intent"], "reconnect");
+        assert!(!meta.values().any(|value| value == "AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn capture_refuses_to_overwrite() {
+        let root = std::env::temp_dir().join(format!("huawei-fit-capture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch");
+        let path = root.join("probe.bin");
+        write_capture(&path, b"one").expect("first write");
+        let error = write_capture(&path, b"two").expect_err("must refuse");
+        assert!(error.to_string().contains("refusing to overwrite"));
+        assert_eq!(std::fs::read(&path).expect("read"), b"one");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

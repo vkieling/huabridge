@@ -1,0 +1,51 @@
+#!/bin/sh
+# Builds the Rust CLI and the Swift Bluetooth helper (both release) and assembles
+# target/HuaweiFit.app/Contents/MacOS/{huawei-fit,huawei-bt-helper} with an Info.plist that
+# carries NSBluetoothAlwaysUsageDescription, signed ad hoc.
+#
+# Building is offline. Running the bundle talks to macOS Bluetooth and is left to the live
+# validation; the offline tests use --sim only.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+if [ "$(uname -s)" != "Darwin" ]; then
+    echo "build-cli-app.sh builds a macOS app bundle; the Swift helper and codesign are macOS-only." >&2
+    exit 1
+fi
+
+# Homebrew's rustup is not on the default PATH.
+if [ -d /opt/homebrew/opt/rustup/bin ]; then
+    PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+    export PATH
+fi
+
+cargo build -p huawei-fit --release
+
+# The helper lane builds the Swift binary; the script prints its absolute path last.
+HELPER=$(macos/scripts/build-helper.sh | tail -n 1)
+if [ ! -x "$HELPER" ]; then
+    echo "huawei-bt-helper was not built at $HELPER" >&2
+    exit 1
+fi
+
+APP="$ROOT/target/HuaweiFit.app"
+CONTENTS="$APP/Contents"
+MACOS="$CONTENTS/MacOS"
+
+rm -rf "$APP"
+mkdir -p "$MACOS"
+cp "$ROOT/target/release/huawei-fit" "$MACOS/huawei-fit"
+cp "$HELPER" "$MACOS/huawei-bt-helper"
+cp "$ROOT/apps/cli/Info.plist" "$CONTENTS/Info.plist"
+codesign --force --sign - "$APP" >/dev/null
+
+cat <<EOF
+Built $APP
+The bundle carries NSBluetoothAlwaysUsageDescription, which macOS requires for Bluetooth access.
+Run its CLI directly to keep output in this terminal:
+  "$MACOS/huawei-fit" doctor
+Offline commands need no bundle:
+  cargo run -p huawei-fit -- fetch capabilities --sim default
+EOF

@@ -83,25 +83,54 @@ changes to Rust instead of editing them.
 
 ## Commands
 
-The Rust CLI (`apps/cli`) is a skeleton in Phase 0a; lane P adds parity with the Swift CLI. Run
-these from `macos/`; the Swift reference supports:
+`apps/cli` is the Rust `huawei-fit`, with the Swift CLI's commands, options, output shapes and
+safety prompts plus an offline `--sim` switch. Build the macOS app wrapper (Rust CLI + Swift
+Bluetooth helper, ad-hoc signed, with the Bluetooth usage description) with:
 
 ```sh
-swift run huawei-fit doctor
-swift run huawei-fit account status
-swift run huawei-fit devices
-swift run huawei-fit scan --timeout 15
-swift run huawei-fit services --device AA:BB:CC:DD:EE:FF
-swift run huawei-fit probe --device AA:BB:CC:DD:EE:FF --timeout 12
-swift run huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
-swift run huawei-fit pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confirm-same-account-pair
-swift run huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --json
-swift run huawei-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
-swift run huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+scripts/build-cli-app.sh
+target/HuaweiFit.app/Contents/MacOS/huawei-fit doctor
 ```
 
-Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace (tags, lengths and JSON key names only).
-`fetch` authenticates with the stored credential, never binds and never submits the account.
+The same binary runs straight from Cargo. Apart from `pair`, every command is read-only; live
+commands must run from the app wrapper in the same way as the Swift CLI:
+
+```sh
+cargo run -p huawei-fit -- doctor
+cargo run -p huawei-fit -- account status
+cargo run -p huawei-fit -- devices
+cargo run -p huawei-fit -- scan --timeout 15
+cargo run -p huawei-fit -- services --device AA:BB:CC:DD:EE:FF
+cargo run -p huawei-fit -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
+cargo run -p huawei-fit -- diagnose --device AA:BB:CC:DD:EE:FF
+cargo run -p huawei-fit -- pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confirm-same-account-pair
+cargo run -p huawei-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+cargo run -p huawei-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+cargo run -p huawei-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+```
+
+`--sim <scenario>` replaces the watch with the in-process simulator (`docs/sim.md`), so the whole
+CLI can be exercised without Bluetooth:
+
+```sh
+cargo run -p huawei-fit -- pair --sim first-bind --confirm-same-account-pair
+cargo run -p huawei-fit -- fetch all --sim default --json
+cargo run -p huawei-fit -- fetch files --sim default --sim-files samples/<run>
+```
+
+Scenarios: `default`, `first-bind`, `resume-bind`, `bad-proof`, `phone-busy`, `drop-mid-file`,
+`slow-link`, `unknown-model`. `--sim-files` replays one run's `raw/` files. Every simulated
+connection starts a fresh virtual watch, so `pair --sim first-bind` exercises the bind path but
+the token it issues belongs to that instance; to exercise `fetch --sim` across runs point
+`HUAWEI_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
+simulator's documented `authToken`).
+
+`credentials migrate` stays Swift-only: it imports records from the macOS Keychain, which only the
+frozen Swift CLI still reads. The Rust CLI prints a pointer to it.
+
+Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
+only). `fetch` authenticates with the stored credential, never binds and never submits the
+account; each area gets its own connection and a short pause.
 
 ## Reading data
 

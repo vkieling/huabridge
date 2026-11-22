@@ -1,17 +1,31 @@
 //! `huawei-fit` command-line interface.
 //!
-//! Phase 0a declares the clap surface only; lane P implements parity with the Swift CLI
-//! (`macos/Sources/HuaweiFitCLI/CommandLine.swift`) plus the `--sim` switch. Until then every
-//! command reports that it is unimplemented and exits with status 2, so no command can pretend
-//! to have talked to a watch.
+//! Port of the Swift CLI (`macos/Sources/HuaweiFitCLI/CommandLine.swift`) plus the offline
+//! `--sim` switch. Commands, options, output shapes and safety prompts match the Swift reference;
+//! `fetch`, `pair`, `probe`, `services` and `diagnose` talk to a watch only through
+//! `huawei_session` and `huawei_transport`, so the simulator and the macOS helper run the same
+//! code path.
+//!
+//! The CLI is the one place allowed to write to stdout/stderr; the workspace denies the lints.
 #![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
-// The CLI is the one place allowed to write to stdout/stderr; the workspace denies the lints.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+mod backend;
+mod commands;
+mod output;
+mod samples;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+
+use crate::backend::{Backend, DEFAULT_TIMEOUT, load_replay, normalize_address};
+use crate::output::CliError;
+use huawei_sim::Scenario;
+use huawei_sim::transport::SIM_ADDRESS;
 
 /// Top-level command line.
 #[derive(Debug, Parser)]
@@ -19,7 +33,8 @@ use clap::{Parser, Subcommand};
     name = "huawei-fit",
     version,
     about = "Read Huawei watch data over Bluetooth",
-    long_about = "Read-only access to a Huawei watch, with a local store and an offline simulator."
+    long_about = "Read-only access to a Huawei watch, with a local store and an offline simulator.",
+    disable_help_subcommand = true
 )]
 struct Cli {
     /// Emit JSON instead of a human summary.
@@ -31,8 +46,22 @@ struct Cli {
     verbose: bool,
 
     /// Use the offline simulator instead of Bluetooth.
-    #[arg(long, global = true)]
-    sim: bool,
+    #[arg(
+        long,
+        global = true,
+        value_name = "SCENARIO",
+        num_args = 0..=1,
+        default_missing_value = "default"
+    )]
+    sim: Option<String>,
+
+    /// Serve the raw files of one samples/<run> directory from the simulator.
+    #[arg(long = "sim-files", global = true, value_name = "DIR")]
+    sim_files: Option<PathBuf>,
+
+    /// Per-request deadline in seconds (greater than 0, at most 120).
+    #[arg(long, global = true, value_name = "SECONDS")]
+    timeout: Option<f64>,
 
     /// Command to run.
     #[command(subcommand)]
@@ -47,34 +76,33 @@ enum Command {
     /// List Bluetooth devices already paired with this machine.
     Devices,
     /// Run a bounded Bluetooth inquiry.
-    Scan {
-        /// Inquiry duration in seconds.
-        #[arg(long, default_value_t = 15)]
-        timeout: u64,
-    },
+    Scan,
     /// Query SDP records for a watch without opening the data channel.
     Services {
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
-        device: String,
+        device: Option<String>,
     },
     /// Send one link-parameters query and print the redacted reply.
     Probe {
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
-        device: String,
+        device: Option<String>,
+        /// Write the raw reply bytes to a new file; never overwrites.
+        #[arg(long, value_name = "PATH")]
+        capture: Option<PathBuf>,
     },
     /// Show local state and stored-credential status.
     Diagnose {
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
-        device: String,
+        device: Option<String>,
     },
     /// Authenticate, bind or reconnect, and submit the account id.
     Pair {
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
-        device: String,
+        device: Option<String>,
         /// Acknowledge that pairing changes the watch's trust state.
         #[arg(long = "confirm-same-account-pair")]
         confirm_same_account_pair: bool,
@@ -93,6 +121,23 @@ enum Command {
         /// End of the window: YYYY-MM-DD, ISO 8601 or a day offset.
         #[arg(long)]
         until: Option<String>,
+        /// Sample root directory.
+        #[arg(long, value_name = "DIR", default_value = commands::DEFAULT_SAMPLE_ROOT)]
+        out: PathBuf,
+        /// Cap on indexed records (positive, at most 100000).
+        #[arg(
+            long = "max-records",
+            value_name = "COUNT",
+            default_value_t = commands::DEFAULT_MAX_RECORDS,
+            value_parser = clap::value_parser!(u64).range(1..=100_000)
+        )]
+        max_records: u64,
+        /// Fetch workout summaries without the sample series.
+        #[arg(long = "no-workout-samples")]
+        no_workout_samples: bool,
+        /// Include ECG waveform floats in the JSON result.
+        #[arg(long = "ecg-samples")]
+        ecg_samples: bool,
     },
     /// Inspect or migrate stored watch credentials.
     Credentials {
@@ -103,46 +148,195 @@ enum Command {
         device: Option<String>,
     },
     /// Inspect the configured Huawei account (masked).
-    Account,
+    Account {
+        /// Only `status` is supported.
+        action: String,
+    },
+}
+
+/// Parsed global options for one run.
+struct RunOptions {
+    json: bool,
+    verbose: bool,
+    sim: Option<Scenario>,
+    replay: Option<std::sync::Arc<huawei_sim::replay::ReplayStore>>,
+    timeout: Duration,
+}
+
+impl RunOptions {
+    /// The selected backend. `--sim` defaults the address to the virtual watch's.
+    ///
+    /// `requires_device` is false for `doctor`, `devices` and `scan`, which never name a watch.
+    fn backend(
+        &self,
+        command: &str,
+        device: Option<&str>,
+        requires_device: bool,
+    ) -> Result<Backend, CliError> {
+        let timeout = self.timeout;
+        if let Some(scenario) = self.sim {
+            let address = normalize_address(device.unwrap_or(SIM_ADDRESS));
+            return Backend::for_sim(scenario, self.replay.clone(), address, timeout);
+        }
+        if requires_device && device.is_none() {
+            return Err(CliError::usage(format!(
+                "{command} requires --device <Bluetooth-address>"
+            )));
+        }
+        if !cfg!(target_os = "macos") {
+            return Err(CliError::failure(
+                "Bluetooth is not yet supported on this platform; use --sim <scenario>",
+            ));
+        }
+        Backend::for_live(normalize_address(device.unwrap_or_default()), timeout)
+    }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    ExitCode::from(report_unimplemented(&cli))
-}
-
-/// Phase 0a: name the command and refuse to run it.
-fn report_unimplemented(cli: &Cli) -> u8 {
-    let name = match &cli.command {
-        Command::Doctor => "doctor".to_owned(),
-        Command::Devices => "devices".to_owned(),
-        Command::Scan { .. } => "scan".to_owned(),
-        Command::Services { .. } => "services".to_owned(),
-        Command::Probe { .. } => "probe".to_owned(),
-        Command::Diagnose { .. } => "diagnose".to_owned(),
-        Command::Pair { .. } => "pair".to_owned(),
-        Command::Fetch { area, .. } => format!("fetch {area}"),
-        Command::Credentials { action, .. } => format!("credentials {action}"),
-        Command::Account => "account".to_owned(),
+    init_trace();
+    let json = cli.json;
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Error: the async runtime could not start: {error}");
+            return ExitCode::from(1);
+        }
     };
-    eprintln!("huawei-fit {name}: not implemented yet (Phase 0a skeleton; lane P adds behaviour)");
-    2
-}
-
-impl Command {
-    /// Area name when this is a `fetch` command; test-only helper.
-    #[cfg(test)]
-    fn area_name(&self) -> Option<&str> {
-        match self {
-            Command::Fetch { area, .. } => Some(area.as_str()),
-            _ => None,
+    match runtime.block_on(run(cli)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            output::print_failure(&error, json);
+            ExitCode::from(1)
         }
     }
+}
+
+/// Runs one command.
+async fn run(cli: Cli) -> Result<(), CliError> {
+    let options = run_options(&cli)?;
+    match cli.command {
+        Command::Account { action } => {
+            if action != "status" {
+                return Err(CliError::usage(
+                    "account supports only status; set HUAWEI_USER_ID in .env to configure the ID",
+                ));
+            }
+            commands::account_status(options.json)
+        }
+        Command::Credentials { action, device } => {
+            commands::credentials(&action, device.as_deref(), options.json)
+        }
+        Command::Doctor => {
+            let backend = options.backend("doctor", None, false)?;
+            commands::doctor(&backend, options.json).await
+        }
+        Command::Devices => {
+            let backend = options.backend("devices", None, false)?;
+            commands::devices(&backend, options.json).await
+        }
+        Command::Scan => {
+            let backend = options.backend("scan", None, false)?;
+            commands::scan(&backend, options.timeout, options.json).await
+        }
+        Command::Services { device } => {
+            let backend = options.backend("services", device.as_deref(), true)?;
+            commands::services(&backend, options.verbose, options.json).await
+        }
+        Command::Probe { device, capture } => {
+            let backend = options.backend("probe", device.as_deref(), true)?;
+            commands::probe(&backend, capture.as_deref(), options.json, options.verbose).await
+        }
+        Command::Diagnose { device } => {
+            let backend = options.backend("diagnose", device.as_deref(), true)?;
+            commands::diagnose(&backend, options.json).await
+        }
+        Command::Pair {
+            device,
+            confirm_same_account_pair,
+        } => {
+            let mut backend = options.backend("pair", device.as_deref(), true)?;
+            commands::pair(&mut backend, confirm_same_account_pair).await
+        }
+        Command::Fetch {
+            area,
+            device,
+            since,
+            until,
+            out,
+            max_records,
+            no_workout_samples,
+            ecg_samples,
+        } => {
+            let mut backend = options.backend("fetch", device.as_deref(), true)?;
+            let args = commands::FetchArgs {
+                area,
+                since,
+                until,
+                out,
+                max_records,
+                no_workout_samples,
+                ecg_samples,
+            };
+            commands::fetch(&mut backend, &args, options.json).await
+        }
+    }
+}
+
+/// Builds the global options, validating `--sim` and `--sim-files`.
+fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
+    let sim = match &cli.sim {
+        Some(name) => Some(Backend::scenario_from_name(name)?),
+        None if cli.sim_files.is_some() => Some(Scenario::Default),
+        None => None,
+    };
+    let replay = match &cli.sim_files {
+        Some(directory) => Some(load_replay(directory)?),
+        None => None,
+    };
+    let timeout = match cli.timeout {
+        Some(seconds) if seconds > 0.0 && seconds <= 120.0 => Duration::from_secs_f64(seconds),
+        Some(_) => {
+            return Err(CliError::usage(
+                "--timeout requires a number greater than 0 and at most 120 seconds",
+            ));
+        }
+        None => DEFAULT_TIMEOUT,
+    };
+    Ok(RunOptions {
+        json: cli.json,
+        verbose: cli.verbose,
+        sim,
+        replay,
+        timeout,
+    })
+}
+
+/// Installs the redacted wire trace when `HUAWEI_FIT_TRACE=1`.
+///
+/// The event shape comes from `huawei_proto::trace` (tags, lengths and JSON key names only); this
+/// only routes it to stderr at debug level, as the Swift CLI prints `[trace]` lines there.
+fn init_trace() {
+    if !huawei_proto::trace::enabled() {
+        return;
+    }
+    use tracing_subscriber::filter::EnvFilter;
+    let filter = EnvFilter::new("huawei_proto::trace=debug");
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_target(false)
+        .try_init();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(arguments: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(arguments)
+    }
 
     #[test]
     fn every_swift_command_is_declared() {
@@ -162,24 +356,80 @@ mod tests {
             ],
             vec!["huawei-fit", "fetch", "activity", "--since", "7d"],
             vec!["huawei-fit", "credentials", "status"],
-            vec!["huawei-fit", "account"],
+            vec!["huawei-fit", "account", "status"],
         ] {
-            Cli::try_parse_from(arguments).expect("command parses");
+            parse(&arguments).expect("command parses");
         }
     }
 
     #[test]
-    fn unimplemented_commands_exit_with_status_two() {
-        let cli = Cli::try_parse_from(["huawei-fit", "doctor"]).expect("command parses");
-        assert_eq!(report_unimplemented(&cli), 2);
-    }
-
-    #[test]
-    fn every_area_name_is_accepted_by_fetch() {
+    fn fetch_accepts_every_area_name_and_the_swift_switches() {
         for area in huawei_proto::policy::Area::ALL {
-            let cli =
-                Cli::try_parse_from(["huawei-fit", "fetch", area.name()]).expect("area parses");
-            assert_eq!(cli.command.area_name(), Some(area.name()));
+            let cli = parse(&["huawei-fit", "fetch", area.name()]).expect("area parses");
+            assert!(matches!(cli.command, Command::Fetch { .. }));
         }
+        parse(&["huawei-fit", "fetch", "all"]).expect("all parses");
+        parse(&[
+            "huawei-fit",
+            "fetch",
+            "all",
+            "--since",
+            "30d",
+            "--until",
+            "2026-11-01",
+            "--max-records",
+            "50",
+            "--no-workout-samples",
+            "--ecg-samples",
+            "--out",
+            "/tmp/samples",
+            "--json",
+        ])
+        .expect("switches parse");
+    }
+
+    #[test]
+    fn max_records_is_bounded_like_the_swift_parser() {
+        assert!(parse(&["huawei-fit", "fetch", "activity", "--max-records", "0"]).is_err());
+        assert!(parse(&["huawei-fit", "fetch", "activity", "--max-records", "100001"]).is_err());
+    }
+
+    #[test]
+    fn sim_takes_an_optional_scenario_and_sim_files_implies_the_simulator() {
+        let cli = parse(&["huawei-fit", "doctor", "--sim"]).expect("bare --sim");
+        let options = run_options(&cli).expect("options");
+        assert_eq!(options.sim, Some(Scenario::Default));
+
+        let cli = parse(&["huawei-fit", "doctor", "--sim", "first-bind"]).expect("scenario");
+        let options = run_options(&cli).expect("options");
+        assert_eq!(options.sim, Some(Scenario::FirstBind));
+
+        let cli = parse(&["huawei-fit", "doctor", "--sim", "nope"]).expect("parses");
+        assert!(run_options(&cli).is_err());
+    }
+
+    #[test]
+    fn the_simulator_can_run_every_command_without_a_device_option() {
+        for command in ["doctor", "devices", "scan"] {
+            let cli = parse(&["huawei-fit", command, "--sim", "default"]).expect("parses");
+            let options = run_options(&cli).expect("options");
+            options
+                .backend(command, None, false)
+                .expect("sim needs no address");
+        }
+        // Without --sim the same commands do not need an address either.
+        let cli = parse(&["huawei-fit", "doctor"]).expect("parses");
+        let options = run_options(&cli).expect("options");
+        assert!(options.backend("doctor", None, false).is_ok());
+    }
+
+    #[test]
+    fn timeout_is_validated_like_the_swift_parser() {
+        let cli = parse(&["huawei-fit", "doctor", "--timeout", "0"]).expect("parses");
+        assert!(run_options(&cli).is_err());
+        let cli = parse(&["huawei-fit", "doctor", "--timeout", "121"]).expect("parses");
+        assert!(run_options(&cli).is_err());
+        let cli = parse(&["huawei-fit", "doctor", "--timeout", "35"]).expect("parses");
+        assert_eq!(run_options(&cli).expect("options").timeout.as_secs(), 35);
     }
 }
