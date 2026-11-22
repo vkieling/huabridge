@@ -1102,7 +1102,7 @@ async fn silent_connections_resume_without_losing_workouts() {
     .await;
 
     let mut limited = SimOpener::new(Scenario::Default)
-        .limiting(30, LimitMode::Silent)
+        .limiting(25, LimitMode::Silent)
         .with_timeout(Duration::from_millis(300));
     let resumed = fetch_areas(
         &mut limited,
@@ -1319,8 +1319,8 @@ async fn refused_data_requests_resume_the_files_area() {
 /// Test 2: a connection that stops answering inside a download must resume, not lose files.
 #[tokio::test]
 async fn a_silent_connection_resumes_the_files_area() {
-    // Two days keeps the scenario small: the dictionary and one of the two workouts still span
-    // several `2C/04` blocks, so the silence lands inside a multi-block file.
+    // Three days keeps the scenario small: the dictionary and the two most recent workouts still
+    // span several `2C/04` blocks, so the silence lands inside a multi-block file.
     let fetch_window = window(3, 2_000);
     let opts = options(fetch_window);
     let requested = [Area::Files];
