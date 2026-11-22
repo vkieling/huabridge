@@ -24,6 +24,7 @@ simulator.
 
 | Request | Fields | Result / events |
 |---|---|---|
+| `diagnose` | `address` | `result` with `diagnosis`: the fields of `BluetoothClient.diagnose` (`bluetoothAuthorization`, `controllerPowered`, `pairedDeviceCount`, `foundInPairedDevices`, `isPaired`, `isConnected`, `classOfDevice`, `lastServicesUpdate`, `cachedServiceCount`, `cachedServiceNames`, `cachedHuaweiRecord`, `cachedHuaweiRFCOMMChannel`). No radio traffic: it reports only what macOS already holds. |
 | `paired_devices` | — | `result` with `devices: [{address, name, kind}]` |
 | `scan` | `timeout_ms` | `result` with `devices` |
 | `services` | `address` | `result` with `services: [{uuid, name?, rfcomm_channel?}]` |
