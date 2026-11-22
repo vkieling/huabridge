@@ -145,8 +145,13 @@ impl WatchOpener {
         area: Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
         let mut progress = Vec::new();
+        let spacing = match self.setup.mode {
+            Mode::Live => huawei_session::LIVE_REQUEST_SPACING,
+            Mode::Demo => Duration::ZERO,
+        };
         let options = ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
             .with_device_address(&self.setup.device_address)
+            .with_request_spacing(spacing)
             .with_progress(&mut progress);
         let result = connect_with(
             transport,

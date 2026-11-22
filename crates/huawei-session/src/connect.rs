@@ -390,7 +390,18 @@ pub struct ConnectOptions<'a> {
     pub legacy_bond_policy: LegacyBondPolicy,
     /// Progress receiver.
     pub progress: Option<&'a mut dyn ProgressSink>,
+    /// Minimum start-to-start spacing between commands; zero by default (simulator, tests).
+    /// Live connections use [`LIVE_REQUEST_SPACING`].
+    pub request_spacing: Duration,
 }
+
+/// Command spacing for a real watch: none.
+///
+/// Live test 2026-11-22 on the Fit 4: the watch refuses commands (`0x000186A4`) about 28–30 s
+/// after a connection starts, whatever the request rate (spacing 400 ms only lowered the number
+/// of commands that fit). The knob stays for experiments; the fix for long areas is to reconnect
+/// and resume, not to slow down.
+pub const LIVE_REQUEST_SPACING: Duration = Duration::ZERO;
 
 impl<'a> ConnectOptions<'a> {
     /// The Swift CLI's defaults: 10 s requests, a 90 s overall budget, no device scope, OS
@@ -409,7 +420,15 @@ impl<'a> ConnectOptions<'a> {
             request_id_start: None,
             legacy_bond_policy: LegacyBondPolicy::NotRequired,
             progress: None,
+            request_spacing: Duration::ZERO,
         }
+    }
+
+    /// Spaces consecutive commands at least `spacing` apart (see [`LIVE_REQUEST_SPACING`]).
+    #[must_use]
+    pub fn with_request_spacing(mut self, spacing: Duration) -> Self {
+        self.request_spacing = spacing;
+        self
     }
 
     /// Scopes the credentials to one watch address.
@@ -473,6 +492,7 @@ struct Run<'a> {
     random: Arc<dyn SecureRandom>,
     request_id_start: u64,
     bond_policy: LegacyBondPolicy,
+    request_spacing: Duration,
 }
 
 /// Connects, authenticates and discovers capabilities.
@@ -551,6 +571,7 @@ pub async fn connect_with<T: Transport + 'static>(
         request_id_start,
         legacy_bond_policy,
         mut progress,
+        request_spacing,
     } = options;
     let request_id_start = request_id_start
         .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
@@ -564,6 +585,7 @@ pub async fn connect_with<T: Transport + 'static>(
         random,
         request_id_start,
         bond_policy: legacy_bond_policy,
+        request_spacing,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress).await;
     if let Err(error) = &result {
@@ -592,6 +614,7 @@ async fn connect_inner<T: Transport + 'static>(
 
     let mut channel = Channel::new(transport, run.timeout, run.intent.policy_intent());
     channel.set_ignores_unhandled_pushes(run.intent.is_read_only());
+    channel.set_min_request_interval(run.request_spacing);
 
     // 1. Link parameters.
     emit(

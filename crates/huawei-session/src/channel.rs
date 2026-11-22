@@ -234,6 +234,8 @@ pub struct Channel {
     ignores_unhandled_pushes: bool,
     ignored_pushes: Vec<(u8, u8)>,
     closed: bool,
+    min_request_interval: Duration,
+    last_send: Option<Instant>,
 }
 
 impl Channel {
@@ -252,7 +254,29 @@ impl Channel {
             ignores_unhandled_pushes: false,
             ignored_pushes: Vec::new(),
             closed: false,
+            min_request_interval: Duration::ZERO,
+            last_send: None,
         }
+    }
+
+    /// Spaces consecutive commands at least `interval` apart (start to start).
+    ///
+    /// Zero (the default) sends as soon as the previous reply arrived. The Fit 4's session limit
+    /// is time-based (about 28–30 s per connection, observed 2026-11-22), so spacing does not
+    /// avoid it; see `LIVE_REQUEST_SPACING`.
+    pub fn set_min_request_interval(&mut self, interval: Duration) {
+        self.min_request_interval = interval;
+    }
+
+    /// Waits until the next command may be written, then records its start.
+    async fn pace(&mut self) {
+        if let Some(last) = self.last_send {
+            let next = last + self.min_request_interval;
+            if next > Instant::now() {
+                tokio::time::sleep_until(next).await;
+            }
+        }
+        self.last_send = Some(Instant::now());
     }
 
     /// The slice size frames are written at.
@@ -326,8 +350,11 @@ impl Channel {
     /// [`ChannelError::Refused`] before any byte is written, then every transport, frame,
     /// correlation and deadline failure; the channel is closed on every error.
     pub async fn request(&mut self, request: Request<'_>) -> Result<Message, ChannelError> {
+        let (service, command) = (request.service, request.command);
         let result = self.request_inner(request).await;
-        if result.is_err() {
+        if let Err(error) = &result {
+            // Error text only: no payload bytes, keys or addresses.
+            tracing::debug!(service, command, %error, "request failed; closing the channel");
             self.close().await;
         }
         result
@@ -405,6 +432,7 @@ impl Channel {
         }
         self.attempted.push(key);
 
+        self.pace().await;
         let deadline = self.deadline(request.overall_deadline);
         let message = Message::new(request.service, request.command, request.payload);
         let frames = encode_frames(&message, self.slice_size)?;
@@ -464,6 +492,7 @@ impl Channel {
     ) -> Result<(), ChannelError> {
         self.check_open()?;
         self.check_allowed(service, command)?;
+        self.pace().await;
         let deadline = self.deadline(None);
         let message = Message::new(service, command, payload);
         let frames = encode_frames(&message, self.slice_size)?;
@@ -519,7 +548,10 @@ impl Channel {
         }
         let chunk = match timeout_at(deadline, self.transport.read()).await {
             Err(_) => return Err(ChannelError::Timeout),
-            Ok(None) => return Err(ChannelError::Timeout),
+            Ok(None) => {
+                tracing::debug!("transport read returned end of stream");
+                return Err(ChannelError::Timeout);
+            }
             Ok(Some(chunk)) if chunk.is_empty() => return Err(ChannelError::EmptyRead),
             Ok(Some(chunk)) => chunk,
         };

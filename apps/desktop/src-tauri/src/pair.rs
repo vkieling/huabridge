@@ -113,6 +113,7 @@ pub async fn pair(
     };
 
     let options = ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
+        .with_request_spacing(huawei_session::LIVE_REQUEST_SPACING)
         .with_device_address(&device_id)
         .with_progress(&mut progress);
 

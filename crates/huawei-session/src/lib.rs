@@ -17,8 +17,8 @@ pub mod areas;
 
 pub use clock::{Clock, SystemClock};
 pub use connect::{
-    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, ConnectStage, ProgressEvent,
-    SessionIntent, connect, connect_device, connect_with,
+    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, ConnectStage,
+    LIVE_REQUEST_SPACING, ProgressEvent, SessionIntent, connect, connect_device, connect_with,
 };
 pub use credentials::{CredentialError, CredentialSlot, CredentialStore};
 pub use fetch::{

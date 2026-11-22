@@ -342,18 +342,21 @@ fn handle_line(client: &Client, line: &str) -> Result<(), TransportError> {
             }
         }
         Event::Data(data) => {
+            debug!(bytes = data.bytes.len(), "helper data");
             let sender = lock(&client.data).clone();
             if let Some(sender) = sender {
                 let _ = sender.send(data.bytes.into_vec());
             }
         }
-        Event::Closed(_) => {
+        Event::Closed(closed) => {
+            debug!(?closed, "helper reported the channel closed");
             lock(&client.data).take();
             if let Some(sender) = lock(&client.closed).take() {
                 let _ = sender.send(());
             }
         }
         Event::Error(error) => {
+            debug!(code = ?error.code, "helper reported an error");
             return Err(map_helper_error(Some(&HelperError {
                 code: error.code,
                 message: None,
@@ -592,7 +595,7 @@ impl Transport for SwiftHelperTransport {
                 DEFAULT_RESULT_TIMEOUT,
             )
             .await
-            .map(|_| ())
+            .map(|_| debug!("helper write acknowledged"))
     }
 
     async fn read(&mut self) -> Option<Vec<u8>> {

@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 
 use huawei_devices::profile::DeviceProfile;
 use huawei_devices::registry::Registry;
+use huawei_session::LIVE_REQUEST_SPACING;
 use huawei_session::account::Account;
 use huawei_session::clock::SystemClock;
 use huawei_session::connect::{
@@ -326,10 +327,16 @@ impl Backend {
             .as_ref()
             .ok_or_else(|| CliError::failure("the model profile was not resolved"))?;
         let intent = SessionIntent::Pair(BindConsent::Confirmed);
+        let spacing = if matches!(self.kind, Kind::Sim { .. }) {
+            std::time::Duration::ZERO
+        } else {
+            LIVE_REQUEST_SPACING
+        };
         let options = ConnectOptions::new(intent, &SystemClock)
             .with_device_address(&self.address)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
+            .with_request_spacing(spacing)
             .with_progress(progress);
         match &self.kind {
             Kind::Sim { scenario, replay } => {
@@ -549,7 +556,8 @@ impl SessionOpener for LiveOpener {
             ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
                 .with_device_address(&self.address)
                 .with_timeout(self.timeout)
-                .with_overall_timeout(overall_timeout(self.timeout)),
+                .with_overall_timeout(overall_timeout(self.timeout))
+                .with_request_spacing(LIVE_REQUEST_SPACING),
         )
         .await?;
         self._helpers.push(helper);
