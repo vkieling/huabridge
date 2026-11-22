@@ -285,13 +285,31 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         self.timeout = timeout
     }
 
+    /// Additive API for `huawei-bt-helper` (lane E): whether this session holds an open RFCOMM
+    /// channel. Reads/writes stop being valid once this turns false.
+    public var isOpen: Bool {
+        !isClosed && channel?.isOpen() == true
+    }
+
+    /// Additive API for `huawei-bt-helper` (lane E): the negotiated RFCOMM MTU of the open
+    /// channel. `nil` before the channel opens; the helper reports it as the `open` result.
+    public var currentMTU: UInt16? {
+        channel?.getMTU()
+    }
+
     public func discoverHuaweiRFCOMMChannel() throws -> BluetoothRFCOMMChannelID {
+        try discoverRFCOMMChannel(serviceUUIDBytes: BluetoothClient.huaweiServiceUUIDBytes)
+    }
+
+    /// Additive API for `huawei-bt-helper` (lane E): the same cached-SDP-first discovery as
+    /// `discoverHuaweiRFCOMMChannel`, for a caller-supplied service UUID.
+    public func discoverRFCOMMChannel(serviceUUIDBytes: [UInt8]) throws -> BluetoothRFCOMMChannelID {
         guard !sdpQueryStarted else {
             throw BluetoothClientError.operation("starting a second SDP query on one session", kIOReturnBusy)
         }
         sdpQueryStarted = true
 
-        let uuid = IOBluetoothSDPUUID(data: Data(BluetoothClient.huaweiServiceUUIDBytes))
+        let uuid = IOBluetoothSDPUUID(data: Data(serviceUUIDBytes))
         // macOS keeps the SDP records it fetched while pairing/connecting. Reuse them when
         // present: a fresh SDP query from this process has been observed to never complete.
         if let cached = device.getServiceRecord(for: uuid) {
@@ -345,12 +363,21 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     }
 
     public func connect() throws {
+        try connect(resolvingChannel: { try self.discoverHuaweiRFCOMMChannel() })
+    }
+
+    /// Additive API for `huawei-bt-helper` (lane E): open a known RFCOMM channel without SDP.
+    public func connect(usingChannelID channelID: BluetoothRFCOMMChannelID) throws {
+        try connect(resolvingChannel: { channelID })
+    }
+
+    private func connect(resolvingChannel channelID: () throws -> BluetoothRFCOMMChannelID) throws {
         guard !connectionStarted, !isClosed else {
             throw BluetoothClientError.operation("opening a Huawei session more than once", kIOReturnBusy)
         }
         connectionStarted = true
         do {
-            let channelID = try discoverHuaweiRFCOMMChannel()
+            let channelID = try channelID()
             var openedChannel: IOBluetoothRFCOMMChannel?
             let openStatus = device.openRFCOMMChannelAsync(&openedChannel, withChannelID: channelID, delegate: self)
             if let openedChannel { channel = openedChannel }
