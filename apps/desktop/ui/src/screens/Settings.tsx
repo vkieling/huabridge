@@ -15,6 +15,7 @@ import { addDays, formatAlarmTime, formatDayLong, isoDateOf } from "../data/form
 import type { AlarmInfo } from "../data/types";
 import { switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
+import { refreshEveryQuery } from "../lib/refresh";
 import { usePrefs } from "../lib/prefs";
 import { useTheme, type ThemeChoice } from "../lib/theme";
 import {
@@ -205,7 +206,7 @@ function DataSourcePanel() {
     try {
       await switchDemoMode(next, {
         setDemoMode: (value) => dataSource.setDemoMode(value),
-        invalidate: () => queryClient.invalidateQueries(),
+        invalidate: () => refreshEveryQuery(queryClient),
       });
     } catch (error) {
       setFailure(errorMessage(error));

@@ -17,6 +17,7 @@ import { formatRelative, isoDateOf } from "../data/format";
 import type { AreaId, PairOutcome, PairProgress, PairStage } from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
+import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
 import {
   EmptyState,
   ErrorBlock,
@@ -75,7 +76,7 @@ export default function Connect() {
     try {
       await switchDemoMode(true, {
         setDemoMode: (enabled) => dataSource.setDemoMode(enabled),
-        invalidate: () => queryClient.invalidateQueries(),
+        invalidate: () => refreshEveryQuery(queryClient),
       });
     } catch (error) {
       setDemoFailure(errorMessage(error));
@@ -92,18 +93,18 @@ export default function Connect() {
     setProgress(null);
     setHistory([]);
     try {
-      const result = await dataSource.pair(selectedId, (next) => {
-        setProgress(next);
-        setHistory((previous) => [...previous, next]);
-      });
+      const result = await withWatchWrite(
+        queryClient,
+        () =>
+          dataSource.pair(selectedId, (next) => {
+            setProgress(next);
+            setHistory((previous) => [...previous, next]);
+          }),
+        // A refused pair leaves the store as it was; a successful one stores a credential and
+        // reads the capability list, so every watch-derived screen is stale.
+        (outcome) => outcome.ok,
+      );
       setOutcome(result);
-      if (result.ok) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: keys.devices }),
-          queryClient.invalidateQueries({ queryKey: keys.connection }),
-          queryClient.invalidateQueries({ queryKey: ["device"] }),
-        ]);
-      }
     } catch (error) {
       setFailure(errorMessage(error));
     } finally {
