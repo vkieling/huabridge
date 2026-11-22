@@ -124,7 +124,7 @@ sequence. Both are ports of `HuaweiProtocol.swift`.
 ### Command policy (`huawei-proto::policy`)
 
 ```rust
-pub enum Intent { Probe, Diagnose, Pair, Fetch(Area) }
+pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic }
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
@@ -135,8 +135,11 @@ pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2];
 The policy is an allow-list. Each row cites the document that justifies it. Watch-to-host rows
 cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the two pushes the
 Swift session always skips (`01/3d`, `37/04`). Time, settings, sync, reset, account switch, OTA,
-upload and live-measurement commands are on a deny-list with reasons and are refused for every
-intent. `Diagnose` allows nothing because it never opens RFCOMM. Every outgoing command in the
+watchface/app/`2C` file upload and live-measurement commands are on a deny-list with reasons and
+are refused for every intent. `UploadMusic` is the only writing intent: it allows exactly the
+`28/02`–`28/08` music file transfer and the `25/09` metadata exchange
+(`docs/data/music-upload.md`), never binds (no stored credential means `CredentialRequired`), and
+no `Fetch` intent can send those commands. `Diagnose` allows nothing because it never opens RFCOMM. Every outgoing command in the
 session and the CLI passes through `is_allowed` before it reaches the transport.
 
 ### Trace (`huawei-proto::trace`)
