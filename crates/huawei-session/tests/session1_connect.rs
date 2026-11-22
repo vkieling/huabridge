@@ -971,3 +971,76 @@ async fn a_reconnect_timeout_never_backs_up_or_deletes() {
         Some(AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()))
     );
 }
+
+#[tokio::test]
+async fn a_rejected_pending_credential_is_never_retired() {
+    let store = MemoryStore::new();
+    CredentialLifecycle::new(&store)
+        .begin_registration(
+            &AuthToken::new(vec![0x11; 32]),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&fit4_mode()),
+        )
+        .expect("register pending");
+    let before = store
+        .read(CredentialSlot::PendingAuthCredential, Some(SIM_ADDRESS))
+        .expect("read pending");
+    let opens = Arc::new(AtomicU32::new(0));
+    let opens_for_open = Arc::clone(&opens);
+    let mut open = move || {
+        opens_for_open.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let (transport, _watch) = SimTransport::start(
+                SimConfig::for_scenario(Scenario::ResumeBind).with_intent(Intent::Pair),
+            )?;
+            Ok(huawei_transport::boxed(transport))
+        }
+    };
+    let profile = DeviceProfile::watch_fit_4();
+    let account = account();
+    let mut progress = Vec::new();
+    let mut attempt = TestPairConnect {
+        profile: &profile,
+        store: &store,
+        account: &account,
+    };
+    let mut announce = |_message: &str| {};
+
+    let error = pair_recovering(
+        &mut open,
+        &store,
+        &account,
+        Some(SIM_ADDRESS),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
+    )
+    .await
+    .expect_err("the watch holds a different pending token");
+
+    assert_eq!(
+        error,
+        ConnectError::Authentication(huawei_session::connect::AuthError::Classic(
+            huawei_proto::auth::hichain_classic::ClassicError::PeerProofRejected
+        ))
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        1,
+        "pending-only never retries"
+    );
+    assert!(store.backups().is_empty());
+    assert_eq!(
+        store
+            .read(CredentialSlot::PendingAuthCredential, Some(SIM_ADDRESS))
+            .expect("read pending"),
+        before
+    );
+    assert!(
+        CredentialLifecycle::new(&store)
+            .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("verified")
+            .is_none()
+    );
+}
