@@ -1,1 +1,1059 @@
-//! Encrypted request/response channel with push routing. Session-1.
+//! Byte-framed request/response channel and the transaction-envelope layer above it.
+//!
+//! Port of `HuaweiCommandSession` and `HuaweiEncryptedCommandSession`
+//! (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`,
+//! `HuaweiEncryptedCommandSession.swift`) plus the data-channel decryption rule of
+//! `HuaweiDataChannel` (`HuaweiDataChannel.swift`). The channel depends only on the
+//! [`Transport`] trait, so the simulator, the Swift helper and a real RFCOMM link all behave the
+//! same way.
+//!
+//! Safety rules carried over from Swift:
+//!
+//! - One request at a time; a repeated service/command (plus correlation id, when given) is
+//!   refused unless [`Channel::set_allows_repeated_requests`] was turned on, because the wire has
+//!   no request correlation of its own.
+//! - [`huawei_proto::policy::is_allowed`] is checked before the first byte of every outgoing
+//!   command. A refused command never reaches the transport.
+//! - [`huawei_proto::policy::IGNORABLE_UNSOLICITED`] is always skipped, per-request
+//!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use thiserror::Error;
+use tokio::time::{Instant, timeout_at};
+
+use huawei_proto::ProtoError;
+use huawei_proto::crypto::envelope::{EnvelopeCipher, EnvelopeError, is_encrypted_envelope};
+use huawei_proto::crypto::random::SecureRandom;
+use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
+use huawei_proto::message::Message;
+use huawei_proto::policy::{self, Direction, Intent};
+use huawei_proto::trace::{self, TraceEvent};
+use huawei_transport::{DynTransport, Transport, TransportError, boxed};
+
+/// Slice size before `01/01` negotiates the watch's own value.
+///
+/// Port of the `sliceSize` default of `HuaweiCommandSession.init` (244, the Swift CLI's default).
+pub const DEFAULT_SLICE_SIZE: u16 = 244;
+
+/// Decoded messages one read may deliver before the session stops.
+///
+/// Port of the `messages.count <= 64` guard in `HuaweiCommandSession.request`.
+pub const MAX_MESSAGES_PER_READ: usize = 64;
+
+/// Unmatched messages one request may skip before the session stops.
+///
+/// Port of the `discardedStaleResponses <= 64` guard in `HuaweiCommandSession.request`.
+pub const MAX_UNMATCHED_MESSAGES: usize = 64;
+
+/// The channel failed; the session is closed and unusable afterwards.
+///
+/// Port of `HuaweiCommandSessionError` (`HuaweiCommandSession.swift`) with the transport and frame
+/// errors the Rust boundary adds.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum ChannelError {
+    /// No reply arrived before the deadline, or the link ended while a reply was outstanding.
+    ///
+    /// Swift's `HuaweiByteTransport.read(until:)` returns `nil` in both cases and the session
+    /// throws `.timeout`; the Rust [`Transport::read`] reports a closed link as `None`, so it lands
+    /// on the same variant.
+    #[error("Timed out waiting for a Huawei response.")]
+    Timeout,
+    /// The channel was already closed.
+    #[error("The Huawei transport is closed.")]
+    Closed,
+    /// A read returned an empty chunk before its deadline.
+    #[error("The Huawei transport returned an empty read before its deadline.")]
+    EmptyRead,
+    /// The same request key was used twice on one connection.
+    #[error(
+        "Huawei request 0x{service:02x}/0x{command:02x} was already used on this connection; a late response could not be correlated safely."
+    )]
+    AmbiguousResponseCorrelation {
+        /// Service of the repeated request.
+        service: u8,
+        /// Command of the repeated request.
+        command: u8,
+    },
+    /// Too many unmatched or stale messages arrived.
+    #[error("Too many unmatched Huawei messages; the session was stopped safely.")]
+    TooManyUnmatchedMessages,
+    /// A message arrived that the intent neither expects nor may skip.
+    #[error(
+        "Received unexpected Huawei message 0x{service:02x}/0x{command:02x}; the session was stopped safely."
+    )]
+    UnexpectedMessage {
+        /// Service of the unexpected message.
+        service: u8,
+        /// Command of the unexpected message.
+        command: u8,
+    },
+    /// A second reply to the same request arrived.
+    #[error("Received duplicate Huawei responses; the session was stopped safely.")]
+    DuplicateResponse,
+    /// A response matcher rejected the message it was given.
+    #[error("the response matcher failed: {0}")]
+    Matcher(String),
+    /// The negotiated slice size was zero.
+    #[error("negotiated slice size must be positive")]
+    InvalidSliceSize,
+    /// The command is not on the session intent's allow-list.
+    #[error("Huawei command 0x{service:02x}/0x{command:02x} is not allowed here: {reason}")]
+    Refused {
+        /// Service of the refused command.
+        service: u8,
+        /// Command that was refused.
+        command: u8,
+        /// Why the policy refused it, from the deny-list or the intent table.
+        reason: String,
+    },
+    /// An encrypted response was required but the reply was plaintext.
+    #[error("the Huawei response was not encrypted")]
+    MissingEncryption,
+    /// The underlying transport failed.
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+    /// The incoming bytes were not a valid frame sequence.
+    #[error(transparent)]
+    Frame(#[from] ProtoError),
+    /// The transaction envelope could not be sealed or opened.
+    #[error(transparent)]
+    Envelope(#[from] EnvelopeError),
+}
+
+/// Decides whether a reply is the one the request waits for.
+///
+/// Port of the `responseMatcher` closure of `HuaweiCommandSession.request`. HiChain uses it to
+/// match the protocol step, not just the service/command.
+pub trait ResponseMatcher: Sync {
+    /// `true` when `message` answers the request.
+    ///
+    /// # Errors
+    ///
+    /// Whatever parsing the matcher needs; the session then stops.
+    fn matches(&self, message: &Message) -> Result<bool, ChannelError>;
+}
+
+impl<F> ResponseMatcher for F
+where
+    F: Fn(&Message) -> Result<bool, ChannelError> + Sync,
+{
+    fn matches(&self, message: &Message) -> Result<bool, ChannelError> {
+        self(message)
+    }
+}
+
+/// One outgoing request.
+///
+/// Port of the argument list of `HuaweiCommandSession.request`; the builder keeps the call sites
+/// readable and the channel free of a seven-argument function.
+#[derive(Clone)]
+pub struct Request<'a> {
+    service: u8,
+    command: u8,
+    payload: &'a [u8],
+    correlation_id: Option<&'a [u8]>,
+    matcher: Option<&'a dyn ResponseMatcher>,
+    overall_deadline: Option<Instant>,
+    ignore_unsolicited: bool,
+}
+
+impl<'a> Request<'a> {
+    /// A request that expects `service`/`command` as its reply.
+    #[must_use]
+    pub fn new(service: u8, command: u8, payload: &'a [u8]) -> Self {
+        Self {
+            service,
+            command,
+            payload,
+            correlation_id: None,
+            matcher: None,
+            overall_deadline: None,
+            ignore_unsolicited: false,
+        }
+    }
+
+    /// Adds the correlation bytes that make a repeated command key unique.
+    #[must_use]
+    pub fn with_correlation(mut self, correlation_id: &'a [u8]) -> Self {
+        self.correlation_id = Some(correlation_id);
+        self
+    }
+
+    /// Adds a response matcher.
+    #[must_use]
+    pub fn with_matcher(mut self, matcher: &'a dyn ResponseMatcher) -> Self {
+        self.matcher = Some(matcher);
+        self
+    }
+
+    /// Caps the request at an overall deadline.
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: Instant) -> Self {
+        self.overall_deadline = Some(deadline);
+        self
+    }
+
+    /// Skips every unsolicited message while waiting, not only the always-ignorable two.
+    ///
+    /// Port of the `ignoreUnsolicited` argument of `HuaweiCommandSession.request`.
+    #[must_use]
+    pub fn ignore_unsolicited(mut self) -> Self {
+        self.ignore_unsolicited = true;
+        self
+    }
+}
+
+impl std::fmt::Debug for Request<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Request")
+            .field("service", &self.service)
+            .field("command", &self.command)
+            .field("payload_len", &self.payload.len())
+            .field("correlation", &self.correlation_id.is_some())
+            .field("matcher", &self.matcher.is_some())
+            .field("ignore_unsolicited", &self.ignore_unsolicited)
+            .finish()
+    }
+}
+
+/// One-request-at-a-time framing, response routing and deadline handling.
+///
+/// Port of `HuaweiCommandSession`. The transport is owned; dropping the channel drops it.
+pub struct Channel {
+    transport: DynTransport,
+    decoder: FrameDecoder,
+    ready: VecDeque<Message>,
+    slice_size: u16,
+    timeout: Duration,
+    policy_intent: Intent,
+    attempted: Vec<Vec<u8>>,
+    allows_repeated_requests: bool,
+    ignores_unhandled_pushes: bool,
+    ignored_pushes: Vec<(u8, u8)>,
+    closed: bool,
+}
+
+impl Channel {
+    /// Wraps an open transport for one intent.
+    #[must_use]
+    pub fn new<T: Transport + 'static>(transport: T, timeout: Duration, intent: Intent) -> Self {
+        Self {
+            transport: boxed(transport),
+            decoder: FrameDecoder::new(),
+            ready: VecDeque::new(),
+            slice_size: DEFAULT_SLICE_SIZE,
+            timeout,
+            policy_intent: intent,
+            attempted: Vec::new(),
+            allows_repeated_requests: false,
+            ignores_unhandled_pushes: false,
+            ignored_pushes: Vec::new(),
+            closed: false,
+        }
+    }
+
+    /// The slice size frames are written at.
+    #[must_use]
+    pub const fn slice_size(&self) -> u16 {
+        self.slice_size
+    }
+
+    /// The per-request deadline.
+    #[must_use]
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    /// The intent every outgoing command is checked against.
+    #[must_use]
+    pub const fn intent(&self) -> Intent {
+        self.policy_intent
+    }
+
+    /// True once the channel closed.
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Pushes skipped as unsolicited, in arrival order.
+    #[must_use]
+    pub fn ignored_pushes(&self) -> &[(u8, u8)] {
+        &self.ignored_pushes
+    }
+
+    /// Sets the negotiated slice size.
+    ///
+    /// Port of `HuaweiCommandSession.setSliceSize`.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Closed`] after a failure, [`ChannelError::InvalidSliceSize`] for zero.
+    pub fn set_slice_size(&mut self, size: u16) -> Result<(), ChannelError> {
+        if self.closed {
+            return Err(ChannelError::Closed);
+        }
+        if size == 0 {
+            return Err(ChannelError::InvalidSliceSize);
+        }
+        self.slice_size = size;
+        Ok(())
+    }
+
+    /// Lets data sessions repeat a service/command (`07/0B` per record index).
+    ///
+    /// Port of `HuaweiCommandSession.allowsRepeatedRequests`; pairing keeps the strict default.
+    pub fn set_allows_repeated_requests(&mut self, allows: bool) {
+        self.allows_repeated_requests = allows;
+    }
+
+    /// Skips unmatched pushes instead of stopping, as read-only sessions need.
+    ///
+    /// Port of `HuaweiCommandSession.ignoresUnhandledPushes`.
+    pub fn set_ignores_unhandled_pushes(&mut self, ignores: bool) {
+        self.ignores_unhandled_pushes = ignores;
+    }
+
+    /// Sends one request and waits for its reply.
+    ///
+    /// Port of `HuaweiCommandSession.request`.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Refused`] before any byte is written, then every transport, frame,
+    /// correlation and deadline failure; the channel is closed on every error.
+    pub async fn request(&mut self, request: Request<'_>) -> Result<Message, ChannelError> {
+        let result = self.request_inner(request).await;
+        if result.is_err() {
+            self.close().await;
+        }
+        result
+    }
+
+    /// Writes one command without waiting for a reply.
+    ///
+    /// Port of `HuaweiCommandSession.send`; the file downloader's "reply" is a burst of
+    /// watch-initiated pushes read with [`Self::read_message`].
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Refused`], a frame or transport failure.
+    pub async fn send(
+        &mut self,
+        service: u8,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), ChannelError> {
+        let result = self.send_inner(service, command, payload).await;
+        if result.is_err() {
+            self.close().await;
+        }
+        result
+    }
+
+    /// Reads the next decoded message, including watch-initiated pushes.
+    ///
+    /// Port of `HuaweiCommandSession.readMessage(until:)`. A deadline is a timeout, not a close,
+    /// so the caller can treat silence as the end of a burst.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Timeout`], [`ChannelError::Closed`], a frame or transport failure.
+    pub async fn read_message(&mut self, timeout: Duration) -> Result<Message, ChannelError> {
+        if let Some(message) = self.ready.pop_front() {
+            return Ok(message);
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            let messages = self.next_messages(deadline).await?;
+            trace_received(&messages);
+            for message in messages {
+                self.ready.push_back(message);
+            }
+            if let Some(message) = self.ready.pop_front() {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// Closes the channel; idempotent.
+    pub async fn close(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        self.transport.close().await;
+    }
+
+    async fn request_inner(&mut self, request: Request<'_>) -> Result<Message, ChannelError> {
+        self.check_open()?;
+        self.check_allowed(request.service, request.command)?;
+
+        let mut key = Vec::with_capacity(2 + request.correlation_id.map_or(0, <[u8]>::len));
+        key.extend_from_slice(&[request.service, request.command]);
+        if let Some(correlation) = request.correlation_id {
+            key.extend_from_slice(correlation);
+        }
+        if !self.allows_repeated_requests && self.attempted.contains(&key) {
+            return Err(ChannelError::AmbiguousResponseCorrelation {
+                service: request.service,
+                command: request.command,
+            });
+        }
+        self.attempted.push(key);
+
+        let deadline = self.deadline(request.overall_deadline);
+        let message = Message::new(request.service, request.command, request.payload);
+        let frames = encode_frames(&message, self.slice_size)?;
+        trace::emit(Direction::HostToWatch, &message);
+        for frame in frames {
+            self.write_frame(&frame, deadline).await?;
+        }
+
+        let mut response: Option<Message> = None;
+        let mut unmatched = 0_usize;
+        while Instant::now() < deadline {
+            let messages = self.next_messages(deadline).await?;
+            trace_received(&messages);
+            for message in messages {
+                if message.service != request.service || message.command != request.command {
+                    if self.deliver_push(&message)? {
+                        continue;
+                    }
+                    if request.ignore_unsolicited || is_ignorable(&message) {
+                        unmatched += 1;
+                        if unmatched > MAX_UNMATCHED_MESSAGES {
+                            return Err(ChannelError::TooManyUnmatchedMessages);
+                        }
+                        continue;
+                    }
+                    return Err(ChannelError::UnexpectedMessage {
+                        service: message.service,
+                        command: message.command,
+                    });
+                }
+                if let Some(matcher) = request.matcher
+                    && !matcher.matches(&message)?
+                {
+                    unmatched += 1;
+                    if unmatched > MAX_UNMATCHED_MESSAGES {
+                        return Err(ChannelError::TooManyUnmatchedMessages);
+                    }
+                    continue;
+                }
+                if response.is_some() {
+                    return Err(ChannelError::DuplicateResponse);
+                }
+                response = Some(message);
+            }
+            if response.is_some() {
+                break;
+            }
+        }
+        response.ok_or(ChannelError::Timeout)
+    }
+
+    async fn send_inner(
+        &mut self,
+        service: u8,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), ChannelError> {
+        self.check_open()?;
+        self.check_allowed(service, command)?;
+        let deadline = self.deadline(None);
+        let message = Message::new(service, command, payload);
+        let frames = encode_frames(&message, self.slice_size)?;
+        trace::emit(Direction::HostToWatch, &message);
+        for frame in frames {
+            self.write_frame(&frame, deadline).await?;
+        }
+        Ok(())
+    }
+
+    /// Skips a push that a read-only session tolerates; `false` leaves the decision to the caller.
+    fn deliver_push(&mut self, message: &Message) -> Result<bool, ChannelError> {
+        if self.ignores_unhandled_pushes {
+            self.ignored_pushes.push((message.service, message.command));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn check_open(&self) -> Result<(), ChannelError> {
+        if self.closed {
+            Err(ChannelError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Refuses a command the intent may not send, before any byte is written.
+    fn check_allowed(&self, service: u8, command: u8) -> Result<(), ChannelError> {
+        if policy::is_allowed(self.policy_intent, service, command, Direction::HostToWatch) {
+            return Ok(());
+        }
+        let reason = policy::deny_reason(service, command).map_or_else(
+            || format!("not on the allow-list for {:?}", self.policy_intent),
+            str::to_owned,
+        );
+        Err(ChannelError::Refused {
+            service,
+            command,
+            reason,
+        })
+    }
+
+    fn deadline(&self, overall: Option<Instant>) -> Instant {
+        let own = Instant::now() + self.timeout;
+        overall.map_or(own, |deadline| deadline.min(own))
+    }
+
+    /// The next batch of decoded messages, or a deadline/close failure.
+    async fn next_messages(&mut self, deadline: Instant) -> Result<Vec<Message>, ChannelError> {
+        if !self.ready.is_empty() {
+            return Ok(self.ready.drain(..).collect());
+        }
+        let chunk = match timeout_at(deadline, self.transport.read()).await {
+            Err(_) => return Err(ChannelError::Timeout),
+            Ok(None) => return Err(ChannelError::Timeout),
+            Ok(Some(chunk)) if chunk.is_empty() => return Err(ChannelError::EmptyRead),
+            Ok(Some(chunk)) => chunk,
+        };
+        let messages = self.decoder.push(&chunk)?;
+        if messages.len() > MAX_MESSAGES_PER_READ {
+            return Err(ChannelError::TooManyUnmatchedMessages);
+        }
+        Ok(messages)
+    }
+
+    async fn write_frame(&mut self, frame: &[u8], deadline: Instant) -> Result<(), ChannelError> {
+        match timeout_at(deadline, self.transport.write(frame)).await {
+            Err(_) => Err(ChannelError::Timeout),
+            Ok(Err(error)) => Err(ChannelError::Transport(error)),
+            Ok(Ok(())) => Ok(()),
+        }
+    }
+}
+
+/// True for the two pushes the Swift session always skips.
+fn is_ignorable(message: &Message) -> bool {
+    policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
+}
+
+fn trace_received(messages: &[Message]) {
+    for message in messages {
+        trace::emit(Direction::WatchToHost, message);
+    }
+}
+
+/// One request over the transaction-envelope channel.
+///
+/// Port of the argument list of `HuaweiDataChannel.request`.
+#[derive(Clone)]
+pub struct EncryptedRequest<'a> {
+    service: u8,
+    command: u8,
+    payload: &'a [u8],
+    encrypted: bool,
+    require_encryption: bool,
+    correlation_id: Option<&'a [u8]>,
+    matcher: Option<&'a dyn ResponseMatcher>,
+    overall_deadline: Option<Instant>,
+    timeout: Option<Duration>,
+    ignore_unsolicited: bool,
+}
+
+impl<'a> EncryptedRequest<'a> {
+    /// A request whose payload is sealed in the transaction envelope.
+    #[must_use]
+    pub fn new(service: u8, command: u8, payload: &'a [u8]) -> Self {
+        Self {
+            service,
+            command,
+            payload,
+            encrypted: true,
+            require_encryption: false,
+            correlation_id: None,
+            matcher: None,
+            overall_deadline: None,
+            timeout: None,
+            ignore_unsolicited: false,
+        }
+    }
+
+    /// Sends the payload as-is (the handshake stays clear).
+    #[must_use]
+    pub fn plaintext(mut self) -> Self {
+        self.encrypted = false;
+        self
+    }
+
+    /// Rejects a plaintext reply even though the request was encrypted.
+    #[must_use]
+    pub fn require_encryption(mut self) -> Self {
+        self.require_encryption = true;
+        self
+    }
+
+    /// Caps the request at an overall deadline.
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: Instant) -> Self {
+        self.overall_deadline = Some(deadline);
+        self
+    }
+
+    /// Overrides the channel's default request timeout.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Adds the correlation bytes that make a repeated command key unique.
+    #[must_use]
+    pub fn with_correlation(mut self, correlation_id: &'a [u8]) -> Self {
+        self.correlation_id = Some(correlation_id);
+        self
+    }
+
+    /// Adds a response matcher.
+    #[must_use]
+    pub fn with_matcher(mut self, matcher: &'a dyn ResponseMatcher) -> Self {
+        self.matcher = Some(matcher);
+        self
+    }
+
+    /// Skips every unsolicited message while waiting.
+    #[must_use]
+    pub fn ignore_unsolicited(mut self) -> Self {
+        self.ignore_unsolicited = true;
+        self
+    }
+}
+
+impl std::fmt::Debug for EncryptedRequest<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EncryptedRequest")
+            .field("service", &self.service)
+            .field("command", &self.command)
+            .field("payload_len", &self.payload.len())
+            .field("encrypted", &self.encrypted)
+            .finish()
+    }
+}
+
+/// The transaction envelope above [`Channel`].
+///
+/// Port of `HuaweiEncryptedCommandSession` and the request/read halves of `HuaweiDataChannel`.
+/// A reply is decrypted whenever it carries the `7c 01 01` marker, even when the request was
+/// plaintext, as Gadgetbridge does.
+pub struct EncryptedChannel {
+    wire: Channel,
+    cipher: EnvelopeCipher,
+    random: std::sync::Arc<dyn SecureRandom>,
+    request_timeout: Duration,
+}
+
+impl EncryptedChannel {
+    /// Builds the envelope layer for a finished authentication.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Envelope`] for an invalid key length or encryption method.
+    pub fn new(
+        wire: Channel,
+        key: impl Into<Vec<u8>>,
+        encryption_method: u8,
+        support_type: u8,
+        initial_counter: u32,
+        random: std::sync::Arc<dyn SecureRandom>,
+        request_timeout: Duration,
+    ) -> Result<Self, ChannelError> {
+        Ok(Self {
+            cipher: EnvelopeCipher::new(key, encryption_method, support_type, initial_counter)?,
+            wire,
+            random,
+            request_timeout,
+        })
+    }
+
+    /// The framing channel underneath.
+    #[must_use]
+    pub fn wire(&self) -> &Channel {
+        &self.wire
+    }
+
+    /// Mutable framing channel, for data sessions that tune the slice size or push handling.
+    #[must_use]
+    pub fn wire_mut(&mut self) -> &mut Channel {
+        &mut self.wire
+    }
+
+    /// The current transaction counter.
+    #[must_use]
+    pub fn counter(&self) -> u32 {
+        self.cipher.counter()
+    }
+
+    /// Pushes skipped as unsolicited, in arrival order.
+    #[must_use]
+    pub fn ignored_pushes(&self) -> &[(u8, u8)] {
+        self.wire.ignored_pushes()
+    }
+
+    /// Sends one request and returns the decrypted reply.
+    ///
+    /// Port of `HuaweiDataChannel.request` and `HuaweiEncryptedCommandSession.request`.
+    ///
+    /// # Errors
+    ///
+    /// Every [`ChannelError`]; the channel is closed on failure.
+    pub async fn request(
+        &mut self,
+        request: EncryptedRequest<'_>,
+    ) -> Result<Message, ChannelError> {
+        let timeout = request.timeout.unwrap_or(self.request_timeout);
+        let mut deadline = Instant::now() + timeout;
+        if let Some(overall) = request.overall_deadline {
+            deadline = deadline.min(overall);
+        }
+        let sealed = if request.encrypted {
+            self.cipher.seal(request.payload, self.random.as_ref())?
+        } else {
+            request.payload.to_vec()
+        };
+
+        let mut wire_request =
+            Request::new(request.service, request.command, &sealed).with_deadline(deadline);
+        if let Some(correlation) = request.correlation_id {
+            wire_request = wire_request.with_correlation(correlation);
+        }
+        if let Some(matcher) = request.matcher {
+            wire_request = wire_request.with_matcher(matcher);
+        }
+        if request.ignore_unsolicited {
+            wire_request = wire_request.ignore_unsolicited();
+        }
+
+        let response = self.wire.request(wire_request).await?;
+        if is_encrypted_envelope(&response.payload) {
+            let plaintext = self.cipher.open(&response.payload)?;
+            return Ok(Message::new(response.service, response.command, plaintext));
+        }
+        if request.require_encryption {
+            self.wire.close().await;
+            return Err(ChannelError::MissingEncryption);
+        }
+        Ok(response)
+    }
+
+    /// Writes one command without waiting.
+    ///
+    /// Port of `HuaweiDataChannel.send`.
+    ///
+    /// # Errors
+    ///
+    /// Every [`ChannelError`]; the channel is closed on failure.
+    pub async fn send(
+        &mut self,
+        service: u8,
+        command: u8,
+        payload: &[u8],
+        encrypted: bool,
+    ) -> Result<(), ChannelError> {
+        let sealed = if encrypted {
+            self.cipher.seal(payload, self.random.as_ref())?
+        } else {
+            payload.to_vec()
+        };
+        self.wire.send(service, command, &sealed).await
+    }
+
+    /// The next watch message, decrypted when it is an envelope.
+    ///
+    /// Port of `HuaweiDataChannel.readMessage`: an envelope that fails to open is returned as
+    /// received rather than ending the burst.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::Timeout`] at the end of a burst, plus the framing failures.
+    pub async fn read_message(&mut self, timeout: Duration) -> Result<Message, ChannelError> {
+        let message = self.wire.read_message(timeout).await?;
+        if !is_encrypted_envelope(&message.payload) {
+            return Ok(message);
+        }
+        Ok(match self.cipher.open(&message.payload) {
+            Ok(plaintext) => Message::new(message.service, message.command, plaintext),
+            Err(_) => message,
+        })
+    }
+
+    /// Closes the channel.
+    pub async fn close(&mut self) {
+        self.wire.close().await;
+    }
+}
+
+impl std::fmt::Debug for EncryptedChannel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EncryptedChannel")
+            .field("cipher", &self.cipher)
+            .field("slice_size", &self.wire.slice_size())
+            .field("ignored_pushes", &self.wire.ignored_pushes())
+            .finish()
+    }
+}
+
+/// A trace event for one request, without the values.
+///
+/// Exposed for callers that print the trace themselves; the channel already emits through
+/// [`huawei_proto::trace`].
+#[must_use]
+pub fn summarize(direction: Direction, message: &Message) -> TraceEvent {
+    trace::summarize(direction, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use huawei_proto::tlv::{Tlv, TlvField};
+    use huawei_transport::memory::MemoryLink;
+
+    fn link_request() -> Vec<u8> {
+        Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04])
+    }
+
+    #[tokio::test]
+    async fn a_refused_command_never_reaches_the_transport() {
+        let (transport, watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Probe);
+        let error = channel
+            .request(Request::new(0x01, 0x05, &[]))
+            .await
+            .expect_err("set-time is denied");
+        assert!(matches!(
+            error,
+            ChannelError::Refused {
+                service: 0x01,
+                command: 0x05,
+                ..
+            }
+        ));
+        assert!(channel.is_closed());
+        drop(watch);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_request_key_is_refused_after_the_first_success() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        let payload = link_request();
+        let responder = async move {
+            let bytes = watch.read().await.expect("request");
+            let mut decoder = FrameDecoder::new();
+            let messages = decoder.push(&bytes).expect("frame");
+            assert_eq!(messages[0].command, 0x01);
+            let reply = Message::new(0x01, 0x01, payload.clone());
+            for frame in encode_frames(&reply, 244).expect("encode") {
+                watch.write(&frame).await.expect("reply");
+            }
+        };
+        let payload = link_request();
+        let (response, ()) = tokio::join!(
+            channel.request(Request::new(0x01, 0x01, &payload)),
+            responder
+        );
+        let response = response.expect("first request answers");
+        assert_eq!(response.command, 0x01);
+        assert_eq!(
+            channel
+                .request(Request::new(0x01, 0x01, &link_request()))
+                .await
+                .map(|_| ()),
+            Err(ChannelError::AmbiguousResponseCorrelation {
+                service: 0x01,
+                command: 0x01
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ignorable_push_in_the_reply_batch_is_skipped() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        let responder = async move {
+            let _ = watch.read().await.expect("request");
+            let mut bytes = Vec::new();
+            let wear = Message::new(0x01, 0x3d, vec![0x01, 0x01, 0x00]);
+            let reply = Message::new(0x01, 0x01, vec![0x01, 0x01, 0x02]);
+            for frame in encode_frames(&wear, 244)
+                .expect("wear")
+                .into_iter()
+                .chain(encode_frames(&reply, 244).expect("reply"))
+            {
+                bytes.extend_from_slice(&frame);
+            }
+            watch.write(&bytes).await.expect("batch");
+        };
+        let payload = link_request();
+        let (response, ()) = tokio::join!(
+            channel.request(Request::new(0x01, 0x01, &payload)),
+            responder
+        );
+        assert_eq!(response.expect("reply").payload, vec![0x01, 0x01, 0x02]);
+    }
+
+    #[tokio::test]
+    async fn other_unexpected_messages_stop_the_session() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        let responder = async move {
+            let _ = watch.read().await.expect("request");
+            let stray = Message::new(0x01, 0x77, Vec::new());
+            for frame in encode_frames(&stray, 244).expect("encode") {
+                watch.write(&frame).await.expect("stray");
+            }
+        };
+        let payload = link_request();
+        let (response, ()) = tokio::join!(
+            channel.request(Request::new(0x01, 0x01, &payload)),
+            responder
+        );
+        assert_eq!(
+            response.map(|_| ()),
+            Err(ChannelError::UnexpectedMessage {
+                service: 0x01,
+                command: 0x77
+            })
+        );
+        assert!(channel.is_closed());
+    }
+
+    /// A link whose peer accepts the write and then ends without answering.
+    struct EndingLink;
+
+    impl Transport for EndingLink {
+        async fn write(&mut self, _bytes: &[u8]) -> Result<(), TransportError> {
+            Ok(())
+        }
+
+        async fn read(&mut self) -> Option<Vec<u8>> {
+            None
+        }
+
+        async fn close(&mut self) {}
+    }
+
+    #[tokio::test]
+    async fn a_link_that_ends_without_answering_is_a_timeout() {
+        let mut channel = Channel::new(EndingLink, Duration::from_millis(50), Intent::Probe);
+        let payload = link_request();
+        assert_eq!(
+            channel
+                .request(Request::new(0x01, 0x01, &payload))
+                .await
+                .map(|_| ()),
+            Err(ChannelError::Timeout)
+        );
+        assert!(channel.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_write_to_a_closed_link_reports_the_transport_error() {
+        let (transport, watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_millis(50), Intent::Probe);
+        drop(watch);
+        let payload = link_request();
+        assert_eq!(
+            channel
+                .request(Request::new(0x01, 0x01, &payload))
+                .await
+                .map(|_| ()),
+            Err(ChannelError::Transport(TransportError::Closed))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_response_matcher_drops_a_stale_step() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        let matcher = |message: &Message| Ok(message.payload == [0x01, 0x01, 0x02]);
+        let responder = async move {
+            let _ = watch.read().await.expect("request");
+            let stale = Message::new(0x01, 0x28, vec![0x01, 0x01, 0x01]);
+            let reply = Message::new(0x01, 0x28, vec![0x01, 0x01, 0x02]);
+            for frame in encode_frames(&stale, 244)
+                .expect("stale")
+                .into_iter()
+                .chain(encode_frames(&reply, 244).expect("reply"))
+            {
+                watch.write(&frame).await.expect("batch");
+            }
+        };
+        let payload = link_request();
+        let (response, ()) = tokio::join!(
+            channel.request(Request::new(0x01, 0x28, &payload).with_matcher(&matcher)),
+            responder
+        );
+        assert_eq!(
+            response.expect("matched reply").payload,
+            vec![0x01, 0x01, 0x02]
+        );
+    }
+
+    #[tokio::test]
+    async fn read_message_drains_a_burst_one_message_at_a_time() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(
+            transport,
+            Duration::from_secs(1),
+            Intent::Fetch(huawei_proto::policy::Area::Files),
+        );
+        let responder = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            for command in [0x05_u8, 0x05, 0x05] {
+                for frame in
+                    encode_frames(&Message::new(0x2c, command, vec![command]), 244).expect("encode")
+                {
+                    bytes.extend_from_slice(&frame);
+                }
+            }
+            watch.write(&bytes).await.expect("burst");
+        });
+        for _ in 0..3 {
+            let message = channel
+                .read_message(Duration::from_secs(1))
+                .await
+                .expect("burst message");
+            assert_eq!(message.service, 0x2c);
+            assert_eq!(message.payload, vec![0x05]);
+        }
+        responder.await.expect("responder");
+        assert_eq!(
+            channel
+                .read_message(Duration::from_millis(20))
+                .await
+                .map(|_| ()),
+            Err(ChannelError::Timeout)
+        );
+    }
+
+    #[test]
+    fn tlv_link_request_shape_is_unchanged() {
+        assert_eq!(
+            link_request(),
+            vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00]
+        );
+        let message = Message::new(0x01, 0x01, link_request());
+        assert_eq!(
+            Tlv::parse(&message.payload).expect("tlv").fields()[0],
+            TlvField::new(0x01, Vec::new())
+        );
+    }
+}
