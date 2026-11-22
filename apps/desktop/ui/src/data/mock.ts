@@ -26,6 +26,7 @@ import type {
   AreaProgress,
   CapabilityReport,
   ConnectionSnapshot,
+  DemoStatus,
   DeviceInfo,
   DeviceSummary,
   GeoPoint,
@@ -911,6 +912,20 @@ const CONNECTION: ConnectionSnapshot = {
   charging: false,
 };
 
+/**
+ * The mock starts live, like the app, and the Settings switch flips it for this browser session
+ * only: no store is written and reloading the page starts live again.
+ */
+let demoEnabled = false;
+
+function demoStatus(): DemoStatus {
+  return {
+    enabled: demoEnabled,
+    label: demoEnabled ? "Simulator · demo data" : "Live watch",
+    directory: demoEnabled ? "Browser mock · no store" : "",
+  };
+}
+
 let streamingTrace: ReturnType<typeof setInterval> | null = null;
 
 function ensureTraceStream(): void {
@@ -1039,6 +1054,19 @@ export const mockSource: DataSource = {
   onConnectionChange(listener) {
     connectionListeners.add(listener);
     return () => connectionListeners.delete(listener);
+  },
+
+  async demoStatus() {
+    await latency();
+    failIfAsked("The data source");
+    return demoStatus();
+  },
+
+  async setDemoMode(enabled) {
+    await latency();
+    failIfAsked("The data source switch");
+    demoEnabled = enabled;
+    return demoStatus();
   },
 
   async startSync(request) {

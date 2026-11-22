@@ -69,6 +69,15 @@ export interface ConnectionSnapshot {
   charging: boolean;
 }
 
+/** Where the reads come from: the real watch or the in-process simulator. */
+export interface DemoStatus {
+  enabled: boolean;
+  /** Sentence the Settings panel shows, e.g. `Live watch`. */
+  label: string;
+  /** Directory holding the simulator's throwaway store; empty when live. */
+  directory: string;
+}
+
 /* --------------------------------------------------------------------- day */
 
 export interface HourlySample {
