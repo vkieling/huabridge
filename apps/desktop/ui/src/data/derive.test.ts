@@ -1,0 +1,269 @@
+/**
+ * Tests for the transforms the screens draw from: range aggregation, heart-rate zones, kilometre
+ * splits, sleep stage naming and totals, sync progress and sleep consistency.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import {
+  aggregateMetric,
+  buildSplits,
+  buildZones,
+  stageLabel,
+  stageTotals,
+  summarizeConsistency,
+  syncFraction,
+  weekdayAverage,
+  type DayMetric,
+} from "./derive";
+import { addDays, formatDistance, formatDuration, formatPace } from "./format";
+import type { AreaProgress, SleepNight, SleepStageRun, WorkoutSample } from "./types";
+
+function day(date: string, steps: number, overrides: Partial<DayMetric> = {}): DayMetric {
+  return {
+    date,
+    steps,
+    kcal: Math.round(steps * 0.04),
+    distanceMeters: Math.round(steps * 0.72),
+    heartRateAvg: 74,
+    restingHeartRate: 54,
+    stressAvg: 28,
+    spo2Avg: 97,
+    sleepScore: 80,
+    ...overrides,
+  };
+}
+
+function seriesDays(count: number, base = 5_000): DayMetric[] {
+  return Array.from({ length: count }, (_, index) => {
+    const date = addDays("2026-11-22", -(count - 1 - index));
+    return day(date, base + index * 100, { restingHeartRate: 60 - (index % 7) });
+  });
+}
+
+function sample(t: number, overrides: Partial<WorkoutSample> = {}): WorkoutSample {
+  return { t, heartRate: 150, speedMps: 3, altitudeMeters: 40, cadence: 170, ...overrides };
+}
+
+describe("aggregateMetric", () => {
+  it("sums seven daily buckets for the week and reports the total", () => {
+    const days = seriesDays(10);
+    const series = aggregateMetric(days, "steps", "week");
+    expect(series.points).toHaveLength(7);
+    const expected = days.slice(-7).reduce((sum, entry) => sum + entry.steps, 0);
+    expect(series.total).toBe(expected);
+    expect(series.average).toBe(Math.round(expected / 7));
+    expect(series.best?.value).toBe(Math.max(...days.slice(-7).map((entry) => entry.steps)));
+    expect(series.goal).toBe(10_000);
+    expect(series.bucket).toBe("day");
+  });
+
+  it("averages mean metrics instead of summing them", () => {
+    const days = seriesDays(30).map((entry, index) => ({
+      ...entry,
+      heartRateAvg: 70 + (index % 5),
+    }));
+    const series = aggregateMetric(days, "heartRate", "month");
+    expect(series.aggregate).toBe("mean");
+    expect(series.total).toBeNull();
+    expect(series.points).toHaveLength(30);
+    const mean = days.reduce((sum, entry) => sum + entry.heartRateAvg, 0) / days.length;
+    expect(series.average).toBe(Math.round(mean));
+  });
+
+  it("buckets a year into twelve months and keeps partial months honest", () => {
+    const days = seriesDays(400);
+    const series = aggregateMetric(days, "steps", "year");
+    expect(series.bucket).toBe("month");
+    expect(series.points).toHaveLength(12);
+    // Twelve calendar months, December 2025 through November 2026.
+    const inWindow = days.filter((entry) => entry.date >= "2025-12-01");
+    const expected = inWindow.reduce((sum, entry) => sum + entry.steps, 0);
+    expect(series.total).toBe(expected);
+    expect(series.points.every((point) => point.bucketLabel && point.bucketLabel.length <= 3)).toBe(true);
+  });
+
+  it("picks the lowest day as best for a measure where lower is better", () => {
+    const days = seriesDays(7).map((entry, index) => ({ ...entry, restingHeartRate: 60 - index }));
+    const series = aggregateMetric(days, "restingHeartRate", "week");
+    expect(series.best?.value).toBe(54);
+    expect(series.best?.date).toBe(days[days.length - 1].date);
+  });
+
+  it("keeps empty buckets as null and returns no total", () => {
+    const days = [day("2026-11-20", 900), day("2026-11-22", 1_200)];
+    const series = aggregateMetric(days, "steps", "week");
+    expect(series.points).toHaveLength(7);
+    expect(series.points.filter((point) => point.value === null)).toHaveLength(5);
+    expect(series.points[4].date).toBe("2026-11-20");
+    expect(series.points[4].value).toBe(900);
+    const sleep = aggregateMetric([{ ...day("2026-11-22", 100), sleepScore: null }], "sleepScore", "week");
+    expect(sleep.points[0].value).toBeNull();
+    expect(sleep.total).toBeNull();
+  });
+
+  it("computes the 30-day baseline for the week and month views", () => {
+    const days = seriesDays(40);
+    const series = aggregateMetric(days, "steps", "month");
+    const mean = days.slice(-30).reduce((sum, entry) => sum + entry.steps, 0) / 30;
+    expect(series.baseline).toBe(Math.round(mean));
+  });
+});
+
+describe("weekdayAverage", () => {
+  it("averages the same weekday and excludes the day in question", () => {
+    const days = seriesDays(28);
+    const series = aggregateMetric(days, "steps", "month");
+    const date = "2026-11-22";
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const matching = series.points.filter(
+      (point) => point.value !== null && point.date !== date && new Date(`${point.date}T00:00:00Z`).getUTCDay() === weekday,
+    );
+    const expected = Math.round(matching.reduce((sum, point) => sum + (point.value ?? 0), 0) / matching.length);
+    expect(weekdayAverage(series, weekday, date)).toBe(expected);
+  });
+});
+
+describe("buildZones", () => {
+  it("counts one second per sample inside the matching zone", () => {
+    const samples = Array.from({ length: 60 }, (_, index) => sample(index, { heartRate: 150 }));
+    const zones = buildZones(samples, { maxHeartRate: 180, restingHeartRate: 54, intervalSeconds: 1 });
+    expect(zones.reduce((sum, zone) => sum + zone.seconds, 0)).toBe(60);
+    const fourth = zones.find((zone) => zone.zone === 4);
+    expect(fourth?.seconds).toBe(60);
+    expect(fourth?.minBpm).toBe(144);
+    expect(fourth?.maxBpm).toBe(162);
+  });
+
+  it("leaves samples below half the maximum out of every zone", () => {
+    const samples = [sample(0, { heartRate: 80 }), sample(1, { heartRate: 120 })];
+    const zones = buildZones(samples, { maxHeartRate: 180, restingHeartRate: 54, intervalSeconds: 1 });
+    expect(zones.reduce((sum, zone) => sum + zone.seconds, 0)).toBe(1);
+    expect(zones.find((zone) => zone.zone === 2)?.seconds).toBe(1);
+  });
+
+  it("applies the sample interval to each reading", () => {
+    const samples = Array.from({ length: 10 }, (_, index) => sample(index * 5, { heartRate: 170 }));
+    const zones = buildZones(samples, { maxHeartRate: 180, restingHeartRate: 54, intervalSeconds: 5 });
+    expect(zones.find((zone) => zone.zone === 5)?.seconds).toBe(50);
+  });
+});
+
+describe("buildSplits", () => {
+  it("turns a steady speed series into kilometre splits that add up", () => {
+    const samples = Array.from({ length: 2_000 }, (_, index) =>
+      sample(index, { altitudeMeters: 40 + index / 10 }),
+    );
+    const splits = buildSplits(samples);
+    expect(splits).toHaveLength(6);
+    expect(splits.reduce((sum, split) => sum + split.distanceMeters, 0)).toBe(6_000);
+    expect(Math.abs(splits.reduce((sum, split) => sum + split.seconds, 0) - 2_000)).toBeLessThanOrEqual(2);
+    for (const split of splits) {
+      expect(split.paceSecondsPerKm).toBeGreaterThan(330);
+      expect(split.paceSecondsPerKm).toBeLessThan(336);
+      expect(split.elevationGainMeters).toBeGreaterThan(30);
+    }
+  });
+
+  it("keeps a partial final kilometre when it covers at least 100 m", () => {
+    const samples = Array.from({ length: 600 }, (_, index) => sample(index, { speedMps: 2.5 }));
+    const splits = buildSplits(samples);
+    expect(splits).toHaveLength(2);
+    expect(splits[0].distanceMeters).toBe(1_000);
+    expect(splits[1].distanceMeters).toBe(500);
+    expect(splits[1].paceSecondsPerKm).toBe(400);
+  });
+
+  it("drops a final fragment under 100 m and returns nothing without speed", () => {
+    const samples = Array.from({ length: 410 }, (_, index) => sample(index, { speedMps: 2.5 }));
+    expect(buildSplits(samples)).toHaveLength(1);
+    expect(buildSplits([sample(0, { speedMps: null })])).toHaveLength(0);
+  });
+});
+
+describe("sleep stage naming", () => {
+  it("names only the two documented basic codes", () => {
+    expect(stageLabel(6, "basic")).toBe("Light");
+    expect(stageLabel(7, "basic")).toBe("Deep");
+    expect(stageLabel(1, "truSleep")).toBe("Stage 1");
+    expect(stageLabel(3, "truSleep")).toBe("Stage 3");
+    expect(stageLabel(6, "truSleep")).toBe("Stage 6");
+  });
+
+  it("totals minutes by code and keeps the codes in order", () => {
+    const stages: SleepStageRun[] = [
+      { start: "2026-11-21T23:00:00+01:00", end: "2026-11-22T00:30:00+01:00", code: 1, label: "Stage 1" },
+      { start: "2026-11-22T00:30:00+01:00", end: "2026-11-22T01:00:00+01:00", code: 2, label: "Stage 2" },
+      { start: "2026-11-22T01:00:00+01:00", end: "2026-11-22T01:45:00+01:00", code: 1, label: "Stage 1" },
+    ];
+    const totals = stageTotals(stages);
+    expect(totals.map((entry) => entry.code)).toEqual([1, 2]);
+    expect(totals[0].minutes).toBe(135);
+    expect(totals[1].minutes).toBe(30);
+    expect(totals[0].share).toBeCloseTo(135 / 165, 5);
+  });
+});
+
+describe("syncFraction", () => {
+  const area = (state: AreaProgress["state"]): AreaProgress => ({
+    area: "activity",
+    label: "Activity",
+    state,
+    records: null,
+    message: null,
+  });
+
+  it("counts finished areas in full and a running one by half", () => {
+    expect(syncFraction([area("done"), area("running"), area("pending")])).toBeCloseTo(0.5, 5);
+    expect(syncFraction([area("done"), area("failed")])).toBe(1);
+    expect(syncFraction([area("skipped"), area("done"), area("done"), area("done")])).toBe(1);
+    expect(syncFraction([])).toBe(0);
+  });
+});
+
+describe("summarizeConsistency", () => {
+  function night(date: string, bedHour: number, bedMinute: number, wakeHour: number): SleepNight {
+    return {
+      date,
+      source: "dictionary",
+      stageSource: "truSleep",
+      score: 80,
+      efficiency: 91,
+      asleepMinutes: 420,
+      awakeMinutes: 20,
+      latencyMinutes: 10,
+      bedTime: `2026-11-${date}T${String(bedHour).padStart(2, "0")}:${String(bedMinute).padStart(2, "0")}:00+01:00`,
+      wakeTime: `2026-11-22T${String(wakeHour).padStart(2, "0")}:10:00+01:00`,
+      restingHr: { min: 50, avg: 54, max: 70 },
+      spo2: { min: 95, avg: 97 },
+      breathRate: 14.5,
+      hrv: 48,
+      stages: [],
+      notes: [],
+    };
+  }
+
+  it("finds the median bedtime and the nights within half an hour of it", () => {
+    const consistency = summarizeConsistency([
+      night("19", 23, 0, 7),
+      night("20", 23, 10, 7),
+      night("21", 23, 20, 7),
+      night("22", 0, 10, 7),
+    ]);
+    expect(consistency.windowNights).toBe(4);
+    expect(consistency.withinHalfHour).toBe(3);
+    expect(consistency.medianBedMinutes).toBe(315);
+  });
+});
+
+describe("formatting", () => {
+  it("formats durations, paces and distances the way the tables show them", () => {
+    expect(formatDuration(4_320)).toBe("1 h 12 m");
+    expect(formatDuration(2_520)).toBe("42 m");
+    expect(formatDuration(38)).toBe("38 s");
+    expect(formatPace(342)).toBe("5:42 /km");
+    expect(formatPace(null)).toBe("—");
+    expect(formatDistance(840)).toBe("840 m");
+    expect(formatDistance(12_430)).toBe("12.43 km");
+  });
+});

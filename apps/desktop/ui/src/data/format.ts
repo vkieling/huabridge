@@ -1,0 +1,205 @@
+/**
+ * Display formatting. Numbers use the same shape everywhere a column or a KPI repeats them:
+ * thousands separators, fixed decimals per metric and a unit as a separate, muted suffix.
+ *
+ * Times are read straight from the ISO string instead of through `Date`, so the screens show the
+ * watch's local time whatever the machine's time zone is.
+ */
+
+import type { IsoInstant } from "./types";
+
+const intFormatter = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+const oneDecimal = new Intl.NumberFormat("en-GB", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+const twoDecimals = new Intl.NumberFormat("en-GB", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const MONTHS_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+const MONTHS_LONG = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_LONG = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+export function formatInt(value: number): string {
+  return intFormatter.format(Math.round(value));
+}
+
+export function formatDecimal(value: number): string {
+  return oneDecimal.format(value);
+}
+
+export function formatFixed(value: number, digits: 1 | 2 = 2): string {
+  return digits === 1 ? oneDecimal.format(value) : twoDecimals.format(value);
+}
+
+/** A signed change with its sign in the text, e.g. `+412` or `−38`. */
+export function formatSigned(value: number, digits = 0): string {
+  const rounded = digits === 0 ? Math.round(value) : Number(value.toFixed(digits));
+  if (rounded === 0) return digits === 0 ? "0" : formatFixed(0, digits as 1 | 2);
+  const text = digits === 0 ? formatInt(Math.abs(rounded)) : formatFixed(Math.abs(rounded), digits as 1 | 2);
+  return `${rounded > 0 ? "+" : "−"}${text}`;
+}
+
+/** `1 h 04 m`, `42 m`, or `38 s`. */
+export function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} m`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${String(rest).padStart(2, "0")} m`;
+}
+
+/** `7 h 12 m` from a minute count. */
+export function formatMinutes(minutes: number): string {
+  return formatDuration(minutes * 60);
+}
+
+/** `5:42` — a pace as minutes and seconds, without the unit. */
+export function formatPaceValue(secondsPerKm: number): string {
+  const total = Math.max(0, Math.round(secondsPerKm));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/** `5:42 /km`. */
+export function formatPace(secondsPerKm: number | null): string {
+  return secondsPerKm === null ? "—" : `${formatPaceValue(secondsPerKm)} /km`;
+}
+
+/** `12.43 km` over a kilometre, `840 m` under one. */
+export function formatDistance(meters: number | null): string {
+  if (meters === null) return "—";
+  if (meters < 1000) return `${formatInt(meters)} m`;
+  return `${formatFixed(meters / 1000, 2)} km`;
+}
+
+/** `09:12`, read from the ISO string's local clock part. */
+export function isoClock(instant: string): string {
+  const match = /T(\d{2}):(\d{2})/.exec(instant);
+  return match ? `${match[1]}:${match[2]}` : "—";
+}
+
+export function isoDateOf(instant: string): string {
+  return instant.slice(0, 10);
+}
+
+/** Minutes from midnight for an ISO instant's local clock, 0–1439. */
+export function isoMinutes(instant: string): number {
+  const match = /T(\d{2}):(\d{2})/.exec(instant);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : 0;
+}
+
+function parts(date: string): { year: number; month: number; day: number } {
+  const [year, month, day] = date.split("-").map(Number);
+  return { year, month, day };
+}
+
+function toUtc(date: string): Date {
+  const { year, month, day } = parts(date);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+export function addDays(date: string, days: number): string {
+  const utc = toUtc(date);
+  utc.setUTCDate(utc.getUTCDate() + days);
+  return utc.toISOString().slice(0, 10);
+}
+
+export function daysBetween(from: string, to: string): number {
+  return Math.round((toUtc(to).getTime() - toUtc(from).getTime()) / 86_400_000);
+}
+
+export function weekdayIndex(date: string): number {
+  return toUtc(date).getUTCDay();
+}
+
+/** `Sun 22 Nov`. */
+export function formatDay(date: string): string {
+  const { month, day } = parts(date);
+  return `${WEEKDAYS_SHORT[weekdayIndex(date)]} ${day} ${MONTHS_SHORT[month - 1]}`;
+}
+
+/** `Sunday 22 November`. */
+export function formatDayLong(date: string): string {
+  const { month, day } = parts(date);
+  return `${WEEKDAYS_LONG[weekdayIndex(date)]} ${day} ${MONTHS_LONG[month - 1]}`;
+}
+
+/** `22 Nov 2026`. */
+export function formatDate(date: string): string {
+  const { year, month, day } = parts(date);
+  return `${day} ${MONTHS_SHORT[month - 1]} ${year}`;
+}
+
+/** `Nov 2026` for a monthly bucket key (`2026-11`). */
+export function formatMonth(key: string): string {
+  const [year, month] = key.split("-").map(Number);
+  return `${MONTHS_SHORT[month - 1]} ${year}`;
+}
+
+export function monthKey(date: string): string {
+  return date.slice(0, 7);
+}
+
+/** `just now`, `8 min ago`, `2 h ago`, `yesterday`. */
+export function formatRelative(instant: string | null, now: IsoInstant): string {
+  if (!instant) return "never";
+  const minutes = Math.round((Date.parse(now) - Date.parse(instant)) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** `0x17/0x08` → `17/08`. */
+export function shortCommand(value: string | null): string {
+  if (!value) return "—";
+  return value.replace(/0x/gi, "").toUpperCase();
+}
+
+/** `MEDIAN`, `24`, `08:30` — a stable label for an ISO instant's calendar day. */
+export function formatAlarmTime(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}

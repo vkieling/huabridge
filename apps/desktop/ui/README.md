@@ -1,0 +1,55 @@
+# Fit Reader desktop UI
+
+The Tauri app's webview UI: React 19, TypeScript (strict), Vite, Tailwind 4, TanStack Query, React
+Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation and
+sync sheet.
+
+Every screen runs on `src/data/source.ts`'s `DataSource` interface. Phase H ships
+`src/data/mock.ts` behind it (`src/data/index.ts` is the one selection point); lane W adds a
+Tauri-backed implementation without touching a screen. View models live in `src/data/types.ts`;
+they are display types (kcal, metres, seconds, bpm, percent), not the Rust structs.
+
+## Screens
+
+| Screen | Route |
+| --- | --- |
+| Today | `#/` |
+| Trends | `#/trends`, `#/trends/:metric?range=week\|month\|year` |
+| Sleep | `#/sleep`, `#/sleep/:date` |
+| Workouts | `#/workouts` |
+| One workout | `#/workouts/:id` |
+| Device | `#/device` |
+| Watch settings | `#/settings` |
+| Diagnostics | `#/diagnostics` |
+| Connect flow | `#/connect` |
+
+`HashRouter` keeps the built app working when it is opened from `dist/index.html` and inside the
+Tauri asset protocol.
+
+## Mock flags
+
+The mock is deterministic (fixed "now": Sunday 22 November 2026, 16:38 +01:00) and simulates
+latency and a per-area sync. Three flags make every state reviewable without touching code:
+
+- `?mock=empty` — zero or missing readings everywhere, empty tables, empty charts;
+- `?mock=error` — every read rejects with a helper-timeout message;
+- `?mock=loading` — requests never settle, so the layout keeps its skeleton;
+- `?mock=slow` — normal data at a slow cadence (for reading the sync sheet).
+
+`?theme=dark` or `?theme=light` overrides the stored theme for one load, for screenshots. Both flags
+go before the hash: `index.html?mock=empty&theme=dark#/sleep`.
+
+## Privacy and map tiles
+
+Nothing calls the network: fonts are bundled from `@fontsource`, and the route map uses an inline
+style with no tile source by default, so a workout opens without revealing where it happened. The
+settings screen has the only switch that can add a tile URL, off by default, with the privacy note
+next to it.
+
+## Checks
+
+```sh
+npm run build   # tsc --noEmit + vite build
+npm run lint
+npm test        # vitest: range aggregation, HR zones, splits, stage mapping, sync progress
+```

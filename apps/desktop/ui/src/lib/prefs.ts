@@ -1,0 +1,58 @@
+/**
+ * Local app preferences. Only the route-map tile toggle exists, and it is off by default because
+ * loading tiles tells a third-party server where the watch recorded a route.
+ */
+
+import { useSyncExternalStore } from "react";
+
+export interface Prefs {
+  mapTiles: boolean;
+  tileUrl: string;
+}
+
+const STORAGE_KEY = "fit-reader.prefs";
+const listeners = new Set<() => void>();
+
+const DEFAULT_PREFS: Prefs = {
+  mapTiles: false,
+  tileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+};
+
+function read(): Prefs {
+  if (typeof window === "undefined") return DEFAULT_PREFS;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return DEFAULT_PREFS;
+    const record = parsed as Record<string, unknown>;
+    return {
+      mapTiles: record.mapTiles === true,
+      tileUrl: typeof record.tileUrl === "string" && record.tileUrl.length > 0 ? record.tileUrl : DEFAULT_PREFS.tileUrl,
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+let prefs: Prefs = read();
+
+function persist(): void {
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  for (const listener of listeners) listener();
+}
+
+export function setPrefs(patch: Partial<Prefs>): void {
+  prefs = { ...prefs, ...patch };
+  persist();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function usePrefs(): [Prefs, (patch: Partial<Prefs>) => void] {
+  const current = useSyncExternalStore(subscribe, () => prefs, () => DEFAULT_PREFS);
+  return [current, setPrefs];
+}

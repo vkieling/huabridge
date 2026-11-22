@@ -1,0 +1,445 @@
+/**
+ * View models for the desktop screens.
+ *
+ * These types are shaped for the screens, not for the Rust structs: the Tauri-backed data source
+ * (lane W) maps `huawei-session` / `huawei-store` output onto them. Every number is in display
+ * units already (kcal, metres, seconds, bpm, percent) and every timestamp is an ISO 8601 string.
+ */
+
+/** Calendar day, `YYYY-MM-DD`, in the watch's local time. */
+export type IsoDate = string;
+
+/** Absolute instant, ISO 8601 with offset. */
+export type IsoInstant = string;
+
+/** An area the session can read. Matches the CLI's `fetch` areas. */
+export type AreaId =
+  | "device"
+  | "activity"
+  | "sleep"
+  | "workouts"
+  | "alarms"
+  | "watchfaces"
+  | "apps"
+  | "music"
+  | "files"
+  | "p2p";
+
+export type RangeKey = "week" | "month" | "year";
+
+/** Metrics the trends screen can plot. */
+export type MetricId =
+  | "steps"
+  | "calories"
+  | "distance"
+  | "heartRate"
+  | "restingHeartRate"
+  | "stress"
+  | "spo2"
+  | "sleepScore";
+
+/* ------------------------------------------------------------------ device */
+
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  model: string;
+  firmware: string;
+  /** Already masked for display, e.g. `FF:FF:FF:xx:xx:xx`. */
+  addressMasked: string;
+  paired: boolean;
+  lastSeen: IsoInstant | null;
+}
+
+export type ConnectionPhase =
+  | "disconnected"
+  | "discovering"
+  | "connecting"
+  | "authenticating"
+  | "connected"
+  | "failed";
+
+export interface ConnectionSnapshot {
+  phase: ConnectionPhase;
+  deviceId: string | null;
+  deviceName: string;
+  since: IsoInstant;
+  detail: string;
+  batteryPercent: number | null;
+  charging: boolean;
+}
+
+/* --------------------------------------------------------------------- day */
+
+export interface HourlySample {
+  /** Local hour of day, 0–23. Hours after the snapshot have `steps: null`. */
+  hour: number;
+  steps: number | null;
+  kcal: number | null;
+  distanceMeters: number | null;
+  heartRate: number | null;
+  stress: number | null;
+  spo2: number | null;
+}
+
+export interface DaySummary {
+  date: IsoDate;
+  steps: number;
+  stepsGoal: number;
+  kcal: number;
+  distanceMeters: number;
+  activeMinutes: number;
+  heartRate: { min: number; avg: number; resting: number; max: number };
+  stress: { avg: number; max: number; level: "low" | "normal" | "high" };
+  spo2: { avg: number; min: number; latest: number };
+  sleep: SleepNightSummary | null;
+  batteryPercent: number | null;
+  lastSyncAt: IsoInstant | null;
+  /** Calendar day the samples belong to, in the watch's local time. */
+  hourly: HourlySample[];
+}
+
+/* ------------------------------------------------------------------- sleep */
+
+/** A named or raw sleep stage code. Gadgetbridge names 6 (light) and 7 (deep) only. */
+export interface SleepStageRun {
+  start: IsoInstant;
+  end: IsoInstant;
+  /** Raw wire value. */
+  code: number;
+  /** `code 4`, or a name when the code is documented. */
+  label: string;
+}
+
+export interface SleepNightSummary {
+  date: IsoDate;
+  score: number | null;
+  efficiency: number | null;
+  asleepMinutes: number;
+  bedTime: IsoInstant;
+  wakeTime: IsoInstant;
+}
+
+export interface SleepNight extends SleepNightSummary {
+  source: "dictionary" | "basic";
+  stageSource: "truSleep" | "basic";
+  awakeMinutes: number;
+  latencyMinutes: number;
+  restingHr: { min: number; avg: number; max: number } | null;
+  spo2: { min: number; avg: number } | null;
+  breathRate: number | null;
+  hrv: number | null;
+  stages: SleepStageRun[];
+  /** Honest limits of this night's read, shown under the hypnogram. */
+  notes: string[];
+}
+
+/* ---------------------------------------------------------------- workouts */
+
+export type WorkoutKind =
+  | "running"
+  | "trailRun"
+  | "indoorRun"
+  | "walking"
+  | "hiking"
+  | "cycling"
+  | "indoorCycle"
+  | "poolSwim"
+  | "openWaterSwim"
+  | "strengthTraining"
+  | "yoga"
+  | "hiit"
+  | "rowingMachine"
+  | "elliptical"
+  | "unknown";
+
+export interface WorkoutSummary {
+  id: string;
+  number: number;
+  kind: WorkoutKind;
+  kindLabel: string;
+  start: IsoInstant;
+  durationSeconds: number;
+  distanceMeters: number;
+  kcal: number;
+  avgHeartRate: number | null;
+  maxHeartRate: number | null;
+  minHeartRate: number | null;
+  /** Seconds per kilometre for distance sports, else null. */
+  paceSecondsPerKm: number | null;
+  /** Derived from `maxMET` (maxMET × 3.5 ÷ 65536), as Gadgetbridge does. */
+  vo2Max: number | null;
+  maxMet: number | null;
+  load: number | null;
+  aerobicTe: number | null;
+  anaerobicTe: number | null;
+  hasRoute: boolean;
+}
+
+export interface WorkoutSample {
+  /** Seconds from the workout start. */
+  t: number;
+  heartRate: number | null;
+  speedMps: number | null;
+  altitudeMeters: number | null;
+  cadence: number | null;
+}
+
+export interface GeoPoint {
+  lat: number;
+  lon: number;
+  /** Seconds from the workout start. */
+  t: number;
+}
+
+export interface HrZone {
+  zone: 1 | 2 | 3 | 4 | 5;
+  label: string;
+  minBpm: number;
+  maxBpm: number;
+  seconds: number;
+}
+
+export interface WorkoutSplit {
+  /** 1-based kilometre index. */
+  index: number;
+  distanceMeters: number;
+  seconds: number;
+  paceSecondsPerKm: number;
+  elevationGainMeters: number;
+  avgHeartRate: number | null;
+}
+
+export interface WorkoutSection {
+  index: number;
+  label: string;
+  seconds: number;
+  distanceMeters: number | null;
+  avgHeartRate: number | null;
+}
+
+export interface WorkoutDetail extends WorkoutSummary {
+  splits: WorkoutSplit[];
+  zones: HrZone[];
+  samples: WorkoutSample[];
+  route: GeoPoint[];
+  sections: WorkoutSection[];
+  elevation: { gainMeters: number; lossMeters: number; minMeters: number; maxMeters: number } | null;
+  /** Median VO₂max of the same kind of session over the window, drawn beside this workout's value. */
+  vo2MaxBaseline: number | null;
+  /** Highest heart rate seen in the last 30 days; the zones' percentage reference. */
+  hrMaxBaseline: number | null;
+  notes: string[];
+}
+
+/* ------------------------------------------------------------------ trends */
+
+export interface MetricPoint {
+  date: IsoDate;
+  value: number | null;
+  /** Label for a bucket other than one day, e.g. `Nov`. */
+  bucketLabel?: string;
+}
+
+export interface MetricSeries {
+  metric: MetricId;
+  label: string;
+  unit: string;
+  range: RangeKey;
+  bucket: "day" | "month";
+  points: MetricPoint[];
+  /** Mean of the non-null points, except sums where `aggregate` is `sum`. */
+  average: number | null;
+  aggregate: "sum" | "mean";
+  total: number | null;
+  best: { date: IsoDate; value: number } | null;
+  /** The 30-day mean drawn as a reference line, when the view is a year. */
+  baseline: number | null;
+  goal: number | null;
+}
+
+export interface SleepConsistency {
+  nights: { date: IsoDate; bedMinutes: number; wakeMinutes: number; asleepMinutes: number }[];
+  medianBedMinutes: number;
+  medianWakeMinutes: number;
+  /** Nights whose bedtime was within 30 minutes of the median. */
+  withinHalfHour: number;
+  windowNights: number;
+}
+
+/* ------------------------------------------------------------------ device */
+
+export interface WatchfaceInfo {
+  name: string;
+  fileName: string;
+  current: boolean;
+  kind: "factory" | "editable" | "photo" | "video" | "trial";
+}
+
+export interface WatchAppInfo {
+  name: string;
+  version: string;
+  sizeKb: number;
+}
+
+export interface AlarmInfo {
+  index: number;
+  enabled: boolean;
+  hour: number;
+  minute: number;
+  /** Weekday numbers, 1 = Monday. Empty means once. */
+  repeatDays: number[];
+  name: string;
+}
+
+export interface WatchSettingRow {
+  label: string;
+  value: string;
+  hint?: string;
+}
+
+export interface WatchSettingGroup {
+  id: string;
+  title: string;
+  description: string;
+  rows: WatchSettingRow[];
+}
+
+export interface DeviceInfo {
+  deviceId: string;
+  productModel: string;
+  firmware: string;
+  hardware: string;
+  packageName: string;
+  region: string;
+  serialMasked: string;
+  batteryPercent: number | null;
+  charging: boolean;
+  serviceCount: number;
+  watchfaces: WatchfaceInfo[];
+  apps: WatchAppInfo[];
+  music: { tracks: number; playlists: { name: string; tracks: number }[]; availableSpaceKb: number };
+  contacts: { supported: boolean; capacity: number | null };
+  alarms: AlarmInfo[];
+  smartAlarmSupported: boolean;
+  wearStatus: string;
+  settings: WatchSettingGroup[];
+  readAt: IsoInstant;
+}
+
+export type CapabilityStatus = "supported" | "not-supported" | "not-verified";
+
+export interface CapabilityRow {
+  id: string;
+  label: string;
+  gate: string;
+  status: CapabilityStatus;
+  note: string;
+}
+
+export interface ServiceInfo {
+  id: string;
+  name: string;
+  commands: number;
+}
+
+export interface CapabilityReport {
+  rows: CapabilityRow[];
+  services: ServiceInfo[];
+  expandedBits: { bit: number; name: string; set: boolean }[];
+  readAt: IsoInstant;
+}
+
+/* -------------------------------------------------------------------- sync */
+
+export type AreaState = "pending" | "running" | "done" | "failed" | "skipped";
+
+export interface AreaProgress {
+  area: AreaId;
+  label: string;
+  state: AreaState;
+  records: number | null;
+  message: string | null;
+}
+
+export interface SyncProgress {
+  id: string;
+  startedAt: IsoInstant;
+  stage: string;
+  areas: AreaProgress[];
+  /** 0–1, recomputed from the areas, never typed in separately. */
+  fraction: number;
+}
+
+export interface SyncRequest {
+  deviceId: string;
+  areas: AreaId[];
+  sinceDays: number;
+}
+
+export interface SyncRun {
+  id: string;
+  startedAt: IsoInstant;
+  finishedAt: IsoInstant;
+  ok: boolean;
+  trigger: "manual" | "connect" | "scheduled";
+  deviceName: string;
+  areas: AreaProgress[];
+  records: number;
+  durationMs: number;
+  note: string | null;
+}
+
+/* ------------------------------------------------------------------- trace */
+
+export type TraceDirection = "out" | "in" | "event";
+
+export interface TraceEvent {
+  seq: number;
+  at: IsoInstant;
+  direction: TraceDirection;
+  area: string;
+  service: string | null;
+  command: string | null;
+  /** A short, non-secret description such as `17/08 request` or `auth step`. */
+  label: string;
+  /** Bytes on the wire, or null for local events. */
+  length: number | null;
+  /** TLV tags only. */
+  tags: string[];
+  /** JSON key names only. */
+  keys: string[];
+}
+
+/* -------------------------------------------------------------------- pair */
+
+export type PairStage =
+  | "idle"
+  | "discovering"
+  | "selecting"
+  | "connecting"
+  | "authenticating"
+  | "capabilities"
+  | "done"
+  | "failed";
+
+export interface PairProgress {
+  stage: PairStage;
+  /** 0–1. */
+  fraction: number;
+  title: string;
+  detail: string;
+}
+
+export interface PairOutcome {
+  ok: boolean;
+  deviceName: string | null;
+  message: string | null;
+}
+
+/* ------------------------------------------------------------------ source */
+
+/*
+ * The `DataSource` interface itself lives in `source.ts`, next to the selection helper, so a screen
+ * importing the contract never pulls in an implementation.
+ */
