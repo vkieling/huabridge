@@ -143,7 +143,7 @@ fn legacy_transcripts_replay_byte_for_byte() {
             }
             assert_eq!(
                 huawei_sim::auth::SessionCredential::session_credential(&peer),
-                Some(key.as_bytes().as_slice())
+                Some(key.as_bytes())
             );
             assert_eq!(peer.state(), PeerState::Bound);
         } else {

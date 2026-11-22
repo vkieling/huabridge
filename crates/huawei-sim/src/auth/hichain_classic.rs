@@ -206,7 +206,7 @@ impl HiChainClassicPeer {
     ///
     /// This is the key Gadgetbridge installs with `paramsProvider.setSecretKey` and the Swift
     /// `HuaweiAuthenticatedConnection.transactionKey` uses for the envelope. The [`AuthPeer`]
-    /// contract only carries a fixed 16-byte [`SessionKey`], so the full key is exposed here
+    /// contract originally carried a fixed 16-byte [`SessionKey`], so the full key is also exposed here
     /// instead; see the lane report's contract request.
     #[must_use]
     pub fn returned_credential(&self) -> Option<&[u8; 32]> {
@@ -557,10 +557,8 @@ impl AuthPeer for HiChainClassicPeer {
     }
 
     fn session_key(&self) -> Option<SessionKey> {
-        // The contract's `SessionKey` is 16 bytes; classic HiChain's transaction key is the
-        // 32-byte `returned_credential`. Returning a truncated key would silently build the
-        // wrong envelope, so the trait accessor stays `None` until the contract is widened.
-        None
+        // Classic HiChain's transaction key is the 32-byte op-2 `returned_credential`.
+        self.returned_credential.map(SessionKey::from_bytes)
     }
 
     fn state(&self) -> PeerState {

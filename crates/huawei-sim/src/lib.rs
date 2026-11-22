@@ -52,20 +52,20 @@ pub use dataset::SimDataset;
 
 /// The current session key derived by an authentication peer.
 ///
-/// The key is secret: `Debug` prints a redacted marker and the bytes are wiped on drop. It is a
-/// plain 16-byte value because that is what Gadgetbridge's `hichain_return_key` and the Swift
-/// envelope cipher consume.
+/// The key is secret: `Debug` prints a redacted marker and the bytes are wiped on drop. Its
+/// length depends on the auth path: 16 bytes for HiChain Lite and legacy (the bonded
+/// credential), 32 bytes for HiChain classic (the op-2 `hichain_return_key`).
 #[derive(Clone, PartialEq, Eq)]
-pub struct SessionKey([u8; 16]);
+pub struct SessionKey(Vec<u8>);
 
 impl SessionKey {
-    /// Wraps raw key bytes.
-    pub fn from_bytes(bytes: [u8; 16]) -> Self {
-        Self(bytes)
+    /// Copies raw key bytes.
+    pub fn from_bytes(bytes: impl AsRef<[u8]>) -> Self {
+        Self(bytes.as_ref().to_vec())
     }
 
     /// Borrows the key bytes.
-    pub fn as_bytes(&self) -> &[u8; 16] {
+    pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 }
