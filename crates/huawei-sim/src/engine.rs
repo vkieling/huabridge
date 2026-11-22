@@ -44,6 +44,7 @@ use crate::areas::{
 use crate::auth::SessionCredential;
 use crate::auth::hichain_classic::{HiChainClassicConfig, HiChainClassicPeer};
 use crate::dataset::SimDataset;
+use crate::replay::ReplayStore;
 use crate::scenario::{self, FIT4_DEVICE_NAME};
 use crate::{AuthPeer, PeerState, Responder, Scenario, SessionKey, SimContext, SimError};
 
@@ -105,6 +106,11 @@ pub struct SimConfig {
     pub stored_token: [u8; 32],
     /// Link reply the watch reports from `01/01`, including the negotiated slice size.
     pub link_parameters: crate::auth::LinkParametersReply,
+    /// Raw files from one local `fetch` run to serve instead of the generated ones (lane R).
+    ///
+    /// When set, the run's `since`/`until` window also replaces [`SimConfig::now`] so the
+    /// generated areas are dated like the replayed capture.
+    pub replay: Option<Arc<ReplayStore>>,
 }
 
 impl Default for SimConfig {
@@ -117,6 +123,7 @@ impl Default for SimConfig {
             pin: DEFAULT_PIN.to_vec(),
             stored_token: DEFAULT_STORED_TOKEN,
             link_parameters: crate::auth::LinkParametersReply::fit4(),
+            replay: None,
         }
     }
 }
@@ -132,6 +139,7 @@ impl std::fmt::Debug for SimConfig {
             .field("pin", &"<redacted>")
             .field("stored_token", &"<redacted>")
             .field("link_parameters", &self.link_parameters)
+            .field("replay", &self.replay)
             .finish()
     }
 }
@@ -164,6 +172,13 @@ impl SimConfig {
     #[must_use]
     pub fn with_intent(mut self, intent: Intent) -> Self {
         self.intent = Some(intent);
+        self
+    }
+
+    /// Serves one local run's raw files instead of the generated ones (lane R).
+    #[must_use]
+    pub fn with_replay(mut self, replay: Arc<ReplayStore>) -> Self {
+        self.replay = Some(replay);
         self
     }
 
@@ -283,16 +298,26 @@ impl SimWatch {
     /// Builds the virtual watch for `config`.
     #[must_use]
     pub fn new(config: SimConfig) -> Self {
-        let mut dataset = SimDataset::generate(config.seed, config.now);
+        // A replay run dates the generated dataset with its own window, so the areas that are not
+        // replayed line up with the raw files that are.
+        let now = config
+            .replay
+            .as_ref()
+            .map_or(config.now, |replay| replay.until());
+        let mut dataset = SimDataset::generate(config.seed, now);
         config.scenario.apply_to_dataset(&mut dataset);
         let dataset = Arc::new(dataset);
         let peer =
             HiChainClassicPeer::new(peer_config(&config), SeededRandom::from_u64(config.seed));
-        let responders = responders(Arc::clone(&dataset), config.link_parameters.slice_size);
+        let responders = responders(
+            Arc::clone(&dataset),
+            config.link_parameters.slice_size,
+            config.replay.clone(),
+        );
         let slice_size = config.link_parameters.slice_size;
         let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
         let context = SimContext {
-            now: config.now,
+            now,
             encrypted: false,
             rng: ChaCha20Rng::seed_from_u64(config.seed),
             commands_served: 0,
@@ -737,6 +762,7 @@ fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
 fn responders(
     dataset: Arc<SimDataset>,
     slice_size: u16,
+    replay: Option<Arc<ReplayStore>>,
 ) -> (
     CapabilitiesResponder,
     DeviceResponder,
@@ -748,13 +774,17 @@ fn responders(
     OtherResponder,
 ) {
     let ecg = dataset.capabilities.expanded.contains(&106);
+    let mut files = FilesResponder::new(Arc::clone(&dataset), slice_size).with_ecg(ecg);
+    if let Some(replay) = replay {
+        files = files.with_replay(replay);
+    }
     (
         CapabilitiesResponder::new(Arc::clone(&dataset)),
         DeviceResponder::new(Arc::clone(&dataset)),
         ActivityResponder::new(Arc::clone(&dataset)),
         SleepResponder::new(Arc::clone(&dataset)),
         WorkoutsResponder::new(Arc::clone(&dataset)),
-        FilesResponder::new(Arc::clone(&dataset), slice_size).with_ecg(ecg),
+        files,
         P2pResponder::new(),
         OtherResponder::new(dataset),
     )
