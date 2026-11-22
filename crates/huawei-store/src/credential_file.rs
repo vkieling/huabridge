@@ -243,7 +243,8 @@ impl FileCredentialStore {
             .extension()
             .map(|extension| extension.to_string_lossy());
 
-        for suffix in 1_u32.. {
+        let mut suffix = 1_u32;
+        loop {
             let name = backup_name(&stem, label, stamp, suffix, extension.as_deref());
             let path = directory.join(name);
             let mut file = match fs::OpenOptions::new()
@@ -252,7 +253,10 @@ impl FileCredentialStore {
                 .open(&path)
             {
                 Ok(file) => file,
-                Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+                    suffix = suffix.saturating_add(1);
+                    continue;
+                }
                 Err(source) => {
                     return Err(CredentialFileError::Io {
                         path: path.clone(),
@@ -272,7 +276,6 @@ impl FileCredentialStore {
             set_mode(&path, 0o600);
             return Ok(Some(path));
         }
-        unreachable!("the backup suffix loop always returns")
     }
 
     /// Serialises every entry with sorted keys and replaces the file atomically.
