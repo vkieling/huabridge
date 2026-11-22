@@ -17,9 +17,11 @@ and a temp store. They never open Bluetooth, the real store or the credential fi
 
 ## Demo mode
 
-Demo mode is the default. `HUAWEI_DESKTOP_DEMO=0` starts a live build instead; the
-`set_demo_mode` command switches at runtime. The startup seed runs once per process (the demo
-database is in a fresh temp directory), so the screens open with 30 days of simulated data.
+The app starts live. `HUAWEI_DESKTOP_DEMO=1` starts the simulator instead; any other value, or the
+variable being unset, means the real watch, so a misspelt flag never silently shows demo data. The
+`set_demo_mode` command switches at runtime, and the Watch settings screen has the same switch. The
+startup seed runs once per process (the demo database is in a fresh temp directory), so the screens
+open with 30 days of simulated data.
 
 To run only the backend without Bluetooth, use the example binding exporter:
 

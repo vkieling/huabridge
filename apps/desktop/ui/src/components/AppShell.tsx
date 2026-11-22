@@ -7,7 +7,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
 import type { AppActions } from "../app-context";
@@ -33,6 +33,7 @@ import {
   IconWorkouts,
 } from "./icons";
 import { SyncDialog } from "./SyncDialog";
+import { Pill } from "./ui";
 
 const NAV: { group: string; items: { to: string; label: string; icon: typeof IconToday; end?: boolean }[] }[] = [
   {
@@ -81,6 +82,11 @@ export default function AppShell() {
     queryKey: keys.connection,
     queryFn: () => dataSource.connection(),
   });
+  const demo = useQuery({
+    queryKey: keys.demo,
+    queryFn: () => dataSource.demoStatus(),
+  });
+  const demoOn = demo.data?.enabled === true;
 
   const screenTitle = useMemo(
     () => TITLES.find((entry) => entry.match.test(location.pathname))?.title ?? "Fit Reader",
@@ -176,6 +182,11 @@ export default function AppShell() {
           </div>
           {nav}
           <div className="sidebar-foot">
+            {demoOn ? (
+              <Link className="demo-pill" to="/settings" title="Demo data · open Settings to switch back">
+                <Pill tone="accent">Demo data</Pill>
+              </Link>
+            ) : null}
             <div className="device-row">
               <span
                 className="device-dot"
@@ -194,7 +205,9 @@ export default function AppShell() {
               </div>
             </div>
             <p className="sidebar-note">
-              Synthetic data · no watch is contacted. Reads only; writes are not supported for this model.
+              {demoOn
+                ? "Synthetic data from the simulator · no watch is contacted."
+                : "Live watch · reads only; writes are not supported for this model."}
             </p>
           </div>
         </aside>

@@ -17,6 +17,7 @@ import type {
   CapabilityReport,
   ConnectionSnapshot,
   DaySummary,
+  DemoStatus,
   DeviceInfo,
   DeviceSummary,
   IsoDate,
@@ -137,6 +138,14 @@ export const tauriSource: DataSource = {
 
   onConnectionChange(listener: (snapshot: ConnectionSnapshot) => void): () => void {
     return subscribe(events.connectionChange.listen, listener);
+  },
+
+  async demoStatus(): Promise<DemoStatus> {
+    return call(commands.demoStatus());
+  },
+
+  async setDemoMode(enabled: boolean): Promise<DemoStatus> {
+    return call(commands.setDemoMode(enabled));
   },
 
   async startSync(request: SyncRequest): Promise<SyncRun> {

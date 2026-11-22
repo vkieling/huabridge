@@ -27,13 +27,23 @@ use crate::opener::{Mode, SessionSetup};
 use crate::queries;
 use crate::time;
 
-/// Environment variable that starts the app in demo mode. Defaults to demo; set it to `0` for a
-/// live build.
+/// Environment variable that turns the simulator on. The app is live by default; only the exact
+/// value `1` selects demo mode.
 pub const DEMO_ENV: &str = "HUAWEI_DESKTOP_DEMO";
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
 /// Pause between live area connections; the simulator does not need one.
 pub const LIVE_AREA_PAUSE: Duration = Duration::from_millis(500);
+
+/// Interprets the value of [`DEMO_ENV`].
+///
+/// Demo mode is opt-in and only the exact value `1` enables it. An unset variable, `0`, `true`,
+/// an empty string and every other value mean live: a misspelt flag must never quietly point the
+/// app at the simulator when the user expected their watch.
+#[must_use]
+pub fn demo_from_env(value: Option<&str>) -> bool {
+    value == Some("1")
+}
 
 /// One redacted line to append to the trace ring.
 pub struct TraceLine<'a> {
@@ -76,17 +86,20 @@ struct Inner {
 }
 
 impl AppState {
-    /// Builds the state from the environment: demo mode unless `HUAWEI_DESKTOP_DEMO=0`.
+    /// Builds the state from the environment: live mode unless `HUAWEI_DESKTOP_DEMO=1`.
     ///
     /// # Errors
     ///
-    /// [`CommandError`] when the demo workspace or the live store cannot be created.
+    /// [`CommandError`] when demo mode is requested and its workspace or database cannot be
+    /// created. A live build never fails here: when the real store or the credential file cannot
+    /// be opened, the state still starts live and the first command reports the error through its
+    /// own path. Falling back to the simulator would show demo data as if it were the watch's.
     pub fn new() -> CommandResult<Self> {
-        let demo = std::env::var(DEMO_ENV).map_or(true, |value| value != "0");
-        let now = time::now_iso();
+        let demo = demo_from_env(std::env::var(DEMO_ENV).ok().as_deref());
         if demo {
             let workspace = DemoWorkspace::open()?;
             let database = workspace.open_database()?;
+            let now = time::now_iso();
             Ok(Self {
                 inner: Mutex::new(Inner {
                     mode: Mode::Demo,
@@ -104,33 +117,51 @@ impl AppState {
                 }),
             })
         } else {
-            let database = Database::open_default()?;
-            let credentials = FileCredentialStore::from_environment()
-                .map_err(|error| CommandError::Demo(error.to_string()))?;
-            Ok(Self {
-                inner: Mutex::new(Inner {
-                    mode: Mode::Live,
-                    demo: None,
-                    database: Some(Arc::new(Mutex::new(database))),
-                    live_credentials: Some(Arc::new(credentials)),
-                    device_address: String::new(),
+            Ok(Self::live())
+        }
+    }
+
+    /// The live state: the real store and credential file where they open, and an empty slot where
+    /// they do not.
+    fn live() -> Self {
+        let now = time::now_iso();
+        let database = match Database::open_default() {
+            Ok(database) => Some(Arc::new(Mutex::new(database))),
+            Err(error) => {
+                tracing::warn!(%error, "the live store could not be opened; live mode starts without it");
+                None
+            }
+        };
+        let credentials = match FileCredentialStore::from_environment() {
+            Ok(store) => Some(Arc::new(store)),
+            Err(error) => {
+                tracing::warn!(%error, "the credential file could not be opened; pairing and reading stay unavailable");
+                None
+            }
+        };
+        Self {
+            inner: Mutex::new(Inner {
+                mode: Mode::Live,
+                demo: None,
+                database,
+                live_credentials: credentials,
+                device_address: String::new(),
+                device_name: "No watch".to_owned(),
+                connection: ConnectionSnapshot {
+                    phase: ConnectionPhase::Disconnected,
+                    device_id: None,
                     device_name: "No watch".to_owned(),
-                    connection: ConnectionSnapshot {
-                        phase: ConnectionPhase::Disconnected,
-                        device_id: None,
-                        device_name: "No watch".to_owned(),
-                        since: now,
-                        detail: "No Bluetooth link".to_owned(),
-                        battery_percent: None,
-                        charging: false,
-                    },
-                    trace: VecDeque::new(),
-                    trace_seq: 0,
-                    cancel: None,
-                    battery: None,
+                    since: now,
+                    detail: "No Bluetooth link".to_owned(),
+                    battery_percent: None,
                     charging: false,
-                }),
-            })
+                },
+                trace: VecDeque::new(),
+                trace_seq: 0,
+                cancel: None,
+                battery: None,
+                charging: false,
+            }),
         }
     }
 
@@ -193,6 +224,10 @@ impl AppState {
 
     /// Switches mode, creating the stores for the new mode.
     ///
+    /// Leaving demo mode is the one path that can fail without changing anything: the caller gets
+    /// the store or credential error and the app stays on the mode it was on, so a failed switch is
+    /// never displayed as a live app.
+    ///
     /// # Errors
     ///
     /// [`CommandError`] when the demo workspace or the live store cannot be opened.
@@ -214,7 +249,7 @@ impl AppState {
         } else {
             let database = Arc::new(Mutex::new(Database::open_default()?));
             let credentials = FileCredentialStore::from_environment()
-                .map_err(|error| CommandError::Demo(error.to_string()))?;
+                .map_err(|error| CommandError::Credentials(error.to_string()))?;
             let mut inner = self.lock();
             inner.mode = Mode::Live;
             inner.demo = None;
@@ -502,5 +537,23 @@ fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
         detail: "Demo mode · in-process simulator".to_owned(),
         battery_percent: Some(93),
         charging: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::demo_from_env;
+
+    #[test]
+    fn only_the_exact_value_one_starts_demo_mode() {
+        // The app is live by default: an unset variable and every other spelling mean the watch.
+        assert!(!demo_from_env(None));
+        assert!(!demo_from_env(Some("0")));
+        assert!(!demo_from_env(Some("true")));
+        assert!(!demo_from_env(Some("")));
+        assert!(!demo_from_env(Some("yes")));
+        assert!(!demo_from_env(Some(" 1")));
+
+        assert!(demo_from_env(Some("1")));
     }
 }

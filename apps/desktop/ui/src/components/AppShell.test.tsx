@@ -1,0 +1,58 @@
+/**
+ * The shell's demo marker: a persistent pill only while the simulator is the data source.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import type { ConnectionSnapshot, DemoStatus } from "../data/types";
+import { keys } from "../lib/keys";
+import AppShell from "./AppShell";
+
+const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
+const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
+
+const CONNECTION: ConnectionSnapshot = {
+  phase: "disconnected",
+  deviceId: null,
+  deviceName: "No watch",
+  since: "2026-11-22T16:38:00+01:00",
+  detail: "No Bluetooth link",
+  batteryPercent: null,
+  charging: false,
+};
+
+function render(status: DemoStatus): string {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.connection, CONNECTION);
+  client.setQueryData(keys.demo, status);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/"]}>
+        <AppShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("AppShell demo indicator", () => {
+  it("shows the demo pill and links it to Settings while demo is on", () => {
+    const markup = render(DEMO);
+
+    expect(markup).toContain("Demo data");
+    expect(markup).toContain('href="/settings"');
+    expect(markup).toContain("Synthetic data from the simulator");
+  });
+
+  it("shows no demo pill when live", () => {
+    const markup = render(LIVE);
+
+    expect(markup).not.toContain("Demo data");
+    expect(markup).not.toContain("Synthetic data from the simulator");
+    expect(markup).toContain("Live watch · reads only");
+  });
+});

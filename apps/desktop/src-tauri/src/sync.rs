@@ -9,6 +9,7 @@
 //! reports the areas that finished before the cancel.
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
@@ -37,6 +38,42 @@ pub trait SyncObserver: Send + Sync {
     fn connection(&self, snapshot: &ConnectionSnapshot);
     /// One redacted trace line.
     fn trace(&self, event: &crate::dto::TraceEvent);
+}
+
+/// Shortest spacing between two per-record progress events of one sync.
+///
+/// Readers emit one message per record, which is hundreds of events per area; the dialog only needs
+/// a handful per second. Area boundaries and reconnect notices always go through.
+pub const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
+
+/// Rate limit for the per-record progress events one sync sends to the frontend.
+///
+/// Only [`FetchEvent::Message`] goes through it: `AreaStarted`/`AreaFinished` change the area list
+/// and messages containing `reconnecting` explain a pause, so both bypass it. The rule is pure and
+/// takes the instant as a parameter, which keeps the unit test independent of wall-clock timing.
+struct ProgressThrottle {
+    interval: Duration,
+    last: Option<Instant>,
+}
+
+impl ProgressThrottle {
+    fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            last: None,
+        }
+    }
+
+    /// Records `now` and returns whether a message may be published.
+    fn allow(&mut self, now: Instant) -> bool {
+        match self.last {
+            Some(last) if now.saturating_duration_since(last) < self.interval => false,
+            _ => {
+                self.last = Some(now);
+                true
+            }
+        }
+    }
 }
 
 /// Runs one sync and returns its history row.
@@ -137,6 +174,8 @@ pub async fn start_sync(
         started_at: started_at.clone(),
         areas: Arc::clone(&areas_state),
         stage: Arc::clone(&stage),
+        running: None,
+        throttle: ProgressThrottle::new(PROGRESS_THROTTLE),
     };
 
     let mut opener = WatchOpener::new(setup);
@@ -449,6 +488,9 @@ struct ProgressSink {
     started_at: String,
     areas: Arc<Mutex<Vec<AreaProgress>>>,
     stage: Arc<Mutex<String>>,
+    /// The area between `AreaStarted` and `AreaFinished`; its line carries the record messages.
+    running: Option<Area>,
+    throttle: ProgressThrottle,
 }
 
 impl ProgressSink {
@@ -463,7 +505,9 @@ impl ProgressSink {
         }
     }
 
-    fn emit(&mut self, stage: String) {
+    /// Publishes one stage line. The trace ring always sees it; the dialog only when `force`, or
+    /// when the throttle allows another per-record update.
+    fn emit(&mut self, stage: String, force: bool) {
         *lock(&self.stage) = stage.clone();
         let event = self.state.push_trace(crate::state::TraceLine {
             direction: TraceDirection::Event,
@@ -476,7 +520,9 @@ impl ProgressSink {
             keys: Vec::new(),
         });
         self.observer.trace(&event);
-        self.observer.sync_progress(&self.snapshot(stage));
+        if force || self.throttle.allow(Instant::now()) {
+            self.observer.sync_progress(&self.snapshot(stage));
+        }
     }
 
     fn set_area(&self, area: Area, state: AreaState, message: Option<String>) {
@@ -486,26 +532,55 @@ impl ProgressSink {
             entry.message = message;
         }
     }
+
+    /// Replaces the running area's message, keeping its state.
+    fn set_message(&self, area: Area, message: Option<String>) {
+        let mut areas = lock(&self.areas);
+        if let Some(entry) = areas.iter_mut().find(|entry| entry.area == area.name()) {
+            entry.message = message;
+        }
+    }
+
+    /// The running area's latest line, kept when the area fails.
+    fn area_message(&self, area: Area) -> Option<String> {
+        lock(&self.areas)
+            .iter()
+            .find(|entry| entry.area == area.name())
+            .and_then(|entry| entry.message.clone())
+    }
 }
 
 impl FetchProgressSink for ProgressSink {
     fn event(&mut self, event: FetchEvent) {
         match event {
             FetchEvent::AreaStarted(area) => {
+                self.running = Some(area);
                 self.set_area(area, AreaState::Running, None);
-                self.emit(format!("Reading {}", time::area_label(area.name())));
+                self.emit(format!("Reading {}", time::area_label(area.name())), true);
             }
             FetchEvent::Message(message) => {
-                self.emit(message);
+                if let Some(area) = self.running {
+                    self.set_message(area, Some(message.clone()));
+                }
+                // A reconnect explains a stall; it must not wait for the throttle window.
+                let reconnect = message.contains("reconnecting");
+                self.emit(message, reconnect);
             }
             FetchEvent::AreaFinished { area, status } => {
+                self.running = None;
                 let state = match status {
                     AreaStatus::Ok => AreaState::Done,
                     AreaStatus::Skipped => AreaState::Skipped,
                     AreaStatus::Error => AreaState::Failed,
                 };
-                self.set_area(area, state, None);
-                self.emit(format!("Finished {}", time::area_label(area.name())));
+                // A finished area keeps its last line only as the failure reason.
+                let message = if state == AreaState::Failed {
+                    self.area_message(area)
+                } else {
+                    None
+                };
+                self.set_area(area, state, message);
+                self.emit(format!("Finished {}", time::area_label(area.name())), true);
             }
         }
     }
@@ -524,4 +599,254 @@ fn fraction(areas: &[AreaProgress]) -> f64 {
         })
         .sum();
     (score / areas.len() as f64).min(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    /// Keeps every progress snapshot and trace line a sink publishes.
+    struct Recorder {
+        progress: StdMutex<Vec<SyncProgress>>,
+        traces: StdMutex<Vec<crate::dto::TraceEvent>>,
+    }
+
+    impl Recorder {
+        fn new() -> Self {
+            Self {
+                progress: StdMutex::new(Vec::new()),
+                traces: StdMutex::new(Vec::new()),
+            }
+        }
+
+        fn progress(&self) -> Vec<SyncProgress> {
+            self.progress
+                .lock()
+                .expect("progress recorder")
+                .iter()
+                .cloned()
+                .collect()
+        }
+
+        fn last(&self) -> SyncProgress {
+            self.progress().pop().expect("one published snapshot")
+        }
+
+        fn published(&self) -> usize {
+            self.progress().len()
+        }
+
+        fn traces(&self) -> usize {
+            self.traces.lock().expect("trace recorder").len()
+        }
+    }
+
+    impl SyncObserver for Recorder {
+        fn sync_progress(&self, progress: &SyncProgress) {
+            self.progress
+                .lock()
+                .expect("progress recorder")
+                .push(progress.clone());
+        }
+
+        fn connection(&self, _snapshot: &ConnectionSnapshot) {}
+
+        fn trace(&self, event: &crate::dto::TraceEvent) {
+            self.traces
+                .lock()
+                .expect("trace recorder")
+                .push(event.clone());
+        }
+    }
+
+    /// A sink over a demo state, with the throttle interval the test needs.
+    fn sink(interval: Duration) -> (ProgressSink, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder::new());
+        let observer: Arc<dyn SyncObserver> = recorder.clone();
+        let areas = Area::ALL
+            .iter()
+            .map(|area| AreaProgress {
+                area: area.name().to_owned(),
+                label: time::area_label(area.name()).to_owned(),
+                state: AreaState::Pending,
+                records: None,
+                message: None,
+            })
+            .collect::<Vec<_>>();
+        let sink = ProgressSink {
+            state: Arc::new(AppState::demo().expect("demo state")),
+            observer,
+            run_id: "sync-test".to_owned(),
+            started_at: "2026-11-22T16:00:00+01:00".to_owned(),
+            areas: Arc::new(Mutex::new(areas)),
+            stage: Arc::new(Mutex::new(String::new())),
+            running: None,
+            throttle: ProgressThrottle::new(interval),
+        };
+        (sink, recorder)
+    }
+
+    fn area(progress: &SyncProgress, name: Area) -> &AreaProgress {
+        progress
+            .areas
+            .iter()
+            .find(|entry| entry.area == name.name())
+            .expect("the area is listed")
+    }
+
+    #[test]
+    fn record_messages_land_on_the_running_area_and_are_throttled() {
+        // An hour between publications: the second message cannot pass the throttle in this test.
+        let (mut sink, recorder) = sink(Duration::from_secs(3_600));
+
+        sink.event(FetchEvent::AreaStarted(Area::Activity));
+        let after_start = recorder.published();
+        assert_eq!(after_start, 1, "the area change is always published");
+        assert_eq!(
+            area(&recorder.last(), Area::Activity).state,
+            AreaState::Running
+        );
+        assert_eq!(area(&recorder.last(), Area::Activity).message, None);
+
+        sink.event(FetchEvent::Message("step record 1/321".to_owned()));
+        assert_eq!(recorder.published(), after_start + 1);
+        let first = recorder.last();
+        assert_eq!(
+            area(&first, Area::Activity).message.as_deref(),
+            Some("step record 1/321")
+        );
+        assert_eq!(first.stage, "step record 1/321");
+
+        sink.event(FetchEvent::Message("step record 2/321".to_owned()));
+        assert_eq!(
+            recorder.published(),
+            after_start + 1,
+            "the second record inside the window is not published"
+        );
+        assert_eq!(
+            area(&recorder.last(), Area::Activity).message.as_deref(),
+            Some("step record 1/321"),
+            "the published snapshot still holds the last allowed line"
+        );
+        // The sink itself moved on, so the next allowed snapshot shows record 2.
+        assert_eq!(
+            sink.areas
+                .lock()
+                .expect("areas")
+                .iter()
+                .find(|entry| entry.area == Area::Activity.name())
+                .and_then(|entry| entry.message.as_deref()),
+            Some("step record 2/321")
+        );
+        assert_eq!(recorder.traces(), 3, "the trace ring still sees every line");
+    }
+
+    #[test]
+    fn a_reconnect_message_bypasses_the_throttle() {
+        let (mut sink, recorder) = sink(Duration::from_secs(3_600));
+        sink.event(FetchEvent::AreaStarted(Area::Activity));
+        sink.event(FetchEvent::Message("step record 1/9".to_owned()));
+        let before = recorder.published();
+
+        sink.event(FetchEvent::Message(
+            "connection ended after 12 items (budget); reconnecting to resume".to_owned(),
+        ));
+
+        assert_eq!(
+            recorder.published(),
+            before + 1,
+            "a reconnect notice is published even inside the window"
+        );
+        assert_eq!(
+            area(&recorder.last(), Area::Activity).message.as_deref(),
+            Some("connection ended after 12 items (budget); reconnecting to resume")
+        );
+    }
+
+    #[test]
+    fn a_finished_area_keeps_its_last_line_only_when_it_failed() {
+        let (mut sink, recorder) = sink(Duration::from_secs(3_600));
+
+        sink.event(FetchEvent::AreaStarted(Area::Files));
+        sink.event(FetchEvent::Message("file GPS_2026_11_21.fit".to_owned()));
+        let before = recorder.published();
+        sink.event(FetchEvent::AreaFinished {
+            area: Area::Files,
+            status: AreaStatus::Error,
+        });
+        assert_eq!(
+            recorder.published(),
+            before + 1,
+            "the area change is published despite the throttle"
+        );
+        let failed = recorder.last();
+        assert_eq!(area(&failed, Area::Files).state, AreaState::Failed);
+        assert_eq!(
+            area(&failed, Area::Files).message.as_deref(),
+            Some("file GPS_2026_11_21.fit"),
+            "a failed area keeps its last line as the reason"
+        );
+
+        sink.event(FetchEvent::AreaStarted(Area::Sleep));
+        sink.event(FetchEvent::Message("sleep record 1/2".to_owned()));
+        sink.event(FetchEvent::AreaFinished {
+            area: Area::Sleep,
+            status: AreaStatus::Ok,
+        });
+        let done = recorder.last();
+        assert_eq!(area(&done, Area::Sleep).state, AreaState::Done);
+        assert_eq!(
+            area(&done, Area::Sleep).message,
+            None,
+            "a finished area drops its progress line"
+        );
+    }
+
+    #[test]
+    fn the_throttle_allows_one_event_per_window() {
+        let start = Instant::now();
+        let mut throttle = ProgressThrottle::new(PROGRESS_THROTTLE);
+
+        assert!(throttle.allow(start), "the first message always goes out");
+        assert!(!throttle.allow(start + Duration::from_millis(99)));
+        assert!(throttle.allow(start + Duration::from_millis(100)));
+        assert!(!throttle.allow(start + Duration::from_millis(150)));
+        assert!(throttle.allow(start + Duration::from_millis(200)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_demo_sync_still_finishes_every_area() {
+        let recorder = Arc::new(Recorder::new());
+        let observer: Arc<dyn SyncObserver> = recorder.clone();
+        let state = Arc::new(AppState::demo().expect("demo state"));
+
+        let run = seed_demo(state, observer).await.expect("demo seed");
+
+        assert!(run.ok, "every area must settle in the demo: {run:?}");
+        assert_eq!(run.areas.len(), Area::ALL.len());
+        for area in &run.areas {
+            // The synthetic Fit 4 has no contacts service, so that area is skipped with a reason;
+            // every other area must finish.
+            if area.area == Area::Contacts.name() {
+                assert_eq!(area.state, AreaState::Skipped, "area {area:?}");
+                assert!(area.message.is_some(), "a skipped area explains itself");
+            } else {
+                assert_eq!(area.state, AreaState::Done, "area {area:?}");
+            }
+            assert!(area.records.is_some(), "area {area:?} has no record count");
+        }
+        assert!(
+            run.areas
+                .iter()
+                .filter(|area| area.state == AreaState::Done)
+                .count()
+                > Area::ALL.len() - 2
+        );
+        assert!(run.records > 0);
+        // The area list the dialog watched reached every area too.
+        let last = recorder.last();
+        assert!(last.fraction >= 1.0, "fraction {}", last.fraction);
+        assert!(recorder.published() > Area::ALL.len());
+    }
 }

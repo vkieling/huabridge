@@ -10,6 +10,7 @@ import type {
   CapabilityReport,
   ConnectionSnapshot,
   DaySummary,
+  DemoStatus,
   DeviceInfo,
   DeviceSummary,
   IsoDate,
@@ -38,6 +39,14 @@ export interface DataSource {
   connection(): Promise<ConnectionSnapshot>;
   /** Fires when the link state changes. Returns an unsubscribe function. */
   onConnectionChange(listener: (snapshot: ConnectionSnapshot) => void): () => void;
+  /** Whether reads come from the simulator or the watch. */
+  demoStatus(): Promise<DemoStatus>;
+  /**
+   * Switches between the simulator and the watch. Enabling demo seeds its throwaway store when it
+   * is empty; the caller must invalidate its queries afterwards, because every screen now reads a
+   * different store.
+   */
+  setDemoMode(enabled: boolean): Promise<DemoStatus>;
 
   /* sync */
   startSync(request: SyncRequest): Promise<SyncRun>;

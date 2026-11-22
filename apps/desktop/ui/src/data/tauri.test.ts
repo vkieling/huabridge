@@ -209,6 +209,22 @@ describe("tauriSource", () => {
     );
   });
 
+  it("switches the demo source through the generated bindings", async () => {
+    mocks.invoke.mockResolvedValue({
+      enabled: true,
+      label: "Simulator · demo data",
+      directory: "/tmp/huawei-desktop-demo-example",
+    });
+    const status = await tauriSource.setDemoMode(true);
+    expect(status.enabled).toBe(true);
+    expect(status.label).toBe("Simulator · demo data");
+    expect(mocks.invoke).toHaveBeenCalledWith("set_demo_mode", { enabled: true }, undefined);
+
+    mocks.invoke.mockResolvedValue({ enabled: false, label: "Live watch", directory: "" });
+    expect((await tauriSource.demoStatus()).enabled).toBe(false);
+    expect(mocks.invoke).toHaveBeenCalledWith("demo_status", undefined, undefined);
+  });
+
   it("turns a rejected command into a DataSourceError", async () => {
     mocks.invoke.mockRejectedValue("the watch did not answer");
     await expect(tauriSource.capabilities()).rejects.toThrow("the watch did not answer");
