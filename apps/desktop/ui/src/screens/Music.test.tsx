@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import type { MusicLibrary } from "../data/types";
 import { keys } from "../lib/keys";
-import Music from "./Music";
+import Music, { formatSpace } from "./Music";
 
 const LIBRARY: MusicLibrary = {
   tracks: [
@@ -22,7 +22,7 @@ const LIBRARY: MusicLibrary = {
   playlists: [{ name: "Morning", tracks: 2 }],
   formats: ["mp3", "wav", "aac", "sbc"],
   maxTracks: 200,
-  availableSpaceKb: 4_198,
+  availableSpaceMb: 4_198,
   frameCount: 2,
   synced: true,
   readAt: "2026-11-22T16:38:00+01:00",
@@ -52,7 +52,7 @@ describe("Music screen", () => {
     expect(markup).toContain("glass_harbour.mp3");
     expect(markup).toContain("MP3");
     expect(markup).toContain("2 tracks");
-    expect(markup).toContain("4.1 MB");
+    expect(markup).toContain("4.1 GB");
   });
 
   it("offers a sync when the music area has not been read", () => {
@@ -62,7 +62,7 @@ describe("Music screen", () => {
       playlists: [],
       formats: [],
       maxTracks: null,
-      availableSpaceKb: null,
+      availableSpaceMb: null,
       frameCount: 0,
       synced: false,
     });
@@ -84,5 +84,18 @@ describe("Music screen", () => {
     expect(markup).toContain("No tracks on the watch");
     expect(markup).toContain("No playlists");
     expect(markup).not.toContain("Music has not been read");
+  });
+});
+
+describe("formatSpace", () => {
+  it("formats megabytes as MB below a gigabyte and as GB above it", () => {
+    expect(formatSpace(820)).toBe("820 MB");
+    expect(formatSpace(1_434)).toBe("1.4 GB");
+    expect(formatSpace(4_198)).toBe("4.1 GB");
+    expect(formatSpace(1_024)).toBe("1.0 GB");
+  });
+
+  it("says so when the watch did not report free space", () => {
+    expect(formatSpace(null)).toBe("Not reported");
   });
 });

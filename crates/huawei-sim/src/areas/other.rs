@@ -64,8 +64,9 @@ pub const APP_BUILD_TYPE: &str = "user";
 
 /// Music frames the observed Fit 4 reports: nothing is stored (`docs/data/fit4-observed.md`).
 pub const MUSIC_FRAME_COUNT: u16 = 0;
-/// Free music space reported by `25/04`.
-pub const MUSIC_AVAILABLE_SPACE: u32 = 1_048_576;
+/// Free music space reported by `25/04`, in megabytes (the tag `02` unit Gadgetbridge prints with
+/// `music_huawei_device_info`, "Watch storage: %2$d MB").
+pub const MUSIC_AVAILABLE_SPACE: u32 = 4_198;
 /// Format bits reported by `25/04`: mp3, aac, wav and flac.
 pub const MUSIC_FORMAT_BITS: u8 = 0x0f;
 /// Music slots reported by `25/04`.

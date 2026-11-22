@@ -625,9 +625,9 @@ pub struct MusicStorage {
     pub tracks: u32,
     /// Playlists and their track counts.
     pub playlists: Vec<PlaylistInfo>,
-    /// Free space in kilobytes.
+    /// Free space in megabytes, the `25/04` tag `02` unit.
     #[specta(type = specta_typescript::Number)]
-    pub available_space_kb: i64,
+    pub available_space_mb: i64,
 }
 
 /// One playlist.
@@ -668,9 +668,9 @@ pub struct MusicLibrary {
     /// Maximum number of tracks the watch accepts.
     #[specta(type = Option<specta_typescript::Number>)]
     pub max_tracks: Option<i64>,
-    /// Free space in kilobytes, when reported.
+    /// Free space in megabytes, when reported. The `25/04` tag `02` value is already in MB.
     #[specta(type = Option<specta_typescript::Number>)]
-    pub available_space_kb: Option<i64>,
+    pub available_space_mb: Option<i64>,
     /// Number of track pages the watch announced.
     #[specta(type = specta_typescript::Number)]
     pub frame_count: i64,

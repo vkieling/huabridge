@@ -9,7 +9,7 @@ function library(): MusicLibrary {
     playlists: [],
     formats: ["mp3", "wav", "aac"],
     maxTracks: 100,
-    availableSpaceKb: 4_096,
+    availableSpaceMb: 4_096,
     frameCount: 0,
     synced: true,
     readAt: "2026-11-22T16:38:00+01:00",
@@ -31,9 +31,21 @@ describe("musicUploadProblem", () => {
   });
 
   it("rejects a file larger than the reported free space", () => {
-    const small = { ...library(), availableSpaceKb: 1 };
-    expect(musicUploadProblem("track.mp3", 1_025, small)).toBe(
-      "This file is 2 KB, larger than the watch's 1 KB of free space.",
+    const full = { ...library(), availableSpaceMb: 0 };
+    expect(musicUploadProblem("track.mp3", 1_025, full)).toBe(
+      "This file is 2 KB, larger than the watch's 0 MB of free space.",
+    );
+  });
+
+  it("compares the file against megabytes, not kilobytes", () => {
+    // The watch reports its free space in MB; a 4-digit value is gigabytes, not kilobytes.
+    const roomy = { ...library(), availableSpaceMb: 4_198 };
+    expect(musicUploadProblem("track.mp3", 860 * 1024, roomy)).toBeNull();
+
+    const tight = { ...library(), availableSpaceMb: 1 };
+    expect(musicUploadProblem("track.mp3", 1_024 * 1_024, tight)).toBeNull();
+    expect(musicUploadProblem("track.mp3", 1_024 * 1_024 + 1, tight)).toBe(
+      "This file is 1025 KB, larger than the watch's 1 MB of free space.",
     );
   });
 

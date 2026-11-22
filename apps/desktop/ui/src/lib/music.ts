@@ -4,7 +4,8 @@
  * It mirrors `music_upload_problem` in `apps/desktop/src-tauri/src/lib.rs`, which runs before the
  * command opens a watch session. Gadgetbridge does the same check in
  * `HuaweiInstallHandler.checkMediaCompatibility`: the extension must be in the `25/04` format list,
- * the file must fit the reported space and the watch must have a free track slot.
+ * the file must fit the reported space (the watch reports megabytes, not bytes) and the watch must
+ * have a free track slot.
  */
 
 import type { MusicLibrary } from "../data/types";
@@ -35,9 +36,9 @@ export function musicUploadProblem(
     return `This watch does not accept ${extension} files (supported: ${supported})`;
   }
 
-  if (library.availableSpaceKb !== null && fileSize > library.availableSpaceKb * 1024) {
+  if (library.availableSpaceMb !== null && fileSize > library.availableSpaceMb * 1024 * 1024) {
     const fileKb = Math.ceil(fileSize / 1024);
-    return `This file is ${fileKb} KB, larger than the watch's ${library.availableSpaceKb} KB of free space.`;
+    return `This file is ${fileKb} KB, larger than the watch's ${library.availableSpaceMb} MB of free space.`;
   }
 
   if (library.maxTracks !== null && library.tracks.length >= library.maxTracks) {

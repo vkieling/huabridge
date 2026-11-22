@@ -373,7 +373,9 @@ pub const MUSIC_NOT_READ: &str =
 /// Port of `HuaweiInstallHandler.checkMediaCompatibility` and the `valid` test in
 /// `validateInstallation`: the file extension must be in the `25/04` format list, the file must fit
 /// the reported free space and the watch must have a free track slot. The message for an
-/// unsupported extension is the one the Music screen also prints.
+/// unsupported extension is the one the Music screen also prints. The free-space check is this
+/// port's own addition: `25/04` tag `02` is megabytes (`music_huawei_device_info`,
+/// "Watch storage: %2$d MB"), so the comparison scales it to bytes.
 #[must_use]
 fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary) -> Option<String> {
     if !library.synced {
@@ -394,13 +396,13 @@ fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary)
             "This watch does not accept {extension} files (supported: {supported})"
         ));
     }
-    if let Some(free_kb) = library.available_space_kb
-        && let Ok(free_kb) = u64::try_from(free_kb)
-        && file_size > free_kb.saturating_mul(1024)
+    if let Some(free_mb) = library.available_space_mb
+        && let Ok(free_mb) = u64::try_from(free_mb)
+        && file_size > free_mb.saturating_mul(1024).saturating_mul(1024)
     {
         let file_kb = file_size.saturating_add(1023) / 1024;
         return Some(format!(
-            "This file is {file_kb} KB, larger than the watch's {free_kb} KB of free space."
+            "This file is {file_kb} KB, larger than the watch's {free_mb} MB of free space."
         ));
     }
     if let Some(max_tracks) = library.max_tracks
@@ -730,7 +732,7 @@ mod tests {
             playlists: Vec::new(),
             formats: vec!["mp3".to_owned(), "wav".to_owned(), "aac".to_owned()],
             max_tracks: Some(100),
-            available_space_kb: Some(4_096),
+            available_space_mb: Some(4_096),
             frame_count: 0,
             synced: true,
             read_at: "2026-11-22T16:38:00+01:00".to_owned(),
@@ -769,12 +771,39 @@ mod tests {
     }
 
     #[test]
-    fn a_file_larger_than_the_reported_space_is_refused() {
+    fn four_digit_megabytes_leave_room_for_a_short_track() {
+        // The real watch reports its free space in MB; a 4-digit value is not 4 KB.
         let mut library = library();
-        library.available_space_kb = Some(1);
+        library.available_space_mb = Some(4_198);
         assert_eq!(
-            music_upload_problem("track.mp3", 1_025, &library).as_deref(),
-            Some("This file is 2 KB, larger than the watch's 1 KB of free space.")
+            music_upload_problem("track.mp3", 860 * 1024, &library),
+            None
+        );
+        assert_eq!(
+            music_upload_problem("track.mp3", 4_198 * 1024 * 1024, &library),
+            None
+        );
+    }
+
+    #[test]
+    fn zero_megabytes_refuses_any_file() {
+        // A full watch reports 0 MB and no file fits.
+        let mut library = library();
+        library.available_space_mb = Some(0);
+        assert_eq!(
+            music_upload_problem("track.mp3", 860 * 1024, &library).as_deref(),
+            Some("This file is 860 KB, larger than the watch's 0 MB of free space.")
+        );
+    }
+
+    #[test]
+    fn a_file_larger_than_the_reported_megabytes_is_refused() {
+        let mut library = library();
+        library.available_space_mb = Some(1);
+        assert_eq!(music_upload_problem("track.mp3", 1_025, &library), None);
+        assert_eq!(
+            music_upload_problem("track.mp3", 1024 * 1024 + 1, &library).as_deref(),
+            Some("This file is 1025 KB, larger than the watch's 1 MB of free space.")
         );
     }
 
