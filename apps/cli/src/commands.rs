@@ -222,6 +222,9 @@ pub async fn probe(
     if verbose {
         eprintln!("Connecting…");
     }
+    // `probe` never authenticates, so `prepare_session` never runs: resolve the paired name from
+    // the helper's local device list instead of the `Unknown device` placeholder.
+    let device_name = resolved_device_name(backend).await;
     let link = backend.open_link().await?;
     let crate::backend::Link { transport, _helper } = link;
     let mut channel = Channel::new(transport, backend.timeout(), Intent::Probe);
@@ -242,10 +245,7 @@ pub async fn probe(
         CliError::failure(format!("the reply summary did not serialize: {error}"))
     })?;
     let mut result = Map::new();
-    result.insert(
-        "device".to_owned(),
-        Value::String(backend.device_name().to_owned()),
-    );
+    result.insert("device".to_owned(), Value::String(device_name.clone()));
     result.insert(
         "address".to_owned(),
         Value::String(normalize_address(backend.address())),
@@ -273,8 +273,7 @@ pub async fn probe(
         .unwrap_or_else(|| Value::Object(Map::new()));
     emit(&result, json, || {
         println!(
-            "Device: {} ({})",
-            backend.device_name(),
+            "Device: {device_name} ({})",
             normalize_address(backend.address())
         );
         println!("Huawei service: found");
