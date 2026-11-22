@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: [
         .executable(name: "huawei-fit", targets: ["HuaweiFitCLI"]),
+        .executable(name: "huawei-bt-helper", targets: ["HuaweiBTHelper"]),
         .library(name: "HuaweiWatchCore", targets: ["HuaweiWatchCore"]),
         .library(name: "HuaweiWatchData", targets: ["HuaweiWatchData"]),
     ],
@@ -40,6 +41,15 @@ let package = Package(
         .executableTarget(
             name: "HuaweiFitCLI",
             dependencies: ["HuaweiWatchCore", "HuaweiWatchData", "HuaweiWatchMacBT"]
+        ),
+        /// NDJSON Bluetooth Classic helper process (`docs/helper-protocol.md`).
+        .executableTarget(
+            name: "HuaweiBTHelper",
+            dependencies: ["HuaweiWatchCore", "HuaweiWatchMacBT"],
+            linkerSettings: [
+                .linkedFramework("IOBluetooth"),
+                .linkedFramework("CoreBluetooth"),
+            ]
         ),
         .testTarget(
             name: "HuaweiFitCLITests",
