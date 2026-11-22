@@ -19,6 +19,7 @@ use huawei_session::fetch::{
     fetch_areas,
 };
 use huawei_store::records::SyncOutcome;
+use huawei_transport::Discovery as _;
 
 use crate::dto::{
     AreaProgress, AreaState, ConnectionPhase, ConnectionSnapshot, SyncProgress, SyncRequest,
@@ -27,6 +28,7 @@ use crate::dto::{
 use crate::error::{CommandError, CommandResult};
 use crate::opener::WatchOpener;
 use crate::persist::{persist_report, record_area};
+use crate::queries;
 use crate::state::{AppState, LIVE_AREA_PAUSE};
 use crate::time;
 
@@ -90,7 +92,7 @@ pub async fn start_sync(
 ) -> CommandResult<SyncRun> {
     let areas = requested_areas(&request.areas)?;
     let demo = state.is_demo();
-    let (current_address, current_name) = state.current_device();
+    let (current_address, _) = state.current_device();
     let address = if demo {
         huawei_sim::transport::SIM_ADDRESS.to_owned()
     } else if request.device_id.is_empty() {
@@ -101,19 +103,40 @@ pub async fn start_sync(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
-    let stored_name = state
-        .with_database(|database| Ok(database.device(&address)?.and_then(|record| record.name)))
+    let stored = state
+        .with_database(|database| Ok(database.device(&address)?))
         .ok()
-        .flatten()
-        .or_else(|| {
-            (!current_name.is_empty() && current_name != "No watch").then(|| current_name.clone())
-        })
-        .unwrap_or_else(|| time::mask_address(&address));
+        .flatten();
+    // The helper's paired-device name is what the user sees in macOS, the stored name is the last
+    // one a run resolved, and the masked address is the last resort. The product model stays in the
+    // record's `model` field and never stands in for the name.
+    let paired = if demo {
+        None
+    } else {
+        paired_device_name(&address).await
+    };
     let device_name = if demo {
         crate::demo::DEMO_DEVICE_NAME.to_owned()
     } else {
-        stored_name
+        queries::device_name(
+            paired.as_deref(),
+            stored.as_ref().and_then(|record| record.name.as_deref()),
+            stored.as_ref().and_then(|record| record.model.as_deref()),
+            &address,
+        )
     };
+    if !demo && device_name != time::mask_address(&address) {
+        // Keep the record's name in step with what the shell shows, and record a first sighting.
+        let mut record = huawei_store::records::DeviceRecord::new(address.clone());
+        record.name = Some(device_name.clone());
+        record.last_seen = Some(Utc::now().timestamp());
+        if let Ok(database) = state.database() {
+            let guard = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _ = guard.upsert_device(&record);
+        }
+    }
     state.select_device(&address, &device_name);
 
     let setup = state.session_setup(&address, &device_name)?;
@@ -348,6 +371,22 @@ pub fn demo_store_is_empty(state: &AppState) -> bool {
                 .is_none())
         })
         .unwrap_or(true)
+}
+
+/// The Bluetooth name the helper's paired-device list reports for `address`.
+///
+/// The system list is where macOS keeps the name the user sees (`HUAWEI WATCH FIT 4-…`), which the
+/// device document does not carry. A helper failure is not a sync failure: the caller falls back to
+/// the stored name and then the masked address.
+async fn paired_device_name(address: &str) -> Option<String> {
+    let helper = huawei_transport::swift_helper::process::SwiftHelper::spawn_resolved()
+        .await
+        .ok()?;
+    let devices = helper.discovery().paired_devices().await.ok()?;
+    devices
+        .into_iter()
+        .find(|device| device.address.eq_ignore_ascii_case(address))
+        .and_then(|device| device.name)
 }
 
 fn window_for(

@@ -861,6 +861,28 @@ pub struct SyncRun {
     pub note: Option<String>,
 }
 
+/// The last finished run of one area, from the store.
+///
+/// The sleep and workouts screens use it to tell "never synced" from "synced, but empty": the
+/// per-run log only keeps the newest runs, while `sync_runs` holds every area's last outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AreaSyncStatus {
+    /// Area name from `types.ts`.
+    pub area: String,
+    /// Display label.
+    pub label: String,
+    /// Finish of the last run, ISO 8601; `None` when the area never finished a run.
+    pub finished_at: Option<String>,
+    /// `ok`, `skipped` or `error`; `None` before the first run.
+    pub outcome: Option<String>,
+    /// Records the last run stored.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub records: Option<i64>,
+    /// Error or skip reason of the last run.
+    pub message: Option<String>,
+}
+
 /* --------------------------------------------------------------------- trace */
 
 /// Direction of one trace line.

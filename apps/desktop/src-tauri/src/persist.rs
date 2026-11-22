@@ -355,6 +355,7 @@ fn persist_sleep(database: &Database, device_address: &str, value: &Value) -> Co
                 .map(|period| SleepPeriod {
                     type_name: period.type_name,
                     type_code: period.type_code,
+                    is_sleep: None,
                     start: period.start,
                     start_iso: period.start_iso,
                     minutes: period.minutes,
@@ -495,11 +496,82 @@ fn persist_device(
     let mut record = DeviceRecord::new(device_address);
     record.last_seen = Some(captured_at);
     if let Some(product) = doc.product_information {
-        record.name = product.device_name;
-        record.model = product.product_model;
+        // `deviceName` in the device document is the product model on the Fit 4 (`SYA-B19`), not
+        // the Bluetooth name the user sees. Keep the model in `model` and leave `name` for the
+        // name the helper's paired-device list returns; only a value that is not the model can be
+        // a real name.
+        let model = product.product_model;
+        record.name = product
+            .device_name
+            .filter(|name| !name.is_empty() && model.as_deref() != Some(name.as_str()));
+        record.model = model;
         record.serial = product.serial_number;
         record.firmware = product.software_version.or(product.hardware_version);
     }
     database.upsert_device(&record)?;
     Ok(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEVICE: &str = "AA:BB:CC:DD:EE:FF";
+
+    fn device_document(device_name: &str, product_model: &str) -> Value {
+        serde_json::json!({
+            "productInformation": {
+                "deviceName": device_name,
+                "productModel": product_model,
+                "serialNumber": "EXAMPLE00000001",
+                "softwareVersion": "1.0.0"
+            }
+        })
+    }
+
+    #[test]
+    fn the_device_documents_product_model_never_becomes_the_stored_name() {
+        let database = Database::open_in_memory().expect("database");
+        persist_device(
+            &database,
+            DEVICE,
+            &device_document("SYA-B19", "SYA-B19"),
+            1_700_000_000,
+        )
+        .expect("persist");
+
+        let record = database.device(DEVICE).expect("read").expect("device");
+        assert_eq!(record.model.as_deref(), Some("SYA-B19"));
+        assert_eq!(record.name, None, "the product model is not a name");
+
+        // A name resolved from the helper's paired-device list survives the next device sync.
+        let mut named = DeviceRecord::new(DEVICE);
+        named.name = Some("HUAWEI WATCH FIT 4-EXAMPLE".to_owned());
+        database.upsert_device(&named).expect("name");
+        persist_device(
+            &database,
+            DEVICE,
+            &device_document("SYA-B19", "SYA-B19"),
+            1_700_000_100,
+        )
+        .expect("persist again");
+        let record = database.device(DEVICE).expect("read").expect("device");
+        assert_eq!(record.name.as_deref(), Some("HUAWEI WATCH FIT 4-EXAMPLE"));
+        assert_eq!(record.last_seen, Some(1_700_000_100));
+    }
+
+    #[test]
+    fn a_device_name_that_differs_from_the_model_is_kept() {
+        let database = Database::open_in_memory().expect("database");
+        persist_device(
+            &database,
+            DEVICE,
+            &device_document("HUAWEI WATCH FIT 4-EXAMPLE", "SYA-B19"),
+            1_700_000_000,
+        )
+        .expect("persist");
+        let record = database.device(DEVICE).expect("read").expect("device");
+        assert_eq!(record.name.as_deref(), Some("HUAWEI WATCH FIT 4-EXAMPLE"));
+        assert_eq!(record.model.as_deref(), Some("SYA-B19"));
+    }
 }
