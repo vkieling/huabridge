@@ -68,12 +68,13 @@ final class DataReaderTests: XCTestCase {
         // bitmap1: steps + kcal + heart rate (single byte)
         var data = Data([0x02 | 0x04 | 0x40])
         data.append(contentsOf: [0x00, 0x64]) // steps 100
-        data.append(contentsOf: [0x00, 0x05]) // kcal 5
+        data.append(contentsOf: [0x13, 0x88]) // 5000 millicalories = 5 kcal
         data.append(0x5a)                     // hr 90
         var sample: [String: Any] = ["t": 1]
         HuaweiActivityReader.decodeStepSample(data, into: &sample)
         XCTAssertEqual(sample["steps"] as? Int, 100)
-        XCTAssertEqual(sample["kcal"] as? Int, 5)
+        XCTAssertEqual(sample["kcal"] as? Double, 5)
+        XCTAssertEqual(sample["kcalRaw"] as? Int, 5_000)
         XCTAssertEqual(sample["hr"] as? Int, 90)
         XCTAssertNil(sample["m"])
     }

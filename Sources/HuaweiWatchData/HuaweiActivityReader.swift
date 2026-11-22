@@ -147,7 +147,11 @@ public enum HuaweiActivityReader {
                 guard let value = take(width) else { return }
                 switch bit {
                 case 0x02: sample["steps"] = value
-                case 0x04: sample["kcal"] = value
+                case 0x04:
+                    // The Fit 4 stores millicalories here (13 680 for a 12 km/h minute is
+                    // 13.68 kcal; resting minutes are ~1 000). Gadgetbridge records the raw number.
+                    sample["kcal"] = Double(value) / 1_000
+                    sample["kcalRaw"] = value
                 case 0x08: sample["m"] = value
                 case 0x40: sample["hr"] = value
                 default: break

@@ -18,7 +18,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 | Area | Result |
 |---|---|
 | `device` | Product info and battery read **only when sent encrypted** (see quirks); battery 93 %, firmware/model/serial/region present |
-| `activity` | 304 per-minute records for 7 days, totals present; samples include steps/calories/distance/HR |
+| `activity` | 303 per-minute records for 7 days; steps/HR/SpO₂ plausible (10 080 samples, HR 45–174, SpO₂ 94–99). Calories arrive in millicalories (13 680 during a 12 km/h minute) and are scaled to kcal |
 | `sleep` | 97 basic records / 260 periods in 30 days. Stage codes seen: 1 (233), 3 (22), 2 (5). Gadgetbridge only names 6/7 |
 | `workouts` | 43 workouts in 30 days, `newSteps = true`. A 21.3 km run: `maxMET` 969101 → **VO₂max 51.76 ml/kg/min** |
 | `alarms` | 0 event alarms; smart alarm not advertised |
