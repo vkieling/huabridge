@@ -44,6 +44,12 @@ impl WatchError {
     /// `docs/data/fit4-observed.md` treats it as "no workouts" for a very wide range.
     pub const WINDOW_TOO_WIDE: Self = Self(0x0001_e079);
 
+    /// The watch has no data for the requested file and window.
+    ///
+    /// Observed 2026-11-22 on the Fit 4 for `sequence_data` with a 30-day window; treated as no
+    /// data, so the legacy `sleep_state.bin` fallback runs (`docs/data/files.md`).
+    pub const NO_DATA: Self = Self(0x0002_3281);
+
     /// The raw numeric code.
     #[must_use]
     pub const fn code(self) -> u32 {

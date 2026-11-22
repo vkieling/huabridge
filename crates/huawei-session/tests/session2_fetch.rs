@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use huawei_devices::DeviceProfile;
 use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
+use huawei_proto::codec::encoding::WatchError;
 use huawei_proto::crypto::primitives::AuthToken;
 use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
 use huawei_proto::message::Message;
@@ -160,6 +161,8 @@ enum Poison {
     /// off the wire; on the default dataset the files area initialises `sequence_data` first and
     /// `rrisqi_data.bin` second (ECG is gated off).
     NthFileInit(usize),
+    /// Answer the first `2C/01` init on the connection with the given `7f` code.
+    FirstFileInitCode(u32),
 }
 
 impl Poison {
@@ -175,6 +178,11 @@ impl Poison {
                 0x2c,
                 0x01,
                 Tlv::encode(&[TlvField::new(0x7f, 0x0001_E079_u32.to_be_bytes())]),
+            ),
+            Self::FirstFileInitCode(code) => Message::new(
+                0x2c,
+                0x01,
+                Tlv::encode(&[TlvField::new(0x7f, code.to_be_bytes())]),
             ),
         };
         encode_frames(&message, 1022)
@@ -236,6 +244,7 @@ impl Transport for PoisonTransport {
                 }
                 is_init && self.file_inits == ordinal
             }
+            Some(Poison::FirstFileInitCode(_)) => is_file_init_request(bytes),
             None => false,
         };
         if hit && let Some(poison) = self.poison.take() {
@@ -1449,4 +1458,68 @@ async fn a_zero_budget_downloads_one_file_per_connection() {
         "{opened} connections for {files} files: the preamble cost too many connections"
     );
     assert_no_violations(&budgeted);
+}
+
+/// The Fit 4's "nothing for this window" rejection of `sequence_data` is not a link failure.
+///
+/// Live on 2026-11-22 the `2C/01` init for the sleep dictionary answered `7f = 0x00023281`. The
+/// rejection text stays in `sleep`, and the legacy `sleep_state.bin` fallback runs exactly as it
+/// did for `FileTransferError::NoData` before the `7f` check existed.
+#[tokio::test]
+async fn a_rejected_dictionary_init_keeps_the_legacy_sleep_fallback() {
+    let mut opener = SimOpener::new(Scenario::Default).poisoning(
+        Area::Files,
+        Poison::FirstFileInitCode(WatchError::NO_DATA.code()),
+    );
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let files = area_json(&report, Area::Files);
+    assert_eq!(
+        files["sleep"]["error"],
+        "The watch rejected 2C/01 (0x00023281)."
+    );
+    assert!(
+        files.get("sleepLegacy").is_some(),
+        "the rejected dictionary must fall back to sleep_state.bin"
+    );
+    assert_eq!(
+        opened_for(&opener, Area::Files),
+        1,
+        "a no-data rejection is not a session limit"
+    );
+    assert_no_violations(&opener);
+}
+
+/// A `0x000186A4` refusal of the same init is a session limit, so the area reconnects.
+#[tokio::test]
+async fn a_session_refusal_on_the_dictionary_init_stays_resumable() {
+    let mut opener = SimOpener::new(Scenario::Default).poisoning(
+        Area::Files,
+        Poison::FirstFileInitCode(WatchError::SESSION_TOO_LONG.code()),
+    );
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let files = area_json(&report, Area::Files);
+    assert_eq!(files["sleep"]["header"]["dictID"], TRU_SLEEP_DICT_ID);
+    assert!(
+        files.get("sleepLegacy").is_none(),
+        "a session refusal must be retried, not turned into the legacy fallback"
+    );
+    assert!(
+        opened_for(&opener, Area::Files) > 1,
+        "the refusal must be retried on a fresh connection"
+    );
+    assert_no_violations(&opener);
 }

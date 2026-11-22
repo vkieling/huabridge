@@ -15,7 +15,8 @@
 //! - quirk 4: the dictionary contains only stale nights, so the `07/0D` records from the sleep
 //!   area are kept as well (the caller runs both areas);
 //! - quirk 7: an old workout's PDR file answers `2C/01` without a file id, so that workout reports
-//!   `pdrError` while its GPS file still downloads;
+//!   `pdrError` while its GPS file still downloads (not reproduced live after 2026-11-22; the
+//!   earlier observation was most likely the `0x000186A4` session refusal);
 //! - the old-sync `0A/05` packet numbering starts at zero for every block while the Swift client
 //!   keeps one expected number, so a second block of `sleep_state.bin` fails with a packet-number
 //!   mismatch. That failure is the documented fallback failure and is reported, not fixed.
@@ -278,7 +279,7 @@ pub struct WorkoutFiles {
     /// Parsed PDR track.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdr: Option<PdrTrack>,
-    /// PDR download/parse failure text; the documented missing-file-id quirk lands here.
+    /// PDR download/parse failure text; the historical missing-file-id observation lands here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdr_error: Option<String>,
 }
@@ -572,7 +573,7 @@ async fn read_dictionary_sleep(
     {
         Ok(data) => data,
         Err(error) if error.is_transport() => return Err(error),
-        Err(AreaError::Transfer(error)) if is_empty_dictionary(&error) => {
+        Err(error) if is_empty_dictionary(&error) => {
             return Ok((SubRead::error(error.to_string()), true));
         }
         Err(error) => return Ok((SubRead::error(error.to_string()), false)),
@@ -636,10 +637,17 @@ async fn read_dictionary_sleep(
 }
 
 /// True when a dictionary transfer failed in a way that makes the legacy file worth trying.
-fn is_empty_dictionary(error: &FileTransferError) -> bool {
+///
+/// `NoData`, a transfer that stopped after zero bytes, and a non-resumable `0x7f` rejection of the
+/// dictionary request all mean the watch has nothing for the window: the Fit 4 answered the
+/// `sequence_data` init with `7f = 0x00023281` on 2026-11-22 (`docs/data/fit4-observed.md`). A
+/// session refusal (`0x000186A4`) is resumable, is returned before this check, and must stay a
+/// reconnect rather than a fallback.
+fn is_empty_dictionary(error: &AreaError) -> bool {
     match error {
-        FileTransferError::NoData => true,
-        FileTransferError::Incomplete { received, .. } => *received == 0,
+        AreaError::Transfer(FileTransferError::NoData) => true,
+        AreaError::Transfer(FileTransferError::Incomplete { received, .. }) => *received == 0,
+        AreaError::Watch { .. } => true,
         _ => false,
     }
 }
@@ -1136,18 +1144,47 @@ impl SubRead<LegacySleep> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use huawei_proto::codec::encoding::WatchError;
 
     #[test]
     fn only_an_empty_transfer_falls_back_to_the_legacy_sleep_file() {
-        assert!(is_empty_dictionary(&FileTransferError::NoData));
-        assert!(is_empty_dictionary(&FileTransferError::Incomplete {
-            expected: 100,
-            received: 0
+        assert!(is_empty_dictionary(&AreaError::Transfer(
+            FileTransferError::NoData
+        )));
+        assert!(is_empty_dictionary(&AreaError::Transfer(
+            FileTransferError::Incomplete {
+                expected: 100,
+                received: 0
+            }
+        )));
+        assert!(!is_empty_dictionary(&AreaError::Transfer(
+            FileTransferError::Incomplete {
+                expected: 100,
+                received: 40
+            }
+        )));
+        assert!(!is_empty_dictionary(&AreaError::Transfer(
+            FileTransferError::MissingFileId
+        )));
+    }
+
+    #[test]
+    fn a_rejected_dictionary_init_counts_as_empty_but_a_session_refusal_does_not() {
+        // The Fit 4 answered the `sequence_data` init with this code on 2026-11-22.
+        let rejected = AreaError::Watch {
+            code: WatchError::NO_DATA.code(),
+            request: "2C/01".to_owned(),
+        };
+        assert!(is_empty_dictionary(&rejected));
+        // Any other non-session rejection means the same: nothing for this window.
+        assert!(is_empty_dictionary(&AreaError::Watch {
+            code: 0x0001_E079,
+            request: "2C/01".to_owned(),
         }));
-        assert!(!is_empty_dictionary(&FileTransferError::Incomplete {
-            expected: 100,
-            received: 40
-        }));
-        assert!(!is_empty_dictionary(&FileTransferError::MissingFileId));
+
+        // A session refusal is resumable and is returned before the fallback decision.
+        let refused = AreaError::SessionTooLong(WatchError::SESSION_TOO_LONG.code());
+        assert!(refused.is_resumable());
+        assert!(!is_empty_dictionary(&refused));
     }
 }
