@@ -1481,6 +1481,31 @@ select.input {
   text-align: right;
 }
 
+.coverage div {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.coverage div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.coverage div:first-child {
+  padding-top: 0;
+}
+
+.coverage dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coverage dd {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 /* ------------------------------------------------------------------- charts */
 
 .chart {
@@ -1656,39 +1681,48 @@ select.input {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 16px;
+  gap: 10px;
 }
 
 .dayband-panel {
   grid-row: 1 / span 2;
 }
 
-.dayband-annotation {
-  position: absolute;
-  top: 0;
-  height: 14px;
-  border-left: 1px solid var(--accent);
-  border-right: 1px solid var(--accent);
+.dayband-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dayband-legend-swatch {
+  width: 18px;
+  height: 9px;
+  flex: none;
   background: var(--accent-soft);
+  border: 1px solid var(--chart-1-40);
 }
 
-.dayband-annotation span {
-  position: absolute;
-  left: 100%;
-  top: -1px;
-  padding-left: 6px;
-  font-size: 11px;
-  line-height: 14px;
-  color: var(--accent-ink);
-  white-space: nowrap;
-}
-
-.dayband-row {
+.dayband-row,
+.dayband-axis-row {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
   gap: 12px;
   align-items: center;
+}
+
+.dayband-plot {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dayband-plot svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .dayband-label {
@@ -1718,8 +1752,8 @@ select.input {
 .dayband-axis {
   display: flex;
   justify-content: space-between;
-  margin-left: 140px;
-  font-size: 11px;
+  gap: 8px;
+  font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2287,9 +2321,18 @@ select.input {
     flex-wrap: wrap;
   }
 
-  .dayband-row {
+  .dayband-row,
+  .dayband-axis-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
+  }
+
+  .dayband-axis-row {
+    gap: 6px;
+  }
+
+  .dayband-axis-spacer {
+    display: none;
   }
 
   .dayband-label {
@@ -2300,10 +2343,6 @@ select.input {
 
   .dayband-hint {
     display: none;
-  }
-
-  .dayband-axis {
-    margin-left: 0;
   }
 
 }

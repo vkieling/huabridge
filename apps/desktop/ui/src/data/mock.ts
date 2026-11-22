@@ -102,13 +102,13 @@ const NOW_MINUTES = 16 * 60 + 38;
 /* ------------------------------------------------------------------- sleep */
 
 const SLEEP_NOTES_DICTIONARY = [
-  "Stage codes 1–3 are this firmware's own; Gadgetbridge names only 6 (light) and 7 (deep), so the raw code is kept.",
-  "Stage start comes from bed time (expanded capability 199) when the night's validData is not −1.",
+  "The watch reports numbered stages rather than names; the rows keep the number it recorded.",
+  "The night starts at the bedtime the watch stored for it.",
 ];
 
 const SLEEP_NOTES_BASIC = [
-  "Basic sleep periods only: 07/0D returned light and deep spans, with no score or efficiency.",
-  "The dictionary file for this night was empty, so 07/0D is the only source.",
+  "Only light and deep spans were available for this night, with no score or efficiency.",
+  "The watch had no detailed record for this night, so only the start and end times were used.",
 ];
 
 function buildStages(
@@ -515,7 +515,7 @@ function buildWorkouts(): BuiltWorkout[] {
       hrMaxBaseline: null,
       notes:
         plan.kind === "poolSwim"
-          ? ["Pool length and stroke fields are read from 17/08; the sample series carries the stroke rate."]
+          ? ["Pool length and stroke counts are part of the workout summary."]
           : [],
     };
     built.push({ summary, detail, date: plan.date });
@@ -577,34 +577,34 @@ const WATCH_SETTINGS: WatchSettingGroup[] = [
   {
     id: "alarms",
     title: "Alarms",
-    description: "Read from the event alarms on the watch (08/03). The smart alarm is not advertised.",
+    description: "Read from the alarms stored on the watch.",
     rows: [
       { label: "Alarm 1", value: "06:45, on" },
       { label: "Alarm 2", value: "08:10, off" },
       { label: "Repeat days", value: "Not set on either alarm" },
-      { label: "Smart alarm", value: "Not supported by this firmware" },
+      { label: "Smart alarm", value: "Not available on this watch" },
     ],
   },
   {
     id: "display",
     title: "Display and watchface",
-    description: "The active face is the one flagged current in the installed list (27/02).",
+    description: "The face the watch marks as current.",
     rows: [
       { label: "Watchface", value: "Digital grid" },
       { label: "Installed faces", value: "18 of 19 slots used" },
       { label: "Screen", value: "408 × 480, 1.82 in" },
-      { label: "Brightness", value: "Not exposed by any read" },
+      { label: "Brightness", value: "Not readable from this watch" },
     ],
   },
   {
     id: "sleep",
     title: "Sleep and sensors",
-    description: "Sensor groups that the reads expose; no threshold is readable.",
+    description: "What the watch reports; thresholds cannot be read.",
     rows: [
-      { label: "TruSleep dictionary sync", value: "On (capability 143)" },
-      { label: "Bed-time support", value: "On (capability 199)" },
+      { label: "Sleep stages", value: "On" },
+      { label: "Bedtime recorded", value: "On" },
       { label: "Blood oxygen", value: "Spot readings only" },
-      { label: "Skin temperature", value: "Not advertised (bit 29 clear)" },
+      { label: "Skin temperature", value: "Not measured by this watch" },
     ],
   },
   {
@@ -615,7 +615,7 @@ const WATCH_SETTINGS: WatchSettingGroup[] = [
       { label: "Music", value: "0 tracks, 1 playlist" },
       { label: "Music space", value: "4.1 MB of 4.2 MB free" },
       { label: "Apps", value: "Calendar, Weather" },
-      { label: "Contacts", value: "Not supported (0x03 absent)" },
+      { label: "Contacts", value: "Not supported by this watch" },
     ],
   },
 ];
@@ -748,14 +748,14 @@ const SYNC_LOG: SyncRun[] = [
     deviceName: "Watch Fit 4",
     records: 288,
     durationMs: 252_000,
-    note: "The dictionary sleep file was stale; 07/0D supplied the night.",
+    note: "The detailed sleep file had no new night; the night came from the start and end times.",
     areas: areaRows([
       { area: "device", state: "done", records: 1 },
       { area: "activity", state: "done", records: 143 },
       { area: "sleep", state: "done", records: 1 },
       { area: "workouts", state: "done", records: 1 },
-      { area: "files", state: "failed", records: 143, message: "0x0001E079 after 3 blocks" },
-      { area: "p2p", state: "skipped", records: 0, message: "No new dictionary flags" },
+      { area: "files", state: "failed", records: 143, message: "The watch stopped answering after 3 blocks" },
+      { area: "p2p", state: "skipped", records: 0, message: "Nothing new to read" },
     ]),
   },
   {
@@ -792,7 +792,7 @@ const SYNC_LOG: SyncRun[] = [
       { area: "activity", state: "done", records: 141 },
       { area: "sleep", state: "done", records: 1 },
       { area: "workouts", state: "done", records: 0 },
-      { area: "files", state: "skipped", records: 0, message: "Empty dictionary file" },
+      { area: "files", state: "skipped", records: 0, message: "No detailed sleep file" },
       { area: "p2p", state: "done", records: 0 },
     ]),
   },
@@ -906,7 +906,7 @@ const CONNECTION: ConnectionSnapshot = {
   deviceId: "dev-fit4-01",
   deviceName: "Watch Fit 4",
   since: "2026-11-22T16:30:00+01:00",
-  detail: "Main RFCOMM channel",
+  detail: "Bluetooth link",
   batteryPercent: 93,
   charging: false,
 };
@@ -1169,7 +1169,7 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked(`Sleep for ${date}`);
     const night = NIGHTS.get(date);
-    if (!night) throw new MockDataError(`No sleep record for ${date}. The dictionary file did not cover that night.`);
+    if (!night) throw new MockDataError(`No sleep record for ${date}. The watch has no night for that date.`);
     return night;
   },
 
@@ -1241,22 +1241,22 @@ export const mockSource: DataSource = {
   async pair(deviceId, onProgress) {
     const stages: PairProgress[] = [
       { stage: "discovering", fraction: 0.08, title: "Finding the watch", detail: "Scanning the paired devices on the main channel." },
-      { stage: "selecting", fraction: 0.2, title: "Opening a channel", detail: `${DEVICES.find((device) => device.id === deviceId)?.name ?? "The watch"} answered SDP.` },
-      { stage: "connecting", fraction: 0.42, title: "Connecting", detail: "RFCOMM channel open; the watch is asking for confirmation on screen." },
-      { stage: "authenticating", fraction: 0.68, title: "Authenticating", detail: "HiChain exchange in progress. Accept the pairing prompt on the watch." },
-      { stage: "capabilities", fraction: 0.88, title: "Reading capabilities", detail: "01/02, 01/03 and 01/37 answered." },
+      { stage: "selecting", fraction: 0.2, title: "Checking the watch", detail: `${DEVICES.find((device) => device.id === deviceId)?.name ?? "The watch"} answered.` },
+      { stage: "connecting", fraction: 0.42, title: "Connecting", detail: "Bluetooth link open; the watch is asking for confirmation on screen." },
+      { stage: "authenticating", fraction: 0.68, title: "Authenticating", detail: "Authenticating. Accept the pairing prompt on the watch." },
+      { stage: "capabilities", fraction: 0.88, title: "Reading the feature list", detail: "The watch answered the feature questions." },
     ];
     for (const stage of stages) {
       onProgress(stage);
       await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 1_500 : 800));
     }
     if (mockMode === "error") {
-      const outcome: PairOutcome = { ok: false, deviceName: null, message: "The watch declined the pairing step (0x000186AA)." };
+      const outcome: PairOutcome = { ok: false, deviceName: null, message: "The watch declined the pairing step." };
       onProgress({ stage: "failed", fraction: 1, title: "Pairing failed", detail: outcome.message ?? "" });
       return outcome;
     }
     const name = DEVICES.find((device) => device.id === deviceId)?.name ?? "Watch Fit 4";
-    onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. Credentials are stored in the file store.` });
+    onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. The credential is stored on this Mac.` });
     return { ok: true, deviceName: name, message: null };
   },
 };

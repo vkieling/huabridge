@@ -144,10 +144,7 @@ export default function Trends() {
             </div>
           )}
           <div className="section">
-            <div className="note-text">
-              A measure with no reading in the window shows a dash; the legends keep the same order as the
-              watch's own fields.
-            </div>
+            <div className="note-text">A measure with no reading in the window shows a dash.</div>
           </div>
         </Panel>
 
@@ -300,8 +297,14 @@ function SeriesBlock({ series }: { series: MetricSeries }) {
           : series.metric === "heartRate"
             ? "Average of the samples the watch recorded while worn; a day with fewer samples is noisier."
             : series.metric === "sleepScore"
-              ? "Nights read from the basic periods only have no score, so the day is left blank."
-              : `Source: ${series.metric === "steps" ? "07/0B per-minute steps" : series.metric === "calories" ? "07/0B millicalories, scaled to kcal" : "07/0B per-minute samples"}.`}
+              ? "Nights with only start and end times have no score, so the day is left blank."
+              : series.metric === "steps"
+                ? "Counted by the watch through the day."
+                : series.metric === "calories"
+                  ? "Estimated from the day's activity."
+                  : series.metric === "distance"
+                    ? "Distance as the watch recorded it through the day."
+                    : "Averaged from the samples the watch recorded."}
       </div>
     </div>
   );

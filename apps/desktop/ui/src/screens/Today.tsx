@@ -65,8 +65,8 @@ export default function Today() {
           <Panel title="What to try">
             <div className="note-text">
               <p>
-                The CLI reads one area at a time and tells the watch which one failed. Open Diagnostics to see the
-                last request and reply, then connect the watch if the session has dropped.
+                The app reads one part of the day at a time and keeps the rest of the screen when one part fails.
+                Open Diagnostics to see the last exchange, then connect the watch if the session has dropped.
               </p>
               <p style={{ marginTop: 8 }}>
                 <Link className="link" to="/diagnostics">
@@ -79,19 +79,19 @@ export default function Today() {
               </p>
             </div>
           </Panel>
-          <Panel title="What this screen needs" note="Activity and sleep areas">
+          <Panel title="What this screen needs" note="Three reads from the watch">
             <dl className="kv">
               <div className="kv-row">
                 <dt>Activity</dt>
-                <dd>Service 0x07</dd>
+                <dd>The day's steps, heart rate and stress</dd>
               </div>
               <div className="kv-row">
                 <dt>Sleep</dt>
-                <dd>Dictionary 700013 or 07/0D</dd>
+                <dd>Last night's stages and score</dd>
               </div>
               <div className="kv-row">
                 <dt>Workouts</dt>
-                <dd>Service 0x17</dd>
+                <dd>The sessions recorded today</dd>
               </div>
             </dl>
           </Panel>
@@ -205,7 +205,7 @@ export default function Today() {
           sub={
             sleep
               ? sleep.score === null
-                ? `${formatMinutes(sleep.asleepMinutes)} · basic periods only`
+                ? `${formatMinutes(sleep.asleepMinutes)} · times only`
                 : `${formatMinutes(sleep.asleepMinutes)} asleep · ${sleep.efficiency}% efficiency`
               : "No night recorded"
           }
@@ -217,7 +217,7 @@ export default function Today() {
           className="dayband-panel"
           title="Through the day"
           note={finding}
-          actions={<span className="panel-note">07/0B per-minute activity</span>}
+          actions={<span className="panel-note">Minute by minute</span>}
           footer={
             <>
               <span>{workoutSpan ? "One workout marked in the band" : "No workout today"}</span>
@@ -262,27 +262,27 @@ export default function Today() {
           {sleep ? (
             <SleepMini summary={summary} />
           ) : (
-            <EmptyState title="No night recorded">The dictionary file and 07/0D both came back empty for this date.</EmptyState>
+            <EmptyState title="No night recorded">The watch has no sleep record for this date.</EmptyState>
           )}
         </Panel>
 
         <Panel title="What these reads cover" note="Limits that show in the numbers">
-          <dl className="kv">
-            <div className="kv-row">
+          <dl className="coverage">
+            <div>
               <dt>Activity</dt>
-              <dd>Per-minute steps, heart rate, SpO₂</dd>
+              <dd>Steps, heart rate and blood oxygen</dd>
             </div>
-            <div className="kv-row">
+            <div>
               <dt>Stress</dt>
-              <dd>Sequence file, unparsed version</dd>
+              <dd>Recorded during the day; some versions cannot be read</dd>
             </div>
-            <div className="kv-row">
+            <div>
               <dt>Sleep</dt>
-              <dd>Codes 1–3, unnamed on this firmware</dd>
+              <dd>This watch numbers its stages instead of naming them</dd>
             </div>
-            <div className="kv-row">
-              <dt>Not advertised</dt>
-              <dd>Skin temperature, ECG</dd>
+            <div>
+              <dt>Not measured</dt>
+              <dd>Skin temperature and ECG</dd>
             </div>
           </dl>
         </Panel>
@@ -291,7 +291,7 @@ export default function Today() {
       <div className="section row cols-2-1">
         <Panel
           title="Recent workouts"
-          note="From 17/08 summaries"
+          note="From the watch's records"
           footer={<PanelLink to="/workouts">All workouts →</PanelLink>}
         >
           {workouts.isError ? (
@@ -299,7 +299,7 @@ export default function Today() {
           ) : workouts.data && workouts.data.length > 0 ? (
             <RecentWorkouts workouts={workouts.data.slice(0, 3)} />
           ) : (
-            <EmptyState title="No workouts in the window">Nothing has come back from 17/07 for the last 30 days.</EmptyState>
+            <EmptyState title="No workouts in the window">The watch has no workouts in the last 30 days.</EmptyState>
           )}
         </Panel>
 
@@ -361,7 +361,7 @@ function SleepMini({ summary }: { summary: DaySummary }) {
       </div>
       <div className="small muted">
         {isoClock(sleep.bedTime)} → {isoClock(sleep.wakeTime)}
-        {sleep.score === null ? " · basic periods only, so no score" : " · dictionary file 700013"}
+        {sleep.score === null ? " · times only, so no score" : " · recorded by the watch"}
       </div>
     </div>
   );

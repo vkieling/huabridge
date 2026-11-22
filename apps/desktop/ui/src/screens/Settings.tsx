@@ -40,13 +40,13 @@ export default function Settings() {
     <>
       <PageHeader
         title="Watch settings"
-        subtitle="What the read commands returned, not an editor. Settings writes are out of scope for this model."
+        subtitle="What the watch reports, not an editor. Settings changes are out of scope for this model."
       />
 
       <div className="notice notice-warning" style={{ marginBottom: 20 }}>
         <div>
-          <strong>Writes not yet supported for this model.</strong> Every watch control below is disabled. The reads
-          can show an alarm, a watchface and the music storage, but no command in this build changes them.
+          <strong>Writes not yet supported for this model.</strong> Every watch control below is disabled. The app can show an alarm,
+          a watchface and the music storage, but cannot change them.
         </div>
       </div>
 
@@ -196,7 +196,7 @@ function NextAlarm({ alarms }: { alarms: AlarmInfo[] }) {
   return (
     <p className="settings-desc">
       Next alarm: <strong>{formatAlarmTime(first.hour, first.minute)}</strong> tomorrow ({formatDayLong(tomorrow)}).
-      The repeat mask is not read by this build.
+      The alarm's repeat days are not read by this build.
     </p>
   );
 }

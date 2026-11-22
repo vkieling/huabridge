@@ -1,6 +1,6 @@
 /**
  * Workouts: the session list with a type filter and a sort, and one line per workout from the
- * 17/08 summary. Identical peer rows are allowed here because the rows are the data; the numbers
+ * summary. Identical peer rows are allowed here because the rows are the data; the numbers
  * are right-aligned tabular figures and the identity column gets the width.
  */
 
@@ -91,10 +91,10 @@ export default function Workouts() {
           all.length > 0
             ? `${all.length} sessions in the last 30 days · ${formatDuration(totalTime)} · ${formatDistance(totalDistance)}. ${
                 all.filter((workout) => workout.hasRoute).length
-              } have a GPS or PDR track.`
-            : "Sessions read from the 17/08 summary."
+              } have a route.`
+            : "Sessions recorded by the watch."
         }
-        freshness={<span className="freshness">New steps on · samples read from 17/0A</span>}
+        freshness={<span className="freshness">Samples read with each session</span>}
       />
 
       <div className="section-head" style={{ marginTop: 0 }}>
@@ -140,8 +140,7 @@ export default function Workouts() {
               </button>
             }
           >
-            17/07 returned no workouts for the last 30 days. A long single session can make the watch reject the
-            window; the reader splits it and tries again.
+            The watch returned no workouts for the last 30 days.
           </EmptyState>
         ) : filtered.length === 0 ? (
           <EmptyState

@@ -185,16 +185,16 @@ describe("sleep stage naming", () => {
   it("names only the two documented basic codes", () => {
     expect(stageLabel(6, "basic")).toBe("Light");
     expect(stageLabel(7, "basic")).toBe("Deep");
-    expect(stageLabel(1, "truSleep")).toBe("Code 1");
-    expect(stageLabel(3, "truSleep")).toBe("Code 3");
-    expect(stageLabel(6, "truSleep")).toBe("Code 6");
+    expect(stageLabel(1, "truSleep")).toBe("Stage 1");
+    expect(stageLabel(3, "truSleep")).toBe("Stage 3");
+    expect(stageLabel(6, "truSleep")).toBe("Stage 6");
   });
 
   it("totals minutes by code and keeps the codes in order", () => {
     const stages: SleepStageRun[] = [
-      { start: "2026-11-21T23:00:00+01:00", end: "2026-11-22T00:30:00+01:00", code: 1, label: "Code 1" },
-      { start: "2026-11-22T00:30:00+01:00", end: "2026-11-22T01:00:00+01:00", code: 2, label: "Code 2" },
-      { start: "2026-11-22T01:00:00+01:00", end: "2026-11-22T01:45:00+01:00", code: 1, label: "Code 1" },
+      { start: "2026-11-21T23:00:00+01:00", end: "2026-11-22T00:30:00+01:00", code: 1, label: "Stage 1" },
+      { start: "2026-11-22T00:30:00+01:00", end: "2026-11-22T01:00:00+01:00", code: 2, label: "Stage 2" },
+      { start: "2026-11-22T01:00:00+01:00", end: "2026-11-22T01:45:00+01:00", code: 1, label: "Stage 1" },
     ];
     const totals = stageTotals(stages);
     expect(totals.map((entry) => entry.code)).toEqual([1, 2]);

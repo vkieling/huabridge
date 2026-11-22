@@ -55,8 +55,8 @@ export default function Sleep() {
         title="Sleep"
         subtitle={
           recordedNights > 0
-            ? `The last 30 nights · ${recordedNights} recorded · ${nights.data?.filter((entry) => entry.score === null).length ?? 0} with basic periods only.`
-            : "The last 30 nights from the dictionary file and the basic 07/0D periods."
+            ? `The last 30 nights · ${recordedNights} recorded · ${nights.data?.filter((entry) => entry.score === null).length ?? 0} with only start and end times.`
+            : "The last 30 nights recorded by the watch."
         }
         freshness={<span className="freshness">Score and stages arrive with each sync</span>}
       />
@@ -76,7 +76,7 @@ export default function Sleep() {
                 </button>
               }
             >
-              Neither the dictionary file nor 07/0D has a night for the last 30 days.
+              The watch has no sleep record for the last 30 nights.
             </EmptyState>
           ) : (
             <div className="list night-list" aria-label="Nights">
@@ -130,7 +130,7 @@ function NightRow({ night, selected }: { night: SleepNight; selected: boolean })
         <div className="list-title">{label}</div>
         <div className="list-sub">
           {isoClock(night.bedTime)} → {isoClock(night.wakeTime)} · {formatMinutes(night.asleepMinutes)}
-          {night.source === "basic" ? " · basic" : ""}
+          {night.source === "basic" ? " · times" : ""}
         </div>
       </div>
       <span className="num" style={{ minWidth: 32, textAlign: "right", fontWeight: 500 }}>
@@ -152,8 +152,8 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
         title={formatDayLong(night.date)}
         note={
           night.source === "dictionary"
-            ? "Dictionary sleep file 700013, stages expanded from the detail records."
-            : "Basic 07/0D periods; no score, efficiency or stage dictionary."
+            ? "Sleep stages from the watch."
+            : "Start and end times only; this night has no score."
         }
         actions={
           <div className="inline">
@@ -178,7 +178,7 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
             label="Score"
             value={night.score === null ? "—" : formatInt(night.score)}
             unit={night.score === null ? undefined : "/ 100"}
-            sub={night.score === null ? "Not in the basic periods" : undefined}
+            sub={night.score === null ? "Not scored on this night" : undefined}
           />
           <Stat label="Asleep" value={formatMinutes(night.asleepMinutes)} />
           <Stat
@@ -195,9 +195,8 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
         </div>
         <div className="notice" style={{ marginTop: 14 }}>
           <div>
-            <strong>Stage codes stay raw where the firmware does not name them.</strong>{" "}
-            Gadgetbridge maps 6 to light and 7 to deep; this unit reports 1, 2 and 3 for TruSleep, so those
-            rows keep the code. Gaps between runs are awake time the firmware does not label.
+            <strong>This watch doesn't name its sleep stages.</strong> The rows show the stage number the
+            watch recorded. Gaps between runs are awake time the watch does not label.
           </div>
         </div>
       </Panel>
@@ -232,7 +231,7 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
           </dl>
         </Panel>
 
-        <Panel title="Where it came from" note={night.source === "dictionary" ? "Dictionary file" : "07/0D basic periods"}>
+        <Panel title="How this night was read" note={night.source === "dictionary" ? "Full record" : "Times only"}>
           <ul className="stack-sm" style={{ margin: 0, paddingLeft: 18 }}>
             {night.notes.map((note) => (
               <li key={note} className="note-text">
@@ -241,8 +240,8 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
             ))}
             <li className="note-text">
               {night.source === "dictionary"
-                ? "Bed time comes from 700013298 when expanded capability 199 is set and the night's validData is not −1."
-                : "Basic periods carry a start and a length only; the score and efficiency fields do not exist on this path."}
+                ? "The bedtime is the one the watch stored with the night."
+                : "This night's record has only a start and a length, so there is no score or efficiency."}
             </li>
           </ul>
           <div style={{ marginTop: 12 }}>

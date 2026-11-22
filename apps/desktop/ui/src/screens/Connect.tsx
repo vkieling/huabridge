@@ -26,10 +26,10 @@ import {
 
 const STEPS: { stage: PairStage; label: string }[] = [
   { stage: "discovering", label: "Find the watch" },
-  { stage: "selecting", label: "Open a channel" },
-  { stage: "connecting", label: "Connect over RFCOMM" },
-  { stage: "authenticating", label: "Authenticate with HiChain" },
-  { stage: "capabilities", label: "Read the capability map" },
+  { stage: "selecting", label: "Check the watch" },
+  { stage: "connecting", label: "Open a Bluetooth link" },
+  { stage: "authenticating", label: "Authenticate" },
+  { stage: "capabilities", label: "Read the feature list" },
   { stage: "done", label: "Ready to sync" },
 ];
 
@@ -84,8 +84,8 @@ export default function Connect() {
     <>
       <PageHeader
         title="Connect a watch"
-        subtitle="One watch at a time. Pairing opens RFCOMM, runs the HiChain exchange and stores a credential; it never writes a setting."
-        freshness={<span className="freshness">No Bluetooth is used while the mock source is selected</span>}
+        subtitle="One watch at a time. Pairing connects, authenticates and stores a credential; it never writes a setting."
+        freshness={<span className="freshness">No Bluetooth is used in this demo</span>}
       />
 
       <div className="row cols-2-1">
@@ -223,8 +223,8 @@ export default function Connect() {
               {outcome?.ok ? (
                 <div className="notice notice-accent">
                   <div>
-                    <strong>{outcome.deviceName ?? "The watch"} is paired.</strong> The credential is in the local file
-                    store. Sync to read the first day, or open the device screen for the capability map.
+                    <strong>{outcome.deviceName ?? "The watch"} is paired.</strong> The credential is stored on this
+                    Mac. Sync to read the first day, or open the device screen for the feature list.
                   </div>
                 </div>
               ) : null}
@@ -257,17 +257,16 @@ export default function Connect() {
         </div>
 
         <div className="stack">
-          <Panel title="What pairing does" note="The flow in docs/fit4-connection-flow.md">
+          <Panel title="What pairing does" note="Step by step">
             <ol className="stack-sm" style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-              <li>Find the watch through the system's paired-device list and its SDP record.</li>
-              <li>Open the main RFCOMM channel. The dual channel is not advertised by this unit.</li>
-              <li>Run the HiChain exchange until the watch shows a confirmation.</li>
-              <li>Send the capability requests: 01/02, 01/03 and 01/37.</li>
-              <li>Store the resulting credential in the local file store, mode 0600.</li>
+              <li>Find the watch through the Mac's Bluetooth list.</li>
+              <li>Open a Bluetooth link to the watch.</li>
+              <li>Authenticate until the watch shows a confirmation.</li>
+              <li>Ask the watch which features it supports.</li>
+              <li>Store the credential on this Mac.</li>
             </ol>
             <p className="note-text" style={{ marginTop: 12 }}>
-              No time, settings, sync, reset or account command is sent during pairing. Every request this build
-              sends is listed in <span className="mono">huawei_proto::policy</span>.
+              Pairing does not change the time, settings, sync state or account on the watch.
             </p>
           </Panel>
 
@@ -288,8 +287,8 @@ export default function Connect() {
 
           <Panel title="Privacy" note="What stays local">
             <p className="note-text">
-              Bluetooth addresses, the account id, serial numbers, nonces, tokens and every health value stay on this
-              machine. The trace prints tags and key names only. Example addresses in this build are fake
+              Bluetooth addresses, the account id, serial numbers and every health value stay on this machine.
+              The diagnostics view never shows values. Example addresses in this build are fake
               (<span className="mono">AA:BB:CC:DD:EE:FF</span>). Today is {isoDateOf(now)}.
             </p>
           </Panel>

@@ -93,8 +93,8 @@ export default function Device() {
           <Panel title="What to try">
             <div className="note-text">
               <p>
-                01/07 and 01/08 must be sent encrypted on this firmware; a plaintext request returns 100010. If the
-                session failed before that, reconnect first.
+                This watch answers its product and battery questions only over an encrypted session. If the session
+                failed before that, reconnect first.
               </p>
               <p style={{ marginTop: 8 }}>
                 <Link className="link" to="/connect">
@@ -107,19 +107,19 @@ export default function Device() {
               </p>
             </div>
           </Panel>
-          <Panel title="What this screen needs" note="Service 0x01">
+          <Panel title="What this screen needs" note="From the watch">
             <dl className="kv">
               <div className="kv-row">
                 <dt>Product info</dt>
-                <dd>01/07, encrypted</dd>
+                <dd>Model, firmware, serial</dd>
               </div>
               <div className="kv-row">
                 <dt>Battery</dt>
-                <dd>01/08, encrypted</dd>
+                <dd>Level and charging state</dd>
               </div>
               <div className="kv-row">
-                <dt>Capabilities</dt>
-                <dd>01/02, 01/03, 01/37</dd>
+                <dt>Features</dt>
+                <dd>What this watch can read</dd>
               </div>
             </dl>
           </Panel>
@@ -188,13 +188,13 @@ export default function Device() {
               </div>
             </div>
             <p className="note-text">
-              The link is read over the main RFCOMM channel. A pair or a sync asks the watch for confirmation; the
-              reads themselves never change a setting.
+              The link runs over Bluetooth. A pair or a sync asks the watch for confirmation; the reads themselves
+              never change a setting.
             </p>
           </div>
         </Panel>
 
-        <Panel title="Identity" note="01/07 product info">
+        <Panel title="Identity" note="Product information">
           <dl className="kv">
             <div className="kv-row">
               <dt>Model</dt>
@@ -230,7 +230,7 @@ export default function Device() {
           note={
             capabilities.data
               ? `${counts.supported} supported · ${counts["not-verified"]} not verified · ${counts["not-supported"]} not supported`
-              : "Reading 01/02, 01/03 and 01/37."
+              : "Reading the watch's feature list."
           }
           actions={<Segmented label="Capability status" value={filter} options={FILTERS} onChange={setFilter} />}
         >
@@ -243,8 +243,7 @@ export default function Device() {
               title="No capability map"
               action={<Link className="btn btn-sm" to="/connect">Connect the watch</Link>}
             >
-              The three capability requests are the first thing a session sends. Without them no reader knows which
-              gates apply.
+              The watch has not said which features it supports. Connect it and read again.
             </EmptyState>
           ) : (
             <>
@@ -347,14 +346,12 @@ export default function Device() {
           )}
         </Panel>
 
-        <Panel title="Expanded capabilities" note="01/37 bitfield">
+        <Panel title="Expanded capabilities" note="Reported by the watch">
           {capabilities.data ? (
             <dl className="kv">
               {capabilities.data.expandedBits.map((bit) => (
                 <div className="kv-row" key={bit.bit}>
-                  <dt>
-                    {bit.name} <span className="mono">bit {bit.bit}</span>
-                  </dt>
+                  <dt>{bit.name}</dt>
                   <dd>
                     <Pill tone={bit.set ? "positive" : "neutral"}>{bit.set ? "Set" : "Clear"}</Pill>
                   </dd>
@@ -365,19 +362,19 @@ export default function Device() {
             <LoadingBlock rows={5} />
           )}
           <p className="note-text" style={{ marginTop: 12 }}>
-            A clear bit is the authority: the reader skips that area instead of sending a request the watch would
-            reject.
+            When the watch does not advertise a feature, the app skips it rather than sending a request the watch
+            would reject.
           </p>
         </Panel>
       </div>
 
       <div className="section">
-        <Panel title="Advertised services" note="01/02, in the capability table's fixed order">
+        <Panel title="Advertised services" note="Names the watch reports">
           {capabilities.data ? (
             <div className="inline" style={{ gap: 8 }}>
               {capabilities.data.services.map((service) => (
                 <span key={service.id} className="pill pill-outline">
-                  <span className="mono">{service.id}</span> {service.name} · {service.commands}
+                  {service.name} · {service.commands} commands
                 </span>
               ))}
             </div>

@@ -357,7 +357,7 @@ export function buildSplits(samples: WorkoutSample[]): WorkoutSplit[] {
 export function stageLabel(code: number, source: "truSleep" | "basic"): string {
   if (source === "basic" && code === 6) return "Light";
   if (source === "basic" && code === 7) return "Deep";
-  return `Code ${code}`;
+  return `Stage ${code}`;
 }
 
 export interface StageTotal {

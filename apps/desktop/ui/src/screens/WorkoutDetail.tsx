@@ -33,7 +33,6 @@ import {
   PageHeader,
   Panel,
   PanelLink,
-  Pill,
 } from "../components/ui";
 
 // The map library is only needed when a route is on screen.
@@ -80,15 +79,14 @@ export default function WorkoutDetail() {
   if (detail.number === 0) {
     return (
       <>
-        <PageHeader title="Workout" subtitle="No session with that id is in the store." />
+        <PageHeader title="Workout" subtitle="This session is not in the last 30 days." />
         <EmptyState title="This workout is not in the store" action={<Link className="btn btn-sm" to="/workouts">Back to the list</Link>}>
-          The id <span className="mono">{id}</span> did not match any 17/08 summary in the last 30 days.
+          The watch has no workout with that reference in the last 30 days.
         </EmptyState>
       </>
     );
   }
 
-  const task = detail.sections.length > 0 ? "session" : "workout";
   const hasSamples = detail.samples.some((sample) => sample.heartRate !== null);
 
   return (
@@ -104,8 +102,7 @@ export default function WorkoutDetail() {
           <>
             {formatDate(isoDateOf(detail.start))} at {isoClock(detail.start)} ·{" "}
             {formatDuration(detail.durationSeconds)}
-            {detail.distanceMeters > 0 ? ` · ${formatDistance(detail.distanceMeters)}` : ""} ·{" "}
-            {task} #{detail.number}
+            {detail.distanceMeters > 0 ? ` · ${formatDistance(detail.distanceMeters)}` : ""}
           </>
         }
         actions={
@@ -121,12 +118,12 @@ export default function WorkoutDetail() {
         <div className="kpi">
           <span className="kpi-label">Distance</span>
           <span className="kpi-value">{detail.distanceMeters > 0 ? formatDistance(detail.distanceMeters) : "—"}</span>
-          <span className="kpi-sub">{detail.hasRoute ? "GPS or PDR track available" : "No track recorded"}</span>
+          <span className="kpi-sub">{detail.hasRoute ? "Route recorded" : "No track recorded"}</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">Time</span>
           <span className="kpi-value">{formatDuration(detail.durationSeconds)}</span>
-          <span className="kpi-sub">17/08 duration</span>
+          <span className="kpi-sub">Total time</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">Pace</span>
@@ -149,7 +146,7 @@ export default function WorkoutDetail() {
         <div className="kpi">
           <span className="kpi-label">Calories</span>
           <span className="kpi-value">{formatInt(detail.kcal)}</span>
-          <span className="kpi-sub">kcal from 17/08</span>
+          <span className="kpi-sub">Active calories</span>
         </div>
         <div className="kpi">
           <span className="kpi-label">VO₂max</span>
@@ -158,7 +155,7 @@ export default function WorkoutDetail() {
             {detail.vo2Max !== null ? <span className="unit">ml/kg/min</span> : null}
           </span>
           <span className="kpi-sub">
-            {detail.vo2MaxBaseline === null ? "maxMET × 3.5 ÷ 65536" : `Same-kind median ${detail.vo2MaxBaseline.toFixed(1)}`}
+            {detail.vo2MaxBaseline === null ? "Estimated by the watch" : `Same-kind median ${detail.vo2MaxBaseline.toFixed(1)}`}
           </span>
         </div>
       </section>
@@ -167,7 +164,6 @@ export default function WorkoutDetail() {
         <Panel
           title="Heart rate"
           note={`${detail.samples.length} samples at the watch's interval · one series, no smoothing.`}
-          actions={<Pill tone="accent">17/0A</Pill>}
         >
           {hasSamples ? (
             <TimeSeriesChart
@@ -184,8 +180,7 @@ export default function WorkoutDetail() {
             />
           ) : (
             <EmptyState title="No sample series for this workout">
-              The summary was read without 17/0A samples (<span className="mono">--no-workout-samples</span>), so
-              only totals and splits are available.
+              This workout was synced without its sample series, so only totals and splits are available.
             </EmptyState>
           )}
         </Panel>
@@ -204,7 +199,7 @@ export default function WorkoutDetail() {
           note={
             detail.splits.length > 0
               ? `${detail.splits.length} splits, last one ${formatDistance(detail.splits[detail.splits.length - 1].distanceMeters)}.`
-              : "17/0C pace points or the sample speed is missing."
+              : "This session has no usable pace data."
           }
         >
           <SplitsBlock splits={detail.splits} />
@@ -238,7 +233,7 @@ export default function WorkoutDetail() {
             </Suspense>
           ) : (
             <EmptyState title="No route for this workout">
-              GPS and PDR files are requested only when 17/07 reports a trajectory flag for this session.
+              The watch stores a route only for sessions that recorded one.
             </EmptyState>
           )}
         </Panel>
@@ -279,8 +274,8 @@ export default function WorkoutDetail() {
               </ul>
             ) : null}
             <p className="note-text">
-              VO₂max is derived from the summary's <span className="mono">maxMET</span>; the watch has no standalone
-              VO₂max request. Distance comes from the 17/08 total, while the splits integrate the sample speed.
+              VO₂max is estimated from the effort the watch recorded; the watch does not report it directly.
+              The distance is the session total, and the splits are measured from the recorded speed.
             </p>
           </div>
         </Panel>
