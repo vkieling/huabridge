@@ -1,1 +1,1405 @@
-//! Connect, authenticate and capability-discovery orchestration. Session-1.
+//! Connect, authenticate and capability-discovery orchestration.
+//!
+//! Port of `WatchConnection.open` (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`),
+//! `WatchConnectionError`, `HuaweiAuthenticationCoordinator.authenticate` and
+//! `HuaweiAuthenticatedConnection` (`macos/Sources/HuaweiWatchCore/HuaweiPairingCoordinator.swift`),
+//! and `HuaweiSameAccountPairingFlow.submitSameAccount`. The sequence is the one documented in
+//! `docs/fit4-connection-flow.md`:
+//!
+//! link parameters → device status → security negotiation → intent choice → B2 state machine →
+//! encrypted capability discovery → account submission (`pair` only).
+//!
+//! The intent is chosen from the credential state, as the Swift CLI does: a verified credential
+//! reconnects, a pending one resumes the bind, nothing stored starts a first bind — and a first
+//! bind runs only when the caller asked for `pair` and confirmed it. `fetch` never binds, never
+//! fetches a PIN and never submits the account.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use thiserror::Error;
+use tokio::time::Instant;
+
+use huawei_devices::profile::DeviceProfile;
+use huawei_proto::ProtoError;
+use huawei_proto::auth::hichain_classic::{
+    self as classic, ClassicError, ClassicFlow, ClassicProgress,
+};
+use huawei_proto::auth::hichain_lite::{LiteError, LiteFlow, LiteProgress};
+use huawei_proto::auth::legacy::{
+    self as legacy_auth, LegacyBondPolicy, LegacyError, LegacyFlow, LegacyProgress,
+};
+use huawei_proto::auth::path::{
+    AuthEvent, AuthPath, AuthenticationMode, PairingIntent, PathError, select,
+};
+use huawei_proto::codec::account::{self, AccountCommandError};
+use huawei_proto::codec::link::{self as link_codec, LinkParameters};
+use huawei_proto::codec::security::{self as security, SecurityError};
+use huawei_proto::crypto::primitives::{AuthToken, SessionKey};
+use huawei_proto::crypto::random::{OsRandom, SecureRandom};
+use huawei_proto::message::Message;
+use huawei_proto::policy::{Area, Intent};
+use huawei_proto::tlv::Tlv;
+use huawei_transport::{Transport, TransportError};
+
+use crate::account::{Account, AccountError};
+use crate::capabilities::{self, DiscoveryError, SessionCapabilities};
+use crate::channel::{Channel, ChannelError, EncryptedChannel, EncryptedRequest, Request};
+use crate::clock::Clock;
+use crate::credentials::{
+    ClientIdentity, CredentialLifecycle, CredentialLifecycleError, CredentialStore,
+    PromotionEvidence,
+};
+
+/// Default per-request deadline, matching the Swift CLI's `--timeout` default.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default overall deadline: the per-request budget plus the 60 s on-watch confirmation window
+/// Gadgetbridge allows (`WatchConnection.open`).
+pub const DEFAULT_OVERALL_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// What the caller asked the session to do.
+///
+/// The Swift CLI models the same choice as two arguments: `allowBind` and the pairing consent flag.
+/// Here the confirmation is part of the intent, so a `Pair` that may not bind cannot be
+/// constructed by accident.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionIntent {
+    /// `pair`: bind when needed and submit the account id.
+    Pair(BindConsent),
+    /// `fetch`: reconnect with a verified credential only.
+    Fetch(Area),
+}
+
+/// Explicit consent for a first bind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindConsent {
+    /// The caller confirmed the same-account pairing prompt.
+    Confirmed,
+    /// The caller refused; a bind is an error, a reconnect is still allowed.
+    Refused,
+}
+
+impl SessionIntent {
+    /// The policy intent every outgoing command is checked against.
+    #[must_use]
+    pub const fn policy_intent(self) -> Intent {
+        match self {
+            Self::Pair(_) => Intent::Pair,
+            Self::Fetch(area) => Intent::Fetch(area),
+        }
+    }
+
+    /// True for a read-only session, which tolerates unsolicited pushes at any point.
+    #[must_use]
+    pub const fn is_read_only(self) -> bool {
+        matches!(self, Self::Fetch(_))
+    }
+
+    /// The CLI name of the intent.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Pair(_) => "pair",
+            Self::Fetch(_) => "fetch",
+        }
+    }
+}
+
+/// A successful stage, named like `HuaweiPairingStage` (`HuaweiPairingCoordinator.swift`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectStage {
+    /// `01/01` link parameters.
+    LinkParameters,
+    /// `01/16` device status.
+    DeviceStatus,
+    /// `01/33` security negotiation.
+    Negotiation,
+    /// The B2 authentication state machine.
+    Authenticating,
+    /// Encrypted capability discovery.
+    Capabilities,
+    /// `1a/05` account submission.
+    AccountSubmission,
+}
+
+impl std::fmt::Display for ConnectStage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl ConnectStage {
+    /// The Swift stage name, used by the CLI's progress lines.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LinkParameters => "linkParameters",
+            Self::DeviceStatus => "deviceStatus",
+            Self::Negotiation => "negotiation",
+            Self::Authenticating => "authenticating",
+            Self::Capabilities => "capabilities",
+            Self::AccountSubmission => "accountSubmitted",
+        }
+    }
+}
+
+/// One structured progress event for the CLI and the desktop app.
+///
+/// Reasons never carry key material: they are the [`ConnectError`] descriptions, which do not
+/// either.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgressEvent {
+    /// A stage started.
+    Started(ConnectStage),
+    /// A stage finished.
+    Finished(ConnectStage),
+    /// A stage failed; the session is unusable.
+    Failed {
+        /// Stage that failed.
+        stage: ConnectStage,
+        /// Redacted explanation.
+        reason: String,
+    },
+}
+
+/// Receives progress events.
+///
+/// Port of the `progress: (String) -> Void` closure of the Swift CLI, made explicit so the
+/// desktop app can forward the stages as Tauri events.
+pub trait ProgressSink: Send {
+    /// Records one event.
+    fn event(&mut self, event: ProgressEvent);
+}
+
+/// A sink that discards every event.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullProgress;
+
+impl ProgressSink for NullProgress {
+    fn event(&mut self, _event: ProgressEvent) {}
+}
+
+impl ProgressSink for Vec<ProgressEvent> {
+    fn event(&mut self, event: ProgressEvent) {
+        self.push(event);
+    }
+}
+
+/// How the session reports the `1a/05` reply.
+///
+/// Port of `PairingClient.pairSameAccount`'s `accountResponse` strings. The reply was never
+/// captured (`docs/fit4-connection-flow.md`, open points), so a well-formed answer is
+/// unclassified, not "accepted".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountResponse {
+    /// The watch answered with a well-formed TLV body.
+    ReceivedButUnclassified,
+    /// Authentication succeeded and the credential is stored; only the reply is missing.
+    SentNoReplyBeforeTimeout,
+}
+
+impl AccountResponse {
+    /// The Swift CLI's JSON value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReceivedButUnclassified => "receivedButUnclassified",
+            Self::SentNoReplyBeforeTimeout => "sentNoReplyBeforeTimeout",
+        }
+    }
+}
+
+/// The result of `1a/05` during a `pair` run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountSubmissionReport {
+    /// What the watch answered.
+    pub response: AccountResponse,
+}
+
+/// The session failed to connect.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum ConnectError {
+    /// No reply arrived for `stage` before its deadline, or the watch dropped the link while a
+    /// reply was outstanding (`phone-busy`).
+    #[error("the watch did not answer {stage} before the deadline")]
+    Timeout {
+        /// Stage that timed out.
+        stage: ConnectStage,
+    },
+    /// The channel failed during `stage`.
+    #[error("{stage}: {detail}")]
+    Channel {
+        /// Stage that failed.
+        stage: ConnectStage,
+        /// Channel failure.
+        detail: ChannelError,
+    },
+    /// The transport failed outside a request.
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+    /// A decoded reply was not valid protocol TLV.
+    #[error("{stage}: {detail}")]
+    Protocol {
+        /// Stage that failed.
+        stage: ConnectStage,
+        /// Protocol failure.
+        detail: ProtoError,
+    },
+    /// The link parameters carried an unusable support type.
+    #[error("Unsupported Huawei authentication support mode 0x{0:02x}.")]
+    UnsupportedSupportType(u8),
+    /// The link parameters carried no support type at all.
+    #[error(
+        "Malformed Huawei authentication response: link-parameters response is missing device support type"
+    )]
+    MissingSupportType,
+    /// The link parameters carried no positive slice size.
+    #[error(
+        "Malformed Huawei authentication response: link-parameters response is missing a positive slice size"
+    )]
+    MissingSliceSize,
+    /// The authentication version is outside `0x01`–`0x04`.
+    #[error("Unsupported Huawei authentication version 0x{0:02x}.")]
+    UnsupportedAuthenticationVersion(u8),
+    /// The encryption method is neither AES-CBC (`0x00`) nor AES-GCM (`0x01`).
+    #[error("Unsupported Huawei encryption method 0x{0:02x}.")]
+    UnsupportedEncryptionMethod(u8),
+    /// The `01/16` device-status or `01/33` negotiation codec failed.
+    #[error("{stage}: {detail}")]
+    Security {
+        /// Stage that failed.
+        stage: ConnectStage,
+        /// Codec failure.
+        detail: SecurityError,
+    },
+    /// The authentication-path selector refused the negotiated pair.
+    #[error(transparent)]
+    Path(#[from] PathError),
+    /// A B2 authentication state machine failed.
+    #[error(transparent)]
+    Authentication(#[from] AuthError),
+    /// The credential lifecycle refused the stored state.
+    #[error(transparent)]
+    Credential(#[from] CredentialLifecycleError),
+    /// The account id could not be resolved.
+    #[error(transparent)]
+    Account(#[from] AccountError),
+    /// The account command codec refused the id or the capabilities.
+    #[error(transparent)]
+    AccountCommand(#[from] AccountCommandError),
+    /// Capability discovery failed.
+    #[error(transparent)]
+    Discovery(#[from] DiscoveryError),
+    /// A first bind was requested without explicit consent.
+    #[error(
+        "Explicit same-account pairing consent is required before sending the account command."
+    )]
+    BindNotConfirmed,
+    /// A `fetch` session has no verified credential.
+    #[error(
+        "No verified credential for this account/watch. Run `pair --confirm-same-account-pair` first; fetch never binds or finishes a pending bind."
+    )]
+    CredentialRequired,
+    /// A reconnect has no stored credential.
+    #[error("This Huawei authentication mode requires a stored credential.")]
+    MissingSecretKey,
+    /// A bind or reconnect had no matching watch id for the chosen credential intent.
+    #[error("the chosen pairing intent cannot run over this authentication path")]
+    IntentPathMismatch,
+}
+
+impl ConnectError {
+    /// The stage the failure belongs to, for the final [`ProgressEvent::Failed`].
+    #[must_use]
+    pub const fn stage(&self) -> ConnectStage {
+        match self {
+            Self::Timeout { stage }
+            | Self::Channel { stage, .. }
+            | Self::Protocol { stage, .. } => *stage,
+            Self::UnsupportedSupportType(_)
+            | Self::MissingSupportType
+            | Self::MissingSliceSize
+            | Self::UnsupportedAuthenticationVersion(_)
+            | Self::UnsupportedEncryptionMethod(_)
+            | Self::Path(_) => ConnectStage::LinkParameters,
+            Self::Security { stage, .. } => *stage,
+            Self::Authentication(_) | Self::Credential(_) | Self::MissingSecretKey => {
+                ConnectStage::Authenticating
+            }
+            Self::Discovery(_) => ConnectStage::Capabilities,
+            Self::Account(_) | Self::AccountCommand(_) => ConnectStage::AccountSubmission,
+            Self::Transport(_) | Self::IntentPathMismatch => ConnectStage::Authenticating,
+            Self::BindNotConfirmed | Self::CredentialRequired => ConnectStage::Negotiation,
+        }
+    }
+}
+
+/// A B2 authentication flow failed.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum AuthError {
+    /// Classic HiChain rejected a step or a peer proof.
+    #[error(transparent)]
+    Classic(#[from] ClassicError),
+    /// Legacy or HiChain Lite rejected a step.
+    #[error(transparent)]
+    Legacy(#[from] LegacyError),
+    /// HiChain Lite rejected a step.
+    #[error(transparent)]
+    Lite(#[from] LiteError),
+}
+
+impl From<ClassicError> for ConnectError {
+    fn from(error: ClassicError) -> Self {
+        Self::Authentication(AuthError::Classic(error))
+    }
+}
+
+impl From<LegacyError> for ConnectError {
+    fn from(error: LegacyError) -> Self {
+        Self::Authentication(AuthError::Legacy(error))
+    }
+}
+
+impl From<LiteError> for ConnectError {
+    fn from(error: LiteError) -> Self {
+        Self::Authentication(AuthError::Lite(error))
+    }
+}
+
+/// Options for [`connect_with`].
+pub struct ConnectOptions<'a> {
+    /// What the caller wants to do.
+    pub intent: SessionIntent,
+    /// Wall clock, used for the request-id sequence.
+    pub clock: &'a dyn Clock,
+    /// Per-watch credential scope; `None` reads the global records.
+    pub device_address: Option<&'a str>,
+    /// Per-request deadline.
+    pub timeout: Duration,
+    /// Deadline for the whole connection.
+    pub overall_timeout: Duration,
+    /// Ask `01/16` before negotiating (`WatchConnection.open` always does).
+    pub device_status_required: bool,
+    /// Phone model string the `01/33` request carries.
+    pub phone_model: &'a str,
+    /// Randomness for PIN/identity/salts/envelope IVs.
+    pub random: Arc<dyn SecureRandom>,
+    /// First HiChain request id; defaults to the clock in milliseconds.
+    pub request_id_start: Option<u64>,
+    /// Whether a legacy bind must run the `01/0f`/`01/0e` exchange.
+    pub legacy_bond_policy: LegacyBondPolicy,
+    /// Progress receiver.
+    pub progress: Option<&'a mut dyn ProgressSink>,
+}
+
+impl<'a> ConnectOptions<'a> {
+    /// The Swift CLI's defaults: 10 s requests, a 90 s overall budget, no device scope, OS
+    /// randomness and no progress sink.
+    #[must_use]
+    pub fn new(intent: SessionIntent, clock: &'a dyn Clock) -> Self {
+        Self {
+            intent,
+            clock,
+            device_address: None,
+            timeout: DEFAULT_TIMEOUT,
+            overall_timeout: DEFAULT_OVERALL_TIMEOUT,
+            device_status_required: true,
+            phone_model: "Mac",
+            random: Arc::new(OsRandom),
+            request_id_start: None,
+            legacy_bond_policy: LegacyBondPolicy::NotRequired,
+            progress: None,
+        }
+    }
+
+    /// Scopes the credentials to one watch address.
+    #[must_use]
+    pub fn with_device_address(mut self, device_address: &'a str) -> Self {
+        self.device_address = Some(device_address);
+        self
+    }
+
+    /// Overrides the per-request deadline.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Overrides the overall deadline.
+    #[must_use]
+    pub fn with_overall_timeout(mut self, overall_timeout: Duration) -> Self {
+        self.overall_timeout = overall_timeout;
+        self
+    }
+
+    /// Replaces the OS random source, for deterministic tests.
+    #[must_use]
+    pub fn with_random(mut self, random: Arc<dyn SecureRandom>) -> Self {
+        self.random = random;
+        self
+    }
+
+    /// Fixes the first HiChain request id.
+    #[must_use]
+    pub fn with_request_id_start(mut self, request_id_start: u64) -> Self {
+        self.request_id_start = Some(request_id_start);
+        self
+    }
+
+    /// Skips `01/16`, for a watch that does not answer it.
+    #[must_use]
+    pub fn without_device_status(mut self) -> Self {
+        self.device_status_required = false;
+        self
+    }
+
+    /// Receives progress events.
+    #[must_use]
+    pub fn with_progress(mut self, progress: &'a mut dyn ProgressSink) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+}
+
+/// Everything a run needs that is not the transport, the profile, the store or the account.
+struct Run<'a> {
+    intent: SessionIntent,
+    device_address: Option<&'a str>,
+    timeout: Duration,
+    overall_timeout: Duration,
+    device_status_required: bool,
+    phone_model: &'a str,
+    random: Arc<dyn SecureRandom>,
+    request_id_start: u64,
+    bond_policy: LegacyBondPolicy,
+}
+
+/// Connects, authenticates and discovers capabilities.
+///
+/// Port of `WatchConnection.open` with `allowBind` implied by the intent. Records are global
+/// (`device_address == None`); use [`connect_device`] or [`connect_with`] for per-watch records.
+///
+/// # Errors
+///
+/// As [`connect_with`].
+pub async fn connect<T: Transport + 'static>(
+    transport: T,
+    profile: &DeviceProfile,
+    store: &dyn CredentialStore,
+    account: &Account,
+    intent: SessionIntent,
+    clock: &dyn Clock,
+) -> Result<AuthenticatedSession, ConnectError> {
+    connect_with(
+        transport,
+        profile,
+        store,
+        account,
+        ConnectOptions::new(intent, clock),
+    )
+    .await
+}
+
+/// Connects with the credentials scoped to one watch address.
+///
+/// # Errors
+///
+/// As [`connect_with`].
+pub async fn connect_device<T: Transport + 'static>(
+    transport: T,
+    device_address: &str,
+    profile: &DeviceProfile,
+    store: &dyn CredentialStore,
+    account: &Account,
+    intent: SessionIntent,
+    clock: &dyn Clock,
+) -> Result<AuthenticatedSession, ConnectError> {
+    connect_with(
+        transport,
+        profile,
+        store,
+        account,
+        ConnectOptions::new(intent, clock).with_device_address(device_address),
+    )
+    .await
+}
+
+/// Connects with full options: deadlines, randomness, request ids and progress.
+///
+/// # Errors
+///
+/// [`ConnectError`] for a policy refusal, a link/frame/timeout failure, a credential rule, an
+/// authentication failure, a capability failure or an account command failure. Every failure
+/// happens before the next command would be written.
+pub async fn connect_with<T: Transport + 'static>(
+    transport: T,
+    profile: &DeviceProfile,
+    store: &dyn CredentialStore,
+    account: &Account,
+    options: ConnectOptions<'_>,
+) -> Result<AuthenticatedSession, ConnectError> {
+    let ConnectOptions {
+        intent,
+        clock,
+        device_address,
+        timeout,
+        overall_timeout,
+        device_status_required,
+        phone_model,
+        random,
+        request_id_start,
+        legacy_bond_policy,
+        mut progress,
+    } = options;
+    let request_id_start = request_id_start
+        .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
+    let run = Run {
+        intent,
+        device_address,
+        timeout,
+        overall_timeout,
+        device_status_required,
+        phone_model,
+        random,
+        request_id_start,
+        bond_policy: legacy_bond_policy,
+    };
+    let result = connect_inner(transport, profile, store, account, run, &mut progress).await;
+    if let Err(error) = &result {
+        emit(
+            &mut progress,
+            ProgressEvent::Failed {
+                stage: error.stage(),
+                reason: error.to_string(),
+            },
+        );
+    }
+    result
+}
+
+async fn connect_inner<T: Transport + 'static>(
+    transport: T,
+    profile: &DeviceProfile,
+    store: &dyn CredentialStore,
+    account: &Account,
+    run: Run<'_>,
+    progress: &mut Option<&mut dyn ProgressSink>,
+) -> Result<AuthenticatedSession, ConnectError> {
+    let deadline = Instant::now() + run.overall_timeout;
+    let lifecycle = CredentialLifecycle::new(store);
+    let identity = lifecycle.ensure_client_identity(run.device_address, run.random.as_ref())?;
+
+    let mut channel = Channel::new(transport, run.timeout, run.intent.policy_intent());
+    channel.set_ignores_unhandled_pushes(run.intent.is_read_only());
+
+    // 1. Link parameters.
+    emit(
+        progress,
+        ProgressEvent::Started(ConnectStage::LinkParameters),
+    );
+    // `codec::link::request()` returns a complete frame; the channel frames messages itself, so
+    // this is the same four empty tags it wraps.
+    let link_request = Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]);
+    let reply = channel
+        .request(
+            Request::new(link_codec::SERVICE, link_codec::COMMAND, &link_request)
+                .with_deadline(deadline),
+        )
+        .await
+        .map_err(|error| stage_channel(ConnectStage::LinkParameters, error))?;
+    let parameters =
+        link_codec::parse_typed(&reply.payload).map_err(|source| ConnectError::Protocol {
+            stage: ConnectStage::LinkParameters,
+            detail: source,
+        })?;
+    let support_type = check_link_parameters(&parameters)?;
+    let slice_size = parameters
+        .slice_size
+        .ok_or(ConnectError::MissingSliceSize)?;
+    channel
+        .set_slice_size(slice_size)
+        .map_err(|error| stage_channel(ConnectStage::LinkParameters, error))?;
+    tracing::debug!(
+        stage = ConnectStage::LinkParameters.as_str(),
+        slice_size = channel.slice_size(),
+        support_type,
+        "connect stage"
+    );
+    emit(
+        progress,
+        ProgressEvent::Finished(ConnectStage::LinkParameters),
+    );
+
+    // 2. Device status.
+    emit(progress, ProgressEvent::Started(ConnectStage::DeviceStatus));
+    let device_status = if run.device_status_required {
+        let payload = security::device_status_request_payload();
+        let reply = channel
+            .request(
+                Request::new(security::SERVICE, security::DEVICE_STATUS_COMMAND, &payload)
+                    .with_deadline(deadline),
+            )
+            .await
+            .map_err(|error| stage_channel(ConnectStage::DeviceStatus, error))?;
+        security::parse_device_status(&reply.payload)
+            .map_err(|error| stage_security(ConnectStage::DeviceStatus, error))?
+            .value()
+    } else {
+        None
+    };
+    emit(
+        progress,
+        ProgressEvent::Finished(ConnectStage::DeviceStatus),
+    );
+
+    // 3. Security negotiation.
+    emit(progress, ProgressEvent::Started(ConnectStage::Negotiation));
+    let (path, authentication_mode) = if support_type == 0x00 {
+        (AuthPath::Legacy, 0x00)
+    } else {
+        let mode = if support_type == 0x04 { 0x04 } else { 0x02 };
+        let payload = security::negotiation_request_payload(
+            mode,
+            &identity.security_negotiation_uuid(),
+            run.phone_model,
+            Some(parameters.encryption_method),
+        );
+        let reply = channel
+            .request(
+                Request::new(security::SERVICE, security::NEGOTIATION_COMMAND, &payload)
+                    .with_deadline(deadline),
+            )
+            .await
+            .map_err(|error| stage_channel(ConnectStage::Negotiation, error))?;
+        let negotiation = security::parse_negotiation_response(&reply.payload)
+            .map_err(|error| stage_security(ConnectStage::Negotiation, error))?;
+        (
+            select(support_type, Some(negotiation.negotiated_auth_type))?,
+            mode,
+        )
+    };
+    emit(progress, ProgressEvent::Finished(ConnectStage::Negotiation));
+
+    // 4. Intent choice and the credential rules, all before any authentication byte.
+    let selected_mode = AuthenticationMode {
+        path,
+        support_type,
+        authentication_mode,
+    };
+    let pairing_intent = choose_intent(&lifecycle, account, run.device_address, run.intent)?;
+    check_credential_state(
+        &lifecycle,
+        account,
+        run.device_address,
+        pairing_intent,
+        path,
+        selected_mode,
+    )?;
+    tracing::debug!(
+        auth_path = path.as_str(),
+        pairing_intent = pairing_intent.as_str(),
+        "connect authentication"
+    );
+
+    // 5. Authentication.
+    emit(
+        progress,
+        ProgressEvent::Started(ConnectStage::Authenticating),
+    );
+    let context = AuthContext {
+        channel: &mut channel,
+        parameters: &parameters,
+        identity: &identity,
+        intent: pairing_intent,
+        selected_mode,
+        account_id: account.id(),
+        device_address: run.device_address,
+        lifecycle: &lifecycle,
+        random: run.random.as_ref(),
+        request_id_start: run.request_id_start,
+        deadline,
+        bond_policy: run.bond_policy,
+    };
+    let authenticated = authenticate(context, path).await?;
+    emit(
+        progress,
+        ProgressEvent::Finished(ConnectStage::Authenticating),
+    );
+
+    // 6. Encrypted capability discovery.
+    emit(progress, ProgressEvent::Started(ConnectStage::Capabilities));
+    let mut channel = EncryptedChannel::new(
+        channel,
+        authenticated.session_key.as_bytes().to_vec(),
+        parameters.encryption_method,
+        support_type,
+        authenticated.encryption_counter,
+        run.random.clone(),
+        run.timeout.max(Duration::from_secs(10)),
+    )
+    .map_err(|error| stage_channel(ConnectStage::Capabilities, error))?;
+    let capabilities = capabilities::discover_all(&mut channel, profile).await?;
+    emit(
+        progress,
+        ProgressEvent::Finished(ConnectStage::Capabilities),
+    );
+
+    // 7. Account submission, `pair` only.
+    let account_report = if matches!(run.intent, SessionIntent::Pair(_)) {
+        emit(
+            progress,
+            ProgressEvent::Started(ConnectStage::AccountSubmission),
+        );
+        let report = submit_account(&mut channel, account, &capabilities).await?;
+        emit(
+            progress,
+            ProgressEvent::Finished(ConnectStage::AccountSubmission),
+        );
+        Some(report)
+    } else {
+        None
+    };
+
+    Ok(AuthenticatedSession {
+        profile: profile.clone(),
+        pairing_intent,
+        request_intent: run.intent,
+        authentication_path: path,
+        support_type,
+        authentication_mode,
+        authentication_version: parameters.authentication_version,
+        encryption_method: parameters.encryption_method,
+        device_status,
+        capabilities,
+        channel,
+        account_report,
+    })
+}
+
+/// Validates the link-parameters fields the authentication needs.
+///
+/// Port of the guards at the top of `HuaweiAuthenticationCoordinator.authenticate`.
+fn check_link_parameters(parameters: &LinkParameters) -> Result<u8, ConnectError> {
+    let support_type = parameters
+        .device_support_type
+        .ok_or(ConnectError::MissingSupportType)?;
+    if support_type > 0x04 {
+        return Err(ConnectError::UnsupportedSupportType(support_type));
+    }
+    if parameters.slice_size.is_none_or(|size| size == 0) {
+        return Err(ConnectError::MissingSliceSize);
+    }
+    if !(0x01..=0x04).contains(&parameters.authentication_version) {
+        return Err(ConnectError::UnsupportedAuthenticationVersion(
+            parameters.authentication_version,
+        ));
+    }
+    if !matches!(parameters.encryption_method, 0x00 | 0x01) {
+        return Err(ConnectError::UnsupportedEncryptionMethod(
+            parameters.encryption_method,
+        ));
+    }
+    Ok(support_type)
+}
+
+/// Chooses the pairing intent from the stored credential state.
+///
+/// Port of the `intent`/`allowBind` branch in `WatchConnection.open`.
+fn choose_intent(
+    lifecycle: &CredentialLifecycle<'_>,
+    account: &Account,
+    device_address: Option<&str>,
+    intent: SessionIntent,
+) -> Result<PairingIntent, ConnectError> {
+    if lifecycle
+        .verified_credential(account.id(), device_address)?
+        .is_some()
+    {
+        return Ok(PairingIntent::Reconnect);
+    }
+    match intent {
+        SessionIntent::Pair(BindConsent::Confirmed) => {
+            if lifecycle
+                .pending_credential(account.id(), device_address)?
+                .is_some()
+            {
+                Ok(PairingIntent::ResumeBind)
+            } else {
+                Ok(PairingIntent::FirstBind)
+            }
+        }
+        SessionIntent::Pair(BindConsent::Refused) => Err(ConnectError::BindNotConfirmed),
+        SessionIntent::Fetch(_) => Err(ConnectError::CredentialRequired),
+    }
+}
+
+/// Applies the per-intent credential rules from `HuaweiAuthenticationCoordinator.authenticate`.
+fn check_credential_state(
+    lifecycle: &CredentialLifecycle<'_>,
+    account: &Account,
+    device_address: Option<&str>,
+    pairing_intent: PairingIntent,
+    path: AuthPath,
+    selected_mode: AuthenticationMode,
+) -> Result<(), ConnectError> {
+    let account_id = account.id();
+    match pairing_intent {
+        PairingIntent::Reconnect => {
+            if lifecycle
+                .verified_credential(account_id, device_address)?
+                .is_none()
+            {
+                return Err(ConnectError::MissingSecretKey);
+            }
+            match lifecycle.verified_authentication_mode(account_id, device_address)? {
+                None => Err(CredentialLifecycleError::AuthenticationModeUnavailable.into()),
+                Some(stored) if stored != selected_mode => {
+                    Err(CredentialLifecycleError::CredentialModeMismatch.into())
+                }
+                Some(_) => Ok(()),
+            }
+        }
+        PairingIntent::ResumeBind => {
+            if path != AuthPath::HiChain {
+                return Err(CredentialLifecycleError::PendingCredentialExists.into());
+            }
+            if lifecycle
+                .verified_credential(account_id, device_address)?
+                .is_some()
+            {
+                return Err(CredentialLifecycleError::CredentialAlreadyVerified.into());
+            }
+            if lifecycle
+                .pending_credential(account_id, device_address)?
+                .is_none()
+            {
+                return Err(CredentialLifecycleError::NoPendingCredential.into());
+            }
+            if lifecycle.pending_authentication_mode(account_id, device_address)?
+                != Some(selected_mode)
+            {
+                return Err(CredentialLifecycleError::CredentialModeMismatch.into());
+            }
+            Ok(())
+        }
+        PairingIntent::FirstBind => {
+            if lifecycle
+                .verified_credential(account_id, device_address)?
+                .is_some()
+            {
+                return Err(CredentialLifecycleError::CredentialAlreadyVerified.into());
+            }
+            if lifecycle
+                .pending_credential(account_id, device_address)?
+                .is_some()
+            {
+                return Err(CredentialLifecycleError::PendingCredentialExists.into());
+            }
+            Ok(())
+        }
+    }
+}
+
+/// What one finished authentication produced.
+struct AuthOutcome {
+    session_key: SessionKey,
+    encryption_counter: u32,
+}
+
+/// Everything the three authentication paths share.
+struct AuthContext<'a> {
+    channel: &'a mut Channel,
+    parameters: &'a LinkParameters,
+    identity: &'a ClientIdentity,
+    intent: PairingIntent,
+    selected_mode: AuthenticationMode,
+    account_id: &'a str,
+    device_address: Option<&'a str>,
+    lifecycle: &'a CredentialLifecycle<'a>,
+    random: &'a dyn SecureRandom,
+    request_id_start: u64,
+    deadline: Instant,
+    bond_policy: LegacyBondPolicy,
+}
+
+/// Runs the negotiated B2 state machine.
+///
+/// Port of the `switch path` in `HuaweiAuthenticationCoordinator.authenticate`.
+async fn authenticate(
+    context: AuthContext<'_>,
+    path: AuthPath,
+) -> Result<AuthOutcome, ConnectError> {
+    match path {
+        AuthPath::HiChain => authenticate_hichain(context).await,
+        AuthPath::Legacy => authenticate_legacy(context).await,
+        AuthPath::HiChainLite => authenticate_lite(context).await,
+    }
+}
+
+/// Classic HiChain op 1 + op 2 (`01/28`).
+///
+/// Port of the `case .hiChain` branch; the pending token is persisted before the message it
+/// belongs to is sent, and promotion happens only on [`AuthEvent::PeerProofsVerified`].
+async fn authenticate_hichain(context: AuthContext<'_>) -> Result<AuthOutcome, ConnectError> {
+    let AuthContext {
+        channel,
+        parameters,
+        identity,
+        intent,
+        selected_mode,
+        account_id,
+        device_address,
+        lifecycle,
+        random,
+        request_id_start,
+        deadline,
+        ..
+    } = context;
+    let stored = match intent {
+        PairingIntent::FirstBind => None,
+        PairingIntent::Reconnect => lifecycle.verified_credential(account_id, device_address)?,
+        PairingIntent::ResumeBind => lifecycle.pending_credential(account_id, device_address)?,
+    };
+    let pin = if intent == PairingIntent::FirstBind {
+        Some(fetch_pin(channel, parameters, deadline).await?)
+    } else {
+        None
+    };
+    let self_auth_id = identity.self_auth_id();
+    let mut counter = request_id_start;
+    let mut next_request_id = move || {
+        let id = counter;
+        counter = counter.saturating_add(1);
+        id
+    };
+    let mut flow = ClassicFlow::new(
+        intent,
+        pin.as_ref(),
+        &self_auth_id,
+        stored.as_ref(),
+        random,
+        &mut next_request_id,
+    )?;
+    let mut progress = flow.start()?;
+    loop {
+        match progress {
+            ClassicProgress::Send { request, events } => {
+                apply_events(events, lifecycle, account_id, device_address, selected_mode)?;
+                let matcher = |message: &Message| {
+                    request
+                        .matches(message)
+                        .map_err(|error| ChannelError::Matcher(error.to_string()))
+                };
+                let reply = channel
+                    .request(
+                        Request::new(classic::SERVICE, classic::COMMAND, request.payload())
+                            .with_correlation(request.correlation_id())
+                            .with_matcher(&matcher)
+                            .with_deadline(deadline),
+                    )
+                    .await
+                    .map_err(|error| stage_channel(ConnectStage::Authenticating, error))?;
+                progress = flow.receive(&reply.payload).map_err(AuthError::from)?;
+            }
+            ClassicProgress::Complete {
+                session_key,
+                events,
+            } => {
+                apply_events(events, lifecycle, account_id, device_address, selected_mode)?;
+                return Ok(AuthOutcome {
+                    session_key,
+                    encryption_counter: 0,
+                });
+            }
+        }
+    }
+}
+
+/// Legacy `01/13` digest authentication.
+///
+/// Port of `authenticateLegacy`; only `Reconnect` is reachable for a watch that already bound.
+async fn authenticate_legacy(context: AuthContext<'_>) -> Result<AuthOutcome, ConnectError> {
+    let stored = stored_for_intent(&context)?;
+    let serial = context.identity.bond_serial();
+    let address = context.identity.bond_address();
+    let mut flow = LegacyFlow::new(
+        context.parameters,
+        context.parameters.authentication_algorithm,
+        None,
+        context.intent,
+        stored.as_ref(),
+        context.bond_policy,
+        &serial,
+        &address,
+        context.device_address.unwrap_or_default(),
+        context.random,
+    )?;
+    let mut progress = flow.start();
+    loop {
+        match progress {
+            LegacyProgress::Send { message, events } => {
+                apply_events(
+                    events,
+                    context.lifecycle,
+                    context.account_id,
+                    context.device_address,
+                    context.selected_mode,
+                )?;
+                let reply = context
+                    .channel
+                    .request(
+                        Request::new(message.service, message.command, &message.payload)
+                            .with_deadline(context.deadline),
+                    )
+                    .await
+                    .map_err(|error| stage_channel(ConnectStage::Authenticating, error))?;
+                progress = flow.receive(&reply.payload).map_err(AuthError::from)?;
+            }
+            LegacyProgress::Complete(authenticated) => {
+                return Ok(AuthOutcome {
+                    session_key: authenticated.session_key,
+                    encryption_counter: authenticated.encryption_counter,
+                });
+            }
+        }
+    }
+}
+
+/// HiChain Lite (`01/2c`, `01/13`, `01/0f`, `01/0e`).
+///
+/// Port of `authenticateHiChainLite`.
+async fn authenticate_lite(context: AuthContext<'_>) -> Result<AuthOutcome, ConnectError> {
+    let stored = stored_for_intent(&context)?;
+    let serial = context.identity.bond_serial();
+    let address = context.identity.bond_address();
+    let mut flow = LiteFlow::new(
+        context.parameters,
+        context.parameters.authentication_algorithm,
+        None,
+        context.intent,
+        stored.as_ref(),
+        &serial,
+        &address,
+        context.device_address.unwrap_or_default(),
+        context.random,
+    )?;
+    let mut progress = flow.start();
+    loop {
+        match progress {
+            LiteProgress::Send { message, events } => {
+                apply_events(
+                    events,
+                    context.lifecycle,
+                    context.account_id,
+                    context.device_address,
+                    context.selected_mode,
+                )?;
+                let reply = context
+                    .channel
+                    .request(
+                        Request::new(message.service, message.command, &message.payload)
+                            .with_deadline(context.deadline),
+                    )
+                    .await
+                    .map_err(|error| stage_channel(ConnectStage::Authenticating, error))?;
+                progress = flow.receive(&reply.payload).map_err(AuthError::from)?;
+            }
+            LiteProgress::Complete(authenticated) => {
+                return Ok(AuthOutcome {
+                    session_key: authenticated.session_key,
+                    encryption_counter: authenticated.encryption_counter,
+                });
+            }
+        }
+    }
+}
+
+/// The stored credential for a legacy or Lite flow.
+fn stored_for_intent(context: &AuthContext<'_>) -> Result<Option<AuthToken>, ConnectError> {
+    match context.intent {
+        PairingIntent::FirstBind => Ok(None),
+        PairingIntent::Reconnect => Ok(context
+            .lifecycle
+            .verified_credential(context.account_id, context.device_address)?),
+        // Resuming is defined only for classic HiChain; the credential guard rejects it earlier.
+        PairingIntent::ResumeBind => Err(ConnectError::IntentPathMismatch),
+    }
+}
+
+/// Fetches and decrypts the on-watch PIN (`01/2c`).
+///
+/// Port of `HuaweiAuthenticationCoordinator.fetchPINCode`.
+async fn fetch_pin(
+    channel: &mut Channel,
+    parameters: &LinkParameters,
+    deadline: Instant,
+) -> Result<huawei_proto::crypto::pin::Pin, ConnectError> {
+    let payload = legacy_auth::pin_code_request_payload();
+    let reply = channel
+        .request(
+            Request::new(
+                legacy_auth::SERVICE,
+                legacy_auth::PIN_CODE_COMMAND,
+                &payload,
+            )
+            .with_deadline(deadline),
+        )
+        .await
+        .map_err(|error| stage_channel(ConnectStage::Authenticating, error))?;
+    Ok(legacy_auth::parse_pin_code(
+        &reply.payload,
+        parameters.authentication_version,
+        parameters.encryption_method,
+    )?)
+}
+
+/// Persists or promotes a credential event.
+///
+/// The caller applies these before the next message is written, which is how the pending token
+/// survives an interrupted bind. Only [`AuthEvent::PeerProofsVerified`] promotes.
+fn apply_events(
+    events: Vec<AuthEvent>,
+    lifecycle: &CredentialLifecycle<'_>,
+    account_id: &str,
+    device_address: Option<&str>,
+    mode: AuthenticationMode,
+) -> Result<(), ConnectError> {
+    for event in events {
+        match event {
+            AuthEvent::PendingCredentialIssued(token) => {
+                lifecycle.begin_registration(&token, account_id, device_address, Some(&mode))?
+            }
+            AuthEvent::PeerProofsVerified => {
+                lifecycle.promote_pending(
+                    account_id,
+                    device_address,
+                    PromotionEvidence::ClassicHiChainBindProofsVerified,
+                )?;
+            }
+            AuthEvent::SessionKey(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Sends `1a/05` and classifies the answer.
+///
+/// Port of `HuaweiSameAccountPairingFlow.submitSameAccount` and the timeout branch of
+/// `PairingClient.pairSameAccount`.
+async fn submit_account(
+    channel: &mut EncryptedChannel,
+    account: &Account,
+    capabilities: &SessionCapabilities,
+) -> Result<AccountSubmissionReport, ConnectError> {
+    let payload = account::request_payload(account.id(), &capabilities.capabilities)?;
+    let reply = channel
+        .request(
+            EncryptedRequest::new(account::SERVICE, account::COMMAND, &payload)
+                .ignore_unsolicited(),
+        )
+        .await;
+    match reply {
+        Ok(reply) => {
+            let _assessment = account::assess_response(&reply.payload).map_err(|source| {
+                ConnectError::Protocol {
+                    stage: ConnectStage::AccountSubmission,
+                    detail: source,
+                }
+            })?;
+            Ok(AccountSubmissionReport {
+                response: AccountResponse::ReceivedButUnclassified,
+            })
+        }
+        // Authentication already succeeded and the credential is stored; only the reply is
+        // missing, which the Swift CLI reports instead of failing the run.
+        Err(ChannelError::Timeout) => Ok(AccountSubmissionReport {
+            response: AccountResponse::SentNoReplyBeforeTimeout,
+        }),
+        Err(error) => Err(stage_channel(ConnectStage::AccountSubmission, error)),
+    }
+}
+
+/// Wraps a codec failure with its stage.
+fn stage_security(stage: ConnectStage, error: SecurityError) -> ConnectError {
+    ConnectError::Security {
+        stage,
+        detail: error,
+    }
+}
+
+/// Wraps a channel failure with its stage, turning the shared deadline into a timeout.
+fn stage_channel(stage: ConnectStage, error: ChannelError) -> ConnectError {
+    match error {
+        ChannelError::Timeout => ConnectError::Timeout { stage },
+        other => ConnectError::Channel {
+            stage,
+            detail: other,
+        },
+    }
+}
+
+fn emit(progress: &mut Option<&mut dyn ProgressSink>, event: ProgressEvent) {
+    if let Some(sink) = progress.as_deref_mut() {
+        sink.event(event);
+    }
+}
+
+/// A connected, authenticated session with its capability map.
+///
+/// Port of `AuthenticatedWatchConnection` (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`).
+pub struct AuthenticatedSession {
+    profile: DeviceProfile,
+    pairing_intent: PairingIntent,
+    request_intent: SessionIntent,
+    authentication_path: AuthPath,
+    support_type: u8,
+    authentication_mode: u8,
+    authentication_version: u8,
+    encryption_method: u8,
+    device_status: Option<u8>,
+    capabilities: SessionCapabilities,
+    channel: EncryptedChannel,
+    account_report: Option<AccountSubmissionReport>,
+}
+
+impl AuthenticatedSession {
+    /// The model profile the session was opened for.
+    #[must_use]
+    pub fn profile(&self) -> &DeviceProfile {
+        &self.profile
+    }
+
+    /// The pairing intent the credential state selected.
+    #[must_use]
+    pub const fn pairing_intent(&self) -> PairingIntent {
+        self.pairing_intent
+    }
+
+    /// The pairing intent's CLI name: `firstBind`, `resumeBind` or `reconnect`.
+    #[must_use]
+    pub const fn pairing_intent_name(&self) -> &'static str {
+        self.pairing_intent.as_str()
+    }
+
+    /// What the caller asked for.
+    #[must_use]
+    pub const fn request_intent(&self) -> SessionIntent {
+        self.request_intent
+    }
+
+    /// The negotiated authentication path.
+    #[must_use]
+    pub const fn authentication_path(&self) -> AuthPath {
+        self.authentication_path
+    }
+
+    /// The link-parameters device support type.
+    #[must_use]
+    pub const fn support_type(&self) -> u8 {
+        self.support_type
+    }
+
+    /// The auth-mode byte sent in `01/33` (`0x00`, `0x02` or `0x04`).
+    #[must_use]
+    pub const fn authentication_mode(&self) -> u8 {
+        self.authentication_mode
+    }
+
+    /// The link-parameters authentication version.
+    #[must_use]
+    pub const fn authentication_version(&self) -> u8 {
+        self.authentication_version
+    }
+
+    /// The negotiated encryption method (AES-GCM on the Fit 4).
+    #[must_use]
+    pub const fn encryption_method(&self) -> u8 {
+        self.encryption_method
+    }
+
+    /// The `01/16` device status value, when the watch reported one.
+    #[must_use]
+    pub const fn device_status(&self) -> Option<u8> {
+        self.device_status
+    }
+
+    /// The discovered capability map with the profile's quirks.
+    #[must_use]
+    pub fn capabilities(&self) -> &SessionCapabilities {
+        &self.capabilities
+    }
+
+    /// The `1a/05` report, present only for a `pair` run.
+    #[must_use]
+    pub const fn account_report(&self) -> Option<AccountSubmissionReport> {
+        self.account_report
+    }
+
+    /// The encrypted channel, for the area readers.
+    #[must_use]
+    pub fn channel(&self) -> &EncryptedChannel {
+        &self.channel
+    }
+
+    /// Mutable encrypted channel, for the area readers.
+    #[must_use]
+    pub fn channel_mut(&mut self) -> &mut EncryptedChannel {
+        &mut self.channel
+    }
+
+    /// Sends one encrypted request and returns its decrypted reply.
+    ///
+    /// # Errors
+    ///
+    /// Every [`ChannelError`].
+    pub async fn request(
+        &mut self,
+        request: EncryptedRequest<'_>,
+    ) -> Result<Message, ChannelError> {
+        self.channel.request(request).await
+    }
+
+    /// Writes one command without waiting for a reply.
+    ///
+    /// # Errors
+    ///
+    /// Every [`ChannelError`].
+    pub async fn send(
+        &mut self,
+        service: u8,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), ChannelError> {
+        self.channel.send(service, command, payload, true).await
+    }
+
+    /// Closes the link.
+    pub async fn close(&mut self) {
+        self.channel.close().await;
+    }
+
+    /// True when neither time, settings, sync nor reset was written.
+    ///
+    /// Always true: the policy refuses every such command, and the session only sends the flow in
+    /// `docs/fit4-connection-flow.md`.
+    #[must_use]
+    pub const fn settings_or_time_written(&self) -> bool {
+        false
+    }
+}
+
+impl std::fmt::Debug for AuthenticatedSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AuthenticatedSession")
+            .field("profile", &self.profile.id)
+            .field("pairing_intent", &self.pairing_intent)
+            .field("authentication_path", &self.authentication_path)
+            .field("support_type", &self.support_type)
+            .field("authentication_version", &self.authentication_version)
+            .field("capabilities", &self.capabilities)
+            .field("account_report", &self.account_report)
+            .finish_non_exhaustive()
+    }
+}
