@@ -22,7 +22,7 @@ samples/
 - Raw files are exactly what the watch sent, so they can be re-parsed after a parser fix:
   `HuaweiFileParsers` calls are pure functions of the bytes.
 - JSON files are pretty-printed with sorted keys so diffs between runs are readable.
-- `meta.json` contains the device name and the authentication intent (`reconnect`), not the
+- `meta.json` contains the device name, the time window and `connectionsPerArea`, not the
   Bluetooth address, account ID or keys.
 - The terminal summary (without `--json`) prints only counts and flags, so a shared terminal
   log does not leak values.

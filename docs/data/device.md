@@ -4,14 +4,16 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 
 | Field | Command | Encrypted? | Request | Response |
 |---|---|---|---|---|
-| Product info | `01/07` | no | empty tags `01 02 07 09 0A 11 12 16 1A 1D 1E 1F 20 21 22 23` | `03` hardware, `07` firmware, `09` serial, `0A` model, `0F` package, `11` name, `14` region (int), `27` OTA signature length |
-| Battery | `01/08` | no | `01` | `01` percent, `02` per-component levels, `03` component status (1 = charging) |
+| Product info | `01/07` | yes | empty tags `01 02 07 09 0A 11 12 16 1A 1D 1E 1F 20 21 22 23` | `03` hardware, `07` firmware, `09` serial, `0A` model, `0F` package, `11` name, `14` region (int), `27` OTA signature length |
+| Battery | `01/08` | yes | `01` | `01` percent, `02` per-component levels, `03` component status (1 = charging) |
 | File-sync flags | `01/31` | yes | empty `01–06` | `02` bitmap: `0x02` new TruSleep, `0x04` new RRI, `0x08` new GPS; `03` smartwatch version |
 | Wear status | `01/3D` | yes | `01` | not decoded by Gadgetbridge; TLV tags are reported |
 | Connect status | `01/35` | yes | `01 = 0x01` | not decoded; TLV tags are reported |
 
-Two quirks come straight from Gadgetbridge: ProductInfo and Battery are sent **unencrypted** and
-the watch answers in plaintext; everything else uses the transaction envelope.
+Gadgetbridge sends ProductInfo and Battery **unencrypted** (`DeviceConfig.java` sets
+`isEncrypted = false`). The Fit 4 refuses that with `7F = 0x000186AA` (100010); both requests are
+sent with the transaction envelope here, and replies are decrypted whenever they carry the `7C`
+marker (Gadgetbridge's `attemptDecrypt` behaviour).
 
 The battery push `01/27` (same layout, watch-initiated) is not requested by `fetch`; the reply to
 `01/08` is used instead.

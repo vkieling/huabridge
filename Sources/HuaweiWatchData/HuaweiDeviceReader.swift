@@ -30,10 +30,14 @@ public enum HuaweiDeviceReader {
             serviceID: 0x01,
             commandID: 0x07,
             payload: HuaweiTLV.encodeEmptyTags([0x01, 0x02, 0x07, 0x09, 0x0a, 0x11, 0x12, 0x16, 0x1a, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23]),
-            encrypted: false
+            encrypted: true
         )
         let tlv = try HuaweiTLV.parse(response.payload)
         var result: [String: Any] = [:]
+        if let value = tlv.firstValue(for: 0x7f), let code = HuaweiDataEncoding.int(value) {
+            result["errorCode"] = String(format: "0x%08x", code)
+            return result
+        }
         if let value = tlv.firstValue(for: 0x03) { result["hardwareVersion"] = HuaweiDataEncoding.string(value) }
         if let value = tlv.firstValue(for: 0x07) { result["softwareVersion"] = HuaweiDataEncoding.string(value) }
         if let value = tlv.firstValue(for: 0x09) { result["serialNumber"] = HuaweiDataEncoding.string(value) }
@@ -51,10 +55,14 @@ public enum HuaweiDeviceReader {
             serviceID: 0x01,
             commandID: 0x08,
             payload: HuaweiTLV.encodeEmptyTags([0x01]),
-            encrypted: false
+            encrypted: true
         )
         let tlv = try HuaweiTLV.parse(response.payload)
         var result: [String: Any] = [:]
+        if let value = tlv.firstValue(for: 0x7f), let code = HuaweiDataEncoding.int(value) {
+            result["errorCode"] = String(format: "0x%08x", code)
+            return result
+        }
         if let value = tlv.firstValue(for: 0x01), let level = HuaweiDataEncoding.int(value) { result["level"] = level }
         if let value = tlv.firstValue(for: 0x02) { result["componentLevels"] = value.map { Int($0) } }
         if let value = tlv.firstValue(for: 0x03) { result["componentStatus"] = value.map { Int($0) } }

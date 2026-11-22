@@ -79,6 +79,10 @@ public enum HuaweiWorkoutReader {
         do {
             let response = try channel.request(serviceID: 0x17, commandID: 0x07, payload: payload)
             let tlv = try HuaweiTLV.parse(response.payload)
+            // 0x0001E079 is the watch's "nothing in this window" result.
+            if let error = tlv.firstValue(for: 0x7f).flatMap(HuaweiDataEncoding.int), error == 0x0001E079 {
+                return 0
+            }
             try HuaweiDataEncoding.checkError(tlv, request: "17/07")
             guard let container = try HuaweiDataEncoding.nested(tlv, tag: 0x81).first else { return 0 }
             return container.firstValue(for: 0x02).flatMap(HuaweiDataEncoding.int) ?? 0
@@ -92,11 +96,14 @@ public enum HuaweiWorkoutReader {
 
     static func numberList(using channel: HuaweiDataChannel, since: Date, until: Date) throws -> [WorkoutNumbers] {
         let payload = HuaweiDataEncoding.container(0x81, [
-            (0x03, HuaweiDataEncoding.bigEndian(UInt32(since.timeIntervalSince1970), width: 4)),
-            (0x04, HuaweiDataEncoding.bigEndian(UInt32(until.timeIntervalSince1970), width: 4)),
+            (0x03, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(since), width: 4)),
+            (0x04, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(until), width: 4)),
         ])
         let response = try channel.request(serviceID: 0x17, commandID: 0x07, payload: payload)
         let tlv = try HuaweiTLV.parse(response.payload)
+        if let error = tlv.firstValue(for: 0x7f).flatMap(HuaweiDataEncoding.int), error == 0x0001E079 {
+            return []
+        }
         try HuaweiDataEncoding.checkError(tlv, request: "17/07")
         guard let container = try HuaweiDataEncoding.nested(tlv, tag: 0x81).first else { return [] }
         var numbers: [WorkoutNumbers] = []

@@ -30,7 +30,9 @@ All packets travel as service `0x34`, command `0x01`, with the P2P frame in the 
    same sequence, source/destination swapped and code `0xCF`.
 4. Response data: `01` operation, `02` class, then `83… { 84… { 05 start (8-byte ms),
    06 end?, 0C modify?, 87… { 88… { 09 value id, 0A double (8-byte BE), 0B string } } } }`.
-5. If a page is non-empty, request the same class again from `max(end, modify) + 1000 ms`.
+5. An acknowledgement (`cmd 3`, code `0xCF`) with no `cmd 2` data means the class has nothing to
+   send for this window; it is reported as `empty`, not as an error.
+6. If a page is non-empty, request the same class again from `max(end, modify) + 1000 ms`.
    Empty means done. The CLI caps this at 20 pages per class.
 
 ## Classes

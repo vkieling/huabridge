@@ -51,15 +51,13 @@ public final class HuaweiEncryptedCommandSession {
                 overallDeadline: overallDeadline,
                 ignoreUnsolicited: ignoreUnsolicited
             )
-            guard encrypted else { return response }
-
             let responseTLV = try HuaweiTLV.parse(response.payload)
             let encryptionFields = responseTLV.allValues(for: 0x7c)
             guard encryptionFields.count <= 1 else {
                 throw HuaweiTransactionCryptoError.malformedEnvelope("encryption marker is duplicated")
             }
             guard !encryptionFields.isEmpty else {
-                if case .requireEncrypted = responseProtection {
+                if case .requireEncrypted = responseProtection, encrypted {
                     throw HuaweiTransactionCryptoError.malformedEnvelope("response was not encrypted")
                 }
                 return response

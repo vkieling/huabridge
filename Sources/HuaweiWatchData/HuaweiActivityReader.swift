@@ -29,7 +29,9 @@ public enum HuaweiActivityReader {
         result["recordCount"] = count
         result["recordsTruncated"] = count > options.maxRecords
         let used = min(count, options.maxRecords)
-        result["periods"] = try sleepRecords(using: channel, count: used, maxRecords: options.maxRecords, progress: options.progress)
+        let records = try sleepRecords(using: channel, count: used, maxRecords: options.maxRecords, progress: options.progress)
+        result["records"] = records
+        result["periods"] = records.flatMap { $0["periods"] as? [[String: Any]] ?? [] }
         return result
     }
 
@@ -68,8 +70,8 @@ public enum HuaweiActivityReader {
     ) throws -> Int {
         let payload = HuaweiTLV.encode([
             (0x81, Data()),
-            (0x03, HuaweiDataEncoding.bigEndian(UInt32(since.timeIntervalSince1970), width: 4)),
-            (0x04, HuaweiDataEncoding.bigEndian(UInt32(until.timeIntervalSince1970), width: 4)),
+            (0x03, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(since), width: 4)),
+            (0x04, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(until), width: 4)),
         ])
         let response = try channel.request(serviceID: 0x07, commandID: command, payload: payload)
         let tlv = try HuaweiTLV.parse(response.payload)
@@ -166,16 +168,18 @@ public enum HuaweiActivityReader {
         }
     }
 
+    /// Gadgetbridge names 0x06/0x07 only. This firmware also uses 1/2/3/5, whose meaning is not
+    /// documented upstream, so those keep their numeric code in `typeCode`.
     public static let sleepTypes: [UInt8: String] = [0x06: "light", 0x07: "deep"]
 
-    /// `07/0D` for each index: sleep periods as `{type, start, end, minutes}`.
+    /// `07/0D` for each index: one entry per watch record with its periods.
     public static func sleepRecords(
         using channel: HuaweiDataChannel,
         count: Int,
         maxRecords: Int,
         progress: (String) -> Void = { _ in }
     ) throws -> [[String: Any]] {
-        var periods: [[String: Any]] = []
+        var records: [[String: Any]] = []
         for index in 0..<min(count, maxRecords) {
             progress("sleep record \(index + 1)/\(min(count, maxRecords))")
             let response = try channel.request(
@@ -188,9 +192,12 @@ public enum HuaweiActivityReader {
             guard let container = try HuaweiDataEncoding.nested(tlv, tag: 0x81).first else {
                 throw HuaweiDataError.malformed("07/0D response has no 0x81 container")
             }
-            periods.append(contentsOf: parseSleepContainer(container))
+            records.append([
+                "index": index,
+                "periods": parseSleepContainer(container),
+            ])
         }
-        return periods
+        return records
     }
 
     /// Decodes `0x83` sub-containers of a `07/0D` reply (also used by the offline tests).
@@ -204,7 +211,8 @@ public enum HuaweiActivityReader {
                       let start = HuaweiDataEncoding.int(raw.prefix(4)),
                       let minutes = HuaweiDataEncoding.int(raw.suffix(2)) else { continue }
                 var period: [String: Any] = [
-                    "type": sleepTypes[UInt8(type)] ?? "unknown(\(type))",
+                    "type": sleepTypes[UInt8(type)] ?? "unknown",
+                    "typeCode": type,
                     "start": start,
                     "startISO": HuaweiDataEncoding.iso(start),
                     "minutes": minutes,

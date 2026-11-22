@@ -104,31 +104,44 @@ enum CLI {
             let since = try parseDate(options.since) ?? until.addingTimeInterval(-7 * 24 * 60 * 60)
             guard since < until else { throw CLIError.usage("--since must be before --until") }
 
-            let connection = try WatchConnection.open(
-                address: address, timeout: options.timeout, accountID: accountID, allowBind: false
-            ) { stage in fputs("… \(stage)\n", stderr) }
-            defer { connection.close() }
-
             let runDirectory = try SampleStore(root: options.outDirectory).makeRunDirectory()
-            let fetchOptions = HuaweiFetchOptions(
-                since: since,
-                until: until,
-                maxRecords: options.maxRecords,
-                includeWorkoutSamples: options.workoutSamples,
-                includeECGSamples: options.ecgSamples,
-                rawDirectory: runDirectory.appendingPathComponent("raw"),
-                progress: { stage in fputs("… \(stage)\n", stderr) }
-            )
-            var output = HuaweiWatchDataFetcher.fetch(
-                areas: area.readers, channel: connection.channel,
-                capabilities: connection.capabilities, options: fetchOptions
-            )
+            var output: [String: Any] = [:]
+            // The watch starts rejecting commands after a long single session (observed as
+            // 0x000186A4), so each area gets its own authenticated connection. A short pause lets
+            // the watch release the previous RFCOMM link.
+            for (position, requestedArea) in area.readers.enumerated() {
+                if position > 0 { Thread.sleep(forTimeInterval: 1.5) }
+                fputs("… connecting for \(requestedArea.rawValue)\n", stderr)
+                do {
+                    let connection = try WatchConnection.open(
+                        address: address, timeout: options.timeout, accountID: accountID, allowBind: false
+                    ) { stage in fputs("… \(stage)\n", stderr) }
+                    defer { connection.close() }
+                    let fetchOptions = HuaweiFetchOptions(
+                        since: since,
+                        until: until,
+                        maxRecords: options.maxRecords,
+                        includeWorkoutSamples: options.workoutSamples,
+                        includeECGSamples: options.ecgSamples,
+                        rawDirectory: runDirectory.appendingPathComponent("raw"),
+                        progress: { stage in fputs("… \(stage)\n", stderr) }
+                    )
+                    let result = HuaweiWatchDataFetcher.fetch(
+                        areas: [requestedArea], channel: connection.channel,
+                        capabilities: connection.capabilities, options: fetchOptions
+                    )
+                    output.merge(result) { _, new in new }
+                } catch {
+                    output[requestedArea.rawValue] = ["error": error.localizedDescription]
+                }
+            }
             output["meta"] = [
-                "device": connection.deviceName,
-                "intent": connection.intent,
+                "device": deviceName(address: address),
+                "intent": "reconnect",
                 "since": ISO8601DateFormatter().string(from: since),
                 "until": ISO8601DateFormatter().string(from: until),
                 "sampleDirectory": runDirectory.path,
+                "connectionsPerArea": true,
             ]
             try SampleStore.write(output, to: runDirectory)
             if options.json {
@@ -360,6 +373,11 @@ enum CLI {
             throw CLIError.usage("fetch requires an area")
         }
         return options
+    }
+
+    /// Redacted device label for meta.json: the macOS name only, no address.
+    private static func deviceName(address: String) -> String {
+        (try? BluetoothClient.resolveDevice(address).nameOrAddress) ?? "Unknown device"
     }
 
     static func parseDate(_ value: String?) throws -> Date? {

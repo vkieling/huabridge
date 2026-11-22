@@ -92,7 +92,9 @@ public final class HuaweiDataChannel {
             overallDeadline: deadline,
             ignoreUnsolicited: true
         )
-        guard encrypted, HuaweiEnvelopeCipher.isEncryptedEnvelope(response.payload) else { return response }
+        // Gadgetbridge decrypts whenever the 0x7C marker is present, even for packets it sent as
+        // plaintext (some watches encrypt 01/07 and 01/08 replies).
+        guard HuaweiEnvelopeCipher.isEncryptedEnvelope(response.payload) else { return response }
         return HuaweiMessage(
             serviceID: response.serviceID,
             commandID: response.commandID,

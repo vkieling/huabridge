@@ -62,7 +62,7 @@ struct SampleStore {
                 case let number as Int:
                     parts.append("\(key)=\(number)")
                 case let flag as Bool:
-                    parts.append("\(key)=\(flag)")
+                    if flag { parts.append("\(key)=true") }
                 case let nested as [String: Any] where key == "areas":
                     let supported = nested.filter { ($0.value as? [String: Any])?["supported"] as? Bool == true }
                     parts.append("areas=\(supported.keys.sorted().joined(separator: ","))")

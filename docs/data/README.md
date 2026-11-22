@@ -73,6 +73,10 @@ Options:
 | `all` | — | every area above | — |
 
 Each area reports `error` (or `skipped`) independently; one failing area does not stop the rest.
+The watch starts rejecting commands after a long single session (`0x000186A4`), so `fetch` opens
+one authenticated connection per area with a short pause between them.
+See [fit4-observed.md](fit4-observed.md) for what the development Fit 4 actually returned, and
+the firmware-specific deviations found while testing.
 
 ## What Gadgetbridge covers, and what is missing
 

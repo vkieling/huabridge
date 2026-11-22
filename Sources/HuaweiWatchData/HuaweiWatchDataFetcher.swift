@@ -19,7 +19,7 @@ public enum HuaweiDataArea: String, CaseIterable {
     case all
 
     public var readers: [HuaweiDataArea] {
-        self == .all ? HuaweiDataArea.allCases.filter { $0 != .all && $0 != .capabilities } : [self]
+        self == .all ? HuaweiDataArea.allCases.filter { $0 != .all } : [self]
     }
 }
 

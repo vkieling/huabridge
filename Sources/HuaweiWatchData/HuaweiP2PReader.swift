@@ -47,7 +47,8 @@ public enum HuaweiP2PReader {
             sourceFingerprint: String? = nil,
             destinationFingerprint: String? = nil,
             data: Data? = nil,
-            code: Int? = nil
+            code: Int? = nil,
+            expectsData: Bool = false
         ) throws -> (code: Int, data: Data?) {
             var fields: [(tag: UInt8, value: Data)] = [
                 (0x01, Data([command])),
@@ -66,13 +67,38 @@ public enum HuaweiP2PReader {
             try channel.send(serviceID: 0x34, commandID: 0x01, payload: HuaweiTLV.encode(fields))
 
             let deadline = ProcessInfo.processInfo.systemUptime + 10
+            var ackCode: Int?
+            var ackDeadline: TimeInterval?
             while ProcessInfo.processInfo.systemUptime < deadline {
+                if let ackDeadline, ProcessInfo.processInfo.systemUptime >= ackDeadline {
+                    // The watch acknowledged but has no data for this class/window.
+                    return (ackCode ?? 0, nil)
+                }
                 let remaining = deadline - ProcessInfo.processInfo.systemUptime
                 let message = try channel.readMessage(timeout: remaining)
                 guard message.serviceID == 0x34, message.commandID == 0x01 else { continue }
                 guard let packet = try? P2PPacket(message.payload) else { continue }
-                if packet.sequence == sentSequence {
-                    return (packet.code ?? 0, packet.data)
+                if HuaweiTrace.enabled {
+                    fputs("[trace] p2p cmd=\(packet.command) seq=\(packet.sequence) expected=\(sentSequence) code=\(packet.code.map(String.init) ?? "-") data=\(packet.data?.count ?? 0)\n", stderr)
+                }
+                // The watch acknowledges a data request with cmd 3 and sends the payload as a
+                // separate cmd 2 packet, so an ack alone is not the answer.
+                if packet.command == 0x02, packet.sequence == sentSequence, let data = packet.data {
+                    try acknowledge(channel: channel, packet: packet, sequence: &sequence)
+                    return (packet.code ?? 0, data)
+                }
+                if packet.command == 0x03, packet.sequence == sentSequence, let data = packet.data {
+                    return (packet.code ?? 0, data)
+                }
+                if packet.command == 0x03, packet.sequence == sentSequence {
+                    if expectsData {
+                        // Gadgetbridge treats the data command as fire-and-forget: the ack means
+                        // "handled", and a payload (if any) follows as cmd 2. Give it 2 seconds.
+                        ackCode = packet.code
+                        ackDeadline = ProcessInfo.processInfo.systemUptime + 2
+                        continue
+                    }
+                    return (packet.code ?? 0, nil)
                 }
                 // A watch-initiated ping or data packet must be acknowledged before reading on.
                 if packet.command == 0x01 || packet.command == 0x02 {
@@ -123,7 +149,7 @@ public enum HuaweiP2PReader {
     static func sync(
         dictionary: DictionaryClass,
         channel: HuaweiDataChannel,
-        exchange: (UInt8, String, String, String?, String?, Data?, Int?) throws -> (code: Int, data: Data?),
+        exchange: (UInt8, String, String, String?, String?, Data?, Int?, Bool) throws -> (code: Int, data: Data?),
         since: Date,
         progress: (String) -> Void
     ) -> [String: Any] {
@@ -143,9 +169,16 @@ public enum HuaweiP2PReader {
             ]
             var data = Data([0x01])
             data.append(HuaweiTLV.encode(inner))
-            guard let response = try? exchange(0x02, module, package, nil, nil, data, nil),
-                  let body = response.data, body.first == 0x01 else {
-                return ["error": "no P2P response", "values": values]
+            guard let response = try? exchange(0x02, module, package, nil, nil, data, nil, true) else {
+                return ["class": dictionary.id, "valueCount": 0, "values": [],
+                        "empty": true, "note": "the watch did not acknowledge this class"]
+            }
+            guard let body = response.data else {
+                return ["class": dictionary.id, "valueCount": values.count, "values": values,
+                        "pages": pages, "empty": true]
+            }
+            guard body.first == 0x01 else {
+                return ["error": "unsupported P2P payload", "values": values]
             }
             let tlv: HuaweiTLV
             do {

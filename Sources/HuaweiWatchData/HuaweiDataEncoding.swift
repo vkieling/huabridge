@@ -38,6 +38,15 @@ enum HuaweiDataEncoding {
         return bytes.suffix(width)
     }
 
+    /// Protocol timestamps are unsigned 32-bit seconds. Dates before 1970 or after 2106 must not
+    /// trap, so they are clamped instead.
+    static func epoch(_ date: Date) -> UInt32 {
+        let seconds = date.timeIntervalSince1970
+        if seconds <= 0 { return 0 }
+        if seconds >= Double(UInt32.max) { return UInt32.max }
+        return UInt32(seconds)
+    }
+
     static func container(_ tag: UInt8, _ fields: [(tag: UInt8, value: Data)]) -> Data {
         HuaweiTLV.encode([(tag, HuaweiTLV.encode(fields))])
     }

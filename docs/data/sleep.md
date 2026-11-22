@@ -29,18 +29,24 @@ Output:
 {
   "recordCount": 2,
   "recordsTruncated": false,
-  "periods": [
-    { "type": "light", "start": 1700000000, "startISO": "…", "minutes": 90,
-      "end": 1700005400, "endISO": "…" }
-  ]
+  "records": [
+    { "index": 0, "periods": [
+      { "type": "unknown", "typeCode": 1, "start": 1700000000, "startISO": "…",
+        "minutes": 90, "end": 1700005400, "endISO": "…" } ] }
+  ],
+  "periods": [ … flattened copy … ]
 }
 ```
+
+Gadgetbridge names only `0x06` light and `0x07` deep. The development Fit 4 returns codes 1, 2, 3
+and (in TruSleep) 5, whose meaning is not documented upstream, so `type` is `unknown` and
+`typeCode` carries the raw value.
 
 ## TruSleep — `sequence_data` (dictionary 700013)
 
 Used when expanded capability **143** (`dictSleepSync`) is set. The file is requested with
 `2C/01` as `sequence_data`, file type `0x16`, plus `0C` = dictionary id 700013 (see
-[files.md](files.md)). Raw bytes are stored as `raw/sequence_data.bin`.
+[files.md](files.md)). Every block request (`2C/04`) must repeat the dictionary id in tag `04`. Raw bytes are stored as `raw/sequence_data.bin`.
 
 ### Container format (big-endian)
 
@@ -98,7 +104,9 @@ records with the same stage:
 
 ### Legacy TruSleep (`sleep_state.bin`)
 
-When bit 143 is not set and `07/16` TruSleep is advertised, the old sync is used. Init returns a
+When bit 143 is not set and `07/16` TruSleep is advertised, the old sync is used. The Fit 4
+also tries this path when the dictionary file is empty for the window; on the development watch it
+returned a `0A/05` file-id mismatch, so only the basic `07/0D` periods cover recent nights. Init returns a
 `;`-separated list (`sleep_state.bin;sleep_data.bin`). Each `sleep_state.bin` record is 16 bytes
 little-endian: `start u32`, `end u32`, three unknown bytes, five padding bytes. `sleep_data.bin`
 is downloaded and stored raw; its PPG/ACC analysis is a FIXME in Gadgetbridge and is not decoded.

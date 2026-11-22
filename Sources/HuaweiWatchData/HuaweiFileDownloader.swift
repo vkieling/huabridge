@@ -45,8 +45,8 @@ public enum HuaweiFileDownloader {
         var initFields: [(tag: UInt8, value: Data)] = [
             (0x01, Data(name.utf8)),
             (0x02, Data([type.rawValue])),
-            (0x05, HuaweiDataEncoding.bigEndian(UInt32(since.timeIntervalSince1970), width: 4)),
-            (0x06, HuaweiDataEncoding.bigEndian(UInt32(until.timeIntervalSince1970), width: 4)),
+            (0x05, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(since), width: 4)),
+            (0x06, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(until), width: 4)),
         ]
         if dictID > 0 && type == .sequenceData {
             initFields.append((0x0c, HuaweiDataEncoding.bigEndian(UInt32(dictID), width: 4)))
@@ -80,6 +80,9 @@ public enum HuaweiFileDownloader {
         let maxBlockSize = info.firstValue(for: 0x04).flatMap(HuaweiDataEncoding.int) ?? 4096
         let noEncrypt = info.firstValue(for: 0x05).flatMap(HuaweiDataEncoding.bool) ?? false
         guard maxBlockSize > 0 else { throw HuaweiDataError.malformed("2C/03 reported a zero block size") }
+        if HuaweiTrace.enabled {
+            fputs("[trace] 2c file=\(name) id=\(fileId) size=\(size) block=\(maxBlockSize) timeout=\(timeout) noEncrypt=\(noEncrypt)\n", stderr)
+        }
 
         var data = Data()
         var blocks = 0
@@ -87,14 +90,20 @@ public enum HuaweiFileDownloader {
             blocks += 1
             guard blocks <= 10_000 else { throw HuaweiFileDownloadError.incomplete(expected: size, received: data.count) }
             let want = min(maxBlockSize, size - data.count)
+            var blockFields: [(tag: UInt8, value: Data)] = [
+                (0x01, Data([UInt8(fileId)])),
+                (0x02, HuaweiDataEncoding.bigEndian(UInt32(data.count), width: 4)),
+                (0x03, HuaweiDataEncoding.bigEndian(UInt32(want), width: 4)),
+            ]
+            // sequence_data block requests carry the dictionary id as well (Gadgetbridge's
+            // RequestBlock does this only for file id 0x16).
+            if dictID > 0 && type == .sequenceData {
+                blockFields.append((0x04, HuaweiDataEncoding.bigEndian(UInt32(dictID), width: 4)))
+            }
             try channel.send(
                 serviceID: 0x2c,
                 commandID: 0x04,
-                payload: HuaweiTLV.encode([
-                    (0x01, Data([UInt8(fileId)])),
-                    (0x02, HuaweiDataEncoding.bigEndian(UInt32(data.count), width: 4)),
-                    (0x03, HuaweiDataEncoding.bigEndian(UInt32(want), width: 4)),
-                ]),
+                payload: HuaweiTLV.encode(blockFields),
                 encrypted: !noEncrypt
             )
             let blockDeadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -115,6 +124,9 @@ public enum HuaweiFileDownloader {
                 data.append(chunk.prefix(allowed))
                 blockBytes += allowed
                 // Every push refreshes the inactivity timeout in Gadgetbridge.
+            }
+            if HuaweiTrace.enabled {
+                fputs("[trace] 2c block offset=\(data.count) got=\(blockBytes) want=\(want)\n", stderr)
             }
             if blockBytes == 0 { break }
         }
@@ -148,16 +160,16 @@ public enum HuaweiFileDownloader {
             initFields = [
                 (0x02, Data([0x01])),
                 (0x83, HuaweiTLV.encode([
-                    (0x04, HuaweiDataEncoding.bigEndian(UInt32(since.timeIntervalSince1970), width: 4)),
-                    (0x05, HuaweiDataEncoding.bigEndian(UInt32(until.timeIntervalSince1970), width: 4)),
+                    (0x04, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(since), width: 4)),
+                    (0x05, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(until), width: 4)),
                 ])),
             ]
         case .rri:
             initFields = [
                 (0x02, Data([0x04])),
                 (0x8f, HuaweiTLV.encode([
-                    (0x10, HuaweiDataEncoding.bigEndian(UInt32(since.timeIntervalSince1970), width: 4)),
-                    (0x11, HuaweiDataEncoding.bigEndian(UInt32(until.timeIntervalSince1970), width: 4)),
+                    (0x10, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(since), width: 4)),
+                    (0x11, HuaweiDataEncoding.bigEndian(HuaweiDataEncoding.epoch(until), width: 4)),
                 ])),
             ]
         default:
@@ -191,7 +203,9 @@ public enum HuaweiFileDownloader {
             let size = info.firstValue(for: 0x02).flatMap(HuaweiDataEncoding.int) ?? 0
             guard size > 0 else { files.append((name, Data())); continue }
             var data = Data()
-            var expectedPacket = 0
+            // The first 0A/05 packet number is accepted as-is (some firmware starts at 1); later
+            // packets must follow consecutively, which still detects duplicates and reordering.
+            var expectedPacket: Int?
             while data.count < size {
                 let want = min(maxBlockSize, size - data.count)
                 try channel.send(
@@ -212,14 +226,19 @@ public enum HuaweiFileDownloader {
                     guard message.serviceID == 0x0a, message.commandID == 0x05 else { continue }
                     guard !message.payload.isEmpty else { continue }
                     let packet = Int(message.payload[0])
-                    guard packet == expectedPacket else { throw HuaweiFileDownloadError.fileMismatch }
-                    expectedPacket += 1
+                    if let expectedPacket {
+                        guard packet == expectedPacket else { throw HuaweiFileDownloadError.fileMismatch }
+                    }
+                    expectedPacket = packet + 1
                     let chunk = message.payload.dropFirst()
                     let allowed = min(chunk.count, want - blockBytes)
                     data.append(chunk.prefix(allowed))
                     blockBytes += allowed
                 }
-                if blockBytes == 0 { break }
+                if HuaweiTrace.enabled {
+                fputs("[trace] 2c block offset=\(data.count) got=\(blockBytes) want=\(want)\n", stderr)
+            }
+            if blockBytes == 0 { break }
             }
             if data.count == size {
                 try channel.send(

@@ -22,9 +22,14 @@ public enum HuaweiFileReader {
 
         if truSleepSupported {
             if capabilities.hasExpandedCapability(HuaweiExpandedCapability.dictSleepSync) {
-                result["sleep"] = readDictionarySleep(using: channel, capabilities: capabilities, options: options)
-            } else if newTruSleep {
-                result["sleep"] = readLegacyTruSleep(using: channel, options: options)
+                let dictionary = readDictionarySleep(using: channel, capabilities: capabilities, options: options)
+                result["sleep"] = dictionary
+                // The dictionary file can contain only older records; recent nights then live in
+                // the legacy sleep_state.bin, so try it when the dictionary was empty.
+                if let error = dictionary["error"] as? String,
+                   error.localizedCaseInsensitiveContains("empty file") || error.localizedCaseInsensitiveContains("0 of") {
+                    result["sleepLegacy"] = readLegacyTruSleep(using: channel, options: options)
+                }
             } else {
                 result["sleep"] = readLegacyTruSleep(using: channel, options: options)
             }
@@ -44,7 +49,11 @@ public enum HuaweiFileReader {
             result["ecg"] = ["skipped": "expanded capability 106 (ECG) is not set"]
         }
 
-        result["workoutFiles"] = try readWorkoutFiles(using: channel, options: options)
+        do {
+            result["workoutFiles"] = try readWorkoutFiles(using: channel, options: options)
+        } catch {
+            result["workoutFiles"] = ["error": error.localizedDescription]
+        }
         return result
     }
 

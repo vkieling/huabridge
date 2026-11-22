@@ -25,12 +25,14 @@ GPS uses bit `0x08`. ECG and `sequence_data` are always `2C`.
 |---|---|---|
 | Init `2C/01` | `01` name, `02` type, `05` start, `06` end, [`0C` dict id for `0x16`] | `01` name, `02` type, `03` fileId u8, `04` size u32 |
 | Info `2C/03` | `01` fileId, empty `02–05` | `01` fileId, `02` timeout (s), `03` burst size, `04` max block size, `05` noEncrypt |
-| Block `2C/04` | `01` fileId, `02` offset, `03` size | **no direct reply** |
+| Block `2C/04` | `01` fileId, `02` offset, `03` size, [`04` dict id for `0x16`] | **no direct reply** |
 | Data push `2C/05` | — | raw body: `[fileId u8][offset u32][unknown u8][data…]`; may be a `7C 01 01` envelope |
 | Complete `2C/06` | `01` fileId, `02` status (1 = OK) | no reply |
 
 Notes:
 
+- For `sequence_data` the block request must repeat the dictionary id (`04`), not just the init.
+  Without it the Fit 4 sends nothing.
 - The block request is sent with `send` (write-only). The watch answers with one or more `2C/05`
   pushes; every push restarts the inactivity timeout from `2C/03`. The CLI drains pushes until
   `min(remaining, maxBlockSize)` bytes arrived, then asks for the next block.

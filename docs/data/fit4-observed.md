@@ -1,0 +1,49 @@
+# Observed on the test Watch Fit 4 (November 2026)
+
+Results from the first full read of the development watch. Values are examples, not fixtures;
+samples stay local under `samples/`.
+
+## Capabilities
+
+27 services advertised: `01 02 04 07 08 09 0A 0B 0C 0F 14 16 17 18 19 1A 1B 20 25 27 2A 2B 2E 30
+32 34 35` (hex, leading `0x` omitted). No `0x03` contacts, no `0x23` ECG.
+
+Expanded capabilities set: `dictSleepSync` (143), `bedTime` (199), `emotion` (206), `hrv` (235),
+`sleepApnea` (107) and arrhythmia (113/168/255). **Not** set: skin temperature (29), ECG (106).
+
+Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, music, files, p2p.
+
+## Per-area results
+
+| Area | Result |
+|---|---|
+| `device` | Product info and battery read **only when sent encrypted** (see quirks); battery 93 %, firmware/model/serial/region present |
+| `activity` | 304 per-minute records for 7 days, totals present; samples include steps/calories/distance/HR |
+| `sleep` | 97 basic records / 260 periods in 30 days. Stage codes seen: 1 (233), 3 (22), 2 (5). Gadgetbridge only names 6/7 |
+| `workouts` | 43 workouts in 30 days, `newSteps = true`. A 21.3 km run: `maxMET` 969101 → **VO₂max 51.76 ml/kg/min** |
+| `alarms` | 0 event alarms; smart alarm not advertised |
+| `watchfaces` | 19 installed faces plus display names |
+| `apps` | 2 applications; platform parameters present |
+| `music` | `frameCount = 0`, 0 tracks, 1 playlist: nothing stored on the watch |
+| `contacts` | unsupported (`0x03` absent) |
+| `files` | `sequence_data` 27 014 bytes (43 sleep entries, all from June 2026; recent sleep is not in the dictionary). The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). Stress file uses an unparsed version (3584). GPS and PDR tracks parse: 7542 and 7549 points for one run |
+| `p2p` | ping `0xCA`; HRV, emotion and sleep apnea acknowledged but empty; skin temperature skipped |
+
+## Quirks versus Gadgetbridge
+
+1. **`01/07` and `01/08` must be encrypted.** Sent plaintext they return `7F = 0x000186AA`
+   (100010). Gadgetbridge sends them unencrypted; the Fit 4 refuses. Both are sent with the
+   transaction envelope here, and the replies are accepted either way.
+2. **`sequence_data` block requests need the dictionary id.** `2C/04` must include `04 = 700013`
+   (Gadgetbridge's `RequestBlock` does this for file id `0x16`). Without it the watch sends no
+   data for the sleep dictionary. Plain `2C` files (RRI, GPS, PDR) do not include it.
+3. **`17/07` for a very wide window returns `0x0001E079`.** Treated as "no workouts" and windows
+   are split for the count; the list reader splits too.
+4. **The dictionary sleep file can be stale.** With a `since` of 1970 the watch returned only 43
+   entries from months earlier; the recent nights live in `07/0D`. Both sources are kept.
+5. **Basic sleep stage codes differ.** This firmware uses 1/2/3 (and TruSleep status 5) rather
+   than Gadgetbridge's 6/7, with no upstream mapping; the JSON keeps `typeCode`.
+6. **P2P acks are not data.** The watch answers a dictionary request with `cmd 3` code `0xCF`,
+   then sends `cmd 2` data only if it has any. An ack alone is reported as `empty`.
+7. **PDR for an old workout** returned a `2C/01` reply without a file id; that workout reports a
+   `pdrError` while its GPS still downloads.

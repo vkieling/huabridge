@@ -12,8 +12,8 @@ Implementation: `HuaweiWorkoutReader.swift`; reference `HuaweiWorkoutSyncManager
    `81 { 02 count u16, 85… { 06 number u16, 07 dataCount, 08 paceCount, 09 segmentsCount?,
    0C spO2Count?, 0D sectionsCount?, 0E trajectories u8, 0F diving u8 } }`.
    `0E = 1` means a GPS and/or PDR file exists.
-   On an error Gadgetbridge splits the window in half (depth 5); the CLI does the same for the
-   count, then reads the list from the full window.
+   On an error Gadgetbridge splits the window in half (depth 5); the CLI does the same, and also
+   splits the list request. `0x0001E079` is treated as "no workouts in this window".
 3. For each workout: `17/08` totals, `17/0A` × dataCount, `17/0C` × paceCount,
    `17/14` × spO2Count, `17/16` × sectionsCount.
 
