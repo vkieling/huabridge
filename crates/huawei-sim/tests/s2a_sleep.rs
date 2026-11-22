@@ -61,7 +61,7 @@ fn sleep_decoders_match_the_fixture_cases() {
 #[test]
 fn count_and_every_index_reply_match_the_dataset() {
     let dataset = dataset(41);
-    assert_eq!(dataset.sleep.records.len(), 96);
+    assert_eq!(dataset.sleep.records.len(), 126);
 
     let mut responder = SleepResponder::new(dataset.clone());
     let mut ctx = context(true);
@@ -118,6 +118,8 @@ fn replies_carry_the_observed_stage_codes_and_keep_unknown_ones_raw() {
             seen.insert(period.type_code);
         }
     }
+    assert!(seen.contains(&6), "the demo still has light sleep");
+    assert!(seen.contains(&7), "the demo still has deep sleep");
     assert!(seen.contains(&1));
     assert!(seen.contains(&2));
     assert!(seen.contains(&3));

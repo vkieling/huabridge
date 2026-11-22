@@ -899,8 +899,10 @@ impl Builder {
                 let periods_tonight = 2 + self.between(0, 1);
                 let mut periods = Vec::new();
                 for period in 0..periods_tonight {
+                    // The `night % 6` branch keeps the generator's random sequence unchanged while
+                    // still guaranteeing a light period at the start of some nights.
                     let type_code = if record == 0 && period == 0 && night % 6 == 0 {
-                        2
+                        6
                     } else {
                         self.sleep_stage()
                     };
@@ -917,6 +919,26 @@ impl Builder {
                     periods,
                 });
             }
+            // Daytime watch states a Fit 4 also reports through `07/0D`: short spans with codes
+            // 1/2/3 that Gadgetbridge normalises to `ActivityKind.UNKNOWN`
+            // (`devices/huawei/HuaweiSampleProvider.java`, `normalizeType`). They are the noise the
+            // sleep filter must drop (`docs/data/fit4-observed.md` quirk 5).
+            let noise = [
+                (12, 30, 1, 8),
+                (15, 10, 3, 5),
+                (18, 40, 2, 3),
+            ]
+            .into_iter()
+            .map(|(hour, minute, type_code, minutes)| SleepPeriodTruth {
+                type_code,
+                start: day_start + hour * 3_600 + minute * 60,
+                minutes,
+            })
+            .collect();
+            records.push(SleepRecordTruth {
+                index: index_of(records.len()),
+                periods: noise,
+            });
         }
 
         let since = records.first().map_or(0, SleepRecordTruth::start);
@@ -928,12 +950,15 @@ impl Builder {
         }
     }
 
-    /// Stage codes 1/2/3 in roughly the observed proportions (1 dominates, 2 is rare).
+    /// Night-time stage codes: light (`0x06`) dominates, with some deep (`0x07`).
+    ///
+    /// Gadgetbridge names only these two codes as sleep (`HuaweiSampleProvider.RawTypes`); keeping
+    /// the generator's single random draw leaves the rest of the synthetic history unchanged.
     fn sleep_stage(&mut self) -> u8 {
-        match self.rng.random_range(0..100_u32) {
-            0..=84 => 1,
-            85..=96 => 3,
-            _ => 2,
+        if self.rng.random_range(0..100_u32) < 80 {
+            0x06
+        } else {
+            0x07
         }
     }
 
