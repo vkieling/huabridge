@@ -2,15 +2,17 @@
  * Watch settings: the current values the reads expose, read-only.
  *
  * Every watch control is disabled and the reason is visible once at the top of the screen and again
- * in each group's description. The app's own preferences (theme, map tiles) live at the bottom and
- * are the only controls on this screen that change anything.
+ * in each group's description. The app's own preferences (data source, theme, map tiles) live at the
+ * bottom and are the only controls on this screen that change anything.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { dataSource, errorMessage } from "../data";
 import { addDays, formatAlarmTime, formatDayLong, isoDateOf } from "../data/format";
 import type { AlarmInfo } from "../data/types";
+import { switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
 import { usePrefs } from "../lib/prefs";
 import { useTheme, type ThemeChoice } from "../lib/theme";
@@ -125,6 +127,10 @@ export default function Settings() {
       )}
 
       <div className="section">
+        <DataSourcePanel />
+      </div>
+
+      <div className="section">
         <Panel title="This app" note="Preferences stored on this machine only. No network requests.">
           <div className="settings-panel settings-panel-flat">
             <div className="settings-field">
@@ -169,20 +175,85 @@ export default function Settings() {
               Placeholders <span className="mono">{"{z}/{x}/{y}"}</span> are filled by the map. Changing this while
               tiles are off changes nothing until they are switched on.
             </p>
-
-            <div className="settings-field">
-              <div>
-                <div className="settings-field-label">Data source</div>
-                <div className="settings-field-hint">
-                  Synthetic mock with simulated latency. Nothing on this screen contacts a watch, a phone or a server.
-                </div>
-              </div>
-              <Pill tone="outline">Mock · lane H</Pill>
-            </div>
           </div>
         </Panel>
       </div>
     </>
+  );
+}
+
+/**
+ * The live/demo source. It is deliberately the only control on this screen that is not read-only:
+ * the watch's own values cannot be written, but which store the app reads is the user's choice.
+ */
+function DataSourcePanel() {
+  const queryClient = useQueryClient();
+  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const [switching, setSwitching] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const enabled = demo.data?.enabled === true;
+
+  async function toggle(next: boolean) {
+    setSwitching(true);
+    setFailure(null);
+    try {
+      await switchDemoMode(next, {
+        setDemoMode: (value) => dataSource.setDemoMode(value),
+        invalidate: () => queryClient.invalidateQueries(),
+      });
+    } catch (error) {
+      setFailure(errorMessage(error));
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  return (
+    <Panel
+      title="Data source"
+      note="Reads come from the watch or from the in-process simulator. Switching reloads every screen."
+    >
+      <div className="settings-panel settings-panel-flat">
+        <div className="settings-field">
+          <div>
+            <div className="settings-field-label">Current source</div>
+            <div className="settings-field-hint" id="demo-source-note">
+              {demo.isPending
+                ? "Reading the source…"
+                : demo.isError
+                  ? errorMessage(demo.error)
+                  : demo.data.label}
+              {demo.data?.directory ? ` · ${demo.data.directory}` : ""}
+            </div>
+          </div>
+          <Pill tone={enabled ? "accent" : "positive"}>{enabled ? "Demo" : "Live"}</Pill>
+        </div>
+
+        <div className="settings-field">
+          <div>
+            <div className="settings-field-label">Use demo data (simulator, no Bluetooth)</div>
+            <div className="settings-field-hint" id="demo-toggle-note">
+              Reads the synthetic Fit 4 into a throwaway store in a temporary directory. Nothing is sent to a
+              watch, a phone or a server, and the simulator has no readings of yours. Turning it off returns to
+              the watch and requires Bluetooth.
+            </div>
+          </div>
+          <Switch
+            checked={enabled}
+            onChange={(next) => void toggle(next)}
+            label="Use demo data (simulator, no Bluetooth)"
+            describedBy="demo-toggle-note"
+            disabled={demo.isPending || switching}
+          />
+        </div>
+
+        {failure ? (
+          <p className="settings-field-hint neg" role="alert">
+            {failure}
+          </p>
+        ) : null}
+      </div>
+    </Panel>
   );
 }
 

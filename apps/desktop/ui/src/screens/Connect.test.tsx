@@ -1,0 +1,73 @@
+/**
+ * The Connect screen's first-run offer: on a live app with no watch the registry knows, the empty
+ * list offers the demo simulator as a secondary action.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import type { DemoStatus, DeviceSummary } from "../data/types";
+import { keys } from "../lib/keys";
+import Connect from "./Connect";
+
+const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
+const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
+
+function watch(model: string): DeviceSummary {
+  return {
+    id: "AA:BB:CC:DD:EE:FF",
+    name: "HUAWEI WATCH FIT 4-EXAMPLE",
+    model,
+    firmware: "",
+    addressMasked: "AA:BB:CC:DD:EE:FF",
+    paired: true,
+    lastSeen: "2026-11-22T16:38:00+01:00",
+  };
+}
+
+function render(status: DemoStatus, devices: DeviceSummary[]): string {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.demo, status);
+  client.setQueryData(keys.devices, devices);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/connect"]}>
+        <Connect />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Connect demo offer", () => {
+  it("offers the simulator when live and the list is empty", () => {
+    const markup = render(LIVE, []);
+
+    expect(markup).toContain("No paired watch found");
+    expect(markup).toContain("Explore with demo data");
+  });
+
+  it("offers the simulator when every listed model is unknown", () => {
+    const markup = render(LIVE, [watch("Unknown")]);
+
+    expect(markup).toContain("None of these is a watch this build recognises.");
+    expect(markup).toContain("Explore with demo data");
+  });
+
+  it("does not offer the simulator once a known watch is listed", () => {
+    const markup = render(LIVE, [watch("HUAWEI WATCH FIT 4")]);
+
+    expect(markup).not.toContain("Explore with demo data");
+    expect(markup).toContain("HUAWEI WATCH FIT 4");
+  });
+
+  it("does not offer the simulator while demo data is already on", () => {
+    const markup = render(DEMO, []);
+
+    expect(markup).not.toContain("Explore with demo data");
+    expect(markup).toContain("Demo data · no Bluetooth is used");
+  });
+});

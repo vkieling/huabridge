@@ -379,6 +379,18 @@ button {
   gap: 10px;
 }
 
+/* The persistent demo marker: a link so the way back to the switch is one click. */
+.demo-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  margin: 0 10px;
+  text-decoration: none;
+}
+
+.demo-pill:hover .pill {
+  border-color: var(--accent-ink);
+}
+
 .device-row {
   display: flex;
   align-items: center;

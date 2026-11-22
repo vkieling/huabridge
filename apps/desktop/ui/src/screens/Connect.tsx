@@ -3,7 +3,8 @@
  *
  * The preflight is a real gate rather than a paragraph: the pair button stays disabled until the
  * user confirms Huawei Health is disconnected on the phone, and the reset/restore warning sits
- * directly above the button, not in a help page.
+ * directly above the button, not in a help page. When the app is live and no listed watch is one
+ * the registry knows, the empty panel offers the demo simulator as a secondary action.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,6 +15,7 @@ import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatRelative, isoDateOf } from "../data/format";
 import type { PairOutcome, PairProgress, PairStage } from "../data/types";
+import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
 import {
   EmptyState,
@@ -39,6 +41,7 @@ export default function Connect() {
   const queryClient = useQueryClient();
   const { openSync } = useAppActions();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
+  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [progress, setProgress] = useState<PairProgress | null>(null);
@@ -46,10 +49,30 @@ export default function Connect() {
   const [outcome, setOutcome] = useState<PairOutcome | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
+  const [demoSwitching, setDemoSwitching] = useState(false);
+  const [demoFailure, setDemoFailure] = useState<string | null>(null);
 
   const now = dataSource.now();
   const chosen = devices.data?.find((device) => device.id === (selected ?? devices.data?.[0]?.id)) ?? null;
   const selectedId = chosen?.id ?? null;
+  // First run on a Mac without a watch: the simulator gives the screens something to show. The
+  // action only appears when the app is live and no listed watch is one the registry knows.
+  const offerDemo = demo.data?.enabled === false && !hasKnownWatch(devices.data);
+
+  async function exploreDemo() {
+    setDemoSwitching(true);
+    setDemoFailure(null);
+    try {
+      await switchDemoMode(true, {
+        setDemoMode: (enabled) => dataSource.setDemoMode(enabled),
+        invalidate: () => queryClient.invalidateQueries(),
+      });
+    } catch (error) {
+      setDemoFailure(errorMessage(error));
+    } finally {
+      setDemoSwitching(false);
+    }
+  }
 
   async function pair() {
     if (!selectedId) return;
@@ -79,13 +102,27 @@ export default function Connect() {
   }
 
   const currentIndex = progress ? STAGE_ORDER.indexOf(progress.stage) : -1;
+  const demoAction = (
+    <button
+      type="button"
+      className="btn btn-sm"
+      onClick={() => void exploreDemo()}
+      disabled={demoSwitching}
+    >
+      {demoSwitching ? "Starting the simulator…" : "Explore with demo data"}
+    </button>
+  );
 
   return (
     <>
       <PageHeader
         title="Connect a watch"
         subtitle="One watch at a time. Pairing connects, authenticates and stores a credential; it never writes a setting."
-        freshness={<span className="freshness">No Bluetooth is used in this demo</span>}
+        freshness={
+          <span className="freshness">
+            {demo.data?.enabled ? "Demo data · no Bluetooth is used" : "Reads only · nothing is written to the watch"}
+          </span>
+        }
       />
 
       <div className="row cols-2-1">
@@ -99,7 +136,10 @@ export default function Connect() {
             ) : devices.isError ? (
               <ErrorBlock message={errorMessage(devices.error)} onRetry={() => void devices.refetch()} />
             ) : !devices.data || devices.data.length === 0 ? (
-              <EmptyState title="No paired watch found">
+              <EmptyState
+                title="No paired watch found"
+                action={offerDemo ? demoAction : undefined}
+              >
                 Put the watch in pairing mode, then check Bluetooth on this Mac. A watch that is still bound to
                 Huawei Health will not appear until the phone releases it.
               </EmptyState>
@@ -131,8 +171,21 @@ export default function Connect() {
                     {device.paired ? <Pill tone="positive">Paired</Pill> : <Pill tone="neutral">New</Pill>}
                   </button>
                 ))}
+                {offerDemo ? (
+                  <div className="notice notice-accent" style={{ marginTop: 4 }}>
+                    <div>
+                      <strong>None of these is a watch this build recognises.</strong> The reader can open the
+                      screens with demo data instead; nothing is sent to the listed devices.
+                      <div style={{ marginTop: 10 }}>{demoAction}</div>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             )}
+
+            {demoFailure ? (
+              <ErrorBlock title="Demo mode did not start" message={demoFailure} />
+            ) : null}
           </Panel>
 
           <Panel title="Disconnect the phone first" note="Huawei Health holds the watch's single pairing slot.">
