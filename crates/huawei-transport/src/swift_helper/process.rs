@@ -1,1 +1,847 @@
-//! Helper child process, stdin/stdout plumbing and reconnection. Lane F.
+//! Helper child process, stdin/stdout plumbing and event routing.
+//!
+//! The Swift `huawei-bt-helper` (lane E) owns IOBluetooth; this module owns its lifetime and the
+//! NDJSON client side of `docs/helper-protocol.md`. One [`SwiftHelper`] is one child process and
+//! one open channel at a time. [`SwiftHelperTransport`] is the byte link used by the session
+//! layer, [`SwiftHelperDiscovery`] the device/SDP view used by the CLI and the desktop app.
+//!
+//! Diagnostics never include addresses or payload bytes: trace fields are byte counts and event
+//! kinds only, and the helper's stderr is kept in a bounded tail that is returned to the caller
+//! rather than printed.
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::{mpsc, oneshot};
+use tracing::debug;
+
+use crate::swift_helper::protocol::{
+    self, DeviceInfo, ErrorCode, Event, HUAWEI_SERVICE_UUID, HelloEvent, HelperError,
+    PROTOCOL_VERSION, Payload, Request, RequestKind, ResultEvent, ServiceInfo,
+};
+use crate::{DeviceKind, DeviceRef, Discovery, ServiceRecord, Transport, TransportError};
+
+/// Name of the helper executable inside the app bundle or next to the CLI.
+pub const HELPER_BINARY: &str = "huawei-bt-helper";
+
+/// Environment variable that overrides helper discovery.
+pub const HELPER_ENV: &str = "HUAWEI_BT_HELPER";
+
+/// Default time the helper gets to print its `hello` event.
+pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Default time a request other than scan/open gets to produce its `result`.
+pub const DEFAULT_RESULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Extra time a scan/open request gets on top of the deadline it passes to the helper.
+const REQUEST_TIMEOUT_MARGIN: Duration = Duration::from_secs(5);
+
+/// Time `close()` waits for the helper's `closed` event after the `result`.
+const CLOSE_EVENT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How much helper stderr is kept for diagnostics.
+const STDERR_TAIL_LIMIT: usize = 4096;
+
+/// Options for [`SwiftHelper::spawn_with`].
+#[derive(Debug, Clone)]
+pub struct SpawnOptions {
+    /// How long to wait for the `hello` event.
+    pub hello_timeout: Duration,
+}
+
+impl Default for SpawnOptions {
+    fn default() -> Self {
+        Self {
+            hello_timeout: DEFAULT_HELLO_TIMEOUT,
+        }
+    }
+}
+
+/// How to open the RFCOMM channel behind a [`SwiftHelperTransport`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenOptions {
+    /// Device address, exactly as the helper should resolve it.
+    pub address: String,
+    /// Service UUID. Defaults to the Huawei RFCOMM service.
+    pub uuid: String,
+    /// Explicit channel, skipping SDP channel discovery.
+    pub channel: Option<u8>,
+    /// Deadline for SDP and RFCOMM opening.
+    pub timeout: Duration,
+}
+
+impl OpenOptions {
+    /// Options for the Huawei service on `address`.
+    pub fn new(address: impl Into<String>, timeout: Duration) -> Self {
+        Self {
+            address: address.into(),
+            uuid: HUAWEI_SERVICE_UUID.to_owned(),
+            channel: None,
+            timeout,
+        }
+    }
+}
+
+/// Resolves the helper path: `HUAWEI_BT_HELPER`, then beside the current executable, then
+/// `Contents/MacOS/` of the enclosing `.app` bundle.
+///
+/// Mirrors the path rules in the lane brief; the helper itself is built by
+/// `macos/scripts/build-helper.sh` (lane E) and bundled by lanes P and W.
+pub fn resolve_helper_path() -> Result<PathBuf, TransportError> {
+    let override_path = std::env::var_os(HELPER_ENV);
+    let current_exe = std::env::current_exe().map_err(|error| {
+        TransportError::Failed(format!("cannot locate this executable: {error}"))
+    })?;
+    resolve_helper_path_from(override_path.as_deref(), &current_exe)
+}
+
+fn resolve_helper_path_from(
+    override_path: Option<&OsStr>,
+    current_exe: &Path,
+) -> Result<PathBuf, TransportError> {
+    if let Some(path) = override_path {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(TransportError::NotFound(format!(
+            "{HELPER_ENV} does not point at a file"
+        )));
+    }
+
+    if let Some(directory) = current_exe.parent() {
+        let candidate = directory.join(HELPER_BINARY);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
+    for ancestor in current_exe.ancestors() {
+        if ancestor
+            .extension()
+            .is_some_and(|extension| extension == "app")
+        {
+            let candidate = ancestor.join("Contents").join("MacOS").join(HELPER_BINARY);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+            break;
+        }
+    }
+
+    Err(TransportError::NotFound(format!(
+        "{HELPER_BINARY} was not found next to the executable; set {HELPER_ENV} to its path"
+    )))
+}
+
+/// Shared state between the child, its reader tasks, the transport and discovery.
+struct Client {
+    stdin: tokio::sync::Mutex<ChildStdin>,
+    next_id: AtomicU64,
+    pending: Mutex<HashMap<u64, oneshot::Sender<ResultEvent>>>,
+    data: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
+    closed: Mutex<Option<oneshot::Sender<()>>>,
+    hello: Mutex<Option<oneshot::Sender<HelloEvent>>>,
+    fault: Mutex<Option<TransportError>>,
+    stderr_tail: Mutex<Vec<u8>>,
+}
+
+impl Client {
+    fn new(stdin: ChildStdin) -> Self {
+        Self {
+            stdin: tokio::sync::Mutex::new(stdin),
+            next_id: AtomicU64::new(0),
+            pending: Mutex::new(HashMap::new()),
+            data: Mutex::new(None),
+            closed: Mutex::new(None),
+            hello: Mutex::new(None),
+            fault: Mutex::new(None),
+            stderr_tail: Mutex::new(Vec::new()),
+        }
+    }
+
+    async fn stdin(&self) -> tokio::sync::MutexGuard<'_, ChildStdin> {
+        self.stdin.lock().await
+    }
+
+    fn current_fault(&self) -> Option<TransportError> {
+        lock(&self.fault).clone()
+    }
+
+    /// Records the first fault and wakes every waiter. Later faults do not overwrite the first
+    /// one, so the caller sees the cause that actually stopped the helper.
+    fn fail(&self, error: TransportError) {
+        {
+            let mut fault = lock(&self.fault);
+            if fault.is_none() {
+                *fault = Some(error);
+            }
+        }
+        lock(&self.pending).clear();
+        lock(&self.data).take();
+        if let Some(sender) = lock(&self.closed).take() {
+            let _ = sender.send(());
+        }
+        lock(&self.hello).take();
+    }
+
+    async fn request(
+        &self,
+        kind: RequestKind,
+        timeout: Duration,
+    ) -> Result<ResultEvent, TransportError> {
+        if let Some(fault) = self.current_fault() {
+            return Err(fault);
+        }
+
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let (sender, receiver) = oneshot::channel();
+        lock(&self.pending).insert(id, sender);
+
+        let request = Request { id, kind };
+        let line = match protocol::encode_line(&request) {
+            Ok(line) => line,
+            Err(error) => {
+                lock(&self.pending).remove(&id);
+                return Err(TransportError::Failed(format!(
+                    "cannot encode a helper request: {error}"
+                )));
+            }
+        };
+
+        {
+            let mut stdin = self.stdin().await;
+            if let Err(error) = stdin.write_all(line.as_bytes()).await {
+                lock(&self.pending).remove(&id);
+                let error = TransportError::Failed(format!(
+                    "cannot write to the Bluetooth helper: {error}"
+                ));
+                self.fail(error.clone());
+                return Err(error);
+            }
+            if let Err(error) = stdin.flush().await {
+                lock(&self.pending).remove(&id);
+                let error =
+                    TransportError::Failed(format!("cannot flush the Bluetooth helper: {error}"));
+                self.fail(error.clone());
+                return Err(error);
+            }
+        }
+        debug!(
+            request = request.kind.kind_name(),
+            request_id = id,
+            "helper request"
+        );
+
+        match tokio::time::timeout(timeout, receiver).await {
+            Ok(Ok(result)) if result.ok => Ok(result),
+            Ok(Ok(result)) => Err(map_helper_error(result.error.as_ref())),
+            Ok(Err(_)) => Err(self
+                .current_fault()
+                .unwrap_or_else(|| TransportError::Failed("helper exited".to_owned()))),
+            Err(_) => {
+                lock(&self.pending).remove(&id);
+                Err(TransportError::Timeout)
+            }
+        }
+    }
+}
+
+impl RequestKind {
+    /// Short name used in trace output; never includes addresses or payloads.
+    fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Diagnose { .. } => "diagnose",
+            Self::PairedDevices => "paired_devices",
+            Self::Scan { .. } => "scan",
+            Self::Services { .. } => "services",
+            Self::Open { .. } => "open",
+            Self::Write { .. } => "write",
+            Self::Close => "close",
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Translates a helper error into the transport error the session layer understands.
+fn map_helper_error(error: Option<&HelperError>) -> TransportError {
+    let code = error.map(|error| error.code.clone());
+    let message = error
+        .and_then(|error| error.message.clone())
+        .unwrap_or_default();
+    let fallback = || {
+        if message.is_empty() {
+            "helper request failed".to_owned()
+        } else {
+            message.clone()
+        }
+    };
+    match code {
+        Some(ErrorCode::PermissionDenied) => TransportError::PermissionDenied,
+        Some(ErrorCode::NotFound) => TransportError::NotFound(message),
+        Some(ErrorCode::Timeout) => TransportError::Timeout,
+        Some(ErrorCode::SdpFailed) => TransportError::SdpFailed(message),
+        Some(ErrorCode::NotOpen) => TransportError::Closed,
+        Some(ErrorCode::Busy) => TransportError::Busy,
+        Some(ErrorCode::OpenFailed) | Some(ErrorCode::Io) | Some(ErrorCode::BadRequest) => {
+            TransportError::Failed(fallback())
+        }
+        Some(ErrorCode::Unknown) | None => TransportError::Failed(fallback()),
+    }
+}
+
+async fn read_events(client: Arc<Client>, stdout: ChildStdout) {
+    let mut lines = BufReader::new(stdout).lines();
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) => {
+                if let Err(error) = handle_line(&client, &line) {
+                    client.fail(error);
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                client.fail(TransportError::Failed(format!(
+                    "cannot read from the Bluetooth helper: {error}"
+                )));
+                break;
+            }
+        }
+    }
+    client.fail(TransportError::Failed(
+        "the Bluetooth helper exited".to_owned(),
+    ));
+}
+
+fn handle_line(client: &Client, line: &str) -> Result<(), TransportError> {
+    let event = protocol::decode_event(line).map_err(|error| {
+        TransportError::Failed(format!("Bluetooth helper protocol error: {error}"))
+    })?;
+    match event {
+        Event::Hello(hello) => {
+            if let Some(sender) = lock(&client.hello).take() {
+                let _ = sender.send(hello);
+            }
+        }
+        Event::Result(result) => {
+            if let Some(sender) = lock(&client.pending).remove(&result.id) {
+                let _ = sender.send(result);
+            }
+        }
+        Event::Data(data) => {
+            let sender = lock(&client.data).clone();
+            if let Some(sender) = sender {
+                let _ = sender.send(data.bytes.into_vec());
+            }
+        }
+        Event::Closed(_) => {
+            lock(&client.data).take();
+            if let Some(sender) = lock(&client.closed).take() {
+                let _ = sender.send(());
+            }
+        }
+        Event::Error(error) => {
+            return Err(map_helper_error(Some(&HelperError {
+                code: error.code,
+                message: None,
+            })));
+        }
+    }
+    Ok(())
+}
+
+async fn drain_stderr(client: Arc<Client>, stderr: ChildStderr) {
+    let mut reader = BufReader::new(stderr);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        match reader.read_until(b'\n', &mut buffer).await {
+            Ok(0) => break,
+            Ok(_) => {
+                let mut tail = lock(&client.stderr_tail);
+                tail.extend_from_slice(&buffer);
+                let excess = tail.len().saturating_sub(STDERR_TAIL_LIMIT);
+                if excess > 0 {
+                    tail.drain(..excess);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+/// One running `huawei-bt-helper` child process.
+///
+/// The child is killed when this value drops. Transports and discovery handles keep the pipes
+/// alive as long as they are used, but they stop working once the helper is gone.
+pub struct SwiftHelper {
+    client: Arc<Client>,
+    child: Child,
+}
+
+impl SwiftHelper {
+    /// Starts `path` and waits for a compatible `hello` event.
+    pub async fn spawn(path: impl AsRef<Path>) -> Result<Self, TransportError> {
+        Self::spawn_with(path, SpawnOptions::default()).await
+    }
+
+    /// Starts `path` with explicit handshake timing; tests use a short hello timeout.
+    pub async fn spawn_with(
+        path: impl AsRef<Path>,
+        options: SpawnOptions,
+    ) -> Result<Self, TransportError> {
+        let mut command = Command::new(path.as_ref());
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command.spawn().map_err(|error| {
+            TransportError::Failed(format!("cannot start the Bluetooth helper: {error}"))
+        })?;
+
+        let stdin = child.stdin.take().ok_or_else(|| {
+            TransportError::Failed("the Bluetooth helper has no stdin pipe".to_owned())
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            TransportError::Failed("the Bluetooth helper has no stdout pipe".to_owned())
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            TransportError::Failed("the Bluetooth helper has no stderr pipe".to_owned())
+        })?;
+
+        let client = Arc::new(Client::new(stdin));
+        let (hello_sender, hello_receiver) = oneshot::channel();
+        *lock(&client.hello) = Some(hello_sender);
+        tokio::spawn(read_events(Arc::clone(&client), stdout));
+        tokio::spawn(drain_stderr(Arc::clone(&client), stderr));
+
+        let hello = match tokio::time::timeout(options.hello_timeout, hello_receiver).await {
+            Ok(Ok(hello)) => hello,
+            Ok(Err(_)) => {
+                return Err(client
+                    .current_fault()
+                    .unwrap_or_else(|| TransportError::Failed("helper exited".to_owned())));
+            }
+            Err(_) => {
+                let error = TransportError::Timeout;
+                client.fail(error.clone());
+                return Err(error);
+            }
+        };
+
+        if hello.version != PROTOCOL_VERSION {
+            let error = TransportError::Unsupported(format!(
+                "helper protocol version {}, expected {PROTOCOL_VERSION}",
+                hello.version
+            ));
+            client.fail(error.clone());
+            return Err(error);
+        }
+
+        debug!(
+            version = hello.version,
+            platform = hello.platform.as_str(),
+            "helper ready"
+        );
+        Ok(Self { client, child })
+    }
+
+    /// Resolves the helper path and spawns it.
+    pub async fn spawn_resolved() -> Result<Self, TransportError> {
+        Self::spawn(resolve_helper_path()?).await
+    }
+
+    /// Process id of the child, for diagnostics and tests.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    /// Last [`STDERR_TAIL_LIMIT`] bytes the helper wrote to stderr, lossily decoded.
+    pub fn stderr_tail(&self) -> String {
+        String::from_utf8_lossy(&lock(&self.client.stderr_tail)).into_owned()
+    }
+
+    /// Discovery handle over the same child.
+    pub fn discovery(&self) -> SwiftHelperDiscovery {
+        SwiftHelperDiscovery {
+            client: Arc::clone(&self.client),
+        }
+    }
+
+    /// Opens the RFCOMM channel and returns the byte transport.
+    pub async fn open(&self, options: OpenOptions) -> Result<SwiftHelperTransport, TransportError> {
+        SwiftHelperTransport::open_with(&self.client, options).await
+    }
+}
+
+impl Drop for SwiftHelper {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+    }
+}
+
+/// Byte transport over an open helper channel.
+pub struct SwiftHelperTransport {
+    client: Arc<Client>,
+    data: mpsc::UnboundedReceiver<Vec<u8>>,
+    closed: Option<oneshot::Receiver<()>>,
+    mtu: u16,
+    closed_locally: bool,
+}
+
+impl SwiftHelperTransport {
+    /// Opens the channel on an existing helper.
+    pub async fn open(helper: &SwiftHelper, options: OpenOptions) -> Result<Self, TransportError> {
+        Self::open_with(&helper.client, options).await
+    }
+
+    async fn open_with(client: &Arc<Client>, options: OpenOptions) -> Result<Self, TransportError> {
+        let (data_sender, data_receiver) = mpsc::unbounded_channel();
+        let (closed_sender, closed_receiver) = oneshot::channel();
+        {
+            let mut slot = lock(&client.data);
+            if slot.is_some() {
+                return Err(TransportError::Busy);
+            }
+            *slot = Some(data_sender);
+        }
+        *lock(&client.closed) = Some(closed_sender);
+
+        let timeout = options.timeout.saturating_add(REQUEST_TIMEOUT_MARGIN);
+        let result = client
+            .request(
+                RequestKind::Open {
+                    address: options.address,
+                    uuid: options.uuid,
+                    channel: options.channel,
+                    timeout_ms: Some(duration_millis(options.timeout)),
+                },
+                timeout,
+            )
+            .await;
+
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                lock(&client.data).take();
+                lock(&client.closed).take();
+                return Err(error);
+            }
+        };
+
+        let mtu = match result.mtu {
+            Some(mtu) if mtu > 0 => mtu,
+            Some(_) => {
+                lock(&client.data).take();
+                lock(&client.closed).take();
+                return Err(TransportError::Failed(
+                    "the helper reported a zero-byte MTU".to_owned(),
+                ));
+            }
+            None => {
+                lock(&client.data).take();
+                lock(&client.closed).take();
+                return Err(TransportError::Failed(
+                    "the helper opened no channel and returned no MTU".to_owned(),
+                ));
+            }
+        };
+        debug!(mtu, "helper channel opened");
+
+        Ok(Self {
+            client: Arc::clone(client),
+            data: data_receiver,
+            closed: Some(closed_receiver),
+            mtu,
+            closed_locally: false,
+        })
+    }
+
+    /// The negotiated RFCOMM MTU.
+    pub fn mtu(&self) -> u16 {
+        self.mtu
+    }
+}
+
+impl Transport for SwiftHelperTransport {
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+        if self.closed_locally {
+            return Err(TransportError::Closed);
+        }
+        debug!(bytes = bytes.len(), "helper write");
+        self.client
+            .request(
+                RequestKind::Write {
+                    bytes: Payload::new(bytes.to_vec()),
+                    timeout_ms: None,
+                },
+                DEFAULT_RESULT_TIMEOUT,
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn read(&mut self) -> Option<Vec<u8>> {
+        if self.closed_locally {
+            return None;
+        }
+        self.data.recv().await
+    }
+
+    async fn close(&mut self) {
+        if self.closed_locally {
+            return;
+        }
+        self.closed_locally = true;
+        let _ = self
+            .client
+            .request(RequestKind::Close, DEFAULT_RESULT_TIMEOUT)
+            .await;
+        if let Some(closed) = self.closed.take() {
+            let _ = tokio::time::timeout(CLOSE_EVENT_TIMEOUT, closed).await;
+        }
+    }
+}
+
+/// Discovery view over a running helper.
+pub struct SwiftHelperDiscovery {
+    client: Arc<Client>,
+}
+
+impl SwiftHelperDiscovery {
+    /// Radio-free diagnostics for `address`: exactly the fields `BluetoothClient.diagnose`
+    /// reports (`macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`).
+    ///
+    /// The helper only reads state macOS already holds, so this never opens RFCOMM or scans.
+    pub async fn diagnose(
+        &self,
+        address: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, TransportError> {
+        let result = self
+            .client
+            .request(
+                RequestKind::Diagnose {
+                    address: address.to_owned(),
+                },
+                DEFAULT_RESULT_TIMEOUT,
+            )
+            .await?;
+        result
+            .diagnosis
+            .ok_or_else(|| TransportError::Failed("the helper returned no diagnosis".to_owned()))
+    }
+}
+
+impl Discovery for SwiftHelperDiscovery {
+    async fn paired_devices(&self) -> Result<Vec<DeviceRef>, TransportError> {
+        let result = self
+            .client
+            .request(RequestKind::PairedDevices, DEFAULT_RESULT_TIMEOUT)
+            .await?;
+        result
+            .devices
+            .map(device_refs)
+            .ok_or_else(|| TransportError::Failed("the helper returned no device list".to_owned()))
+    }
+
+    async fn scan(&self, timeout: Duration) -> Result<Vec<DeviceRef>, TransportError> {
+        let result = self
+            .client
+            .request(
+                RequestKind::Scan {
+                    timeout_ms: Some(duration_millis(timeout)),
+                },
+                timeout.saturating_add(REQUEST_TIMEOUT_MARGIN),
+            )
+            .await?;
+        result
+            .devices
+            .map(device_refs)
+            .ok_or_else(|| TransportError::Failed("the helper returned no device list".to_owned()))
+    }
+
+    async fn services(&self, address: &str) -> Result<Vec<ServiceRecord>, TransportError> {
+        let result = self
+            .client
+            .request(
+                RequestKind::Services {
+                    address: address.to_owned(),
+                    timeout_ms: None,
+                },
+                DEFAULT_RESULT_TIMEOUT,
+            )
+            .await?;
+        result
+            .services
+            .map(service_records)
+            .ok_or_else(|| TransportError::Failed("the helper returned no services".to_owned()))
+    }
+}
+
+fn device_refs(devices: Vec<DeviceInfo>) -> Vec<DeviceRef> {
+    devices
+        .into_iter()
+        .map(|device| DeviceRef {
+            address: device.address,
+            name: device.name,
+            kind: match device.kind {
+                protocol::WireDeviceKind::Classic => DeviceKind::Classic,
+                protocol::WireDeviceKind::Le => DeviceKind::Le,
+            },
+        })
+        .collect()
+}
+
+fn service_records(services: Vec<ServiceInfo>) -> Vec<ServiceRecord> {
+    services
+        .into_iter()
+        .map(|service| ServiceRecord {
+            uuid: service.uuid,
+            name: service.name,
+            rfcomm_channel: service.rfcomm_channel,
+        })
+        .collect()
+}
+
+fn duration_millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn executable_in(directory: &Path) -> PathBuf {
+        directory.join("bin").join("huawei-fit")
+    }
+
+    #[test]
+    fn helper_override_wins_when_it_is_a_file() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let helper = root.path().join("custom-helper");
+        fs::write(&helper, b"#!/bin/sh\n").expect("write helper");
+        let exe = executable_in(root.path());
+
+        let resolved =
+            resolve_helper_path_from(Some(helper.as_os_str()), &exe).expect("override resolves");
+        assert_eq!(resolved, helper);
+    }
+
+    #[test]
+    fn helper_override_that_is_missing_is_reported() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let missing = root.path().join("missing-helper");
+        let exe = executable_in(root.path());
+
+        assert!(matches!(
+            resolve_helper_path_from(Some(missing.as_os_str()), &exe),
+            Err(TransportError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn helper_beside_the_executable_is_found() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let exe = executable_in(root.path());
+        fs::create_dir_all(exe.parent().expect("exe parent")).expect("create bin");
+        let helper = exe.parent().expect("exe parent").join(HELPER_BINARY);
+        fs::write(&helper, b"#!/bin/sh\n").expect("write helper");
+
+        assert_eq!(
+            resolve_helper_path_from(None, &exe).expect("sibling resolves"),
+            helper
+        );
+    }
+
+    #[test]
+    fn helper_inside_an_app_bundle_is_found() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let macos = root.path().join("HuaweiFit.app/Contents/MacOS");
+        fs::create_dir_all(&macos).expect("create bundle");
+        let exe = macos.join("huawei-fit");
+        fs::write(&exe, b"#!/bin/sh\n").expect("write exe");
+        let helper = macos.join(HELPER_BINARY);
+        fs::write(&helper, b"#!/bin/sh\n").expect("write helper");
+        // Remove the sibling candidate so the bundle lookup is what succeeds.
+        fs::remove_file(&helper).expect("remove sibling");
+        let nested = macos.join("resources/bin/huawei-fit");
+        fs::create_dir_all(nested.parent().expect("nested parent")).expect("create nested");
+        fs::write(&nested, b"#!/bin/sh\n").expect("write nested exe");
+        let bundled = macos.join(HELPER_BINARY);
+        fs::write(&bundled, b"#!/bin/sh\n").expect("write bundled helper");
+
+        assert_eq!(
+            resolve_helper_path_from(None, &nested).expect("bundle helper resolves"),
+            bundled
+        );
+    }
+
+    #[test]
+    fn a_missing_helper_is_reported() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let exe = executable_in(root.path());
+        assert!(matches!(
+            resolve_helper_path_from(None, &exe),
+            Err(TransportError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn helper_codes_map_to_transport_errors() {
+        let error = |code| HelperError {
+            code,
+            message: Some("detail".to_owned()),
+        };
+        assert_eq!(
+            map_helper_error(Some(&error(ErrorCode::PermissionDenied))),
+            TransportError::PermissionDenied
+        );
+        assert_eq!(
+            map_helper_error(Some(&error(ErrorCode::NotFound))),
+            TransportError::NotFound("detail".to_owned())
+        );
+        assert_eq!(
+            map_helper_error(Some(&error(ErrorCode::Timeout))),
+            TransportError::Timeout
+        );
+        assert_eq!(
+            map_helper_error(Some(&error(ErrorCode::SdpFailed))),
+            TransportError::SdpFailed("detail".to_owned())
+        );
+        assert_eq!(
+            map_helper_error(Some(&error(ErrorCode::NotOpen))),
+            TransportError::Closed
+        );
+        assert_eq!(
+            map_helper_error(Some(&error(ErrorCode::Busy))),
+            TransportError::Busy
+        );
+        for code in [ErrorCode::OpenFailed, ErrorCode::Io, ErrorCode::BadRequest] {
+            assert_eq!(
+                map_helper_error(Some(&error(code))),
+                TransportError::Failed("detail".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn durations_saturate_instead_of_wrapping() {
+        assert_eq!(duration_millis(Duration::from_millis(1500)), 1500);
+        assert_eq!(duration_millis(Duration::MAX), u64::MAX);
+    }
+}
