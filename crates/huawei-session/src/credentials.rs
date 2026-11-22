@@ -187,7 +187,7 @@ mod tests {
             store
                 .read(
                     CredentialSlot::PendingAuthCredential,
-                    Some("11:22:33:44:55:66")
+                    Some("FF:FF:FF:00:00:01")
                 )
                 .expect("read succeeds"),
             None

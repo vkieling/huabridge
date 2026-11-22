@@ -108,6 +108,11 @@ impl Tlv {
 pub fn crc16(bytes: &[u8]) -> u16;
 ```
 
+`huawei_proto::codec::link` holds the `01/01` exchange: `request()` builds the exact
+Gadgetbridge frame, `parse()` returns a serialisable summary that reports the server-nonce
+length but never the nonce, and `parse_typed()` returns the authentication inputs, defaulting
+absent Fit 4 tags `08`/`0c` to `0x00`.
+
 `encode` returns one frame when the body fits `slice_size` (244 by default, 1022 on the Fit 4)
 and otherwise a `0x01`, `0x02`…, `0x03` fragment sequence of at most 256 frames.
 `FrameDecoder` buffers partial reads, validates every CRC and reassembles fragments strictly in
