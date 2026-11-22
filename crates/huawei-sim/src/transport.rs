@@ -1,1 +1,240 @@
-//! In-process transport that drives the engine. S3.
+//! In-process transport that drives the engine. Lane S3.
+//!
+//! [`SimTransport::start`] puts one [`SimWatch`] on the watch end of a [`MemoryLink`] and hands
+//! the client end back as a [`Transport`], so `huawei-session`, the CLI's `--sim` mode and the
+//! desktop app reach the virtual watch exactly like a Bluetooth link. [`SimWatchHandle`] exposes
+//! the engine's post-mortem state (handshake, session key length, policy violations) without
+//! sharing the watch itself.
+//!
+//! [`SimDiscovery`] is the matching radio-free device list: one synthetic Fit 4 at
+//! `AA:BB:CC:DD:EE:FF` with the documented RFCOMM channel.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+
+use huawei_transport::memory::MemoryLink;
+use huawei_transport::swift_helper::protocol::HUAWEI_SERVICE_UUID;
+use huawei_transport::{
+    DeviceKind, DeviceRef, Discovery, ServiceRecord, Transport, TransportError,
+};
+
+use crate::engine::{SimConfig, SimWatch, Violation};
+use crate::{PeerState, Scenario};
+
+/// Address the virtual watch reports. Obviously fake (privacy rules).
+pub const SIM_ADDRESS: &str = crate::scenario::SIM_ADDRESS;
+/// RFCOMM channel the development Fit 4 used (`docs/fit4-connection-flow.md`).
+pub const SIM_RFCOMM_CHANNEL: u8 = 16;
+/// MTU the virtual helper channel reports.
+pub const SIM_MTU: u16 = 244;
+
+/// State of a running virtual watch.
+///
+/// Cloning the handle is cheap; every call locks the engine briefly and never across an await.
+#[derive(Clone)]
+pub struct SimWatchHandle {
+    watch: Arc<Mutex<SimWatch>>,
+}
+
+impl SimWatchHandle {
+    /// Locks the engine, recovering from a poisoned mutex.
+    fn lock(&self) -> MutexGuard<'_, SimWatch> {
+        self.watch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Scenario the watch plays.
+    #[must_use]
+    pub fn scenario(&self) -> Scenario {
+        self.lock().scenario()
+    }
+
+    /// Name the virtual watch advertises.
+    #[must_use]
+    pub fn device_name(&self) -> &'static str {
+        self.lock().device_name()
+    }
+
+    /// Current handshake state.
+    #[must_use]
+    pub fn state(&self) -> PeerState {
+        self.lock().state()
+    }
+
+    /// Length of the session key once the handshake completed.
+    #[must_use]
+    pub fn session_key_len(&self) -> Option<usize> {
+        self.lock().session_key_len()
+    }
+
+    /// Commands served so far.
+    #[must_use]
+    pub fn commands_served(&self) -> u32 {
+        self.lock().commands_served()
+    }
+
+    /// Commands the policy refused; expected to stay empty.
+    #[must_use]
+    pub fn violations(&self) -> Vec<Violation> {
+        self.lock().violations().to_vec()
+    }
+
+    /// Whether the engine closed the link.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.lock().is_closed()
+    }
+
+    /// PIN the watch displays in the binding scenarios.
+    #[must_use]
+    pub fn pin(&self) -> Vec<u8> {
+        self.lock().pin().to_vec()
+    }
+
+    /// Verified `authToken` the bound scenarios accept.
+    #[must_use]
+    pub fn stored_token(&self) -> [u8; 32] {
+        *self.lock().stored_token()
+    }
+}
+
+/// Client end of an in-process virtual watch.
+pub struct SimTransport {
+    link: MemoryLink,
+    task: JoinHandle<()>,
+}
+
+impl SimTransport {
+    /// Starts a virtual watch on a fresh [`MemoryLink`].
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Failed`] when called outside a Tokio runtime.
+    pub fn start(config: SimConfig) -> Result<(Self, SimWatchHandle), TransportError> {
+        let runtime = Handle::try_current().map_err(|_| {
+            TransportError::Failed("SimTransport::start needs a Tokio runtime".to_owned())
+        })?;
+        let (client, watch_link) = MemoryLink::pair_with(config.scenario.link_config());
+        let watch = Arc::new(Mutex::new(SimWatch::new(config)));
+        let task = runtime.spawn(run(watch_link, Arc::clone(&watch)));
+        Ok((Self { link: client, task }, SimWatchHandle { watch }))
+    }
+}
+
+impl Drop for SimTransport {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Transport for SimTransport {
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+        self.link.write(bytes).await
+    }
+
+    async fn read(&mut self) -> Option<Vec<u8>> {
+        self.link.read().await
+    }
+
+    async fn close(&mut self) {
+        self.task.abort();
+        self.link.close().await;
+    }
+}
+
+/// Drives the engine until either side closes the link.
+async fn run(mut link: MemoryLink, watch: Arc<Mutex<SimWatch>>) {
+    loop {
+        let Some(chunk) = link.read().await else {
+            break;
+        };
+        let outcome = {
+            let mut watch = watch
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            watch.receive(&chunk)
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(_) => break,
+        };
+        if !outcome.bytes.is_empty() && link.write(&outcome.bytes).await.is_err() {
+            break;
+        }
+        if outcome.closed {
+            break;
+        }
+    }
+    link.close().await;
+}
+
+/// Radio-free device list with one synthetic Fit 4.
+#[derive(Debug, Clone)]
+pub struct SimDiscovery {
+    scenario: Scenario,
+}
+
+impl SimDiscovery {
+    /// Discovery for the healthy Fit 4.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            scenario: Scenario::Default,
+        }
+    }
+
+    /// Discovery that advertises the name of `scenario`.
+    #[must_use]
+    pub fn for_scenario(scenario: Scenario) -> Self {
+        Self { scenario }
+    }
+
+    /// The one synthetic device.
+    fn device(&self) -> DeviceRef {
+        DeviceRef {
+            address: SIM_ADDRESS.to_owned(),
+            name: Some(self.scenario.device_name().to_owned()),
+            kind: DeviceKind::Classic,
+        }
+    }
+}
+
+impl Default for SimDiscovery {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Discovery for SimDiscovery {
+    fn paired_devices(
+        &self,
+    ) -> impl Future<Output = Result<Vec<DeviceRef>, TransportError>> + Send {
+        std::future::ready(Ok(vec![self.device()]))
+    }
+
+    fn scan(
+        &self,
+        _timeout: std::time::Duration,
+    ) -> impl Future<Output = Result<Vec<DeviceRef>, TransportError>> + Send {
+        std::future::ready(Ok(vec![self.device()]))
+    }
+
+    fn services<'a>(
+        &'a self,
+        address: &'a str,
+    ) -> impl Future<Output = Result<Vec<ServiceRecord>, TransportError>> + Send + 'a {
+        let records = if address.eq_ignore_ascii_case(SIM_ADDRESS) {
+            vec![ServiceRecord {
+                uuid: HUAWEI_SERVICE_UUID.to_owned(),
+                name: Some("Huawei Service".to_owned()),
+                rfcomm_channel: Some(SIM_RFCOMM_CHANNEL),
+            }]
+        } else {
+            Vec::new()
+        };
+        std::future::ready(Ok(records))
+    }
+}
