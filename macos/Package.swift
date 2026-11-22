@@ -1,9 +1,9 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// The macOS Bluetooth Classic helper only. The Swift CLI (`HuaweiFitCLI`, `HuaweiWatchCore`,
-// `HuaweiWatchData` and their tests) was removed once the Rust workspace reached parity; the
-// sources are recoverable from git history (see docs/porting-map.md).
+// The macOS Bluetooth Classic helper only. The Swift CLI sources were removed once the Rust
+// workspace reached parity; the sources are recoverable from git history (see
+// docs/porting-map.md).
 let package = Package(
     name: "HuaweiFitCLI",
     platforms: [.macOS(.v13)],

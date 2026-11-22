@@ -1,11 +1,13 @@
 # Debugging the Bluetooth path
 
 Work from the cheapest, least intrusive tool upward. Every example uses a placeholder address.
+Build the wrapper once with `scripts/build-cli-app.sh`; the Rust CLI is
+`target/HuaweiFit.app/Contents/MacOS/huawei-fit`.
 
 ## 1. `diagnose`: no radio traffic
 
 ```sh
-macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
+target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
 ```
 
 Reports only what macOS already holds for this process:
@@ -23,7 +25,7 @@ Proves RFCOMM opens and the watch speaks the protocol. Add `--capture <new file>
 ## 3. `HUAWEI_FIT_TRACE=1`: redacted wire trace
 
 ```sh
-HUAWEI_FIT_TRACE=1 macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
+HUAWEI_FIT_TRACE=1 target/HuaweiFit.app/Contents/MacOS/huawei-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
 ```
 
 One line per message on stderr: direction, `service/command`, payload length, and TLV `tag:length` pairs. For safe single bytes it also prints the value: HiChain framing, the negotiation auth type, and the HiChain request ID, which is a timestamp. For JSON-bearing tags it prints key names, `message`/`operationCode` numbers, and `+NUL` when the string was NUL-terminated. It never prints values. An encrypted IV that happens to start with `{` is shown as "json(INVALID…)"; that is cosmetic.
@@ -64,6 +66,6 @@ Credentials are in a file, not Keychain:
 huawei-fit credentials status --device AA:BB:CC:DD:EE:FF
 ```
 
-It prints the path and slot names only. `credentials migrate --device AA:BB:CC:DD:EE:FF` imports
-records from older Keychain-based builds once and removes them. `HUAWEI_CREDENTIALS_FILE`
-overrides the location.
+It prints the path and slot names only. `HUAWEI_CREDENTIALS_FILE`
+overrides the location. The Swift-only Keychain import (`credentials migrate`) was removed with
+the Swift CLI; older Keychain records are no longer read.

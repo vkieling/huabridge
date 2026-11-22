@@ -1,29 +1,29 @@
 # HuaweiFitCLI
 
 Cross-platform desktop and command-line access to Huawei watches: a Rust workspace (`crates/`,
-`apps/`) with a Tauri 2 desktop app, plus the original macOS Swift CLI in `macos/` as a frozen
-reference and as the macOS Bluetooth Classic helper. The Watch Fit 4 is the first and only
-verified model. The reference implementation is Gadgetbridge at `~/code/Gadgetbridge`
+`apps/`) with a Tauri 2 desktop app, plus the macOS Bluetooth Classic helper in `macos/`. The
+Watch Fit 4 is the first and only verified model. The reference implementation is Gadgetbridge at
+`~/code/Gadgetbridge`
 (`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/{devices,service/devices}/huawei/`);
-when Swift and Java disagree, Gadgetbridge is the spec until a real-watch trace says otherwise,
-and the documented Fit 4 quirks in `docs/fit4-connection-flow.md` and
-`docs/data/fit4-observed.md` win over both.
+Gadgetbridge plus the documented Fit 4 quirks in `docs/fit4-connection-flow.md` and
+`docs/data/fit4-observed.md` are the spec. The Swift CLI was removed in commit `e8412f6`; its
+sources stay recoverable from git history with `git show e8412f6^:macos/...`.
 
 ## Working loop
 
 - `scripts/check.sh` is the only gate: cargo fmt, clippy `-D warnings`, all Rust tests, `swift
-  test` in `macos/`, and the UI install/build/lint. It never connects to a watch.
+  test` in `macos/` (the Bluetooth helper), and the UI install/build/lint. It never connects to a
+  watch.
 - Rust comes from Homebrew's rustup, which is not on the default PATH; every shell command starts
   with `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.
-- `swift test` runs in `macos/` and must stay green; the Swift package is a frozen reference, so
-  change Rust (or the simulator) instead of editing Swift.
-- Live commands must run from the app wrapper in `macos/`:
-  `macos/scripts/build-app.sh`, then
-  `macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit …`. The bundle carries the Bluetooth
-  usage description macOS requires; `swift run` against the watch is not representative.
+- `macos/` now holds only the Bluetooth helper (`HuaweiWatchMacBT`, `HuaweiBTHelper`); `swift
+  test` runs in `macos/` and must stay green. The Swift CLI is gone, so change Rust (or the
+  simulator) instead of looking for Swift sources in the tree.
+- Live commands run from the Rust app wrapper: `scripts/build-cli-app.sh`, then
+  `target/HuaweiFit.app/Contents/MacOS/huawei-fit …`. The bundle carries the Bluetooth usage
+  description macOS requires; `cargo run` against the watch is not representative.
 - Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600); rebuilding never
-  prompts. Keychain is read only by `credentials migrate`, to import records created by builds
-  before the file store existed.
+  prompts. The file store is the only credential source; Keychain is no longer read.
 
 ## Layout and contracts
 

@@ -18,9 +18,9 @@ sample outputs locally.
 
 ## Steps
 
-1. **Module split, no behaviour change.** `HuaweiWatchCore` (TLV, framing, crypto, HiChain,
-   credentials, pairing state machine, capability discovery), `HuaweiWatchData` (readers),
-   `HuaweiWatchMacBT` (transport), `HuaweiFitCLI` (command line). Commit `702ec30`.
+1. **Module split, no behaviour change.** Core (TLV, framing, crypto, HiChain, credentials,
+   pairing state machine, capability discovery), data readers, transport, command line. Commit
+   `702ec30`.
 2. **Capabilities and a push-aware channel.** Full Gadgetbridge command table; tolerant
    discovery; `HuaweiDataChannel` that decrypts replies/pushes, allows repeated request keys,
    and supports write-only sends plus a read-ahead queue for file bursts.

@@ -1,27 +1,27 @@
 # Synthetic fixtures
 
-Byte-level test vectors exported from the frozen Swift reference in `macos/`. Every Rust lane
-loads the same committed files through the `test-fixtures` crate (`crates/test-fixtures`), so a
-port is checked against the behaviour of the code that was verified on the real Watch Fit 4.
+Byte-level test vectors. Every Rust lane loads the same committed files through the `test-fixtures`
+crate (`crates/test-fixtures`), so a port is checked against the behaviour of the code that was
+verified on the real Watch Fit 4.
 
 Everything here is synthetic. Inputs come from the Swift tests or from the layouts in `docs/data/`
 and use fake addresses (`AA:BB:CC:DD:EE:FF`, `FF:FF:FF:xx:xx:xx`), a fake account ID and the
 documented test PINs (`123456`, `246810`). No watch data, real nonce, token or key appears here.
 
-## Generating
+## Provenance (frozen)
 
-```sh
-cd macos
-EXPORT_FIXTURES=1 swift test --filter FixtureExport
-```
+- The fixtures were exported from the Swift reference implementation, which was removed in commit
+  `e8412f6` (lane SR, "Retire the Swift CLI and keep only the Bluetooth helper").
+- `git show e8412f6^:macos/Tests/HuaweiFitCLITests/FixtureExport/<File>.swift` recovers the Swift
+  exporter, and `git show e8412f6^:macos/Sources/...` any Swift source it used.
+- The fixtures are **not regenerated**. Nothing in the repository produces `fixtures/*` from Swift
+  any more, and `scripts/check.sh` no longer checks them for drift against a Swift producer.
+- New fixtures come only from live-verified Rust output or from `huawei-sim-helper export`
+  (`fixtures/sim`), with any sample data redacted per `AGENTS.md`.
 
-The exporter writes `fixtures/<group>/<suite>.json`. Without `EXPORT_FIXTURES=1`, `swift test`
-regenerates the documents in memory and fails when a committed file is missing, stale, or has no
-producer. `scripts/check.sh` therefore catches drift between the Swift reference and the fixtures.
-
-Do not edit a fixture by hand. Change the Swift exporter (or, when a test proves it, the Swift
-source) and regenerate. If the Rust lane disagrees with a fixture, the Rust code is wrong unless
-the Swift and Java sources show the fixture itself is wrong; report that instead of editing it.
+Do not edit a fixture by hand. If Rust disagrees with a fixture, the Rust code is wrong unless the
+Swift and Java sources (recoverable from git history and `~/code/Gadgetbridge`) show the fixture
+itself is wrong; report that instead of editing it.
 
 ## Format
 
@@ -44,7 +44,9 @@ the Swift and Java sources show the fixture itself is wrong; report that instead
 Bytes are lowercase hex in keys ending in `Hex`. Arrays of fields are `{ "tag": <int>, "valueHex": "…" }`.
 Error expectations use `{ "kind": "<Swift enum case>", "description": "…" }`; `kind` is the stable
 part. When a Swift case carries associated values the kind embeds them, for example
-`watchError(100010)`.
+`watchError(100010)`. `generatedBy` names the producer the file originally came from; that Swift
+path is history now (see "Provenance"), while the simulator suites name
+`huawei-sim-helper export`.
 
 ## Loading
 
@@ -71,3 +73,4 @@ ran exactly as many times as the file declares, so a filtered runner cannot pass
 | `data` | `activity`, `sleep`, `workouts`, `alarms`, `watchfaces`, `apps`, `music`, `contacts`, `p2p`, `file-transfer` |
 | `files` | `sequence-data`, `stress`, `ecg`, `gps`, `pdr` |
 | `credentials` | `file-store` |
+| `sim` | `capabilities`, `device`, `activity`, `sleep`, `workouts`, `alarms`, `watchfaces`, `apps`, `music`, `contacts`, `files`, `p2p` (exported by `huawei-sim-helper export`; see `crates/huawei-proto/tests/sim_conformance.rs`) |
