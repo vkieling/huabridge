@@ -14,7 +14,7 @@
 //! The engine is deliberately synchronous: it consumes bytes and returns the bytes to write. The
 //! async shells around it live in [`crate::transport`] and in `huawei-sim-helper`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
 use rand::SeedableRng;
@@ -87,6 +87,139 @@ pub const UPLOAD_PUSH_COMMAND: u8 = 0x01;
 /// The Fit 4's `37/01` body was never captured and `docs/data/fit4-observed.md` records no payload
 /// details, so the client must ignore the bytes. One empty TLV field keeps it well formed.
 pub const UPLOAD_PUSH_PAYLOAD: [u8; 2] = [0x01, 0x00];
+
+/// Where a virtual watch ends an upload connection.
+///
+/// Mimics the Fit 4's live cut-off (2026-11-22): after this point the watch answers the host with a
+/// burst of plaintext `28/06` frames carrying only a `7f` code, and then nothing. The connection is
+/// not closed; the host has to notice and reconnect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadCutoff {
+    /// Answer the `28/04` consult, then cut instead of asking for the first chunk.
+    ///
+    /// The connection stores no bytes, which is what a no-progress test needs.
+    BeforeFirstChunk,
+    /// Accept this many bytes on one connection, then cut.
+    ///
+    /// Like the Fit 4's 26 s limit, the allowance is per connection: a resumed connection may
+    /// carry this many bytes again.
+    AfterBytes(u32),
+}
+
+/// What a virtual watch does with a `28/02` for a file an earlier connection left unfinished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadResumeMode {
+    /// Keep the stored bytes: the next `28/04`/`28/05` continue at that offset.
+    Continue,
+    /// Forget them: the next upload starts at zero.
+    Restart,
+    /// Refuse the second announcement with `140008` (file already exists).
+    Refuse,
+}
+
+/// Bytes one cut connection left on the virtual watch, shared by every watch a test starts.
+///
+/// A fresh [`SimTransport`](crate::transport::SimTransport) builds a fresh [`SimWatch`], so a test
+/// that reconnects hands the same carry to both configs; the second watch then behaves like the
+/// real one, which remembers a partial upload across connections.
+#[derive(Clone, Default)]
+pub struct UploadCarry {
+    stored: Arc<Mutex<Option<CarriedUpload>>>,
+}
+
+/// One partial upload kept between connections.
+#[derive(Debug, Clone)]
+pub(crate) struct CarriedUpload {
+    /// File name announced in `28/02`.
+    pub(crate) file_name: String,
+    /// Declared size from `28/02`.
+    pub(crate) declared_size: u32,
+    /// Bytes the watch accepted before the cut.
+    pub(crate) bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for UploadCarry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let guard = self.lock();
+        match guard.as_ref() {
+            Some(upload) => formatter
+                .debug_struct("UploadCarry")
+                .field("file_name", &upload.file_name)
+                .field("declared_size", &upload.declared_size)
+                .field("stored_bytes", &upload.bytes.len())
+                .finish(),
+            None => formatter.write_str("UploadCarry(empty)"),
+        }
+    }
+}
+
+impl UploadCarry {
+    /// An empty carry: the first connection has nothing to continue.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<CarriedUpload>> {
+        self.stored
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Bytes the watch kept from the last cut connection, when it kept any.
+    #[must_use]
+    pub fn stored_bytes(&self) -> Option<usize> {
+        self.lock().as_ref().map(|upload| upload.bytes.len())
+    }
+
+    /// File name of the kept upload, when there is one.
+    #[must_use]
+    pub fn stored_file_name(&self) -> Option<String> {
+        self.lock().as_ref().map(|upload| upload.file_name.clone())
+    }
+
+    /// The kept bytes when they belong to this file, as `28/02` announces it.
+    pub(crate) fn matching(&self, file_name: &str, declared_size: u32) -> Option<Vec<u8>> {
+        self.lock().as_ref().and_then(|upload| {
+            (upload.file_name == file_name && upload.declared_size == declared_size)
+                .then(|| upload.bytes.clone())
+        })
+    }
+
+    /// Records the bytes a cut connection leaves behind.
+    pub(crate) fn store(&self, file_name: &str, declared_size: u32, bytes: Vec<u8>) {
+        *self.lock() = Some(CarriedUpload {
+            file_name: file_name.to_owned(),
+            declared_size,
+            bytes,
+        });
+    }
+
+    /// Drops the kept upload, for a restart or a finished file.
+    pub(crate) fn clear(&self) {
+        *self.lock() = None;
+    }
+}
+
+/// How a virtual watch resumes an upload, and where it keeps the bytes between connections.
+#[derive(Debug, Clone)]
+pub struct UploadResume {
+    /// What a second `28/02` does.
+    pub mode: UploadResumeMode,
+    /// Bytes the watch keeps when a connection is cut.
+    pub carry: UploadCarry,
+}
+
+impl UploadResume {
+    /// Builds one resume behaviour over a fresh carry.
+    #[must_use]
+    pub fn new(mode: UploadResumeMode) -> Self {
+        Self {
+            mode,
+            carry: UploadCarry::new(),
+        }
+    }
+}
 
 /// Where the virtual watch injects its unsolicited `37/01` upload pushes.
 ///
@@ -166,6 +299,11 @@ pub struct SimConfig {
     pub replay: Option<Arc<ReplayStore>>,
     /// Unsolicited `37/01` pushes injected during a music upload; `None` sends none.
     pub upload_pushes: Option<UploadPushes>,
+    /// Ends an upload connection the way the Fit 4 does; `None` serves the whole file.
+    pub upload_cutoff: Option<UploadCutoff>,
+    /// How a second `28/02` for a cut upload is answered; `None` behaves like a watch that
+    /// forgot the partial file.
+    pub upload_resume: Option<UploadResume>,
 }
 
 impl Default for SimConfig {
@@ -180,6 +318,8 @@ impl Default for SimConfig {
             link_parameters: crate::auth::LinkParametersReply::fit4(),
             replay: None,
             upload_pushes: None,
+            upload_cutoff: None,
+            upload_resume: None,
         }
     }
 }
@@ -197,6 +337,8 @@ impl std::fmt::Debug for SimConfig {
             .field("link_parameters", &self.link_parameters)
             .field("replay", &self.replay)
             .field("upload_pushes", &self.upload_pushes)
+            .field("upload_cutoff", &self.upload_cutoff)
+            .field("upload_resume", &self.upload_resume)
             .finish()
     }
 }
@@ -253,6 +395,23 @@ impl SimConfig {
     #[must_use]
     pub fn with_upload_push_flood(mut self, point: UploadPushPoint, count: u32) -> Self {
         self.upload_pushes = Some(UploadPushes { point, count });
+        self
+    }
+
+    /// Ends the upload connection at `cutoff` and goes silent, like the live Fit 4 did.
+    #[must_use]
+    pub fn with_upload_cutoff(mut self, cutoff: UploadCutoff) -> Self {
+        self.upload_cutoff = Some(cutoff);
+        self
+    }
+
+    /// Resumes a cut upload the way the live watch might (`Continue`), restarts it, or refuses it.
+    ///
+    /// Share the [`UploadResume`] between the configs of two connections to model a watch that
+    /// remembers the partial file.
+    #[must_use]
+    pub fn with_upload_resume(mut self, resume: UploadResume) -> Self {
+        self.upload_resume = Some(resume);
         self
     }
 
@@ -387,6 +546,8 @@ impl SimWatch {
             Arc::clone(&dataset),
             config.link_parameters.slice_size,
             config.replay.clone(),
+            config.upload_cutoff,
+            config.upload_resume.clone(),
         );
         let slice_size = config.link_parameters.slice_size;
         let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
@@ -683,7 +844,14 @@ impl SimWatch {
         self.inject_upload_pushes(&message, &mut replies);
         self.context.commands_served = self.context.commands_served.saturating_add(1);
 
-        if encrypted {
+        // The Fit 4's upload cut-off burst goes out clear even on an encrypted session (live trace
+        // 2026-11-22: plaintext `28/06` frames with a `7f` tag). Only the armed fault produces
+        // watch-to-host `28/06` messages, so no other reply can take this path.
+        let plaintext_burst = self.config.upload_cutoff.is_some()
+            && replies.iter().any(|reply| {
+                reply.service == UPLOAD_SERVICE && reply.command == UPLOAD_CHUNK_COMMAND
+            });
+        if encrypted && !plaintext_burst {
             let cipher = self.cipher.as_mut().ok_or(EngineError::NotAuthenticated)?;
             let mut sealed = Vec::with_capacity(replies.len());
             for reply in replies {
@@ -903,6 +1071,8 @@ fn responders(
     dataset: Arc<SimDataset>,
     slice_size: u16,
     replay: Option<Arc<ReplayStore>>,
+    upload_cutoff: Option<UploadCutoff>,
+    upload_resume: Option<UploadResume>,
 ) -> (
     CapabilitiesResponder,
     DeviceResponder,
@@ -926,6 +1096,6 @@ fn responders(
         WorkoutsResponder::new(Arc::clone(&dataset)),
         files,
         P2pResponder::new(),
-        OtherResponder::new(dataset),
+        OtherResponder::new(dataset).with_upload(upload_cutoff, upload_resume),
     )
 }
