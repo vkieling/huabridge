@@ -210,6 +210,54 @@ consult's `unit_size` (4,096 bytes on the simulator; the real value is unknown u
 upload). Since upload resume is not implemented, a ~3 MB MP3 cannot complete in one connection and
 must not be used for the first live test.
 
+## Resume (research)
+
+Status: **research only**. No code; the design waits for the first live trace of a real upload.
+Phase 1 of this lane added the diagnostics that trace needs (step + bytes in every failure, step,
+bytes and KB/s in every progress event, a traced `huawei-fit music upload`).
+
+What the sources say:
+
+1. `HuaweiUploadManager.FileUploadInfo` keeps only `currentUploadPosition` and `uploadChunkSize`, and
+   `setUploadData` resets both to zero. Nothing about an upload survives the connection, and no
+   request class asks the watch where it stopped.
+2. `SendFileUploadInfo` → `FileUpload.FileInfoSend.Request` carries only `01` name, `02` size and
+   `03` type for music (the `08`–`0c` package/fingerprint tags belong to watchface and app uploads).
+   There is no offset, upload id or "resume" flag, so asking to resume can only mean re-sending the
+   identical `28/02`.
+3. The watch's `28/04` consult carries `08 received_file_size`
+   (`FileUpload.FileUploadParams.received_file_size`). `FileUpload.FileUploadConsultAck.Response`
+   parses it and `AsynchronousResponse.handleFileUpload` stores the whole params object, but
+   **nothing reads the field**: the host ignores it and waits for the watch's first `28/05`.
+4. `28/05` `02 bytesUploaded` is the only authority for the next offset: the handler sets
+   `currentUploadPosition = resp.bytesUploaded` and `SendFileUploadChunk` slices the file at that
+   position. A watch that stored bytes from an earlier connection and asked from offset N would
+   therefore be continued at N with no other change on the host side.
+5. `SendFileUploadHash` repeats `28/03` with the file id and the SHA-256 of the **whole** file. A
+   watch cannot be told to verify a partial file; the hash always names the complete upload.
+6. `AsynchronousResponse` keeps no state between connections: it clears the upload info only on
+   `28/07` success, a failed `28/02` result or `28/08`. Nothing is retried after a dropped link.
+
+Hypotheses for the live trace (each one readable from the phase 1 diagnostics):
+
+- After a reconnect, re-send `28/02` with the same name, size, type and hash. Does `28/04` tag `08`
+  come back non-zero?
+- If it does, does the watch's first `28/05` `02` start at that offset (the watch resumes), or at
+  `0` (the host must skip)?
+- Does the watch instead refuse the second `28/02` with `140008` (file already exists) or `140009`,
+  which would close the door on resume for that slot?
+- Is the file id from the first connection reused, or reassigned by `28/03`?
+
+Design sketch if the watch resumes (the same shape as the fetch resume):
+
+- one connection per budget, stopping before the watch's 26–30 s limit rather than at it;
+- on a step timeout or a closed link, record `received = max(bytes sent, consult tag 08)`,
+  reconnect and re-send `28/02` with the same name, size and hash;
+- if tag `08` is `0` or `28/02` is refused, report that the watch restarted and stop — never
+  re-upload blindly from zero;
+- cap attempts and connections, and stop when one connection makes no progress;
+- one `28/02`–`28/07` flow per connection, never two uploads interleaved.
+
 ## Open points
 
 These are gaps in the sources, not guessed behaviour:
@@ -223,7 +271,8 @@ These are gaps in the sources, not guessed behaviour:
   is not documented.
 - **`max_apply_data_size` and `interval` are parsed and ignored** by Gadgetbridge. This port does
   the same.
-- **`received_file_size` is not used to resume**; every upload starts at offset zero.
+- **`received_file_size` is not used to resume**; every upload starts at offset zero. See
+  "Resume (research)" above for what would have to be true for the watch to continue an upload.
 - **Ordering of `25/09` relative to `28/03`/`28/04` is not fixed** by the sources. Gadgetbridge's
   handler is asynchronous and can answer the metadata request at any point, so the client must
   accept it whenever it arrives.
@@ -233,9 +282,14 @@ These are gaps in the sources, not guessed behaviour:
 ## In this repository
 
 - `crates/huawei-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
-- `crates/huawei-session/src/music_upload.rs`: the watch-driven loop.
+- `crates/huawei-session/src/music_upload.rs`: the watch-driven loop, the shared pre-upload check
+  (`upload_problem` over `UploadCapabilities`) and the diagnostics (`UploadStep`,
+  `TransferProgress`, `UploadProgress.elapsed`).
+- `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
+  music capabilities live, applies the shared check and prints step, bytes and KB/s.
 - `crates/huawei-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in
   the table and nothing else. Every `fetch` intent still refuses them.
 - `crates/huawei-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
   bytes it receives and exposes them through `SimWatch::uploaded_music`.
-- `apps/desktop/src-tauri`: the `upload_music` command and its progress event.
+- `apps/desktop/src-tauri`: the `upload_music` command, its progress event (bytes, total, elapsed)
+  and the Diagnostics trace lines it pushes to the same ring a sync uses.

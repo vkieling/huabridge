@@ -7,6 +7,7 @@
 //! uploaded file is byte-identical and that no command left the upload's policy.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -24,10 +25,11 @@ use huawei_session::credentials::{
 };
 use huawei_session::music_upload::{
     MAX_SKIPPED_PUSHES, MusicUploadError, MusicUploadMetadata, MusicUploadOutcome, UploadProgress,
-    UploadStage, upload_music,
+    UploadStage, UploadStep, upload_music,
 };
 use huawei_sim::engine::{SimConfig, UploadPushPoint};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
+use huawei_transport::{Transport, TransportError};
 
 const ACCOUNT: &str = "12345678901234567890";
 
@@ -194,6 +196,58 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
     );
 }
 
+#[tokio::test]
+async fn progress_bytes_only_grow_and_end_at_the_file_size() {
+    let file = track();
+    let metadata = metadata();
+    let store = store_with_verified();
+    let (transport, _watch) = SimTransport::start(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .expect("start the virtual watch");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated upload session");
+
+    let mut events: Vec<UploadProgress> = Vec::new();
+    upload_music(&mut session, &file, &metadata, &mut |progress| {
+        events.push(progress);
+    })
+    .await
+    .expect("upload finishes");
+    session.close().await;
+
+    assert!(events.len() > 2, "expected several progress events");
+    for pair in events.windows(2) {
+        assert!(
+            pair[1].sent >= pair[0].sent,
+            "progress went backwards: {:?} then {:?}",
+            pair[0],
+            pair[1]
+        );
+        assert!(
+            pair[1].elapsed >= pair[0].elapsed,
+            "the elapsed time went backwards: {:?} then {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+    let last = events.last().expect("progress events");
+    assert_eq!(last.sent, file.len() as u64);
+    assert_eq!(last.total, file.len() as u64);
+    assert_eq!(last.stage, UploadStage::Complete);
+    assert!(
+        last.elapsed > Duration::ZERO,
+        "the progress event carries the elapsed time"
+    );
+}
+
 fn metadata() -> MusicUploadMetadata {
     MusicUploadMetadata {
         file_name: "glass_harbour.mp3".to_owned(),
@@ -305,4 +359,90 @@ async fn a_push_flood_over_the_skip_limit_fails_the_upload_without_hanging() {
         "a stopped upload must not look complete"
     );
     assert!(watch.violations().is_empty());
+}
+
+/// A `28/06` chunk batch is several 1 KiB frames; no handshake write comes close to this.
+const CHUNK_BATCH_BYTES: usize = 2_048;
+
+/// Drops the link once the host has written a whole chunk, so the next watch step times out.
+///
+/// The wrapper stands in for the Fit 4 ending the connection mid-transfer (`fit4-observed.md`
+/// quirk 8): the upload has already sent at least one chunk when the reads stop.
+struct StallAfterFirstChunk {
+    inner: SimTransport,
+    written_since_read: usize,
+    stalled: bool,
+}
+
+impl Transport for StallAfterFirstChunk {
+    fn write<'a>(
+        &'a mut self,
+        bytes: &'a [u8],
+    ) -> impl Future<Output = Result<(), TransportError>> + Send + 'a {
+        self.written_since_read += bytes.len();
+        self.inner.write(bytes)
+    }
+
+    async fn read(&mut self) -> Option<Vec<u8>> {
+        if self.stalled || self.written_since_read >= CHUNK_BATCH_BYTES {
+            self.stalled = true;
+            return None;
+        }
+        let chunk = self.inner.read().await;
+        if chunk.is_some() {
+            self.written_since_read = 0;
+        }
+        chunk
+    }
+
+    fn close<'a>(&'a mut self) -> impl Future<Output = ()> + Send + 'a {
+        self.inner.close()
+    }
+}
+
+#[tokio::test]
+async fn a_link_dropped_at_the_chunk_step_names_the_step_and_the_bytes_sent() {
+    let file = track();
+    let store = store_with_verified();
+    let (transport, _watch) = SimTransport::start(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .expect("start the virtual watch");
+    let transport = StallAfterFirstChunk {
+        inner: transport,
+        written_since_read: 0,
+        stalled: false,
+    };
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated upload session");
+
+    let error = upload_music(&mut session, &file, &metadata(), &mut |_| {})
+        .await
+        .expect_err("a dropped link must fail the upload");
+
+    let MusicUploadError::Timeout { step, progress } = &error else {
+        panic!("expected a step timeout, got {error:?}");
+    };
+    assert_eq!(*step, UploadStep::Chunk);
+    assert_eq!(progress.total, file.len() as u64);
+    assert!(
+        progress.sent > 0 && progress.sent < progress.total,
+        "the transfer had started but not finished: {progress:?}"
+    );
+
+    let text = error.to_string();
+    assert!(
+        text.starts_with("Timed out waiting for the watch's chunk request (28/05) after "),
+        "{text}"
+    );
+    assert_eq!(file.len(), 20_010, "the fixture size is fixed");
+    assert!(text.contains(" of 20,010 bytes, "), "{text}");
+    assert!(text.ends_with("into the connection."), "{text}");
 }
