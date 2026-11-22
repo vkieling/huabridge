@@ -668,7 +668,26 @@ fn trim_trailing_whitespace(path: &str) -> std::io::Result<()> {
 }
 
 /// Builds and runs the desktop application.
+/// With `HUAWEI_FIT_TRACE=1`, writes the same redacted wire trace as the CLI's `init_trace` to
+/// stderr: tags, lengths and JSON key names only.
+fn init_trace() {
+    if !huawei_proto::trace::enabled() {
+        return;
+    }
+    use tracing_subscriber::filter::EnvFilter;
+    let filter = EnvFilter::new(
+        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_transport::swift_helper=debug",
+    );
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_target(false)
+        .try_init();
+}
+
 pub fn run() {
+    init_trace();
     let state = match AppState::new() {
         Ok(state) => Arc::new(state),
         Err(error) => {
