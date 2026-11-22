@@ -45,6 +45,7 @@ export function DayBand({
   const steps = hourly.map((hour) => hour.steps ?? null);
   const heart = hourly.map((hour) => hour.heartRate ?? null);
   const stress = hourly.map((hour) => hour.stress ?? null);
+  const hasStress = stress.some((value) => value !== null);
 
   return (
     <div className="dayband">
@@ -74,16 +75,27 @@ export function DayBand({
         kind="line"
         span={span}
       />
-      <Channel
-        label="Stress"
-        value={`${stressMin}–${stressMax} / 100`}
-        hint="per hour"
-        values={stress}
-        min={0}
-        max={100}
-        kind="bars"
-        span={span}
-      />
+      {hasStress ? (
+        <Channel
+          label="Stress"
+          value={`${stressMin}–${stressMax} / 100`}
+          hint="per hour"
+          values={stress}
+          min={0}
+          max={100}
+          kind="bars"
+          span={span}
+        />
+      ) : (
+        <div className="dayband-row">
+          <div className="dayband-label">
+            <span className="dayband-name">Stress</span>
+            <span className="dayband-value">—</span>
+            <span className="dayband-hint">Not available from this watch</span>
+          </div>
+          <div className="dayband-plot" aria-hidden />
+        </div>
+      )}
 
       <div className="dayband-axis-row">
         <span className="dayband-axis-spacer" aria-hidden />

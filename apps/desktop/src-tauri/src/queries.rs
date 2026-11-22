@@ -284,11 +284,11 @@ pub fn day_summary(
             ),
             max: aggregate.heart_max.unwrap_or(0),
         },
-        stress: DayStress {
+        stress: stress.map(|stress| DayStress {
             avg: stress.avg,
             max: stress.max,
             level: stress.level,
-        },
+        }),
         spo2: DaySpo2 {
             avg: rounded(aggregate.spo2_avg.unwrap_or_default()),
             min: aggregate.spo2_min.unwrap_or(0),
@@ -331,7 +331,7 @@ pub fn daily_metrics(
                 .resting_avg
                 .or(aggregate.heart_min.map(|value| value as f64))
                 .unwrap_or_default(),
-            stress_avg: stress.avg as f64,
+            stress_avg: stress.map(|stress| stress.avg as f64),
             spo2_avg: aggregate.spo2_avg.unwrap_or_default(),
             sleep_score: score,
         });
@@ -627,22 +627,18 @@ struct StressSummary {
     level: StressLevel,
 }
 
-fn day_stress(entries: &[StressSpan], start: i64, end: i64) -> StressSummary {
+fn day_stress(entries: &[StressSpan], start: i64, end: i64) -> Option<StressSummary> {
     let scores: Vec<u8> = entries
         .iter()
         .filter(|entry| entry.end > start && entry.start < end)
         .map(|entry| entry.score)
         .collect();
     if scores.is_empty() {
-        return StressSummary {
-            avg: 0,
-            max: 0,
-            level: StressLevel::Low,
-        };
+        return None;
     }
     let avg =
         rounded(scores.iter().map(|score| f64::from(*score)).sum::<f64>() / scores.len() as f64);
-    StressSummary {
+    Some(StressSummary {
         avg,
         max: i64::from(scores.iter().copied().max().unwrap_or_default()),
         level: match avg {
@@ -650,7 +646,7 @@ fn day_stress(entries: &[StressSpan], start: i64, end: i64) -> StressSummary {
             value if value < 60 => StressLevel::Normal,
             _ => StressLevel::High,
         },
-    }
+    })
 }
 
 /* --------------------------------------------------------------- workouts */

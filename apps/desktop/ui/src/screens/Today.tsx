@@ -102,6 +102,7 @@ export default function Today() {
 
   const summary = day.data;
   const sleep = summary.sleep;
+  const stress = summary.stress;
   const empty = summary.steps === 0 && summary.hourly.length === 0;
   const usualSunday =
     monthSteps.data && !monthSteps.isError
@@ -186,9 +187,15 @@ export default function Today() {
         <Kpi
           to="/trends/stress"
           label="Stress"
-          value={empty ? "—" : formatInt(summary.stress.avg)}
-          unit={empty ? undefined : "/ 100"}
-          sub={empty ? "No readings" : `${summary.stress.level} · peak ${summary.stress.max}`}
+          value={stress === null || empty ? "—" : formatInt(stress.avg)}
+          unit={stress === null || empty ? undefined : "/ 100"}
+          sub={
+            stress === null
+              ? "Not available from this watch"
+              : empty
+                ? "No readings"
+                : `${stress.level} · peak ${stress.max}`
+          }
         />
         <Kpi
           to="/trends/spo2"

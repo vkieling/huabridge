@@ -321,8 +321,8 @@ export type DayMetric = {
 	heartRateAvg: number,
 	/**  Mean resting heart rate. */
 	restingHeartRate: number,
-	/**  Mean stress score. */
-	stressAvg: number,
+	/**  Mean stress score, or `None` when the watch's stress file was not parsed. */
+	stressAvg: number | null,
 	/**  Mean blood oxygen. */
 	spo2Avg: number,
 	/**  Night score, when a dictionary night covered this date. */
@@ -365,8 +365,8 @@ export type DaySummary = {
 	activeMinutes: number,
 	/**  Heart-rate range. */
 	heartRate: DayHeartRate,
-	/**  Stress range. */
-	stress: DayStress,
+	/**  Stress range, or `None` when the watch's stress file was not parsed. */
+	stress: DayStress | null,
 	/**  Blood-oxygen range. */
 	spo2: DaySpo2,
 	/**  The night that starts on this date, when one was stored. */

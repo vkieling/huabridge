@@ -71,6 +71,30 @@ describe("tauriSource", () => {
     expect(args.from < today).toBe(true);
   });
 
+  it("keeps an unparsed stress file null instead of a fabricated zero", async () => {
+    const now = new Date();
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    mocks.invoke.mockResolvedValue([
+      {
+        date: today,
+        steps: 1_000,
+        kcal: 50,
+        distanceMeters: 700,
+        heartRateAvg: 0,
+        restingHeartRate: 0,
+        stressAvg: null,
+        spo2Avg: 0,
+        sleepScore: null,
+      },
+    ]);
+
+    const series = await tauriSource.metricSeries("stress", "week");
+    expect(series.average).toBeNull();
+    expect(series.best).toBeNull();
+    expect(series.points.every((point) => point.value === null)).toBe(true);
+  });
+
   it("derives workout splits and zones and keeps the baselines", async () => {
     mocks.invoke.mockResolvedValue({
       summary: {

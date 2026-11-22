@@ -182,8 +182,8 @@ pub struct DaySummary {
     pub active_minutes: i64,
     /// Heart-rate range.
     pub heart_rate: DayHeartRate,
-    /// Stress range.
-    pub stress: DayStress,
+    /// Stress range, or `None` when the watch's stress file was not parsed.
+    pub stress: Option<DayStress>,
     /// Blood-oxygen range.
     pub spo2: DaySpo2,
     /// The night that starts on this date, when one was stored.
@@ -217,9 +217,9 @@ pub struct DayMetric {
     /// Mean resting heart rate.
     #[specta(type = specta_typescript::Number)]
     pub resting_heart_rate: f64,
-    /// Mean stress score.
-    #[specta(type = specta_typescript::Number)]
-    pub stress_avg: f64,
+    /// Mean stress score, or `None` when the watch's stress file was not parsed.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub stress_avg: Option<f64>,
     /// Mean blood oxygen.
     #[specta(type = specta_typescript::Number)]
     pub spo2_avg: f64,

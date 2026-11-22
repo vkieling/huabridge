@@ -86,6 +86,10 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(day.hourly.len() == 24);
     assert!(day.hourly.iter().filter_map(|hour| hour.steps).sum::<i64>() > 0);
     assert!(day.heart_rate.max > 0);
+    assert!(
+        day.stress.is_none(),
+        "the Fit 4 stress file is version 3584 and must not become a fake zero"
+    );
 
     let nights = state
         .with_database(|database| queries::sleep_nights(database, &cache, &address, 30))
@@ -106,6 +110,10 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         .expect("metrics");
     assert_eq!(metrics.len(), 7);
     assert!(metrics.iter().any(|metric| metric.steps > 0));
+    assert!(
+        metrics.iter().all(|metric| metric.stress_avg.is_none()),
+        "unparsed stress stays null in the trends rows"
+    );
 
     // Workouts come from the sim's 30-day history.
     let workouts = queries::workouts(&cache).expect("workouts");

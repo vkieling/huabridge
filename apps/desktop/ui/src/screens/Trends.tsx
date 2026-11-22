@@ -225,6 +225,13 @@ export default function Trends() {
 function SeriesBlock({ series }: { series: MetricSeries }) {
   const present = series.points.filter((point) => point.value !== null);
   if (present.length === 0) {
+    if (series.metric === "stress") {
+      return (
+        <EmptyState title="Not available from this watch">
+          This watch reports a stress file version the app does not parse, so no stress score is shown.
+        </EmptyState>
+      );
+    }
     return (
       <EmptyState title="No readings in this range">
         Nothing has come back for {series.label.toLowerCase()} in this window. Sync the watch, then look again.
