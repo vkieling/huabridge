@@ -71,6 +71,12 @@ public final class HuaweiCommandSession {
     /// The default stays false so pairing keeps its strict one-shot correlation guarantee.
     public var allowsRepeatedRequests = false
 
+    /// Read-only sessions run for minutes and the watch pushes notifications (music state, weather,
+    /// wear status) at any time. When true, unmatched messages are recorded and skipped instead of
+    /// stopping the session. Pairing keeps the default (false) so protocol mistakes surface.
+    public var ignoresUnhandledPushes = false
+    public private(set) var ignoredPushes: [(service: UInt8, command: UInt8)] = []
+
     public init(transport: HuaweiByteTransport, clock: HuaweiClock = SystemHuaweiClock(), timeout: TimeInterval, sliceSize: Int = 244) {
         self.transport = transport
         self.clock = clock
@@ -162,6 +168,10 @@ public final class HuaweiCommandSession {
                     HuaweiTrace.log("recv", message.serviceID, message.commandID, message.payload)
                     guard message.serviceID == serviceID && message.commandID == commandID else {
                         if let pushHandler, try pushHandler(message) { continue }
+                        if ignoresUnhandledPushes {
+                            ignoredPushes.append((message.serviceID, message.commandID))
+                            continue
+                        }
                         if ignoreUnsolicited || Self.ignorableUnsolicited.contains([message.serviceID, message.commandID]) {
                             discardedStaleResponses += 1
                             guard discardedStaleResponses <= 64 else {

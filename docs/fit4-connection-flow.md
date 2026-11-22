@@ -39,7 +39,7 @@ Gadgetbridge's own initialization continues with product info, **SetTime**, batt
 
 The Huawei user ID comes from `HUAWEI_USER_ID` (environment, else nearest `.env`; `HuaweiAccountSource`). Credential records store only a SHA-256 fingerprint of it, so changing the ID makes them read as `accountMismatch`.
 
-Watch credentials live in macOS Keychain, service `org.huawei-fit-cli.credentials`:
+Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600, directory 0700; override with `HUAWEI_CREDENTIALS_FILE`). The file maps `slot[:deviceAddress]` to base64 record data. Builds before this change used Keychain service `org.huawei-fit-cli.credentials`; `credentials migrate --device <addr>` copies those records once and deletes them, so live commands never touch Keychain:
 
 | Slot | Content |
 |---|---|

@@ -6,7 +6,7 @@ macOS Swift CLI that talks to a Huawei Watch Fit 4 over Bluetooth Classic RFCOMM
 
 - `swift test` is fully offline and must stay green.
 - Live commands must run from the app wrapper (`./scripts/build-app.sh`, then `.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit …`). The bundle carries the Bluetooth usage description macOS requires; `swift run` against the watch is not representative.
-- Rebuilding changes the ad-hoc signature, so the first Keychain read afterwards may block on a macOS access prompt the user must answer.
+- Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600); rebuilding never prompts. Keychain is read only by `credentials migrate`, to import records created by builds before the file store existed.
 
 ## Live watch rules
 

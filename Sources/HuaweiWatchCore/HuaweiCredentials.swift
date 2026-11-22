@@ -246,6 +246,7 @@ public enum HuaweiCredentialStoreError: Error, LocalizedError, Equatable {
     case missingDeviceAddress
     case invalidDeviceAddress
     case invalidClientIdentity
+    case invalidFile
 
     public var errorDescription: String? {
         switch self {
@@ -254,7 +255,25 @@ public enum HuaweiCredentialStoreError: Error, LocalizedError, Equatable {
         case .missingDeviceAddress: return "A Bluetooth device address is required for this credential."
         case .invalidDeviceAddress: return "Bluetooth device address must contain 12 hexadecimal digits."
         case .invalidClientIdentity: return "The saved Huawei client identity is malformed; no pairing action was attempted."
+        case .invalidFile: return "The credentials file is not valid JSON; no pairing action was attempted."
         }
+    }
+}
+
+public extension HuaweiCredentialStore {
+    func clientIdentity(deviceAddress: String) throws -> HuaweiClientIdentity? {
+        guard let data = try read(.clientIdentity, deviceAddress: deviceAddress) else { return nil }
+        guard let identity = try? JSONDecoder().decode(HuaweiClientIdentity.self, from: data) else {
+            throw HuaweiCredentialStoreError.invalidClientIdentity
+        }
+        try identity.validate()
+        return identity
+    }
+
+    func saveClientIdentity(_ identity: HuaweiClientIdentity, deviceAddress: String) throws {
+        try identity.validate()
+        let data = try JSONEncoder().encode(identity)
+        try write(data, to: .clientIdentity, deviceAddress: deviceAddress)
     }
 }
 
@@ -316,21 +335,6 @@ public struct KeychainHuaweiCredentialStore: HuaweiCredentialStore {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw HuaweiCredentialStoreError.keychain(operation: "delete", status: status)
         }
-    }
-
-    public func clientIdentity(deviceAddress: String) throws -> HuaweiClientIdentity? {
-        guard let data = try read(.clientIdentity, deviceAddress: deviceAddress) else { return nil }
-        guard let identity = try? JSONDecoder().decode(HuaweiClientIdentity.self, from: data) else {
-            throw HuaweiCredentialStoreError.invalidClientIdentity
-        }
-        try identity.validate()
-        return identity
-    }
-
-    public func saveClientIdentity(_ identity: HuaweiClientIdentity, deviceAddress: String) throws {
-        try identity.validate()
-        let data = try JSONEncoder().encode(identity)
-        try write(data, to: .clientIdentity, deviceAddress: deviceAddress)
     }
 
     private func keychainAccount(for slot: HuaweiCredentialSlot, deviceAddress: String?) throws -> String {

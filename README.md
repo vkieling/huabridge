@@ -13,7 +13,7 @@ A macOS command-line tool that pairs with a Huawei Watch Fit 4 over Bluetooth Cl
 - The `services` command performs SDP discovery, which itself opens a baseband connection, but does not open the Huawei RFCOMM data channel or send application protocol bytes.
 - `--capture` writes the raw response bytes to a new file only; it refuses to overwrite. Treat the capture as private protocol data.
 - The Huawei user ID is read from `HUAWEI_USER_ID`: the environment first, otherwise the nearest `.env` from the current directory upward. `.env` is git-ignored; `account status` shows only a masked ID.
-- `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, never retries, and stores credentials in macOS Keychain only after the watch's HiChain proofs verify. Accept an on-watch pairing confirmation; decline any reset or restore prompt.
+- `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, never retries, and stores the watch credential in a `0600` file only after the watch's HiChain proofs verify. Keychain is used only for the one-time `credentials migrate` of older builds. Accept an on-watch pairing confirmation; decline any reset or restore prompt.
 - Re-enable phone Bluetooth after testing and verify Huawei Health reconnects.
 
 ## Build

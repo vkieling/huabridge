@@ -28,6 +28,10 @@ enum CLI {
             try runAccount(arguments: Array(arguments.dropFirst()))
             return
         }
+        if arguments.first == "credentials" {
+            try runCredentials(arguments: Array(arguments.dropFirst()))
+            return
+        }
 
         let options = try parse(arguments)
 
@@ -138,6 +142,7 @@ enum CLI {
             let address = try requiredAddress(options)
             var result = BluetoothClient.diagnose(address: address)
             result["credentialState"] = credentialState(address: address)
+            result["credentialFile"] = FileHuaweiCredentialStore.defaultURL.path
             emit(result, json: true) {}
 
         case "services":
@@ -192,7 +197,7 @@ enum CLI {
     /// Keychain-only check that the stored credential belongs to the current HUAWEI_USER_ID.
     private static func credentialState(address: String) -> String {
         guard let accountID = try? HuaweiAccountSource.resolve().accountID else { return "accountIDNotConfigured" }
-        let lifecycle = HuaweiCredentialLifecycle(store: KeychainHuaweiCredentialStore())
+        let lifecycle = HuaweiCredentialLifecycle(store: FileHuaweiCredentialStore())
         let device = address.replacingOccurrences(of: "-", with: ":").uppercased()
         do {
             if try lifecycle.verifiedCredential(accountID: accountID, deviceAddress: device) != nil { return "verified" }
@@ -202,6 +207,58 @@ enum CLI {
             return "accountMismatch"
         } catch {
             return "error: \(error.localizedDescription)"
+        }
+    }
+
+    /// Keychain is only used by `credentials migrate`; every live command uses the 0600 file store.
+    private static func runCredentials(arguments: [String]) throws {
+        guard let subcommand = arguments.first, ["status", "migrate"].contains(subcommand) else {
+            throw CLIError.usage("credentials requires status or migrate")
+        }
+        let flags = Array(arguments.dropFirst())
+        var device: String?
+        var json = false
+        var index = 0
+        while index < flags.count {
+            switch flags[index] {
+            case "--json": json = true
+            case "--device":
+                index += 1
+                guard index < flags.count else { throw CLIError.usage("--device requires an address") }
+                device = flags[index]
+            default: throw CLIError.usage("Unknown credentials option: \(flags[index])")
+            }
+            index += 1
+        }
+        let store = FileHuaweiCredentialStore()
+        switch subcommand {
+        case "status":
+            let address = device?.replacingOccurrences(of: "-", with: ":").uppercased()
+            let slots = try store.presentSlots(deviceAddress: address)
+            emit(["path": store.url.path, "slots": slots, "usesKeychain": false], json: json) {
+                print("Credential file: \(store.url.path)")
+                print(slots.isEmpty ? "Stored slots: none" : "Stored slots: \(slots.joined(separator: ", "))")
+            }
+        case "migrate":
+            guard let device else { throw CLIError.usage("credentials migrate requires --device") }
+            let address = device.replacingOccurrences(of: "-", with: ":").uppercased()
+            let result = try HuaweiCredentialMigration.migrate(
+                deviceAddress: address,
+                from: KeychainHuaweiCredentialStore(),
+                to: store
+            )
+            switch result {
+            case .migrated(let slots):
+                emit(["path": store.url.path, "migrated": slots, "nowUsesKeychain": false], json: json) {
+                    print("Moved \(slots.joined(separator: ", ")) from Keychain to \(store.url.path)")
+                }
+            case .nothingToMigrate:
+                emit(["path": store.url.path, "migrated": [String](), "nowUsesKeychain": false], json: json) {
+                    print("No Keychain records found to migrate; using \(store.url.path)")
+                }
+            }
+        default:
+            break
         }
     }
 
@@ -343,6 +400,8 @@ enum CLI {
 
         Usage:
           huawei-fit account status [--json]
+          huawei-fit credentials status [--device address] [--json]
+          huawei-fit credentials migrate --device <address> [--json]
           huawei-fit diagnose --device <address>
           huawei-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
                  areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all

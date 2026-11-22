@@ -58,10 +58,12 @@ How to read a failure:
 
 ## Credential state
 
-List which slots exist, by account name only:
+Credentials are in a file, not Keychain:
 
 ```sh
-security dump-keychain | grep '"acct"<blob>=' | grep -E 'auth-credential|client-identity'
+huawei-fit credentials status --device AA:BB:CC:DD:EE:FF
 ```
 
-`security find-generic-password -a …` reported existing items as absent here; use `dump-keychain`.
+It prints the path and slot names only. `credentials migrate --device AA:BB:CC:DD:EE:FF` imports
+records from older Keychain-based builds once and removes them. `HUAWEI_CREDENTIALS_FILE`
+overrides the location.
