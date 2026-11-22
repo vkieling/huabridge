@@ -51,5 +51,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    runs on 2026-11-22 ended regardless of how fast requests were sent. Sometimes the in-flight
    request is answered with `7F = 0x000186A4`; sometimes the watch just stops answering and the
    request times out. `fetch` therefore gives each live connection a 22 s budget and resumes
-   `activity`, `sleep` and `workouts` on a fresh connection, continuing at the first item that was
-   not read.
+   `activity`, `sleep`, `workouts` and `files` on a fresh connection, continuing at the first item
+   that was not read. The files area also stops starting a file six seconds before the budget ends
+   (one GPS file took 2.5–6 s), and a file interrupted mid-transfer is downloaded again from the
+   start.

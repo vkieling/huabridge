@@ -77,8 +77,10 @@ Each area reports `error` (or `skipped`) independently; one failing area does no
 The watch refuses commands after a long single session (`0x000186A4`) and also ends every
 authenticated connection on a wall-clock limit (26–30 s on the development Fit 4, see
 [fit4-observed.md](fit4-observed.md)), so `fetch` gives each connection a 22 s budget and the long
-areas (`activity`, `sleep`, `workouts`) reconnect and resume where the previous connection
-stopped. `fetch` still opens one authenticated connection per area with a short pause between
+areas (`activity`, `sleep`, `workouts`, `files`) reconnect and resume where the previous connection
+stopped. `files` stops starting a new file six seconds before the budget ends, because one GPS file
+took 2.5–6 s live; a file interrupted mid-transfer is downloaded again from the start on the next
+connection. `fetch` still opens one authenticated connection per area with a short pause between
 them.
 See [fit4-observed.md](fit4-observed.md) for what the development Fit 4 actually returned, and
 the firmware-specific deviations found while testing.

@@ -424,4 +424,34 @@ mod tests {
         let value = ignoring_item_failure(Ok(7_u8));
         assert!(matches!(value, Ok(Some(7))));
     }
+
+    #[test]
+    fn a_file_transfer_rejection_is_classified_like_the_other_codecs() {
+        // The Fit 4 answers the first request after its connection limit with `0x000186A4`.
+        let refused: AreaError = FileTransferError::WatchError {
+            code: 0x0001_86A4,
+            request: "2C/01".to_owned(),
+        }
+        .into();
+        assert!(matches!(refused, AreaError::SessionTooLong(0x0001_86A4)));
+        assert!(refused.is_resumable());
+
+        // Every other `7f` code stays a plain watch rejection.
+        let rejected: AreaError = FileTransferError::WatchError {
+            code: 0x0001_E079,
+            request: "2C/01".to_owned(),
+        }
+        .into();
+        assert!(matches!(rejected, AreaError::Watch { .. }));
+        assert!(!rejected.is_resumable());
+
+        // Codec and transfer failures stay typed, and only a link failure is resumable.
+        let incomplete: AreaError = FileTransferError::Incomplete {
+            expected: 10,
+            received: 2,
+        }
+        .into();
+        assert!(matches!(incomplete, AreaError::Transfer(_)));
+        assert!(!incomplete.is_resumable());
+    }
 }

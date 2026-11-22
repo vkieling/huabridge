@@ -808,7 +808,7 @@ async fn read_workout_files(
         .filter(|workout| workout.has_trajectories)
         .map(|workout| workout.number)
         .collect();
-    while state.workout_files.len() + usize::from(state.current.is_some()) < targets.len() {
+    while state.current.is_some() || state.workout_files.len() < targets.len() {
         if state.current.is_none() {
             let number = targets[state.workout_files.len()];
             state.current = Some(PartialWorkoutFiles {
