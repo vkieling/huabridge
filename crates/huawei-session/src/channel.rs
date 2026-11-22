@@ -309,6 +309,15 @@ impl Channel {
         &self.ignored_pushes
     }
 
+    /// Records one push the caller skipped.
+    ///
+    /// The music upload reads watch-initiated messages with [`Self::read_message`] and decides
+    /// itself which ones it answers, so it records its skips here instead of going through
+    /// [`Self::set_ignores_unhandled_pushes`], which only covers [`Self::request`].
+    pub fn record_ignored_push(&mut self, service: u8, command: u8) {
+        self.ignored_pushes.push((service, command));
+    }
+
     /// Sets the negotiated slice size.
     ///
     /// Port of `HuaweiCommandSession.setSliceSize`.
@@ -506,7 +515,7 @@ impl Channel {
     /// Skips a push that a read-only session tolerates; `false` leaves the decision to the caller.
     fn deliver_push(&mut self, message: &Message) -> Result<bool, ChannelError> {
         if self.ignores_unhandled_pushes {
-            self.ignored_pushes.push((message.service, message.command));
+            self.record_ignored_push(message.service, message.command);
             return Ok(true);
         }
         Ok(false)
@@ -736,6 +745,11 @@ impl EncryptedChannel {
     #[must_use]
     pub fn ignored_pushes(&self) -> &[(u8, u8)] {
         self.wire.ignored_pushes()
+    }
+
+    /// Records a push the caller skipped on the framing channel.
+    pub fn record_ignored_push(&mut self, service: u8, command: u8) {
+        self.wire.record_ignored_push(service, command);
     }
 
     /// Sends one request and returns the decrypted reply.
