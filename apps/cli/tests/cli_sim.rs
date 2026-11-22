@@ -313,6 +313,46 @@ fn pair_stops_on_a_bad_peer_proof_without_storing_a_credential() {
 }
 
 #[test]
+fn a_dashed_lower_case_address_reaches_the_same_credential() {
+    let home = TempHome::new("address-normalization");
+    home.seed_credential();
+    let status = command(&home)
+        .args([
+            "credentials",
+            "status",
+            "--device",
+            "aa-bb-cc-dd-ee-ff",
+            "--json",
+        ])
+        .output()
+        .expect("run credentials status");
+    assert!(status.status.success(), "{status:?}");
+    let slots = stdout_json(&status)["slots"].clone();
+    assert!(
+        slots
+            .as_array()
+            .expect("slots")
+            .iter()
+            .any(|slot| slot == "persistent-auth-credential"),
+        "{slots}"
+    );
+
+    let services = command(&home)
+        .args([
+            "services",
+            "--sim",
+            "default",
+            "--device",
+            "aa-bb-cc-dd-ee-ff",
+            "--json",
+        ])
+        .output()
+        .expect("run services");
+    assert!(services.status.success(), "{services:?}");
+    assert_eq!(stdout_json(&services)["address"], ADDRESS);
+}
+
+#[test]
 fn fetch_without_a_credential_refuses_before_writing_samples() {
     let home = TempHome::new("fetch-no-credential");
     let output = command(&home)

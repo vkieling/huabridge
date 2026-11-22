@@ -119,8 +119,11 @@ cargo run -p huawei-fit -- fetch files --sim default --sim-files samples/<run>
 ```
 
 Scenarios: `default`, `first-bind`, `resume-bind`, `bad-proof`, `phone-busy`, `drop-mid-file`,
-`slow-link`, `unknown-model`. `--sim-files` replays one run's `raw/` files. `fetch` still needs a
-stored credential: seed one with `pair` or point `HUAWEI_CREDENTIALS_FILE` at a test file.
+`slow-link`, `unknown-model`. `--sim-files` replays one run's `raw/` files. Every simulated
+connection starts a fresh virtual watch, so `pair --sim first-bind` exercises the bind path but
+the token it issues belongs to that instance; to exercise `fetch --sim` across runs point
+`HUAWEI_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
+simulator's documented `authToken`).
 
 `credentials migrate` stays Swift-only: it imports records from the macOS Keychain, which only the
 frozen Swift CLI still reads. The Rust CLI prints a pointer to it.

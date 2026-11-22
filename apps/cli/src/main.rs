@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use crate::backend::{Backend, DEFAULT_TIMEOUT, load_replay};
+use crate::backend::{Backend, DEFAULT_TIMEOUT, load_replay, normalize_address};
 use crate::output::CliError;
 use huawei_sim::Scenario;
 use huawei_sim::transport::SIM_ADDRESS;
@@ -175,7 +175,7 @@ impl RunOptions {
     ) -> Result<Backend, CliError> {
         let timeout = self.timeout;
         if let Some(scenario) = self.sim {
-            let address = device.unwrap_or(SIM_ADDRESS).to_owned();
+            let address = normalize_address(device.unwrap_or(SIM_ADDRESS));
             return Backend::for_sim(scenario, self.replay.clone(), address, timeout);
         }
         if requires_device && device.is_none() {
@@ -188,7 +188,7 @@ impl RunOptions {
                 "Bluetooth is not yet supported on this platform; use --sim <scenario>",
             ));
         }
-        Backend::for_live(device.unwrap_or_default().to_owned(), timeout)
+        Backend::for_live(normalize_address(device.unwrap_or_default()), timeout)
     }
 }
 
