@@ -96,6 +96,22 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         .expect("sleep nights");
     assert!(!nights.is_empty(), "the sim stores basic sleep records");
     assert!(nights[0].stages.len() > 1);
+    // The simulator's daytime codes 1/2/3 are not sleep and must not reach a night.
+    assert!(
+        nights
+            .iter()
+            .filter(|night| night.source == "basic")
+            .flat_map(|night| night.stages.iter())
+            .all(|stage| stage.code == 6 || stage.code == 7),
+        "only light and deep periods form a basic night"
+    );
+    assert!(
+        nights
+            .iter()
+            .filter(|night| night.source == "basic")
+            .all(|night| !night.stages.is_empty()),
+        "every basic night has at least one stage"
+    );
 
     let metrics = state
         .with_database(|database| {

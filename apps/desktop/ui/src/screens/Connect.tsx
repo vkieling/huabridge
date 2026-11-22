@@ -11,10 +11,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { useAppActions } from "../app-context";
+import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatRelative, isoDateOf } from "../data/format";
-import type { PairOutcome, PairProgress, PairStage } from "../data/types";
+import type { AreaId, PairOutcome, PairProgress, PairStage } from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
 import {
@@ -36,6 +36,16 @@ const STEPS: { stage: PairStage; label: string }[] = [
 ];
 
 const STAGE_ORDER: PairStage[] = STEPS.map((step) => step.stage);
+
+/**
+ * The areas the post-pairing "Sync now" button reads.
+ *
+ * The whole default set, workouts and files included: the sleep screen's real nights live in the
+ * files area's TruSleep dictionary, and the workouts screen needs its own area, so a first sync
+ * that skipped either would leave two screens empty. `fetch` resumes long file reads across
+ * connections, so the slower area does not lose the quicker ones.
+ */
+export const FIRST_SYNC_AREAS: AreaId[] = DEFAULT_SYNC_AREAS;
 
 export default function Connect() {
   const queryClient = useQueryClient();
@@ -293,7 +303,7 @@ export default function Connect() {
                 </button>
                 {outcome?.ok ? (
                   <>
-                    <button type="button" className="btn" onClick={() => openSync(["device", "activity", "sleep"])}>
+                    <button type="button" className="btn" onClick={() => openSync(FIRST_SYNC_AREAS)}>
                       Sync now
                     </button>
                     <Link className="btn" to="/device">

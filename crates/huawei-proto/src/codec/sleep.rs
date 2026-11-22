@@ -5,8 +5,11 @@
 //! `devices/huawei/packets/FitnessData.java` (`MessageCount`, `MessageData.SleepResponse`) and
 //! `docs/data/sleep.md`. TruSleep's `sequence_data` file lives in [`crate::parsers::sequence`].
 //!
-//! Stage codes stay raw in `typeCode`: the Fit 4 sends 1/2/3 while Gadgetbridge names only `0x06`
-//! (light) and `0x07` (deep), see `docs/data/fit4-observed.md` quirk 5.
+//! Stage codes stay raw in `typeCode`: Gadgetbridge names only `0x06` (light) and `0x07` (deep) as
+//! sleep and maps every other code to `ActivityKind.UNKNOWN`
+//! (`devices/huawei/HuaweiSampleProvider.java`, `RawTypes` and `normalizeType`). The Fit 4's 1/2/3
+//! are therefore daytime watch states, not sleep; see [`is_sleep`] and
+//! `docs/data/fit4-observed.md` quirk 5.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -23,8 +26,10 @@ const RESULT_OK: i64 = 0x0001_86A0;
 
 /// Names Gadgetbridge gives the two documented sleep stage codes.
 ///
-/// `HuaweiActivityReader.sleepTypes` (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`)
-/// names only `0x06` and `0x07`; every other code, including the Fit 4's 1/2/3/5, is `unknown`.
+/// Port of `HuaweiSampleProvider.RawTypes` and `normalizeType`
+/// (`devices/huawei/HuaweiSampleProvider.java`): only `0x06` is `LIGHT_SLEEP` and only `0x07` is
+/// `DEEP_SLEEP`. `normalizeType` maps every other raw kind to `ActivityKind.UNKNOWN`, so the Fit 4's
+/// 1/2/3/5 codes are watch states rather than sleep stages.
 pub const SLEEP_TYPES: [(i64, &str); 2] = [(0x06, "light"), (0x07, "deep")];
 
 /// Errors raised while encoding a sleep request or decoding a reply.
@@ -83,6 +88,13 @@ pub struct SleepPeriod {
     pub type_name: String,
     /// The raw `04` code, kept because the Fit 4 uses undocumented values.
     pub type_code: i64,
+    /// Whether [`is_sleep`] accepts the code.
+    ///
+    /// The codec leaves this unset so `fixtures/data/sleep.json`, which pins the period JSON shape,
+    /// stays valid; `huawei-session` fills it in before the document is serialized, and the key is
+    /// omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_sleep: Option<bool>,
     /// `05` bytes 0..4: start of the span, epoch seconds.
     pub start: i64,
     /// The same instant in ISO 8601; Swift spells the key `startISO`.
@@ -214,6 +226,7 @@ pub fn parse_sleep_periods(container: &Tlv) -> Vec<SleepPeriod> {
         periods.push(SleepPeriod {
             type_name: sleep_type_name(type_code).to_owned(),
             type_code,
+            is_sleep: None,
             start,
             start_iso: iso_timestamp(start).unwrap_or_default(),
             minutes,
@@ -238,6 +251,17 @@ pub fn sleep_type_name(type_code: i64) -> &'static str {
         .iter()
         .find_map(|&(value, name)| (value == i64::from(code)).then_some(name))
         .unwrap_or("unknown")
+}
+
+/// True only for the two stage codes Gadgetbridge treats as sleep.
+///
+/// Source: `HuaweiSampleProvider.RawTypes` and `normalizeType`
+/// (`devices/huawei/HuaweiSampleProvider.java`): `0x06` is light sleep and `0x07` deep sleep;
+/// every other raw kind normalises to `ActivityKind.UNKNOWN`. The Fit 4 sends 1/2/3 for short
+/// daytime spans (`docs/data/fit4-observed.md` quirk 5), and those are not sleep.
+#[must_use]
+pub fn is_sleep(type_code: i64) -> bool {
+    type_code == 0x06 || type_code == 0x07
 }
 
 /// Formats epoch seconds as `ISO8601DateFormatter` does with its default options.
@@ -340,5 +364,15 @@ mod tests {
         assert_eq!(periods.len(), 1);
         assert_eq!(periods[0].type_name, "unknown");
         assert_eq!(periods[0].type_code, 1);
+        assert_eq!(periods[0].is_sleep, None, "the codec leaves the flag unset");
+    }
+
+    #[test]
+    fn only_the_gadgetbridge_sleep_codes_count_as_sleep() {
+        assert!(is_sleep(0x06), "0x06 is light sleep");
+        assert!(is_sleep(0x07), "0x07 is deep sleep");
+        for code in [0, 1, 2, 3, 4, 5, 8, -1, 0x5656, 0x5658, 0x5659] {
+            assert!(!is_sleep(code), "code {code} must not count as sleep");
+        }
     }
 }

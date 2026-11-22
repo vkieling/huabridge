@@ -182,11 +182,18 @@ describe("buildSplits", () => {
 });
 
 describe("sleep stage naming", () => {
-  it("names only the two documented basic codes", () => {
+  it("names the two documented basic codes", () => {
     expect(stageLabel(6, "basic")).toBe("Light");
     expect(stageLabel(7, "basic")).toBe("Deep");
-    expect(stageLabel(1, "truSleep")).toBe("Stage 1");
-    expect(stageLabel(3, "truSleep")).toBe("Stage 3");
+    expect(stageLabel(1, "basic")).toBe("Stage 1");
+  });
+
+  it("names the dictionary stages the way Gadgetbridge does", () => {
+    expect(stageLabel(1, "truSleep")).toBe("Light");
+    expect(stageLabel(2, "truSleep")).toBe("REM");
+    expect(stageLabel(3, "truSleep")).toBe("Deep");
+    expect(stageLabel(4, "truSleep")).toBe("Awake");
+    expect(stageLabel(5, "truSleep")).toBe("Nap");
     expect(stageLabel(6, "truSleep")).toBe("Stage 6");
   });
 

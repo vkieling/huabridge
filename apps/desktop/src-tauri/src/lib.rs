@@ -34,9 +34,9 @@ use tauri_specta::{Builder, Event as _};
 use huawei_transport::Discovery as _;
 
 use dto::{
-    CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus, DeviceInfo,
-    DeviceSummary, PairOutcome, PairProgress, SleepNight, SyncProgress, SyncRequest, SyncRun,
-    SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
+    AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus,
+    DeviceInfo, DeviceSummary, PairOutcome, PairProgress, SleepNight, SyncProgress, SyncRequest,
+    SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
 };
 use error::CommandResult;
 use pair::{PairObserver, pair as run_pair};
@@ -108,15 +108,23 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             .with_database(|database| Ok(database.device(&device.address)?))
             .ok()
             .flatten();
-        let advertised = device.name.unwrap_or_else(|| "Huawei watch".to_owned());
-        let model = record
-            .as_ref()
-            .and_then(|record| record.model.clone())
-            .unwrap_or_else(|| queries::model_name(&advertised));
+        let paired_name = device.name;
+        let stored_name = record.as_ref().and_then(|record| record.name.as_deref());
+        let stored_model = record.as_ref().and_then(|record| record.model.as_deref());
+        let name = queries::device_name(
+            paired_name.as_deref(),
+            stored_name,
+            stored_model,
+            &device.address,
+        );
+        let model = stored_model
+            .map(str::to_owned)
+            .or_else(|| paired_name.as_deref().map(queries::model_name))
+            .unwrap_or_else(|| "Unknown".to_owned());
         summaries.push(DeviceSummary {
             address_masked: time::mask_address(&device.address),
-            id: device.address.clone(),
-            name: advertised,
+            id: device.address,
+            name,
             model,
             firmware: record
                 .as_ref()
@@ -206,6 +214,18 @@ fn cancel_sync(state: State<'_, Arc<AppState>>) -> CommandResult<()> {
 fn sync_log(state: State<'_, Arc<AppState>>, limit: u32) -> CommandResult<Vec<SyncRun>> {
     let (address, _) = state.current_device();
     state.sync_log(&address, usize::try_from(limit).unwrap_or(usize::MAX))
+}
+
+/// The last finished run of every area, from the store.
+///
+/// # Errors
+///
+/// [`CommandError::Store`] when the store cannot be opened.
+#[tauri::command]
+#[specta::specta]
+fn sync_status(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<AreaSyncStatus>> {
+    let (address, _) = state.current_device();
+    state.with_database(|database| queries::area_sync_status(database, &address))
 }
 
 /* ------------------------------------------------------------------- health */
@@ -407,6 +427,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             start_sync,
             cancel_sync,
             sync_log,
+            sync_status,
             day_summary,
             daily_metrics,
             sleep_nights,

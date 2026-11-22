@@ -248,7 +248,15 @@ pub fn day_summary(
         }
     }
 
-    let sleep = night_for(database, cache, device, day)?.map(|night| SleepNightSummary {
+    // Today shows the most recent real night even when it is months old, with its date: the Fit 4's
+    // basic records carry only daytime watch states, so the last real night is a dictionary night
+    // (`docs/data/fit4-observed.md` quirk 5). Other dates keep their own night only.
+    let night = match night_for(database, cache, device, day)? {
+        Some(night) => Some(night),
+        None if is_today => sleep_nights(database, cache, device, 1)?.into_iter().next(),
+        None => None,
+    };
+    let sleep = night.map(|night| SleepNightSummary {
         date: night.date,
         score: night.score,
         efficiency: night.efficiency,
@@ -466,13 +474,24 @@ fn basic_night(
 }
 
 fn stage_label(code: i64, source: &str) -> String {
-    if source == "basic" && code == 6 {
-        return "Light".to_owned();
+    if source == "basic" {
+        return match code {
+            6 => "Light".to_owned(),
+            7 => "Deep".to_owned(),
+            other => format!("Stage {other}"),
+        };
     }
-    if source == "basic" && code == 7 {
-        return "Deep".to_owned();
+    // The dictionary's stage numbers are named by Gadgetbridge's
+    // `HuaweiSleepSessionProvider.sleepStageToActivityKind`
+    // (`devices/huawei/HuaweiSleepSessionProvider.kt`): 1 light, 2 REM, 3 deep, 4 awake, 5 nap.
+    match code {
+        1 => "Light".to_owned(),
+        2 => "REM".to_owned(),
+        3 => "Deep".to_owned(),
+        4 => "Awake".to_owned(),
+        5 => "Nap".to_owned(),
+        other => format!("Stage {other}"),
     }
-    format!("Stage {code}")
 }
 
 /// One TruSleep night from the `sequence_data` document.
@@ -571,7 +590,7 @@ fn parse_dictionary_sleep(value: &Value) -> CommandResult<Vec<SleepNight>> {
             stages,
             notes: vec![
                 "The night comes from the watch's detailed sleep file.".to_owned(),
-                "Stage numbers are the values the watch recorded; the model does not name them."
+                "Stages are named the way Gadgetbridge names this file's numbers: light, REM, deep, awake and nap."
                     .to_owned(),
             ],
         });
@@ -1481,6 +1500,64 @@ pub fn sync_log(cache: &AreaCache, limit: usize) -> Vec<SyncRun> {
     runs
 }
 
+/// The last finished run of every area, in `Area::ALL` order.
+///
+/// Comes from the store's `sync_runs` table rather than the per-device log, so an area that was
+/// read long before the last twenty runs still reports its outcome. The sleep and workouts empty
+/// states use it to say whether the area was ever synced.
+///
+/// # Errors
+///
+/// A store error.
+pub fn area_sync_status(database: &Database, device: &str) -> CommandResult<Vec<AreaSyncStatus>> {
+    let mut rows = Vec::with_capacity(Area::ALL.len());
+    for area in Area::ALL {
+        let last = database.last_sync(device, area)?;
+        rows.push(AreaSyncStatus {
+            area: area.name().to_owned(),
+            label: time::area_label(area.name()).to_owned(),
+            finished_at: last
+                .as_ref()
+                .and_then(|run| run.finished_at)
+                .map(time::local_iso),
+            outcome: last.as_ref().map(|run| run.outcome.as_str().to_owned()),
+            records: last.as_ref().and_then(|run| run.record_count),
+            message: last.and_then(|run| run.message),
+        });
+    }
+    Ok(rows)
+}
+
+/// The name the shell shows for a live watch.
+///
+/// Precedence, highest first: the Bluetooth name the helper's paired-device list returns, the name
+/// stored in the watch record, the masked address. A stored product model (for example `SYA-B19`,
+/// which the device document reports as `deviceName`) and a previously stored masked address are
+/// not names; `model` carries the product model instead.
+#[must_use]
+pub fn device_name(
+    paired: Option<&str>,
+    stored: Option<&str>,
+    model: Option<&str>,
+    address: &str,
+) -> String {
+    if let Some(name) = paired.filter(|name| usable_name(name)) {
+        return name.to_owned();
+    }
+    if let Some(name) = stored.filter(|name| usable_name(name))
+        && model != Some(name)
+    {
+        return (*name).to_owned();
+    }
+    time::mask_address(address)
+}
+
+/// A value that can stand in for a watch name.
+fn usable_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty() && trimmed != "No watch" && !trimmed.contains(":xx:xx:xx")
+}
+
 /// The watch name a live session shows: the registry label, or the advertised name.
 #[must_use]
 pub fn model_name(device_name: &str) -> String {
@@ -1488,4 +1565,171 @@ pub fn model_name(device_name: &str) -> String {
         || "Unknown".to_owned(),
         |profile| profile.display_name.clone(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
+    use huawei_store::records::{DeviceRecord, SyncOutcome};
+    use huawei_store::schema::Database;
+    use serde_json::json;
+
+    use super::*;
+
+    const DEVICE: &str = "AA:BB:CC:DD:EE:FF";
+
+    fn period(start: i64, minutes: u16, type_code: i64) -> SleepPeriod {
+        SleepPeriod {
+            type_name: huawei_proto::codec::sleep::sleep_type_name(type_code).to_owned(),
+            type_code,
+            is_sleep: Some(huawei_proto::codec::sleep::is_sleep(type_code)),
+            start,
+            start_iso: String::new(),
+            minutes,
+            end: start + i64::from(minutes) * 60,
+            end_iso: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_paired_bluetooth_name_wins_over_the_stored_record_and_the_address() {
+        assert_eq!(
+            device_name(
+                Some("HUAWEI WATCH FIT 4-EXAMPLE"),
+                Some("SYA-B19"),
+                Some("SYA-B19"),
+                DEVICE
+            ),
+            "HUAWEI WATCH FIT 4-EXAMPLE"
+        );
+        assert_eq!(
+            device_name(None, Some("My Fit 4"), Some("SYA-B19"), DEVICE),
+            "My Fit 4"
+        );
+        // The device document's `deviceName` is the product model; it must not become the name.
+        assert_eq!(
+            device_name(None, Some("SYA-B19"), Some("SYA-B19"), DEVICE),
+            "AA:BB:CC:xx:xx:xx"
+        );
+        // A masked address stored by an older build is not a name either.
+        assert_eq!(
+            device_name(None, Some("AA:BB:CC:xx:xx:xx"), Some("SYA-B19"), DEVICE),
+            "AA:BB:CC:xx:xx:xx"
+        );
+        assert_eq!(
+            device_name(None, Some("No watch"), None, DEVICE),
+            "AA:BB:CC:xx:xx:xx"
+        );
+        assert_eq!(
+            device_name(Some(""), None, None, DEVICE),
+            "AA:BB:CC:xx:xx:xx"
+        );
+    }
+
+    /// A store whose only sleep rows are the Fit 4's short daytime watch states.
+    fn database_with_daytime_states() -> (tempfile::TempDir, Database) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database =
+            Database::open(directory.path().join("store.sqlite3")).expect("open database");
+        database
+            .upsert_device(&DeviceRecord::new(DEVICE))
+            .expect("device");
+        let day_start = chrono::NaiveDate::parse_from_str("2026-11-21", "%Y-%m-%d")
+            .expect("day")
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight")
+            .and_utc()
+            .timestamp();
+        let records = vec![SleepRecord {
+            index: 0,
+            periods: vec![
+                period(day_start + 12 * 3_600, 8, 1),
+                period(day_start + 15 * 3_600, 5, 3),
+            ],
+        }];
+        database.upsert_sleep(DEVICE, &records).expect("sleep");
+        (directory, database)
+    }
+
+    fn write_dictionary_night(cache: &AreaCache, night_date: &str) -> i64 {
+        let start = chrono::NaiveDate::parse_from_str(night_date, "%Y-%m-%d")
+            .expect("night")
+            .and_hms_opt(23, 0, 0)
+            .expect("bedtime")
+            .and_utc()
+            .timestamp();
+        let end = start + 7 * 3_600;
+        let files = json!({
+            "sleep": {
+                "sleeps": [{
+                    "start": start,
+                    "end": end,
+                    "summary": { "sleepScore": 80, "sleepEfficiency": 90 },
+                    "stages": [
+                        { "start": start, "minutes": 120, "status": 1 },
+                        { "start": start + 120 * 60, "minutes": 60, "status": 2 },
+                        { "start": start + 180 * 60, "minutes": 90, "status": 3 },
+                        { "start": start + 270 * 60, "minutes": 30, "status": 4 },
+                        { "start": start + 300 * 60, "minutes": 20, "status": 5 }
+                    ]
+                }]
+            }
+        });
+        cache.write("files", &files).expect("files cache");
+        start
+    }
+
+    #[test]
+    fn a_dictionary_night_is_the_latest_sleep_when_basic_records_are_daytime_states() {
+        let (directory, database) = database_with_daytime_states();
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let today = time::local_date(time::now_utc().timestamp());
+        let night_date = time::shift_day(&today, -120).expect("date");
+        write_dictionary_night(&cache, &night_date);
+
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(
+            nights.len(),
+            1,
+            "the daytime states are not nights: {nights:?}"
+        );
+        assert_eq!(nights[0].date, night_date);
+        assert_eq!(nights[0].source, "dictionary");
+        let labels: Vec<&str> = nights[0]
+            .stages
+            .iter()
+            .map(|stage| stage.label.as_str())
+            .collect();
+        assert_eq!(labels, vec!["Light", "REM", "Deep", "Awake", "Nap"]);
+
+        // Today's panel falls back to that night and keeps its date, months old or not.
+        let summary = day_summary(&database, &cache, DEVICE, &today).expect("day");
+        let sleep = summary.sleep.expect("the latest real night");
+        assert_eq!(sleep.date, night_date);
+        assert_eq!(sleep.score, Some(80));
+    }
+
+    #[test]
+    fn a_successful_area_run_is_reported_per_area() {
+        let (_directory, database) = database_with_daytime_states();
+        let run = database
+            .start_sync(DEVICE, Area::Files, 1_700_000_000)
+            .expect("start");
+        database
+            .finish_sync(run, SyncOutcome::Ok, Some(3), None, 1_700_000_100)
+            .expect("finish");
+
+        let status = area_sync_status(&database, DEVICE).expect("status");
+        let files = status
+            .iter()
+            .find(|row| row.area == "files")
+            .expect("files row");
+        assert_eq!(files.outcome.as_deref(), Some("ok"));
+        assert_eq!(files.records, Some(3));
+        let workouts = status
+            .iter()
+            .find(|row| row.area == "workouts")
+            .expect("workouts row");
+        assert_eq!(workouts.outcome, None, "the area never finished a run");
+    }
 }

@@ -207,7 +207,7 @@ pub struct SleepStage {
     pub start: i64,
     /// Length of the merged stage in minutes.
     pub minutes: u32,
-    /// The raw stage code; Gadgetbridge stores it without naming it.
+    /// The raw stage code (1 light, 2 REM, 3 deep, 4 awake, 5 nap; `docs/data/sleep.md`).
     pub status: u8,
     /// The start instant in ISO 8601; Swift spells the key `startISO`.
     #[serde(rename = "startISO")]

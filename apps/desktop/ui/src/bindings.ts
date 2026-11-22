@@ -53,6 +53,14 @@ export const commands = {
 	 */
 	syncLog: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SyncRun[]>("sync_log", { limit }, options),
 	/**
+	 *  The last finished run of every area, from the store.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Store`] when the store cannot be opened.
+	 */
+	syncStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AreaSyncStatus[]>("sync_status", undefined, options),
+	/**
 	 *  One day's headline numbers.
 	 *
 	 *  # Errors
@@ -183,6 +191,27 @@ export type AreaState =
 /**  Capability gate absent. */
 "skipped";
 
+/**
+ *  The last finished run of one area, from the store.
+ *
+ *  The sleep and workouts screens use it to tell "never synced" from "synced, but empty": the
+ *  per-run log only keeps the newest runs, while `sync_runs` holds every area's last outcome.
+ */
+export type AreaSyncStatus = {
+	/**  Area name from `types.ts`. */
+	area: string,
+	/**  Display label. */
+	label: string,
+	/**  Finish of the last run, ISO 8601; `None` when the area never finished a run. */
+	finishedAt: string | null,
+	/**  `ok`, `skipped` or `error`; `None` before the first run. */
+	outcome: string | null,
+	/**  Records the last run stored. */
+	records: number | null,
+	/**  Error or skip reason of the last run. */
+	message: string | null,
+};
+
 /**  The capability screen's report. */
 export type CapabilityReport = {
 	/**  Area and feature rows. */
@@ -221,20 +250,22 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+/**  The credential file could not be opened. */
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  Pairing is unavailable in demo mode. */
@@ -242,17 +273,17 @@ export type CommandError =
 /**  A sync is already running. */
 "SyncAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =

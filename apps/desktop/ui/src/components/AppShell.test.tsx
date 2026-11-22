@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConnectionSnapshot, DemoStatus } from "../data/types";
 import { keys } from "../lib/keys";
-import AppShell from "./AppShell";
+import AppShell, { syncRequestFor } from "./AppShell";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
@@ -54,5 +54,25 @@ describe("AppShell demo indicator", () => {
     expect(markup).not.toContain("Demo data");
     expect(markup).not.toContain("Synthetic data from the simulator");
     expect(markup).toContain("Live watch · reads only");
+  });
+});
+
+describe("AppShell sync request", () => {
+  it("refuses to build a request without a selected watch", () => {
+    expect(syncRequestFor(undefined, ["activity"])).toBeNull();
+    expect(syncRequestFor({ ...CONNECTION, deviceId: null }, ["activity"])).toBeNull();
+    expect(syncRequestFor({ ...CONNECTION, deviceId: "   " }, ["activity"])).toBeNull();
+  });
+
+  it("sends the live address and never a fixture id", () => {
+    const live: ConnectionSnapshot = { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" };
+
+    const request = syncRequestFor(live, ["activity", "sleep"]);
+
+    expect(request).not.toBeNull();
+    expect(request?.deviceId).toBe("AA:BB:CC:DD:EE:FF");
+    expect(request?.deviceId).not.toBe("dev-fit4-01");
+    expect(request?.areas).toEqual(["activity", "sleep"]);
+    expect(request?.sinceDays).toBe(7);
   });
 });

@@ -1,9 +1,10 @@
 /**
  * Sleep: the night list on the left, the selected night on the right.
  *
- * The hypnogram keeps the firmware's raw stage codes, naming only the two codes Gadgetbridge
- * documents (6 light, 7 deep). Each night says which source answered — the dictionary file or the
- * basic 07/0D periods — because the two do not carry the same fields.
+ * Basic periods name only the two codes Gadgetbridge documents (6 light, 7 deep); a dictionary
+ * night gets Gadgetbridge's names for the file's stage numbers. Each night says which source
+ * answered — the dictionary file or the basic 07/0D periods — because the two do not carry the same
+ * fields.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -12,6 +13,7 @@ import { Link, useParams } from "react-router-dom";
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import {
+  formatDate,
   formatDay,
   formatDayLong,
   formatDuration,
@@ -38,7 +40,16 @@ export default function Sleep() {
   const params = useParams();
   const { openSync } = useAppActions();
   const nights = useQuery({ queryKey: keys.nights(30), queryFn: () => dataSource.sleepNights(30) });
+  const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
+  const filesStatus = syncStatus.data?.find((row) => row.area === "files");
+  // A skipped files area means the watch has no files capability; only a missing or failed run is
+  // worth prompting a sync for.
+  const filesNeverSynced =
+    syncStatus.isSuccess &&
+    (filesStatus === undefined || filesStatus.outcome === null || filesStatus.outcome === "error");
+  const today = isoDateOf(dataSource.now());
   const latest = nights.data?.[0]?.date;
+  const latestNight = nights.data?.[0];
   const selected = params.date ?? latest;
 
   const night = useQuery({
@@ -48,36 +59,67 @@ export default function Sleep() {
   });
 
   const recordedNights = nights.data?.length ?? 0;
+  const timedOnly = nights.data?.filter((entry) => entry.score === null).length ?? 0;
+  const subtitle =
+    recordedNights === 0
+      ? "The nights the watch recorded."
+      : latestNight && latestNight.date !== today
+        ? `${recordedNights} ${recordedNights === 1 ? "night" : "nights"} on record · the latest is ${formatDate(latestNight.date)} · ${timedOnly} with only start and end times.`
+        : `The last 30 nights · ${recordedNights} recorded · ${timedOnly} with only start and end times.`;
 
   return (
     <>
       <PageHeader
         title="Sleep"
-        subtitle={
-          recordedNights > 0
-            ? `The last 30 nights · ${recordedNights} recorded · ${nights.data?.filter((entry) => entry.score === null).length ?? 0} with only start and end times.`
-            : "The last 30 nights recorded by the watch."
-        }
+        subtitle={subtitle}
         freshness={<span className="freshness">Score and stages arrive with each sync</span>}
       />
 
       <div className={`row cols-1-3 sleep-layout${params.date ? " showing-night" : ""}`}>
-        <Panel className="sleep-list-panel" title="Nights" note={recordedNights > 0 ? `${recordedNights} in the window` : undefined}>
+        <Panel
+          className="sleep-list-panel"
+          title="Nights"
+          note={recordedNights > 0 ? `${recordedNights} stored` : undefined}
+          footer={
+            recordedNights > 0 && filesNeverSynced ? (
+              <span>
+                Detailed nights come from the watch&rsquo;s files area, which has not been synced.{" "}
+                <button type="button" className="btn btn-sm" onClick={() => openSync(["files"])}>
+                  Sync files
+                </button>
+              </span>
+            ) : undefined
+          }
+        >
           {nights.isPending ? (
             <LoadingRows rows={9} label="Loading the nights" />
           ) : nights.isError ? (
             <ErrorBlock message={errorMessage(nights.error)} onRetry={() => void nights.refetch()} />
           ) : recordedNights === 0 ? (
-            <EmptyState
-              title="No nights recorded"
-              action={
-                <button type="button" className="btn btn-sm" onClick={() => openSync()}>
-                  Sync the watch
-                </button>
-              }
-            >
-              The watch has no sleep record for the last 30 nights.
-            </EmptyState>
+            filesNeverSynced ? (
+              <EmptyState
+                title="No sleep records yet"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["files"])}>
+                    Sync files
+                  </button>
+                }
+              >
+                The watch&rsquo;s detailed nights, including score and stages, come from its files area
+                (the TruSleep dictionary). Sync files to read them.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="No nights recorded"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync()}>
+                    Sync the watch
+                  </button>
+                }
+              >
+                The watch has no sleep record for the last 30 nights.
+              </EmptyState>
+            )
           ) : (
             <div className="list night-list" aria-label="Nights">
               {nights.data.map((entry) => (
@@ -119,7 +161,12 @@ export default function Sleep() {
 
 function NightRow({ night, selected }: { night: SleepNight; selected: boolean }) {
   const today = isoDateOf(dataSource.now());
-  const label = night.date === today ? "Last night" : formatDay(night.date);
+  const label =
+    night.date === today
+      ? "Last night"
+      : night.date.slice(0, 4) === today.slice(0, 4)
+        ? formatDay(night.date)
+        : formatDate(night.date);
   return (
     <Link
       className="list-row link-row"
@@ -195,8 +242,17 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
         </div>
         <div className="notice" style={{ marginTop: 14 }}>
           <div>
-            <strong>This watch doesn't name its sleep stages.</strong> The rows show the stage number the
-            watch recorded. Gaps between runs are awake time the watch does not label.
+            {night.source === "dictionary" ? (
+              <>
+                <strong>Stages come from the watch&rsquo;s detailed sleep file.</strong> The labels are
+                Gadgetbridge&rsquo;s names for the file&rsquo;s stage numbers: light, REM, deep, awake and nap.
+              </>
+            ) : (
+              <>
+                <strong>This night has no detailed stage file.</strong> Only light and deep spans were
+                recorded; gaps between them are awake time the watch does not label.
+              </>
+            )}
           </div>
         </div>
       </Panel>

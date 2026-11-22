@@ -7,12 +7,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
 import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
-import type { AreaId, SyncProgress, SyncRun } from "../data/types";
+import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
 import { formatRelative } from "../data/format";
 import { keys } from "../lib/keys";
 import { useTheme } from "../lib/theme";
@@ -67,8 +67,25 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/connect/, title: "Connect a watch" },
 ];
 
+/**
+ * The request for one sync, or null when no watch is selected.
+ *
+ * The device id comes from the live connection and never from demo fixtures: the mock ids
+ * (`dev-fit4-01`) are not Bluetooth addresses, and sending one to the live backend fails with "No
+ * Bluetooth device object is available for that address". A null result sends the user to Connect.
+ */
+export function syncRequestFor(
+  link: ConnectionSnapshot | undefined,
+  areas: AreaId[],
+): SyncRequest | null {
+  const deviceId = link?.deviceId?.trim();
+  if (!deviceId) return null;
+  return { deviceId, areas, sinceDays: 7 };
+}
+
 export default function AppShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { resolved, setTheme } = useTheme();
   const [navOpen, setNavOpen] = useState(false);
@@ -104,17 +121,22 @@ export default function AppShell() {
   const now = dataSource.now();
 
   async function startSync(areas: AreaId[]) {
+    const request = syncRequestFor(link, areas);
+    if (!request) {
+      // No watch has been chosen yet; the Connect screen lists the paired devices and explains the
+      // first read. Never fall back to a fixture id here.
+      setSyncOpen(false);
+      setSyncError(null);
+      navigate("/connect");
+      return;
+    }
     setProgress(null);
     setRun(null);
     setSyncError(null);
     setSyncOpen(true);
     setSyncing(true);
     try {
-      const result = await dataSource.startSync({
-        deviceId: link?.deviceId ?? "dev-fit4-01",
-        areas,
-        sinceDays: 7,
-      });
+      const result = await dataSource.startSync(request);
       setRun(result);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["day"] }),
@@ -124,6 +146,7 @@ export default function AppShell() {
         queryClient.invalidateQueries({ queryKey: ["workouts"] }),
         queryClient.invalidateQueries({ queryKey: ["device"] }),
         queryClient.invalidateQueries({ queryKey: ["sync-log"] }),
+        queryClient.invalidateQueries({ queryKey: ["sync-status"] }),
       ]);
     } catch (error) {
       setSyncError(errorMessage(error));
@@ -139,7 +162,7 @@ export default function AppShell() {
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [link?.deviceId],
+    [link?.deviceId, navigate],
   );
 
   const nav = (

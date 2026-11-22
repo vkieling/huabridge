@@ -2,11 +2,19 @@
 
 Two independent sources:
 
-1. **Basic sleep periods** — service `07`, fetched by `fetch sleep`. Light/deep spans only.
+1. **Basic sleep periods** — service `07`, fetched by `fetch sleep`.
 2. **TruSleep** — files, fetched by `fetch files`. Sleep score, efficiency, heart rate, SpO₂,
    breathing rate, HRV baselines and per-minute stages, depending on the watch.
 
 `fetch sleep` never sends a file request; `fetch files` never sends `07/0D`.
+
+**Only type codes `0x06` and `0x07` are sleep.** Gadgetbridge maps `0x06` to light sleep and `0x07`
+to deep sleep and every other raw type to `ActivityKind.UNKNOWN`
+(`devices/huawei/HuaweiSampleProvider.java`, `RawTypes` and `normalizeType`). The development Fit 4
+reports codes 1/2/3 as short daytime watch states that never start between 00:00 and 06:00
+([fit4-observed.md](fit4-observed.md) quirk 5); the real nights on that watch are the TruSleep
+dictionary entries below. Everything that computes a night, a total or the last sleep uses only 6/7
+plus the dictionary nights.
 
 ## Basic periods — `07/0C` / `07/0D`
 
@@ -31,16 +39,19 @@ Output:
   "recordsTruncated": false,
   "records": [
     { "index": 0, "periods": [
-      { "type": "unknown", "typeCode": 1, "start": 1700000000, "startISO": "…",
-        "minutes": 90, "end": 1700005400, "endISO": "…" } ] }
+      { "type": "light", "typeCode": 6, "isSleep": true, "start": 1700000000,
+        "startISO": "…", "minutes": 90, "end": 1700005400, "endISO": "…" },
+      { "type": "unknown", "typeCode": 1, "isSleep": false, "start": 1700010000,
+        "startISO": "…", "minutes": 8, "end": 1700010480, "endISO": "…" } ] }
   ],
   "periods": [ … flattened copy … ]
 }
 ```
 
-Gadgetbridge names only `0x06` light and `0x07` deep. The development Fit 4 returns codes 1, 2, 3
-and (in TruSleep) 5, whose meaning is not documented upstream, so `type` is `unknown` and
-`typeCode` carries the raw value.
+`type` names only `0x06` and `0x07`; every other code stays `unknown` with its raw `typeCode`.
+`isSleep` is `true` only for those two codes. The codec keeps the raw code and leaves the flag to
+the sleep area, because the codec's period JSON shape is pinned by a frozen fixture; the session
+fills it in for every period of the document.
 
 ## TruSleep — `sequence_data` (dictionary 700013)
 
@@ -100,13 +111,24 @@ records with the same stage:
 
 - start = `bedTime` when expanded capability **199** is set and `validData != -1`, otherwise
   `fallAsleepTime`, floored to the minute;
-- stage values are raw (Gadgetbridge stores them without naming).
+- stage values stay raw in the JSON. Gadgetbridge names them in
+  `HuaweiSleepSessionProvider.sleepStageToActivityKind`
+  (`devices/huawei/HuaweiSleepSessionProvider.kt`), and the desktop app uses the same names:
+
+| Stage | Name |
+|---|---|
+| 1 | light |
+| 2 | REM |
+| 3 | deep |
+| 4 | awake |
+| 5 | nap |
 
 ### Legacy TruSleep (`sleep_state.bin`)
 
 When bit 143 is not set and `07/16` TruSleep is advertised, the old sync is used. The Fit 4
 also tries this path when the dictionary file is empty for the window; on the development watch it
-returned a `0A/05` file-id mismatch, so only the basic `07/0D` periods cover recent nights. Init returns a
+returned a `0A/05` file-id mismatch, so no source covers recent nights: the basic `07/0D` periods
+are daytime watch states, not sleep ([fit4-observed.md](fit4-observed.md) quirk 5). Init returns a
 `;`-separated list (`sleep_state.bin;sleep_data.bin`). Each `sleep_state.bin` record is 16 bytes
 little-endian: `start u32`, `end u32`, three unknown bytes, five padding bytes. `sleep_data.bin`
 is downloaded and stored raw; its PPG/ACC analysis is a FIXME in Gadgetbridge and is not decoded.

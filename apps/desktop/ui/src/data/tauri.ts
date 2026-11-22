@@ -14,6 +14,7 @@ import { commands, events } from "../bindings";
 import type {
   AreaId,
   AreaProgress,
+  AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
   DaySummary,
@@ -111,6 +112,11 @@ function toSyncProgress(progress: WireSyncProgress): SyncProgress {
   return { ...progress, areas: progress.areas.map(toAreaProgress) };
 }
 
+/** Narrows the store's outcome string to the view model's union. */
+function toSyncOutcome(value: string | null): AreaSyncStatus["outcome"] {
+  return value === "ok" || value === "skipped" || value === "error" ? value : null;
+}
+
 /** The trends window length each range covers. */
 function windowDays(range: RangeKey): number {
   return range === "week" ? 7 : range === "year" ? 400 : 30;
@@ -162,6 +168,15 @@ export const tauriSource: DataSource = {
 
   async syncLog(limit: number): Promise<SyncRun[]> {
     return call(commands.syncLog(limit)).then((runs) => runs.map(toSyncRun));
+  },
+
+  async syncStatus(): Promise<AreaSyncStatus[]> {
+    const rows = await call(commands.syncStatus());
+    return rows.map((row) => ({
+      ...row,
+      area: row.area as AreaId,
+      outcome: toSyncOutcome(row.outcome),
+    }));
   },
 
   async daySummary(date: IsoDate): Promise<DaySummary> {

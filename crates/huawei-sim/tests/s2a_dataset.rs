@@ -9,7 +9,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use huawei_sim::dataset::{
-    ACTIVITY_RECORD_MINUTES, EXPANDED_CAPABILITIES, LONG_RUN_MAX_MET, SimDataset,
+    ACTIVITY_DAYS, ACTIVITY_RECORD_MINUTES, EXPANDED_CAPABILITIES, LONG_RUN_MAX_MET, SimDataset,
     TRU_SLEEP_DICT_ID, TRU_SLEEP_FILE_TYPE,
 };
 
@@ -147,35 +147,46 @@ fn daily_totals_sum_the_last_day_of_samples() {
 }
 
 #[test]
-fn sleep_has_about_ninety_seven_records_and_two_hundred_sixty_periods() {
+fn sleep_has_night_time_light_and_deep_periods_plus_daytime_noise() {
     let dataset = dataset(SEED);
-    assert_eq!(dataset.sleep.records.len(), 96);
+    assert_eq!(dataset.sleep.records.len(), 126);
 
-    let mut periods = 0_usize;
-    let mut codes = BTreeSet::new();
+    let mut night_periods = 0_usize;
+    let mut noise_periods = 0_usize;
+    let mut night_codes = BTreeSet::new();
+    let mut noise_codes = BTreeSet::new();
     let mut previous_start = 0_u32;
     for (position, record) in dataset.sleep.records.iter().enumerate() {
         assert_eq!(usize::from(record.index), position);
         assert!(record.periods.len() >= 2 && record.periods.len() <= 3);
+        let noise = record
+            .periods
+            .iter()
+            .all(|period| (1..=3).contains(&period.type_code));
         for period in &record.periods {
             assert!(period.start > previous_start, "periods are chronological");
             previous_start = period.start;
-            assert!(
-                (15..=75).contains(&period.minutes),
-                "minutes {}",
-                period.minutes
-            );
-            assert!(
-                (1..=3).contains(&period.type_code),
-                "stage {}",
-                period.type_code
-            );
-            codes.insert(period.type_code);
-            periods += 1;
+            if noise {
+                noise_periods += 1;
+                noise_codes.insert(period.type_code);
+                assert!(period.minutes < 30, "daytime noise is short");
+                let hour = (period.start % SECONDS_PER_DAY) / 3_600;
+                assert!((12..24).contains(&hour), "daytime noise starts at {hour}");
+            } else {
+                night_periods += 1;
+                night_codes.insert(period.type_code);
+                assert!(
+                    (15..=75).contains(&period.minutes),
+                    "minutes {}",
+                    period.minutes
+                );
+            }
         }
     }
-    assert!((240..=280).contains(&periods), "period count {periods}");
-    assert_eq!(codes, BTreeSet::from([1, 2, 3]));
+    assert!(night_periods > 200, "night period count {night_periods}");
+    assert_eq!(night_codes, BTreeSet::from([0x06, 0x07]));
+    assert_eq!(noise_codes, BTreeSet::from([1, 2, 3]));
+    assert_eq!(noise_periods, 3 * ACTIVITY_DAYS as usize);
     assert_eq!(dataset.sleep.since, dataset.sleep.records[0].start());
     assert_eq!(
         dataset.sleep.until,

@@ -12,7 +12,7 @@
 
 use huawei_proto::codec::activity;
 use huawei_proto::codec::sleep::{
-    SleepRead, SleepRecord, assemble, count_request, parse_sleep_record, record_request,
+    SleepRead, SleepRecord, assemble, count_request, is_sleep, parse_sleep_record, record_request,
 };
 
 use super::{AreaError, ConnectionBudget, epoch_seconds};
@@ -91,13 +91,32 @@ pub async fn read_resuming(
         .unwrap_or(usize::MAX)
         .min(window.max_records);
     read_sleep_records(session, count, used, progress, state, budget).await?;
-    Ok(assemble(
+    let mut read = assemble(
         since.timestamp(),
         until.timestamp(),
         count,
         window.max_records,
         state.records.clone(),
-    ))
+    );
+    classify_periods(&mut read);
+    Ok(read)
+}
+
+/// Adds `isSleep` to every period of a finished read.
+///
+/// The raw `typeCode` stays on every period, so the document keeps whatever the watch reported.
+/// Only codes 6 and 7 are sleep; Gadgetbridge normalises every other code to
+/// `ActivityKind.UNKNOWN` (`devices/huawei/HuaweiSampleProvider.java`, `normalizeType`), and the
+/// Fit 4's 1/2/3 are short daytime spans (`docs/data/fit4-observed.md` quirk 5).
+fn classify_periods(read: &mut SleepRead) {
+    for period in read
+        .records
+        .iter_mut()
+        .flat_map(|record| record.periods.iter_mut())
+        .chain(read.periods.iter_mut())
+    {
+        period.is_sleep = Some(is_sleep(period.type_code));
+    }
 }
 
 /// `07/0C`: how many sleep records the watch holds in the window.
@@ -180,4 +199,67 @@ async fn read_sleep_records(
         budget.completed_one();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
+
+    use super::*;
+
+    fn period(type_code: i64) -> SleepPeriod {
+        SleepPeriod {
+            type_name: huawei_proto::codec::sleep::sleep_type_name(type_code).to_owned(),
+            type_code,
+            is_sleep: None,
+            start: 1_700_000_000,
+            start_iso: "2023-11-14T22:13:20Z".to_owned(),
+            minutes: 30,
+            end: 1_700_001_800,
+            end_iso: "2023-11-14T22:43:20Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_mixed_read_flags_only_codes_six_and_seven_as_sleep() {
+        let records = vec![SleepRecord {
+            index: 0,
+            periods: vec![period(6), period(7), period(1), period(5), period(2)],
+        }];
+        let mut read = assemble(1_700_000_000, 1_700_003_600, 1, 1, records);
+
+        classify_periods(&mut read);
+
+        let flags: Vec<Option<bool>> = read.records[0]
+            .periods
+            .iter()
+            .map(|period| period.is_sleep)
+            .collect();
+        assert_eq!(
+            flags,
+            vec![
+                Some(true),
+                Some(true),
+                Some(false),
+                Some(false),
+                Some(false)
+            ]
+        );
+        assert_eq!(read.periods.len(), 5);
+        assert!(
+            read.periods
+                .iter()
+                .zip(&read.records[0].periods)
+                .all(|(flattened, record)| flattened.is_sleep == record.is_sleep
+                    && flattened.type_code == record.type_code)
+        );
+        // Every raw code stays in the document.
+        assert_eq!(
+            read.periods
+                .iter()
+                .map(|period| period.type_code)
+                .collect::<Vec<_>>(),
+            vec![6, 7, 1, 5, 2]
+        );
+    }
 }

@@ -2,7 +2,8 @@
  * Deterministic synthetic data for every screen.
  *
  * Magnitudes follow `docs/data/fit4-observed.md` (7-day activity with plausible steps, HR 45–174,
- * SpO₂ 94–99, 43 workouts in 30 days, sleep stage codes 1/2/3, 19 watchfaces, battery in the 90s).
+ * SpO₂ 94–99, 43 workouts in 30 days, TruSleep dictionary stages 1–5, 19 watchfaces, battery in
+ * the 90s).
  * Nothing here is a real reading: the account, the watch and the routes are invented.
  *
  * A `?mock=loading|empty|error|slow` query flag (before the hash, or inside it) puts every screen
@@ -24,6 +25,7 @@ import type {
   AlarmInfo,
   AreaId,
   AreaProgress,
+  AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
   DemoStatus,
@@ -103,8 +105,8 @@ const NOW_MINUTES = 16 * 60 + 38;
 /* ------------------------------------------------------------------- sleep */
 
 const SLEEP_NOTES_DICTIONARY = [
-  "The watch reports numbered stages rather than names; the rows keep the number it recorded.",
-  "The night starts at the bedtime the watch stored for it.",
+  "The night comes from the watch's detailed sleep file.",
+  "Stages are named the way Gadgetbridge names this file's numbers: light, REM, deep, awake and nap.",
 ];
 
 const SLEEP_NOTES_BASIC = [
@@ -657,7 +659,7 @@ const CAPABILITIES: CapabilityReport = {
   readAt: MOCK_NOW,
   rows: [
     { id: "activity", label: "Activity", gate: "service 0x07", status: "supported", note: "Per-minute steps, heart rate and SpO₂." },
-    { id: "sleep", label: "Sleep", gate: "0x07 / dictionary 700013", status: "supported", note: "Stage codes 1–3 on this firmware." },
+    { id: "sleep", label: "Sleep", gate: "0x07 / dictionary 700013", status: "supported", note: "TruSleep dictionary stages 1–5." },
     { id: "workouts", label: "Workouts", gate: "service 0x17", status: "supported", note: "Summaries, samples, pace, sections; newSteps on." },
     { id: "workout-samples", label: "Workout samples", gate: "17/15 bit 0x02", status: "supported", note: "Sent as 06 = 1 in 17/0A." },
     { id: "files", label: "Files", gate: "07/16, 20/09, bit 106", status: "supported", note: "GPS and PDR parse; the stress file version is unparsed." },
@@ -1096,6 +1098,45 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The sync log");
     return emptyIfAsked() ? [] : SYNC_LOG.slice(0, limit);
+  },
+
+  async syncStatus(): Promise<AreaSyncStatus[]> {
+    await latency();
+    failIfAsked("The sync status");
+    const areas = Object.keys(AREA_LABELS) as AreaId[];
+    if (emptyIfAsked()) {
+      return areas.map((area) => ({
+        area,
+        label: AREA_LABELS[area],
+        finishedAt: null,
+        outcome: null,
+        records: null,
+        message: null,
+      }));
+    }
+    return areas.map((area) => {
+      for (const run of SYNC_LOG) {
+        const row = run.areas.find((entry) => entry.area === area);
+        if (!row) continue;
+        return {
+          area,
+          label: AREA_LABELS[area],
+          finishedAt: run.finishedAt,
+          outcome:
+            row.state === "done" ? "ok" : row.state === "skipped" ? "skipped" : row.state === "failed" ? "error" : null,
+          records: row.records,
+          message: row.message,
+        };
+      }
+      return {
+        area,
+        label: AREA_LABELS[area],
+        finishedAt: null,
+        outcome: null,
+        records: null,
+        message: null,
+      };
+    });
   },
 
   async daySummary(date) {

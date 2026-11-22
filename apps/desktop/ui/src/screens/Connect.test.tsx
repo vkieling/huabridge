@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest";
 
 import type { DemoStatus, DeviceSummary } from "../data/types";
 import { keys } from "../lib/keys";
-import Connect from "./Connect";
+import { DEFAULT_SYNC_AREAS } from "../app-context";
+import Connect, { FIRST_SYNC_AREAS } from "./Connect";
 
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
@@ -69,5 +70,17 @@ describe("Connect demo offer", () => {
 
     expect(markup).not.toContain("Explore with demo data");
     expect(markup).toContain("Demo data · no Bluetooth is used");
+  });
+});
+
+describe("Connect first sync", () => {
+  it("reads workouts and files as part of the first sync", () => {
+    expect(FIRST_SYNC_AREAS).toEqual(DEFAULT_SYNC_AREAS);
+    expect(FIRST_SYNC_AREAS).toContain("device");
+    expect(FIRST_SYNC_AREAS).toContain("activity");
+    expect(FIRST_SYNC_AREAS).toContain("sleep");
+    expect(FIRST_SYNC_AREAS).toContain("workouts");
+    // The TruSleep dictionary only arrives with the files area.
+    expect(FIRST_SYNC_AREAS).toContain("files");
   });
 });

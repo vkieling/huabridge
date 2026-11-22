@@ -65,6 +65,10 @@ export default function Workouts() {
   const [sort, setSort] = useState<Sort>("newest");
   const navigate = useNavigate();
   const workouts = useQuery({ queryKey: keys.workouts, queryFn: () => dataSource.workouts() });
+  const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
+  const workoutsStatus = syncStatus.data?.find((row) => row.area === "workouts");
+  const workoutsSynced = workoutsStatus?.outcome === "ok";
+  const workoutsNeverSynced = syncStatus.isSuccess && !workoutsSynced;
 
   const filtered = useMemo(() => {
     if (!workouts.data) return [];
@@ -132,16 +136,30 @@ export default function Workouts() {
         ) : workouts.isError ? (
           <ErrorBlock message={errorMessage(workouts.error)} onRetry={() => void workouts.refetch()} />
         ) : all.length === 0 ? (
-          <EmptyState
-            title="No workouts in the window"
-            action={
-              <button type="button" className="btn btn-sm" onClick={() => openSync()}>
-                Sync the watch
-              </button>
-            }
-          >
-            The watch returned no workouts for the last 30 days.
-          </EmptyState>
+          workoutsNeverSynced ? (
+            <EmptyState
+              title="Workouts have not been synced yet"
+              action={
+                <button type="button" className="btn btn-sm" onClick={() => openSync(["workouts"])}>
+                  Sync workouts
+                </button>
+              }
+            >
+              The watch records its sessions in a separate area from steps and sleep, and that area has
+              no successful read on this Mac yet. Sync workouts to list them here.
+            </EmptyState>
+          ) : (
+            <EmptyState
+              title="No workouts in the window"
+              action={
+                <button type="button" className="btn btn-sm" onClick={() => openSync()}>
+                  Sync the watch
+                </button>
+              }
+            >
+              The watch returned no workouts for the last 30 days.
+            </EmptyState>
+          )
         ) : filtered.length === 0 ? (
           <EmptyState
             title="No sessions of that kind"

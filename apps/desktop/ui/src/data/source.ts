@@ -7,6 +7,7 @@
  */
 
 import type {
+  AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
   DaySummary,
@@ -53,6 +54,8 @@ export interface DataSource {
   cancelSync(): Promise<void>;
   onSyncProgress(listener: (progress: SyncProgress) => void): () => void;
   syncLog(limit: number): Promise<SyncRun[]>;
+  /** The last finished run of every area, from the store (not just the recent log). */
+  syncStatus(): Promise<AreaSyncStatus[]>;
 
   /* health */
   daySummary(date: IsoDate): Promise<DaySummary>;
