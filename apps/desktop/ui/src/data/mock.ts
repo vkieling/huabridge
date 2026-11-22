@@ -1,0 +1,1273 @@
+/**
+ * Deterministic synthetic data for every screen.
+ *
+ * Magnitudes follow `docs/data/fit4-observed.md` (7-day activity with plausible steps, HR 45–174,
+ * SpO₂ 94–99, 43 workouts in 30 days, sleep stage codes 1/2/3, 19 watchfaces, battery in the 90s).
+ * Nothing here is a real reading: the account, the watch and the routes are invented.
+ *
+ * A `?mock=loading|empty|error|slow` query flag (before the hash, or inside it) puts every screen
+ * into that state so the empty, loading and error layouts can be inspected.
+ */
+
+import { addDays } from "./format";
+import {
+  aggregateMetric,
+  buildSplits,
+  buildZones,
+  roundFor,
+  stageLabel,
+  summarizeConsistency,
+  syncFraction,
+  type DayMetric,
+} from "./derive";
+import type {
+  AlarmInfo,
+  AreaId,
+  AreaProgress,
+  CapabilityReport,
+  ConnectionSnapshot,
+  DeviceInfo,
+  DeviceSummary,
+  GeoPoint,
+  HourlySample,
+  IsoDate,
+  IsoInstant,
+  MetricId,
+  PairOutcome,
+  PairProgress,
+  RangeKey,
+  SleepNight,
+  SleepStageRun,
+  SyncProgress,
+  SyncRequest,
+  SyncRun,
+  TraceEvent,
+  WatchSettingGroup,
+  HrZone,
+  WorkoutDetail,
+  WorkoutKind,
+  WorkoutSample,
+  WorkoutSummary,
+} from "./types";
+import type { DataSource } from "./source";
+
+/** The fixed "now" the whole mock is built around, so screenshots repeat exactly. */
+export const MOCK_NOW: IsoInstant = "2026-11-22T16:38:00+01:00";
+export const MOCK_TODAY: IsoDate = "2026-11-22";
+
+/* ------------------------------------------------------------------- random */
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+const random = mulberry32(0xf17_4a2);
+const between = (min: number, max: number) => min + random() * (max - min);
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/* -------------------------------------------------------------------- time */
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+function isoAt(date: IsoDate, hour: number, minute = 0): IsoInstant {
+  const safeHour = ((hour % 24) + 24) % 24;
+  return `${date}T${pad(safeHour)}:${pad(minute)}:00+01:00`;
+}
+
+/** The mock's clock runs on +01:00; keep generated instants in the same offset. */
+function toLocalIso(epochMs: number): IsoInstant {
+  return `${new Date(epochMs + 3_600_000).toISOString().slice(0, 19)}+01:00`;
+}
+
+function instantOf(date: IsoDate, minutesFromMidnight: number): IsoInstant {
+  const dayOffset = Math.floor(minutesFromMidnight / 1440);
+  const rest = ((minutesFromMidnight % 1440) + 1440) % 1440;
+  return isoAt(addDays(date, dayOffset), Math.floor(rest / 60), rest % 60);
+}
+
+const DAYS_BACK = 400;
+const DAYS: IsoDate[] = Array.from({ length: DAYS_BACK }, (_, index) =>
+  addDays(MOCK_TODAY, index - (DAYS_BACK - 1)),
+);
+
+const NOW_MINUTES = 16 * 60 + 38;
+
+/* ------------------------------------------------------------------- sleep */
+
+const SLEEP_NOTES_DICTIONARY = [
+  "Stage codes 1–3 are this firmware's own; Gadgetbridge names only 6 (light) and 7 (deep), so the raw code is kept.",
+  "Stage start comes from bed time (expanded capability 199) when the night's validData is not −1.",
+];
+
+const SLEEP_NOTES_BASIC = [
+  "Basic sleep periods only: 07/0D returned light and deep spans, with no score or efficiency.",
+  "The dictionary file for this night was empty, so 07/0D is the only source.",
+];
+
+function buildStages(
+  date: IsoDate,
+  bedMinutes: number,
+  asleepMinutes: number,
+  source: "truSleep" | "basic",
+): SleepStageRun[] {
+  const stages: SleepStageRun[] = [];
+  let cursor = bedMinutes;
+  let remaining = asleepMinutes;
+  let cycle = 0;
+  // TruSleep values on this firmware: 1, 2 and 3. Named values 6/7 come from basic periods.
+  const codes = source === "basic" ? [6, 7] : [1, 2, 3];
+  while (remaining > 0) {
+    const base = cycle % 4 === 0 ? 28 : cycle % 4 === 2 ? 22 : 40;
+    const minutes = Math.min(remaining, Math.round(base + between(-7, 7)));
+    if (minutes < 4) break;
+    const code =
+      source === "basic" ? codes[cycle % 2] : cycle % 4 === 1 ? codes[1] : cycle % 4 === 3 ? codes[2] : codes[0];
+    const start = instantOf(date, cursor);
+    const end = instantOf(date, cursor + minutes);
+    stages.push({ start, end, code, label: stageLabel(code, source) });
+    cursor += minutes;
+    remaining -= minutes;
+    cycle += 1;
+    if (cycle % 3 === 0 && remaining > 12) {
+      // A short wake gap: not a stage run, visible as a break in the hypnogram.
+      cursor += Math.round(between(3, 8));
+      remaining -= 5;
+    }
+  }
+  return stages;
+}
+
+function makeNight(date: IsoDate, options: { basic?: boolean } = {}): SleepNight {
+  const basic = options.basic ?? false;
+  const bedMinutes = Math.round(between(22 * 60 + 40, 23 * 60 + 55));
+  const asleepMinutes = Math.round(between(basic ? 360 : 380, basic ? 480 : 505));
+  const latency = Math.round(between(4, basic ? 12 : 26));
+  const awake = Math.round(between(8, basic ? 18 : 46));
+  const awakeBeforeBed = bedMinutes + latency;
+  const stages = buildStages(date, awakeBeforeBed, asleepMinutes, basic ? "basic" : "truSleep");
+  const lastEnd = stages.at(-1)?.end ?? instantOf(date, awakeBeforeBed + asleepMinutes);
+  const lastMinutes = Math.round((Date.parse(lastEnd) - Date.parse(isoAt(date, 0))) / 60_000);
+  const wakeTime = instantOf(date, lastMinutes + awake);
+  const efficiency = basic ? null : clamp(roundFor((asleepMinutes / (asleepMinutes + awake + latency)) * 100, 0), 70, 97);
+  const score = basic
+    ? null
+    : clamp(
+        Math.round(
+          58 +
+            (asleepMinutes - 360) * 0.075 +
+            ((efficiency ?? 80) - 80) * 0.55 -
+            (latency > 20 ? 4 : 0) +
+            between(-6, 6),
+        ),
+        54,
+        93,
+      );
+  const resting = Math.round(between(51, 59));
+  return {
+    date,
+    source: basic ? "basic" : "dictionary",
+    stageSource: basic ? "basic" : "truSleep",
+    score,
+    efficiency,
+    asleepMinutes,
+    awakeMinutes: awake,
+    latencyMinutes: latency,
+    bedTime: instantOf(date, bedMinutes),
+    wakeTime,
+    restingHr: { min: resting - 3, avg: resting, max: resting + Math.round(between(10, 26)) },
+    spo2: { min: Math.round(between(94, 96)), avg: roundFor(between(96.2, 97.8), 0) },
+    breathRate: roundFor(between(13.4, 16.2), 1),
+    hrv: Math.round(between(34, 68)),
+    stages,
+    notes: basic ? SLEEP_NOTES_BASIC : SLEEP_NOTES_DICTIONARY,
+  };
+}
+
+const NIGHTS = new Map<IsoDate, SleepNight>();
+for (let offset = 0; offset < 70; offset += 1) {
+  const date = addDays(MOCK_TODAY, -offset);
+  if (offset === 3 || offset === 17) continue; // two skipped nights, so the list has gaps
+  const basic = offset === 1 || offset === 9 || offset === 23 || offset === 42;
+  NIGHTS.set(date, makeNight(date, { basic }));
+}
+
+/* --------------------------------------------------------------- day series */
+
+interface GeneratedDay extends DayMetric {
+  hourly: HourlySample[];
+  confidence: "full" | "partial";
+}
+
+const HOUR_SHAPE = [
+  0, 0, 0, 0, 0, 0.2, 0.8, 2.6, 3.4, 1.8, 1.1, 1.6, 3.2, 2.9, 1.5, 1.1, 2.3, 3.6, 3.1, 2.1, 1.3, 0.7,
+  0.3, 0.1,
+];
+
+function weekdayFactor(date: IsoDate): number {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (weekday === 0) return 1.06;
+  if (weekday === 6) return 1.22;
+  if (weekday === 1) return 0.94;
+  return 1;
+}
+
+const WORKOUT_PLAN: { date: IsoDate; kind: WorkoutKind; hour: number; minute: number; distance: number }[] = [];
+{
+  let offset = 0;
+  const kinds: WorkoutKind[] = [
+    "running",
+    "walking",
+    "strengthTraining",
+    "running",
+    "cycling",
+    "yoga",
+    "running",
+    "hiking",
+  ];
+  while (offset < 30) {
+    const date = addDays(MOCK_TODAY, -offset);
+    const count = offset === 0 ? 1 : offset % 6 === 0 ? 2 : 1;
+    for (let index = 0; index < count; index += 1) {
+      const kind = offset === 0 ? "running" : kinds[Math.floor(between(0, kinds.length))];
+      const hour = offset === 0 ? 9 : Math.round(between(7, 18));
+      const minute = offset === 0 ? 12 : Math.round(between(0, 55));
+      const distance =
+        kind === "running"
+          ? roundFor(between(5.2, 21.3), 2)
+          : kind === "cycling"
+            ? roundFor(between(18, 46), 1)
+            : kind === "walking"
+              ? roundFor(between(2.1, 7.8), 2)
+              : kind === "hiking"
+                ? roundFor(between(7.4, 14.2), 1)
+                : 0;
+      WORKOUT_PLAN.push({ date, kind, hour, minute, distance });
+      offset += 0;
+    }
+    offset += 1;
+  }
+}
+
+function daySteps(date: IsoDate): number {
+  const workoutLoad = WORKOUT_PLAN.some((plan) => plan.date === date) ? 1_900 : 0;
+  return Math.round(between(5_600, 10_900) * weekdayFactor(date) + workoutLoad);
+}
+
+function hourlyFor(date: IsoDate, steps: number): HourlySample[] {
+  const isToday = date === MOCK_TODAY;
+  const lastHour = isToday ? Math.floor(NOW_MINUTES / 60) : 23;
+  const resting = NIGHTS.get(date)?.restingHr?.avg ?? 55;
+  const workout = WORKOUT_PLAN.find((plan) => plan.date === date);
+  const shares = HOUR_SHAPE.map((share) => share * between(0.72, 1.28));
+  const shareTotal = shares.reduce((sum, value) => sum + value, 0);
+  const samples: HourlySample[] = [];
+  for (let hour = 0; hour <= lastHour; hour += 1) {
+    const hourSteps = Math.max(0, Math.round((steps * shares[hour]) / shareTotal));
+    const isWorkoutHour = workout ? hour === workout.hour : false;
+    const heartRate = clamp(
+      Math.round(resting + 2 + (isWorkoutHour ? 58 : hourSteps > 320 ? 21 : hourSteps > 90 ? 9 : 1) + between(-4, 4)),
+      45,
+      174,
+    );
+    samples.push({
+      hour,
+      steps: hourSteps,
+      kcal: roundFor(hourSteps * 0.042, 0),
+      distanceMeters: Math.round(hourSteps * 0.72),
+      heartRate,
+      stress: clamp(Math.round(20 + hourSteps / 22 + between(-6, 8)), 9, 82),
+      spo2: Math.round(clamp(between(95, 99), 94, 99)),
+    });
+  }
+  return samples;
+}
+
+function buildDay(date: IsoDate): GeneratedDay {
+  const plannedSteps = daySteps(date);
+  const hourly = hourlyFor(date, plannedSteps);
+  const steps = hourly.reduce((sum, hour) => sum + (hour.steps ?? 0), 0);
+  const kcal = hourly.reduce((sum, hour) => sum + (hour.kcal ?? 0), 0);
+  const distanceMeters = hourly.reduce((sum, hour) => sum + (hour.distanceMeters ?? 0), 0);
+  const hrValues = hourly.map((hour) => hour.heartRate ?? 0).filter((value) => value > 0);
+  const night = NIGHTS.get(date);
+  const resting = night?.restingHr?.avg ?? Math.round(between(52, 58));
+  return {
+    date,
+    steps,
+    kcal,
+    distanceMeters,
+    heartRateAvg: Math.round(hrValues.reduce((sum, value) => sum + value, 0) / Math.max(1, hrValues.length)),
+    restingHeartRate: resting,
+    stressAvg: Math.round(
+      hourly.reduce((sum, hour) => sum + (hour.stress ?? 0), 0) / Math.max(1, hourly.length),
+    ),
+    spo2Avg: Math.round(
+      hourly.reduce((sum, hour) => sum + (hour.spo2 ?? 0), 0) / Math.max(1, hourly.length),
+    ),
+    sleepScore: night?.score ?? null,
+    hourly,
+    confidence: date === MOCK_TODAY ? "partial" : "full",
+  };
+}
+
+const GENERATED = new Map<IsoDate, GeneratedDay>(DAYS.map((date) => [date, buildDay(date)]));
+const DAY_METRICS: DayMetric[] = [...GENERATED.values()].map((day) => ({
+  date: day.date,
+  steps: day.steps,
+  kcal: day.kcal,
+  distanceMeters: day.distanceMeters,
+  heartRateAvg: day.heartRateAvg,
+  restingHeartRate: day.restingHeartRate,
+  stressAvg: day.stressAvg,
+  spo2Avg: day.spo2Avg,
+  sleepScore: day.sleepScore,
+}));
+
+/* ----------------------------------------------------------------- workouts */
+
+const KIND_LABELS: Record<WorkoutKind, string> = {
+  running: "Running",
+  trailRun: "Trail run",
+  indoorRun: "Indoor run",
+  walking: "Walking",
+  hiking: "Hiking",
+  cycling: "Cycling",
+  indoorCycle: "Indoor cycling",
+  poolSwim: "Pool swim",
+  openWaterSwim: "Open-water swim",
+  strengthTraining: "Strength training",
+  yoga: "Yoga",
+  hiit: "HIIT",
+  rowingMachine: "Rowing machine",
+  elliptical: "Elliptical",
+  unknown: "Unknown",
+};
+
+const DISTANCE_KINDS = new Set<WorkoutKind>([
+  "running",
+  "trailRun",
+  "indoorRun",
+  "walking",
+  "hiking",
+  "cycling",
+  "indoorCycle",
+  "poolSwim",
+  "openWaterSwim",
+  "rowingMachine",
+  "elliptical",
+]);
+
+const OUTDOOR_KINDS = new Set<WorkoutKind>(["running", "trailRun", "walking", "hiking", "cycling"]);
+
+function makeSamples(
+  durationSeconds: number,
+  kind: WorkoutKind,
+  distanceMeters: number,
+  seedFactor: number,
+): WorkoutSample[] {
+  const interval = 5;
+  const count = Math.ceil(durationSeconds / interval);
+  const samples: WorkoutSample[] = [];
+  const baseSpeed = distanceMeters > 0 ? distanceMeters / durationSeconds : 0;
+  const hasSpeed = DISTANCE_KINDS.has(kind);
+  const isRun = kind === "running" || kind === "trailRun" || kind === "indoorRun";
+  const baseHr =
+    (isRun ? 140 : kind === "cycling" ? 128 : kind === "hiking" ? 118 : 104) +
+    Math.round(Math.sin(seedFactor * 2.3) * 9);
+  let altitude = 34 + seedFactor * 6;
+  for (let index = 0; index < count; index += 1) {
+    const t = index * interval;
+    const progress = index / Math.max(1, count - 1);
+    const warmup = clamp(progress / 0.15, 0, 1);
+    const terrain = hasSpeed ? 1 + 0.13 * Math.sin(progress * Math.PI * 5 + seedFactor) : 0;
+    const speed = hasSpeed
+      ? Math.max(0.05, baseSpeed * terrain * (0.72 + 0.32 * warmup))
+      : null;
+    altitude += hasSpeed && OUTDOOR_KINDS.has(kind) ? Math.sin(progress * Math.PI * 4) * 0.14 : 0;
+    samples.push({
+      t,
+      heartRate: clamp(Math.round(baseHr * (0.82 + 0.26 * warmup) + Math.sin(progress * 9) * 6), 62, 176),
+      speedMps: speed === null ? null : roundFor(speed, 2),
+      altitudeMeters: DISTANCE_KINDS.has(kind) ? roundFor(altitude, 1) : null,
+      cadence: isRun ? Math.round(168 + 8 * Math.sin(progress * 7)) : null,
+    });
+  }
+
+  // Make the speed series integrate to the summary's distance, so split distances and the
+  // workout's own total agree to the metre.
+  if (hasSpeed && distanceMeters > 0) {
+    const integrated = samples.reduce((sum, sample) => sum + (sample.speedMps ?? 0), 0) * interval;
+    const factor = integrated > 0 ? distanceMeters / integrated : 1;
+    for (const sample of samples) {
+      if (sample.speedMps !== null) sample.speedMps = Math.round(sample.speedMps * factor * 1000) / 1000;
+    }
+  }
+  return samples;
+}
+
+interface BuiltWorkout {
+  summary: WorkoutSummary;
+  detail: WorkoutDetail;
+  date: IsoDate;
+}
+
+function buildWorkouts(): BuiltWorkout[] {
+  const built: BuiltWorkout[] = [];
+  WORKOUT_PLAN.forEach((plan, index) => {
+    const isRun = plan.kind === "running" || plan.kind === "trailRun" || plan.kind === "indoorRun";
+    const isDistance = DISTANCE_KINDS.has(plan.kind);
+    const distanceMeters = Math.round(plan.distance * 1000);
+    const speedBase = isRun
+      ? between(2.35, 3.05)
+      : plan.kind === "cycling" || plan.kind === "indoorCycle"
+        ? between(5.2, 7.4)
+        : plan.kind === "hiking"
+          ? between(0.9, 1.35)
+          : between(1.1, 1.55);
+    const durationSeconds = isDistance
+      ? Math.round(distanceMeters / speedBase)
+      : Math.round(between(24, 58) * 60);
+    const samples = makeSamples(durationSeconds, plan.kind, distanceMeters, index * 0.3);
+    const hrValues = samples.map((sample) => sample.heartRate ?? 0).filter((value) => value > 0);
+    const avg = Math.round(hrValues.reduce((sum, value) => sum + value, 0) / Math.max(1, hrValues.length));
+    const max = Math.max(...hrValues);
+    const min = Math.min(...hrValues);
+    const maxMet = isRun ? Math.round(between(620_000, 1_010_000)) : Math.round(between(320_000, 620_000));
+    const vo2 = Math.round(((maxMet * 3.5) / 65_536) * 100) / 100;
+    const kcal = Math.round((isRun ? 11.2 : isDistance ? 7.4 : 5.1) * (durationSeconds / 60));
+    const startMinutes = plan.hour * 60 + plan.minute;
+    const start = instantOf(plan.date, startMinutes);
+    const id = `w-${1_840 - index}`;
+    const zones: HrZone[] = [];
+    const splits = isDistance ? buildSplits(samples) : [];
+    const hasRoute = OUTDOOR_KINDS.has(plan.kind);
+    const route: GeoPoint[] = hasRoute
+      ? samples
+          .filter((_, sampleIndex) => sampleIndex % 6 === 0)
+          .map((sample, routeIndex, all) => {
+            const progress = routeIndex / Math.max(1, all.length - 1);
+            const lat = 52.5145 + Math.sin(progress * Math.PI * 2) * 0.0068;
+            const lon = 13.3501 + Math.cos(progress * Math.PI * 2) * 0.0102 + progress * 0.004;
+            return { lat, lon, t: sample.t };
+          })
+      : [];
+    const summary: WorkoutSummary = {
+      id,
+      number: 1_840 - index,
+      kind: plan.kind,
+      kindLabel: KIND_LABELS[plan.kind],
+      start,
+      durationSeconds,
+      distanceMeters,
+      kcal,
+      avgHeartRate: avg,
+      maxHeartRate: max,
+      minHeartRate: min,
+      paceSecondsPerKm:
+        isDistance && distanceMeters > 0 ? Math.round(durationSeconds / (distanceMeters / 1000)) : null,
+      vo2Max: vo2,
+      maxMet,
+      load: Math.round(between(34, 132)),
+      aerobicTe: roundFor(between(1.8, 4.6), 1),
+      anaerobicTe: roundFor(between(0, 2.4), 1),
+      hasRoute,
+    };
+    const altitudes = samples
+      .map((sample) => sample.altitudeMeters)
+      .filter((value): value is number => value !== null);
+    let gain = 0;
+    let loss = 0;
+    for (let altitudeIndex = 1; altitudeIndex < altitudes.length; altitudeIndex += 1) {
+      const delta = altitudes[altitudeIndex] - altitudes[altitudeIndex - 1];
+      if (delta > 0) gain += delta;
+      else loss -= delta;
+    }
+    const detail: WorkoutDetail = {
+      ...summary,
+      splits,
+      zones,
+      samples,
+      route,
+      sections: splits.slice(0, 6).map((split) => ({
+        index: split.index,
+        label: `Km ${split.index}`,
+        seconds: split.seconds,
+        distanceMeters: split.distanceMeters,
+        avgHeartRate: split.avgHeartRate,
+      })),
+      elevation:
+        altitudes.length > 1
+          ? {
+              gainMeters: Math.round(gain),
+              lossMeters: Math.round(loss),
+              minMeters: Math.round(Math.min(...altitudes)),
+              maxMeters: Math.round(Math.max(...altitudes)),
+            }
+          : null,
+      vo2MaxBaseline: null,
+      hrMaxBaseline: null,
+      notes:
+        plan.kind === "poolSwim"
+          ? ["Pool length and stroke fields are read from 17/08; the sample series carries the stroke rate."]
+          : [],
+    };
+    built.push({ summary, detail, date: plan.date });
+  });
+  const highest = Math.max(
+    0,
+    ...built.map((workout) => workout.summary.maxHeartRate ?? 0),
+  );
+  for (const workout of built) {
+    // Compare like with like: the median VO₂max of the same kind, never of a yoga session.
+    const peers = built
+      .filter((peer) => peer.summary.kind === workout.summary.kind && peer.summary.vo2Max !== null)
+      .map((peer) => peer.summary.vo2Max as number)
+      .sort((a, b) => a - b);
+    workout.detail.vo2MaxBaseline = peers.length > 0 ? peers[Math.floor(peers.length / 2)] : null;
+    workout.detail.hrMaxBaseline = highest > 0 ? highest : null;
+    workout.detail.zones = buildZones(workout.detail.samples, {
+      maxHeartRate: highest > 0 ? highest : (workout.summary.maxHeartRate ?? 180),
+      restingHeartRate: 54,
+      intervalSeconds: 5,
+    });
+  }
+  return built;
+}
+
+const WORKOUTS = buildWorkouts().sort((a, b) => b.summary.start.localeCompare(a.summary.start));
+
+function workoutFallback(date: IsoDate): WorkoutSummary {
+  return {
+    id: `w-${date}`,
+    number: 0,
+    kind: "unknown",
+    kindLabel: "Unknown",
+    start: isoAt(date, 8),
+    durationSeconds: 0,
+    distanceMeters: 0,
+    kcal: 0,
+    avgHeartRate: null,
+    maxHeartRate: null,
+    minHeartRate: null,
+    paceSecondsPerKm: null,
+    vo2Max: null,
+    maxMet: null,
+    load: null,
+    aerobicTe: null,
+    anaerobicTe: null,
+    hasRoute: false,
+  };
+}
+
+/* ------------------------------------------------------------------- device */
+
+const ALARMS: AlarmInfo[] = [
+  { index: 0, enabled: true, hour: 6, minute: 45, repeatDays: [], name: "Weekdays" },
+  { index: 1, enabled: false, hour: 8, minute: 10, repeatDays: [], name: "Weekend" },
+];
+
+const WATCH_SETTINGS: WatchSettingGroup[] = [
+  {
+    id: "alarms",
+    title: "Alarms",
+    description: "Read from the event alarms on the watch (08/03). The smart alarm is not advertised.",
+    rows: [
+      { label: "Alarm 1", value: "06:45, on" },
+      { label: "Alarm 2", value: "08:10, off" },
+      { label: "Repeat days", value: "Not set on either alarm" },
+      { label: "Smart alarm", value: "Not supported by this firmware" },
+    ],
+  },
+  {
+    id: "display",
+    title: "Display and watchface",
+    description: "The active face is the one flagged current in the installed list (27/02).",
+    rows: [
+      { label: "Watchface", value: "Digital grid" },
+      { label: "Installed faces", value: "18 of 19 slots used" },
+      { label: "Screen", value: "408 × 480, 1.82 in" },
+      { label: "Brightness", value: "Not exposed by any read" },
+    ],
+  },
+  {
+    id: "sleep",
+    title: "Sleep and sensors",
+    description: "Sensor groups that the reads expose; no threshold is readable.",
+    rows: [
+      { label: "TruSleep dictionary sync", value: "On (capability 143)" },
+      { label: "Bed-time support", value: "On (capability 199)" },
+      { label: "Blood oxygen", value: "Spot readings only" },
+      { label: "Skin temperature", value: "Not advertised (bit 29 clear)" },
+    ],
+  },
+  {
+    id: "apps",
+    title: "Music and apps",
+    description: "On-watch storage, not the phone's library.",
+    rows: [
+      { label: "Music", value: "0 tracks, 1 playlist" },
+      { label: "Music space", value: "4.1 MB of 4.2 MB free" },
+      { label: "Apps", value: "Calendar, Weather" },
+      { label: "Contacts", value: "Not supported (0x03 absent)" },
+    ],
+  },
+];
+
+const DEVICE: DeviceInfo = {
+  deviceId: "dev-fit4-01",
+  productModel: "Watch Fit 4",
+  firmware: "20.0.0.58(C00M01)",
+  hardware: "FT4-A",
+  packageName: "com.huawei.health.watch.fit4",
+  region: "Europe",
+  serialMasked: "FF:FF:FF:xx:xx:xx",
+  batteryPercent: 93,
+  charging: false,
+  serviceCount: 27,
+  watchfaces: [
+    { name: "Digital grid", fileName: "face_013.hwt", current: true, kind: "factory" },
+    { name: "Orbit", fileName: "face_021.hwt", current: false, kind: "factory" },
+    { name: "Tide", fileName: "face_064.hwt", current: false, kind: "editable" },
+    { name: "Street photo", fileName: "face_113.hwt", current: false, kind: "photo" },
+    { name: "Pulse", fileName: "face_148.hwt", current: false, kind: "editable" },
+    { name: "Film loop", fileName: "face_207.hwt", current: false, kind: "video" },
+  ],
+  apps: [
+    { name: "Calendar", version: "1.0.4", sizeKb: 212 },
+    { name: "Weather", version: "2.3.1", sizeKb: 486 },
+  ],
+  music: { tracks: 0, playlists: [{ name: "Morning", tracks: 0 }], availableSpaceKb: 4_198 },
+  contacts: { supported: false, capacity: null },
+  alarms: ALARMS,
+  smartAlarmSupported: false,
+  wearStatus: "On the wrist, paired 4 minutes ago",
+  settings: WATCH_SETTINGS,
+  readAt: MOCK_NOW,
+};
+
+const CAPABILITIES: CapabilityReport = {
+  readAt: MOCK_NOW,
+  rows: [
+    { id: "activity", label: "Activity", gate: "service 0x07", status: "supported", note: "Per-minute steps, heart rate and SpO₂." },
+    { id: "sleep", label: "Sleep", gate: "0x07 / dictionary 700013", status: "supported", note: "Stage codes 1–3 on this firmware." },
+    { id: "workouts", label: "Workouts", gate: "service 0x17", status: "supported", note: "Summaries, samples, pace, sections; newSteps on." },
+    { id: "workout-samples", label: "Workout samples", gate: "17/15 bit 0x02", status: "supported", note: "Sent as 06 = 1 in 17/0A." },
+    { id: "files", label: "Files", gate: "07/16, 20/09, bit 106", status: "supported", note: "GPS and PDR parse; the stress file version is unparsed." },
+    { id: "device", label: "Device information", gate: "service 0x01", status: "supported", note: "01/07 and 01/08 must be encrypted." },
+    { id: "alarms", label: "Alarms", gate: "08/03", status: "supported", note: "Smart alarm is not advertised." },
+    { id: "watchfaces", label: "Watchfaces", gate: "27/01, 27/02", status: "supported", note: "19 installed, names read with 27/06." },
+    { id: "apps", label: "Apps", gate: "2A/03, 2A/06", status: "supported", note: "Two applications installed." },
+    { id: "music", label: "Music", gate: "25/04, 25/05", status: "supported", note: "Nothing stored on the watch." },
+    { id: "contacts", label: "Contacts", gate: "service 0x03", status: "not-supported", note: "0x03 is absent from the service list." },
+    { id: "ecg", label: "ECG", gate: "expanded bit 106", status: "not-supported", note: "Bit 106 is clear on this unit." },
+    { id: "temperature", label: "Skin temperature", gate: "expanded bit 29", status: "not-supported", note: "Bit 29 is clear on this unit." },
+    { id: "hrv", label: "Heart-rate variability", gate: "expanded bit 235", status: "not-verified", note: "Acknowledged, but the dictionary returned no data." },
+    { id: "emotion", label: "Emotion", gate: "expanded bit 206", status: "not-verified", note: "Acknowledged, but the dictionary returned no data." },
+    { id: "sleep-apnea", label: "Sleep apnea", gate: "expanded bit 107", status: "not-verified", note: "Acknowledged, but the dictionary returned no data." },
+    { id: "arrhythmia", label: "Arrhythmia", gate: "bits 113 / 168 / 255", status: "not-verified", note: "Advertised, not read by any command yet." },
+    { id: "dual-rfcomm", label: "Dual RFCOMM channel", gate: "expanded bit 56", status: "not-supported", note: "2C answers on the main channel only." },
+  ],
+  services: [
+    { id: "0x01", name: "device", commands: 12 },
+    { id: "0x07", name: "fitness", commands: 9 },
+    { id: "0x08", name: "alarms", commands: 4 },
+    { id: "0x17", name: "workouts", commands: 8 },
+    { id: "0x27", name: "watchfaces", commands: 4 },
+    { id: "0x2A", name: "apps", commands: 5 },
+    { id: "0x34", name: "p2p dictionary", commands: 3 },
+  ],
+  expandedBits: [
+    { bit: 107, name: "sleep apnea", set: true },
+    { bit: 143, name: "dictionary sleep sync", set: true },
+    { bit: 199, name: "bed-time support", set: true },
+    { bit: 206, name: "emotion", set: true },
+    { bit: 235, name: "HRV", set: true },
+    { bit: 29, name: "skin temperature", set: false },
+    { bit: 106, name: "ECG", set: false },
+  ],
+};
+
+const AREA_LABELS: Record<AreaId, string> = {
+  device: "Device",
+  activity: "Activity",
+  sleep: "Sleep",
+  workouts: "Workouts",
+  alarms: "Alarms",
+  watchfaces: "Watchfaces",
+  apps: "Apps",
+  music: "Music",
+  files: "Files",
+  p2p: "P2P dictionary",
+};
+
+/* ---------------------------------------------------------------- sync + log */
+
+function areaRows(states: { area: AreaId; state: AreaProgress["state"]; records: number | null; message?: string }[]): AreaProgress[] {
+  return states.map((entry) => ({
+    area: entry.area,
+    label: AREA_LABELS[entry.area],
+    state: entry.state,
+    records: entry.records,
+    message: entry.message ?? null,
+  }));
+}
+
+const SYNC_LOG: SyncRun[] = [
+  {
+    id: "sync-2201",
+    startedAt: "2026-11-22T16:30:00+01:00",
+    finishedAt: "2026-11-22T16:32:04+01:00",
+    ok: true,
+    trigger: "manual",
+    deviceName: "Watch Fit 4",
+    records: 312,
+    durationMs: 124_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 146 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 1 },
+      { area: "files", state: "done", records: 163 },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+  {
+    id: "sync-2154",
+    startedAt: "2026-11-22T07:40:00+01:00",
+    finishedAt: "2026-11-22T07:44:12+01:00",
+    ok: false,
+    trigger: "scheduled",
+    deviceName: "Watch Fit 4",
+    records: 288,
+    durationMs: 252_000,
+    note: "The dictionary sleep file was stale; 07/0D supplied the night.",
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 143 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 1 },
+      { area: "files", state: "failed", records: 143, message: "0x0001E079 after 3 blocks" },
+      { area: "p2p", state: "skipped", records: 0, message: "No new dictionary flags" },
+    ]),
+  },
+  {
+    id: "sync-2103",
+    startedAt: "2026-11-21T21:12:00+01:00",
+    finishedAt: "2026-11-21T21:16:40+01:00",
+    ok: true,
+    trigger: "connect",
+    deviceName: "Watch Fit 4",
+    records: 512,
+    durationMs: 280_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 288 },
+      { area: "sleep", state: "done", records: 2 },
+      { area: "workouts", state: "done", records: 2 },
+      { area: "files", state: "done", records: 219 },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+  {
+    id: "sync-2064",
+    startedAt: "2026-11-21T07:38:00+01:00",
+    finishedAt: "2026-11-21T07:41:22+01:00",
+    ok: true,
+    trigger: "scheduled",
+    deviceName: "Watch Fit 4",
+    records: 271,
+    durationMs: 202_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 141 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 0 },
+      { area: "files", state: "skipped", records: 0, message: "Empty dictionary file" },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+  {
+    id: "sync-2001",
+    startedAt: "2026-11-20T18:04:00+01:00",
+    finishedAt: "2026-11-20T18:09:12+01:00",
+    ok: true,
+    trigger: "manual",
+    deviceName: "Watch Fit 4",
+    records: 604,
+    durationMs: 312_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 302 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 3 },
+      { area: "files", state: "done", records: 297 },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+];
+
+/* -------------------------------------------------------------------- trace */
+
+function makeTraceEvent(seq: number): TraceEvent {
+  const templates: Omit<TraceEvent, "seq" | "at">[] = [
+    { direction: "out", area: "device", service: "0x01", command: "0x07", label: "Product info request", length: 34, tags: ["01", "02", "07", "09", "0A", "11"], keys: [] },
+    { direction: "in", area: "device", service: "0x01", command: "0x07", label: "Product info reply", length: 212, tags: ["03", "07", "09", "0A", "0F"], keys: ["productModel", "softwareVersion", "serialNumber"] },
+    { direction: "out", area: "activity", service: "0x07", command: "0x0A", label: "Activity count", length: 18, tags: ["81", "03", "04"], keys: [] },
+    { direction: "in", area: "activity", service: "0x07", command: "0x0A", label: "Activity count reply", length: 8, tags: ["81", "02"], keys: ["count"] },
+    { direction: "out", area: "activity", service: "0x07", command: "0x0B", label: "Activity data, index 142", length: 14, tags: ["81", "02"], keys: [] },
+    { direction: "in", area: "activity", service: "0x07", command: "0x0B", label: "Activity records", length: 1_486, tags: ["81", "02", "03", "84"], keys: ["index", "baseTimestamp", "samples", "t", "steps", "kcal", "hr"] },
+    { direction: "out", area: "workouts", service: "0x17", command: "0x07", label: "Workout count", length: 22, tags: ["81", "03", "04"], keys: [] },
+    { direction: "in", area: "workouts", service: "0x17", command: "0x07", label: "Workout count reply", length: 26, tags: ["81", "02", "85"], keys: ["count", "dataCount", "paceCount"] },
+    { direction: "out", area: "workouts", service: "0x17", command: "0x08", label: "Workout summary", length: 12, tags: ["81", "02"], keys: [] },
+    { direction: "in", area: "workouts", service: "0x17", command: "0x08", label: "Workout summary reply", length: 178, tags: ["02", "04", "12", "10", "14"], keys: ["startISO", "duration", "maxMET", "vo2MaxMlKgMin", "typeName"] },
+    { direction: "out", area: "files", service: "0x2C", command: "0x01", label: "File init", length: 46, tags: ["01", "02", "0C"], keys: [] },
+    { direction: "in", area: "files", service: "0x2C", command: "0x01", label: "File init reply", length: 64, tags: ["81", "02", "04"], keys: ["dataSize", "dictId", "fileType"] },
+    { direction: "out", area: "files", service: "0x2C", command: "0x04", label: "Block request", length: 30, tags: ["01", "02", "04"], keys: [] },
+    { direction: "in", area: "files", service: "0x2C", command: "0x04", label: "Block reply", length: 4_096, tags: ["81", "02", "03"], keys: ["offset", "length"] },
+    { direction: "out", area: "auth", service: null, command: null, label: "HiChain step", length: 96, tags: [], keys: [] },
+    { direction: "in", area: "auth", service: null, command: null, label: "HiChain step accepted", length: 88, tags: [], keys: [] },
+    { direction: "event", area: "link", service: null, command: null, label: "RFCOMM channel open", length: null, tags: [], keys: [] },
+    { direction: "event", area: "link", service: null, command: null, label: "Watch busy, retry in 250 ms", length: null, tags: [], keys: [] },
+  ];
+  const template = templates[seq % templates.length];
+  return {
+    ...template,
+    seq,
+    at: toLocalIso(Date.parse(MOCK_NOW) - (TOTAL_TRACE - seq) * 3_400),
+  };
+}
+
+const TOTAL_TRACE = 48;
+let traceSeq = TOTAL_TRACE;
+
+/* ---------------------------------------------------------------- mock state */
+
+type MockMode = "normal" | "loading" | "empty" | "error" | "slow";
+
+function readMockMode(): MockMode {
+  if (typeof window === "undefined") return "normal";
+  const fromSearch = new URLSearchParams(window.location.search).get("mock");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("mock");
+  const value = fromHash ?? fromSearch;
+  if (value === "loading" || value === "empty" || value === "error" || value === "slow" || value === "normal") {
+    return value;
+  }
+  return "normal";
+}
+
+const mockMode = readMockMode();
+
+class MockDataError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MockDataError";
+  }
+}
+
+function latency(): Promise<void> {
+  if (mockMode === "loading") return new Promise(() => {});
+  const base = mockMode === "slow" ? 1_400 : 160;
+  return new Promise((resolve) => {
+    setTimeout(resolve, base + Math.round(random() * 180));
+  });
+}
+
+function failIfAsked(what: string): void {
+  if (mockMode === "error") {
+    throw new MockDataError(`${what} could not be read. The watch did not answer before the helper timed out.`);
+  }
+}
+
+function emptyIfAsked(): boolean {
+  return mockMode === "empty";
+}
+
+/* ---------------------------------------------------------------- the source */
+
+const syncListeners = new Set<(progress: SyncProgress) => void>();
+const traceListeners = new Set<(event: TraceEvent) => void>();
+const connectionListeners = new Set<(snapshot: ConnectionSnapshot) => void>();
+
+const CONNECTION: ConnectionSnapshot = {
+  phase: "connected",
+  deviceId: "dev-fit4-01",
+  deviceName: "Watch Fit 4",
+  since: "2026-11-22T16:30:00+01:00",
+  detail: "Main RFCOMM channel",
+  batteryPercent: 93,
+  charging: false,
+};
+
+let streamingTrace: ReturnType<typeof setInterval> | null = null;
+
+function ensureTraceStream(): void {
+  if (streamingTrace !== null || traceListeners.size === 0) return;
+  if (mockMode === "loading" || mockMode === "error") return;
+  streamingTrace = setInterval(() => {
+    if (traceListeners.size === 0) {
+      if (streamingTrace !== null) clearInterval(streamingTrace);
+      streamingTrace = null;
+      return;
+    }
+    traceSeq += 1;
+    const event = makeTraceEvent(traceSeq);
+    for (const listener of traceListeners) listener(event);
+  }, 2_600);
+}
+
+const DEVICES: DeviceSummary[] = [
+  {
+    id: "dev-fit4-01",
+    name: "Watch Fit 4",
+    model: "Watch Fit 4",
+    firmware: "20.0.0.58",
+    addressMasked: "AA:BB:CC:DD:EE:FF",
+    paired: true,
+    lastSeen: "2026-11-22T16:38:00+01:00",
+  },
+  {
+    id: "dev-fit4-02",
+    name: "Watch Fit 4 (second)",
+    model: "Watch Fit 4",
+    firmware: "20.0.0.52",
+    addressMasked: "11:22:33:44:55:66",
+    paired: false,
+    lastSeen: null,
+  },
+];
+
+function syncRunFor(request: SyncRequest, started: IsoInstant, finished: IsoInstant): SyncRun {
+  const areas = areaRows(
+    request.areas.map((area) => ({
+      area,
+      state: "done" as const,
+      records: area === "activity" ? 147 : area === "files" ? 168 : area === "workouts" ? 2 : 1,
+    })),
+  );
+  return {
+    id: `sync-${Date.now()}`,
+    startedAt: started,
+    finishedAt: finished,
+    ok: true,
+    trigger: "manual",
+    deviceName: "Watch Fit 4",
+    areas,
+    records: areas.reduce((sum, area) => sum + (area.records ?? 0), 0),
+    durationMs: Date.parse(finished) - Date.parse(started),
+    note: null,
+  };
+}
+
+async function simulateSync(request: SyncRequest): Promise<SyncRun> {
+  failIfAsked("Sync");
+  const started = MOCK_NOW;
+  const id = `sync-${Date.now()}`;
+  let areas: AreaProgress[] = request.areas.map((area) => ({
+    area,
+    label: AREA_LABELS[area],
+    state: "pending",
+    records: null,
+    message: null,
+  }));
+
+  const emit = (stage: string) => {
+    for (const listener of syncListeners) {
+      listener({
+        id,
+        startedAt: started,
+        stage,
+        areas: areas.map((area) => ({ ...area })),
+        fraction: syncFraction(areas),
+      });
+    }
+  };
+  emit("Opening the session");
+  await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 2_000 : 450));
+
+  for (const [index, area] of request.areas.entries()) {
+    areas = areas.map((row) =>
+      row.area === area ? { ...row, state: "running", message: "Reading" } : row,
+    );
+    emit(`Reading ${AREA_LABELS[area]}`);
+    await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 1_600 : 520));
+    const records = area === "activity" ? 147 + index : area === "files" ? 168 : area === "workouts" ? 3 : 1;
+    areas = areas.map((row) =>
+      row.area === area
+        ? { ...row, state: "done", records, message: null }
+        : row,
+    );
+    emit(`Read ${AREA_LABELS[area]}`);
+  }
+
+  const run = syncRunFor(request, started, toLocalIso(Date.parse(started) + 62_000));
+  return { ...run, areas, id };
+}
+
+export const mockSource: DataSource = {
+  now() {
+    return MOCK_NOW;
+  },
+
+  async listDevices() {
+    await latency();
+    failIfAsked("The device list");
+    return emptyIfAsked() ? [] : DEVICES;
+  },
+
+  async connection() {
+    await latency();
+    failIfAsked("The connection state");
+    if (emptyIfAsked()) {
+      return { ...CONNECTION, phase: "disconnected", deviceId: null, deviceName: "No watch", batteryPercent: null };
+    }
+    return CONNECTION;
+  },
+
+  onConnectionChange(listener) {
+    connectionListeners.add(listener);
+    return () => connectionListeners.delete(listener);
+  },
+
+  async startSync(request) {
+    if (mockMode === "loading") return new Promise(() => {});
+    return simulateSync(request);
+  },
+
+  async cancelSync() {
+    await Promise.resolve();
+    for (const listener of syncListeners) {
+      listener({
+        id: "cancelled",
+        startedAt: new Date().toISOString(),
+        stage: "Cancelled",
+        areas: [],
+        fraction: 0,
+      });
+    }
+  },
+
+  onSyncProgress(listener) {
+    syncListeners.add(listener);
+    return () => syncListeners.delete(listener);
+  },
+
+  async syncLog(limit) {
+    await latency();
+    failIfAsked("The sync log");
+    return emptyIfAsked() ? [] : SYNC_LOG.slice(0, limit);
+  },
+
+  async daySummary(date) {
+    await latency();
+    failIfAsked("Today's activity");
+    if (emptyIfAsked()) {
+      return {
+        date,
+        steps: 0,
+        stepsGoal: 10_000,
+        kcal: 0,
+        distanceMeters: 0,
+        activeMinutes: 0,
+        heartRate: { min: 0, avg: 0, resting: 0, max: 0 },
+        stress: { avg: 0, max: 0, level: "low" },
+        spo2: { avg: 0, min: 0, latest: 0 },
+        sleep: null,
+        batteryPercent: null,
+        lastSyncAt: null,
+        hourly: [],
+      };
+    }
+    const day = GENERATED.get(date);
+    if (!day) throw new MockDataError(`No activity record for ${date}.`);
+    const night = NIGHTS.get(date) ?? null;
+    const hours = day.hourly;
+    const hrValues = hours.map((hour) => hour.heartRate).filter((value): value is number => value !== null);
+    const spo2Values = hours.map((hour) => hour.spo2).filter((value): value is number => value !== null);
+    const stressValues = hours.map((hour) => hour.stress).filter((value): value is number => value !== null);
+    const stressAvg = Math.round(stressValues.reduce((sum, value) => sum + value, 0) / Math.max(1, stressValues.length));
+    return {
+      date,
+      steps: day.steps,
+      stepsGoal: 10_000,
+      kcal: day.kcal,
+      distanceMeters: day.distanceMeters,
+      activeMinutes: hours.filter((hour) => (hour.steps ?? 0) > 180).length * 7,
+      heartRate: {
+        min: Math.min(...hrValues),
+        avg: day.heartRateAvg,
+        resting: day.restingHeartRate,
+        max: Math.max(...hrValues),
+      },
+      stress: {
+        avg: stressAvg,
+        max: Math.max(...stressValues),
+        level: stressAvg < 30 ? "low" : stressAvg < 55 ? "normal" : "high",
+      },
+      spo2: {
+        avg: roundFor(spo2Values.reduce((sum, value) => sum + value, 0) / Math.max(1, spo2Values.length), 0),
+        min: Math.min(...spo2Values),
+        latest: spo2Values.at(-1) ?? 0,
+      },
+      sleep: night
+        ? {
+            date: night.date,
+            score: night.score,
+            efficiency: night.efficiency,
+            asleepMinutes: night.asleepMinutes,
+            bedTime: night.bedTime,
+            wakeTime: night.wakeTime,
+          }
+        : null,
+      batteryPercent: CONNECTION.batteryPercent,
+      lastSyncAt: "2026-11-22T16:30:00+01:00",
+      hourly: hours,
+    };
+  },
+
+  async metricSeries(metric: MetricId, range: RangeKey) {
+    await latency();
+    failIfAsked(`${METRIC_LABEL(metric)} trend`);
+    if (emptyIfAsked()) {
+      return {
+        ...aggregateMetric([], metric, range),
+        points: [],
+      };
+    }
+    return aggregateMetric(DAY_METRICS, metric, range);
+  },
+
+  async sleepConsistency(limit) {
+    await latency();
+    failIfAsked("Sleep consistency");
+    const nights = emptyIfAsked()
+      ? []
+      : [...NIGHTS.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit);
+    return summarizeConsistency(nights);
+  },
+
+  async sleepNights(limit) {
+    await latency();
+    failIfAsked("The sleep list");
+    if (emptyIfAsked()) return [];
+    return [...NIGHTS.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit);
+  },
+
+  async sleepNight(date) {
+    await latency();
+    failIfAsked(`Sleep for ${date}`);
+    const night = NIGHTS.get(date);
+    if (!night) throw new MockDataError(`No sleep record for ${date}. The dictionary file did not cover that night.`);
+    return night;
+  },
+
+  async workouts() {
+    await latency();
+    failIfAsked("The workout list");
+    if (emptyIfAsked()) return [];
+    return WORKOUTS.map((workout) => workout.summary);
+  },
+
+  async workout(id) {
+    await latency();
+    failIfAsked("The workout");
+    const found = WORKOUTS.find((workout) => workout.summary.id === id);
+    if (!found) {
+      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, notes: [] };
+    }
+    return found.detail;
+  },
+
+  async deviceInfo() {
+    await latency();
+    failIfAsked("Device information");
+    if (emptyIfAsked()) {
+      return {
+        ...DEVICE,
+        watchfaces: [],
+        apps: [],
+        alarms: [],
+        music: { tracks: 0, playlists: [], availableSpaceKb: 0 },
+        settings: [],
+        batteryPercent: null,
+      };
+    }
+    return DEVICE;
+  },
+
+  async capabilities() {
+    await latency();
+    failIfAsked("The capability map");
+    if (emptyIfAsked()) {
+      return { ...CAPABILITIES, rows: [], services: [], expandedBits: [] };
+    }
+    return CAPABILITIES;
+  },
+
+  async traceEvents(afterSeq) {
+    await latency();
+    failIfAsked("The trace");
+    if (emptyIfAsked()) return [];
+    const end = Math.min(TOTAL_TRACE, Math.max(afterSeq + 1, 30));
+    const events: TraceEvent[] = [];
+    for (let seq = afterSeq + 1; seq <= end; seq += 1) events.push(makeTraceEvent(seq));
+    return events;
+  },
+
+  onTraceEvent(listener) {
+    traceListeners.add(listener);
+    ensureTraceStream();
+    return () => {
+      traceListeners.delete(listener);
+      if (traceListeners.size === 0 && streamingTrace !== null) {
+        clearInterval(streamingTrace);
+        streamingTrace = null;
+      }
+    };
+  },
+
+  async pair(deviceId, onProgress) {
+    const stages: PairProgress[] = [
+      { stage: "discovering", fraction: 0.08, title: "Finding the watch", detail: "Scanning the paired devices on the main channel." },
+      { stage: "selecting", fraction: 0.2, title: "Opening a channel", detail: `${DEVICES.find((device) => device.id === deviceId)?.name ?? "The watch"} answered SDP.` },
+      { stage: "connecting", fraction: 0.42, title: "Connecting", detail: "RFCOMM channel open; the watch is asking for confirmation on screen." },
+      { stage: "authenticating", fraction: 0.68, title: "Authenticating", detail: "HiChain exchange in progress. Accept the pairing prompt on the watch." },
+      { stage: "capabilities", fraction: 0.88, title: "Reading capabilities", detail: "01/02, 01/03 and 01/37 answered." },
+    ];
+    for (const stage of stages) {
+      onProgress(stage);
+      await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 1_500 : 800));
+    }
+    if (mockMode === "error") {
+      const outcome: PairOutcome = { ok: false, deviceName: null, message: "The watch declined the pairing step (0x000186AA)." };
+      onProgress({ stage: "failed", fraction: 1, title: "Pairing failed", detail: outcome.message ?? "" });
+      return outcome;
+    }
+    const name = DEVICES.find((device) => device.id === deviceId)?.name ?? "Watch Fit 4";
+    onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. Credentials are stored in the file store.` });
+    return { ok: true, deviceName: name, message: null };
+  },
+};
+
+function METRIC_LABEL(metric: MetricId): string {
+  return metric.charAt(0).toUpperCase() + metric.slice(1);
+}
+
+/* ------------------------------------------------------------------ helpers */
+
+/** Count of generated daily rows, used by Diagnostics' data summary. */
+export function generatedDayCount(): number {
+  return DAY_METRICS.length;
+}

@@ -1,0 +1,83 @@
+/**
+ * The data contract every screen is written against.
+ *
+ * Lane W adds a Tauri-backed implementation (`tauri.ts`) and selects it in `index.ts`; the screens
+ * import `dataSource` from `./index` and the types from `./types`, never a concrete module. The
+ * interface here is the seam: it names only what the screens need, in display units.
+ */
+
+import type {
+  CapabilityReport,
+  ConnectionSnapshot,
+  DaySummary,
+  DeviceInfo,
+  DeviceSummary,
+  IsoDate,
+  IsoInstant,
+  MetricId,
+  MetricSeries,
+  PairOutcome,
+  PairProgress,
+  RangeKey,
+  SleepConsistency,
+  SleepNight,
+  SyncProgress,
+  SyncRequest,
+  SyncRun,
+  TraceEvent,
+  WorkoutDetail,
+  WorkoutSummary,
+} from "./types";
+
+export interface DataSource {
+  /** The app's clock, in the watch's local offset. Screens format relative times against it. */
+  now(): IsoInstant;
+
+  /* watch and link */
+  listDevices(): Promise<DeviceSummary[]>;
+  connection(): Promise<ConnectionSnapshot>;
+  /** Fires when the link state changes. Returns an unsubscribe function. */
+  onConnectionChange(listener: (snapshot: ConnectionSnapshot) => void): () => void;
+
+  /* sync */
+  startSync(request: SyncRequest): Promise<SyncRun>;
+  cancelSync(): Promise<void>;
+  onSyncProgress(listener: (progress: SyncProgress) => void): () => void;
+  syncLog(limit: number): Promise<SyncRun[]>;
+
+  /* health */
+  daySummary(date: IsoDate): Promise<DaySummary>;
+  /** Daily or monthly buckets for one metric, aggregated by `derive.aggregateMetric`. */
+  metricSeries(metric: MetricId, range: RangeKey): Promise<MetricSeries>;
+  sleepConsistency(limit: number): Promise<SleepConsistency>;
+  sleepNights(limit: number): Promise<SleepNight[]>;
+  /** Rejects when the dictionary file did not cover that night. */
+  sleepNight(date: IsoDate): Promise<SleepNight>;
+
+  workouts(): Promise<WorkoutSummary[]>;
+  workout(id: string): Promise<WorkoutDetail>;
+
+  /* watch */
+  deviceInfo(): Promise<DeviceInfo>;
+  capabilities(): Promise<CapabilityReport>;
+
+  /* diagnostics */
+  traceEvents(afterSeq: number): Promise<TraceEvent[]>;
+  onTraceEvent(listener: (event: TraceEvent) => void): () => void;
+
+  /* pairing */
+  pair(deviceId: string, onProgress: (progress: PairProgress) => void): Promise<PairOutcome>;
+}
+
+/** A data source failure the screens can show in a panel's error state. */
+export class DataSourceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DataSourceError";
+  }
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim().length > 0) return error.message;
+  return "The read failed without a message.";
+}
