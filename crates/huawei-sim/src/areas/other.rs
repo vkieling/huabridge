@@ -15,10 +15,13 @@
 
 use std::sync::Arc;
 
+use huawei_proto::crypto::primitives::sha256;
 use huawei_proto::message::Message;
 use huawei_proto::tlv::{Tlv, TlvField};
 
-use super::{RESULT_NO_DATA, be16, be32, container, error_reply, request_tlv, session_too_long};
+use super::{
+    RESULT_NO_DATA, be_int, be16, be32, container, error_reply, request_tlv, session_too_long,
+};
 use crate::dataset::SimDataset;
 use crate::{Responder, SimContext};
 
@@ -81,6 +84,26 @@ pub const PLAYLIST_NAME: &str = "Favourites";
 /// dataset; 100 is the synthetic capacity the Phase 0b fixtures use.
 pub const MAX_CONTACTS: u16 = 100;
 
+/// File id the synthetic watch assigns in `28/03`.
+pub const UPLOAD_FILE_ID: u8 = 1;
+/// `28/04` protocol-version string.
+pub const UPLOAD_PROTOCOL_VERSION: &str = "1.0";
+/// Size of one `28/06` sub-packet the synthetic watch accepts.
+pub const UPLOAD_UNIT_SIZE: u32 = 4_096;
+/// `28/04` maximum apply data size.
+pub const UPLOAD_MAX_APPLY_DATA_SIZE: u32 = 32_768;
+/// `28/04` interval.
+pub const UPLOAD_INTERVAL: u32 = 0;
+/// Bytes the synthetic watch asks for per `28/05`.
+pub const UPLOAD_CHUNK_SIZE: u32 = 4_096;
+/// Song index the synthetic watch asks `25/09` for.
+pub const UPLOAD_SONG_INDEX: u16 = 1;
+/// Error code the synthetic watch reports for an invalid or mismatched upload.
+pub const UPLOAD_ERROR_GENERIC: u32 = 140_009;
+
+/// `28/06` sub-header: file id, packet index, 32-bit offset.
+const CHUNK_HEADER_LEN: usize = 6;
+
 /// Wide flag set of the first synthetic watchface: current, factory and editable.
 const FACE_FLAGS_CURRENT: u8 = 0x01 | 0x02 | 0x08;
 /// Factory-only flag set.
@@ -88,22 +111,66 @@ const FACE_FLAGS_FACTORY: u8 = 0x02;
 /// Factory plus photo.
 const FACE_FLAGS_PHOTO: u8 = 0x02 | 0x20;
 
-/// Answers alarms, watchfaces, apps, music and (when advertised) contacts.
+/// Answers alarms, watchfaces, apps, music, contacts and the music-upload handshake.
 pub struct OtherResponder {
     dataset: Arc<SimDataset>,
+    upload: Option<UploadState>,
+    uploaded: Option<UploadedMusic>,
+}
+
+/// In-flight `28` upload state.
+#[derive(Debug, Clone)]
+struct UploadState {
+    file_name: String,
+    declared_size: u32,
+    file_id: u8,
+    expected_hash: Option<[u8; 32]>,
+    bytes: Vec<u8>,
+    title: Option<String>,
+    artist: Option<String>,
+    song_index: Option<u16>,
+}
+
+/// One music file the synthetic watch received, kept for the tests to compare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadedMusic {
+    /// File name from `28/02`.
+    pub file_name: String,
+    /// Title from `25/09`.
+    pub title: String,
+    /// Artist from `25/09`.
+    pub artist: String,
+    /// Size from `28/02`.
+    pub declared_size: u32,
+    /// SHA-256 from `28/03`.
+    pub expected_hash: [u8; 32],
+    /// Bytes received in `28/06` payloads.
+    pub bytes: Vec<u8>,
+    /// Song index from `25/09`.
+    pub song_index: u16,
 }
 
 impl OtherResponder {
     /// Creates the responder over the shared dataset.
     #[must_use]
     pub fn new(dataset: Arc<SimDataset>) -> Self {
-        Self { dataset }
+        Self {
+            dataset,
+            upload: None,
+            uploaded: None,
+        }
     }
 
     /// Pushes the engine appends to the `1a/05` reply's batch.
     #[must_use]
     pub fn account_pushes(&self) -> Vec<Message> {
         account_pushes()
+    }
+
+    /// The last music file the watch accepted, if any.
+    #[must_use]
+    pub fn uploaded_music(&self) -> Option<&UploadedMusic> {
+        self.uploaded.as_ref()
     }
 }
 
@@ -214,7 +281,8 @@ impl Responder for OtherResponder {
             0x08 => [0x03, 0x04].contains(&request.command),
             0x27 => [0x01, 0x02, 0x06].contains(&request.command),
             0x2a => [0x03, 0x06].contains(&request.command),
-            0x25 => [0x04, 0x05, 0x06].contains(&request.command),
+            0x25 => [0x04, 0x05, 0x06, 0x09].contains(&request.command),
+            0x28 => [0x02, 0x03, 0x04, 0x06, 0x07].contains(&request.command),
             // Contacts are only readable when the watch advertises the service at all; the
             // observed Fit 4 does not (`docs/data/fit4-observed.md`).
             0x03 => request.command == 0x02 && self.contacts_advertised(),
@@ -225,6 +293,13 @@ impl Responder for OtherResponder {
         }
         if let Some(replies) = session_too_long(request, context) {
             return Some(replies);
+        }
+
+        if request.service == 0x28 {
+            return Some(self.upload_step(request));
+        }
+        if request.service == 0x25 && request.command == 0x09 {
+            return Some(self.music_metadata(request));
         }
 
         let reply = match (request.service, request.command) {
@@ -249,6 +324,209 @@ impl OtherResponder {
     /// True when `01/02`/`01/03` would advertise `03/02`; never on the observed Fit 4.
     fn contacts_advertised(&self) -> bool {
         self.dataset.capabilities.supports_command(0x03, 0x02)
+    }
+
+    /// Answers one `28` message from the watch's side, with every follow-up the request triggers.
+    ///
+    /// The order follows Gadgetbridge's asynchronous handlers: a file info creates the upload and
+    /// asks for the hash, the hash reply triggers the metadata request and the consult, the
+    /// consult ack triggers the first chunk request, each chunk triggers the next request until the
+    /// file is complete, and completion is followed by the watch's `28/07`.
+    fn upload_step(&mut self, request: &Message) -> Vec<Message> {
+        match request.command {
+            0x02 => self.upload_file_info(request),
+            0x03 => self.upload_hash(request),
+            0x04 => self.upload_consult_ack(request),
+            0x06 => self.upload_chunk(request),
+            0x07 => {
+                self.upload = None;
+                Vec::new()
+            }
+            _ => vec![upload_error(0)],
+        }
+    }
+
+    /// `28/02`: create the upload, acknowledge it and ask the host for the file hash.
+    fn upload_file_info(&mut self, request: &Message) -> Vec<Message> {
+        let Some(tlv) = request_tlv(request) else {
+            return vec![upload_error(0)];
+        };
+        let file_name = tlv
+            .first(0x01)
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .unwrap_or_default()
+            .to_owned();
+        let declared_size = tlv.first(0x02).and_then(be_int).unwrap_or(0);
+        let file_type = tlv
+            .first(0x03)
+            .and_then(|value| value.first().copied())
+            .unwrap_or(0);
+        if file_name.is_empty() || file_type != 0x02 {
+            return vec![Message::new(
+                0x28,
+                0x02,
+                Tlv::encode(&[TlvField::new(0x7f, be32(RESULT_NO_DATA))]),
+            )];
+        }
+        self.upload = Some(UploadState {
+            file_name: file_name.clone(),
+            declared_size,
+            file_id: UPLOAD_FILE_ID,
+            expected_hash: None,
+            bytes: Vec::new(),
+            title: None,
+            artist: None,
+            song_index: None,
+        });
+        vec![
+            Message::new(
+                0x28,
+                0x02,
+                Tlv::encode(&[TlvField::new(0x7f, be32(0x0001_86a0))]),
+            ),
+            Message::new(
+                0x28,
+                0x03,
+                Tlv::encode(&[TlvField::new(0x01, vec![UPLOAD_FILE_ID])]),
+            ),
+        ]
+    }
+
+    /// `28/03`: store the hash, ask for the metadata and send the consult parameters.
+    fn upload_hash(&mut self, request: &Message) -> Vec<Message> {
+        let Some(tlv) = request_tlv(request) else {
+            return vec![upload_error(0)];
+        };
+        let Some(hash) = tlv
+            .first(0x03)
+            .and_then(|value| <[u8; 32]>::try_from(value).ok())
+        else {
+            return vec![upload_error(UPLOAD_FILE_ID)];
+        };
+        let Some(upload) = self.upload.as_mut() else {
+            return vec![upload_error(0)];
+        };
+        upload.expected_hash = Some(hash);
+        let file_name = upload.file_name.clone();
+        vec![
+            Message::new(
+                0x25,
+                0x09,
+                Tlv::encode(&[
+                    TlvField::new(0x01, be16(UPLOAD_SONG_INDEX)),
+                    TlvField::new(0x02, file_name.into_bytes()),
+                ]),
+            ),
+            Message::new(
+                0x28,
+                0x04,
+                Tlv::encode(&[
+                    TlvField::new(0x01, vec![UPLOAD_FILE_ID]),
+                    TlvField::new(0x02, UPLOAD_PROTOCOL_VERSION.as_bytes().to_vec()),
+                    TlvField::new(0x03, be32(0)),
+                    TlvField::new(0x04, be32(0)),
+                    TlvField::new(0x05, be32(UPLOAD_UNIT_SIZE)),
+                    TlvField::new(0x06, be32(UPLOAD_MAX_APPLY_DATA_SIZE)),
+                    TlvField::new(0x07, be32(UPLOAD_INTERVAL)),
+                    TlvField::new(0x08, be32(0)),
+                ]),
+            ),
+        ]
+    }
+
+    /// `28/04`: the host's consult ack; ask for the first chunk.
+    fn upload_consult_ack(&mut self, request: &Message) -> Vec<Message> {
+        let Some(tlv) = request_tlv(request) else {
+            return vec![upload_error(0)];
+        };
+        if tlv.first(0x7f).and_then(be_int) != Some(0x0001_86a0) {
+            return vec![upload_error(UPLOAD_FILE_ID)];
+        }
+        let Some(upload) = self.upload.as_ref() else {
+            return Vec::new();
+        };
+        vec![next_chunk_request(0, upload.declared_size)]
+    }
+
+    /// `28/06`: store one raw chunk and ask for the next, or finish when the size is reached.
+    fn upload_chunk(&mut self, request: &Message) -> Vec<Message> {
+        let Some(chunk) = decode_chunk(&request.payload) else {
+            return vec![upload_error(UPLOAD_FILE_ID)];
+        };
+        let Some(upload) = self.upload.as_mut() else {
+            return vec![upload_error(chunk.file_id)];
+        };
+        if chunk.file_id != upload.file_id {
+            return vec![upload_error(chunk.file_id)];
+        }
+        let offset = chunk.offset as usize;
+        if offset > upload.declared_size as usize
+            || offset.saturating_add(chunk.data.len()) > upload.declared_size as usize
+        {
+            return vec![upload_error(upload.file_id)];
+        }
+        if upload.bytes.len() < offset {
+            upload.bytes.resize(offset, 0);
+        }
+        if upload.bytes.len() > offset {
+            upload.bytes.truncate(offset);
+        }
+        upload.bytes.extend_from_slice(&chunk.data);
+        if upload.bytes.len() < upload.declared_size as usize {
+            let sent = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
+            return vec![next_chunk_request(
+                sent,
+                upload.declared_size.saturating_sub(sent),
+            )];
+        }
+        let Some(expected) = upload.expected_hash else {
+            return vec![upload_error(upload.file_id)];
+        };
+        if sha256(&upload.bytes) != expected {
+            return vec![upload_error(upload.file_id)];
+        }
+        let Some(title) = upload.title.clone() else {
+            return vec![upload_error(upload.file_id)];
+        };
+        let Some(artist) = upload.artist.clone() else {
+            return vec![upload_error(upload.file_id)];
+        };
+        let Some(song_index) = upload.song_index else {
+            return vec![upload_error(upload.file_id)];
+        };
+        self.uploaded = Some(UploadedMusic {
+            file_name: upload.file_name.clone(),
+            title,
+            artist,
+            declared_size: upload.declared_size,
+            expected_hash: expected,
+            bytes: upload.bytes.clone(),
+            song_index,
+        });
+        vec![Message::new(0x28, 0x07, Tlv::encode(&[]))]
+    }
+
+    /// `25/09`: store the title and artist the host sends.
+    fn music_metadata(&mut self, request: &Message) -> Vec<Message> {
+        let Some(tlv) = request_tlv(request) else {
+            return Vec::new();
+        };
+        let Some(upload) = self.upload.as_mut() else {
+            return Vec::new();
+        };
+        upload.song_index = tlv
+            .first(0x01)
+            .and_then(be_int)
+            .and_then(|value| u16::try_from(value).ok());
+        upload.title = tlv
+            .first(0x03)
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .map(str::to_owned);
+        upload.artist = tlv
+            .first(0x04)
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .map(str::to_owned);
+        Vec::new()
     }
 
     /// `08/04`: only served when the capability map advertises it; the Fit 4 does not.
@@ -283,6 +561,50 @@ impl OtherResponder {
             .collect();
         Message::new(0x27, 0x06, Tlv::encode(&[container(0x82, &entries)]))
     }
+}
+
+/// `28/05`: ask the host for the bytes from `sent` up to `remaining`.
+fn next_chunk_request(sent: u32, remaining: u32) -> Message {
+    Message::new(
+        0x28,
+        0x05,
+        Tlv::encode(&[
+            TlvField::new(0x02, be32(sent)),
+            TlvField::new(0x03, be32(remaining.min(UPLOAD_CHUNK_SIZE))),
+        ]),
+    )
+}
+
+/// `28/08`: the synthetic watch's error report.
+fn upload_error(file_id: u8) -> Message {
+    Message::new(
+        0x28,
+        0x08,
+        Tlv::encode(&[
+            TlvField::new(0x01, vec![file_id]),
+            TlvField::new(0x7f, be32(UPLOAD_ERROR_GENERIC)),
+        ]),
+    )
+}
+
+/// One raw `28/06` payload: file id, packet index, 32-bit offset and bytes.
+fn decode_chunk(payload: &[u8]) -> Option<UploadChunk> {
+    if payload.len() < CHUNK_HEADER_LEN {
+        return None;
+    }
+    Some(UploadChunk {
+        file_id: payload[0],
+        offset: u32::from_be_bytes([payload[2], payload[3], payload[4], payload[5]]),
+        data: payload[CHUNK_HEADER_LEN..].to_vec(),
+    })
+}
+
+/// A decoded `28/06` payload.
+#[derive(Debug, Clone)]
+struct UploadChunk {
+    file_id: u8,
+    offset: u32,
+    data: Vec<u8>,
 }
 
 /// `08/03`: an empty `81` container; the observed watch has no event alarms.
