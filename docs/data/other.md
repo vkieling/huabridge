@@ -49,6 +49,9 @@ This is the music stored **on the watch**, not the phone's library or playback s
 - `25/06`: playlists `81 { 82 { 03 id, 04 name, 05 frameCount } }`. Playlist membership
   (`25/07`) is not fetched: Gadgetbridge syncs it for transfer, not for reading.
 
+The write path (one uploaded file, `28/02`–`28/08` and `25/09`) is in
+[music-upload.md](music-upload.md).
+
 ## Contacts — `03`
 
 Only the capacity is readable: `03/02` (request `01`, `02` empty) → `01` = max contact count.
