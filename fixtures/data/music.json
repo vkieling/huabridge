@@ -11,9 +11,9 @@
             ],
             "formats" : [
               "mp3",
-              "aac",
               "wav",
-              "flac"
+              "aac",
+              "sbc"
             ],
             "maxMusicCount" : 100
           },

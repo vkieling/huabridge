@@ -364,6 +364,65 @@ fn upload_allowed(demo: bool, confirmed: bool) -> bool {
     demo || confirmed
 }
 
+/// Message when the music area has never been read, so the local check has no capabilities.
+pub const MUSIC_NOT_READ: &str =
+    "Sync the watch's music before uploading so its formats and free space are known.";
+
+/// The local pre-upload check Gadgetbridge performs before it opens a transfer.
+///
+/// Port of `HuaweiInstallHandler.checkMediaCompatibility` and the `valid` test in
+/// `validateInstallation`: the file extension must be in the `25/04` format list, the file must fit
+/// the reported free space and the watch must have a free track slot. The message for an
+/// unsupported extension is the one the Music screen also prints.
+#[must_use]
+fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary) -> Option<String> {
+    if !library.synced {
+        return Some(MUSIC_NOT_READ.to_owned());
+    }
+    let supported = library.formats.join(", ");
+    let Some(extension) = file_extension(file_name) else {
+        return Some(format!(
+            "This watch does not accept files without an extension (supported: {supported})"
+        ));
+    };
+    if !library
+        .formats
+        .iter()
+        .any(|format| format.eq_ignore_ascii_case(&extension))
+    {
+        return Some(format!(
+            "This watch does not accept {extension} files (supported: {supported})"
+        ));
+    }
+    if let Some(free_kb) = library.available_space_kb
+        && let Ok(free_kb) = u64::try_from(free_kb)
+        && file_size > free_kb.saturating_mul(1024)
+    {
+        let file_kb = file_size.saturating_add(1023) / 1024;
+        return Some(format!(
+            "This file is {file_kb} KB, larger than the watch's {free_kb} KB of free space."
+        ));
+    }
+    if let Some(max_tracks) = library.max_tracks
+        && let Ok(max_tracks) = u64::try_from(max_tracks)
+        && u64::try_from(library.tracks.len()).unwrap_or(u64::MAX) >= max_tracks
+    {
+        return Some(format!(
+            "This watch already stores its maximum of {max_tracks} tracks."
+        ));
+    }
+    None
+}
+
+/// Lower-case file extension, or `None` when the name has no usable one.
+fn file_extension(name: &str) -> Option<String> {
+    let (_, extension) = name.rsplit_once('.')?;
+    if extension.is_empty() || extension.contains('/') || extension.contains('\\') {
+        return None;
+    }
+    Some(extension.to_ascii_lowercase())
+}
+
 /// Uploads one music file to the watch, or to the simulator in demo mode.
 ///
 /// The webview has no native file-dialog plugin in this app, so the screen passes the selected
@@ -413,6 +472,15 @@ async fn upload_music(
     let (address, name) = state.current_device();
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
+    }
+    let cache = state.cache(&address)?;
+    let library = queries::music_library(&cache)?;
+    if let Some(problem) = music_upload_problem(
+        &file_name,
+        u64::try_from(data.len()).unwrap_or(u64::MAX),
+        &library,
+    ) {
+        return Err(CommandError::Upload(problem));
     }
     let total = u32::try_from(data.len())
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
@@ -654,7 +722,20 @@ fn export_bindings(builder: &mut Builder<tauri::Wry>) {
 
 #[cfg(test)]
 mod tests {
-    use super::upload_allowed;
+    use super::*;
+
+    fn library() -> MusicLibrary {
+        MusicLibrary {
+            tracks: Vec::new(),
+            playlists: Vec::new(),
+            formats: vec!["mp3".to_owned(), "wav".to_owned(), "aac".to_owned()],
+            max_tracks: Some(100),
+            available_space_kb: Some(4_096),
+            frame_count: 0,
+            synced: true,
+            read_at: "2026-11-22T16:38:00+01:00".to_owned(),
+        }
+    }
 
     #[test]
     fn a_live_upload_needs_the_confirmation_dialog() {
@@ -666,5 +747,60 @@ mod tests {
     fn the_simulator_needs_no_confirmation() {
         assert!(upload_allowed(true, false));
         assert!(upload_allowed(true, true));
+    }
+
+    #[test]
+    fn an_unsupported_extension_is_refused_with_the_supported_list() {
+        assert_eq!(
+            music_upload_problem("track.ogg", 1_000, &library()).as_deref(),
+            Some("This watch does not accept ogg files (supported: mp3, wav, aac)")
+        );
+        assert_eq!(
+            music_upload_problem("track", 1_000, &library()).as_deref(),
+            Some(
+                "This watch does not accept files without an extension (supported: mp3, wav, aac)"
+            )
+        );
+    }
+
+    #[test]
+    fn a_supported_extension_is_case_insensitive() {
+        assert_eq!(music_upload_problem("track.MP3", 1_000, &library()), None);
+    }
+
+    #[test]
+    fn a_file_larger_than_the_reported_space_is_refused() {
+        let mut library = library();
+        library.available_space_kb = Some(1);
+        assert_eq!(
+            music_upload_problem("track.mp3", 1_025, &library).as_deref(),
+            Some("This file is 2 KB, larger than the watch's 1 KB of free space.")
+        );
+    }
+
+    #[test]
+    fn a_full_track_list_is_refused() {
+        let mut library = library();
+        library.max_tracks = Some(1);
+        library.tracks.push(crate::dto::MusicTrackInfo {
+            index: Some(0),
+            title: "Track".to_owned(),
+            artist: "Artist".to_owned(),
+            file: "track.mp3".to_owned(),
+        });
+        assert_eq!(
+            music_upload_problem("track.mp3", 1_000, &library).as_deref(),
+            Some("This watch already stores its maximum of 1 tracks.")
+        );
+    }
+
+    #[test]
+    fn an_unread_music_area_asks_for_a_sync_first() {
+        let mut library = library();
+        library.synced = false;
+        assert_eq!(
+            music_upload_problem("track.mp3", 1_000, &library).as_deref(),
+            Some(MUSIC_NOT_READ)
+        );
     }
 }

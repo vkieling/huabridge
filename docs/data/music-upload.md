@@ -152,9 +152,8 @@ therefore the success signal; the host's `28/07` is the acknowledgement.
 
 ## Accepted audio formats
 
-The capability bitmap in `25/04` tag `03` is decoded by `HuaweiMusicUtils.parseFormatBits`. The
-bit order is **not** the same as the four `mp3, aac, wav, flac` labels in
-[`other.md`](other.md):
+The capability bitmap in `25/04` tag `03` is decoded by `HuaweiMusicUtils.parseFormatBits`. It is
+the same table as [`other.md`](other.md):
 
 | Byte | Bits, low to high |
 |---|---|
@@ -167,6 +166,41 @@ Gadgetbridge stops reading the bitmap after the first byte whose bit 7 is clear
 file when the extension is absent. `25/0d` may additionally advertise per-format restrictions
 (bitrate, sample rates, channels, encoding); `checkMediaCompatibility` checks only the channel
 count and leaves the rest as TODOs.
+
+## First live upload checklist
+
+This is for the coordinator's first run with the user present. It is not part of the offline gate.
+
+1. **Use a tiny MP3.** 4–6 seconds, mono, 48–64 kbps, so the file is roughly 24–48 KB. MP3 is bit 0
+   of the format bitmap and is the most likely format to be advertised. Do not start with a
+   multi-megabyte track.
+2. **Watch for these messages, in order** (25/09 may arrive between any of them):
+   `28/02` out → `28/02` result → `28/03` file-id request in → `28/03` hash out → `28/04` consult
+   in → `28/04` ack out → `25/09` metadata request in → `25/09` metadata out → one or more
+   `28/05` in / `28/06` out pairs → `28/07` in → `28/07` ack out. A `28/08` at any point is a
+   refusal.
+3. **Success on the watch:** the Music app lists the track with the title and artist sent in
+   `25/09`, the track count increases, and the uploaded file appears in the watch's storage list.
+   The desktop shows "Uploaded … The watch stored …".
+4. **Refusal:** a failed `28/02` result or a `28/08` code. `140004` = too many tracks/faces,
+   `140008` = file already exists, `140009` = insufficient space. Any other `28/08` code is
+   reported generically by the desktop; record it and stop.
+5. **If the transfer stalls:** the 26–30 s connection limit from
+   [`../fit4-observed.md`](../fit4-observed.md) applies to upload sessions too. There is no upload
+   resume: a connection that dies mid-file leaves the transfer unfinished and must be started
+   again from offset zero. Do not retry automatically; check the Music app and, if the watch keeps
+   a partial slot, restart it before trying again with a smaller file.
+
+### Does a ~3 MB MP3 fit in one connection?
+
+No.
+
+The observed download rate is about 60 KB per 25 s (roughly 2.4 KB/s). A 3 MB file is 3,072 KB,
+about 51 times that 25-second tranche: roughly 1,280 s (21 minutes) even before per-message
+overhead. The watch ends a connection after 26–30 s, and each `28/06` message carries at most the
+consult's `unit_size` (4,096 bytes on the simulator; the real value is unknown until the first
+upload). Since upload resume is not implemented, a ~3 MB MP3 cannot complete in one connection and
+must not be used for the first live test.
 
 ## Open points
 
