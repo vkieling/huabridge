@@ -432,8 +432,11 @@ impl DataBlock {
 /// [`FileTransferError::WatchError`] when a `7f` refusal arrives instead of a block, and
 /// [`FileTransferError::BlockTooShort`] when the body cannot hold the six-byte header.
 pub fn parse_data_block(payload: &[u8]) -> Result<DataBlock, FileTransferError> {
-    // A rejected block request can arrive in place of the pushed body; check its `7f` first.
-    check_reply_error(payload, "2C/05")?;
+    // A rejected block request can arrive in place of the pushed body; it starts with the `7f`
+    // result tag, while a genuine push starts with the (small) allocated file id.
+    if payload.first() == Some(&encoding::RESULT_TAG) {
+        check_reply_error(payload, "2C/05")?;
+    }
     if payload.len() < DataBlock::HEADER_LENGTH {
         return Err(FileTransferError::BlockTooShort);
     }
