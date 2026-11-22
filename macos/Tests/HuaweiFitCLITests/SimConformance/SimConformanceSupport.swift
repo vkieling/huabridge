@@ -189,7 +189,6 @@ struct SimCase {
     var service: UInt8? { simInt(input["service"]).map { UInt8(truncatingIfNeeded: $0) } }
     var command: UInt8? { simInt(input["command"]).map { UInt8(truncatingIfNeeded: $0) } }
     var requestPayload: Data { SimHex.data(simString(input["payloadHex"]) ?? "") }
-    var isRequest: Bool { service != nil && command != nil }
 
     var replyServices: [UInt8] {
         simIntArray(expected["services"]).map { UInt8(truncatingIfNeeded: $0) }
@@ -217,10 +216,6 @@ struct SimCase {
             )
         }
     }
-
-    func expectedInt(_ key: String) -> Int? { simInt(expected[key]) }
-    func expectedString(_ key: String) -> String? { simString(expected[key]) }
-    func expectedBool(_ key: String) -> Bool? { simBool(expected[key]) }
 }
 
 struct SimSuite {
@@ -244,8 +239,6 @@ struct SimSuite {
     func named(_ name: String) -> [SimCase] {
         cases.filter { $0.name == name }
     }
-
-    var requests: [SimCase] { cases.filter(\.isRequest) }
 }
 
 enum SimFixtures {
