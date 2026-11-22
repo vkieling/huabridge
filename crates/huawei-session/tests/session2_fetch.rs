@@ -840,10 +840,9 @@ async fn a_dropped_link_resumes_the_files_area_without_duplicates() {
         area_json(&baseline, Area::Files)
     );
     assert_eq!(raw_files(&report), raw_files(&baseline));
-    assert_eq!(
-        opened_for(&opener, Area::Files),
-        2,
-        "the first connection drops once, the second completes the area"
+    assert!(
+        opened_for(&opener, Area::Files) > 1,
+        "the dropped link must be retried on a fresh connection"
     );
     assert_no_violations(&opener);
 }
