@@ -171,6 +171,8 @@ count and leaves the rest as TODOs.
 
 This is for the coordinator's first run with the user present. It is not part of the offline gate.
 
+- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`).
+
 1. **Use a tiny MP3.** 4–6 seconds, mono, 48–64 kbps, so the file is roughly 24–48 KB. MP3 is bit 0
    of the format bitmap and is the most likely format to be advertised. Do not start with a
    multi-megabyte track.
@@ -231,7 +233,3 @@ These are gaps in the sources, not guessed behaviour:
 - `crates/huawei-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
   bytes it receives and exposes them through `SimWatch::uploaded_music`.
 - `apps/desktop/src-tauri`: the `upload_music` command and its progress event.
-
-## First live upload checklist
-
-- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`).

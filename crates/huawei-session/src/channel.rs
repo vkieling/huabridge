@@ -580,7 +580,7 @@ impl Channel {
     }
 }
 
-/// True for the two pushes the Swift session always skips.
+/// True for the pushes every session skips ([`policy::IGNORABLE_UNSOLICITED`]).
 fn is_ignorable(message: &Message) -> bool {
     policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
 }

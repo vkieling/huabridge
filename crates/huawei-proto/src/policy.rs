@@ -128,11 +128,14 @@ pub enum Intent {
 /// Port of `HuaweiCommandSession.ignorableUnsolicited`
 /// (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`); observed in
 /// `docs/fit4-connection-flow.md` ("Unsolicited pushes arrive in the same read batch as replies").
-pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2] = [
+pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3] = [
     // 0x01/0x3D WearStatus, pushed right after the HiChain bind completes.
     [0x01, 0x3d],
     // 0x37/0x04 DataSync DictDataCommand, pushed right after 0x1A/0x05.
     [0x37, 0x04],
+    // 0x37/0x01 DataSync config push, sent periodically by the Fit 4 during fetch and upload
+    // (docs/data/fit4-observed.md quirk 9). Receiving it never makes the host send anything.
+    [0x37, 0x01],
 ];
 
 /// Const constructor for policy rows.
@@ -278,6 +281,7 @@ const PUSHES: &[PolicyRow] = &[
         WATCH,
         "docs/fit4-connection-flow.md unsolicited pushes",
     ),
+    row(0x37, 0x01, WATCH, "docs/data/fit4-observed.md quirk 9"),
 ];
 
 /// Music upload over `28` and the `25/09` metadata reply.
@@ -971,8 +975,11 @@ mod tests {
                 assert!(is_allowed(intent, service, command, Direction::WatchToHost));
             }
         }
-        // The Swift session lists exactly these two pushes.
-        assert_eq!(IGNORABLE_UNSOLICITED, [[0x01, 0x3d], [0x37, 0x04]]);
+        // The Swift session listed the first two; 0x37/0x01 was added after live runs.
+        assert_eq!(
+            IGNORABLE_UNSOLICITED,
+            [[0x01, 0x3d], [0x37, 0x04], [0x37, 0x01]]
+        );
     }
 
     #[test]

@@ -52,6 +52,11 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 | `slow-link` | Every write arrives in 64-byte chunks, 10 ms apart. |
 | `unknown-model` | Different name/model and fewer capabilities (workouts, music, three expanded bits). |
 
+In-process tests can also inject unsolicited `37/01` pushes into a music upload with
+`SimConfig::with_upload_pushes` (one `UploadPushPoint` per position: before the file-info ack,
+between chunks, before `25/09`, while the host waits) or `with_upload_push_flood` (more than the
+skip limit). Both are off by default, so exported fixtures are unchanged.
+
 Seed and clock are configurable (`--seed`, `--now`); the defaults (`0x5eedf17a`,
 `2023-11-14T22:13:20Z`) make every test repeatable. Randomness comes from
 `huawei_proto::crypto::random::SeededRandom`, never from the OS.

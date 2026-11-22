@@ -133,8 +133,8 @@ pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2];
 ```
 
 The policy is an allow-list. Each row cites the document that justifies it. Watch-to-host rows
-cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the two pushes the
-Swift session always skips (`01/3d`, `37/04`). Time, settings, sync, reset, account switch, OTA,
+cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the pushes every
+session skips: `01/3d` and `37/04` (from the Swift session) and `37/01` (observed live on the Fit 4). Time, settings, sync, reset, account switch, OTA,
 watchface/app/`2C` file upload and live-measurement commands are on a deny-list with reasons and
 are refused for every intent. `UploadMusic` is the only writing intent: it allows exactly the
 `28/02`–`28/08` music file transfer and the `25/09` metadata exchange
