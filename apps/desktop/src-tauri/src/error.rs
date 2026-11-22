@@ -25,6 +25,9 @@ pub enum CommandError {
     /// The demo workspace could not be created.
     #[error("The demo workspace could not be created: {0}")]
     Demo(String),
+    /// The credential file could not be opened.
+    #[error("The credential file could not be opened: {0}")]
+    Credentials(String),
     /// The watch session failed.
     #[error("The watch session failed: {0}")]
     Session(String),
