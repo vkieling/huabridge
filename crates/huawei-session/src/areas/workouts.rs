@@ -10,11 +10,19 @@
 //! `0x0001E079`; the reader splits the window and retries, at most five levels deep. The Swift
 //! `count` splits; `numberList` does not, but `docs/data/fit4-observed.md` says the list reader
 //! splits too and the lane requires it, so both do here.
+//!
+//! Long reads resume across connections (lane RR): [`read_resuming`] keeps the `17/15` answer, the
+//! count, the list and each completed workout in a [`WorkoutsResume`], plus the stage and page of
+//! the workout under construction. A workout whose sample pages do not fit in one connection
+//! continues on the next one. The workout sub-requests are keyed by workout number
+//! (`HuaweiWorkoutSyncManager` sends `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16` without a
+//! per-connection preamble), so only a new range read re-sends `17/07`.
 
 use std::collections::VecDeque;
 
 use serde::Serialize;
 
+use huawei_proto::codec::encoding::WatchError;
 use huawei_proto::codec::workout::{
     self, CountReply, NumberListReply, PaceBlock, SamplePage, Section, SectionsReply, Spo2Block,
     WorkoutNumbers, WorkoutSummary, count_request, pace_request, page_limit, parse_count,
@@ -22,13 +30,27 @@ use huawei_proto::codec::workout::{
     parse_supports_new_steps, parse_totals, samples_request, sections_request, spo2_request,
     supports_new_steps_request, totals_request,
 };
+use huawei_proto::tlv::Tlv;
 
-use super::{AreaError, epoch_seconds, ignoring_session_too_long, iso};
+use super::{AreaError, ConnectionBudget, epoch_seconds, ignoring_item_failure, iso};
 use crate::connect::AuthenticatedSession;
 use crate::fetch::{FetchEvent, FetchProgressSink, FetchWindow};
 
 /// Largest window-split depth, from the `depth <= 5` guard in `HuaweiWorkoutReader.count`.
 const MAX_SPLIT_DEPTH: u8 = 5;
+
+/// Turns a `7f = 0x000186A4` page reply into the resumable session-too-long error.
+///
+/// `parse_sections` folds every `7f` code other than the documented "no more sections" into
+/// `SectionsReply::Skipped`, so the readers check the raw code before they decide to tolerate a
+/// page. A session-too-long reply means the page was never answered; the resume state must retry
+/// it on the next connection instead of dropping it.
+fn session_too_long(payload: &[u8]) -> Option<AreaError> {
+    let tlv = Tlv::parse(payload).ok()?;
+    let bytes = tlv.first(0x7f)?;
+    let code = u32::from_be_bytes(<[u8; 4]>::try_from(bytes).ok()?);
+    (code == WatchError::SESSION_TOO_LONG.code()).then_some(AreaError::SessionTooLong(code))
+}
 
 /// Result of the workout area.
 ///
@@ -85,6 +107,85 @@ pub struct WorkoutRead {
     pub data: Option<Vec<SamplePage>>,
 }
 
+/// Where one workout is in its `17/08` → `17/0C` → `17/14` → `17/16` → `17/0A` sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Summary,
+    Pace,
+    Spo2,
+    Sections,
+    Data,
+    Done,
+}
+
+/// One workout that is not finished yet.
+#[derive(Debug)]
+struct PartialWorkout {
+    workout: WorkoutRead,
+    stage: Stage,
+    next: usize,
+}
+
+/// Everything one workout read has completed so far.
+///
+/// The preamble (`17/15`, the count and the list) is cached once; completed workouts live in
+/// `done` and the workout under construction in `current`, with its stage and next page index.
+#[derive(Debug, Default)]
+pub struct WorkoutsResume {
+    new_steps: Option<bool>,
+    count: Option<u32>,
+    numbers: Option<Vec<WorkoutNumbers>>,
+    done: Vec<WorkoutRead>,
+    current: Option<PartialWorkout>,
+}
+
+impl WorkoutsResume {
+    /// Finished items, used by [`crate::fetch`] to detect progress between connections.
+    ///
+    /// Counts the cached preamble items, the finished workouts and the summary/pages already
+    /// accumulated for the workout under construction. A workout keeps the same unit count when it
+    /// moves from `current` to `done`, so the measure never decreases.
+    #[must_use]
+    pub fn completed(&self) -> usize {
+        let mut completed = usize::from(self.new_steps.is_some())
+            + usize::from(self.count.is_some())
+            + usize::from(self.numbers.is_some());
+        completed += self.done.iter().map(workout_units).sum::<usize>();
+        if let Some(partial) = &self.current {
+            completed += workout_units(&partial.workout);
+        }
+        completed
+    }
+}
+
+/// Units one workout contributes to [`WorkoutsResume::completed`]: one summary plus one per page
+/// or block that has been appended.
+fn workout_units(workout: &WorkoutRead) -> usize {
+    usize::from(workout.summary.is_some() || workout.summary_error.is_some())
+        + workout.pace.as_ref().map_or(0, Vec::len)
+        + workout.spo2.as_ref().map_or(0, Vec::len)
+        + workout.sections.as_ref().map_or(0, Vec::len)
+        + workout.data.as_ref().map_or(0, Vec::len)
+}
+
+/// Starts the result for one workout from its `17/07` entry.
+fn new_partial(numbers: &WorkoutNumbers) -> PartialWorkout {
+    PartialWorkout {
+        workout: WorkoutRead {
+            number: numbers.number,
+            summary: None,
+            summary_error: None,
+            has_trajectory_file: numbers.has_trajectories,
+            pace: None,
+            spo2: None,
+            sections: None,
+            data: None,
+        },
+        stage: Stage::Summary,
+        next: 0,
+    }
+}
+
 /// Reads the workouts inside the window.
 ///
 /// Port of `HuaweiWorkoutReader.read(using:capabilities:options:)`
@@ -100,6 +201,28 @@ pub async fn read(
     options: super::ReaderOptions,
     progress: &mut dyn FetchProgressSink,
 ) -> Result<WorkoutsRead, AreaError> {
+    let mut state = WorkoutsResume::default();
+    let mut budget = ConnectionBudget::unlimited();
+    read_resuming(session, window, options, progress, &mut state, &mut budget).await
+}
+
+/// Reads (or continues reading) the workouts, keeping every completed item in `state`.
+///
+/// The preamble is cached in `state` and re-read only when it is missing; each workout resumes at
+/// its saved stage and page, so a workout can span several connections.
+///
+/// # Errors
+///
+/// The same errors as [`read`]. A resumable error leaves the current workout and its pages in
+/// `state`.
+pub async fn read_resuming(
+    session: &mut AuthenticatedSession,
+    window: &FetchWindow,
+    options: super::ReaderOptions,
+    progress: &mut dyn FetchProgressSink,
+    state: &mut WorkoutsResume,
+    budget: &mut ConnectionBudget,
+) -> Result<WorkoutsRead, AreaError> {
     if !session
         .capabilities()
         .capabilities
@@ -107,40 +230,174 @@ pub async fn read(
     {
         return Err(AreaError::Unsupported("service 0x17".to_owned()));
     }
-    let supports_new_steps_capability = session
-        .capabilities()
-        .capabilities
-        .supports_command(workout::SERVICE, workout::COMMAND_CAPABILITY);
-    let new_steps = if supports_new_steps_capability {
-        supports_new_steps(session).await?
-    } else {
-        false
-    };
+    if state.new_steps.is_none() {
+        let supports_new_steps_capability = session
+            .capabilities()
+            .capabilities
+            .supports_command(workout::SERVICE, workout::COMMAND_CAPABILITY);
+        state.new_steps = Some(if supports_new_steps_capability {
+            supports_new_steps(session).await?
+        } else {
+            false
+        });
+    }
+    let new_steps = state.new_steps.unwrap_or(false);
 
-    let since = window.since;
-    let until = window.until;
-    let count = count_window(session, epoch_seconds(since), epoch_seconds(until), 0).await?;
-    let numbers = number_list(session, window).await?;
-    let mut result = WorkoutsRead {
-        since: iso(since.timestamp()),
-        until: iso(until.timestamp()),
+    if state.count.is_none() {
+        state.count = Some(
+            count_window(
+                session,
+                epoch_seconds(window.since),
+                epoch_seconds(window.until),
+                0,
+            )
+            .await?,
+        );
+    }
+    if state.numbers.is_none() {
+        state.numbers = Some(number_list(session, window).await?);
+    }
+    let numbers = state.numbers.clone().unwrap_or_default();
+    let total = numbers.len().min(window.max_records);
+
+    while state.done.len() < total {
+        let position = state.done.len();
+        if state.current.is_none() {
+            progress.event(FetchEvent::Message(format!(
+                "workout {}/{}",
+                position + 1,
+                total
+            )));
+            state.current = Some(new_partial(&numbers[position]));
+        }
+        let finished = {
+            let Some(partial) = state.current.as_mut() else {
+                return Err(AreaError::Malformed(
+                    "workout resume state disappeared".to_owned(),
+                ));
+            };
+            read_partial(
+                session,
+                &numbers[position],
+                new_steps,
+                options,
+                partial,
+                budget,
+            )
+            .await?;
+            partial.stage == Stage::Done
+        };
+        if finished && let Some(partial) = state.current.take() {
+            state.done.push(partial.workout);
+        }
+    }
+
+    let count = state.count.unwrap_or(0);
+    Ok(WorkoutsRead {
+        since: iso(window.since.timestamp()),
+        until: iso(window.until.timestamp()),
         supports_new_step: new_steps,
         count,
-        workouts: Vec::new(),
-        numbers: numbers.clone(),
-    };
-    let total = numbers.len().min(window.max_records);
-    for (position, numbers_for_workout) in numbers.into_iter().take(total).enumerate() {
-        progress.event(FetchEvent::Message(format!(
-            "workout {}/{}",
-            position + 1,
-            total
-        )));
-        result
-            .workouts
-            .push(read_workout(session, numbers_for_workout, new_steps, options).await?);
+        workouts: state.done.clone(),
+        numbers,
+    })
+}
+
+/// Advances one workout through its stages until it is done or the connection must end.
+///
+/// A resumable error returns before the next indexed request and leaves `partial` at the failed
+/// stage/page, so the next connection retries exactly that request.
+async fn read_partial(
+    session: &mut AuthenticatedSession,
+    numbers: &WorkoutNumbers,
+    new_steps: bool,
+    options: super::ReaderOptions,
+    partial: &mut PartialWorkout,
+    budget: &mut ConnectionBudget,
+) -> Result<(), AreaError> {
+    let PartialWorkout {
+        workout,
+        stage,
+        next,
+    } = partial;
+    let number = u16::try_from(numbers.number).unwrap_or(u16::MAX);
+    loop {
+        match *stage {
+            Stage::Summary => {
+                budget.check()?;
+                match totals(session, number).await {
+                    Ok(summary) => workout.summary = Some(summary),
+                    Err(error) if error.is_resumable() => return Err(error),
+                    Err(_) => workout.summary_error = Some("17/08 failed".to_owned()),
+                }
+                budget.completed_one();
+                *stage = Stage::Pace;
+                *next = 0;
+            }
+            Stage::Pace => {
+                if numbers.pace_count <= 0 {
+                    *stage = Stage::Spo2;
+                    *next = 0;
+                    continue;
+                }
+                let blocks = workout.pace.get_or_insert_with(Vec::new);
+                pace(session, number, numbers.pace_count, next, blocks, budget).await?;
+                *stage = Stage::Spo2;
+                *next = 0;
+            }
+            Stage::Spo2 => {
+                if numbers.sp_o2_count <= 0 {
+                    *stage = Stage::Sections;
+                    *next = 0;
+                    continue;
+                }
+                let blocks = workout.spo2.get_or_insert_with(Vec::new);
+                spo2(session, number, numbers.sp_o2_count, next, blocks, budget).await?;
+                *stage = Stage::Sections;
+                *next = 0;
+            }
+            Stage::Sections => {
+                if numbers.sections_count <= 0 {
+                    *stage = Stage::Data;
+                    *next = 0;
+                    continue;
+                }
+                let blocks = workout.sections.get_or_insert_with(Vec::new);
+                sections(
+                    session,
+                    number,
+                    numbers.sections_count,
+                    next,
+                    blocks,
+                    budget,
+                )
+                .await?;
+                *stage = Stage::Data;
+                *next = 0;
+            }
+            Stage::Data => {
+                if !options.include_workout_samples || numbers.data_count <= 0 {
+                    *stage = Stage::Done;
+                    *next = 0;
+                    continue;
+                }
+                let pages = workout.data.get_or_insert_with(Vec::new);
+                sample_pages(
+                    session,
+                    number,
+                    numbers.data_count,
+                    new_steps,
+                    next,
+                    pages,
+                    budget,
+                )
+                .await?;
+                *stage = Stage::Done;
+                *next = 0;
+            }
+            Stage::Done => return Ok(()),
+        }
     }
-    Ok(result)
 }
 
 /// `17/15`: bit `0x02` of tag `01` means the sample requests carry `06 = 1`.
@@ -237,67 +494,6 @@ fn push_split(pending: &mut VecDeque<(u32, u32, u8)>, start: u32, end: u32, dept
     pending.push_front((start, middle, depth + 1));
 }
 
-/// Reads one workout's summary and every series the list announced.
-async fn read_workout(
-    session: &mut AuthenticatedSession,
-    numbers: WorkoutNumbers,
-    new_steps: bool,
-    options: super::ReaderOptions,
-) -> Result<WorkoutRead, AreaError> {
-    let number = u16::try_from(numbers.number).unwrap_or(u16::MAX);
-    let mut workout = WorkoutRead {
-        number: numbers.number,
-        summary: None,
-        summary_error: None,
-        has_trajectory_file: numbers.has_trajectories,
-        pace: None,
-        spo2: None,
-        sections: None,
-        data: None,
-    };
-
-    match totals(session, number).await {
-        Ok(summary) => workout.summary = Some(summary),
-        Err(error) if error.is_session_too_long() => return Err(error),
-        Err(_) => workout.summary_error = Some("17/08 failed".to_owned()),
-    }
-
-    if numbers.pace_count > 0 {
-        workout.pace = Some(pace(session, number, numbers.pace_count).await?);
-    }
-    if numbers.sp_o2_count > 0 {
-        workout.spo2 = Some(spo2(session, number, numbers.sp_o2_count).await?);
-    }
-    if numbers.sections_count > 0 {
-        workout.sections = Some(sections(session, number, numbers.sections_count).await?);
-    }
-    if options.include_workout_samples && numbers.data_count > 0 {
-        let mut pages = Vec::new();
-        for data_number in 0..numbers.data_count {
-            let page_number = u16::try_from(data_number).unwrap_or(u16::MAX);
-            let payload = samples_request(number, page_number, new_steps);
-            let reply = match super::exchange(
-                session,
-                workout::SERVICE,
-                workout::COMMAND_SAMPLES,
-                &payload,
-            )
-            .await
-            {
-                Ok(reply) => reply,
-                Err(error) if error.is_session_too_long() => return Err(error),
-                // Swift's `try?` drops a failing page.
-                Err(_) => continue,
-            };
-            if let Ok(page) = parse_sample_page(&reply, page_number) {
-                pages.push(page);
-            }
-        }
-        workout.data = Some(pages);
-    }
-    Ok(workout)
-}
-
 /// `17/08`: the summary container for one workout.
 ///
 /// Port of `HuaweiWorkoutReader.totals(using:number:)`
@@ -316,82 +512,117 @@ pub async fn totals(
     Ok(parse_totals(&reply)?)
 }
 
-/// `17/0C`: every pace page the list announced, up to 500.
+/// `17/0C`: every pace page from `next`, appending into `blocks` up to 500.
 ///
 /// Port of `HuaweiWorkoutReader.pace(using:number:count:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
+/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `next` is advanced as pages
+/// complete, so a resumable error leaves it at the failed page.
 ///
 /// # Errors
 ///
-/// A session-too-long rejection propagates; other page failures contribute no blocks, like the
-/// Swift `continue`.
+/// A resumable rejection propagates; other page failures contribute no blocks, like the Swift
+/// `continue`.
 pub async fn pace(
     session: &mut AuthenticatedSession,
     number: u16,
     count: i64,
-) -> Result<Vec<PaceBlock>, AreaError> {
-    let mut blocks = Vec::new();
-    for pace_number in 0..page_limit(count) {
-        let payload = pace_request(number, u16::try_from(pace_number).unwrap_or(u16::MAX));
+    next: &mut usize,
+    blocks: &mut Vec<PaceBlock>,
+    budget: &mut ConnectionBudget,
+) -> Result<(), AreaError> {
+    let total = page_limit(count);
+    while *next < total {
+        budget.check()?;
+        let payload = pace_request(number, u16::try_from(*next).unwrap_or(u16::MAX));
         let reply =
             super::exchange(session, workout::SERVICE, workout::COMMAND_PACE, &payload).await;
-        let reply = match ignoring_session_too_long(reply)? {
-            Some(reply) => reply,
-            None => continue,
-        };
-        if let Ok(mut page) = parse_pace(&reply) {
-            blocks.append(&mut page);
+        let reply = ignoring_item_failure(reply)?;
+        if let Some(reply) = reply {
+            if let Some(error) = session_too_long(&reply) {
+                return Err(error);
+            }
+            match parse_pace(&reply) {
+                Ok(mut page) => blocks.append(&mut page),
+                Err(error) => {
+                    let error = AreaError::from(error);
+                    if error.is_resumable() {
+                        return Err(error);
+                    }
+                }
+            }
         }
+        *next += 1;
+        budget.completed_one();
     }
-    Ok(blocks)
+    Ok(())
 }
 
-/// `17/14`: every SpO₂ page the list announced, up to 500.
+/// `17/14`: every SpO₂ page from `next`, appending into `blocks` up to 500.
 ///
 /// Port of `HuaweiWorkoutReader.spo2(using:number:count:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
+/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `next` is advanced as pages
+/// complete, so a resumable error leaves it at the failed page.
 ///
 /// # Errors
 ///
-/// A session-too-long rejection propagates; other page failures contribute no blocks.
+/// A resumable rejection propagates; other page failures contribute no blocks.
 pub async fn spo2(
     session: &mut AuthenticatedSession,
     number: u16,
     count: i64,
-) -> Result<Vec<Spo2Block>, AreaError> {
-    let mut blocks = Vec::new();
-    for index in 0..page_limit(count) {
-        let payload = spo2_request(number, u16::try_from(index).unwrap_or(u16::MAX));
+    next: &mut usize,
+    blocks: &mut Vec<Spo2Block>,
+    budget: &mut ConnectionBudget,
+) -> Result<(), AreaError> {
+    let total = page_limit(count);
+    while *next < total {
+        budget.check()?;
+        let payload = spo2_request(number, u16::try_from(*next).unwrap_or(u16::MAX));
         let reply =
             super::exchange(session, workout::SERVICE, workout::COMMAND_SPO2, &payload).await;
-        let reply = match ignoring_session_too_long(reply)? {
-            Some(reply) => reply,
-            None => continue,
-        };
-        if let Ok(mut page) = parse_spo2(&reply) {
-            blocks.append(&mut page);
+        let reply = ignoring_item_failure(reply)?;
+        if let Some(reply) = reply {
+            if let Some(error) = session_too_long(&reply) {
+                return Err(error);
+            }
+            match parse_spo2(&reply) {
+                Ok(mut page) => blocks.append(&mut page),
+                Err(error) => {
+                    let error = AreaError::from(error);
+                    if error.is_resumable() {
+                        return Err(error);
+                    }
+                }
+            }
         }
+        *next += 1;
+        budget.completed_one();
     }
-    Ok(blocks)
+    Ok(())
 }
 
-/// `17/16`: every sections page the list announced, up to 500.
+/// `17/16`: every sections page from `next`, appending into `sections` up to 500.
 ///
 /// Port of `HuaweiWorkoutReader.sections(using:number:count:)`
 /// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). The documented "no more sections"
-/// answer is a skipped page, not an error.
+/// answer is a skipped page, not an error. `next` is advanced as pages complete, so a resumable
+/// error leaves it at the failed page.
 ///
 /// # Errors
 ///
-/// A session-too-long rejection propagates; other page failures contribute no sections.
+/// A resumable rejection propagates; other page failures contribute no sections.
 pub async fn sections(
     session: &mut AuthenticatedSession,
     number: u16,
     count: i64,
-) -> Result<Vec<Section>, AreaError> {
-    let mut sections = Vec::new();
-    for index in 0..page_limit(count) {
-        let payload = sections_request(number, u16::try_from(index).unwrap_or(u16::MAX));
+    next: &mut usize,
+    sections: &mut Vec<Section>,
+    budget: &mut ConnectionBudget,
+) -> Result<(), AreaError> {
+    let total = page_limit(count);
+    while *next < total {
+        budget.check()?;
+        let payload = sections_request(number, u16::try_from(*next).unwrap_or(u16::MAX));
         let reply = super::exchange(
             session,
             workout::SERVICE,
@@ -399,13 +630,69 @@ pub async fn sections(
             &payload,
         )
         .await;
-        let reply = match ignoring_session_too_long(reply)? {
-            Some(reply) => reply,
-            None => continue,
-        };
-        if let Ok(SectionsReply::Sections(mut page)) = parse_sections(&reply) {
-            sections.append(&mut page);
+        let reply = ignoring_item_failure(reply)?;
+        if let Some(reply) = reply {
+            if let Some(error) = session_too_long(&reply) {
+                return Err(error);
+            }
+            if let Ok(SectionsReply::Sections(mut page)) = parse_sections(&reply) {
+                sections.append(&mut page);
+            }
         }
+        *next += 1;
+        budget.completed_one();
     }
-    Ok(sections)
+    Ok(())
+}
+
+/// `17/0A`: every sample page from `next`, appending into `pages`.
+///
+/// The Swift reader's `try?` drops a failing page; here a non-resumable failure is dropped too,
+/// while a resumable one propagates so the next connection retries the same page. `next` is
+/// advanced only after a reply (or a tolerated failure), never before a resumable error.
+async fn sample_pages(
+    session: &mut AuthenticatedSession,
+    number: u16,
+    page_count: i64,
+    new_steps: bool,
+    next: &mut usize,
+    pages: &mut Vec<SamplePage>,
+    budget: &mut ConnectionBudget,
+) -> Result<(), AreaError> {
+    let total = usize::try_from(page_count).unwrap_or(0);
+    while *next < total {
+        budget.check()?;
+        let page_number = u16::try_from(*next).unwrap_or(u16::MAX);
+        let payload = samples_request(number, page_number, new_steps);
+        let reply = match super::exchange(
+            session,
+            workout::SERVICE,
+            workout::COMMAND_SAMPLES,
+            &payload,
+        )
+        .await
+        {
+            Ok(reply) => Some(reply),
+            Err(error) if error.is_resumable() => return Err(error),
+            // Swift's `try?` drops a failing page.
+            Err(_) => None,
+        };
+        if let Some(reply) = reply {
+            if let Some(error) = session_too_long(&reply) {
+                return Err(error);
+            }
+            match parse_sample_page(&reply, page_number) {
+                Ok(page) => pages.push(page),
+                Err(error) => {
+                    let error = AreaError::from(error);
+                    if error.is_resumable() {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        *next += 1;
+        budget.completed_one();
+    }
+    Ok(())
 }
