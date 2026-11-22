@@ -90,7 +90,8 @@ export interface DaySummary {
   distanceMeters: number;
   activeMinutes: number;
   heartRate: { min: number; avg: number; resting: number; max: number };
-  stress: { avg: number; max: number; level: "low" | "normal" | "high" };
+  /** Null when the watch's stress file was not parsed; never a fabricated zero. */
+  stress: { avg: number; max: number; level: "low" | "normal" | "high" } | null;
   spo2: { avg: number; min: number; latest: number };
   sleep: SleepNightSummary | null;
   batteryPercent: number | null;

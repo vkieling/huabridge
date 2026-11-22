@@ -1,0 +1,222 @@
+//! The `SessionOpener` the desktop sync runs on: the simulator in demo mode, the Swift helper in
+//! live mode.
+//!
+//! `huawei_session::fetch` opens one authenticated, read-only session per area; this module gives
+//! it one fresh link per call, exactly like the CLI. In demo mode the link is a
+//! [`huawei_sim::SimTransport`] restricted to `Intent::Fetch(area)`; live mode spawns
+//! `huawei-bt-helper` and opens the Huawei RFCOMM channel (`docs/helper-protocol.md`). Live mode is
+//! never exercised by the offline tests.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+
+use huawei_devices::DeviceProfile;
+use huawei_proto::policy::Area;
+use huawei_session::account::Account;
+use huawei_session::clock::SystemClock;
+use huawei_session::connect::{
+    AuthenticatedSession, ConnectError, ConnectOptions, ProgressEvent, SessionIntent, connect_with,
+};
+use huawei_session::credentials::CredentialStore;
+use huawei_session::fetch::SessionOpener;
+use huawei_sim::transport::SimTransport;
+use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperTransport};
+use huawei_transport::{Transport, TransportError};
+
+use crate::demo::DemoWorkspace;
+
+/// Deadline the desktop gives one area connection.
+pub const LIVE_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Which link the app uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The in-process simulator with a throwaway store.
+    Demo,
+    /// The macOS Bluetooth helper against a real watch.
+    Live,
+}
+
+/// Everything a session needs that does not change between areas.
+pub struct SessionSetup {
+    /// Link mode.
+    pub mode: Mode,
+    /// Watch address (`AA:BB:CC:DD:EE:FF` in demo mode).
+    pub device_address: String,
+    /// Model profile.
+    pub profile: DeviceProfile,
+    /// Account the credential is scoped to.
+    pub account: Account,
+    /// Credential storage.
+    pub credentials: Arc<dyn CredentialStore>,
+    /// Simulated clock; demo mode dates its dataset against it.
+    pub demo_now: Option<DateTime<Utc>>,
+}
+
+impl SessionSetup {
+    /// Demo setup for the workspace's synthetic watch.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::CommandError`] when the synthetic account id is rejected.
+    pub fn demo(workspace: &DemoWorkspace) -> crate::error::CommandResult<Self> {
+        Ok(Self {
+            mode: Mode::Demo,
+            device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            profile: DeviceProfile::watch_fit_4(),
+            account: workspace.account()?,
+            credentials: workspace.credential_store(),
+            demo_now: Some(workspace.now()),
+        })
+    }
+
+    /// Live setup for the chosen watch.
+    #[must_use]
+    pub fn live(
+        device_address: impl Into<String>,
+        profile: DeviceProfile,
+        account: Account,
+        credentials: Arc<dyn CredentialStore>,
+    ) -> Self {
+        Self {
+            mode: Mode::Live,
+            device_address: device_address.into(),
+            profile,
+            account,
+            credentials,
+            demo_now: None,
+        }
+    }
+}
+
+/// A connect progress line kept until the sync loop publishes it.
+#[derive(Debug, Clone)]
+pub struct ConnectTrace {
+    /// Area the session was opened for.
+    pub area: Area,
+    /// The session's own progress event.
+    pub event: ProgressEvent,
+}
+
+/// One authenticated read-only session per area.
+pub struct WatchOpener {
+    setup: SessionSetup,
+    traces: Vec<ConnectTrace>,
+}
+
+impl WatchOpener {
+    /// Builds an opener over an existing setup.
+    #[must_use]
+    pub fn new(setup: SessionSetup) -> Self {
+        Self {
+            setup,
+            traces: Vec::new(),
+        }
+    }
+
+    /// Drains the connect progress lines collected since the last call.
+    pub fn take_traces(&mut self) -> Vec<ConnectTrace> {
+        std::mem::take(&mut self.traces)
+    }
+
+    /// Opens the area connection on the simulator.
+    async fn open_demo(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        let mut config = huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+            .with_intent(huawei_proto::policy::Intent::Fetch(area));
+        if let Some(now) = self.setup.demo_now {
+            config = config.with_now(now);
+        }
+        let (transport, _watch) = SimTransport::start(config)?;
+        self.connect(transport, area).await
+    }
+
+    /// Opens the area connection over the Bluetooth helper.
+    async fn open_live(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        let transport = open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+        self.connect(transport, area).await
+    }
+
+    /// Runs the shared connect sequence and keeps its progress lines.
+    async fn connect<T: Transport + 'static>(
+        &mut self,
+        transport: T,
+        area: Area,
+    ) -> Result<AuthenticatedSession, ConnectError> {
+        let mut progress = Vec::new();
+        let options = ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+            .with_device_address(&self.setup.device_address)
+            .with_progress(&mut progress);
+        let result = connect_with(
+            transport,
+            &self.setup.profile,
+            self.setup.credentials.as_ref(),
+            &self.setup.account,
+            options,
+        )
+        .await;
+        self.traces.extend(
+            progress
+                .into_iter()
+                .map(|event| ConnectTrace { area, event }),
+        );
+        result
+    }
+}
+
+impl SessionOpener for WatchOpener {
+    async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        match self.setup.mode {
+            Mode::Demo => self.open_demo(area).await,
+            Mode::Live => self.open_live(area).await,
+        }
+    }
+}
+
+/// A helper child kept alive for as long as its transport.
+struct HelperTransport {
+    transport: SwiftHelperTransport,
+    _helper: SwiftHelper,
+}
+
+impl Transport for HelperTransport {
+    fn write<'a>(
+        &'a mut self,
+        bytes: &'a [u8],
+    ) -> impl Future<Output = Result<(), TransportError>> + Send + 'a {
+        self.transport.write(bytes)
+    }
+
+    fn read<'a>(&'a mut self) -> impl Future<Output = Option<Vec<u8>>> + Send + 'a {
+        self.transport.read()
+    }
+
+    fn close<'a>(&'a mut self) -> impl Future<Output = ()> + Send + 'a {
+        self.transport.close()
+    }
+}
+
+/// Spawns the Swift helper and opens the Huawei channel to one watch.
+///
+/// Used by both sync and pairing so the two flows never diverge in how they open the link.
+///
+/// # Errors
+///
+/// [`ConnectError::Transport`] when the helper cannot be found, started or opened.
+pub async fn open_helper_transport(
+    address: &str,
+    timeout: Duration,
+) -> Result<impl Transport + 'static, ConnectError> {
+    let helper = SwiftHelper::spawn_resolved()
+        .await
+        .map_err(ConnectError::Transport)?;
+    let transport = helper
+        .open(OpenOptions::new(address, timeout))
+        .await
+        .map_err(ConnectError::Transport)?;
+    Ok(HelperTransport {
+        transport,
+        _helper: helper,
+    })
+}

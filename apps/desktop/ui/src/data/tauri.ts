@@ -1,0 +1,264 @@
+/**
+ * The Tauri-backed `DataSource`.
+ *
+ * Every command result is a Rust DTO from `src/bindings.ts`; this module maps the three payloads
+ * that are not final view models (daily metrics, one workout, a sleep night's string-dispatched
+ * source) onto `types.ts`, reusing `derive.ts` for the arithmetic the screens already trust:
+ * `aggregateMetric` for trends, `buildSplits`/`buildZones` for a workout, and
+ * `summarizeConsistency` for the sleep window.
+ *
+ * No screen imports this file directly; `index.ts` selects it when the page runs inside Tauri.
+ */
+
+import { commands, events } from "../bindings";
+import type {
+  AreaId,
+  AreaProgress,
+  CapabilityReport,
+  ConnectionSnapshot,
+  DaySummary,
+  DeviceInfo,
+  DeviceSummary,
+  IsoDate,
+  IsoInstant,
+  MetricId,
+  MetricSeries,
+  PairOutcome,
+  PairProgress,
+  RangeKey,
+  SleepConsistency,
+  SleepNight,
+  SyncProgress,
+  SyncRequest,
+  SyncRun,
+  TraceEvent,
+  WorkoutDetail,
+  WorkoutSample,
+  WorkoutSummary,
+} from "./types";
+import {
+  aggregateMetric,
+  buildSplits,
+  buildZones,
+  summarizeConsistency,
+  type DayMetric,
+} from "./derive";
+import { DataSourceError, type DataSource } from "./source";
+import { addDays, isoDateOf } from "./format";
+
+/** One failed command becomes the message a screen prints in its error panel. */
+function failure(error: unknown): never {
+  if (error instanceof Error) throw new DataSourceError(error.message);
+  if (typeof error === "string" && error.trim().length > 0) throw new DataSourceError(error);
+  throw new DataSourceError("The app command failed without a message.");
+}
+
+/** Runs a command and normalises its rejection. */
+async function call<T>(promise: Promise<T>): Promise<T> {
+  try {
+    return await promise;
+  } catch (error) {
+    failure(error);
+  }
+}
+
+/** The local instant with an explicit offset, so `format.ts` parses it as local time. */
+function localNow(): IsoInstant {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const offset = -now.getTimezoneOffset();
+  const sign = offset >= 0 ? "+" : "-";
+  const absolute = Math.abs(offset);
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(
+    now.getMinutes(),
+  )}:${pad(now.getSeconds())}${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`;
+}
+
+/** A listener subscription whose unlisten promise may still be pending at unsubscribe time. */
+function subscribe<T>(listen: (handler: (event: { payload: T }) => void) => Promise<() => void>, handler: (payload: T) => void): () => void {
+  let unlisten: (() => void) | null = null;
+  let disposed = false;
+  void listen((event) => handler(event.payload))
+    .then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {
+      // The window is closing or the event bridge is gone; nothing to unsubscribe.
+    });
+  return () => {
+    disposed = true;
+    unlisten?.();
+    unlisten = null;
+  };
+}
+
+type WireAreaProgress = Awaited<ReturnType<typeof commands.syncLog>>[number]["areas"][number];
+type WireSyncRun = Awaited<ReturnType<typeof commands.syncLog>>[number];
+type WireSyncProgress = Parameters<Parameters<typeof events.syncProgress.listen>[0]>[0]["payload"];
+
+/** The Rust side names areas as strings; the request only ever sends these ten. */
+function toAreaProgress(area: WireAreaProgress): AreaProgress {
+  return { ...area, area: area.area as AreaId };
+}
+
+function toSyncRun(run: WireSyncRun): SyncRun {
+  return { ...run, areas: run.areas.map(toAreaProgress) };
+}
+
+function toSyncProgress(progress: WireSyncProgress): SyncProgress {
+  return { ...progress, areas: progress.areas.map(toAreaProgress) };
+}
+
+/** The trends window length each range covers. */
+function windowDays(range: RangeKey): number {
+  return range === "week" ? 7 : range === "year" ? 400 : 30;
+}
+
+/** Maps the Rust sleep document to the view model's discriminated source strings. */
+function toSleepNight(night: Awaited<ReturnType<typeof commands.sleepNight>>): SleepNight {
+  return {
+    ...night,
+    source: night.source === "basic" ? "basic" : "dictionary",
+    stageSource: night.stageSource === "truSleep" ? "truSleep" : "basic",
+  };
+}
+
+export const tauriSource: DataSource = {
+  now: localNow,
+
+  async listDevices(): Promise<DeviceSummary[]> {
+    return call(commands.listDevices());
+  },
+
+  async connection(): Promise<ConnectionSnapshot> {
+    return call(commands.connection());
+  },
+
+  onConnectionChange(listener: (snapshot: ConnectionSnapshot) => void): () => void {
+    return subscribe(events.connectionChange.listen, listener);
+  },
+
+  async startSync(request: SyncRequest): Promise<SyncRun> {
+    return call(commands.startSync(request)).then(toSyncRun);
+  },
+
+  async cancelSync(): Promise<void> {
+    await call(commands.cancelSync());
+  },
+
+  onSyncProgress(listener: (progress: SyncProgress) => void): () => void {
+    return subscribe(events.syncProgress.listen, (progress) => listener(toSyncProgress(progress)));
+  },
+
+  async syncLog(limit: number): Promise<SyncRun[]> {
+    return call(commands.syncLog(limit)).then((runs) => runs.map(toSyncRun));
+  },
+
+  async daySummary(date: IsoDate): Promise<DaySummary> {
+    return call(commands.daySummary(date));
+  },
+
+  async metricSeries(metric: MetricId, range: RangeKey): Promise<MetricSeries> {
+    const today = isoDateOf(localNow());
+    const from = addDays(today, -(windowDays(range) - 1));
+    const rows = await call(commands.dailyMetrics(from, today));
+    const days: DayMetric[] = rows.map((row) => ({
+      date: row.date,
+      steps: row.steps,
+      kcal: row.kcal,
+      distanceMeters: row.distanceMeters,
+      heartRateAvg: row.heartRateAvg,
+      restingHeartRate: row.restingHeartRate,
+      stressAvg: row.stressAvg,
+      spo2Avg: row.spo2Avg,
+      sleepScore: row.sleepScore,
+    }));
+    return aggregateMetric(days, metric, range);
+  },
+
+  async sleepConsistency(limit: number): Promise<SleepConsistency> {
+    const nights = await call(commands.sleepNights(limit)).then((rows) => rows.map(toSleepNight));
+    return summarizeConsistency(nights);
+  },
+
+  async sleepNights(limit: number): Promise<SleepNight[]> {
+    return call(commands.sleepNights(limit)).then((rows) => rows.map(toSleepNight));
+  },
+
+  async sleepNight(date: IsoDate): Promise<SleepNight> {
+    return call(commands.sleepNight(date)).then(toSleepNight);
+  },
+
+  async workouts(): Promise<WorkoutSummary[]> {
+    return call(commands.workouts());
+  },
+
+  async workout(id: string): Promise<WorkoutDetail> {
+    const payload = await call(commands.workout(id));
+    const samples: WorkoutSample[] = payload.samples.map((sample) => ({
+      t: sample.t,
+      heartRate: sample.heartRate,
+      speedMps: sample.speedMps,
+      altitudeMeters: sample.altitudeMeters,
+      cadence: sample.cadence,
+    }));
+    const maxHeartRate = payload.hrMaxBaseline ?? payload.summary.maxHeartRate ?? 0;
+    const restingHeartRate = payload.summary.minHeartRate ?? 0;
+    return {
+      ...payload.summary,
+      splits: buildSplits(samples),
+      zones: buildZones(samples, {
+        maxHeartRate,
+        restingHeartRate,
+        intervalSeconds: 1,
+      }),
+      samples,
+      route: payload.route,
+      sections: payload.sections,
+      elevation: payload.elevation,
+      vo2MaxBaseline: payload.vo2MaxBaseline,
+      hrMaxBaseline: payload.hrMaxBaseline,
+      notes: payload.notes,
+    };
+  },
+
+  async deviceInfo(): Promise<DeviceInfo> {
+    const info = await call(commands.deviceInfo());
+    return {
+      ...info,
+      settings: info.settings.map((group) => ({
+        ...group,
+        rows: group.rows.map((row) => ({
+          label: row.label,
+          value: row.value,
+          ...(row.hint === null || row.hint === undefined ? {} : { hint: row.hint }),
+        })),
+      })),
+    };
+  },
+
+  async capabilities(): Promise<CapabilityReport> {
+    return call(commands.capabilities());
+  },
+
+  async traceEvents(afterSeq: number): Promise<TraceEvent[]> {
+    return call(commands.traceEvents(afterSeq));
+  },
+
+  onTraceEvent(listener: (event: TraceEvent) => void): () => void {
+    return subscribe(events.traceEvent.listen, listener);
+  },
+
+  async pair(deviceId: string, onProgress: (progress: PairProgress) => void): Promise<PairOutcome> {
+    const stop = subscribe(events.pairProgress.listen, onProgress);
+    try {
+      // The Connect screen only enables the button after its preflight checkbox and shows the
+      // on-watch reset/restore warning above it; passing `true` here is that explicit consent,
+      // matching the CLI's `--confirm-same-account-pair`.
+      return await call(commands.pair(deviceId, true));
+    } finally {
+      stop();
+    }
+  },
+};

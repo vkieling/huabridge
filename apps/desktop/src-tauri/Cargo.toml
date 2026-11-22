@@ -24,10 +24,16 @@ tauri-specta.workspace = true
 specta-typescript.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+chrono.workspace = true
 huawei-proto.workspace = true
 huawei-devices.workspace = true
 huawei-transport.workspace = true
 huawei-session.workspace = true
 huawei-store.workspace = true
+huawei-sim.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

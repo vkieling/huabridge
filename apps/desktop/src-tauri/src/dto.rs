@@ -1,0 +1,971 @@
+//! Specta-typed DTOs for the Tauri commands and events.
+//!
+//! `huawei-store` deliberately has no `specta` derives (coordinator decision), so the desktop
+//! crate owns its own transfer types. Every struct here is shaped like the matching view model in
+//! `apps/desktop/ui/src/data/types.ts`; `src/data/tauri.ts` maps the few payloads that are not yet
+//! final view models (daily metrics, workout detail) onto the screens' types.
+//!
+//! Sources for the field sets: `apps/desktop/ui/src/data/types.ts` (lane H) and the JSON keys in
+//! `crates/huawei-session/src/areas/*` and `crates/huawei-store/src/records.rs`.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+/* ---------------------------------------------------------------------- link */
+
+/// Link phase the shell and the device screen show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectionPhase {
+    /// No link.
+    Disconnected,
+    /// Looking for the watch.
+    Discovering,
+    /// Opening the RFCOMM channel.
+    Connecting,
+    /// Authenticating and discovering capabilities.
+    Authenticating,
+    /// A session is open.
+    Connected,
+    /// The last attempt failed.
+    Failed,
+}
+
+/// One snapshot of the link. Also the `connection-change` event payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "connection-change")]
+pub struct ConnectionSnapshot {
+    /// Current phase.
+    pub phase: ConnectionPhase,
+    /// Device address, or `None` before a watch was chosen. Masked only when displayed.
+    pub device_id: Option<String>,
+    /// Human name shown by the shell.
+    pub device_name: String,
+    /// When the current phase started, ISO 8601.
+    pub since: String,
+    /// Short explanation for the top bar tooltip.
+    pub detail: String,
+    /// Last known battery percentage.
+    pub battery_percent: Option<u32>,
+    /// Whether the watch reported charging.
+    pub charging: bool,
+}
+
+/// One watch the system knows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSummary {
+    /// Bluetooth address; the screens never print it unmasked.
+    pub id: String,
+    /// Advertised name.
+    pub name: String,
+    /// Registry display name, or `Unknown` for a model that is not in the table.
+    pub model: String,
+    /// Firmware from the last device read, when known.
+    pub firmware: String,
+    /// Already masked for display (`AA:BB:CC:xx:xx:xx`).
+    pub address_masked: String,
+    /// Whether a credential is stored for this watch.
+    pub paired: bool,
+    /// Last successful command, ISO 8601.
+    pub last_seen: Option<String>,
+}
+
+/* ----------------------------------------------------------------------- day */
+
+/// One local hour of the day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlySample {
+    /// Local hour, 0–23.
+    pub hour: u32,
+    /// Steps in the hour; `None` after the snapshot time.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub steps: Option<i64>,
+    /// Kilocalories in the hour.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub kcal: Option<i64>,
+    /// Metres in the hour.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub distance_meters: Option<i64>,
+    /// Average heart rate in the hour.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub heart_rate: Option<i64>,
+    /// Average stress in the hour.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub stress: Option<i64>,
+    /// Average blood oxygen in the hour.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub spo2: Option<i64>,
+}
+
+/// Heart-rate range for the day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayHeartRate {
+    /// Lowest sample.
+    #[specta(type = specta_typescript::Number)]
+    pub min: i64,
+    /// Mean sample.
+    #[specta(type = specta_typescript::Number)]
+    pub avg: i64,
+    /// Mean resting value.
+    #[specta(type = specta_typescript::Number)]
+    pub resting: i64,
+    /// Highest sample.
+    #[specta(type = specta_typescript::Number)]
+    pub max: i64,
+}
+
+/// Stress band the screens colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum StressLevel {
+    /// Under 30.
+    Low,
+    /// 30–59.
+    Normal,
+    /// 60 and above.
+    High,
+}
+
+/// Stress range for the day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayStress {
+    /// Mean score.
+    #[specta(type = specta_typescript::Number)]
+    pub avg: i64,
+    /// Highest score.
+    #[specta(type = specta_typescript::Number)]
+    pub max: i64,
+    /// Stress band.
+    pub level: StressLevel,
+}
+
+/// Blood-oxygen range for the day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DaySpo2 {
+    /// Mean saturation.
+    #[specta(type = specta_typescript::Number)]
+    pub avg: i64,
+    /// Lowest saturation.
+    #[specta(type = specta_typescript::Number)]
+    pub min: i64,
+    /// Most recent saturation.
+    #[specta(type = specta_typescript::Number)]
+    pub latest: i64,
+}
+
+/// Headline numbers for one day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DaySummary {
+    /// Local calendar day.
+    pub date: String,
+    /// Steps.
+    #[specta(type = specta_typescript::Number)]
+    pub steps: i64,
+    /// The fixed 10 000-step goal the screens show.
+    #[specta(type = specta_typescript::Number)]
+    pub steps_goal: i64,
+    /// Kilocalories.
+    #[specta(type = specta_typescript::Number)]
+    pub kcal: i64,
+    /// Metres.
+    #[specta(type = specta_typescript::Number)]
+    pub distance_meters: i64,
+    /// Minutes with at least one activity sample.
+    #[specta(type = specta_typescript::Number)]
+    pub active_minutes: i64,
+    /// Heart-rate range.
+    pub heart_rate: DayHeartRate,
+    /// Stress range, or `None` when the watch's stress file was not parsed.
+    pub stress: Option<DayStress>,
+    /// Blood-oxygen range.
+    pub spo2: DaySpo2,
+    /// The night that starts on this date, when one was stored.
+    pub sleep: Option<SleepNightSummary>,
+    /// Battery from the last device read.
+    pub battery_percent: Option<u32>,
+    /// Last finished sync, ISO 8601.
+    pub last_sync_at: Option<String>,
+    /// One entry per local hour.
+    pub hourly: Vec<HourlySample>,
+}
+
+/// One row of the trends window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayMetric {
+    /// Local calendar day.
+    pub date: String,
+    /// Steps.
+    #[specta(type = specta_typescript::Number)]
+    pub steps: i64,
+    /// Kilocalories.
+    #[specta(type = specta_typescript::Number)]
+    pub kcal: i64,
+    /// Metres.
+    #[specta(type = specta_typescript::Number)]
+    pub distance_meters: i64,
+    /// Mean heart rate.
+    #[specta(type = specta_typescript::Number)]
+    pub heart_rate_avg: f64,
+    /// Mean resting heart rate.
+    #[specta(type = specta_typescript::Number)]
+    pub resting_heart_rate: f64,
+    /// Mean stress score, or `None` when the watch's stress file was not parsed.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub stress_avg: Option<f64>,
+    /// Mean blood oxygen.
+    #[specta(type = specta_typescript::Number)]
+    pub spo2_avg: f64,
+    /// Night score, when a dictionary night covered this date.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub sleep_score: Option<i64>,
+}
+
+/* --------------------------------------------------------------------- sleep */
+
+/// One sleep-stage run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepStageRun {
+    /// Start, ISO 8601 with the local offset.
+    pub start: String,
+    /// End, ISO 8601 with the local offset.
+    pub end: String,
+    /// Raw wire code.
+    #[specta(type = specta_typescript::Number)]
+    pub code: i64,
+    /// `Light`, `Deep` or `Stage <code>`.
+    pub label: String,
+}
+
+/// The headline of one night, embedded in [`DaySummary`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepNightSummary {
+    /// Night date.
+    pub date: String,
+    /// Score, when the dictionary carried one.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub score: Option<i64>,
+    /// Efficiency percentage, when the dictionary carried one.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub efficiency: Option<i64>,
+    /// Asleep minutes.
+    #[specta(type = specta_typescript::Number)]
+    pub asleep_minutes: i64,
+    /// Bedtime, ISO 8601.
+    pub bed_time: String,
+    /// Wake time, ISO 8601.
+    pub wake_time: String,
+}
+
+/// One complete night.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepNight {
+    /// Night date.
+    pub date: String,
+    /// Score.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub score: Option<i64>,
+    /// Efficiency percentage.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub efficiency: Option<i64>,
+    /// Asleep minutes.
+    #[specta(type = specta_typescript::Number)]
+    pub asleep_minutes: i64,
+    /// Bedtime, ISO 8601.
+    pub bed_time: String,
+    /// Wake time, ISO 8601.
+    pub wake_time: String,
+    /// `dictionary` or `basic`.
+    pub source: String,
+    /// `truSleep` or `basic`.
+    pub stage_source: String,
+    /// Awake minutes between bedtime and wake time.
+    #[specta(type = specta_typescript::Number)]
+    pub awake_minutes: i64,
+    /// Minutes between bedtime and the first stage.
+    #[specta(type = specta_typescript::Number)]
+    pub latency_minutes: i64,
+    /// Heart-rate range while asleep.
+    pub resting_hr: Option<HrRange>,
+    /// Blood oxygen while asleep.
+    pub spo2: Option<Spo2Range>,
+    /// Breaths per minute, when the dictionary carried one.
+    pub breath_rate: Option<f64>,
+    /// HRV in milliseconds, when the dictionary carried one.
+    pub hrv: Option<f64>,
+    /// Stage runs in start order.
+    pub stages: Vec<SleepStageRun>,
+    /// Honest limits of the read.
+    pub notes: Vec<String>,
+}
+
+/// A min/avg/max heart-rate range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HrRange {
+    /// Lowest reading.
+    #[specta(type = specta_typescript::Number)]
+    pub min: i64,
+    /// Mean reading.
+    #[specta(type = specta_typescript::Number)]
+    pub avg: i64,
+    /// Highest reading.
+    #[specta(type = specta_typescript::Number)]
+    pub max: i64,
+}
+
+/// A min/avg blood-oxygen range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Spo2Range {
+    /// Lowest reading.
+    #[specta(type = specta_typescript::Number)]
+    pub min: i64,
+    /// Mean reading.
+    #[specta(type = specta_typescript::Number)]
+    pub avg: i64,
+}
+
+/* ------------------------------------------------------------------ workouts */
+
+/// The activity kind the screens colour and filter by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkoutKind {
+    /// Running.
+    Running,
+    /// Trail running.
+    TrailRun,
+    /// Indoor running.
+    IndoorRun,
+    /// Walking.
+    Walking,
+    /// Hiking.
+    Hiking,
+    /// Cycling.
+    Cycling,
+    /// Indoor cycling.
+    IndoorCycle,
+    /// Pool swimming.
+    PoolSwim,
+    /// Open-water swimming.
+    OpenWaterSwim,
+    /// Strength training.
+    StrengthTraining,
+    /// Yoga.
+    Yoga,
+    /// High-intensity interval training.
+    Hiit,
+    /// Rowing machine.
+    RowingMachine,
+    /// Elliptical trainer.
+    Elliptical,
+    /// A code the screens do not name.
+    Unknown,
+}
+
+/// One workout row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutSummary {
+    /// Stable id: the workout number as a string.
+    pub id: String,
+    /// Workout number from `17/07`.
+    #[specta(type = specta_typescript::Number)]
+    pub number: i64,
+    /// Activity kind.
+    pub kind: WorkoutKind,
+    /// Display label.
+    pub kind_label: String,
+    /// Start, ISO 8601.
+    pub start: String,
+    /// Duration in seconds.
+    #[specta(type = specta_typescript::Number)]
+    pub duration_seconds: i64,
+    /// Distance in metres.
+    #[specta(type = specta_typescript::Number)]
+    pub distance_meters: i64,
+    /// Kilocalories.
+    #[specta(type = specta_typescript::Number)]
+    pub kcal: i64,
+    /// Average heart rate from the samples.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub avg_heart_rate: Option<i64>,
+    /// Highest heart rate the summary reported.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub max_heart_rate: Option<i64>,
+    /// Lowest heart rate the summary reported.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub min_heart_rate: Option<i64>,
+    /// Seconds per kilometre for distance sports.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub pace_seconds_per_km: Option<i64>,
+    /// `maxMET × 3.5 ÷ 65536`.
+    pub vo2_max: Option<f64>,
+    /// Raw maximum MET.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub max_met: Option<i64>,
+    /// Workout load.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub load: Option<i64>,
+    /// Aerobic training effect.
+    pub aerobic_te: Option<f64>,
+    /// Anaerobic training effect.
+    pub anaerobic_te: Option<f64>,
+    /// Whether a GPS or PDR track was stored.
+    pub has_route: bool,
+}
+
+/// One sample in the workout series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutSample {
+    /// Seconds from the workout start.
+    #[specta(type = specta_typescript::Number)]
+    pub t: i64,
+    /// Heart rate.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub heart_rate: Option<i64>,
+    /// Speed in metres per second.
+    pub speed_mps: Option<f64>,
+    /// Altitude in metres.
+    pub altitude_meters: Option<f64>,
+    /// Step or stroke rate.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub cadence: Option<i64>,
+}
+
+/// One point of the route.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GeoPoint {
+    /// Latitude.
+    #[specta(type = specta_typescript::Number)]
+    pub lat: f64,
+    /// Longitude.
+    #[specta(type = specta_typescript::Number)]
+    pub lon: f64,
+    /// Seconds from the workout start.
+    #[specta(type = specta_typescript::Number)]
+    pub t: i64,
+}
+
+/// One lap, interval or dive segment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutSection {
+    /// 1-based index.
+    pub index: u32,
+    /// Display label.
+    pub label: String,
+    /// Seconds.
+    #[specta(type = specta_typescript::Number)]
+    pub seconds: i64,
+    /// Distance in metres, when the section carried one.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub distance_meters: Option<i64>,
+    /// Average heart rate, when the section carried one.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub avg_heart_rate: Option<i64>,
+}
+
+/// Elevation numbers from the summary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutElevation {
+    /// Total ascent.
+    #[specta(type = specta_typescript::Number)]
+    pub gain_meters: f64,
+    /// Total descent.
+    #[specta(type = specta_typescript::Number)]
+    pub loss_meters: f64,
+    /// Lowest altitude.
+    #[specta(type = specta_typescript::Number)]
+    pub min_meters: f64,
+    /// Highest altitude.
+    #[specta(type = specta_typescript::Number)]
+    pub max_meters: f64,
+}
+
+/// The raw detail the frontend turns into `WorkoutDetail` (splits and zones are derived in
+/// `derive.ts`, so the two front ends agree on their arithmetic).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutDetailPayload {
+    /// Summary fields.
+    pub summary: WorkoutSummary,
+    /// Sample series.
+    pub samples: Vec<WorkoutSample>,
+    /// GPS route.
+    pub route: Vec<GeoPoint>,
+    /// Sections.
+    pub sections: Vec<WorkoutSection>,
+    /// Elevation, when the summary carried it.
+    pub elevation: Option<WorkoutElevation>,
+    /// Median VO₂max of the same kind over the window.
+    pub vo2_max_baseline: Option<f64>,
+    /// Highest heart rate in the last 30 days.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub hr_max_baseline: Option<i64>,
+    /// Honest limits of the read.
+    pub notes: Vec<String>,
+}
+
+/* -------------------------------------------------------------------- device */
+
+/// Watchface family the screens print.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WatchfaceKind {
+    /// Shipped with the watch.
+    Factory,
+    /// Editable face.
+    Editable,
+    /// Photo face.
+    Photo,
+    /// Video face.
+    Video,
+    /// Trial face.
+    Trial,
+}
+
+/// One installed watchface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchfaceInfo {
+    /// Display name, or the file name when the watch named it nothing.
+    pub name: String,
+    /// File name on the watch.
+    pub file_name: String,
+    /// Whether the watch flagged it as current; no read in this model reports that.
+    pub current: bool,
+    /// Watchface family.
+    pub kind: WatchfaceKind,
+}
+
+/// One installed app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchAppInfo {
+    /// Display name.
+    pub name: String,
+    /// Version string.
+    pub version: String,
+    /// Installed size in kilobytes.
+    #[specta(type = specta_typescript::Number)]
+    pub size_kb: i64,
+}
+
+/// One alarm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmInfo {
+    /// Slot index.
+    pub index: u32,
+    /// Enabled flag.
+    pub enabled: bool,
+    /// Hour, 0–23.
+    pub hour: u32,
+    /// Minute, 0–59.
+    pub minute: u32,
+    /// Weekday numbers, 1 = Monday.
+    pub repeat_days: Vec<u32>,
+    /// Display name.
+    pub name: String,
+}
+
+/// One read-only setting row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchSettingRow {
+    /// Row label.
+    pub label: String,
+    /// Value text.
+    pub value: String,
+    /// Optional hint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub hint: Option<String>,
+}
+
+/// A group of read-only settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchSettingGroup {
+    /// Stable id.
+    pub id: String,
+    /// Group title.
+    pub title: String,
+    /// What the group shows.
+    pub description: String,
+    /// Rows.
+    pub rows: Vec<WatchSettingRow>,
+}
+
+/// Music storage on the watch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicStorage {
+    /// Number of stored tracks.
+    pub tracks: u32,
+    /// Playlists and their track counts.
+    pub playlists: Vec<PlaylistInfo>,
+    /// Free space in kilobytes.
+    #[specta(type = specta_typescript::Number)]
+    pub available_space_kb: i64,
+}
+
+/// One playlist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistInfo {
+    /// Playlist name.
+    pub name: String,
+    /// Track count.
+    pub tracks: u32,
+}
+
+/// Contact capacity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsInfo {
+    /// Whether `03/02` answered.
+    pub supported: bool,
+    /// Maximum number of contacts.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub capacity: Option<i64>,
+}
+
+/// Everything the device screen and watch-settings screen print.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    /// Bluetooth address (the screens mask it before printing).
+    pub device_id: String,
+    /// Product model.
+    pub product_model: String,
+    /// Firmware.
+    pub firmware: String,
+    /// Hardware revision.
+    pub hardware: String,
+    /// Package name.
+    pub package_name: String,
+    /// Region name.
+    pub region: String,
+    /// Masked serial.
+    pub serial_masked: String,
+    /// Battery percentage.
+    pub battery_percent: Option<u32>,
+    /// Charging flag.
+    pub charging: bool,
+    /// Advertised services.
+    pub service_count: u32,
+    /// Installed watchfaces.
+    pub watchfaces: Vec<WatchfaceInfo>,
+    /// Installed apps.
+    pub apps: Vec<WatchAppInfo>,
+    /// Music storage.
+    pub music: MusicStorage,
+    /// Contacts.
+    pub contacts: ContactsInfo,
+    /// Alarms.
+    pub alarms: Vec<AlarmInfo>,
+    /// Smart-alarm support.
+    pub smart_alarm_supported: bool,
+    /// Wear status text.
+    pub wear_status: String,
+    /// Read-only settings.
+    pub settings: Vec<WatchSettingGroup>,
+    /// When the device area was read.
+    pub read_at: String,
+}
+
+/// Capability status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CapabilityStatus {
+    /// Advertised and read.
+    Supported,
+    /// Advertised but not verified by a read.
+    NotVerified,
+    /// Not advertised.
+    NotSupported,
+}
+
+/// One capability row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityRow {
+    /// Stable id.
+    pub id: String,
+    /// Label.
+    pub label: String,
+    /// Gate the watch advertises.
+    pub gate: String,
+    /// Status.
+    pub status: CapabilityStatus,
+    /// What it means.
+    pub note: String,
+}
+
+/// One advertised service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceInfo {
+    /// Service id, `0xNN`.
+    pub id: String,
+    /// Name from the capability table.
+    pub name: String,
+    /// Number of advertised commands.
+    pub commands: u32,
+}
+
+/// One expanded-capability bit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpandedBit {
+    /// Bit number.
+    pub bit: u16,
+    /// Display name.
+    pub name: String,
+    /// Whether the watch set it.
+    pub set: bool,
+}
+
+/// The capability screen's report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityReport {
+    /// Area and feature rows.
+    pub rows: Vec<CapabilityRow>,
+    /// Advertised services.
+    pub services: Vec<ServiceInfo>,
+    /// Documented expanded bits.
+    pub expanded_bits: Vec<ExpandedBit>,
+    /// When the capability map was captured.
+    pub read_at: String,
+}
+
+/* ---------------------------------------------------------------------- sync */
+
+/// State of one area in a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AreaState {
+    /// Waiting.
+    Pending,
+    /// Reading.
+    Running,
+    /// Read.
+    Done,
+    /// Failed.
+    Failed,
+    /// Capability gate absent.
+    Skipped,
+}
+
+/// One area's progress.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AreaProgress {
+    /// Area name from `types.ts`.
+    pub area: String,
+    /// Display label.
+    pub label: String,
+    /// State.
+    pub state: AreaState,
+    /// Records stored.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub records: Option<i64>,
+    /// Error or skip reason.
+    pub message: Option<String>,
+}
+
+/// Live sync progress. Also the `sync-progress` event payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "sync-progress")]
+pub struct SyncProgress {
+    /// Run id.
+    pub id: String,
+    /// Start, ISO 8601.
+    pub started_at: String,
+    /// Current stage line.
+    pub stage: String,
+    /// Per-area state.
+    pub areas: Vec<AreaProgress>,
+    /// 0–1, recomputed from `areas`.
+    #[specta(type = specta_typescript::Number)]
+    pub fraction: f64,
+}
+
+/// What the sync dialog asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRequest {
+    /// Device address.
+    pub device_id: String,
+    /// Requested area names.
+    pub areas: Vec<String>,
+    /// Window length in days.
+    pub since_days: u32,
+}
+
+/// What started a sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncTrigger {
+    /// The Sync button or a screen's empty state.
+    Manual,
+    /// The startup seed or a connect action.
+    Connect,
+    /// A future scheduled run.
+    Scheduled,
+}
+
+/// One finished run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRun {
+    /// Run id.
+    pub id: String,
+    /// Start, ISO 8601.
+    pub started_at: String,
+    /// Finish, ISO 8601.
+    pub finished_at: String,
+    /// False when any area failed.
+    pub ok: bool,
+    /// What started the run.
+    pub trigger: SyncTrigger,
+    /// Device name.
+    pub device_name: String,
+    /// Per-area results.
+    pub areas: Vec<AreaProgress>,
+    /// Stored records.
+    #[specta(type = specta_typescript::Number)]
+    pub records: i64,
+    /// Wall-clock duration in milliseconds.
+    #[specta(type = specta_typescript::Number)]
+    pub duration_ms: i64,
+    /// Optional note.
+    pub note: Option<String>,
+}
+
+/* --------------------------------------------------------------------- trace */
+
+/// Direction of one trace line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TraceDirection {
+    /// Sent to the watch.
+    Out,
+    /// Received from the watch.
+    In,
+    /// Local step with no bytes.
+    Event,
+}
+
+/// One redacted trace line. Also the `trace-event` event payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "trace-event")]
+pub struct TraceEvent {
+    /// Monotonic sequence.
+    #[specta(type = specta_typescript::Number)]
+    pub seq: u64,
+    /// Time, ISO 8601.
+    pub at: String,
+    /// Direction.
+    pub direction: TraceDirection,
+    /// Area or stage name.
+    pub area: String,
+    /// Service, `0xNN`, when the line is a frame.
+    pub service: Option<String>,
+    /// Command, `0xNN`, when the line is a frame.
+    pub command: Option<String>,
+    /// Short non-secret description.
+    pub label: String,
+    /// Bytes on the wire, or `None` for local events.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub length: Option<i64>,
+    /// TLV tags only.
+    pub tags: Vec<String>,
+    /// JSON key names only.
+    pub keys: Vec<String>,
+}
+
+/* ---------------------------------------------------------------------- pair */
+
+/// Pairing stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PairStage {
+    /// Nothing started.
+    Idle,
+    /// Looking for the watch.
+    Discovering,
+    /// Checking the chosen device.
+    Selecting,
+    /// Opening the link.
+    Connecting,
+    /// HiChain authentication.
+    Authenticating,
+    /// Capability discovery.
+    Capabilities,
+    /// Credential stored.
+    Done,
+    /// The flow failed.
+    Failed,
+}
+
+/// One pairing progress step. Also the `pair-progress` event payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "pair-progress")]
+pub struct PairProgress {
+    /// Stage.
+    pub stage: PairStage,
+    /// 0–1.
+    #[specta(type = specta_typescript::Number)]
+    pub fraction: f64,
+    /// Short title.
+    pub title: String,
+    /// Explanation.
+    pub detail: String,
+}
+
+/// What pairing produced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PairOutcome {
+    /// True when the credential is stored.
+    pub ok: bool,
+    /// Watch name, when the flow reached it.
+    pub device_name: Option<String>,
+    /// Failure explanation.
+    pub message: Option<String>,
+}
+
+/* ---------------------------------------------------------------------- demo */
+
+/// Demo-mode state the frontend can show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DemoStatus {
+    /// Whether the simulator is the data source.
+    pub enabled: bool,
+    /// Label for the UI (`Simulator · demo data`).
+    pub label: String,
+    /// Directory holding the throwaway database and credential file.
+    pub directory: String,
+}

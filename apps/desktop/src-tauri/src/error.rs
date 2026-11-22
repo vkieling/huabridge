@@ -1,0 +1,98 @@
+//! Errors at the Tauri command boundary.
+//!
+//! A command error reaches the webview as one string: `DataSourceError` in `src/data/source.ts`
+//! only carries a message, and the screens print it in their error panels. Messages never contain
+//! account ids, addresses, tokens or health values; the store and session strings that could are
+//! not forwarded verbatim.
+
+use serde::ser::{Serialize, Serializer};
+use thiserror::Error;
+
+/// A command failed.
+#[derive(Debug, Error, specta::Type)]
+pub enum CommandError {
+    /// The store rejected a read or write.
+    #[error("The local store could not be used: {0}")]
+    Store(String),
+    /// One area's cache file could not be read.
+    #[error("The cached {area} read could not be read: {detail}")]
+    Cache {
+        /// Area name.
+        area: String,
+        /// I/O or JSON failure.
+        detail: String,
+    },
+    /// The demo workspace could not be created.
+    #[error("The demo workspace could not be created: {0}")]
+    Demo(String),
+    /// The watch session failed.
+    #[error("The watch session failed: {0}")]
+    Session(String),
+    /// The account id is missing or malformed.
+    #[error("{0}")]
+    Account(String),
+    /// A pairing request needs the explicit confirmation the CLI requires.
+    #[error(
+        "Pairing needs the same-account confirmation. Tick the preflight box and press Pair again."
+    )]
+    ConfirmationRequired,
+    /// Pairing is unavailable in demo mode.
+    #[error(
+        "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."
+    )]
+    PairingDisabledInDemo,
+    /// A sync is already running.
+    #[error("A sync is already running. Wait for it to finish or cancel it.")]
+    SyncAlreadyRunning,
+    /// The requested area is not one the session knows.
+    #[error("Unknown area `{0}`.")]
+    UnknownArea(String),
+    /// The device address is not the one this app is set up for.
+    #[error("That watch is not the one this session read; connect it first.")]
+    UnknownDevice,
+    /// A timestamp or date could not be parsed.
+    #[error("The date `{0}` could not be read.")]
+    BadDate(String),
+    /// The Bluetooth helper is not available.
+    #[error("The Bluetooth helper could not be started: {0}")]
+    Helper(String),
+    /// The capability or device cache was empty for this area.
+    #[error("The {0} read has not been made for this watch.")]
+    NotRead(String),
+    /// The watch has no sleep record for that night.
+    #[error("No sleep record was stored for {0}.")]
+    SleepNightNotFound(String),
+}
+
+impl From<huawei_store::schema::StoreError> for CommandError {
+    fn from(error: huawei_store::schema::StoreError) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+impl From<huawei_store::records::RecordError> for CommandError {
+    fn from(error: huawei_store::records::RecordError) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+impl From<huawei_session::connect::ConnectError> for CommandError {
+    fn from(error: huawei_session::connect::ConnectError) -> Self {
+        Self::Session(error.to_string())
+    }
+}
+
+impl From<huawei_transport::TransportError> for CommandError {
+    fn from(error: huawei_transport::TransportError) -> Self {
+        Self::Helper(error.to_string())
+    }
+}
+
+impl Serialize for CommandError {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+/// Command result alias.
+pub type CommandResult<T> = Result<T, CommandError>;

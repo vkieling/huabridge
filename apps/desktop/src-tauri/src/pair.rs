@@ -1,0 +1,324 @@
+//! Pairing from the desktop app.
+//!
+//! The app runs the same flow as `huawei-fit pair --confirm-same-account-pair`: the caller must
+//! confirm the same-account pairing prompt, the on-watch warning is on the Connect screen before
+//! the button is enabled, and the session is opened with `SessionIntent::Pair(BindConsent::
+//! Confirmed)`. Pairing is disabled in demo mode; the simulator already carries a synthetic
+//! credential and must never be presented as if it had paired a real watch.
+
+use std::sync::Arc;
+
+use huawei_session::clock::SystemClock;
+use huawei_session::connect::{
+    BindConsent, ConnectOptions, ConnectStage, ProgressEvent, ProgressSink, SessionIntent,
+    connect_with,
+};
+use huawei_store::records::DeviceRecord;
+
+use crate::dto::{
+    ConnectionPhase, ConnectionSnapshot, PairOutcome, PairProgress, PairStage, TraceDirection,
+};
+use crate::error::{CommandError, CommandResult};
+use crate::opener::open_helper_transport;
+use crate::state::AppState;
+use crate::time;
+
+/// Receives pairing updates.
+pub trait PairObserver: Send + Sync {
+    /// One progress step.
+    fn pair_progress(&self, progress: &PairProgress);
+    /// One redacted trace line.
+    fn trace(&self, event: &crate::dto::TraceEvent);
+}
+
+/// Pairs the chosen watch.
+///
+/// # Errors
+///
+/// [`CommandError::ConfirmationRequired`] when `confirmed` is false, and the account, helper or
+/// credential errors the CLI reports. A refused pairing is returned as `ok: false` with the
+/// watch's message.
+pub async fn pair(
+    state: Arc<AppState>,
+    observer: Arc<dyn PairObserver>,
+    device_id: String,
+    confirmed: bool,
+) -> CommandResult<PairOutcome> {
+    if state.is_demo() {
+        return Ok(PairOutcome {
+            ok: false,
+            device_name: Some(crate::demo::DEMO_DEVICE_NAME.to_owned()),
+            message: Some(CommandError::PairingDisabledInDemo.to_string()),
+        });
+    }
+    if !confirmed {
+        return Err(CommandError::ConfirmationRequired);
+    }
+
+    let (_, current_name) = state.current_device();
+    let name = if current_name == "No watch" || current_name.is_empty() {
+        time::mask_address(&device_id)
+    } else {
+        current_name
+    };
+    let setup = state.session_setup(&device_id, &name)?;
+    let profile = setup.profile.clone();
+    state.select_device(&device_id, &name);
+    let started_at = time::now_iso();
+
+    // The shell polls `connection` after pairing; this is the snapshot it finds when the flow
+    // succeeds.
+    let connecting = ConnectionSnapshot {
+        phase: ConnectionPhase::Connecting,
+        device_id: Some(device_id.clone()),
+        device_name: name.clone(),
+        since: started_at,
+        detail: "Opening the Bluetooth link".to_owned(),
+        battery_percent: state.battery(),
+        charging: false,
+    };
+    state.set_connection(connecting);
+
+    emit(
+        &state,
+        observer.as_ref(),
+        PairStage::Discovering,
+        0.05,
+        "Finding the watch",
+        "Asking macOS for the paired device.",
+    );
+    emit(
+        &state,
+        observer.as_ref(),
+        PairStage::Selecting,
+        0.10,
+        "Checking the watch",
+        "Confirm Huawei Health is disconnected on the phone.",
+    );
+
+    let mut progress = PairSink {
+        state: Arc::clone(&state),
+        observer: Arc::clone(&observer),
+    };
+    let transport = match open_helper_transport(&device_id, crate::opener::LIVE_TIMEOUT).await {
+        Ok(transport) => transport,
+        Err(error) => {
+            return Ok(failed_outcome(
+                &state,
+                observer.as_ref(),
+                &name,
+                &error.to_string(),
+            ));
+        }
+    };
+
+    let options = ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
+        .with_device_address(&device_id)
+        .with_progress(&mut progress);
+
+    match connect_with(
+        transport,
+        &profile,
+        setup.credentials.as_ref(),
+        &setup.account,
+        options,
+    )
+    .await
+    {
+        Ok(session) => {
+            let _pairing_intent = session.pairing_intent();
+            let record = {
+                let mut record = DeviceRecord::new(device_id.clone());
+                record.name = Some(name.clone());
+                record.model = Some(profile.display_name.clone());
+                record.last_seen = Some(chrono::Utc::now().timestamp());
+                record
+            };
+            state.with_database(|database| {
+                database.upsert_device(&record)?;
+                Ok(())
+            })?;
+            emit(
+                &state,
+                observer.as_ref(),
+                PairStage::Done,
+                1.0,
+                "Ready to sync",
+                "The credential is stored. The watch can now be read.",
+            );
+            let connected = ConnectionSnapshot {
+                phase: ConnectionPhase::Connected,
+                device_id: Some(device_id),
+                device_name: name.clone(),
+                since: time::now_iso(),
+                detail: "Paired; the credential is stored".to_owned(),
+                battery_percent: state.battery(),
+                charging: false,
+            };
+            state.set_connection(connected);
+            Ok(PairOutcome {
+                ok: true,
+                device_name: Some(name),
+                message: None,
+            })
+        }
+        Err(error) => Ok(failed_outcome(
+            &state,
+            observer.as_ref(),
+            &name,
+            &error.to_string(),
+        )),
+    }
+}
+
+fn failed_outcome(
+    state: &AppState,
+    observer: &dyn PairObserver,
+    name: &str,
+    message: &str,
+) -> PairOutcome {
+    emit(
+        state,
+        observer,
+        PairStage::Failed,
+        1.0,
+        "Pairing failed",
+        message,
+    );
+    let failed = ConnectionSnapshot {
+        phase: ConnectionPhase::Failed,
+        device_id: None,
+        device_name: name.to_owned(),
+        since: time::now_iso(),
+        detail: message.to_owned(),
+        battery_percent: None,
+        charging: false,
+    };
+    state.set_connection(failed);
+    PairOutcome {
+        ok: false,
+        device_name: Some(name.to_owned()),
+        message: Some(message.to_owned()),
+    }
+}
+
+fn emit(
+    state: &AppState,
+    observer: &dyn PairObserver,
+    stage: PairStage,
+    fraction: f64,
+    title: &str,
+    detail: &str,
+) {
+    let progress = PairProgress {
+        stage,
+        fraction,
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+    };
+    let event = state.push_trace(crate::state::TraceLine {
+        direction: TraceDirection::Event,
+        area: "pair",
+        service: None,
+        command: None,
+        label: title.to_owned(),
+        length: None,
+        tags: Vec::new(),
+        keys: Vec::new(),
+    });
+    observer.trace(&event);
+    observer.pair_progress(&progress);
+}
+
+/// Translates the session's connect stages into the Connect screen's steps.
+struct PairSink {
+    state: Arc<AppState>,
+    observer: Arc<dyn PairObserver>,
+}
+
+impl PairSink {
+    fn step(&self, stage: PairStage, fraction: f64, title: &str, detail: &str) {
+        emit(
+            &self.state,
+            self.observer.as_ref(),
+            stage,
+            fraction,
+            title,
+            detail,
+        );
+    }
+}
+
+impl ProgressSink for PairSink {
+    fn event(&mut self, event: ProgressEvent) {
+        match event {
+            ProgressEvent::Started(ConnectStage::LinkParameters) => self.step(
+                PairStage::Connecting,
+                0.25,
+                "Open a Bluetooth link",
+                "Link parameters asked of the watch.",
+            ),
+            ProgressEvent::Started(ConnectStage::DeviceStatus) => self.step(
+                PairStage::Connecting,
+                0.30,
+                "Open a Bluetooth link",
+                "Device status read.",
+            ),
+            ProgressEvent::Started(ConnectStage::Negotiation) => self.step(
+                PairStage::Connecting,
+                0.35,
+                "Open a Bluetooth link",
+                "Security negotiated.",
+            ),
+            ProgressEvent::Finished(ConnectStage::Negotiation) => self.step(
+                PairStage::Connecting,
+                0.40,
+                "Open a Bluetooth link",
+                "The link is up.",
+            ),
+            ProgressEvent::Started(ConnectStage::Authenticating) => self.step(
+                PairStage::Authenticating,
+                0.50,
+                "Authenticate",
+                "Accept the confirmation on the watch; decline any reset or restore prompt.",
+            ),
+            ProgressEvent::Finished(ConnectStage::Authenticating) => self.step(
+                PairStage::Authenticating,
+                0.65,
+                "Authenticate",
+                "The watch accepted the authentication.",
+            ),
+            ProgressEvent::Started(ConnectStage::Capabilities) => self.step(
+                PairStage::Capabilities,
+                0.75,
+                "Read the feature list",
+                "Capability discovery.",
+            ),
+            ProgressEvent::Finished(ConnectStage::Capabilities) => self.step(
+                PairStage::Capabilities,
+                0.90,
+                "Read the feature list",
+                "The watch reported its services.",
+            ),
+            ProgressEvent::Started(ConnectStage::AccountSubmission) => self.step(
+                PairStage::Done,
+                0.95,
+                "Store the credential",
+                "Submitting the account id the CLI sends.",
+            ),
+            ProgressEvent::Finished(ConnectStage::AccountSubmission) => self.step(
+                PairStage::Done,
+                0.99,
+                "Store the credential",
+                "The watch answered the account command.",
+            ),
+            ProgressEvent::Finished(_) => {}
+            ProgressEvent::Failed { stage, .. } => self.step(
+                PairStage::Failed,
+                1.0,
+                "Pairing failed",
+                &format!("The session failed at {}.", stage.as_str()),
+            ),
+        }
+    }
+}

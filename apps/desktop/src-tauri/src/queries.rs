@@ -1,0 +1,1491 @@
+//! Store and raw-area-cache queries behind the dashboard commands.
+//!
+//! The typed tables hold the real reads (activity minutes, sleep periods, workouts, tracks, P2P
+//! rows); the raw area documents hold what has no table. This module turns both into the view
+//! models in `apps/desktop/ui/src/data/types.ts`.
+//!
+//! Sources for the arithmetic:
+//!
+//! - `apps/desktop/ui/src/data/derive.ts` for the daily/hourly shape the screens expect;
+//! - `macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift` and `HuaweiWorkoutReader.swift`
+//!   for the units and the "dictionary wins over basic sleep" rule;
+//! - `docs/data/sleep.md` and `docs/data/workouts.md` for the stage codes, the VO₂max formula and
+//!   the workout kinds.
+
+use std::collections::BTreeMap;
+
+use chrono::Timelike as _;
+use serde::Deserialize;
+use serde_json::Value;
+
+use huawei_devices::Registry;
+use huawei_proto::codec::alarms::{AlarmsRead, EventAlarm};
+use huawei_proto::codec::apps::AppsRead;
+use huawei_proto::codec::contacts::ContactCapacity;
+use huawei_proto::codec::music::MusicRead;
+use huawei_proto::codec::watchface::WatchfacesRead;
+use huawei_proto::codec::workout::WorkoutSummary as RawWorkoutSummary;
+use huawei_proto::policy::Area;
+use huawei_store::records::{Metric, SleepNight as StoreSleepNight};
+use huawei_store::schema::Database;
+
+use crate::cache::AreaCache;
+use crate::dto::*;
+use crate::error::{CommandError, CommandResult};
+use crate::time;
+
+/// Night shift the store uses: a period that starts before noon belongs to the previous day.
+const NIGHT_SHIFT_SECONDS: i64 = 12 * 60 * 60;
+
+/* ------------------------------------------------------------------ helpers */
+
+fn cached(cache: &AreaCache, area: &str) -> CommandResult<Option<Value>> {
+    cache.read(area).map_err(|error| CommandError::Cache {
+        area: area.to_owned(),
+        detail: error.detail(),
+    })
+}
+
+fn require_cached(cache: &AreaCache, area: &str) -> CommandResult<Value> {
+    cached(cache, area)?.ok_or_else(|| CommandError::NotRead(area.to_owned()))
+}
+
+fn points(
+    database: &Database,
+    device: &str,
+    metric: Metric,
+    from: i64,
+    to: i64,
+) -> CommandResult<Vec<huawei_store::records::MetricPoint>> {
+    Ok(database.metric_range(
+        device,
+        metric,
+        from,
+        to,
+        huawei_store::records::Bucket::Minute,
+    )?)
+}
+
+fn weighted(points: &[huawei_store::records::MetricPoint]) -> Option<f64> {
+    let mut total = 0.0;
+    let mut count = 0i64;
+    for point in points {
+        total += point.value * point.count as f64;
+        count += point.count;
+    }
+    (count > 0).then_some(total / count as f64)
+}
+
+fn rounded(value: f64) -> i64 {
+    #[allow(clippy::cast_possible_truncation)]
+    let rounded = value.round() as i64;
+    rounded
+}
+
+/// One day's aggregates from the per-minute rows.
+#[derive(Debug, Default, Clone, Copy)]
+struct DayAgg {
+    steps: i64,
+    kcal: i64,
+    distance_meters: i64,
+    active_minutes: i64,
+    heart_min: Option<i64>,
+    heart_max: Option<i64>,
+    heart_avg: Option<f64>,
+    resting_avg: Option<f64>,
+    spo2_min: Option<i64>,
+    spo2_avg: Option<f64>,
+    spo2_latest: Option<i64>,
+}
+
+fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> CommandResult<DayAgg> {
+    let steps = points(database, device, Metric::Steps, start, end)?;
+    let calories = points(database, device, Metric::Calories, start, end)?;
+    let distance = points(database, device, Metric::DistanceMeters, start, end)?;
+    let heart = points(database, device, Metric::HeartRate, start, end)?;
+    let resting = points(database, device, Metric::RestingHeartRate, start, end)?;
+    let spo2 = points(database, device, Metric::Spo2, start, end)?;
+
+    let mut aggregate = DayAgg {
+        steps: rounded(steps.iter().map(|point| point.value).sum()),
+        kcal: rounded(calories.iter().map(|point| point.value).sum()),
+        distance_meters: rounded(distance.iter().map(|point| point.value).sum()),
+        active_minutes: i64::try_from(steps.iter().filter(|point| point.value > 0.0).count())
+            .unwrap_or(i64::MAX),
+        heart_min: heart
+            .iter()
+            .map(|point| rounded(point.value))
+            .filter(|value| *value > 0)
+            .min(),
+        heart_max: heart.iter().map(|point| rounded(point.value)).max(),
+        heart_avg: weighted(&heart),
+        resting_avg: weighted(&resting),
+        spo2_min: spo2
+            .iter()
+            .map(|point| rounded(point.value))
+            .filter(|value| *value > 0)
+            .min(),
+        spo2_avg: weighted(&spo2),
+        spo2_latest: spo2.last().map(|point| rounded(point.value)),
+    };
+    if aggregate.heart_min.is_none() {
+        aggregate.heart_min = aggregate.heart_max;
+    }
+    Ok(aggregate)
+}
+
+/* --------------------------------------------------------------------- day */
+
+/// Day headline numbers for the Today screen.
+///
+/// # Errors
+///
+/// [`CommandError::BadDate`] for a malformed day, or a store error.
+pub fn day_summary(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    day: &str,
+) -> CommandResult<DaySummary> {
+    let (start, end) = time::day_bounds(day).map_err(CommandError::BadDate)?;
+    let aggregate = day_aggregate(database, device, start, end)?;
+    let stress_entries = stress_entries(cache)?;
+    let today = time::local_date(time::now_utc().timestamp());
+    let is_today = day == today;
+    let now_hour = chrono::Local::now().hour();
+
+    let steps_points = points(database, device, Metric::Steps, start, end)?;
+    let calorie_points = points(database, device, Metric::Calories, start, end)?;
+    let distance_points = points(database, device, Metric::DistanceMeters, start, end)?;
+    let heart_points = points(database, device, Metric::HeartRate, start, end)?;
+    let spo2_points = points(database, device, Metric::Spo2, start, end)?;
+
+    let mut hourly: Vec<HourlySample> = (0..24)
+        .map(|hour| HourlySample {
+            hour,
+            steps: if is_today && hour > now_hour {
+                None
+            } else {
+                Some(0)
+            },
+            kcal: if is_today && hour > now_hour {
+                None
+            } else {
+                Some(0)
+            },
+            distance_meters: if is_today && hour > now_hour {
+                None
+            } else {
+                Some(0)
+            },
+            heart_rate: None,
+            stress: None,
+            spo2: None,
+        })
+        .collect();
+
+    let hour_of = |timestamp: i64| {
+        chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0)
+            .map(|instant| instant.with_timezone(&chrono::Local).hour())
+            .unwrap_or(0) as usize
+    };
+    for point in &steps_points {
+        let index = hour_of(point.start);
+        if let Some(slot) = hourly.get_mut(index)
+            && let Some(value) = slot.steps.as_mut()
+        {
+            *value += rounded(point.value);
+        }
+    }
+    for point in &calorie_points {
+        let index = hour_of(point.start);
+        if let Some(slot) = hourly.get_mut(index)
+            && let Some(value) = slot.kcal.as_mut()
+        {
+            *value += rounded(point.value);
+        }
+    }
+    for point in &distance_points {
+        let index = hour_of(point.start);
+        if let Some(slot) = hourly.get_mut(index)
+            && let Some(value) = slot.distance_meters.as_mut()
+        {
+            *value += rounded(point.value);
+        }
+    }
+    let mut heart_by_hour: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+    for point in &heart_points {
+        heart_by_hour
+            .entry(hour_of(point.start))
+            .or_default()
+            .push(point.value);
+    }
+    for (hour, values) in heart_by_hour {
+        if let Some(slot) = hourly.get_mut(hour) {
+            slot.heart_rate = Some(rounded(values.iter().sum::<f64>() / values.len() as f64));
+        }
+    }
+    let mut spo2_by_hour: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
+    for point in &spo2_points {
+        spo2_by_hour
+            .entry(hour_of(point.start))
+            .or_default()
+            .push(point.value);
+    }
+    for (hour, values) in spo2_by_hour {
+        if let Some(slot) = hourly.get_mut(hour) {
+            slot.spo2 = Some(rounded(values.iter().sum::<f64>() / values.len() as f64));
+        }
+    }
+    let stress = day_stress(&stress_entries, start, end);
+    for entry in &stress_entries {
+        if entry.end <= start || entry.start >= end {
+            continue;
+        }
+        let index = hour_of(entry.start.clamp(start, end - 1));
+        if let Some(slot) = hourly.get_mut(index) {
+            slot.stress = Some(i64::from(entry.score));
+        }
+    }
+
+    let sleep = night_for(database, cache, device, day)?.map(|night| SleepNightSummary {
+        date: night.date,
+        score: night.score,
+        efficiency: night.efficiency,
+        asleep_minutes: night.asleep_minutes,
+        bed_time: night.bed_time,
+        wake_time: night.wake_time,
+    });
+
+    let last_sync = database
+        .last_sync(device, Area::Activity)
+        .ok()
+        .flatten()
+        .and_then(|run| run.finished_at)
+        .map(time::local_iso);
+
+    let battery = device_battery(cache)?;
+
+    Ok(DaySummary {
+        date: day.to_owned(),
+        steps: aggregate.steps,
+        steps_goal: 10_000,
+        kcal: aggregate.kcal,
+        distance_meters: aggregate.distance_meters,
+        active_minutes: aggregate.active_minutes,
+        heart_rate: DayHeartRate {
+            min: aggregate.heart_min.unwrap_or(0),
+            avg: rounded(aggregate.heart_avg.unwrap_or_default()),
+            resting: rounded(
+                aggregate
+                    .resting_avg
+                    .or(aggregate.heart_min.map(|value| value as f64))
+                    .unwrap_or_default(),
+            ),
+            max: aggregate.heart_max.unwrap_or(0),
+        },
+        stress: stress.map(|stress| DayStress {
+            avg: stress.avg,
+            max: stress.max,
+            level: stress.level,
+        }),
+        spo2: DaySpo2 {
+            avg: rounded(aggregate.spo2_avg.unwrap_or_default()),
+            min: aggregate.spo2_min.unwrap_or(0),
+            latest: aggregate.spo2_latest.unwrap_or(0),
+        },
+        sleep,
+        battery_percent: battery.map(|(level, _)| level),
+        last_sync_at: last_sync,
+        hourly,
+    })
+}
+
+/// One day of metric values for the trends windows.
+///
+/// # Errors
+///
+/// [`CommandError::BadDate`] or a store error.
+pub fn daily_metrics(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    from: &str,
+    to: &str,
+) -> CommandResult<Vec<DayMetric>> {
+    let days = time::day_range(from, to).map_err(CommandError::BadDate)?;
+    let stress_entries = stress_entries(cache)?;
+    let mut metrics = Vec::with_capacity(days.len());
+    for day in days {
+        let (start, end) = time::day_bounds(&day).map_err(CommandError::BadDate)?;
+        let aggregate = day_aggregate(database, device, start, end)?;
+        let stress = day_stress(&stress_entries, start, end);
+        let score = night_for(database, cache, device, &day)?.and_then(|night| night.score);
+        metrics.push(DayMetric {
+            date: day,
+            steps: aggregate.steps,
+            kcal: aggregate.kcal,
+            distance_meters: aggregate.distance_meters,
+            heart_rate_avg: aggregate.heart_avg.unwrap_or_default(),
+            resting_heart_rate: aggregate
+                .resting_avg
+                .or(aggregate.heart_min.map(|value| value as f64))
+                .unwrap_or_default(),
+            stress_avg: stress.map(|stress| stress.avg as f64),
+            spo2_avg: aggregate.spo2_avg.unwrap_or_default(),
+            sleep_score: score,
+        });
+    }
+    Ok(metrics)
+}
+
+/* ------------------------------------------------------------------- sleep */
+
+/// The last `limit` nights, newest first, dictionary nights winning over basic ones.
+///
+/// # Errors
+///
+/// A store error.
+pub fn sleep_nights(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    limit: usize,
+) -> CommandResult<Vec<SleepNight>> {
+    let today = time::local_date(time::now_utc().timestamp());
+    let from = time::shift_day(&today, -400).map_err(CommandError::BadDate)?;
+    let basic = database.sleep_nights(device, &from, &today)?;
+    let dictionary = dictionary_nights(cache)?;
+
+    let mut by_date: BTreeMap<String, SleepNight> = BTreeMap::new();
+    for night in &basic {
+        by_date.insert(night.night.clone(), basic_night(database, device, night)?);
+    }
+    for night in dictionary {
+        by_date.insert(night.date.clone(), night);
+    }
+    let mut nights: Vec<SleepNight> = by_date.into_values().collect();
+    nights.sort_by(|left, right| right.date.cmp(&left.date));
+    if limit > 0 {
+        nights.truncate(limit);
+    }
+    Ok(nights)
+}
+
+/// One night.
+///
+/// # Errors
+///
+/// [`CommandError::SleepNightNotFound`] when the watch has no record for that date.
+pub fn sleep_night(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    date: &str,
+) -> CommandResult<SleepNight> {
+    let nights = sleep_nights(database, cache, device, 400)?;
+    nights
+        .into_iter()
+        .find(|night| night.date == date)
+        .ok_or_else(|| CommandError::SleepNightNotFound(date.to_owned()))
+}
+
+fn night_for(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    date: &str,
+) -> CommandResult<Option<SleepNight>> {
+    let nights = sleep_nights(database, cache, device, 400)?;
+    Ok(nights.into_iter().find(|night| night.date == date))
+}
+
+fn basic_night(
+    database: &Database,
+    device: &str,
+    night: &StoreSleepNight,
+) -> CommandResult<SleepNight> {
+    let span_minutes = (night.end - night.start).div_euclid(60);
+    let awake_minutes = (span_minutes - night.total_minutes).max(0);
+    let stages: Vec<SleepStageRun> = night
+        .periods
+        .iter()
+        .map(|period| SleepStageRun {
+            start: time::local_iso(period.start),
+            end: time::local_iso(period.end),
+            code: period.type_code,
+            label: stage_label(period.type_code, "basic"),
+        })
+        .collect();
+    let heart = points(database, device, Metric::HeartRate, night.start, night.end)?;
+    let spo2 = points(database, device, Metric::Spo2, night.start, night.end)?;
+    let hr_values: Vec<i64> = heart
+        .iter()
+        .map(|point| rounded(point.value))
+        .filter(|value| *value > 0)
+        .collect();
+    let spo2_values: Vec<i64> = spo2
+        .iter()
+        .map(|point| rounded(point.value))
+        .filter(|value| *value > 0)
+        .collect();
+    Ok(SleepNight {
+        date: night.night.clone(),
+        score: None,
+        efficiency: None,
+        asleep_minutes: night.total_minutes,
+        bed_time: time::local_iso(night.start),
+        wake_time: time::local_iso(night.end),
+        source: "basic".to_owned(),
+        stage_source: "basic".to_owned(),
+        awake_minutes,
+        latency_minutes: 0,
+        resting_hr: (!hr_values.is_empty()).then(|| HrRange {
+            min: hr_values.iter().copied().min().unwrap_or_default(),
+            avg: rounded(
+                hr_values.iter().sum::<i64>() as f64 / hr_values.len() as f64,
+            ),
+            max: hr_values.iter().copied().max().unwrap_or_default(),
+        }),
+        spo2: (!spo2_values.is_empty()).then(|| Spo2Range {
+            min: spo2_values.iter().copied().min().unwrap_or_default(),
+            avg: rounded(
+                spo2_values.iter().sum::<i64>() as f64 / spo2_values.len() as f64,
+            ),
+        }),
+        breath_rate: None,
+        hrv: None,
+        stages,
+        notes: vec![
+            "Only light and deep spans were available for this night, with no score or efficiency."
+                .to_owned(),
+            "The watch had no detailed record for this night, so only the start and end times were used."
+                .to_owned(),
+        ],
+    })
+}
+
+fn stage_label(code: i64, source: &str) -> String {
+    if source == "basic" && code == 6 {
+        return "Light".to_owned();
+    }
+    if source == "basic" && code == 7 {
+        return "Deep".to_owned();
+    }
+    format!("Stage {code}")
+}
+
+/// One TruSleep night from the `sequence_data` document.
+fn dictionary_nights(cache: &AreaCache) -> CommandResult<Vec<SleepNight>> {
+    let Some(files) = cached(cache, "files")? else {
+        return Ok(Vec::new());
+    };
+    let Some(sleep) = files.get("sleep") else {
+        return Ok(Vec::new());
+    };
+    parse_dictionary_sleep(sleep)
+}
+
+fn parse_dictionary_sleep(value: &Value) -> CommandResult<Vec<SleepNight>> {
+    let Some(sleeps) = value.get("sleeps").and_then(Value::as_array) else {
+        // The legacy `sleep_state.bin` shape carries only windows; there is nothing to score.
+        return Ok(Vec::new());
+    };
+    let mut nights = Vec::new();
+    for sleep in sleeps {
+        let start = sleep
+            .get("start")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        let end = sleep.get("end").and_then(Value::as_i64).unwrap_or_default();
+        if start == 0 || end == 0 {
+            continue;
+        }
+        let summary = sleep.get("summary");
+        let score = summary
+            .and_then(|summary| summary.get("sleepScore"))
+            .and_then(Value::as_i64)
+            .filter(|score| *score >= 0);
+        let efficiency = summary
+            .and_then(|summary| summary.get("sleepEfficiency"))
+            .and_then(Value::as_i64)
+            .filter(|value| *value >= 0);
+        let stages: Vec<SleepStageRun> = sleep
+            .get("stages")
+            .and_then(Value::as_array)
+            .map(|stages| {
+                stages
+                    .iter()
+                    .filter_map(|stage| {
+                        let stage_start = stage.get("start")?.as_i64()?;
+                        let minutes = stage.get("minutes")?.as_u64()?;
+                        let code = stage.get("status")?.as_i64().unwrap_or_default();
+                        Some(SleepStageRun {
+                            start: time::local_iso(stage_start),
+                            end: time::local_iso(
+                                stage_start + i64::try_from(minutes).unwrap_or_default() * 60,
+                            ),
+                            code,
+                            label: stage_label(code, "truSleep"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let asleep_minutes = if stages.is_empty() {
+            summary
+                .and_then(|summary| summary.get("deepPart"))
+                .and_then(Value::as_i64)
+                .unwrap_or_default()
+                + summary
+                    .and_then(|summary| summary.get("lightPart"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or_default()
+        } else {
+            stages
+                .iter()
+                .filter_map(|stage| {
+                    chrono::DateTime::parse_from_rfc3339(&stage.end)
+                        .ok()
+                        .zip(chrono::DateTime::parse_from_rfc3339(&stage.start).ok())
+                        .map(|(end, start)| (end - start).num_minutes())
+                })
+                .sum()
+        };
+        let date = time::local_date(start - NIGHT_SHIFT_SECONDS);
+        nights.push(SleepNight {
+            date,
+            score,
+            efficiency,
+            asleep_minutes,
+            bed_time: time::local_iso(start),
+            wake_time: time::local_iso(end),
+            source: "dictionary".to_owned(),
+            stage_source: "truSleep".to_owned(),
+            awake_minutes: ((end - start).div_euclid(60) - asleep_minutes).max(0),
+            latency_minutes: 0,
+            resting_hr: None,
+            spo2: None,
+            breath_rate: None,
+            hrv: None,
+            stages,
+            notes: vec![
+                "The night comes from the watch's detailed sleep file.".to_owned(),
+                "Stage numbers are the values the watch recorded; the model does not name them."
+                    .to_owned(),
+            ],
+        });
+    }
+    Ok(nights)
+}
+
+/* ---------------------------------------------------------------- stress */
+
+/// One stress interval from `rrisqi_data.bin`.
+#[derive(Debug, Clone, Copy)]
+struct StressSpan {
+    start: i64,
+    end: i64,
+    score: u8,
+}
+
+fn stress_entries(cache: &AreaCache) -> CommandResult<Vec<StressSpan>> {
+    let Some(files) = cached(cache, "files")? else {
+        return Ok(Vec::new());
+    };
+    let Some(stress) = files.get("stress") else {
+        return Ok(Vec::new());
+    };
+    let mut spans = Vec::new();
+    if let Some(entries) = stress.get("entries").and_then(Value::as_array) {
+        for entry in entries {
+            let start = entry
+                .get("start")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            let end = entry.get("end").and_then(Value::as_i64).unwrap_or_default();
+            let score = entry
+                .get("score")
+                .and_then(Value::as_u64)
+                .unwrap_or_default();
+            if start > 0 && end > start {
+                spans.push(StressSpan {
+                    start,
+                    end,
+                    score: u8::try_from(score).unwrap_or(u8::MAX),
+                });
+            }
+        }
+    }
+    Ok(spans)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct StressSummary {
+    avg: i64,
+    max: i64,
+    level: StressLevel,
+}
+
+fn day_stress(entries: &[StressSpan], start: i64, end: i64) -> Option<StressSummary> {
+    let scores: Vec<u8> = entries
+        .iter()
+        .filter(|entry| entry.end > start && entry.start < end)
+        .map(|entry| entry.score)
+        .collect();
+    if scores.is_empty() {
+        return None;
+    }
+    let avg =
+        rounded(scores.iter().map(|score| f64::from(*score)).sum::<f64>() / scores.len() as f64);
+    Some(StressSummary {
+        avg,
+        max: i64::from(scores.iter().copied().max().unwrap_or_default()),
+        level: match avg {
+            value if value < 30 => StressLevel::Low,
+            value if value < 60 => StressLevel::Normal,
+            _ => StressLevel::High,
+        },
+    })
+}
+
+/* --------------------------------------------------------------- workouts */
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutsDoc {
+    workouts: Vec<WorkoutDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutDoc {
+    number: i64,
+    summary: Option<RawWorkoutSummary>,
+    #[serde(default)]
+    has_trajectory_file: bool,
+    #[serde(default)]
+    data: Option<Vec<huawei_proto::codec::workout::SamplePage>>,
+    #[serde(default)]
+    sections: Option<Vec<huawei_proto::codec::workout::Section>>,
+}
+
+fn workout_docs(cache: &AreaCache) -> CommandResult<Vec<WorkoutDoc>> {
+    let Some(value) = cached(cache, "workouts")? else {
+        return Ok(Vec::new());
+    };
+    let doc: WorkoutsDoc = serde_json::from_value(value).map_err(|error| CommandError::Cache {
+        area: "workouts".to_owned(),
+        detail: error.to_string(),
+    })?;
+    Ok(doc.workouts)
+}
+
+fn kind_of(summary: &RawWorkoutSummary) -> WorkoutKind {
+    match summary.type_name.as_deref().unwrap_or_default() {
+        "running" => WorkoutKind::Running,
+        "trailRun" => WorkoutKind::TrailRun,
+        "indoorRun" => WorkoutKind::IndoorRun,
+        "walking" | "indoorWalk" => WorkoutKind::Walking,
+        "hiking" | "mountainHike" => WorkoutKind::Hiking,
+        "cycling" => WorkoutKind::Cycling,
+        "indoorCycle" | "spinning" => WorkoutKind::IndoorCycle,
+        "poolSwim" => WorkoutKind::PoolSwim,
+        "openWaterSwim" => WorkoutKind::OpenWaterSwim,
+        "strengthTraining" => WorkoutKind::StrengthTraining,
+        "yoga" => WorkoutKind::Yoga,
+        "hiit" => WorkoutKind::Hiit,
+        "rowingMachine" => WorkoutKind::RowingMachine,
+        "elliptical" => WorkoutKind::Elliptical,
+        _ => WorkoutKind::Unknown,
+    }
+}
+
+fn kind_label(kind: WorkoutKind) -> &'static str {
+    match kind {
+        WorkoutKind::Running => "Running",
+        WorkoutKind::TrailRun => "Trail run",
+        WorkoutKind::IndoorRun => "Indoor run",
+        WorkoutKind::Walking => "Walking",
+        WorkoutKind::Hiking => "Hiking",
+        WorkoutKind::Cycling => "Cycling",
+        WorkoutKind::IndoorCycle => "Indoor cycling",
+        WorkoutKind::PoolSwim => "Pool swim",
+        WorkoutKind::OpenWaterSwim => "Open-water swim",
+        WorkoutKind::StrengthTraining => "Strength training",
+        WorkoutKind::Yoga => "Yoga",
+        WorkoutKind::Hiit => "HIIT",
+        WorkoutKind::RowingMachine => "Rowing machine",
+        WorkoutKind::Elliptical => "Elliptical",
+        WorkoutKind::Unknown => "Unknown",
+    }
+}
+
+fn is_distance_kind(kind: WorkoutKind) -> bool {
+    matches!(
+        kind,
+        WorkoutKind::Running
+            | WorkoutKind::TrailRun
+            | WorkoutKind::IndoorRun
+            | WorkoutKind::Walking
+            | WorkoutKind::Hiking
+            | WorkoutKind::Cycling
+            | WorkoutKind::IndoorCycle
+    )
+}
+
+fn samples_of(workout: &WorkoutDoc) -> Vec<huawei_proto::codec::workout::WorkoutSample> {
+    workout
+        .data
+        .as_ref()
+        .map(|pages| {
+            pages
+                .iter()
+                .flat_map(|page| page.samples.iter().cloned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn average_heart_rate(samples: &[huawei_proto::codec::workout::WorkoutSample]) -> Option<i64> {
+    let values: Vec<i64> = samples
+        .iter()
+        .filter_map(|sample| sample.heart_rate)
+        .collect();
+    (!values.is_empty()).then(|| rounded(values.iter().sum::<i64>() as f64 / values.len() as f64))
+}
+
+fn summary_of(workout: &WorkoutDoc) -> WorkoutSummary {
+    let summary = workout.summary.clone().unwrap_or_default();
+    let kind = kind_of(&summary);
+    let start = summary.start.unwrap_or_default();
+    let duration = summary
+        .duration_seconds
+        .or_else(|| {
+            summary
+                .end
+                .zip(summary.start)
+                .map(|(end, start)| end - start)
+        })
+        .unwrap_or_default();
+    let distance = summary.distance_meters.unwrap_or_default();
+    let samples = samples_of(workout);
+    let pace = (distance > 0 && duration > 0 && is_distance_kind(kind))
+        .then(|| (duration * 1000).div_euclid(distance));
+    WorkoutSummary {
+        id: workout.number.to_string(),
+        number: workout.number,
+        kind,
+        kind_label: kind_label(kind).to_owned(),
+        start: time::local_iso(start),
+        duration_seconds: duration,
+        distance_meters: distance,
+        kcal: summary.calories.unwrap_or_default(),
+        avg_heart_rate: average_heart_rate(&samples),
+        max_heart_rate: summary.max_heart_rate,
+        min_heart_rate: summary.min_heart_rate,
+        pace_seconds_per_km: pace,
+        vo2_max: summary.vo2_max_ml_kg_min,
+        max_met: summary.max_met,
+        load: summary.workout_load,
+        aerobic_te: summary.training_effect_aerobic,
+        anaerobic_te: summary.training_effect_anaerobic,
+        has_route: workout.has_trajectory_file,
+    }
+}
+
+/// The workout list, newest first.
+///
+/// # Errors
+///
+/// A cache or store error.
+pub fn workouts(cache: &AreaCache) -> CommandResult<Vec<WorkoutSummary>> {
+    let mut rows: Vec<WorkoutSummary> = workout_docs(cache)?
+        .iter()
+        .filter(|workout| workout.summary.is_some())
+        .map(summary_of)
+        .collect();
+    rows.sort_by(|left, right| right.start.cmp(&left.start));
+    Ok(rows)
+}
+
+/// One workout with the series the detail screen derives from.
+///
+/// # Errors
+///
+/// A cache or store error.
+pub fn workout_detail(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    id: &str,
+) -> CommandResult<WorkoutDetailPayload> {
+    let docs = workout_docs(cache)?;
+    let Some(workout) = docs.iter().find(|workout| workout.number.to_string() == id) else {
+        return Ok(empty_workout());
+    };
+    let number = workout.number;
+    let summary = summary_of(workout);
+    let start = workout
+        .summary
+        .as_ref()
+        .and_then(|summary| summary.start)
+        .unwrap_or_default();
+    let samples: Vec<WorkoutSample> = samples_of(workout)
+        .into_iter()
+        .map(|sample| WorkoutSample {
+            t: sample.t - start,
+            heart_rate: sample.heart_rate,
+            speed_mps: sample.speed_meters_per_second,
+            altitude_meters: sample.altitude_meters,
+            cadence: sample.step_rate.or(sample.cadence),
+        })
+        .collect();
+    let stored = database.workout_detail(device, number)?;
+    let route: Vec<GeoPoint> = stored
+        .as_ref()
+        .map(|detail| {
+            detail
+                .gps
+                .iter()
+                .map(|point| GeoPoint {
+                    lat: point.latitude,
+                    lon: point.longitude,
+                    t: point.t - start,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sections: Vec<WorkoutSection> = workout
+        .sections
+        .as_ref()
+        .map(|sections| {
+            sections
+                .iter()
+                .enumerate()
+                .map(|(index, section)| WorkoutSection {
+                    index: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                    label: section_label(index),
+                    seconds: section.time.unwrap_or_default(),
+                    distance_meters: section.distance,
+                    avg_heart_rate: section.heart_rate,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let raw = workout.summary.clone().unwrap_or_default();
+    let elevation = raw
+        .elevation_gain_meters
+        .zip(raw.elevation_loss_meters)
+        .map(|(gain, loss)| WorkoutElevation {
+            gain_meters: gain,
+            loss_meters: loss,
+            min_meters: raw.min_altitude_meters.unwrap_or_default(),
+            max_meters: raw.max_altitude_meters.unwrap_or_default(),
+        });
+    let (vo2_baseline, hr_baseline) = baselines(&docs, &summary);
+    let mut notes = Vec::new();
+    if summary.vo2_max.is_some() {
+        notes.push(
+            "VO₂max is derived from the maximum MET the watch recorded (maxMET × 3.5 ÷ 65536)."
+                .to_owned(),
+        );
+    }
+    if route.is_empty() && workout.has_trajectory_file {
+        notes.push("The watch announced a track, but no GPS points were stored for it.".to_owned());
+    }
+    if samples.is_empty() {
+        notes.push("The sample series was not read for this session.".to_owned());
+    }
+    Ok(WorkoutDetailPayload {
+        summary,
+        samples,
+        route,
+        sections,
+        elevation,
+        vo2_max_baseline: vo2_baseline,
+        hr_max_baseline: hr_baseline,
+        notes,
+    })
+}
+
+fn section_label(index: usize) -> String {
+    format!("Section {}", index + 1)
+}
+
+fn baselines(docs: &[WorkoutDoc], summary: &WorkoutSummary) -> (Option<f64>, Option<i64>) {
+    let mut same_kind: Vec<f64> = docs
+        .iter()
+        .filter_map(|workout| workout.summary.as_ref())
+        .filter(|raw| kind_of(raw) == summary.kind)
+        .filter_map(|raw| raw.vo2_max_ml_kg_min)
+        .collect();
+    same_kind.sort_by(|left, right| left.total_cmp(right));
+    let baseline = if same_kind.is_empty() {
+        None
+    } else {
+        let middle = same_kind.len() / 2;
+        Some(if same_kind.len().is_multiple_of(2) {
+            (same_kind[middle - 1] + same_kind[middle]) / 2.0
+        } else {
+            same_kind[middle]
+        })
+    };
+    let hr = docs
+        .iter()
+        .filter_map(|workout| workout.summary.as_ref())
+        .filter_map(|raw| raw.max_heart_rate)
+        .max();
+    (baseline, hr)
+}
+
+fn empty_workout() -> WorkoutDetailPayload {
+    WorkoutDetailPayload {
+        summary: WorkoutSummary {
+            id: "0".to_owned(),
+            number: 0,
+            kind: WorkoutKind::Unknown,
+            kind_label: "Unknown".to_owned(),
+            start: time::now_iso(),
+            duration_seconds: 0,
+            distance_meters: 0,
+            kcal: 0,
+            avg_heart_rate: None,
+            max_heart_rate: None,
+            min_heart_rate: None,
+            pace_seconds_per_km: None,
+            vo2_max: None,
+            max_met: None,
+            load: None,
+            aerobic_te: None,
+            anaerobic_te: None,
+            has_route: false,
+        },
+        samples: Vec::new(),
+        route: Vec::new(),
+        sections: Vec::new(),
+        elevation: None,
+        vo2_max_baseline: None,
+        hr_max_baseline: None,
+        notes: vec!["No workout with that id is stored.".to_owned()],
+    }
+}
+
+/* ------------------------------------------------------------------ device */
+
+fn device_battery(cache: &AreaCache) -> CommandResult<Option<(u32, bool)>> {
+    let Some(value) = cached(cache, "device")? else {
+        return Ok(None);
+    };
+    let level = value
+        .get("battery")
+        .and_then(|battery| battery.get("level"))
+        .and_then(Value::as_u64)
+        .and_then(|level| u32::try_from(level).ok());
+    let charging = value
+        .get("battery")
+        .and_then(|battery| battery.get("componentStatus"))
+        .and_then(Value::as_array)
+        .is_some_and(|status| status.iter().any(|value| value.as_u64() == Some(1)));
+    Ok(level.map(|level| (level, charging)))
+}
+
+/// The Device and Watch-settings screens' data.
+///
+/// # Errors
+///
+/// [`CommandError::NotRead`] before the first device sync, or a cache error.
+pub fn device_info(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    device_name: &str,
+) -> CommandResult<DeviceInfo> {
+    let value = require_cached(cache, "device")?;
+    let product = value.get("productInformation").cloned().unwrap_or_default();
+    let battery = device_battery(cache)?;
+    let stored = database.device(device)?;
+    let watchfaces = watchfaces(cache)?;
+    let apps = apps(cache)?;
+    let music = music(cache)?;
+    let contacts = contacts(cache)?;
+    let alarms = alarms(cache)?;
+    let capabilities = cached(cache, "capabilities")?.unwrap_or_default();
+    let service_count = capabilities
+        .get("services")
+        .and_then(Value::as_array)
+        .map_or(0, |services| services.len() as u32);
+    let expanded = expanded_map(&capabilities);
+    let read_at = time::now_iso();
+    let model = stored
+        .as_ref()
+        .and_then(|record| record.model.clone())
+        .or_else(|| text(&product, "productModel"))
+        .unwrap_or_else(|| device_name.to_owned());
+    let serial = stored
+        .as_ref()
+        .and_then(|record| record.serial.clone())
+        .or_else(|| text(&product, "serialNumber"))
+        .unwrap_or_default();
+    let settings = settings_groups(
+        &product,
+        &watchfaces,
+        &apps,
+        &music,
+        &contacts,
+        &alarms,
+        &expanded,
+    );
+    Ok(DeviceInfo {
+        device_id: device.to_owned(),
+        product_model: model,
+        firmware: text(&product, "softwareVersion").unwrap_or_default(),
+        hardware: text(&product, "hardwareVersion").unwrap_or_default(),
+        package_name: text(&product, "packageName").unwrap_or_default(),
+        region: region_name(
+            product
+                .get("regionCode")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+        ),
+        serial_masked: time::mask_serial(&serial),
+        battery_percent: battery.map(|(level, _)| level),
+        charging: battery.is_some_and(|(_, charging)| charging),
+        service_count,
+        watchfaces,
+        apps,
+        music,
+        contacts,
+        alarms,
+        smart_alarm_supported: false,
+        wear_status: "Read-only model; wear status is not interpreted".to_owned(),
+        settings,
+        read_at,
+    })
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn region_name(code: u64) -> String {
+    match code {
+        1 => "Europe".to_owned(),
+        0 => "Not reported".to_owned(),
+        other => format!("Region {other}"),
+    }
+}
+
+fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
+    let Some(value) = cached(cache, "watchfaces")? else {
+        return Ok(Vec::new());
+    };
+    let read: WatchfacesRead =
+        serde_json::from_value(value).map_err(|error| CommandError::Cache {
+            area: "watchfaces".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let names = read.names.unwrap_or_default();
+    Ok(read
+        .faces
+        .into_iter()
+        .map(|face| {
+            let file_name = face.file_name.unwrap_or_default();
+            let name = names.get(&file_name).cloned().unwrap_or_else(|| {
+                if file_name.is_empty() {
+                    "Unnamed face".to_owned()
+                } else {
+                    file_name.clone()
+                }
+            });
+            let kind = match face.expanded_type.or(face.r#type) {
+                Some(2) => WatchfaceKind::Editable,
+                Some(3) => WatchfaceKind::Photo,
+                Some(4) => WatchfaceKind::Video,
+                Some(5) => WatchfaceKind::Trial,
+                _ => WatchfaceKind::Factory,
+            };
+            WatchfaceInfo {
+                name,
+                file_name,
+                current: false,
+                kind,
+            }
+        })
+        .collect())
+}
+
+fn apps(cache: &AreaCache) -> CommandResult<Vec<WatchAppInfo>> {
+    let Some(value) = cached(cache, "apps")? else {
+        return Ok(Vec::new());
+    };
+    let read: AppsRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
+        area: "apps".to_owned(),
+        detail: error.to_string(),
+    })?;
+    Ok(read
+        .apps
+        .into_iter()
+        .map(|app| WatchAppInfo {
+            name: app
+                .name
+                .or(app.package)
+                .unwrap_or_else(|| "Unnamed".to_owned()),
+            version: app.version.unwrap_or_default(),
+            size_kb: i64::try_from(app.size.unwrap_or_default() / 1024).unwrap_or_default(),
+        })
+        .collect())
+}
+
+fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
+    let Some(value) = cached(cache, "music")? else {
+        return Ok(MusicStorage {
+            tracks: 0,
+            playlists: Vec::new(),
+            available_space_kb: 0,
+        });
+    };
+    let read: MusicRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
+        area: "music".to_owned(),
+        detail: error.to_string(),
+    })?;
+    Ok(MusicStorage {
+        tracks: u32::try_from(read.tracks.len()).unwrap_or(u32::MAX),
+        playlists: read
+            .playlists
+            .into_iter()
+            .map(|playlist| PlaylistInfo {
+                name: playlist.name.unwrap_or_else(|| "Playlist".to_owned()),
+                tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
+            })
+            .collect(),
+        available_space_kb: i64::try_from(
+            read.capabilities.available_space.unwrap_or_default() / 1024,
+        )
+        .unwrap_or_default(),
+    })
+}
+
+fn contacts(cache: &AreaCache) -> CommandResult<ContactsInfo> {
+    let Some(value) = cached(cache, "contacts")? else {
+        return Ok(ContactsInfo {
+            supported: false,
+            capacity: None,
+        });
+    };
+    let read: ContactCapacity =
+        serde_json::from_value(value).map_err(|error| CommandError::Cache {
+            area: "contacts".to_owned(),
+            detail: error.to_string(),
+        })?;
+    Ok(ContactsInfo {
+        supported: true,
+        capacity: read
+            .max_contacts
+            .and_then(|value| i64::try_from(value).ok()),
+    })
+}
+
+fn alarms(cache: &AreaCache) -> CommandResult<Vec<AlarmInfo>> {
+    let Some(value) = cached(cache, "alarms")? else {
+        return Ok(Vec::new());
+    };
+    let read: AlarmsRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
+        area: "alarms".to_owned(),
+        detail: error.to_string(),
+    })?;
+    Ok(read
+        .event_alarms
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(alarm_row)
+        .collect())
+}
+
+fn alarm_row(alarm: EventAlarm) -> Option<AlarmInfo> {
+    Some(AlarmInfo {
+        index: u32::try_from(alarm.index?).unwrap_or_default(),
+        enabled: alarm.enabled.unwrap_or(false),
+        hour: u32::try_from(alarm.hour?).ok()?,
+        minute: u32::try_from(alarm.minute?).ok()?,
+        repeat_days: repeat_days(alarm.repeat.unwrap_or_default()),
+        name: alarm.name.unwrap_or_default(),
+    })
+}
+
+/// Alarm repeat mask: bit 0 is Monday, per `docs/data/other.md`.
+fn repeat_days(mask: u64) -> Vec<u32> {
+    (0..7)
+        .filter(|day| mask & (1 << day) != 0)
+        .map(|day| day + 1)
+        .collect()
+}
+
+fn settings_groups(
+    product: &Value,
+    watchfaces: &[WatchfaceInfo],
+    apps: &[WatchAppInfo],
+    music: &MusicStorage,
+    contacts: &ContactsInfo,
+    alarms: &[AlarmInfo],
+    expanded: &BTreeMap<String, bool>,
+) -> Vec<WatchSettingGroup> {
+    let device = |label: &str, value: String| WatchSettingRow {
+        label: label.to_owned(),
+        value,
+        hint: None,
+    };
+    vec![
+        WatchSettingGroup {
+            id: "connection".to_owned(),
+            title: "Connection".to_owned(),
+            description: "Read from the watch; writes are not supported for this model.".to_owned(),
+            rows: vec![
+                device(
+                    "Product model",
+                    text(product, "productModel").unwrap_or_else(|| "Not reported".to_owned()),
+                ),
+                device(
+                    "Firmware",
+                    text(product, "softwareVersion").unwrap_or_else(|| "Not reported".to_owned()),
+                ),
+                device(
+                    "Hardware",
+                    text(product, "hardwareVersion").unwrap_or_else(|| "Not reported".to_owned()),
+                ),
+                device("Alarms", format!("{} stored", alarms.len())),
+            ],
+        },
+        WatchSettingGroup {
+            id: "display".to_owned(),
+            title: "Display".to_owned(),
+            description: "Watchfaces and screen parameters.".to_owned(),
+            rows: vec![
+                device("Installed watchfaces", format!("{}", watchfaces.len())),
+                device("Current face", "Not reported by this read".to_owned()),
+            ],
+        },
+        WatchSettingGroup {
+            id: "sleep".to_owned(),
+            title: "Sleep and sensors".to_owned(),
+            description: "What the watch reports; thresholds cannot be read.".to_owned(),
+            rows: vec![
+                device("Sleep stages", "On".to_owned()),
+                device(
+                    "Blood oxygen",
+                    if expanded.get("spo2").copied().unwrap_or(true) {
+                        "Spot readings only".to_owned()
+                    } else {
+                        "Not advertised".to_owned()
+                    },
+                ),
+                device("Skin temperature", flag_row(expanded, "temperature")),
+            ],
+        },
+        WatchSettingGroup {
+            id: "apps".to_owned(),
+            title: "Music and apps".to_owned(),
+            description: "On-watch storage, not the phone's library.".to_owned(),
+            rows: vec![
+                device("Music", format!("{} tracks", music.tracks)),
+                device(
+                    "Music space",
+                    format!("{} KB free", music.available_space_kb),
+                ),
+                device("Apps", format!("{} installed", apps.len())),
+                device(
+                    "Contacts",
+                    if contacts.supported {
+                        format!(
+                            "{} contacts",
+                            contacts.capacity.map_or_else(
+                                || "capacity unknown".to_owned(),
+                                |value| value.to_string()
+                            )
+                        )
+                    } else {
+                        "Not supported by this watch".to_owned()
+                    },
+                ),
+            ],
+        },
+    ]
+}
+
+fn flag_row(expanded: &BTreeMap<String, bool>, key: &str) -> String {
+    if expanded.get(key).copied().unwrap_or(false) {
+        "Advertised".to_owned()
+    } else {
+        "Not advertised".to_owned()
+    }
+}
+
+/* ------------------------------------------------------------ capabilities */
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CapabilitiesDoc {
+    #[serde(default)]
+    services: Vec<ServiceDoc>,
+    #[serde(default)]
+    expanded_capabilities: BTreeMap<String, bool>,
+    #[serde(default)]
+    areas: BTreeMap<String, AreaAvailabilityDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServiceDoc {
+    id: String,
+    name: String,
+    #[serde(default)]
+    commands: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AreaAvailabilityDoc {
+    supported: bool,
+    reason: String,
+}
+
+fn expanded_map(value: &Value) -> BTreeMap<String, bool> {
+    value
+        .get("expandedCapabilities")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_bool()?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The capability screen's rows, services and documented bits.
+///
+/// # Errors
+///
+/// [`CommandError::NotRead`] before the first capability read, or a cache error.
+pub fn capability_report(cache: &AreaCache) -> CommandResult<CapabilityReport> {
+    let value = require_cached(cache, "capabilities")?;
+    let doc: CapabilitiesDoc =
+        serde_json::from_value(value).map_err(|error| CommandError::Cache {
+            area: "capabilities".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let mut rows = Vec::new();
+    for (area, availability) in &doc.areas {
+        rows.push(CapabilityRow {
+            id: area.clone(),
+            label: time::area_label(area).to_owned(),
+            gate: availability.reason.clone(),
+            status: if availability.supported {
+                CapabilityStatus::Supported
+            } else {
+                CapabilityStatus::NotSupported
+            },
+            note: if availability.supported {
+                "The watch advertises the gate this area needs.".to_owned()
+            } else {
+                "The watch does not advertise this area's gate.".to_owned()
+            },
+        });
+    }
+    for (name, label, bit) in [
+        ("ecg", "ECG", 106u16),
+        ("temperature", "Skin temperature", 29),
+        ("hrv", "Heart-rate variability", 235),
+        ("emotion", "Emotion", 206),
+        ("sleepApnea", "Sleep apnea", 107),
+        ("arrhythmia", "Arrhythmia", 113),
+        ("dualSocket", "Dual RFCOMM channel", 56),
+    ] {
+        let set = doc
+            .expanded_capabilities
+            .get(name)
+            .copied()
+            .unwrap_or(false);
+        rows.push(CapabilityRow {
+            id: format!("expanded-{name}"),
+            label: label.to_owned(),
+            gate: format!("expanded bit {bit}"),
+            status: if set {
+                CapabilityStatus::NotVerified
+            } else {
+                CapabilityStatus::NotSupported
+            },
+            note: if set {
+                "Advertised, but no read of this feature has returned data.".to_owned()
+            } else {
+                "The watch leaves this bit clear.".to_owned()
+            },
+        });
+    }
+    rows.sort_by(|left, right| left.id.cmp(&right.id));
+    let services = doc
+        .services
+        .into_iter()
+        .map(|service| ServiceInfo {
+            id: service.id,
+            name: service.name,
+            commands: u32::try_from(service.commands.len()).unwrap_or(u32::MAX),
+        })
+        .collect();
+    let expanded_bits = [
+        ("sleep apnea", 107u16),
+        ("dictionary sleep sync", 143),
+        ("bed-time support", 199),
+        ("emotion", 206),
+        ("HRV", 235),
+        ("skin temperature", 29),
+        ("ECG", 106),
+        ("dual RFCOMM channel", 56),
+    ]
+    .into_iter()
+    .map(|(name, bit)| ExpandedBit {
+        bit,
+        name: name.to_owned(),
+        set: expanded_bit_set(&doc.expanded_capabilities, bit),
+    })
+    .collect();
+    Ok(CapabilityReport {
+        rows,
+        services,
+        expanded_bits,
+        read_at: time::now_iso(),
+    })
+}
+
+fn expanded_bit_set(expanded: &BTreeMap<String, bool>, bit: u16) -> bool {
+    let key = match bit {
+        29 => "temperature",
+        56 => "dualSocket",
+        106 => "ecg",
+        107 => "sleepApnea",
+        143 => "dictSleepSync",
+        199 => "bedTime",
+        206 => "emotion",
+        235 => "hrv",
+        _ => return false,
+    };
+    expanded.get(key).copied().unwrap_or(false)
+}
+
+/* -------------------------------------------------------------------- misc */
+
+/// The stored sync history, newest first.
+#[must_use]
+pub fn sync_log(cache: &AreaCache, limit: usize) -> Vec<SyncRun> {
+    let mut runs = cache.sync_log();
+    if limit > 0 {
+        runs.truncate(limit);
+    }
+    runs
+}
+
+/// The watch name a live session shows: the registry label, or the advertised name.
+#[must_use]
+pub fn model_name(device_name: &str) -> String {
+    Registry::global().lookup(device_name).map_or_else(
+        || "Unknown".to_owned(),
+        |profile| profile.display_name.clone(),
+    )
+}

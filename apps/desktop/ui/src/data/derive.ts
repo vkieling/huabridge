@@ -30,7 +30,7 @@ export interface DayMetric {
   distanceMeters: number;
   heartRateAvg: number;
   restingHeartRate: number;
-  stressAvg: number;
+  stressAvg: number | null;
   spo2Avg: number;
   sleepScore: number | null;
 }
