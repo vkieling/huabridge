@@ -25,7 +25,7 @@ step "cargo test --workspace"
 cargo test --workspace
 
 if [ -f macos/Package.swift ]; then
-    step "swift test (macos/, frozen reference)"
+    step "swift test (macos/, Bluetooth helper)"
     ( cd macos && swift test )
 fi
 

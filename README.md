@@ -1,9 +1,9 @@
 # HuaweiFitCLI
 
 Cross-platform desktop and command-line access to Huawei watches. The protocol is implemented
-in Rust (`crates/`, `apps/`); the original macOS Swift CLI is kept in `macos/` as a frozen,
-read-only reference and as the macOS Bluetooth Classic helper. The Watch Fit 4 is the first and
-only verified model.
+in Rust (`crates/`, `apps/`); `macos/` holds the macOS Bluetooth Classic helper. The Watch Fit 4
+is the first and only verified model. The original Swift CLI was removed once Rust reached
+parity; its sources are recoverable from git history (`git show e8412f6^:macos/...`).
 
 ## Layout
 
@@ -18,7 +18,7 @@ only verified model.
 | `crates/test-fixtures` | loader for `fixtures/*.json` |
 | `apps/cli` | `huawei-fit` |
 | `apps/desktop` | Tauri 2 shell and React UI |
-| `macos/` | frozen Swift package: `HuaweiWatchCore`, `HuaweiWatchData`, `HuaweiWatchMacBT`, `HuaweiFitCLI`, tests |
+| `macos/` | macOS Bluetooth helper: `HuaweiWatchMacBT` byte transport and the `HuaweiBTHelper` NDJSON process |
 | `docs/` | protocol, data, architecture and porting documentation |
 
 `docs/architecture.md` has the crate graph, the contract types and the lane ownership table.
@@ -37,26 +37,19 @@ cargo build -p huawei-desktop
 `scripts/check.sh` runs every offline gate: `cargo fmt --check`, clippy with `-D warnings`, all
 Rust tests, `swift test` in `macos/`, and the UI install/build/lint. It never connects to a watch.
 
-The Swift reference still builds and tests on its own:
+The Swift Bluetooth helper builds and tests on its own:
 
 ```sh
 cd macos
 swift test
 ```
 
-## Swift CLI (frozen reference)
+## Bluetooth helper
 
-The Swift `huawei-fit` executable still works for live macOS debugging. Live commands must run
-from the app wrapper, because the bundle carries the Bluetooth usage description macOS requires;
-`swift run` against the watch is not representative:
-
-```sh
-macos/scripts/build-app.sh
-macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
-```
-
-The wrapper is produced at `macos/.build/HuaweiFitCLI.app`. The Swift sources are frozen: port
-changes to Rust instead of editing them.
+`macos/` contains only the macOS Bluetooth Classic helper: `HuaweiWatchMacBT` (IOBluetooth device
+lookup, scan, SDP and RFCOMM byte transport) and the `HuaweiBTHelper` NDJSON process that the Rust
+CLI spawns. It contains no Huawei protocol code. `macos/scripts/build-helper.sh` builds and prints
+the release binary; `scripts/build-cli-app.sh` bundles it next to the Rust CLI.
 
 ## Safety notes
 
@@ -77,14 +70,13 @@ changes to Rust instead of editing them.
   masked ID.
 - `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, never
   retries, and stores the watch credential in a `0600` file only after the watch's HiChain proofs
-  verify. Keychain is used only for the one-time `credentials migrate` of older builds. Accept an
-  on-watch pairing confirmation; decline any reset or restore prompt.
+  verify. Accept an on-watch pairing confirmation; decline any reset or restore prompt.
 - Re-enable phone Bluetooth after testing and verify Huawei Health reconnects.
 
 ## Commands
 
-`apps/cli` is the Rust `huawei-fit`, with the Swift CLI's commands, options, output shapes and
-safety prompts plus an offline `--sim` switch. Build the macOS app wrapper (Rust CLI + Swift
+`apps/cli` is the Rust `huawei-fit`, with the retired Swift CLI's commands, options, output shapes
+and safety prompts plus an offline `--sim` switch. Build the macOS app wrapper (Rust CLI + Swift
 Bluetooth helper, ad-hoc signed, with the Bluetooth usage description) with:
 
 ```sh
@@ -93,7 +85,8 @@ target/HuaweiFit.app/Contents/MacOS/huawei-fit doctor
 ```
 
 The same binary runs straight from Cargo. Apart from `pair`, every command is read-only; live
-commands must run from the app wrapper in the same way as the Swift CLI:
+commands must run from the app wrapper because the bundle carries the Bluetooth usage description
+macOS requires:
 
 ```sh
 cargo run -p huawei-fit -- doctor
@@ -125,8 +118,9 @@ the token it issues belongs to that instance; to exercise `fetch --sim` across r
 `HUAWEI_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
 simulator's documented `authToken`).
 
-`credentials migrate` stays Swift-only: it imports records from the macOS Keychain, which only the
-frozen Swift CLI still reads. The Rust CLI prints a pointer to it.
+`credentials status` prints the credential-file path and slot names. The file store is the only
+credential source; the Swift-only Keychain import (`credentials migrate`) was removed with the
+Swift CLI.
 
 Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
 only). `fetch` authenticates with the stored credential, never binds and never submits the
@@ -150,7 +144,7 @@ account; each area gets its own connection and a short pause.
 | `p2p` | skin temperature, HRV, emotion, sleep apnea (capability-gated) |
 | `all` | every area above |
 
-Each Swift run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files).
+Each run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files).
 `samples/` is git-ignored: it contains personal health data and device identifiers. Use
 `--since`/`--until` (`YYYY-MM-DD`, ISO 8601 or `7d`), `--max-records`, `--no-workout-samples`
 and `--ecg-samples` to bound a fetch. The terminal summary shows counts only; `--json` prints

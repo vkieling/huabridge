@@ -1,9 +1,10 @@
 # Architecture
 
 This repository holds one implementation of the Huawei watch protocol with several front ends:
-a Rust workspace (`crates/`, `apps/`), the frozen Swift reference package (`macos/`) and the
+a Rust workspace (`crates/`, `apps/`), the macOS Bluetooth Classic helper (`macos/`) and the
 shared documentation and fixtures. The watch is reached over Bluetooth Classic RFCOMM (Bluetooth
-Low Energy later); nothing in this document requires a watch to build or test.
+Low Energy later); nothing in this document requires a watch to build or test. The original Swift
+CLI was removed in commit `e8412f6`; `docs/porting-map.md` keeps its map as history.
 
 ## Layout
 
@@ -24,8 +25,8 @@ apps/
   cli/                     `huawei-fit` (Rust), parity with the Swift CLI plus `--sim`
   desktop/src-tauri/       Tauri 2 commands and events over session + store
   desktop/ui/              React + TypeScript + Vite + Tailwind
-macos/                     frozen Swift reference: HuaweiWatchCore, HuaweiWatchData,
-                           HuaweiWatchMacBT, HuaweiFitCLI, tests
+macos/                     macOS Bluetooth helper: HuaweiWatchMacBT (IOBluetooth transport) and
+                           HuaweiBTHelper (NDJSON process)
 fixtures/                  synthetic test vectors (Phase 0b)
 docs/                      protocol and data documentation
 scripts/check.sh           every offline gate in one command
@@ -72,8 +73,10 @@ Why the split:
   dependency set provides `zeroize`.
 - Every ported function has a doc comment naming its Swift and Java sources.
 - JSON for the CLI and UI keeps the Swift key names (camelCase) so outputs can be diffed.
-- The Swift package in `macos/` is a **frozen reference**: read it, port it, do not change it.
-  It is retired once Rust parity has been verified against a real watch.
+- `macos/` holds only the Bluetooth helper (`HuaweiWatchMacBT`, `HuaweiBTHelper`) and its tests.
+  It contains no Huawei protocol code. The Swift CLI was removed once Rust parity was verified
+  against a real watch, in commit `e8412f6`; the sources stay recoverable with
+  `git show e8412f6^:macos/...`.
 
 ## Protocol contracts
 
@@ -287,9 +290,10 @@ belong to the named lane; shared files are owned by the coordinator.
 
 ## Tests
 
-- `swift test` in `macos/` runs the frozen reference suite offline (81 tests before the move).
+- `swift test` in `macos/` runs the Bluetooth helper's suite offline.
 - `cargo test --workspace` runs the Rust unit tests, including the ported `ProtocolTests`
-  cases and the policy refusal tests.
+  cases, the policy refusal tests and the simulator conformance checks
+  (`crates/huawei-proto/tests/sim_conformance.rs`).
 - `scripts/check.sh` runs both, plus formatting, clippy with `-D warnings`, and the UI build and
   lint. It never connects to a watch.
 - Fixtures in `fixtures/` are ground truth. A disagreement with a fixture means the code is

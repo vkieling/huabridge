@@ -92,14 +92,13 @@ pub fn print_failure(error: &CliError, json: bool) {
 /// `pair`, `diagnose` and `fetch` are the Swift ones, unchanged.
 #[must_use]
 pub fn usage() -> String {
-    let mut text = String::from(
+    String::from(
         "\
 Huawei Fit 4 CLI
 
 Usage:
   huawei-fit account status [--json]
   huawei-fit credentials status [--device address] [--json]
-  huawei-fit credentials migrate --device <address> [--json]
   huawei-fit diagnose --device <address>
   huawei-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
          areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all
@@ -125,11 +124,7 @@ fetch reads health data with the stored credential (never binds) and writes samp
 Dates accept YYYY-MM-DD, ISO 8601, or a day offset such as 7d.
 Cancel any unexpected pairing/transfer/reset prompt.
 ",
-    );
-    text.push_str(
-        "The Swift CLI still owns `credentials migrate` (Keychain import); this build points at it.\n",
-    );
-    text
+    )
 }
 
 #[cfg(test)]
@@ -143,7 +138,6 @@ mod tests {
         for command in [
             "account status",
             "credentials status",
-            "credentials migrate",
             "diagnose",
             "fetch <area>",
             "pair",

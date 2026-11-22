@@ -5,8 +5,10 @@ the results are stored. Everything here is read-only with respect to health reco
 writes are the protocol acknowledgements the watch requires (see [files.md](files.md) and
 [p2p.md](p2p.md)).
 
-The implementation lives in `macos/Sources/HuaweiWatchData` (the Rust port lives in
-`crates/huawei-proto/src/codec` and `crates/huawei-session/src/areas`):
+The implementation lives in `crates/huawei-proto/src/codec` and
+`crates/huawei-session/src/areas`. The table keeps the retired Swift readers those ports came
+from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sources/...`); see
+`docs/porting-map.md` for the full mapping.
 
 | File | Protocol | Purpose |
 |---|---|---|
@@ -21,7 +23,7 @@ The implementation lives in `macos/Sources/HuaweiWatchData` (the Rust port lives
 | `HuaweiFileParsers.swift` | — | `sequence_data`, stress, ECG, GPS, PDR parsers |
 | `HuaweiFileReader.swift` | `2C`/`0A` | sleep/stress/ECG/workout-file orchestration |
 | `HuaweiP2PReader.swift` | `34` | data dictionary (temperature, HRV, emotion, apnea) |
-| `HuaweiWatchDataFetcher.swift` | — | area dispatch, capability summary |
+| the data fetcher (retired Swift reader) | — | area dispatch, capability summary |
 
 ## Command
 
@@ -40,8 +42,8 @@ huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 requires `pair` to have succeeded once. Live commands must run through the app bundle:
 
 ```sh
-macos/scripts/build-app.sh
-macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
+scripts/build-cli-app.sh
+target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
 ```
 
 Options:

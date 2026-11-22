@@ -5,8 +5,14 @@ and which Gadgetbridge Java files are its spec. Production paths are relative to
 the Gadgetbridge root is
 `app/src/main/java/nodomain/freeyourgadget/gadgetbridge/` in `~/code/Gadgetbridge`.
 
-The rule from `AGENTS.md` still holds: Swift wins only where `docs/fit4-connection-flow.md` or
+The rule from `AGENTS.md` still holds: Swift won only where `docs/fit4-connection-flow.md` or
 `docs/data/fit4-observed.md` documents real-watch behaviour; otherwise Gadgetbridge is the spec.
+With the Swift sources gone, Gadgetbridge plus the Fit 4 docs are the spec.
+
+The Swift sources listed below were removed in commit `e8412f6` ("Retire the Swift CLI and keep
+only the Bluetooth helper"). `git show e8412f6^:macos/Sources/<file>` (or
+`git show e8412f6^:macos/Tests/<file>`) shows the original. The table is kept as history; the rows
+marked **still in tree** are the macOS Bluetooth helper that remains.
 
 ## Production sources
 
@@ -43,7 +49,8 @@ The rule from `AGENTS.md` still holds: Swift wins only where `docs/fit4-connecti
 | `HuaweiWatchData/HuaweiP2PReader.swift` | `crates/huawei-proto/src/codec/p2p.rs` | C3 | `service/devices/huawei/HuaweiP2PDataDictionarySyncService.java`, `p2p/HuaweiBaseP2PService.java`, `packets/P2P.java` |
 | `HuaweiWatchData/HuaweiWatchData.swift` | `crates/huawei-session/src/{fetch.rs,areas/mod.rs}` | Session-2 | — (Swift-only area enum and options) |
 | `HuaweiWatchData/HuaweiWatchDataFetcher.swift` | `crates/huawei-session/src/areas/mod.rs` | Session-2 | `HuaweiSupportProvider.java` (initialization order and gates) |
-| `HuaweiWatchMacBT/BluetoothClient.swift` | `crates/huawei-transport/src/swift_helper/{protocol,process}.rs`, `macos/Sources/HuaweiBTHelper/` | F, E | — (macOS IOBluetooth only) |
+| `HuaweiWatchMacBT/BluetoothClient.swift` **still in tree** | `crates/huawei-transport/src/swift_helper/{protocol,process}.rs`, `macos/Sources/HuaweiBTHelper/` | F, E | — (macOS IOBluetooth only) |
+| `macos/Sources/HuaweiBTHelper/**` **still in tree** | `crates/huawei-transport/src/swift_helper/**` | E | — (NDJSON helper, `docs/helper-protocol.md`) |
 | `HuaweiFitCLI/CommandLine.swift` | `apps/cli/src/{main,commands,output}.rs` | P | — |
 | `HuaweiFitCLI/main.swift` | `apps/cli/src/main.rs` | P | — |
 | `HuaweiFitCLI/PairingClient.swift` | `apps/cli/src/{commands,backend}.rs` | P | `HuaweiBRSupport.java` (intent selection) |
@@ -62,7 +69,7 @@ The rule from `AGENTS.md` still holds: Swift wins only where `docs/fit4-connecti
 | `macos/Tests/HuaweiFitCLITests/AuthenticationCoordinatorTests.swift` | `crates/huawei-session/src/connect.rs`, `crates/huawei-sim/src/auth/` | Session-1, S1 | `HuaweiSupportProvider.java` |
 | `macos/Tests/HuaweiFitCLITests/AccountSourceTests.swift` | `crates/huawei-session/src/account.rs` | Session-1 | — |
 | `macos/Tests/HuaweiFitCLITests/FileCredentialStoreTests.swift` | `crates/huawei-store/src/credential_file.rs` | G | — |
-| `macos/Tests/HuaweiFitCLITests/BluetoothDiscoveryTests.swift` | `crates/huawei-transport/src/mock.rs` | F | — |
+| `macos/Tests/HuaweiWatchMacBTTests/BluetoothDiscoveryTests.swift` **still in tree** | `crates/huawei-transport/src/mock.rs` (Swift side now covers only the SDP lifecycle) | F | — |
 | `macos/Tests/HuaweiFitCLITests/DataReaderTests.swift` | `crates/huawei-sim/src/areas/`, `crates/huawei-proto/src/codec/` | S2a, S2b, C1–C4 | the per-area request/packet files above |
 | `macos/Tests/HuaweiFitCLITests/SessionAndMockTests.swift` | `crates/huawei-sim/src/{auth,engine,scenario}.rs` | S1, S3 | `HuaweiSupportProvider.java` |
 | `macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift` | `crates/huawei-sim/src/auth/` | S1 | `HiChainPakeUtils.java` (peer side) |

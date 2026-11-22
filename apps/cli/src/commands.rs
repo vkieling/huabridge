@@ -484,15 +484,15 @@ pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Resul
     Ok(())
 }
 
-/// `credentials status` / `credentials migrate`.
+/// `credentials status`.
 ///
-/// Port of `CLI.runCredentials` (`macos/Sources/HuaweiFitCLI/CommandLine.swift`). `migrate` needs
-/// the macOS Keychain, which only the frozen Swift CLI reads, so it prints a pointer there.
+/// Port of the `status` half of `CLI.runCredentials`
+/// (`macos/Sources/HuaweiFitCLI/CommandLine.swift`). The Swift-only `migrate` action (Keychain
+/// import) was removed with the Swift CLI; the file store is the only credential source now.
 ///
 /// # Errors
 ///
-/// [`CliError::Usage`] for an unknown action; the credential-file failure for `status`;
-/// [`CliError::Failure`] for `migrate`.
+/// [`CliError::Usage`] for an unknown action; [`CliError::Failure`] for a credential-file failure.
 pub fn credentials(action: &str, device: Option<&str>, json: bool) -> Result<(), CliError> {
     match action {
         "status" => {
@@ -525,17 +525,8 @@ pub fn credentials(action: &str, device: Option<&str>, json: bool) -> Result<(),
             });
             Ok(())
         }
-        "migrate" => {
-            if device.is_none() {
-                return Err(CliError::usage("credentials migrate requires --device"));
-            }
-            Err(CliError::failure(
-                "`credentials migrate` imports old Keychain records and is still Swift-only; run \
-                 `swift run huawei-fit credentials migrate --device <address>` in macos/",
-            ))
-        }
         other => Err(CliError::usage(format!(
-            "credentials requires status or migrate, not {other}"
+            "credentials requires status, not {other}"
         ))),
     }
 }

@@ -533,22 +533,6 @@ fn account_status_reports_a_missing_value_without_failing() {
 }
 
 #[test]
-fn credentials_migrate_points_at_the_swift_cli() {
-    let home = TempHome::new("credentials-migrate");
-    let output = command(&home)
-        .args(["credentials", "migrate", "--device", ADDRESS])
-        .output()
-        .expect("run credentials migrate");
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Swift-only"), "{stderr}");
-    assert!(
-        stderr.contains("swift run huawei-fit credentials migrate"),
-        "{stderr}"
-    );
-}
-
-#[test]
 fn unknown_area_and_reversed_window_are_usage_errors() {
     let home = TempHome::new("usage");
     home.seed_credential();
