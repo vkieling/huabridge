@@ -9,7 +9,7 @@
 //! kinds only, and the helper's stderr is kept in a bounded tail that is returned to the caller
 //! rather than printed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -696,16 +696,46 @@ impl Discovery for SwiftHelperDiscovery {
 }
 
 fn device_refs(devices: Vec<DeviceInfo>) -> Vec<DeviceRef> {
-    devices
-        .into_iter()
-        .map(|device| DeviceRef {
-            address: device.address,
-            name: device.name,
-            kind: match device.kind {
-                protocol::WireDeviceKind::Classic => DeviceKind::Classic,
-                protocol::WireDeviceKind::Le => DeviceKind::Le,
-            },
-        })
+    deduplicate_devices(
+        devices
+            .into_iter()
+            .map(|device| DeviceRef {
+                address: device.address,
+                name: device.name,
+                kind: match device.kind {
+                    protocol::WireDeviceKind::Classic => DeviceKind::Classic,
+                    protocol::WireDeviceKind::Le => DeviceKind::Le,
+                },
+            })
+            .collect(),
+    )
+}
+
+/// Collapses the macOS duplicate device objects for one dual-mode watch.
+///
+/// The 2026-11-22 live run saw `IOBluetoothDevice.pairedDevices()` return the Fit 4 twice, with
+/// the same address and name, because macOS keeps one object per transport family. The helper
+/// forwards that list verbatim, so the client deduplicates for the CLI and the desktop app. The
+/// first occurrence wins, the incoming order is kept, and two entries are the same device when
+/// their upper-case hex digits match (`aa-bb-…` and `AA:BB:…` compare equal). A later entry never
+/// contributes its name, so differing names are not merged.
+fn deduplicate_devices(devices: Vec<DeviceRef>) -> Vec<DeviceRef> {
+    let mut seen = HashSet::with_capacity(devices.len());
+    let mut unique = Vec::with_capacity(devices.len());
+    for device in devices {
+        if seen.insert(address_digits(&device.address)) {
+            unique.push(device);
+        }
+    }
+    unique
+}
+
+/// Upper-case hex digits of an address, the comparison rule of the Swift helper and the CLI.
+fn address_digits(address: &str) -> String {
+    address
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .flat_map(char::to_uppercase)
         .collect()
 }
 
@@ -846,5 +876,80 @@ mod tests {
     fn durations_saturate_instead_of_wrapping() {
         assert_eq!(duration_millis(Duration::from_millis(1500)), 1500);
         assert_eq!(duration_millis(Duration::MAX), u64::MAX);
+    }
+
+    fn device(address: &str, name: Option<&str>, kind: DeviceKind) -> DeviceRef {
+        DeviceRef {
+            address: address.to_owned(),
+            name: name.map(str::to_owned),
+            kind,
+        }
+    }
+
+    #[test]
+    fn duplicate_device_objects_are_collapsed_to_the_first() {
+        let devices = vec![
+            device(
+                "AA:BB:CC:DD:EE:FF",
+                Some("HUAWEI WATCH FIT 4-E4E"),
+                DeviceKind::Classic,
+            ),
+            device(
+                "AA:BB:CC:DD:EE:FF",
+                Some("HUAWEI WATCH FIT 4-E4E"),
+                DeviceKind::Classic,
+            ),
+        ];
+        assert_eq!(
+            deduplicate_devices(devices.clone()),
+            vec![devices[0].clone()]
+        );
+    }
+
+    #[test]
+    fn addresses_compare_on_their_hex_digits() {
+        let devices = vec![
+            device("aa-bb-cc-dd-ee-ff", Some("first"), DeviceKind::Classic),
+            device("AA:BB:CC:DD:EE:FF", Some("second"), DeviceKind::Classic),
+        ];
+        assert_eq!(
+            deduplicate_devices(devices),
+            vec![device(
+                "aa-bb-cc-dd-ee-ff",
+                Some("first"),
+                DeviceKind::Classic
+            )]
+        );
+    }
+
+    #[test]
+    fn deduplication_keeps_the_incoming_order() {
+        let first = device("AA:BB:CC:DD:EE:FF", Some("first"), DeviceKind::Classic);
+        let second = device("11:22:33:44:55:66", Some("second"), DeviceKind::Le);
+        let third = device("77:88:99:AA:BB:CC", Some("third"), DeviceKind::Classic);
+        let devices = vec![
+            first.clone(),
+            second.clone(),
+            first.clone(),
+            third.clone(),
+            second.clone(),
+        ];
+        assert_eq!(deduplicate_devices(devices), vec![first, second, third]);
+    }
+
+    #[test]
+    fn a_duplicate_with_a_different_name_keeps_the_first_name() {
+        let devices = vec![
+            device("AA:BB:CC:DD:EE:FF", Some("first name"), DeviceKind::Classic),
+            device("AA:BB:CC:DD:EE:FF", Some("second name"), DeviceKind::Le),
+        ];
+        assert_eq!(
+            deduplicate_devices(devices),
+            vec![device(
+                "AA:BB:CC:DD:EE:FF",
+                Some("first name"),
+                DeviceKind::Classic
+            )]
+        );
     }
 }

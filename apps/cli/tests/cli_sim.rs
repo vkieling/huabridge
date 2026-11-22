@@ -114,6 +114,7 @@ fn probe_sends_one_query_and_capture_never_overwrites() {
             "serviceUUID"
         ]
     );
+    assert_eq!(value["device"], "HUAWEI WATCH FIT 4");
     assert_eq!(value["crcValid"], true);
     assert_eq!(value["authenticated"], false);
     assert_eq!(value["healthDataSynced"], false);
