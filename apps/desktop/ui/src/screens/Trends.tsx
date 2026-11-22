@@ -354,8 +354,8 @@ function RestingHrBlock({ series }: { series: MetricSeries }) {
         reference={series.average !== null ? { value: series.average, label: "30-day mean" } : null}
       />
       <p className="note-text">
-        Resting heart rate comes from the watch's own resting value for the day. A day without a full night is
-        left blank rather than filled from the average.
+        Resting heart rate comes from the watch's own resting value for the day. A day without one is
+        left blank rather than filled from the minute minimum.
       </p>
     </div>
   );

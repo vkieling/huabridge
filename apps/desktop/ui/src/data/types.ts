@@ -98,7 +98,13 @@ export interface DaySummary {
   kcal: number;
   distanceMeters: number;
   activeMinutes: number;
-  heartRate: { min: number; avg: number; resting: number; max: number };
+  /** Null when the day has no heart-rate sample; the card prints — rather than 0 bpm. */
+  heartRate: {
+    min: number | null;
+    avg: number | null;
+    resting: number | null;
+    max: number | null;
+  };
   /** Null when the watch's stress file was not parsed; never a fabricated zero. */
   stress: { avg: number; max: number; level: "low" | "normal" | "high" } | null;
   spo2: { avg: number; min: number; latest: number };

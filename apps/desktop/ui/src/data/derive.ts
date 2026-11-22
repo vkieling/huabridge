@@ -28,8 +28,10 @@ export interface DayMetric {
   steps: number;
   kcal: number;
   distanceMeters: number;
-  heartRateAvg: number;
-  restingHeartRate: number;
+  /** Null when the day had no heart-rate sample; means skip it instead of counting a zero. */
+  heartRateAvg: number | null;
+  /** Null when the watch recorded no resting value that day. */
+  restingHeartRate: number | null;
   stressAvg: number | null;
   spo2Avg: number;
   sleepScore: number | null;
@@ -105,7 +107,9 @@ function monthKeysThrough(latest: IsoDate, count: number): string[] {
  * Aggregate daily rows into the selected window.
  *
  * `week` and `month` are daily buckets ending on the latest day in `days`; `year` is monthly
- * buckets over the last 12 months. Sum metrics add their buckets, mean metrics average them.
+ * buckets over the last 12 months. Sum metrics add their buckets, mean metrics average them. A
+ * day with no reading is a `null` point and is left out of every mean, so an empty day neither
+ * counts as 0 nor enters the denominator.
  */
 export function aggregateMetric(
   days: DayMetric[],

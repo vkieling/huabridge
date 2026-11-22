@@ -221,20 +221,22 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+/**  The credential file could not be opened. */
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  Pairing is unavailable in demo mode. */
@@ -242,17 +244,17 @@ export type CommandError =
 /**  A sync is already running. */
 "SyncAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -295,16 +297,21 @@ export type ContactsInfo = {
 	capacity: number | null,
 };
 
-/**  Heart-rate range for the day. */
+/**
+ *  Heart-rate range for the day.
+ *
+ *  Every field is `None` when the day has no heart-rate sample; the screens print `—` instead of a
+ *  fabricated 0. Resting comes from the watch's own resting value only.
+ */
 export type DayHeartRate = {
 	/**  Lowest sample. */
-	min: number,
+	min: number | null,
 	/**  Mean sample. */
-	avg: number,
-	/**  Mean resting value. */
-	resting: number,
+	avg: number | null,
+	/**  Mean resting value, or `None` when the watch recorded none. */
+	resting: number | null,
 	/**  Highest sample. */
-	max: number,
+	max: number | null,
 };
 
 /**  One row of the trends window. */
@@ -317,10 +324,10 @@ export type DayMetric = {
 	kcal: number,
 	/**  Metres. */
 	distanceMeters: number,
-	/**  Mean heart rate. */
-	heartRateAvg: number,
-	/**  Mean resting heart rate. */
-	restingHeartRate: number,
+	/**  Mean heart rate, or `None` when the day has no heart-rate sample. */
+	heartRateAvg: number | null,
+	/**  Mean resting heart rate, or `None` when the watch recorded none that day. */
+	restingHeartRate: number | null,
 	/**  Mean stress score, or `None` when the watch's stress file was not parsed. */
 	stressAvg: number | null,
 	/**  Mean blood oxygen. */
