@@ -48,7 +48,7 @@ final class IOBluetoothBackend: BluetoothBackend {
             let device = try BluetoothClient.resolveDevice(address)
             try Self.ensureServicesCached(device: device, timeout: timeout)
             let records = (device.services as? [IOBluetoothSDPServiceRecord]) ?? []
-            return records.compactMap(Self.helperService)
+            return records.flatMap(Self.helperServices)
         } catch {
             throw Self.backendError(for: error)
         }
@@ -114,32 +114,46 @@ final class IOBluetoothBackend: BluetoothBackend {
         HelperDevice(address: info.address, name: info.name, kind: .classic)
     }
 
-    private static func helperService(_ record: IOBluetoothSDPServiceRecord) -> HelperService? {
-        guard let uuid = primaryUUIDString(record) else { return nil }
+    /// One entry per service UUID the record carries, all sharing its name and RFCOMM channel.
+    ///
+    /// A record's ServiceClassIDList (attribute 0x0001) can list several UUIDs, and the Fit 4's
+    /// "Private COM" record does not list the Huawei UUID first. The Swift CLI finds that record
+    /// with `getServiceRecord(for:)`, which matches any UUID in the record, so the Huawei UUID is
+    /// added whenever `hasService(from:)` matches it, even if it is not in attribute 0x0001.
+    private static func helperServices(_ record: IOBluetoothSDPServiceRecord) -> [HelperService] {
+        var uuids = serviceClassUUIDStrings(record)
+        let huawei = IOBluetoothSDPUUID(data: Data(BluetoothClient.huaweiServiceUUIDBytes))
+        if let huaweiString = uuidString(from: Data(BluetoothClient.huaweiServiceUUIDBytes)),
+           !uuids.contains(huaweiString),
+           record.hasService(from: [huawei]) {
+            uuids.append(huaweiString)
+        }
+        guard !uuids.isEmpty else { return [] }
         var channel: BluetoothRFCOMMChannelID = 0
         let rfcommChannel: UInt8? = record.getRFCOMMChannelID(&channel) == kIOReturnSuccess
             ? UInt8(channel)
             : nil
         let name = record.getServiceName()
-        return HelperService(
-            uuid: uuid,
-            name: name?.isEmpty == false ? name : nil,
-            rfcommChannel: rfcommChannel
-        )
+        return uuids.map {
+            HelperService(uuid: $0, name: name?.isEmpty == false ? name : nil, rfcommChannel: rfcommChannel)
+        }
     }
 
-    /// The first UUID of SDP attribute 0x0001 ("ServiceClassIDList").
-    private static func primaryUUIDString(_ record: IOBluetoothSDPServiceRecord) -> String? {
+    /// Every UUID of SDP attribute 0x0001 ("ServiceClassIDList"), in order, without duplicates.
+    private static func serviceClassUUIDStrings(_ record: IOBluetoothSDPServiceRecord) -> [String] {
         guard let attribute = record.getAttributeDataElement(0x0001),
               let elements = attribute.getArrayValue() as? [IOBluetoothSDPDataElement] else {
-            return nil
+            return []
         }
+        var result: [String] = []
         for element in elements {
-            if let uuid = element.getUUIDValue() {
-                return uuidString(from: Data(referencing: uuid))
+            if let uuid = element.getUUIDValue(),
+               let text = uuidString(from: Data(referencing: uuid)),
+               !result.contains(text) {
+                result.append(text)
             }
         }
-        return nil
+        return result
     }
 
     /// Formats a 16/32/128-bit SDP UUID as the canonical 128-bit text form; 16- and 32-bit
