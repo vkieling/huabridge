@@ -1,1 +1,2182 @@
 //! Stored health records and query types. Lane G.
+//!
+//! Every insert is an upsert keyed by the device address plus a natural watch key, so fetching
+//! the same window twice updates rows instead of duplicating them. The output types use the
+//! Swift CLI's camelCase keys so the desktop app, the CLI and exported files can be compared.
+//!
+//! There is no Swift counterpart for the SQLite schema: the Swift CLI wrote one JSON file per
+//! area (`SampleStore.swift`). The field meanings come from `docs/data/` and the C1–C4 codecs.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use chrono::{DateTime, NaiveDate};
+use huawei_proto::codec::activity::{DailyTotals, StepRecord};
+use huawei_proto::codec::p2p::RecordOutput;
+use huawei_proto::codec::sleep::SleepRecord;
+use huawei_proto::codec::workout::{WorkoutSample, WorkoutSummary};
+use huawei_proto::crypto::primitives::sha256;
+use huawei_proto::parsers::gps::GpsPoint;
+use huawei_proto::parsers::pdr::PdrPoint;
+use huawei_proto::policy::Area;
+use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+
+use crate::schema::Database;
+
+/// Sleep type code for light sleep (`docs/data/sleep.md`).
+const LIGHT_SLEEP_CODE: i64 = 0x06;
+/// Sleep type code for deep sleep (`docs/data/sleep.md`).
+const DEEP_SLEEP_CODE: i64 = 0x07;
+
+/// Offset that makes a sleep period belong to the night it started in.
+///
+/// A period that starts before noon belongs to the previous calendar day, so a night from 23:00
+/// to 07:00 is one `SleepNight` instead of two days.
+const NIGHT_SHIFT_SECONDS: i64 = 12 * 60 * 60;
+
+/// Counter for temporary files written next to content-addressed raw files.
+static RAW_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Errors from stored records, queries and raw-file handling.
+///
+/// There is no Swift counterpart; the Swift CLI's storage errors were `SampleStore.StorageError`
+/// and Foundation file errors.
+#[derive(Debug, Error)]
+pub enum RecordError {
+    /// A SQLite statement failed.
+    #[error("SQLite failure: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// A stored JSON payload could not be read or written.
+    #[error("stored JSON is invalid: {0}")]
+    Json(#[from] serde_json::Error),
+    /// A raw file could not be written.
+    #[error("raw file {} could not be accessed: {source}", path.display())]
+    Io {
+        /// Path that failed.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+    /// The caller passed an unusable key or window.
+    #[error("invalid store input: {0}")]
+    InvalidInput(String),
+    /// The row to update does not exist.
+    #[error("not found in store: {0}")]
+    NotFound(String),
+}
+
+/// One watch in the local database.
+///
+/// Assembled from `device-info` (`HuaweiWatchData/HuaweiDeviceReader.swift`) and the capability
+/// document; `docs/data/device.md` names the fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRecord {
+    /// Bluetooth address (`AA:BB:CC:DD:EE:FF`).
+    pub address: String,
+    /// Advertised or product name.
+    pub name: Option<String>,
+    /// Product model string.
+    pub model: Option<String>,
+    /// Serial number.
+    pub serial: Option<String>,
+    /// Firmware version.
+    pub firmware: Option<String>,
+    /// Last time a command succeeded, epoch seconds.
+    pub last_seen: Option<i64>,
+}
+
+impl DeviceRecord {
+    /// A record with only the address filled in.
+    #[must_use]
+    pub fn new(address: impl Into<String>) -> Self {
+        Self {
+            address: address.into(),
+            name: None,
+            model: None,
+            serial: None,
+            firmware: None,
+            last_seen: None,
+        }
+    }
+}
+
+/// Outcome of one area run.
+///
+/// Port of `AreaOutcome` (`crates/huawei-session/src/fetch.rs`) as it is persisted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncOutcome {
+    /// A run is in progress; written by [`Database::start_sync`].
+    Pending,
+    /// Every record was read.
+    Ok,
+    /// The area was skipped by a capability gate.
+    Skipped,
+    /// The area failed; `SyncRun::message` explains why.
+    Error,
+}
+
+impl SyncOutcome {
+    /// On-disk name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncOutcome::Pending => "pending",
+            SyncOutcome::Ok => "ok",
+            SyncOutcome::Skipped => "skipped",
+            SyncOutcome::Error => "error",
+        }
+    }
+
+    fn parse(name: &str) -> Self {
+        match name {
+            "ok" => SyncOutcome::Ok,
+            "skipped" => SyncOutcome::Skipped,
+            "error" => SyncOutcome::Error,
+            _ => SyncOutcome::Pending,
+        }
+    }
+}
+
+/// One area run, finished or in progress.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRun {
+    /// Row id.
+    pub id: i64,
+    /// Area name (`activity`, `sleep`, …).
+    pub area: String,
+    /// Start, epoch seconds.
+    pub started_at: i64,
+    /// Finish, epoch seconds; `None` while the run is in progress.
+    pub finished_at: Option<i64>,
+    /// Outcome.
+    pub outcome: SyncOutcome,
+    /// Error or skip explanation.
+    pub message: Option<String>,
+    /// Number of records stored.
+    pub record_count: Option<i64>,
+}
+
+/// Metric the dashboard can chart from per-minute activity rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Metric {
+    /// Steps in the bucket.
+    Steps,
+    /// Kilocalories in the bucket.
+    Calories,
+    /// Metres in the bucket.
+    DistanceMeters,
+    /// Average heart rate.
+    HeartRate,
+    /// Average blood oxygen saturation.
+    Spo2,
+    /// Average resting heart rate.
+    RestingHeartRate,
+}
+
+impl Metric {
+    /// Every metric.
+    pub const ALL: [Metric; 6] = [
+        Metric::Steps,
+        Metric::Calories,
+        Metric::DistanceMeters,
+        Metric::HeartRate,
+        Metric::Spo2,
+        Metric::RestingHeartRate,
+    ];
+
+    /// camelCase name used by the CLI and the UI.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Metric::Steps => "steps",
+            Metric::Calories => "calories",
+            Metric::DistanceMeters => "distanceMeters",
+            Metric::HeartRate => "heartRate",
+            Metric::Spo2 => "spo2",
+            Metric::RestingHeartRate => "restingHeartRate",
+        }
+    }
+
+    /// Column in `activity_minutes`.
+    fn column(self) -> &'static str {
+        match self {
+            Metric::Steps => "steps",
+            Metric::Calories => "kcal",
+            Metric::DistanceMeters => "distance_meters",
+            Metric::HeartRate => "heart_rate",
+            Metric::Spo2 => "spo2",
+            Metric::RestingHeartRate => "resting_heart_rate",
+        }
+    }
+
+    /// True when buckets add up, false when they average.
+    #[must_use]
+    pub fn is_sum(self) -> bool {
+        matches!(
+            self,
+            Metric::Steps | Metric::Calories | Metric::DistanceMeters
+        )
+    }
+}
+
+/// Bucket width for [`Database::metric_range`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Bucket {
+    /// One minute.
+    Minute,
+    /// One hour.
+    Hour,
+    /// One day.
+    Day,
+}
+
+impl Bucket {
+    /// Width in seconds.
+    #[must_use]
+    pub fn seconds(self) -> i64 {
+        match self {
+            Bucket::Minute => 60,
+            Bucket::Hour => 3_600,
+            Bucket::Day => 86_400,
+        }
+    }
+}
+
+/// One aggregated point in a metric series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricPoint {
+    /// Bucket start, epoch seconds (UTC-aligned).
+    pub start: i64,
+    /// Bucket start in ISO 8601.
+    pub start_iso: String,
+    /// Samples that contributed to the value.
+    pub count: i64,
+    /// Sum or average, depending on [`Metric::is_sum`].
+    pub value: f64,
+}
+
+/// One day's headline numbers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaySummary {
+    /// UTC day, `YYYY-MM-DD`.
+    pub day: String,
+    /// Steps, from the daily totals row when present, else summed per-minute rows.
+    pub steps: i64,
+    /// Kilocalories, same source rule.
+    pub calories: i64,
+    /// Metres, same source rule.
+    pub distance_meters: i64,
+    /// Minutes with at least one activity sample.
+    pub active_minutes: i64,
+    /// Average heart rate over the day's samples.
+    pub average_heart_rate: Option<f64>,
+    /// Minutes of basic sleep overlapping the day.
+    pub sleep_minutes: i64,
+}
+
+/// One stored basic-sleep period.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepPeriodRow {
+    /// Start, epoch seconds.
+    pub start: i64,
+    /// End, epoch seconds.
+    pub end: i64,
+    /// Length in minutes as the watch reported it.
+    pub minutes: i64,
+    /// Raw type code (`6` light, `7` deep; the Fit 4 also sends undocumented codes).
+    pub type_code: i64,
+    /// `light`, `deep` or `unknown`.
+    pub type_name: String,
+    /// Index of the `07/0D` record the period came from.
+    pub record_index: i64,
+}
+
+/// All basic-sleep periods that belong to one night.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SleepNight {
+    /// Night date (`YYYY-MM-DD`): a period that starts before noon belongs to the previous day.
+    pub night: String,
+    /// Earliest period start, epoch seconds.
+    pub start: i64,
+    /// Latest period end, epoch seconds.
+    pub end: i64,
+    /// Sum of every period.
+    pub total_minutes: i64,
+    /// Minutes of light sleep (type code 6).
+    pub light_minutes: i64,
+    /// Minutes of deep sleep (type code 7).
+    pub deep_minutes: i64,
+    /// Periods in start order.
+    pub periods: Vec<SleepPeriodRow>,
+}
+
+/// One row of the workout list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutRow {
+    /// Workout number from `17/08`.
+    pub number: i64,
+    /// Start, epoch seconds.
+    pub start: Option<i64>,
+    /// Start in ISO 8601.
+    pub start_iso: Option<String>,
+    /// End, epoch seconds.
+    pub end: Option<i64>,
+    /// End in ISO 8601.
+    pub end_iso: Option<String>,
+    /// `docs/data/workouts.md` type name (`running`, …).
+    pub type_name: Option<String>,
+    /// Raw activity type code.
+    pub activity_type: Option<i64>,
+    /// Distance in metres.
+    pub distance_meters: Option<i64>,
+    /// Duration in seconds.
+    pub duration_seconds: Option<i64>,
+    /// Kilocalories.
+    pub calories: Option<i64>,
+}
+
+/// Everything stored for one workout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutDetail {
+    /// The complete `17/08` summary.
+    pub summary: WorkoutSummary,
+    /// Samples decoded from `17/0A`.
+    pub samples: Vec<WorkoutSample>,
+    /// GPS points from `<n>_gps.bin`.
+    pub gps: Vec<GpsPoint>,
+    /// PDR points from `<n>_pdr.bin`.
+    pub pdr: Vec<PdrPoint>,
+}
+
+/// A raw protocol file stored beside the database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawFileRef {
+    /// Lower-case SHA-256 of the content; also the file name.
+    pub sha256: String,
+    /// Absolute path of the stored file.
+    pub path: PathBuf,
+    /// Content length in bytes.
+    pub byte_length: i64,
+}
+
+/// One stored P2P dictionary record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pRecordRow {
+    /// Dictionary class name, for example `skinTemperature`.
+    pub class: String,
+    /// Start, milliseconds since the epoch (the P2P frame's unit).
+    pub start: i64,
+    /// Start in ISO 8601.
+    #[serde(rename = "startISO")]
+    pub start_iso: String,
+    /// End, milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<i64>,
+    /// End in ISO 8601.
+    #[serde(rename = "endISO", skip_serializing_if = "Option::is_none")]
+    pub end_iso: Option<String>,
+    /// Modification time, milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modify: Option<i64>,
+    /// Dictionary values.
+    pub values: Vec<P2pValue>,
+}
+
+/// One value inside a P2P record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pValue {
+    /// Value id.
+    pub id: u32,
+    /// Human name, or `unknown(<id>)`.
+    pub name: String,
+    /// Double value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// String value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub string: Option<String>,
+}
+
+/// JSON snapshot the watch returned for a read-only listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SnapshotKind {
+    /// `watchfaces` area output.
+    Watchfaces,
+    /// `apps` area output.
+    Apps,
+    /// `music` area output.
+    Music,
+}
+
+impl SnapshotKind {
+    /// Area name, matching `huawei_proto::policy::Area::name`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            SnapshotKind::Watchfaces => "watchfaces",
+            SnapshotKind::Apps => "apps",
+            SnapshotKind::Music => "music",
+        }
+    }
+}
+
+/// One stored snapshot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    /// Which listing this is.
+    pub kind: SnapshotKind,
+    /// Capture time, epoch seconds.
+    pub captured_at: i64,
+    /// The area output exactly as the CLI emitted it.
+    pub payload: Value,
+}
+
+/// Track kind for [`Database::upsert_gps_points`] and [`Database::upsert_pdr_points`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackKind {
+    /// `<n>_gps.bin`.
+    Gps,
+    /// `<n>_pdr.bin`.
+    Pdr,
+}
+
+impl TrackKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            TrackKind::Gps => "gps",
+            TrackKind::Pdr => "pdr",
+        }
+    }
+}
+
+/// The payload stored in `p2p_records.payload_json`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct P2pPayload {
+    start: i64,
+    #[serde(rename = "startISO")]
+    start_iso: String,
+    end: Option<i64>,
+    #[serde(rename = "endISO")]
+    end_iso: Option<String>,
+    modify: Option<i64>,
+    values: Vec<P2pValue>,
+}
+
+impl Database {
+    /// Inserts or updates a watch, keeping fields the caller left empty.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn upsert_device(&self, device: &DeviceRecord) -> Result<(), RecordError> {
+        self.connection().execute(
+            "INSERT INTO devices (address, name, model, serial, firmware, last_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(address) DO UPDATE SET
+                 name = COALESCE(excluded.name, devices.name),
+                 model = COALESCE(excluded.model, devices.model),
+                 serial = COALESCE(excluded.serial, devices.serial),
+                 firmware = COALESCE(excluded.firmware, devices.firmware),
+                 last_seen = COALESCE(excluded.last_seen, devices.last_seen)",
+            params![
+                device.address,
+                device.name,
+                device.model,
+                device.serial,
+                device.firmware,
+                device.last_seen
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Reads one watch.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn device(&self, address: &str) -> Result<Option<DeviceRecord>, RecordError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT address, name, model, serial, firmware, last_seen
+                 FROM devices WHERE address = ?1",
+                [address],
+                |row| {
+                    Ok(DeviceRecord {
+                        address: row.get(0)?,
+                        name: row.get(1)?,
+                        model: row.get(2)?,
+                        serial: row.get(3)?,
+                        firmware: row.get(4)?,
+                        last_seen: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Records the start of an area run and returns its row id.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn start_sync(
+        &self,
+        device_address: &str,
+        area: Area,
+        started_at: i64,
+    ) -> Result<i64, RecordError> {
+        self.connection().execute(
+            "INSERT INTO sync_runs (device_address, area, started_at, outcome)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                device_address,
+                area.name(),
+                started_at,
+                SyncOutcome::Pending.as_str()
+            ],
+        )?;
+        Ok(self.connection().last_insert_rowid())
+    }
+
+    /// Records the end of an area run.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::NotFound`] when `run_id` does not exist, else [`RecordError::Sqlite`].
+    pub fn finish_sync(
+        &self,
+        run_id: i64,
+        outcome: SyncOutcome,
+        record_count: Option<i64>,
+        message: Option<&str>,
+        finished_at: i64,
+    ) -> Result<(), RecordError> {
+        let changed = self.connection().execute(
+            "UPDATE sync_runs
+             SET finished_at = ?2, outcome = ?3, record_count = ?4, message = ?5
+             WHERE id = ?1",
+            params![run_id, finished_at, outcome.as_str(), record_count, message],
+        )?;
+        if changed == 0 {
+            return Err(RecordError::NotFound(format!("sync run {run_id}")));
+        }
+        Ok(())
+    }
+
+    /// The most recent finished run for one area.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn last_sync(
+        &self,
+        device_address: &str,
+        area: Area,
+    ) -> Result<Option<SyncRun>, RecordError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT id, area, started_at, finished_at, outcome, message, record_count
+                 FROM sync_runs
+                 WHERE device_address = ?1 AND area = ?2 AND finished_at IS NOT NULL
+                 ORDER BY started_at DESC, id DESC
+                 LIMIT 1",
+                params![device_address, area.name()],
+                sync_run_row,
+            )
+            .optional()?)
+    }
+
+    /// Stores the `07/03` daily totals for one UTC day.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidInput`] for a malformed day, else [`RecordError::Sqlite`].
+    pub fn upsert_daily_totals(
+        &self,
+        device_address: &str,
+        day: &str,
+        totals: &DailyTotals,
+    ) -> Result<(), RecordError> {
+        day_bounds(day)?;
+        self.connection().execute(
+            "INSERT INTO daily_totals (device_address, day, steps, calories, distance_meters)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(device_address, day) DO UPDATE SET
+                 steps = excluded.steps,
+                 calories = excluded.calories,
+                 distance_meters = excluded.distance_meters",
+            params![
+                device_address,
+                day,
+                totals.steps,
+                totals.calories,
+                totals.distance_meters
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Stores per-minute activity samples; returns the number of rows written.
+    ///
+    /// Port of the sample fields read by `HuaweiActivityReader.stepRecords`
+    /// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); the table shape follows
+    /// `docs/data/activity.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn upsert_activity(
+        &self,
+        device_address: &str,
+        records: &[StepRecord],
+    ) -> Result<usize, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        let mut written = 0;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO activity_minutes
+                     (device_address, ts, steps, kcal, kcal_raw, distance_meters,
+                      heart_rate, spo2, resting_heart_rate)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(device_address, ts) DO UPDATE SET
+                     steps = COALESCE(excluded.steps, activity_minutes.steps),
+                     kcal = COALESCE(excluded.kcal, activity_minutes.kcal),
+                     kcal_raw = COALESCE(excluded.kcal_raw, activity_minutes.kcal_raw),
+                     distance_meters = COALESCE(
+                         excluded.distance_meters, activity_minutes.distance_meters),
+                     heart_rate = COALESCE(excluded.heart_rate, activity_minutes.heart_rate),
+                     spo2 = COALESCE(excluded.spo2, activity_minutes.spo2),
+                     resting_heart_rate = COALESCE(
+                         excluded.resting_heart_rate, activity_minutes.resting_heart_rate)",
+            )?;
+            for record in records {
+                for sample in &record.samples {
+                    statement.execute(params![
+                        device_address,
+                        sample.t,
+                        sample.steps.map(i64::from),
+                        sample.kcal.map(|kcal| kcal.value()),
+                        sample.kcal_raw.map(i64::from),
+                        sample.metres.map(i64::from),
+                        sample.hr.map(i64::from),
+                        sample.spo2.map(i64::from),
+                        sample.rhr.map(i64::from),
+                    ])?;
+                    written += 1;
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(written)
+    }
+
+    /// Stores basic sleep records and their periods; returns the number of periods written.
+    ///
+    /// A re-sync replaces the periods of the same record index, so a corrected night cannot keep
+    /// stale spans. Port of `HuaweiActivityReader.parseSleepContainer`
+    /// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), shaped by
+    /// `docs/data/sleep.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn upsert_sleep(
+        &self,
+        device_address: &str,
+        records: &[SleepRecord],
+    ) -> Result<usize, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        let mut written = 0;
+        for record in records {
+            transaction.execute(
+                "INSERT INTO sleep_records (device_address, record_index) VALUES (?1, ?2)
+                 ON CONFLICT(device_address, record_index) DO NOTHING",
+                params![device_address, record.index],
+            )?;
+            transaction.execute(
+                "DELETE FROM sleep_periods WHERE device_address = ?1 AND record_index = ?2",
+                params![device_address, record.index],
+            )?;
+            for period in &record.periods {
+                transaction.execute(
+                    "INSERT INTO sleep_periods
+                         (device_address, start_ts, end_ts, minutes, type_code, type_name,
+                          record_index)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT(device_address, start_ts, type_code) DO UPDATE SET
+                         end_ts = excluded.end_ts,
+                         minutes = excluded.minutes,
+                         type_name = excluded.type_name,
+                         record_index = excluded.record_index",
+                    params![
+                        device_address,
+                        period.start,
+                        period.end,
+                        i64::from(period.minutes),
+                        period.type_code,
+                        period.type_name,
+                        record.index
+                    ],
+                )?;
+                written += 1;
+            }
+        }
+        transaction.commit()?;
+        Ok(written)
+    }
+
+    /// Stores or replaces a workout summary; returns the workout number.
+    ///
+    /// The complete summary is kept as JSON as well as in columns, so fields this table does not
+    /// name (swim, jump rope, extra map) survive a round trip.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidInput`] when the summary has no number, else
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn upsert_workout(
+        &self,
+        device_address: &str,
+        summary: &WorkoutSummary,
+    ) -> Result<i64, RecordError> {
+        let number = summary
+            .number
+            .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))?;
+        let detail = serde_json::to_string(summary)?;
+        self.connection().execute(
+            "INSERT INTO workouts
+                 (device_address, workout_number, status, start_ts, end_ts, activity_type,
+                  type_name, calories, distance_meters, steps, duration_seconds, total_time,
+                  elevation_gain_meters, elevation_loss_meters, max_altitude_meters,
+                  min_altitude_meters, min_heart_rate, max_heart_rate, workout_load,
+                  training_effect_aerobic, training_effect_anaerobic, max_met,
+                  vo2_max_ml_kg_min, recovery_time_minutes, detail_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+             ON CONFLICT(device_address, workout_number) DO UPDATE SET
+                 status = excluded.status,
+                 start_ts = excluded.start_ts,
+                 end_ts = excluded.end_ts,
+                 activity_type = excluded.activity_type,
+                 type_name = excluded.type_name,
+                 calories = excluded.calories,
+                 distance_meters = excluded.distance_meters,
+                 steps = excluded.steps,
+                 duration_seconds = excluded.duration_seconds,
+                 total_time = excluded.total_time,
+                 elevation_gain_meters = excluded.elevation_gain_meters,
+                 elevation_loss_meters = excluded.elevation_loss_meters,
+                 max_altitude_meters = excluded.max_altitude_meters,
+                 min_altitude_meters = excluded.min_altitude_meters,
+                 min_heart_rate = excluded.min_heart_rate,
+                 max_heart_rate = excluded.max_heart_rate,
+                 workout_load = excluded.workout_load,
+                 training_effect_aerobic = excluded.training_effect_aerobic,
+                 training_effect_anaerobic = excluded.training_effect_anaerobic,
+                 max_met = excluded.max_met,
+                 vo2_max_ml_kg_min = excluded.vo2_max_ml_kg_min,
+                 recovery_time_minutes = excluded.recovery_time_minutes,
+                 detail_json = excluded.detail_json",
+            params![
+                device_address,
+                number,
+                summary.status,
+                summary.start,
+                summary.end,
+                summary.activity_type,
+                summary.type_name,
+                summary.calories,
+                summary.distance_meters,
+                summary.steps,
+                summary.duration_seconds,
+                summary.total_time,
+                summary.elevation_gain_meters,
+                summary.elevation_loss_meters,
+                summary.max_altitude_meters,
+                summary.min_altitude_meters,
+                summary.min_heart_rate,
+                summary.max_heart_rate,
+                summary.workout_load,
+                summary.training_effect_aerobic,
+                summary.training_effect_anaerobic,
+                summary.max_met,
+                summary.vo2_max_ml_kg_min,
+                summary.recovery_time_minutes,
+                detail,
+            ],
+        )?;
+        Ok(number)
+    }
+
+    /// Stores workout samples keyed by their timestamp.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn upsert_workout_samples(
+        &self,
+        device_address: &str,
+        workout_number: i64,
+        samples: &[WorkoutSample],
+    ) -> Result<usize, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        let mut written = 0;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO workout_samples (device_address, workout_number, ts, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(device_address, workout_number, ts) DO UPDATE SET
+                     payload_json = excluded.payload_json",
+            )?;
+            for sample in samples {
+                statement.execute(params![
+                    device_address,
+                    workout_number,
+                    sample.t,
+                    serde_json::to_string(sample)?
+                ])?;
+                written += 1;
+            }
+        }
+        transaction.commit()?;
+        Ok(written)
+    }
+
+    /// Replaces the GPS points of one workout.
+    ///
+    /// Port of `HuaweiFileParsers.parseGPS`
+    /// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`) for the fields
+    /// `docs/data/files.md` documents.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn upsert_gps_points(
+        &self,
+        device_address: &str,
+        workout_number: i64,
+        points: &[GpsPoint],
+    ) -> Result<usize, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        transaction.execute(
+            "DELETE FROM track_points
+             WHERE device_address = ?1 AND workout_number = ?2 AND kind = ?3",
+            params![device_address, workout_number, TrackKind::Gps.as_str()],
+        )?;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO track_points
+                     (device_address, workout_number, kind, seq, ts, latitude, longitude,
+                      altitude, pause)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            )?;
+            for (sequence, point) in points.iter().enumerate() {
+                statement.execute(params![
+                    device_address,
+                    workout_number,
+                    TrackKind::Gps.as_str(),
+                    i64::try_from(sequence)
+                        .map_err(|_| RecordError::InvalidInput("too many points".to_owned()))?,
+                    point.t,
+                    point.latitude,
+                    point.longitude,
+                    point.altitude,
+                    point.pause,
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(points.len())
+    }
+
+    /// Replaces the PDR points of one workout.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn upsert_pdr_points(
+        &self,
+        device_address: &str,
+        workout_number: i64,
+        points: &[PdrPoint],
+    ) -> Result<usize, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        transaction.execute(
+            "DELETE FROM track_points
+             WHERE device_address = ?1 AND workout_number = ?2 AND kind = ?3",
+            params![device_address, workout_number, TrackKind::Pdr.as_str()],
+        )?;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO track_points
+                     (device_address, workout_number, kind, seq, ts, yaw_degrees,
+                      distance_meters, quality)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            for (sequence, point) in points.iter().enumerate() {
+                statement.execute(params![
+                    device_address,
+                    workout_number,
+                    TrackKind::Pdr.as_str(),
+                    i64::try_from(sequence)
+                        .map_err(|_| RecordError::InvalidInput("too many points".to_owned()))?,
+                    point.t,
+                    point.yaw_degrees,
+                    point.distance_meters,
+                    point.quality,
+                ])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(points.len())
+    }
+
+    /// Writes a raw protocol file next to the database and records where it came from.
+    ///
+    /// The file name is its SHA-256, so fetching the same bytes twice keeps one file even when the
+    /// watch reports it under a new name. Port of the `raw/` directory layout in
+    /// `SampleStore.swift` (`macos/Sources/HuaweiFitCLI/SampleStore.swift`) and
+    /// `docs/data/samples.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Io`] or [`RecordError::Sqlite`].
+    pub fn store_raw_file(
+        &self,
+        device_address: &str,
+        area: Area,
+        name: &str,
+        bytes: &[u8],
+        fetched_at: i64,
+    ) -> Result<RawFileRef, RecordError> {
+        let hash = hex_lower(&sha256(bytes));
+        let directory = self.raw_dir();
+        fs::create_dir_all(&directory).map_err(|source| RecordError::Io {
+            path: directory.clone(),
+            source,
+        })?;
+        set_mode(&directory, 0o700);
+        let path = directory.join(format!("{hash}.bin"));
+        if !path.exists() {
+            let temporary = directory.join(format!(
+                ".{hash}.{}.{}.tmp",
+                std::process::id(),
+                RAW_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            let write_result = (|| {
+                fs::write(&temporary, bytes).map_err(|source| RecordError::Io {
+                    path: temporary.clone(),
+                    source,
+                })?;
+                set_mode(&temporary, 0o600);
+                fs::rename(&temporary, &path).map_err(|source| RecordError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                Ok::<(), RecordError>(())
+            })();
+            if write_result.is_err() {
+                let _ = fs::remove_file(&temporary);
+            }
+            write_result?;
+        }
+        self.connection().execute(
+            "INSERT INTO raw_files
+                 (device_address, area, name, sha256, byte_length, stored_path, fetched_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(device_address, area, name) DO UPDATE SET
+                 sha256 = excluded.sha256,
+                 byte_length = excluded.byte_length,
+                 stored_path = excluded.stored_path,
+                 fetched_at = excluded.fetched_at",
+            params![
+                device_address,
+                area.name(),
+                name,
+                hash,
+                i64::try_from(bytes.len())
+                    .map_err(|_| RecordError::InvalidInput("file is too large".to_owned()))?,
+                path.to_string_lossy(),
+                fetched_at
+            ],
+        )?;
+        Ok(RawFileRef {
+            sha256: hash,
+            path,
+            byte_length: i64::try_from(bytes.len())
+                .map_err(|_| RecordError::InvalidInput("file is too large".to_owned()))?,
+        })
+    }
+
+    /// Looks up one stored raw file reference.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn raw_file(
+        &self,
+        device_address: &str,
+        area: Area,
+        name: &str,
+    ) -> Result<Option<RawFileRef>, RecordError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT sha256, stored_path, byte_length FROM raw_files
+                 WHERE device_address = ?1 AND area = ?2 AND name = ?3",
+                params![device_address, area.name(), name],
+                |row| {
+                    Ok(RawFileRef {
+                        sha256: row.get(0)?,
+                        path: PathBuf::from(row.get::<_, String>(1)?),
+                        byte_length: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Stores P2P dictionary records for one class.
+    ///
+    /// Port of `HuaweiP2PReader.read`'s output shape
+    /// (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`) and `docs/data/p2p.md`. Times stay
+    /// in the frame's millisecond unit.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn upsert_p2p_records(
+        &self,
+        device_address: &str,
+        class: &str,
+        records: &[RecordOutput],
+    ) -> Result<usize, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        let mut written = 0;
+        {
+            let mut statement = transaction.prepare(
+                "INSERT INTO p2p_records
+                     (device_address, class, start_ms, end_ms, modify_ms, payload_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(device_address, class, start_ms, end_ms) DO UPDATE SET
+                     modify_ms = excluded.modify_ms,
+                     payload_json = excluded.payload_json",
+            )?;
+            for record in records {
+                statement.execute(params![
+                    device_address,
+                    class,
+                    record.start,
+                    record.end.unwrap_or(0),
+                    record.modify,
+                    serde_json::to_string(record)?
+                ])?;
+                written += 1;
+            }
+        }
+        transaction.commit()?;
+        Ok(written)
+    }
+
+    /// Reads P2P records, optionally for one class only.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn p2p_records(
+        &self,
+        device_address: &str,
+        class: Option<&str>,
+    ) -> Result<Vec<P2pRecordRow>, RecordError> {
+        let mut statement = self.connection().prepare(
+            "SELECT class, payload_json FROM p2p_records
+             WHERE device_address = ?1 AND (?2 IS NULL OR class = ?2)
+             ORDER BY class, start_ms, end_ms",
+        )?;
+        let rows = statement.query_map(params![device_address, class], |row| {
+            let class: String = row.get(0)?;
+            let payload: String = row.get(1)?;
+            Ok((class, payload))
+        })?;
+        let mut records = Vec::new();
+        for row in rows {
+            let (class, payload) = row?;
+            let payload: P2pPayload = serde_json::from_str(&payload)?;
+            records.push(P2pRecordRow {
+                class,
+                start: payload.start,
+                start_iso: payload.start_iso,
+                end: payload.end,
+                end_iso: payload.end_iso,
+                modify: payload.modify,
+                values: payload.values,
+            });
+        }
+        Ok(records)
+    }
+
+    /// Replaces the JSON snapshot of one listing.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn upsert_snapshot(
+        &self,
+        device_address: &str,
+        kind: SnapshotKind,
+        captured_at: i64,
+        payload: &Value,
+    ) -> Result<(), RecordError> {
+        self.connection().execute(
+            "INSERT INTO snapshots (device_address, kind, captured_at, payload_json)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(device_address, kind) DO UPDATE SET
+                 captured_at = excluded.captured_at,
+                 payload_json = excluded.payload_json",
+            params![
+                device_address,
+                kind.name(),
+                captured_at,
+                serde_json::to_string(payload)?
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Reads the snapshot of one listing.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn snapshot(
+        &self,
+        device_address: &str,
+        kind: SnapshotKind,
+    ) -> Result<Option<Snapshot>, RecordError> {
+        let row: Option<(i64, String)> = self
+            .connection()
+            .query_row(
+                "SELECT captured_at, payload_json FROM snapshots
+                 WHERE device_address = ?1 AND kind = ?2",
+                params![device_address, kind.name()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(captured_at, payload)| {
+            Ok(Snapshot {
+                kind,
+                captured_at,
+                payload: serde_json::from_str(&payload)?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Day headline numbers for the dashboard.
+    ///
+    /// Steps, calories and distance come from the `07/03` totals row when the watch reported one,
+    /// else from the per-minute rows. Sleep minutes are basic-sleep periods clipped to the day.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidInput`] for a malformed day, else [`RecordError::Sqlite`].
+    pub fn day_summary(&self, device_address: &str, day: &str) -> Result<DaySummary, RecordError> {
+        let (day_start, day_end) = day_bounds(day)?;
+        let totals: Option<(i64, i64, i64)> = self
+            .connection()
+            .query_row(
+                "SELECT steps, calories, distance_meters FROM daily_totals
+                 WHERE device_address = ?1 AND day = ?2",
+                params![device_address, day],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let (sum_steps, sum_kcal, sum_distance, samples, average_heart_rate): (
+            i64,
+            f64,
+            i64,
+            i64,
+            Option<f64>,
+        ) = self.connection().query_row(
+            "SELECT COALESCE(SUM(steps), 0), COALESCE(SUM(kcal), 0.0),
+                    COALESCE(SUM(distance_meters), 0), COUNT(*), AVG(heart_rate)
+             FROM activity_minutes
+             WHERE device_address = ?1 AND ts >= ?2 AND ts < ?3",
+            params![device_address, day_start, day_end],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )?;
+        let sleep_seconds: i64 = self.connection().query_row(
+            "SELECT COALESCE(SUM(MIN(end_ts, ?3) - MAX(start_ts, ?2)), 0)
+             FROM sleep_periods
+             WHERE device_address = ?1 AND end_ts > ?2 AND start_ts < ?3",
+            params![device_address, day_start, day_end],
+            |row| row.get(0),
+        )?;
+        let (steps, calories, distance_meters) =
+            totals.unwrap_or((sum_steps, kcal_to_i64(sum_kcal), sum_distance));
+        Ok(DaySummary {
+            day: day.to_owned(),
+            steps,
+            calories,
+            distance_meters,
+            active_minutes: samples,
+            average_heart_rate,
+            sleep_minutes: sleep_seconds / 60,
+        })
+    }
+
+    /// A metric series grouped into fixed UTC buckets.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::InvalidInput`] when a timestamp is not
+    /// representable.
+    pub fn metric_range(
+        &self,
+        device_address: &str,
+        metric: Metric,
+        from: i64,
+        to: i64,
+        bucket: Bucket,
+    ) -> Result<Vec<MetricPoint>, RecordError> {
+        if to <= from {
+            return Ok(Vec::new());
+        }
+        let aggregate = if metric.is_sum() { "SUM" } else { "AVG" };
+        let sql = format!(
+            "SELECT (ts / ?2) * ?2 AS bucket, {aggregate}(CAST({column} AS REAL)),
+                    COUNT({column})
+             FROM activity_minutes
+             WHERE device_address = ?1 AND ts >= ?3 AND ts < ?4 AND {column} IS NOT NULL
+             GROUP BY bucket
+             ORDER BY bucket",
+            column = metric.column()
+        );
+        let mut statement = self.connection().prepare(&sql)?;
+        let rows =
+            statement.query_map(params![device_address, bucket.seconds(), from, to], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, f64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+        let mut points = Vec::new();
+        for row in rows {
+            let (start, value, count) = row?;
+            points.push(MetricPoint {
+                start,
+                start_iso: iso(start)?,
+                count,
+                value,
+            });
+        }
+        Ok(points)
+    }
+
+    /// Basic-sleep nights between two night dates, oldest first.
+    ///
+    /// A period belongs to the night of `date(start - 12h)`, so a night that crosses midnight is
+    /// one entry. Deep and light minutes use the only two type codes Gadgetbridge names
+    /// (`docs/data/sleep.md`).
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidInput`] for a malformed date, else [`RecordError::Sqlite`].
+    pub fn sleep_nights(
+        &self,
+        device_address: &str,
+        from_night: &str,
+        to_night: &str,
+    ) -> Result<Vec<SleepNight>, RecordError> {
+        NaiveDate::parse_from_str(from_night, "%Y-%m-%d")
+            .map_err(|error| RecordError::InvalidInput(format!("night {from_night}: {error}")))?;
+        NaiveDate::parse_from_str(to_night, "%Y-%m-%d")
+            .map_err(|error| RecordError::InvalidInput(format!("night {to_night}: {error}")))?;
+        let mut statement = self.connection().prepare(
+            "SELECT start_ts, end_ts, minutes, type_code, type_name, record_index,
+                    date(start_ts - ?4, 'unixepoch') AS night
+             FROM sleep_periods
+             WHERE device_address = ?1
+               AND date(start_ts - ?4, 'unixepoch') BETWEEN ?2 AND ?3
+             ORDER BY night, start_ts, type_code",
+        )?;
+        let rows = statement.query_map(
+            params![device_address, from_night, to_night, NIGHT_SHIFT_SECONDS],
+            |row| {
+                Ok((
+                    row.get::<_, String>(6)?,
+                    SleepPeriodRow {
+                        start: row.get(0)?,
+                        end: row.get(1)?,
+                        minutes: row.get(2)?,
+                        type_code: row.get(3)?,
+                        type_name: row.get(4)?,
+                        record_index: row.get(5)?,
+                    },
+                ))
+            },
+        )?;
+        let mut grouped: BTreeMap<String, Vec<SleepPeriodRow>> = BTreeMap::new();
+        for row in rows {
+            let (night, period) = row?;
+            grouped.entry(night).or_default().push(period);
+        }
+        let mut nights = Vec::new();
+        for (night, periods) in grouped {
+            let start = periods
+                .iter()
+                .map(|period| period.start)
+                .min()
+                .ok_or_else(|| RecordError::InvalidInput("empty night".to_owned()))?;
+            let end = periods
+                .iter()
+                .map(|period| period.end)
+                .max()
+                .ok_or_else(|| RecordError::InvalidInput("empty night".to_owned()))?;
+            let total_minutes = periods.iter().map(|period| period.minutes).sum();
+            let light_minutes = periods
+                .iter()
+                .filter(|period| period.type_code == LIGHT_SLEEP_CODE)
+                .map(|period| period.minutes)
+                .sum();
+            let deep_minutes = periods
+                .iter()
+                .filter(|period| period.type_code == DEEP_SLEEP_CODE)
+                .map(|period| period.minutes)
+                .sum();
+            nights.push(SleepNight {
+                night,
+                start,
+                end,
+                total_minutes,
+                light_minutes,
+                deep_minutes,
+                periods,
+            });
+        }
+        Ok(nights)
+    }
+
+    /// Workouts newest first. A non-positive `limit` returns every workout.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidInput`] for a negative offset, else [`RecordError::Sqlite`].
+    pub fn workout_list(
+        &self,
+        device_address: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<WorkoutRow>, RecordError> {
+        if offset < 0 {
+            return Err(RecordError::InvalidInput(format!(
+                "negative workout offset {offset}"
+            )));
+        }
+        let limit = if limit <= 0 { -1 } else { limit };
+        let mut statement = self.connection().prepare(
+            "SELECT workout_number, start_ts, end_ts, type_name, activity_type,
+                    distance_meters, duration_seconds, calories
+             FROM workouts
+             WHERE device_address = ?1
+             ORDER BY start_ts DESC NULLS LAST, workout_number DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = statement.query_map(params![device_address, limit, offset], |row| {
+            let start: Option<i64> = row.get(1)?;
+            let end: Option<i64> = row.get(2)?;
+            Ok(WorkoutRow {
+                number: row.get(0)?,
+                start,
+                start_iso: start.and_then(iso_opt),
+                end,
+                end_iso: end.and_then(iso_opt),
+                type_name: row.get(3)?,
+                activity_type: row.get(4)?,
+                distance_meters: row.get(5)?,
+                duration_seconds: row.get(6)?,
+                calories: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The full detail of one workout, or `None` when it is not stored.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`] for a corrupted summary payload.
+    pub fn workout_detail(
+        &self,
+        device_address: &str,
+        workout_number: i64,
+    ) -> Result<Option<WorkoutDetail>, RecordError> {
+        let detail: Option<String> = self
+            .connection()
+            .query_row(
+                "SELECT detail_json FROM workouts
+                 WHERE device_address = ?1 AND workout_number = ?2",
+                params![device_address, workout_number],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(detail) = detail else {
+            return Ok(None);
+        };
+        let summary: WorkoutSummary = serde_json::from_str(&detail)?;
+
+        let mut sample_statement = self.connection().prepare(
+            "SELECT payload_json FROM workout_samples
+             WHERE device_address = ?1 AND workout_number = ?2 ORDER BY ts",
+        )?;
+        let sample_rows = sample_statement
+            .query_map(params![device_address, workout_number], |row| {
+                row.get::<_, String>(0)
+            })?;
+        let mut samples = Vec::new();
+        for payload in sample_rows {
+            samples.push(serde_json::from_str(&payload?)?);
+        }
+
+        let mut track_statement = self.connection().prepare(
+            "SELECT kind, ts, latitude, longitude, altitude, pause, yaw_degrees,
+                    distance_meters, quality
+             FROM track_points
+             WHERE device_address = ?1 AND workout_number = ?2
+             ORDER BY kind, seq",
+        )?;
+        let mut gps = Vec::new();
+        let mut pdr = Vec::new();
+        let track_rows =
+            track_statement.query_map(params![device_address, workout_number], track_row)?;
+        for row in track_rows {
+            match row? {
+                TrackRow::Gps(point) => gps.push(point),
+                TrackRow::Pdr(point) => pdr.push(point),
+            }
+        }
+        Ok(Some(WorkoutDetail {
+            summary,
+            samples,
+            gps,
+            pdr,
+        }))
+    }
+}
+
+/// One decoded track row.
+enum TrackRow {
+    Gps(GpsPoint),
+    Pdr(PdrPoint),
+}
+
+fn track_row(row: &Row<'_>) -> rusqlite::Result<TrackRow> {
+    let kind: String = row.get(0)?;
+    let ts: i64 = row.get(1)?;
+    match kind.as_str() {
+        "pdr" => Ok(TrackRow::Pdr(PdrPoint {
+            t: ts,
+            yaw_degrees: row.get(6)?,
+            distance_meters: row.get(7)?,
+            quality: row.get::<_, Option<u8>>(8)?.unwrap_or_default(),
+        })),
+        _ => Ok(TrackRow::Gps(GpsPoint {
+            t: ts,
+            latitude: row.get::<_, Option<f64>>(2)?.unwrap_or_default(),
+            longitude: row.get::<_, Option<f64>>(3)?.unwrap_or_default(),
+            pause: row.get::<_, Option<bool>>(5)?.unwrap_or_default(),
+            altitude: row.get(4)?,
+        })),
+    }
+}
+
+fn sync_run_row(row: &Row<'_>) -> rusqlite::Result<SyncRun> {
+    let outcome: String = row.get(4)?;
+    Ok(SyncRun {
+        id: row.get(0)?,
+        area: row.get(1)?,
+        started_at: row.get(2)?,
+        finished_at: row.get(3)?,
+        outcome: SyncOutcome::parse(&outcome),
+        message: row.get(5)?,
+        record_count: row.get(6)?,
+    })
+}
+
+/// UTC midnight bounds of a `YYYY-MM-DD` day.
+fn day_bounds(day: &str) -> Result<(i64, i64), RecordError> {
+    let date = NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map_err(|error| RecordError::InvalidInput(format!("day {day}: {error}")))?;
+    let start = date
+        .and_hms_opt(0, 0, 0)
+        .ok_or_else(|| RecordError::InvalidInput(format!("day {day} has no midnight")))?
+        .and_utc()
+        .timestamp();
+    Ok((start, start + 86_400))
+}
+
+/// ISO 8601 UTC with the same shape the Swift readers emit.
+fn iso(timestamp: i64) -> Result<String, RecordError> {
+    DateTime::from_timestamp(timestamp, 0)
+        .map(|value| value.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .ok_or_else(|| RecordError::InvalidInput(format!("timestamp {timestamp} is out of range")))
+}
+
+/// [`iso`] for optional columns; an unrepresentable value renders as absent.
+fn iso_opt(timestamp: i64) -> Option<String> {
+    DateTime::from_timestamp(timestamp, 0)
+        .map(|value| value.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+}
+
+/// Rounds a sum of kilocalories to the integer column representation.
+fn kcal_to_i64(kcal: f64) -> i64 {
+    kcal.round() as i64
+}
+
+/// Lower-case hex; used for the SHA-256 raw-file name.
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut text, byte| {
+            // Writing into a `String` cannot fail.
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
+
+/// Sets POSIX permissions where the platform has them.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+}
+
+/// Permissions are not modelled on non-Unix platforms.
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use huawei_proto::codec::activity::{Kcal, StepSample};
+    use huawei_proto::codec::p2p::ValueOutput;
+    use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
+
+    const DEVICE: &str = "AA:BB:CC:DD:EE:FF";
+    const OTHER_DEVICE: &str = "FF:FF:FF:00:00:01";
+    const DAY: &str = "2026-11-21";
+
+    fn day_start(day: &str) -> i64 {
+        day_bounds(day).expect("valid day").0
+    }
+
+    fn database() -> (tempfile::TempDir, Database) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database =
+            Database::open(directory.path().join("store.sqlite3")).expect("open database");
+        (directory, database)
+    }
+
+    fn sample_record(base: i64) -> StepRecord {
+        StepRecord {
+            index: 0,
+            base_timestamp: base,
+            samples: vec![
+                StepSample {
+                    t: base,
+                    steps: Some(100),
+                    kcal: Some(Kcal::from_millicalories(1_000)),
+                    kcal_raw: Some(1_000),
+                    metres: Some(10),
+                    hr: Some(60),
+                    ..StepSample::default()
+                },
+                StepSample {
+                    t: base + 60,
+                    steps: Some(100),
+                    kcal: Some(Kcal::from_millicalories(1_000)),
+                    metres: Some(10),
+                    hr: Some(80),
+                    ..StepSample::default()
+                },
+                StepSample {
+                    t: base + 120,
+                    steps: Some(100),
+                    kcal: Some(Kcal::from_millicalories(1_000)),
+                    metres: Some(10),
+                    hr: Some(70),
+                    spo2: Some(98),
+                    rhr: Some(55),
+                    ..StepSample::default()
+                },
+                StepSample {
+                    t: base + 180,
+                    steps: Some(100),
+                    kcal: Some(Kcal::from_millicalories(1_000)),
+                    metres: Some(10),
+                    hr: Some(70),
+                    ..StepSample::default()
+                },
+            ],
+        }
+    }
+
+    fn sleep_period(start: i64, minutes: u16, type_code: i64, name: &str) -> SleepPeriod {
+        SleepPeriod {
+            type_name: name.to_owned(),
+            type_code,
+            start,
+            start_iso: iso(start).expect("iso"),
+            minutes,
+            end: start + i64::from(minutes) * 60,
+            end_iso: iso(start + i64::from(minutes) * 60).expect("iso"),
+        }
+    }
+
+    #[test]
+    fn devices_upsert_without_clearing_known_fields() {
+        let (_directory, database) = database();
+        let mut device = DeviceRecord::new(DEVICE);
+        device.name = Some("Watch Fit 4".to_owned());
+        device.serial = Some("synthetic-serial".to_owned());
+        database.upsert_device(&device).expect("insert device");
+        let mut update = DeviceRecord::new(DEVICE);
+        update.firmware = Some("1.0.0".to_owned());
+        update.last_seen = Some(1_700_000_000);
+        database.upsert_device(&update).expect("update device");
+        let stored = database
+            .device(DEVICE)
+            .expect("read device")
+            .expect("device");
+        assert_eq!(stored.name.as_deref(), Some("Watch Fit 4"));
+        assert_eq!(stored.serial.as_deref(), Some("synthetic-serial"));
+        assert_eq!(stored.firmware.as_deref(), Some("1.0.0"));
+        assert_eq!(stored.last_seen, Some(1_700_000_000));
+        assert!(database.device(OTHER_DEVICE).expect("read").is_none());
+    }
+
+    #[test]
+    fn activity_upserts_are_idempotent_and_feed_a_day_summary() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        let record = sample_record(base);
+        assert_eq!(
+            database
+                .upsert_activity(DEVICE, std::slice::from_ref(&record))
+                .expect("first upsert"),
+            4
+        );
+        assert_eq!(
+            database
+                .upsert_activity(DEVICE, std::slice::from_ref(&record))
+                .expect("second upsert"),
+            4
+        );
+        let rows: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM activity_minutes WHERE device_address = ?1",
+                [DEVICE],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(rows, 4);
+
+        let summary = database.day_summary(DEVICE, DAY).expect("day summary");
+        assert_eq!(summary.steps, 400);
+        assert_eq!(summary.calories, 4);
+        assert_eq!(summary.distance_meters, 40);
+        assert_eq!(summary.active_minutes, 4);
+        assert_eq!(summary.average_heart_rate, Some(70.0));
+        assert_eq!(summary.sleep_minutes, 0);
+
+        database
+            .upsert_sleep(
+                DEVICE,
+                &[SleepRecord {
+                    index: 0,
+                    periods: vec![sleep_period(base - 1_800, 60, LIGHT_SLEEP_CODE, "light")],
+                }],
+            )
+            .expect("sleep");
+        let summary = database.day_summary(DEVICE, DAY).expect("day summary");
+        assert_eq!(summary.sleep_minutes, 30);
+
+        // The `07/03` totals win over the per-minute sums when they exist.
+        database
+            .upsert_daily_totals(
+                DEVICE,
+                DAY,
+                &DailyTotals {
+                    steps: 1_000,
+                    calories: 200,
+                    distance_meters: 3_000,
+                },
+            )
+            .expect("totals");
+        let summary = database.day_summary(DEVICE, DAY).expect("day summary");
+        assert_eq!(summary.steps, 1_000);
+        assert_eq!(summary.calories, 200);
+        assert_eq!(summary.distance_meters, 3_000);
+        assert_eq!(summary.active_minutes, 4);
+    }
+
+    #[test]
+    fn metric_ranges_sum_or_average_per_bucket() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        let record = sample_record(base);
+        database
+            .upsert_activity(DEVICE, &[record])
+            .expect("activity");
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 1,
+                    base_timestamp: base + 3_600,
+                    samples: vec![StepSample {
+                        t: base + 3_600,
+                        steps: Some(7),
+                        hr: Some(100),
+                        ..StepSample::default()
+                    }],
+                }],
+            )
+            .expect("second hour");
+
+        let steps = database
+            .metric_range(DEVICE, Metric::Steps, base, base + 7_200, Bucket::Minute)
+            .expect("minute steps");
+        assert_eq!(steps.len(), 5);
+        assert_eq!(steps[0].value, 100.0);
+        assert_eq!(steps[4].value, 7.0);
+        assert_eq!(steps[0].start_iso, "2026-11-21T00:00:00Z");
+
+        let hours = database
+            .metric_range(DEVICE, Metric::Steps, base, base + 7_200, Bucket::Hour)
+            .expect("hour steps");
+        assert_eq!(hours.len(), 2);
+        assert_eq!(hours[0].value, 400.0);
+        assert_eq!(hours[0].count, 4);
+        assert_eq!(hours[1].value, 7.0);
+
+        let heart = database
+            .metric_range(DEVICE, Metric::HeartRate, base, base + 60, Bucket::Minute)
+            .expect("heart rate");
+        assert_eq!(heart.len(), 1);
+        assert_eq!(heart[0].value, 60.0);
+        assert!(heart[0].start_iso.ends_with('Z'));
+
+        assert!(
+            database
+                .metric_range(DEVICE, Metric::Steps, base, base, Bucket::Day)
+                .expect("empty range")
+                .is_empty()
+        );
+        assert!(
+            database
+                .metric_range(OTHER_DEVICE, Metric::Steps, base, base + 7_200, Bucket::Day)
+                .expect("other device")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn sleep_upserts_are_idempotent_and_nights_group_across_midnight() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        let night_start = base - 2 * 3_600;
+        let records = vec![SleepRecord {
+            index: 3,
+            periods: vec![
+                sleep_period(night_start, 90, LIGHT_SLEEP_CODE, "light"),
+                sleep_period(night_start + 90 * 60, 30, DEEP_SLEEP_CODE, "deep"),
+                sleep_period(night_start + 120 * 60, 15, 2, "unknown"),
+            ],
+        }];
+        assert_eq!(database.upsert_sleep(DEVICE, &records).expect("first"), 3);
+        assert_eq!(database.upsert_sleep(DEVICE, &records).expect("second"), 3);
+        let rows: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM sleep_periods", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(rows, 3);
+
+        let nights = database
+            .sleep_nights(DEVICE, "2026-11-20", DAY)
+            .expect("nights");
+        assert_eq!(nights.len(), 1);
+        let night = &nights[0];
+        assert_eq!(night.night, "2026-11-20");
+        assert_eq!(night.total_minutes, 135);
+        assert_eq!(night.light_minutes, 90);
+        assert_eq!(night.deep_minutes, 30);
+        assert_eq!(night.start, night_start);
+        assert_eq!(night.end, night_start + 135 * 60);
+        assert_eq!(night.periods.len(), 3);
+        assert_eq!(night.periods[2].type_name, "unknown");
+    }
+
+    fn workout_summary() -> WorkoutSummary {
+        WorkoutSummary {
+            number: Some(7),
+            status: Some(1),
+            start: Some(day_start(DAY) + 1_000),
+            start_iso: iso(day_start(DAY) + 1_000).ok(),
+            end: Some(day_start(DAY) + 2_500),
+            end_iso: iso(day_start(DAY) + 2_500).ok(),
+            calories: Some(300),
+            distance_meters: Some(5_000),
+            duration_seconds: Some(1_500),
+            activity_type: Some(1),
+            type_name: Some("running".to_owned()),
+            ..WorkoutSummary::default()
+        }
+    }
+
+    #[test]
+    fn workouts_upsert_and_list_with_tracks_and_samples() {
+        let (_directory, database) = database();
+        let summary = workout_summary();
+        assert_eq!(
+            database.upsert_workout(DEVICE, &summary).expect("workout"),
+            7
+        );
+        assert_eq!(database.upsert_workout(DEVICE, &summary).expect("again"), 7);
+        let samples = vec![
+            WorkoutSample {
+                t: summary.start.expect("start"),
+                heart_rate: Some(120),
+                ..WorkoutSample::default()
+            },
+            WorkoutSample {
+                t: summary.start.expect("start") + 10,
+                heart_rate: Some(130),
+                ..WorkoutSample::default()
+            },
+        ];
+        assert_eq!(
+            database
+                .upsert_workout_samples(DEVICE, 7, &samples)
+                .expect("samples"),
+            2
+        );
+        assert_eq!(
+            database
+                .upsert_workout_samples(DEVICE, 7, &samples)
+                .expect("samples again"),
+            2
+        );
+        let gps = vec![
+            GpsPoint {
+                t: summary.start.expect("start"),
+                latitude: 48.123_456_7,
+                longitude: 11.123_456_7,
+                pause: false,
+                altitude: Some(512.5),
+            },
+            GpsPoint {
+                t: summary.start.expect("start") + 10,
+                latitude: 48.123_466_7,
+                longitude: 11.123_476_7,
+                pause: true,
+                altitude: None,
+            },
+        ];
+        assert_eq!(database.upsert_gps_points(DEVICE, 7, &gps).expect("gps"), 2);
+        assert_eq!(
+            database
+                .upsert_gps_points(DEVICE, 7, &gps)
+                .expect("gps again"),
+            2
+        );
+        let pdr = vec![PdrPoint {
+            t: summary.start.expect("start"),
+            yaw_degrees: 90.0,
+            distance_meters: 1.5,
+            quality: 3,
+        }];
+        assert_eq!(database.upsert_pdr_points(DEVICE, 7, &pdr).expect("pdr"), 1);
+
+        let list = database.workout_list(DEVICE, 10, 0).expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].number, 7);
+        assert_eq!(list[0].type_name.as_deref(), Some("running"));
+        assert_eq!(list[0].distance_meters, Some(5_000));
+        assert_eq!(list[0].start_iso.as_deref(), Some("2026-11-21T00:16:40Z"));
+
+        let detail = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(detail.summary, summary);
+        assert_eq!(detail.samples.len(), 2);
+        assert_eq!(detail.samples[1].heart_rate, Some(130));
+        assert_eq!(detail.gps, gps);
+        assert_eq!(detail.pdr, pdr);
+        assert!(
+            database
+                .workout_detail(DEVICE, 8)
+                .expect("missing workout")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn sync_runs_record_each_area_and_the_last_finished_one() {
+        let (_directory, database) = database();
+        assert!(
+            database
+                .last_sync(DEVICE, Area::Activity)
+                .expect("no run")
+                .is_none()
+        );
+        let first = database
+            .start_sync(DEVICE, Area::Activity, 1_700_000_000)
+            .expect("start");
+        database
+            .finish_sync(first, SyncOutcome::Ok, Some(4), None, 1_700_000_100)
+            .expect("finish");
+        let second = database
+            .start_sync(DEVICE, Area::Activity, 1_700_001_000)
+            .expect("start second");
+        database
+            .finish_sync(
+                second,
+                SyncOutcome::Error,
+                Some(0),
+                Some("timed out"),
+                1_700_001_100,
+            )
+            .expect("finish second");
+        let last = database
+            .last_sync(DEVICE, Area::Activity)
+            .expect("last")
+            .expect("run");
+        assert_eq!(last.id, second);
+        assert_eq!(last.outcome, SyncOutcome::Error);
+        assert_eq!(last.message.as_deref(), Some("timed out"));
+        assert_eq!(last.record_count, Some(0));
+        assert_eq!(last.finished_at, Some(1_700_001_100));
+        assert!(
+            database
+                .last_sync(DEVICE, Area::Sleep)
+                .expect("other area")
+                .is_none()
+        );
+
+        let pending = database
+            .start_sync(OTHER_DEVICE, Area::Sleep, 1_700_002_000)
+            .expect("pending");
+        assert!(
+            database
+                .last_sync(OTHER_DEVICE, Area::Sleep)
+                .expect("pending not finished")
+                .is_none()
+        );
+        assert!(matches!(
+            database.finish_sync(pending + 100, SyncOutcome::Ok, None, None, 1),
+            Err(RecordError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn raw_files_are_content_addressed_and_referenced_by_hash() {
+        let (directory, database) = database();
+        let first = database
+            .store_raw_file(
+                DEVICE,
+                Area::Files,
+                "sequence_data.bin",
+                b"raw sleep",
+                1_700_000_000,
+            )
+            .expect("store raw");
+        assert_eq!(first.sha256.len(), 64);
+        assert_eq!(first.byte_length, 9);
+        assert_eq!(
+            first.path,
+            database.raw_dir().join(format!("{}.bin", first.sha256))
+        );
+        assert!(first.path.exists());
+        assert_eq!(fs::read(&first.path).expect("read raw"), b"raw sleep");
+        assert_eq!(
+            database
+                .raw_file(DEVICE, Area::Files, "sequence_data.bin")
+                .expect("lookup")
+                .expect("reference"),
+            first
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                fs::metadata(&first.path)
+                    .expect("metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+
+        // A second fetch of the same bytes (another device or name) shares the file.
+        let second = database
+            .store_raw_file(
+                OTHER_DEVICE,
+                Area::Files,
+                "42_gps.bin",
+                b"raw sleep",
+                1_700_000_100,
+            )
+            .expect("store raw again");
+        assert_eq!(second.sha256, first.sha256);
+        assert_eq!(second.path, first.path);
+        let files: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM raw_files", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(files, 2);
+        assert!(directory.path().join("raw").exists());
+    }
+
+    #[test]
+    fn p2p_records_and_snapshots_round_trip() {
+        let (_directory, database) = database();
+        let record = RecordOutput {
+            start: 1_700_000_000_000,
+            start_iso: "2023-11-14T22:13:20Z".to_owned(),
+            end: Some(1_700_000_060_000),
+            end_iso: Some("2023-11-14T22:14:20Z".to_owned()),
+            modify: Some(1_700_000_030_000),
+            values: vec![ValueOutput {
+                id: 400_012_430,
+                name: "temperatureCelsius".to_owned(),
+                value: Some(33.7),
+                string: None,
+            }],
+        };
+        assert_eq!(
+            database
+                .upsert_p2p_records(DEVICE, "skinTemperature", std::slice::from_ref(&record))
+                .expect("p2p"),
+            1
+        );
+        assert_eq!(
+            database
+                .upsert_p2p_records(DEVICE, "skinTemperature", std::slice::from_ref(&record))
+                .expect("p2p again"),
+            1
+        );
+        let rows = database
+            .p2p_records(DEVICE, Some("skinTemperature"))
+            .expect("rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].class, "skinTemperature");
+        assert_eq!(rows[0].start, record.start);
+        assert_eq!(rows[0].start_iso, record.start_iso);
+        assert_eq!(rows[0].end, record.end);
+        assert_eq!(rows[0].modify, record.modify);
+        assert_eq!(rows[0].values[0].name, "temperatureCelsius");
+        assert_eq!(rows[0].values[0].value, Some(33.7));
+        assert!(
+            database
+                .p2p_records(DEVICE, Some("hrv"))
+                .expect("other class")
+                .is_empty()
+        );
+
+        let payload = serde_json::json!({
+            "parameters": {"width": 480, "height": 480},
+            "faces": [{"fileName": "watchface_1", "version": "1.0"}],
+            "names": {"watchface_1": "Synthetic"}
+        });
+        database
+            .upsert_snapshot(DEVICE, SnapshotKind::Watchfaces, 1_700_000_000, &payload)
+            .expect("snapshot");
+        let snapshot = database
+            .snapshot(DEVICE, SnapshotKind::Watchfaces)
+            .expect("read snapshot")
+            .expect("snapshot");
+        assert_eq!(snapshot.kind, SnapshotKind::Watchfaces);
+        assert_eq!(snapshot.captured_at, 1_700_000_000);
+        assert_eq!(snapshot.payload, payload);
+        assert!(
+            database
+                .snapshot(DEVICE, SnapshotKind::Apps)
+                .expect("missing snapshot")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_days_and_inputs_are_rejected() {
+        let (_directory, database) = database();
+        assert!(matches!(
+            database.day_summary(DEVICE, "2026-13-01"),
+            Err(RecordError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            database.upsert_daily_totals(
+                DEVICE,
+                "not-a-day",
+                &DailyTotals {
+                    steps: 0,
+                    calories: 0,
+                    distance_meters: 0
+                }
+            ),
+            Err(RecordError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            database.sleep_nights(DEVICE, "2026-11-21", "nope"),
+            Err(RecordError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            database.workout_list(DEVICE, 10, -1),
+            Err(RecordError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            database.upsert_workout(DEVICE, &WorkoutSummary::default()),
+            Err(RecordError::InvalidInput(_))
+        ));
+    }
+}
