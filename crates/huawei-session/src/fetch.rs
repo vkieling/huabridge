@@ -362,8 +362,8 @@ enum Attempt {
     Skipped(String),
     /// The watch refused further commands; a reconnect may succeed.
     Retry,
-    /// The area failed.
-    Failed(String),
+    /// The area failed, with the raw files it completed before the failure.
+    Failed(String, Vec<areas::files::RawFile>),
 }
 
 /// Reads one area with its own connection, retrying a too-long session once.
@@ -374,37 +374,15 @@ async fn run_area<O: SessionOpener>(
     progress: &mut dyn FetchProgressSink,
     workout_numbers: &mut Option<Vec<WorkoutNumbers>>,
 ) -> (AreaOutcome<serde_json::Value>, Vec<areas::files::RawFile>) {
-    let (numbers, workout_error) = if area == Area::Files {
-        match prepare_workout_numbers(opener, options, progress, workout_numbers).await {
-            Ok(numbers) => (numbers, None),
-            Err(reason) => (Vec::new(), Some(reason)),
-        }
-    } else {
-        (Vec::new(), None)
-    };
-
-    let mut attempt = attempt_area(
-        opener,
-        area,
-        options,
-        progress,
-        &numbers,
-        workout_error.as_deref(),
-    )
-    .await;
+    // `fetch all` hands the files area the workout list it already read; a standalone
+    // `fetch files` lists the workouts on its own connection inside the files reader.
+    let numbers = workout_numbers.as_deref();
+    let mut attempt = attempt_area(opener, area, options, progress, numbers).await;
     if matches!(attempt, Attempt::Retry) {
         progress.event(FetchEvent::Message(
             "the watch refused further commands; reconnecting for this area".to_owned(),
         ));
-        attempt = attempt_area(
-            opener,
-            area,
-            options,
-            progress,
-            &numbers,
-            workout_error.as_deref(),
-        )
-        .await;
+        attempt = attempt_area(opener, area, options, progress, numbers).await;
     }
     match attempt {
         Attempt::Done(value, raw_files, numbers) => {
@@ -420,7 +398,7 @@ async fn run_area<O: SessionOpener>(
             AreaOutcome::Error("the watch refused further commands on a fresh session".to_owned()),
             Vec::new(),
         ),
-        Attempt::Failed(message) => (AreaOutcome::Error(message), Vec::new()),
+        Attempt::Failed(message, raw_files) => (AreaOutcome::Error(message), raw_files),
     }
 }
 
@@ -430,17 +408,17 @@ async fn attempt_area<O: SessionOpener>(
     area: Area,
     options: &FetchOptions,
     progress: &mut dyn FetchProgressSink,
-    numbers: &[WorkoutNumbers],
-    workout_error: Option<&str>,
+    numbers: Option<&[WorkoutNumbers]>,
 ) -> Attempt {
     let mut session = match opener.open(area).await {
         Ok(session) => session,
-        Err(error) => return Attempt::Failed(error.to_string()),
+        Err(error) => return Attempt::Failed(error.to_string(), Vec::new()),
     };
     if session.request_intent() != SessionIntent::Fetch(area) {
         session.close().await;
         return Attempt::Failed(
             "fetch requires a read-only session (it never binds or submits the account)".to_owned(),
+            Vec::new(),
         );
     }
     // Data sessions repeat `07/0B`, `2C/04`, …; the framing channel refuses a repeated key unless
@@ -450,77 +428,39 @@ async fn attempt_area<O: SessionOpener>(
         .wire_mut()
         .set_allows_repeated_requests(true);
 
+    let mut raw_files = Vec::new();
     let result = read_area(
         &mut session,
         area,
         options,
         progress,
         numbers,
-        workout_error,
+        &mut raw_files,
     )
     .await;
     session.close().await;
     match result {
-        Ok((value, raw_files, numbers)) => Attempt::Done(value, raw_files, numbers),
+        Ok((value, numbers)) => Attempt::Done(value, raw_files, numbers),
         Err(AreaError::Unsupported(reason)) => Attempt::Skipped(reason),
         Err(error) if error.is_session_too_long() => Attempt::Retry,
-        Err(error) => Attempt::Failed(error.to_string()),
-    }
-}
-
-/// Opens a read-only workouts connection to list the trajectories the files area needs.
-async fn prepare_workout_numbers<O: SessionOpener>(
-    opener: &mut O,
-    options: &FetchOptions,
-    progress: &mut dyn FetchProgressSink,
-    cache: &mut Option<Vec<WorkoutNumbers>>,
-) -> Result<Vec<WorkoutNumbers>, String> {
-    if let Some(numbers) = cache.clone() {
-        return Ok(numbers);
-    }
-    let area = Area::Workouts;
-    let mut session = opener.open(area).await.map_err(|error| error.to_string())?;
-    if session.request_intent() != SessionIntent::Fetch(area) {
-        session.close().await;
-        return Err("the workout list for the files area needs a read-only session".to_owned());
-    }
-    session
-        .channel_mut()
-        .wire_mut()
-        .set_allows_repeated_requests(true);
-    progress.event(FetchEvent::Message(
-        "reading the workout list for the files area".to_owned(),
-    ));
-    let numbers = areas::workouts::number_list(&mut session, &options.window).await;
-    session.close().await;
-    match numbers {
-        Ok(numbers) => {
-            *cache = Some(numbers.clone());
-            Ok(numbers)
-        }
-        Err(error) => Err(error.to_string()),
+        Err(error) => Attempt::Failed(error.to_string(), raw_files),
     }
 }
 
 /// Reads one area over an authenticated session and serialises its typed result.
+///
+/// `raw_files` collects the files area's completed transfers even when the read fails later, so a
+/// later sub-read error never loses bytes the CLI could have stored.
 async fn read_area(
     session: &mut AuthenticatedSession,
     area: Area,
     options: &FetchOptions,
     progress: &mut dyn FetchProgressSink,
-    numbers: &[WorkoutNumbers],
-    workout_error: Option<&str>,
-) -> Result<
-    (
-        serde_json::Value,
-        Vec<areas::files::RawFile>,
-        Option<Vec<WorkoutNumbers>>,
-    ),
-    AreaError,
-> {
+    numbers: Option<&[WorkoutNumbers]>,
+    raw_files: &mut Vec<areas::files::RawFile>,
+) -> Result<(serde_json::Value, Option<Vec<WorkoutNumbers>>), AreaError> {
     let window = &options.window;
     let reader = options.reader;
-    let mut raw_files = Vec::new();
     let mut workout_numbers = None;
     let value = match area {
         Area::Capabilities => serialize(areas::capabilities::summarize(session.capabilities()))?,
@@ -539,16 +479,12 @@ async fn read_area(
         Area::Contacts => serialize(areas::contacts::read(session).await?)?,
         Area::P2p => serialize(areas::p2p::read(session, window, progress).await?)?,
         Area::Files => {
-            let workouts = match workout_error {
-                Some(reason) => areas::files::WorkoutList::Unavailable(reason),
-                None => areas::files::WorkoutList::Numbers(numbers),
-            };
-            let files = areas::files::read(session, window, reader, workouts, progress).await?;
-            raw_files = files.raw_files.clone();
+            let files =
+                areas::files::read(session, window, reader, numbers, progress, raw_files).await?;
             serialize(files)?
         }
     };
-    Ok((value, raw_files, workout_numbers))
+    Ok((value, workout_numbers))
 }
 
 /// Serialises one typed area result, reporting a failure as a malformed area.

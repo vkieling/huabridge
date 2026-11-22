@@ -110,6 +110,17 @@ impl AreaError {
     pub const fn is_session_too_long(&self) -> bool {
         matches!(self, Self::SessionTooLong(_))
     }
+
+    /// True when the failure is at the transport level: a broken link, a deadline or a refused
+    /// session.
+    ///
+    /// The files area nests codec and file-transfer failures inside the matching sub-read, but a
+    /// transport failure costs the whole area (the link is gone); `fetch` may reconnect once for a
+    /// refused session.
+    #[must_use]
+    pub const fn is_transport(&self) -> bool {
+        matches!(self, Self::Channel(_) | Self::SessionTooLong(_))
+    }
 }
 
 impl From<ActivityError> for AreaError {

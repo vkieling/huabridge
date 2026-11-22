@@ -43,7 +43,6 @@ use huawei_proto::parsers::gps::{self, GpsTrack};
 use huawei_proto::parsers::pdr::{self, PdrTrack};
 use huawei_proto::parsers::sequence::{self, SleepStage, SleepSummary};
 use huawei_proto::parsers::stress::{self, StressEntry, StressParse};
-use huawei_proto::tlv::{Tlv, TlvField};
 
 use super::{AreaError, ReaderOptions, epoch_seconds, iso};
 use crate::areas::device::setting_related;
@@ -59,20 +58,6 @@ const DEFAULT_BLOCK_SIZE: usize = 4_096;
 
 /// Largest number of block requests one file may need, from the Swift `blocks <= 10_000` guard.
 const MAXIMUM_BLOCKS: usize = 10_000;
-
-/// The workout list the files area uses to find `<number>_gps.bin` / `<number>_pdr.bin`.
-///
-/// The files intent may not send `17/07` (`huawei_proto::policy`), so [`crate::fetch`] supplies the
-/// list from the workouts area or from its own read-only workouts connection. When that list is
-/// unavailable the workout tracks are reported as an error while the rest of the area is read,
-/// like the Swift `try/catch` around `readWorkoutFiles`.
-#[derive(Debug, Clone, Copy)]
-pub enum WorkoutList<'a> {
-    /// The workouts that announced a trajectory file, in `17/07` order.
-    Numbers(&'a [WorkoutNumbers]),
-    /// The list could not be read; the string is the reason.
-    Unavailable(&'a str),
-}
 
 /// One raw file the reader stored in memory for the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,16 +129,13 @@ pub struct FilesRead {
     /// The Swift reader adds this next to the dictionary's "empty file" error instead of replacing
     /// it (`HuaweiFileReader.swift`), so recent nights are still reachable.
     #[serde(rename = "sleepLegacy", skip_serializing_if = "Option::is_none")]
-    pub sleep_legacy: Option<LegacySleep>,
+    pub sleep_legacy: Option<SubRead<LegacySleep>>,
     /// Stress (`rrisqi_data.bin`, new or old sync).
     pub stress: SubRead<StressResult>,
     /// ECG, only when expanded bit 106 is set.
     pub ecg: SubRead<EcgFile>,
     /// GPS and PDR tracks, one entry per workout with a trajectory file.
     pub workout_files: SubRead<Vec<WorkoutFiles>>,
-    /// Raw bytes for the CLI's sample store; never serialized.
-    #[serde(skip)]
-    pub raw_files: Vec<RawFile>,
 }
 
 /// The TruSleep dictionary (`sequence_data`, dictionary 700013).
@@ -298,21 +280,26 @@ pub struct WorkoutFiles {
 /// Reads the files areas inside the window.
 ///
 /// Port of `HuaweiFileReader.read(using:capabilities:options:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`). The workout numbers come from the
-/// caller because the files intent cannot send `17/07`; see [`crate::fetch`].
+/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`). The workout numbers can be passed in
+/// (the `fetch` run already read them in the workouts area); without them the reader lists them on
+/// this connection, as the Swift `readWorkoutFiles` does.
+///
+/// Sub-read failures keep the Swift shape: a failed TruSleep, legacy sleep, stress, ECG or workout
+/// list becomes `{"error": …}` under its key and the area still succeeds. Only a transport failure
+/// (link closed, deadline, session refused) stops the area. Raw bytes are appended to `raw_files`
+/// as soon as a transfer completes, before parsing, so a later failure never loses an earlier file.
 ///
 /// # Errors
 ///
-/// A channel failure, or a failed TruSleep/stress/ECG transfer (the lane requires the files area to
-/// report a transfer failure as its error rather than hiding it in a sub-read). Per-workout
-/// GPS/PDR failures stay in their own entries, which keeps the documented PDR quirk visible while
-/// the GPS file downloads.
+/// [`AreaError::Channel`] or [`AreaError::SessionTooLong`] only; every codec or transfer error is
+/// reported inside the matching sub-read.
 pub async fn read(
     session: &mut AuthenticatedSession,
     window: &FetchWindow,
     options: ReaderOptions,
-    workouts: WorkoutList<'_>,
+    numbers: Option<&[WorkoutNumbers]>,
     progress: &mut dyn FetchProgressSink,
+    raw_files: &mut Vec<RawFile>,
 ) -> Result<FilesRead, AreaError> {
     let capabilities = &session.capabilities().capabilities;
     let tru_sleep_supported = capabilities.supports_command(0x07, 0x16);
@@ -330,12 +317,11 @@ pub async fn read(
         stress: SubRead::skipped("20/09 auto stress is not advertised"),
         ecg: SubRead::skipped("expanded capability 106 (ECG) is not set"),
         workout_files: SubRead::Parsed(Vec::new()),
-        raw_files: Vec::new(),
     };
 
     match setting_related(session).await {
         Ok(settings) => result.sync_settings = Some(settings),
-        Err(error) if error.is_session_too_long() => return Err(error),
+        Err(error) if error.is_transport() => return Err(error),
         // The Swift reader's `try?`: new sync is the fallback.
         Err(_) => {}
     }
@@ -345,50 +331,74 @@ pub async fn read(
         .and_then(|settings| settings.rri_new_sync)
         .unwrap_or(true);
 
+    {
+        let mut transfer = Transfer {
+            session,
+            since: epoch_seconds(window.since),
+            until: epoch_seconds(window.until),
+        };
+
+        if tru_sleep_supported {
+            if has_dictionary_sleep {
+                let (sleep, legacy) =
+                    read_dictionary_sleep(&mut transfer, has_bed_time, progress, raw_files).await?;
+                result.sleep = sleep;
+                result.sleep_legacy = legacy;
+            } else {
+                result.sleep = read_legacy_sleep(&mut transfer, progress, raw_files)
+                    .await?
+                    .map_legacy();
+            }
+        }
+
+        if stress_supported {
+            result.stress = if new_rri_sync {
+                read_stress_new(&mut transfer, progress, raw_files).await?
+            } else {
+                read_stress_legacy(&mut transfer, progress, raw_files).await?
+            };
+        }
+
+        if has_ecg {
+            result.ecg = read_ecg(&mut transfer, options, progress, raw_files).await?;
+        }
+    }
+
+    // The files intent may send `17/07` (policy row from the Swift reader), so a standalone
+    // `fetch files` lists the workouts on this same read-only connection.
+    let owned_numbers: Vec<WorkoutNumbers>;
+    let numbers: &[WorkoutNumbers] = match numbers {
+        Some(numbers) => numbers,
+        None => match super::workouts::number_list(session, window).await {
+            Ok(list) => {
+                owned_numbers = list;
+                &owned_numbers
+            }
+            Err(error) if error.is_transport() => return Err(error),
+            Err(error) => {
+                result.workout_files = SubRead::error(error.to_string());
+                return Ok(result);
+            }
+        },
+    };
+
     let mut transfer = Transfer {
         session,
         since: epoch_seconds(window.since),
         until: epoch_seconds(window.until),
     };
-
-    if tru_sleep_supported {
-        if has_dictionary_sleep {
-            let (sleep, legacy) =
-                read_dictionary_sleep(&mut transfer, has_bed_time, progress, &mut result.raw_files)
-                    .await?;
-            result.sleep = sleep;
-            result.sleep_legacy = legacy;
-        } else {
-            result.sleep = read_legacy_sleep(&mut transfer, progress, &mut result.raw_files)
-                .await?
-                .map_legacy();
-        }
-    }
-
-    if stress_supported {
-        result.stress = if new_rri_sync {
-            read_stress_new(&mut transfer, progress, &mut result.raw_files).await?
-        } else {
-            read_stress_legacy(&mut transfer, progress, &mut result.raw_files).await?
-        };
-    }
-
-    if has_ecg {
-        result.ecg = read_ecg(&mut transfer, options, progress, &mut result.raw_files).await?;
-    }
-
-    result.workout_files = match workouts {
-        WorkoutList::Numbers(numbers) => SubRead::Parsed(
-            read_workout_files(
-                &mut transfer,
-                window.max_records,
-                numbers,
-                progress,
-                &mut result.raw_files,
-            )
-            .await?,
-        ),
-        WorkoutList::Unavailable(reason) => SubRead::error(reason.to_owned()),
+    result.workout_files = match read_workout_files(
+        &mut transfer,
+        window.max_records,
+        numbers,
+        progress,
+        raw_files,
+    )
+    .await
+    {
+        Ok(list) => SubRead::Parsed(list),
+        Err(error) if error.is_transport() => return Err(error),
+        Err(error) => SubRead::error(error.to_string()),
     };
     Ok(result)
 }
@@ -397,13 +407,20 @@ pub async fn read(
 ///
 /// Port of `HuaweiFileReader.readDictionarySleep` and the `sleepLegacy` branch of
 /// `HuaweiFileReader.read` (`HuaweiFileReader.swift`): an "empty file"/"0 of" dictionary transfer
-/// leaves the dictionary's error in `sleep` and adds the legacy file as `sleepLegacy`.
+/// leaves the dictionary's error in `sleep` and adds the legacy file as `sleepLegacy`. Any other
+/// non-transport failure becomes `sleep: {"error": …}`; a transport failure stops the area.
 async fn read_dictionary_sleep(
     transfer: &mut Transfer<'_>,
     has_bed_time: bool,
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
-) -> Result<(SubRead<LegacyOrDictionarySleep>, Option<LegacySleep>), AreaError> {
+) -> Result<
+    (
+        SubRead<LegacyOrDictionarySleep>,
+        Option<SubRead<LegacySleep>>,
+    ),
+    AreaError,
+> {
     let data = match transfer
         .download(
             "sequence_data",
@@ -414,44 +431,55 @@ async fn read_dictionary_sleep(
         .await
     {
         Ok(data) => data,
+        Err(error) if error.is_transport() => return Err(error),
         Err(AreaError::Transfer(error)) if is_empty_dictionary(&error) => {
-            let legacy = match read_legacy_sleep(transfer, progress, raw).await? {
-                SubRead::Parsed(sleep) => Some(sleep),
-                SubRead::Error { .. } | SubRead::Skipped { .. } => None,
-            };
-            return Ok((SubRead::error(error.to_string()), legacy));
+            let legacy = read_legacy_sleep(transfer, progress, raw).await?;
+            return Ok((SubRead::error(error.to_string()), Some(legacy)));
         }
-        Err(error) => return Err(error),
+        Err(error) => return Ok((SubRead::error(error.to_string()), None)),
     };
     raw.push(RawFile {
         name: "sequence_data.bin".to_owned(),
         data: data.clone(),
     });
-    let parsed = sequence::parse_sequence(&data)?;
 
-    let mut sleeps = Vec::with_capacity(parsed.records.len());
-    for record in &parsed.records {
-        let summary = sequence::sleep_summary(&record.summary)?;
-        let fall_asleep = summary
-            .integer("fallAsleepTime")
-            .unwrap_or(i64::from(record.start));
-        let bed_time = summary.integer("bedTime").unwrap_or(0);
-        let valid = summary.integer("validData");
-        let stage_start = if has_bed_time && valid != Some(-1) && bed_time > 0 {
-            bed_time
-        } else {
-            (fall_asleep / 60) * 60
-        };
-        let stages = sequence::sleep_stages(&record.details, stage_start);
-        sleeps.push(DictionarySleepNight {
-            start: record.start,
-            start_iso: iso(i64::from(record.start)),
-            end: record.end,
-            end_iso: iso(i64::from(record.end)),
-            summary,
-            stages: (!stages.is_empty()).then_some(stages),
-        });
-    }
+    let parsed = match sequence::parse_sequence(&data) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return Ok((SubRead::error(AreaError::from(error).to_string()), None));
+        }
+    };
+    let nights = (|| -> Result<Vec<DictionarySleepNight>, AreaError> {
+        let mut sleeps = Vec::with_capacity(parsed.records.len());
+        for record in &parsed.records {
+            let summary = sequence::sleep_summary(&record.summary)?;
+            let fall_asleep = summary
+                .integer("fallAsleepTime")
+                .unwrap_or(i64::from(record.start));
+            let bed_time = summary.integer("bedTime").unwrap_or(0);
+            let valid = summary.integer("validData");
+            let stage_start = if has_bed_time && valid != Some(-1) && bed_time > 0 {
+                bed_time
+            } else {
+                (fall_asleep / 60) * 60
+            };
+            let stages = sequence::sleep_stages(&record.details, stage_start);
+            sleeps.push(DictionarySleepNight {
+                start: record.start,
+                start_iso: iso(i64::from(record.start)),
+                end: record.end,
+                end_iso: iso(i64::from(record.end)),
+                summary,
+                stages: (!stages.is_empty()).then_some(stages),
+            });
+        }
+        Ok(sleeps)
+    })();
+    let sleeps = match nights {
+        Ok(sleeps) => sleeps,
+        Err(error) if error.is_transport() => return Err(error),
+        Err(error) => return Ok((SubRead::error(error.to_string()), None)),
+    };
 
     Ok((
         SubRead::Parsed(LegacyOrDictionarySleep::Dictionary(DictionarySleep {
@@ -487,9 +515,14 @@ async fn read_legacy_sleep(
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
 ) -> Result<SubRead<LegacySleep>, AreaError> {
-    let files = transfer
+    let files = match transfer
         .download_legacy(FileType::SleepState, LegacyFileKind::Sleep, progress)
-        .await?;
+        .await
+    {
+        Ok(files) => files,
+        Err(error) if error.is_transport() => return Err(error),
+        Err(error) => return Ok(SubRead::error(error.to_string())),
+    };
     let mut periods = Vec::new();
     let mut names = Vec::with_capacity(files.len());
     for (name, data) in files {
@@ -543,9 +576,14 @@ async fn read_stress_new(
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
 ) -> Result<SubRead<StressResult>, AreaError> {
-    let data = transfer
+    let data = match transfer
         .download("rrisqi_data.bin", FileType::Rri, 0, progress)
-        .await?;
+        .await
+    {
+        Ok(data) => data,
+        Err(error) if error.is_transport() => return Err(error),
+        Err(error) => return Ok(SubRead::error(error.to_string())),
+    };
     raw.push(RawFile {
         name: "rrisqi_data.bin".to_owned(),
         data: data.clone(),
@@ -562,9 +600,14 @@ async fn read_stress_legacy(
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
 ) -> Result<SubRead<StressResult>, AreaError> {
-    let files = transfer
+    let files = match transfer
         .download_legacy(FileType::Rri, LegacyFileKind::Rri, progress)
-        .await?;
+        .await
+    {
+        Ok(files) => files,
+        Err(error) if error.is_transport() => return Err(error),
+        Err(error) => return Ok(SubRead::error(error.to_string())),
+    };
     let mut entries = Vec::new();
     for (name, data) in files {
         raw.push(RawFile {
@@ -586,9 +629,14 @@ async fn read_ecg(
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
 ) -> Result<SubRead<EcgFile>, AreaError> {
-    let data = transfer
+    let data = match transfer
         .download("ecg_analysis_data.bin", FileType::Ecg, 0, progress)
-        .await?;
+        .await
+    {
+        Ok(data) => data,
+        Err(error) if error.is_transport() => return Err(error),
+        Err(error) => return Ok(SubRead::error(error.to_string())),
+    };
     raw.push(RawFile {
         name: "ecg_analysis_data.bin".to_owned(),
         data: data.clone(),
@@ -636,7 +684,7 @@ async fn read_workout_files(
                 });
                 entry.gps = Some(gps::parse(&data));
             }
-            Err(error) if error.is_session_too_long() => return Err(error),
+            Err(error) if error.is_transport() => return Err(error),
             Err(error) => entry.gps_error = Some(error.to_string()),
         }
         let pdr_name = format!("{}_pdr.bin", workout.number);
@@ -651,41 +699,12 @@ async fn read_workout_files(
                 });
                 entry.pdr = Some(pdr::parse(&data));
             }
-            Err(error) if error.is_session_too_long() => return Err(error),
+            Err(error) if error.is_transport() => return Err(error),
             Err(error) => entry.pdr_error = Some(error.to_string()),
         }
         result.push(entry);
     }
     Ok(result)
-}
-
-/// Builds the `2C/04` payload for one block.
-///
-/// Port of the block fields in `HuaweiFileDownloader.download`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`): the dictionary id is repeated on
-/// every `sequence_data` block, keyed on the requested file type.
-///
-/// `huawei_proto::codec::file_transfer::block_request` keys the dictionary id on the *allocated*
-/// file id instead (Gadgetbridge's `RequestBlock` does the same), so it drops tag `04` whenever
-/// the watch numbers the file anything but `0x16` — which is always. The simulator, Swift and the
-/// observed Fit 4 require it (`docs/data/fit4-observed.md` quirk 2), so the correct payload is
-/// built here until the codec is fixed; see the lane report's contract request.
-fn block_payload(
-    file_id: u8,
-    offset: u32,
-    size: u32,
-    dictionary_id: u32,
-    file_type: FileType,
-) -> Vec<u8> {
-    let mut fields = vec![
-        TlvField::new(0x01, vec![file_id]),
-        TlvField::new(0x02, offset.to_be_bytes().to_vec()),
-        TlvField::new(0x03, size.to_be_bytes().to_vec()),
-    ];
-    if dictionary_id > 0 && file_type.is_sequence_data() {
-        fields.push(TlvField::new(0x04, dictionary_id.to_be_bytes().to_vec()));
-    }
-    Tlv::encode(&fields)
 }
 
 /// One connection's file transfers.
@@ -745,15 +764,20 @@ impl Transfer<'_> {
             let want = reassembly.remaining().min(block_size);
             let offset = u32::try_from(reassembly.received()).unwrap_or(u32::MAX);
             let want_u32 = u32::try_from(want).unwrap_or(u32::MAX);
-            let payload =
-                block_payload(response.file_id, offset, want_u32, dictionary_id, file_type);
+            let block = file_transfer::block_request(
+                response.file_id,
+                file_type,
+                offset,
+                want_u32,
+                dictionary_id,
+            );
             // The block request is write-only: the watch answers with `2C/05` pushes.
             self.session
                 .channel_mut()
                 .send(
-                    file_transfer::SERVICE_NEW_SYNC,
-                    file_transfer::COMMAND_BLOCK,
-                    &payload,
+                    block.service,
+                    block.command,
+                    &block.payload,
                     !info.no_encrypt,
                 )
                 .await?;
@@ -925,34 +949,6 @@ impl SubRead<LegacySleep> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_sequence_data_block_carries_the_dictionary_id_by_file_type() {
-        // docs/data/fit4-observed.md quirk 2; HuaweiFileDownloader.download keys it on the
-        // requested file type, not on the file id the watch allocated.
-        let sequence = block_payload(1, 0, 1_022, 700_013, FileType::SequenceData);
-        let tlv = Tlv::parse(&sequence).expect("valid TLV");
-        assert_eq!(tlv.first(0x01), Some(&[0x01][..]));
-        assert_eq!(tlv.first(0x02), Some(&[0, 0, 0, 0][..]));
-        assert_eq!(tlv.first(0x03), Some(&[0, 0, 0x03, 0xfe][..]));
-        assert_eq!(
-            tlv.first(0x04),
-            Some(&700_013_u32.to_be_bytes()[..]),
-            "tag 04 must repeat the dictionary id"
-        );
-
-        // Plain files never carry it.
-        for file_type in [FileType::Gps, FileType::Pdr, FileType::Rri, FileType::Ecg] {
-            let plain = block_payload(7, 1_024, 512, 700_013, file_type);
-            let tlv = Tlv::parse(&plain).expect("valid TLV");
-            assert_eq!(tlv.first(0x04), None, "{file_type:?}");
-            assert_eq!(tlv.first(0x01), Some(&[0x07][..]));
-        }
-
-        // Without a dictionary id the tag stays out even for sequence data.
-        let without = block_payload(1, 0, 16, 0, FileType::SequenceData);
-        assert_eq!(Tlv::parse(&without).expect("valid TLV").first(0x04), None);
-    }
 
     #[test]
     fn only_an_empty_transfer_falls_back_to_the_legacy_sleep_file() {

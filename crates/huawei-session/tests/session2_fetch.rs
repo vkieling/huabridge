@@ -146,32 +146,100 @@ fn clock() -> &'static FixedClock {
     })
 }
 
-/// A transport that answers the first `07/03` request with the documented session-too-long code.
+/// A scripted reply used instead of forwarding one request.
 ///
-/// The reply is plaintext, which `HuaweiDataChannel` accepts, and the request never reaches the
-/// virtual watch, so the watch's state and counters stay untouched. The flag is one-shot: the
-/// reconnect after the failure talks to a healthy link.
-struct PoisonActivity {
+/// The request never reaches the virtual watch, so the watch's state and counters stay untouched.
+/// The reply is plaintext, which `HuaweiDataChannel` accepts; the script is one-shot.
+#[derive(Debug, Clone, Copy)]
+enum Poison {
+    /// Answer the first `07/03` with `0x000186A4` (session too long).
+    ActivityTotals,
+    /// Answer the `n`-th (1-based) `2C/01` init on the connection with a `0x7F` rejection.
+    ///
+    /// The request payload is sealed with the session key, so the test cannot read the file name
+    /// off the wire; on the default dataset the files area initialises `sequence_data` first and
+    /// `rrisqi_data.bin` second (ECG is gated off).
+    NthFileInit(usize),
+}
+
+impl Poison {
+    /// Encodes the reply at the Fit 4's slice size.
+    fn frames(self) -> Vec<u8> {
+        let message = match self {
+            Self::ActivityTotals => Message::new(
+                0x07,
+                0x03,
+                Tlv::encode(&[TlvField::new(0x7f, 0x0001_86A4_u32.to_be_bytes())]),
+            ),
+            Self::NthFileInit(_) => Message::new(
+                0x2c,
+                0x01,
+                Tlv::encode(&[TlvField::new(0x7f, 0x0001_E079_u32.to_be_bytes())]),
+            ),
+        };
+        encode_frames(&message, 1022)
+            .expect("valid frames")
+            .concat()
+    }
+}
+
+/// Frames in one written chunk, or `None` when the chunk is not a frame batch.
+fn messages_of(bytes: &[u8]) -> Option<Vec<Message>> {
+    FrameDecoder::new().push(bytes).ok()
+}
+
+/// True when the write chunk carries a `07/03` request (its payload may be sealed).
+fn is_activity_totals_request(bytes: &[u8]) -> bool {
+    messages_of(bytes).is_some_and(|messages| {
+        messages
+            .iter()
+            .any(|message| (message.service, message.command) == (0x07, 0x03))
+    })
+}
+
+/// True when the write chunk carries a `2C/01` file init (its payload may be sealed).
+fn is_file_init_request(bytes: &[u8]) -> bool {
+    messages_of(bytes).is_some_and(|messages| {
+        messages
+            .iter()
+            .any(|message| (message.service, message.command) == (0x2c, 0x01))
+    })
+}
+
+/// A transport with an optional one-shot scripted reply.
+struct PoisonTransport {
     inner: SimTransport,
-    poison: bool,
+    poison: Option<Poison>,
+    file_inits: usize,
     pending: Option<Vec<u8>>,
 }
 
-impl PoisonActivity {
-    fn new(inner: SimTransport, poison: bool) -> Self {
+impl PoisonTransport {
+    fn new(inner: SimTransport, poison: Option<Poison>) -> Self {
         Self {
             inner,
             poison,
+            file_inits: 0,
             pending: None,
         }
     }
 }
 
-impl Transport for PoisonActivity {
+impl Transport for PoisonTransport {
     async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
-        if self.poison && is_activity_totals_request(bytes) {
-            self.poison = false;
-            self.pending = Some(session_too_long_frames());
+        let hit = match self.poison {
+            Some(Poison::ActivityTotals) => is_activity_totals_request(bytes),
+            Some(Poison::NthFileInit(ordinal)) => {
+                let is_init = is_file_init_request(bytes);
+                if is_init {
+                    self.file_inits += 1;
+                }
+                is_init && self.file_inits == ordinal
+            }
+            None => false,
+        };
+        if hit && let Some(poison) = self.poison.take() {
+            self.pending = Some(poison.frames());
             return Ok(());
         }
         self.inner.write(bytes).await
@@ -189,29 +257,6 @@ impl Transport for PoisonActivity {
     }
 }
 
-/// True when the write chunk carries a plaintext-framed `07/03` request (the payload may be sealed).
-fn is_activity_totals_request(bytes: &[u8]) -> bool {
-    let mut decoder = FrameDecoder::new();
-    let Ok(messages) = decoder.push(bytes) else {
-        return false;
-    };
-    messages
-        .iter()
-        .any(|message| (message.service, message.command) == (0x07, 0x03))
-}
-
-/// Encodes the `0x000186A4` reply at the Fit 4's slice size.
-fn session_too_long_frames() -> Vec<u8> {
-    let message = Message::new(
-        0x07,
-        0x03,
-        Tlv::encode(&[TlvField::new(0x7f, 0x0001_86A4_u32.to_be_bytes())]),
-    );
-    encode_frames(&message, 1022)
-        .expect("valid frames")
-        .concat()
-}
-
 /// Opens one fresh virtual Fit 4 per area, scoped to that area's read-only intent.
 struct SimOpener {
     scenario: Scenario,
@@ -219,7 +264,7 @@ struct SimOpener {
     account: Account,
     handles: Vec<SimWatchHandle>,
     opened: Vec<Area>,
-    poison_activity_once: bool,
+    poison: Option<(Area, Poison)>,
 }
 
 impl SimOpener {
@@ -230,12 +275,13 @@ impl SimOpener {
             account: account(),
             handles: Vec::new(),
             opened: Vec::new(),
-            poison_activity_once: false,
+            poison: None,
         }
     }
 
-    fn poisoning_activity_once(mut self) -> Self {
-        self.poison_activity_once = true;
+    /// Answers one request on `area`'s connection with a scripted reply instead of forwarding it.
+    fn poisoning(mut self, area: Area, poison: Poison) -> Self {
+        self.poison = Some((area, poison));
         self
     }
 }
@@ -248,11 +294,12 @@ impl SessionOpener for SimOpener {
         .expect("start the virtual watch");
         self.handles.push(watch);
         self.opened.push(area);
-        let poison = area == Area::Activity && self.poison_activity_once;
-        if poison {
-            self.poison_activity_once = false;
-        }
-        let transport = PoisonActivity::new(transport, poison);
+        let poison = if self.poison.is_some_and(|(target, _)| target == area) {
+            self.poison.take().map(|(_, poison)| poison)
+        } else {
+            None
+        };
+        let transport = PoisonTransport::new(transport, poison);
         connect_with(
             transport,
             &DeviceProfile::watch_fit_4(),
@@ -675,7 +722,8 @@ async fn the_activity_limit_truncates_records_but_keeps_the_count() {
 
 #[tokio::test]
 async fn a_session_too_long_reply_reconnects_the_area_once() {
-    let mut opener = SimOpener::new(Scenario::Default).poisoning_activity_once();
+    let mut opener =
+        SimOpener::new(Scenario::Default).poisoning(Area::Activity, Poison::ActivityTotals);
     let report = fetch_areas(
         &mut opener,
         &[Area::Activity],
@@ -702,7 +750,7 @@ async fn a_session_too_long_reply_reconnects_the_area_once() {
 }
 
 #[tokio::test]
-async fn a_files_only_run_lists_the_workouts_on_its_own_read_only_connection() {
+async fn a_files_only_run_lists_the_workouts_on_the_files_connection() {
     let mut opener = SimOpener::new(Scenario::Default);
     let report = fetch_areas(
         &mut opener,
@@ -719,10 +767,51 @@ async fn a_files_only_run_lists_the_workouts_on_its_own_read_only_connection() {
             .expect("workout files")
             .is_empty()
     );
-    // The files intent may not send `17/07`, so the list comes from its own read-only workouts
-    // connection; files still runs last.
-    assert_eq!(opener.opened, vec![Area::Workouts, Area::Files]);
+    // The files intent may send `17/07` (the Swift reader lists workouts there), so the list is
+    // read on the files connection itself: no extra session.
+    assert_eq!(opener.opened, vec![Area::Files]);
     assert_no_violations(&opener);
+}
+
+#[tokio::test]
+async fn a_failed_stress_transfer_is_nested_and_keeps_the_completed_files() {
+    // A rejected `2C/01` for the stress file is a codec failure, not a link failure: Swift keeps
+    // going and reports it under `stress`, so the dictionary sleep, the GPS/PDR tracks and their
+    // raw bytes must all survive.
+    let mut opener =
+        SimOpener::new(Scenario::Default).poisoning(Area::Files, Poison::NthFileInit(2));
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Files],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let files = area_json(&report, Area::Files);
+    assert_eq!(
+        files["sleep"]["sleeps"].as_array().map(Vec::len),
+        Some(TRU_SLEEP_RECORD_COUNT)
+    );
+    assert_eq!(files["stress"]["error"], "2C/01 response has no file id");
+    assert!(files["stress"].get("entries").is_none());
+    assert!(
+        !files["workoutFiles"]
+            .as_array()
+            .expect("workout files")
+            .is_empty()
+    );
+
+    let raw: Vec<&str> = report
+        .raw_files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert!(raw.contains(&"sequence_data.bin"));
+    assert!(!raw.contains(&"rrisqi_data.bin"));
+    assert!(raw.iter().any(|name| name.ends_with("_gps.bin")));
+    assert_no_violations(&opener);
+    assert_eq!(opener.opened, vec![Area::Files]);
 }
 
 #[tokio::test]
