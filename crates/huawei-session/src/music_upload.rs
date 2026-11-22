@@ -17,26 +17,56 @@
 //! `AsynchronousResponse` and never replies; this loop skips them the same way, records each one on
 //! the channel and stops after [`MAX_SKIPPED_PUSHES`] so a flood still fails safely. Skipping is
 //! receive-only: nothing is sent in response.
+//!
+//! The Fit 4 also ends an upload connection after about 26 s: it sends a burst of plaintext `28/06`
+//! frames carrying only a `7f` code and goes silent (live trace 2026-11-22). A live upload therefore
+//! gets a [`LIVE_UPLOAD_BUDGET`] and stops answering `28/05` before the watch cuts in, closes the
+//! link, and reconnects through [`UploadSessions`] to re-announce the identical file. The watch's
+//! `28/05` offset is the only authority for the next chunk, so a watch that continues where it
+//! stopped is resumed and one that restarts from zero is followed (and reported as restarted).
+//! `docs/data/music-upload.md`, "Cut-off and resume", holds the trace and the design.
 
 use std::fmt;
+use std::future::Future;
 use std::time::Duration;
 
 use thiserror::Error;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 
 use huawei_proto::codec::music::MusicRead;
 use huawei_proto::codec::music_upload::{self, CHUNK_HEADER_LEN, SUCCESS, UploadParams};
 use huawei_proto::crypto::primitives::sha256;
+use huawei_proto::tlv::Tlv;
 
-use crate::areas::AreaError;
+use crate::areas::{AreaError, ConnectionBudget};
 use crate::channel::ChannelError;
-use crate::connect::AuthenticatedSession;
+use crate::connect::{AuthenticatedSession, ConnectError};
 
 /// Deadline for one watch-initiated upload step.
 pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Deadline for the whole upload.
+/// Deadline for the whole upload, reconnects included.
 pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Per-connection time budget for a live upload.
+///
+/// The Fit 4 was observed on 2026-11-22 to end an *upload* connection 26.0 s after it opened: it
+/// sent a plaintext `28/06` error burst and then nothing. This is the same budget `fetch` uses; it
+/// leaves about four seconds to stop answering `28/05`, close the link and reconnect before the
+/// watch cuts in.
+pub const LIVE_UPLOAD_BUDGET: Duration = crate::fetch::LIVE_SESSION_BUDGET;
+
+/// Pause between two upload connections.
+///
+/// The real watch needs a moment to accept a new link; the same 1.5 s the fetcher waits between
+/// area connections. Tests pass [`Duration::ZERO`].
+pub const UPLOAD_RECONNECT_PAUSE: Duration = crate::fetch::DEFAULT_PAUSE_BETWEEN_AREAS;
+
+/// Hard cap on connections for one upload.
+///
+/// An 880 KB file needs two connections at the observed ~18 KB/s; the cap is generous enough for
+/// a multi-megabyte file but still stops a watch that ends every connection.
+pub const MAX_UPLOAD_CONNECTIONS: u32 = 40;
 
 /// Unsolicited messages one upload may skip before it stops.
 ///
@@ -44,6 +74,74 @@ pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(600);
 /// `request` wait. A watch that sends more than this instead of the documented upload steps is not
 /// following the sequence, so the run fails safely rather than reading pushes for ever.
 pub const MAX_SKIPPED_PUSHES: usize = crate::channel::MAX_UNMATCHED_MESSAGES;
+
+/// How one upload spends its connections.
+///
+/// The defaults are the offline ones: no per-connection budget, no pause and
+/// [`MAX_UPLOAD_CONNECTIONS`] attempts. Live front ends set the budget and the pause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadOptions {
+    /// Per-connection time budget; `None` runs until the watch or the deadline ends the connection.
+    pub session_budget: Option<Duration>,
+    /// Pause between two connections.
+    pub pause_between_connections: Duration,
+    /// Most connections one upload may open.
+    pub max_connections: u32,
+}
+
+impl UploadOptions {
+    /// Offline defaults: no budget, no pause, [`MAX_UPLOAD_CONNECTIONS`].
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            session_budget: None,
+            pause_between_connections: Duration::ZERO,
+            max_connections: MAX_UPLOAD_CONNECTIONS,
+        }
+    }
+
+    /// Gives every connection this budget before the host stops asking for chunks.
+    #[must_use]
+    pub const fn with_session_budget(mut self, budget: Option<Duration>) -> Self {
+        self.session_budget = budget;
+        self
+    }
+
+    /// Sets the pause between connections.
+    #[must_use]
+    pub const fn with_pause(mut self, pause: Duration) -> Self {
+        self.pause_between_connections = pause;
+        self
+    }
+
+    /// Caps the number of connections.
+    #[must_use]
+    pub const fn with_max_connections(mut self, max_connections: u32) -> Self {
+        self.max_connections = max_connections;
+        self
+    }
+}
+
+impl Default for UploadOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The authenticated upload session of the current connection, and the next one.
+///
+/// An upload may need several connections (the Fit 4 ends every connection after 26–30 s). The
+/// front ends implement this over their own link code, so a reconnect uses exactly the same
+/// connect path as the first connection: no extra bind, no extra account submission.
+pub trait UploadSessions: Send {
+    /// The session the upload is using now.
+    fn session(&mut self) -> &mut AuthenticatedSession;
+
+    /// Opens the next connection, replacing the current session.
+    ///
+    /// The caller has already closed the previous session.
+    fn connect(&mut self) -> impl Future<Output = Result<(), ConnectError>> + Send;
+}
 
 /// Metadata the watch stores for the track.
 ///
@@ -149,7 +247,7 @@ impl fmt::Display for TransferProgress {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "{} of {} bytes, {:.1} s into the connection",
+            "{} of {} bytes, {:.1} s into the upload",
             grouped_bytes(self.sent),
             grouped_bytes(self.total),
             self.elapsed.as_secs_f64()
@@ -187,14 +285,18 @@ fn grouped_bytes(value: u64) -> String {
 /// One progress event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UploadProgress {
-    /// Bytes the watch has accepted.
+    /// Bytes the watch has accepted on the current connection.
     pub sent: u64,
     /// Total file size.
     pub total: u64,
     /// Current stage.
     pub stage: UploadStage,
-    /// Time since the upload started.
+    /// Time since the upload started, across every connection.
     pub elapsed: Duration,
+    /// Connection this event belongs to, 1-based.
+    pub connection: u32,
+    /// True when this connection found the watch starting the upload again from zero.
+    pub restarted: bool,
 }
 
 impl UploadProgress {
@@ -218,14 +320,37 @@ pub struct MusicUploadOutcome {
     pub title: String,
     /// Artist sent in `25/09`.
     pub artist: String,
-    /// File id the watch assigned.
+    /// File id the watch assigned on the connection that finished the upload.
     pub file_id: u8,
     /// Song index the watch assigned, when it asked for metadata.
     pub song_index: Option<u16>,
-    /// Bytes sent in `28/06` payloads.
+    /// Bytes sent in `28/06` payloads on the last connection.
     pub bytes_sent: u64,
     /// Time the upload took, from the first `28/02` byte to the watch's `28/07`.
     pub elapsed: Duration,
+    /// Connections the upload used; more than one means the watch ended at least one.
+    pub connections: u32,
+    /// True when a connection found the watch starting the upload again from zero.
+    pub restarted: bool,
+}
+
+/// The `7f` code the watch sent with its cut-off `28/06`, formatted for an error message.
+///
+/// The live trace prints tags only, so the value is unknown; it is a protocol status, not private
+/// data, and goes into the debug log and into a fatal error's text once it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CutoffCode(
+    /// The `0x7f` value, when the burst carried one.
+    pub Option<u32>,
+);
+
+impl fmt::Display for CutoffCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(code) => write!(formatter, " (28/06 error 0x{code:08x})"),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The upload did not finish.
@@ -240,35 +365,59 @@ pub enum MusicUploadError {
     /// The music capabilities or track list could not be read before an upload.
     #[error(transparent)]
     Area(#[from] AreaError),
+    /// A reconnect could not open a session.
+    #[error("the upload could not open connection: {0}")]
+    Connect(#[from] ConnectError),
     /// The watch never sent the step the upload was waiting for.
     ///
-    /// The text names the step and how far the transfer got, so a dropped connection during an
-    /// upload says where it stopped (`docs/data/music-upload.md`, "If the transfer stalls").
-    #[error("Timed out waiting for {step} after {progress}.")]
+    /// The text names the step, the connection and how far the transfer got, so a dropped
+    /// connection during an upload says where it stopped (`docs/data/music-upload.md`).
+    #[error("Timed out waiting for {step} on connection {connection} of {max} after {progress}.")]
     Timeout {
         /// Step that was awaited.
         step: UploadStep,
+        /// Connection the upload was on.
+        connection: u32,
+        /// Connection cap.
+        max: u32,
         /// Bytes sent and time spent.
         progress: TransferProgress,
     },
     /// The upload stopped for a reason other than the step deadline.
     ///
     /// Covers a link that closed, a frame the channel refused and a reply the codec could not
-    /// read; the step and the byte count say where the upload was.
-    #[error("The music upload stopped while waiting for {step} after {progress}: {reason}")]
+    /// read; the step, the connection and the byte count say where the upload was.
+    #[error(
+        "The music upload stopped on connection {connection} of {max} while waiting for {step} after {progress}: {reason}"
+    )]
     Stopped {
         /// Step that was awaited.
         step: UploadStep,
+        /// Connection the upload was on.
+        connection: u32,
+        /// Connection cap.
+        max: u32,
         /// Bytes sent and time spent.
         progress: TransferProgress,
         /// The underlying failure.
         reason: String,
     },
-    /// The watch rejected `28/02` or `28/04`.
-    #[error("The watch rejected the music upload (0x{code:08x}).")]
+    /// The watch refused the `28/02` announcement.
+    ///
+    /// `140008` and `140009` are the codes Gadgetbridge names for "file already exists" and
+    /// "insufficient space"; a resumed upload that meets one of them stops here.
+    #[error(
+        "The watch refused the music upload on connection {connection} of {max}: {reason} ({code}, 0x{code:08x})."
+    )]
     Rejected {
         /// The watch's `0x7f` code.
         code: u32,
+        /// Connection the announcement was sent on.
+        connection: u32,
+        /// Connection cap.
+        max: u32,
+        /// What Gadgetbridge calls this code.
+        reason: String,
     },
     /// The watch reported an error through `28/08`.
     #[error("The watch reported upload error {code} for file id {file_id}.")]
@@ -308,13 +457,45 @@ pub enum MusicUploadError {
         /// Skip limit that was exceeded.
         limit: usize,
     },
-    /// The watch never asked to finish.
+    /// The watch ended the connection and the upload may not open another one.
     #[error(
-        "The watch did not finish the music upload before the deadline: still waiting for {step} after {progress}."
+        "The watch ended the upload on connection {connection} of {max} after {progress}{code}; the connection limit was reached."
+    )]
+    ConnectionLimit {
+        /// Last connection.
+        connection: u32,
+        /// Connection cap.
+        max: u32,
+        /// Bytes sent and time spent.
+        progress: TransferProgress,
+        /// The cut-off `7f` code, when the burst carried one.
+        code: CutoffCode,
+    },
+    /// A connection stored no bytes, so another one would not help.
+    #[error(
+        "The watch ended the upload on connection {connection} of {max} after {progress}{code}; no bytes were stored on that connection, so the upload stopped."
+    )]
+    NoProgress {
+        /// Connection that stored nothing.
+        connection: u32,
+        /// Connection cap.
+        max: u32,
+        /// Bytes sent and time spent.
+        progress: TransferProgress,
+        /// The cut-off `7f` code, when the burst carried one.
+        code: CutoffCode,
+    },
+    /// The watch never asked to finish before the overall deadline.
+    #[error(
+        "The watch did not finish the music upload before the deadline: still waiting for {step} on connection {connection} of {max} after {progress}."
     )]
     Incomplete {
         /// Step that was awaited.
         step: UploadStep,
+        /// Connection the upload was on.
+        connection: u32,
+        /// Connection cap.
+        max: u32,
         /// Bytes sent and time spent.
         progress: TransferProgress,
     },
@@ -328,22 +509,91 @@ impl MusicUploadError {
     }
 }
 
-/// Uploads one music file to the watch.
+/// Why one connection ended.
+enum ConnectionEnd {
+    /// The watch ended the upload connection; another one may continue it.
+    Cut {
+        /// The `28/06` `7f` code, when the burst carried one.
+        code: Option<u32>,
+    },
+    /// The connection failed for a reason another connection cannot fix.
+    Failed(MusicUploadError),
+}
+
+impl From<MusicUploadError> for ConnectionEnd {
+    fn from(error: MusicUploadError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// Cross-connection state of one upload.
+struct UploadRun {
+    /// Total file size.
+    total: u64,
+    /// Highest offset the watch has reported or accepted, across connections.
+    best_sent: u64,
+    /// Connections used so far.
+    connection: u32,
+    /// Connection cap from [`UploadOptions`].
+    max_connections: u32,
+    /// True when a connection found the watch starting the upload again from zero.
+    restarted: bool,
+    /// When the first `28/02` was sent.
+    started: Instant,
+    /// Connections that ended without storing a byte; one retry is allowed, as `fetch` does.
+    empty_connections: u32,
+}
+
+impl UploadRun {
+    fn new(total: u64, max_connections: u32) -> Self {
+        Self {
+            total,
+            best_sent: 0,
+            connection: 0,
+            max_connections,
+            restarted: false,
+            started: Instant::now(),
+            empty_connections: 0,
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn transfer(&self) -> TransferProgress {
+        TransferProgress {
+            sent: self.best_sent,
+            total: self.total,
+            elapsed: self.elapsed(),
+        }
+    }
+}
+
+/// Uploads one music file to the watch, reconnecting when the watch ends a connection.
 ///
 /// `file` is the complete file; `metadata` supplies the name the watch will ask for and the title
-/// and artist it stores. `progress` is called after every acknowledged stage and after each chunk
-/// batch with the bytes sent, the total and the elapsed time. Watch messages the upload does not
-/// answer are skipped, recorded with [`crate::channel::Channel::ignored_pushes`] and never replied
-/// to.
+/// and artist it stores. The watch drives every step, so the host answers `28/03`, `28/04`, `28/05`,
+/// `25/09`, `28/07` and `28/08` as they arrive.
+///
+/// The Fit 4 ends an upload connection after about 26 s (live trace 2026-11-22): it sends a plaintext
+/// `28/06` error burst and then nothing. A live upload therefore stops answering `28/05` when the
+/// connection budget is spent, closes the link, reconnects through `sessions`, and re-announces the
+/// identical file with `28/02`. The watch's own offset is the only authority for where the next
+/// chunk starts ([`MusicUploadError`] documents the failures).
+///
+/// `progress` is called at every stage and after each chunk batch with the bytes sent, the total,
+/// the elapsed time and the connection number. Watch messages the upload does not answer are skipped,
+/// recorded with [`crate::channel::Channel::ignored_pushes`] and never replied to.
 ///
 /// # Errors
 ///
-/// [`MusicUploadError`] for a channel failure, a malformed reply, a watch rejection, out-of-range
-/// chunk requests, more than [`MAX_SKIPPED_PUSHES`] unsolicited pushes, or a watch that never
-/// finishes. Failures while waiting for a watch step carry the step, the bytes sent and the elapsed
-/// time ([`MusicUploadError::Timeout`], [`MusicUploadError::Stopped`]).
-pub async fn upload_music(
-    session: &mut AuthenticatedSession,
+/// [`MusicUploadError`] for a failed reconnect, a channel failure, a malformed reply, a watch
+/// rejection, out-of-range chunk requests, more than [`MAX_SKIPPED_PUSHES`] unsolicited pushes, a
+/// connection cap reached, a connection that stored nothing, or a watch that never finishes.
+pub async fn upload_music<S: UploadSessions>(
+    sessions: &mut S,
+    options: &UploadOptions,
     file: &[u8],
     metadata: &MusicUploadMetadata,
     progress: &mut (dyn FnMut(UploadProgress) + Send),
@@ -352,96 +602,247 @@ pub async fn upload_music(
     let size = u32::try_from(file.len())
         .map_err(|_| MusicUploadError::OutOfRange("the file is larger than 4 GiB".to_owned()))?;
     let digest = sha256(file);
-    let total = u64::from(size);
-
-    let mut state = UploadState::new(total);
+    let max_connections = options.max_connections.max(1);
+    let mut run = UploadRun::new(u64::from(size), max_connections);
     let deadline = Instant::now() + UPLOAD_OVERALL_TIMEOUT;
+
+    loop {
+        run.connection = run.connection.saturating_add(1);
+        if run.connection > max_connections {
+            // The loop only reaches this after a cut on the last allowed connection, which is
+            // turned into `ConnectionLimit` below; keep a safe answer if that ever changes.
+            return Err(MusicUploadError::ConnectionLimit {
+                connection: max_connections,
+                max: max_connections,
+                progress: run.transfer(),
+                code: CutoffCode(None),
+            });
+        }
+        // The budget starts before the handshake, like `fetch`, because the watch's own limit runs
+        // from the connection it sees.
+        let conn_deadline = options.session_budget.map(|budget| Instant::now() + budget);
+        if run.connection > 1 {
+            sessions.session().close().await;
+            if !options.pause_between_connections.is_zero() {
+                sleep(options.pause_between_connections).await;
+            }
+            sessions.connect().await?;
+        }
+        let best_before = run.best_sent;
+        let outcome = attempt_connection(
+            sessions.session(),
+            options,
+            conn_deadline,
+            &mut run,
+            file,
+            size,
+            &digest,
+            metadata,
+            deadline,
+            progress,
+        )
+        .await;
+        match outcome {
+            Ok(outcome) => return Ok(outcome),
+            Err(ConnectionEnd::Failed(error)) => return Err(error),
+            Err(ConnectionEnd::Cut { code }) => {
+                let stored = run.best_sent;
+                tracing::debug!(
+                    connection = run.connection,
+                    stored,
+                    ?code,
+                    "the watch ended the upload connection"
+                );
+                if run.best_sent <= best_before {
+                    run.empty_connections = run.empty_connections.saturating_add(1);
+                } else {
+                    run.empty_connections = 0;
+                }
+                if run.connection >= max_connections {
+                    return Err(MusicUploadError::ConnectionLimit {
+                        connection: run.connection,
+                        max: max_connections,
+                        progress: run.transfer(),
+                        code: CutoffCode(code),
+                    });
+                }
+                // One connection that stores nothing is retried once, as `fetch` does; a second
+                // one cannot be a coincidence.
+                if run.empty_connections >= 2 {
+                    return Err(MusicUploadError::NoProgress {
+                        connection: run.connection,
+                        max: max_connections,
+                        progress: run.transfer(),
+                        code: CutoffCode(code),
+                    });
+                }
+                tracing::debug!(
+                    connection = run.connection,
+                    bytes = stored,
+                    "reconnecting to resume the upload"
+                );
+            }
+        }
+    }
+}
+
+/// Announces and runs one connection until the watch finishes or ends it.
+#[allow(clippy::too_many_arguments)]
+async fn attempt_connection(
+    session: &mut AuthenticatedSession,
+    options: &UploadOptions,
+    conn_deadline: Option<Instant>,
+    run: &mut UploadRun,
+    file: &[u8],
+    size: u32,
+    digest: &[u8; 32],
+    metadata: &MusicUploadMetadata,
+    deadline: Instant,
+    progress: &mut (dyn FnMut(UploadProgress) + Send),
+) -> Result<MusicUploadOutcome, ConnectionEnd> {
+    let mut budget = match conn_deadline {
+        Some(deadline) => ConnectionBudget::until(deadline),
+        None => ConnectionBudget::unlimited(),
+    };
+    let mut state = ConnectionState::new(run);
     let info =
         music_upload::file_info_request(&metadata.file_name, size, music_upload::FILETYPE_MUSIC);
     if let Err(error) = session
         .send(info.service, info.command, &info.payload)
         .await
     {
-        return Err(state.failure(error));
+        return Err(state.failure(error, run).into());
     }
+    progress(state.event(run, UploadStage::Announced));
 
     let mut file_id: Option<u8> = None;
     let mut params: Option<UploadParams> = None;
     let mut song_index: Option<u16> = None;
     let mut skipped = 0_usize;
-    progress(state.event(UploadStage::Announced));
+    let mut saw_first_chunk = false;
 
     loop {
         if Instant::now() >= deadline {
             return Err(MusicUploadError::Incomplete {
                 step: state.step,
-                progress: state.transfer(),
-            });
+                connection: run.connection,
+                max: run.max_connections,
+                progress: run.transfer(),
+            }
+            .into());
         }
-        let wait = deadline.min(Instant::now() + UPLOAD_STEP_TIMEOUT) - Instant::now();
+        let wait = deadline
+            .min(Instant::now() + UPLOAD_STEP_TIMEOUT)
+            .saturating_duration_since(Instant::now());
         let message = match session.channel_mut().read_message(wait).await {
             Ok(message) => message,
-            Err(error) => return Err(state.failure(error)),
+            Err(error) => return Err(state.failure(error, run).into()),
         };
         match (message.service, message.command) {
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_FILE_INFO) => {
                 let code = music_upload::parse_result(&message.payload)
-                    .map_err(|error| state.stopped(error.to_string()))?;
+                    .map_err(|error| state.stopped(error.to_string(), run))?;
                 if code != SUCCESS {
-                    return Err(MusicUploadError::Rejected { code });
+                    return Err(MusicUploadError::Rejected {
+                        code,
+                        connection: run.connection,
+                        max: run.max_connections,
+                        reason: rejection_reason(code),
+                    }
+                    .into());
                 }
                 state.step = UploadStep::FileId;
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_FILE_HASH) => {
                 let id = music_upload::parse_file_id(&message.payload)
-                    .map_err(|error| state.stopped(error.to_string()))?;
+                    .map_err(|error| state.stopped(error.to_string(), run))?;
                 file_id = Some(id);
-                let hash = music_upload::file_hash_request(id, &digest);
+                let hash = music_upload::file_hash_request(id, digest);
                 session
                     .send(hash.service, hash.command, &hash.payload)
                     .await
-                    .map_err(|error| state.failure(error))?;
+                    .map_err(|error| state.failure(error, run))?;
                 state.step = UploadStep::Consult;
-                progress(state.event(UploadStage::Identified));
+                progress(state.event(run, UploadStage::Identified));
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_CONSULT) => {
                 let parsed = music_upload::parse_upload_params(&message.payload)
-                    .map_err(|error| state.stopped(error.to_string()))?;
+                    .map_err(|error| state.stopped(error.to_string(), run))?;
                 let id = file_id.or({ (parsed.file_id != 0).then_some(parsed.file_id) });
                 let Some(id) = id else {
                     return Err(MusicUploadError::OutOfRange(
                         "the watch never assigned a file id".to_owned(),
-                    ));
+                    )
+                    .into());
                 };
                 if parsed.unit_size == 0 {
                     return Err(MusicUploadError::OutOfRange(
                         "the watch's upload unit size is zero".to_owned(),
-                    ));
+                    )
+                    .into());
                 }
+                tracing::debug!(
+                    connection = run.connection,
+                    received = parsed.received_file_size,
+                    "the watch reports the bytes it already stored"
+                );
                 params = Some(parsed.clone());
                 state.sent = u64::from(parsed.received_file_size);
                 let ack = music_upload::consult_ack_request(id, parsed.no_encrypt);
                 session
                     .send(ack.service, ack.command, &ack.payload)
                     .await
-                    .map_err(|error| state.failure(error))?;
+                    .map_err(|error| state.failure(error, run))?;
                 state.step = UploadStep::Chunk;
-                progress(state.event(UploadStage::Transferring));
+                progress(state.event(run, UploadStage::Transferring));
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_NEXT_CHUNK) => {
+                // Stop before the watch ends the connection, so the link closes cleanly and the
+                // next one can resume. The first request always goes through.
+                if budget.check().is_err() {
+                    tracing::debug!(
+                        connection = run.connection,
+                        sent = state.sent,
+                        budget = options.session_budget.map(|budget| budget.as_secs_f64()),
+                        "stopping the upload at its connection budget"
+                    );
+                    return Err(ConnectionEnd::Cut { code: None });
+                }
                 let Some(params) = params.as_ref() else {
                     return Err(MusicUploadError::UnexpectedMessage {
                         service: message.service,
                         command: message.command,
-                    });
+                    }
+                    .into());
                 };
                 let Some(id) = file_id else {
                     return Err(MusicUploadError::OutOfRange(
                         "the watch asked for a chunk before assigning a file id".to_owned(),
-                    ));
+                    )
+                    .into());
                 };
                 let request = music_upload::parse_next_chunk_request(&message.payload)
-                    .map_err(|error| state.stopped(error.to_string()))?;
+                    .map_err(|error| state.stopped(error.to_string(), run))?;
+                if !saw_first_chunk {
+                    saw_first_chunk = true;
+                    tracing::debug!(
+                        connection = run.connection,
+                        offset = request.bytes_uploaded,
+                        "the watch asked for its first chunk"
+                    );
+                    // The watch's own offset is the authority: a value below what an earlier
+                    // connection reached means the watch started this upload again.
+                    if run.connection > 1 && u64::from(request.bytes_uploaded) < run.best_sent {
+                        run.restarted = true;
+                        tracing::debug!(
+                            connection = run.connection,
+                            offset = request.bytes_uploaded,
+                            previous = run.best_sent,
+                            "the watch restarted the upload from zero"
+                        );
+                    }
+                }
+                state.sent = u64::from(request.bytes_uploaded);
                 let offset = usize::try_from(request.bytes_uploaded).map_err(|_| {
                     MusicUploadError::OutOfRange("the upload offset does not fit".to_owned())
                 })?;
@@ -449,7 +850,8 @@ pub async fn upload_music(
                     return Err(MusicUploadError::OutOfRange(format!(
                         "the watch asked for {offset} bytes of a {}-byte file",
                         file.len()
-                    )));
+                    ))
+                    .into());
                 }
                 let wanted = usize::try_from(request.next_chunk_size).map_err(|_| {
                     MusicUploadError::OutOfRange("the chunk size does not fit".to_owned())
@@ -462,7 +864,7 @@ pub async fn upload_music(
                     params.unit_size,
                     data,
                 )
-                .map_err(|error| state.stopped(error.to_string()))?;
+                .map_err(|error| state.stopped(error.to_string(), run))?;
                 for payload in payloads {
                     // `28/06` bypasses the normal TLV envelope. Gadgetbridge seals the raw chunk
                     // when `no_encrypt` is zero and writes it clear otherwise.
@@ -475,24 +877,27 @@ pub async fn upload_music(
                             !params.no_encrypt,
                         )
                         .await
-                        .map_err(|error| state.failure(error))?;
+                        .map_err(|error| state.failure(error, run))?;
                 }
+                budget.completed_one();
                 state.sent = u64::from(request.bytes_uploaded) + data.len() as u64;
-                state.step = if state.sent >= total {
+                run.best_sent = run.best_sent.max(state.sent);
+                state.step = if state.sent >= run.total {
                     UploadStep::Completion
                 } else {
                     UploadStep::Chunk
                 };
-                progress(state.event(UploadStage::Transferring));
+                progress(state.event(run, UploadStage::Transferring));
             }
             (music_upload::SERVICE_MUSIC, music_upload::COMMAND_MUSIC_FILE_INFO) => {
                 let request = music_upload::parse_music_file_info_request(&message.payload)
-                    .map_err(|error| state.stopped(error.to_string()))?;
+                    .map_err(|error| state.stopped(error.to_string(), run))?;
                 if request.file_name != metadata.file_name {
                     return Err(MusicUploadError::FileNameMismatch {
                         watch: request.file_name,
                         expected: metadata.file_name.clone(),
-                    });
+                    }
+                    .into());
                 }
                 song_index = Some(request.song_index);
                 let response = music_upload::music_metadata_response(
@@ -503,25 +908,28 @@ pub async fn upload_music(
                 session
                     .send(response.service, response.command, &response.payload)
                     .await
-                    .map_err(|error| state.failure(error))?;
-                progress(state.event(UploadStage::Metadata));
+                    .map_err(|error| state.failure(error, run))?;
+                progress(state.event(run, UploadStage::Metadata));
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_RESULT) => {
                 let Some(id) = file_id else {
                     return Err(MusicUploadError::OutOfRange(
                         "the watch asked to finish before assigning a file id".to_owned(),
-                    ));
+                    )
+                    .into());
                 };
                 let ack = music_upload::result_ack_request(id);
                 session
                     .send(ack.service, ack.command, &ack.payload)
                     .await
-                    .map_err(|error| state.failure(error))?;
+                    .map_err(|error| state.failure(error, run))?;
                 progress(UploadProgress {
-                    sent: total,
-                    total,
+                    sent: run.total,
+                    total: run.total,
                     stage: UploadStage::Complete,
-                    elapsed: state.elapsed(),
+                    elapsed: run.elapsed(),
+                    connection: run.connection,
+                    restarted: run.restarted,
                 });
                 return Ok(MusicUploadOutcome {
                     file_name: metadata.file_name.clone(),
@@ -530,16 +938,32 @@ pub async fn upload_music(
                     file_id: id,
                     song_index,
                     bytes_sent: state.sent,
-                    elapsed: state.elapsed(),
+                    elapsed: run.elapsed(),
+                    connections: run.connection,
+                    restarted: run.restarted,
                 });
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_DEVICE_ERROR) => {
                 let error = music_upload::parse_device_error(&message.payload)
-                    .map_err(|error| state.stopped(error.to_string()))?;
+                    .map_err(|error| state.stopped(error.to_string(), run))?;
                 return Err(MusicUploadError::DeviceError {
                     file_id: error.file_id,
                     code: error.code,
-                });
+                }
+                .into());
+            }
+            // A watch-to-host `28/06` is not part of the documented upload. The Fit 4 sends a burst
+            // of plaintext `28/06` frames carrying only a `7f` code when it ends the connection
+            // (live trace 2026-11-22); the code is a protocol status, never key material.
+            (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_CHUNK) => {
+                let code = plaintext_cutoff_code(&message.payload);
+                tracing::debug!(
+                    connection = run.connection,
+                    sent = state.sent,
+                    code = ?code,
+                    "the watch sent its 28/06 cut-off marker"
+                );
+                return Err(ConnectionEnd::Cut { code });
             }
             // Every other message is unsolicited. The Fit 4 pushes `37/01` and similar during a
             // long session; Gadgetbridge hands them to `AsynchronousResponse`, which only handles
@@ -551,7 +975,8 @@ pub async fn upload_music(
                 if skipped > MAX_SKIPPED_PUSHES {
                     return Err(MusicUploadError::TooManySkippedPushes {
                         limit: MAX_SKIPPED_PUSHES,
-                    });
+                    }
+                    .into());
                 }
                 session.channel_mut().record_ignored_push(service, command);
             }
@@ -559,66 +984,81 @@ pub async fn upload_music(
     }
 }
 
-/// Where the upload is, for progress events and the error text.
-struct UploadState {
-    /// Bytes the watch has accepted.
+/// The `0x7f` code in a watch cut-off frame, when the payload is a plaintext TLV with one.
+///
+/// Port of the `HuaweiTLV.getInteger(0x7f)` read Gadgetbridge performs for every error reply; a
+/// frame without the tag is still a cut-off, so the code is optional.
+fn plaintext_cutoff_code(payload: &[u8]) -> Option<u32> {
+    let tlv = Tlv::parse(payload).ok()?;
+    let value = tlv.first(0x7f)?;
+    if value.is_empty() || value.len() > 4 {
+        return None;
+    }
+    Some(
+        value
+            .iter()
+            .fold(0_u32, |number, byte| (number << 8) | u32::from(*byte)),
+    )
+}
+
+/// The reason Gadgetbridge attaches to a `28/02` rejection code.
+fn rejection_reason(code: u32) -> String {
+    match code {
+        140_004 => "the watch is full (too many watchfaces or tracks)".to_owned(),
+        140_008 => "a file with this name already exists on the watch".to_owned(),
+        140_009 => "the watch reports insufficient space".to_owned(),
+        other => format!("the watch's code {other} is not documented"),
+    }
+}
+
+/// Where the upload is on the current connection, for progress events and the error text.
+struct ConnectionState {
+    /// Bytes the watch has accepted on this connection.
     sent: u64,
-    /// Total file size.
-    total: u64,
-    /// When the upload started.
-    started: Instant,
     /// The watch step being awaited.
     step: UploadStep,
 }
 
-impl UploadState {
-    fn new(total: u64) -> Self {
+impl ConnectionState {
+    fn new(run: &UploadRun) -> Self {
         Self {
-            sent: 0,
-            total,
-            started: Instant::now(),
+            sent: run.best_sent,
             step: UploadStep::FileInfo,
         }
     }
 
-    fn elapsed(&self) -> Duration {
-        self.started.elapsed()
-    }
-
-    fn transfer(&self) -> TransferProgress {
-        TransferProgress {
-            sent: self.sent,
-            total: self.total,
-            elapsed: self.elapsed(),
-        }
-    }
-
-    fn event(&self, stage: UploadStage) -> UploadProgress {
+    fn event(&self, run: &UploadRun, stage: UploadStage) -> UploadProgress {
         UploadProgress {
             sent: self.sent,
-            total: self.total,
+            total: run.total,
             stage,
-            elapsed: self.elapsed(),
+            elapsed: run.elapsed(),
+            connection: run.connection,
+            restarted: run.restarted,
         }
     }
 
     /// A channel failure while waiting for [`Self::step`].
-    fn failure(&self, error: ChannelError) -> MusicUploadError {
+    fn failure(&self, error: ChannelError, run: &UploadRun) -> MusicUploadError {
         if matches!(error, ChannelError::Timeout) {
             MusicUploadError::Timeout {
                 step: self.step,
-                progress: self.transfer(),
+                connection: run.connection,
+                max: run.max_connections,
+                progress: run.transfer(),
             }
         } else {
-            self.stopped(error.to_string())
+            self.stopped(error.to_string(), run)
         }
     }
 
     /// Any other failure while waiting for [`Self::step`].
-    fn stopped(&self, reason: impl Into<String>) -> MusicUploadError {
+    fn stopped(&self, reason: impl Into<String>, run: &UploadRun) -> MusicUploadError {
         MusicUploadError::Stopped {
             step: self.step,
-            progress: self.transfer(),
+            connection: run.connection,
+            max: run.max_connections,
+            progress: run.transfer(),
             reason: reason.into(),
         }
     }
@@ -842,9 +1282,11 @@ mod tests {
     }
 
     #[test]
-    fn a_timeout_names_the_step_and_how_far_the_transfer_got() {
+    fn a_timeout_names_the_step_connection_and_how_far_the_transfer_got() {
         let error = MusicUploadError::Timeout {
             step: UploadStep::Chunk,
+            connection: 2,
+            max: 40,
             progress: TransferProgress {
                 sent: 212_992,
                 total: 880_640,
@@ -853,8 +1295,8 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "Timed out waiting for the watch's chunk request (28/05) after 212,992 of 880,640 \
-             bytes, 31.2 s into the connection."
+            "Timed out waiting for the watch's chunk request (28/05) on connection 2 of 40 after \
+             212,992 of 880,640 bytes, 31.2 s into the upload."
         );
         assert_eq!(
             error.to_string(),
@@ -867,6 +1309,8 @@ mod tests {
     fn a_stopped_upload_names_the_step_and_the_reason() {
         let error = MusicUploadError::Stopped {
             step: UploadStep::Consult,
+            connection: 1,
+            max: 40,
             progress: TransferProgress {
                 sent: 0,
                 total: 1_000,
@@ -876,9 +1320,59 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "The music upload stopped while waiting for the upload consult (28/04) after 0 of \
-             1,000 bytes, 1.5 s into the connection: the Huawei transport is closed"
+            "The music upload stopped on connection 1 of 40 while waiting for the upload consult \
+             (28/04) after 0 of 1,000 bytes, 1.5 s into the upload: the Huawei transport is closed"
         );
+    }
+
+    #[test]
+    fn a_refusal_names_the_code_gadgetbridge_documents() {
+        assert_eq!(
+            rejection_reason(140_008),
+            "a file with this name already exists on the watch"
+        );
+        assert_eq!(
+            rejection_reason(140_009),
+            "the watch reports insufficient space"
+        );
+        assert_eq!(
+            rejection_reason(140_004),
+            "the watch is full (too many watchfaces or tracks)"
+        );
+        assert!(rejection_reason(7).contains("not documented"));
+        let error = MusicUploadError::Rejected {
+            code: 140_008,
+            connection: 2,
+            max: 40,
+            reason: rejection_reason(140_008),
+        };
+        assert_eq!(
+            error.to_string(),
+            "The watch refused the music upload on connection 2 of 40: a file with this name \
+             already exists on the watch (140008, 0x000222e8)."
+        );
+    }
+
+    #[test]
+    fn a_cutoff_code_is_read_from_a_plaintext_seven_f_error_tlv() {
+        // `7f` with a four-byte value, exactly the 6-byte payload of the live burst.
+        assert_eq!(
+            plaintext_cutoff_code(&[0x7f, 0x04, 0x00, 0x01, 0x86, 0xa4]),
+            Some(0x0001_86a4)
+        );
+        assert_eq!(
+            plaintext_cutoff_code(&[0x7f, 0x01, 0x05]),
+            Some(5),
+            "a one-byte value is read the same way"
+        );
+        assert_eq!(plaintext_cutoff_code(&[0x01, 0x00]), None);
+        assert_eq!(plaintext_cutoff_code(&[]), None);
+        assert_eq!(plaintext_cutoff_code(&[0xff, 0xff, 0xff]), None);
+        assert_eq!(
+            CutoffCode(Some(0x0001_86a4)).to_string(),
+            " (28/06 error 0x000186a4)"
+        );
+        assert_eq!(CutoffCode(None).to_string(), "");
     }
 
     #[test]
@@ -890,7 +1384,7 @@ mod tests {
         };
         assert_eq!(
             progress.to_string(),
-            "212,992 of 880,640 bytes, 10.0 s into the connection"
+            "212,992 of 880,640 bytes, 10.0 s into the upload"
         );
         let rate = progress.kibibytes_per_second();
         assert!((rate - 20.8).abs() < 0.01, "{rate}");
