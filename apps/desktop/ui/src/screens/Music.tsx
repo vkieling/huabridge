@@ -3,8 +3,7 @@
  *
  * The screen lists the capabilities, playlists and tracks, and offers one file for upload. Upload
  * is the only write path in this build: it asks for confirmation, shows the watch-driven progress
- * and is disabled while one transfer is running. The simulator needs no credential; a real watch
- * is never contacted by the offline gate.
+ * and is disabled while one transfer is running.
  */
 
 import * as Dialog from "@radix-ui/react-dialog";
@@ -14,8 +13,9 @@ import { useRef, useState } from "react";
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatFixed, formatInt, formatRelative } from "../data/format";
-import type { MusicUploadProgress, MusicUploadResult } from "../data/types";
+import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
+import { MUSIC_NOT_READ, musicUploadProblem } from "../lib/music";
 import {
   EmptyState,
   ErrorBlock,
@@ -44,9 +44,11 @@ export default function Music() {
     return (
       <>
         <PageHeader title="Music" subtitle="Reading the music stored on the watch." />
-        <Panel title="Stored music">
-          <LoadingBlock rows={6} />
-        </Panel>
+        <div className="section">
+          <Panel title="Stored music">
+            <LoadingBlock rows={6} />
+          </Panel>
+        </div>
         <div className="section">
           <Panel title="Tracks">
             <LoadingRows rows={5} label="Loading tracks" />
@@ -60,7 +62,9 @@ export default function Music() {
     return (
       <>
         <PageHeader title="Music" subtitle="The watch's music list did not answer." />
-        <ErrorBlock message={errorMessage(music.error)} onRetry={() => void music.refetch()} />
+        <div className="section">
+          <ErrorBlock message={errorMessage(music.error)} onRetry={() => void music.refetch()} />
+        </div>
       </>
     );
   }
@@ -75,21 +79,23 @@ export default function Music() {
           subtitle="The music stored on the watch, not the phone's library."
           freshness={<span className="freshness">Not read yet</span>}
         />
-        <Panel title="Stored music">
-          <EmptyState
-            title="Music has not been read"
-            action={
-              <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                Sync music
-              </button>
-            }
-          >
-            The watch's music area has not been synced in this store. Syncing reads the capabilities,
-            playlists and track list; it changes nothing on the watch.
-          </EmptyState>
-        </Panel>
         <div className="section">
-          <UploadPanel />
+          <Panel title="Stored music">
+            <EmptyState
+              title="Music has not been read"
+              action={
+                <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                  Sync music
+                </button>
+              }
+            >
+              The watch's music area has not been synced in this store. Syncing reads the capabilities,
+              playlists and track list; it changes nothing on the watch.
+            </EmptyState>
+          </Panel>
+        </div>
+        <div className="section">
+          <UploadPanel library={library} />
         </div>
       </>
     );
@@ -107,48 +113,56 @@ export default function Music() {
         freshness={<span className="freshness">Read {formatRelative(library.readAt, now)}</span>}
       />
 
-      <div className="row cols-2-1">
-        <Panel title="Storage and formats" note="What the watch says it accepts.">
-          <div className="stat-row">
-            <Stat
-              label="Tracks"
-              value={formatInt(trackCount)}
-              sub={library.maxTracks === null ? "Maximum not reported" : `of ${formatInt(library.maxTracks)} accepted`}
-            />
-            <Stat label="Playlists" value={formatInt(library.playlists.length)} sub="Stored lists" />
-            <Stat label="Free space" value={formatSpace(library.availableSpaceKb)} sub="Reported by the watch" />
-            <Stat label="Track pages" value={formatInt(library.frameCount)} sub="Announced frame count" />
-          </div>
-          <div className="inline" style={{ marginTop: 16 }}>
-            <span className="small muted">Accepted formats</span>
-            {library.formats.length === 0 ? (
-              <span className="small muted">not reported</span>
-            ) : (
-              library.formats.map((format) => (
-                <Pill key={format} tone="outline">
-                  {format.toUpperCase()}
-                </Pill>
-              ))
-            )}
-          </div>
-        </Panel>
-
-        <Panel title="Playlists" note={`${formatInt(library.playlists.length)} reported`}>
-          {library.playlists.length === 0 ? (
-            <EmptyState title="No playlists">The watch reports no stored playlist.</EmptyState>
-          ) : (
-            <div className="stack-sm">
-              {library.playlists.map((playlist, index) => (
-                <div className="spread" key={`${playlist.name}-${index}`}>
-                  <span className="list-title">{playlist.name}</span>
-                  <span className="small muted">
-                    {formatInt(playlist.tracks)} {playlist.tracks === 1 ? "track" : "tracks"}
-                  </span>
-                </div>
-              ))}
+      <div className="section">
+        <div className="row cols-2-1">
+          <Panel title="Storage and formats" note="What the watch says it accepts.">
+            <div className="stack">
+              <div className="stat-row">
+                <Stat
+                  label="Tracks"
+                  value={formatInt(trackCount)}
+                  sub={
+                    library.maxTracks === null
+                      ? "Maximum not reported"
+                      : `of ${formatInt(library.maxTracks)} accepted`
+                  }
+                />
+                <Stat label="Playlists" value={formatInt(library.playlists.length)} sub="Stored lists" />
+                <Stat label="Free space" value={formatSpace(library.availableSpaceKb)} sub="Reported by the watch" />
+                <Stat label="Track pages" value={formatInt(library.frameCount)} sub="Announced frame count" />
+              </div>
+              <div className="inline">
+                <span className="small muted">Accepted formats</span>
+                {library.formats.length === 0 ? (
+                  <span className="small muted">not reported</span>
+                ) : (
+                  library.formats.map((format) => (
+                    <Pill key={format} tone="outline">
+                      {format.toUpperCase()}
+                    </Pill>
+                  ))
+                )}
+              </div>
             </div>
-          )}
-        </Panel>
+          </Panel>
+
+          <Panel title="Playlists" note={`${formatInt(library.playlists.length)} reported`}>
+            {library.playlists.length === 0 ? (
+              <EmptyState title="No playlists">The watch reports no stored playlist.</EmptyState>
+            ) : (
+              <div className="stack-sm">
+                {library.playlists.map((playlist, index) => (
+                  <div className="spread" key={`${playlist.name}-${index}`}>
+                    <span className="list-title">{playlist.name}</span>
+                    <span className="small muted">
+                      {formatInt(playlist.tracks)} {playlist.tracks === 1 ? "track" : "tracks"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+        </div>
       </div>
 
       <div className="section">
@@ -195,7 +209,7 @@ export default function Music() {
       </div>
 
       <div className="section">
-        <UploadPanel />
+        <UploadPanel library={library} />
       </div>
     </>
   );
@@ -228,7 +242,7 @@ function titleFromName(name: string): string {
  * The picker passes bytes because this app has no Tauri dialog plugin; the file-name argument is
  * the name the watch will store and ask back in `25/09`.
  */
-function UploadPanel() {
+function UploadPanel({ library }: { library: MusicLibrary }) {
   const queryClient = useQueryClient();
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const fileInput = useRef<HTMLInputElement>(null);
@@ -289,123 +303,143 @@ function UploadPanel() {
 
   const fraction = progress?.fraction ?? 0;
   const demoOn = demo.data?.enabled === true;
+  const problem = chosen
+    ? musicUploadProblem(chosen.name, chosen.bytes.length, library)
+    : library.synced
+      ? null
+      : MUSIC_NOT_READ;
 
   return (
     <Panel
       title="Upload music"
       note="One audio file at a time. The watch asks for the title, artist and chunks; it confirms the finish."
     >
-      {chosen ? (
-        <div className="stack-sm">
-          <div className="spread">
-            <div>
-              <div className="list-title">{chosen.name}</div>
-              <div className="list-sub">
-                {formatInt(chosen.bytes.length)} bytes · {chosen.title}
+      <div className="stack">
+        {chosen ? (
+          <div className="stack-sm">
+            <div className="spread">
+              <div>
+                <div className="list-title">{chosen.name}</div>
+                <div className="list-sub">
+                  {formatInt(chosen.bytes.length)} bytes · {chosen.title}
+                </div>
               </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setChosen(null);
+                  setResult(null);
+                  if (fileInput.current) fileInput.current.value = "";
+                }}
+                disabled={uploading}
+              >
+                Remove
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setChosen(null);
-                setResult(null);
-                if (fileInput.current) fileInput.current.value = "";
-              }}
-              disabled={uploading}
-            >
-              Remove
-            </button>
+            <div className="row cols-1-1">
+              <label className="field">
+                <span className="field-label">Title</span>
+                <input
+                  className="input"
+                  value={chosen.title}
+                  onChange={(event) => setChosen({ ...chosen, title: event.target.value })}
+                  disabled={uploading}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Artist</span>
+                <input
+                  className="input"
+                  value={chosen.artist}
+                  onChange={(event) => setChosen({ ...chosen, artist: event.target.value })}
+                  disabled={uploading}
+                />
+              </label>
+            </div>
+            <div className="inline">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setConfirmOpen(true)}
+                disabled={
+                  uploading ||
+                  problem !== null ||
+                  chosen.title.trim() === "" ||
+                  chosen.artist.trim() === ""
+                }
+              >
+                {uploading ? "Uploading" : "Upload to the watch"}
+              </button>
+              <span className="small muted">Nothing is sent until you confirm.</span>
+            </div>
           </div>
-          <div className="row cols-1-1">
-            <label className="settings-field-label" htmlFor="music-title">
-              Title
+        ) : (
+          <div className="stack-sm">
+            <div className="inline">
               <input
-                id="music-title"
-                className="input"
-                value={chosen.title}
-                onChange={(event) => setChosen({ ...chosen, title: event.target.value })}
+                ref={fileInput}
+                id="music-file"
+                className="sr-only"
+                type="file"
+                accept="audio/*"
+                aria-label="Choose a music file"
+                onChange={(event) => void choose(event.target.files?.[0])}
                 disabled={uploading}
               />
-            </label>
-            <label className="settings-field-label" htmlFor="music-artist">
-              Artist
-              <input
-                id="music-artist"
-                className="input"
-                value={chosen.artist}
-                onChange={(event) => setChosen({ ...chosen, artist: event.target.value })}
-                disabled={uploading}
-              />
-            </label>
+              <label className="btn" htmlFor="music-file">
+                Choose a file
+              </label>
+              <span className="small muted">One audio file, stored on the watch.</span>
+            </div>
+            <p className="note-text">
+              The watch stores its own copy. The file never leaves this machine except over Bluetooth
+              to the watch (or to the simulator in demo mode).
+            </p>
           </div>
-          <div className="inline">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setConfirmOpen(true)}
-              disabled={uploading || chosen.title.trim() === "" || chosen.artist.trim() === ""}
+        )}
+
+        {problem ? (
+          <div className="notice notice-warning" role="alert">
+            <div>{problem}</div>
+          </div>
+        ) : null}
+
+        {uploading || progress ? (
+          <div className="stack-sm">
+            <div className="spread small muted">
+              <span>{progress ? STAGE_LABEL[progress.stage] : "Starting"}</span>
+              <span>
+                {formatInt(progress?.sent ?? 0)} /{" "}
+                {formatInt(progress?.total ?? chosen?.bytes.length ?? 0)}
+              </span>
+            </div>
+            <div
+              className="progress-track"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(fraction * 100)}
+              aria-label="Music upload progress"
             >
-              {uploading ? "Uploading" : "Upload to the watch"}
-            </button>
-            <span className="small muted">Nothing is sent until you confirm.</span>
+              <div className="progress-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="stack-sm">
-          <input
-            ref={fileInput}
-            className="input"
-            type="file"
-            accept="audio/*"
-            aria-label="Choose a music file"
-            onChange={(event) => void choose(event.target.files?.[0])}
-            disabled={uploading}
-          />
-          <p className="small muted">
-            The watch stores its own copy. The file never leaves this machine except over Bluetooth
-            to the watch (or to the simulator in demo mode).
-          </p>
-        </div>
-      )}
+        ) : null}
 
-      {uploading || progress ? (
-        <div style={{ marginTop: 14 }}>
-          <div className="spread small muted" style={{ marginBottom: 4 }}>
-            <span>{progress ? STAGE_LABEL[progress.stage] : "Starting"}</span>
-            <span>
-              {formatInt(progress?.sent ?? 0)} / {formatInt(progress?.total ?? chosen?.bytes.length ?? 0)}
-            </span>
-          </div>
-          <div
-            className="progress-track"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(fraction * 100)}
-            aria-label="Music upload progress"
-          >
-            <div className="progress-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
-          </div>
-        </div>
-      ) : null}
+        {failure ? <ErrorBlock title="Upload failed" message={failure} /> : null}
 
-      {failure ? (
-        <p className="settings-field-hint neg" role="alert" style={{ marginTop: 12 }}>
-          {failure}
-        </p>
-      ) : null}
-
-      {result ? (
-        <div className="notice notice-accent" style={{ marginTop: 14 }}>
-          <div>
-            <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
-            {result.artist}
-            {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
-            {formatInt(result.bytesSent)} bytes transferred.
+        {result ? (
+          <div className="notice notice-accent">
+            <div>
+              <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
+              {result.artist}
+              {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
+              {formatInt(result.bytesSent)} bytes transferred.
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       <Dialog.Root open={confirmOpen} onOpenChange={setConfirmOpen}>
         <Dialog.Portal>
@@ -424,26 +458,28 @@ function UploadPanel() {
                 </button>
               </Dialog.Close>
             </div>
-            <p className="note-text">
-              The file is sent to the watch's music storage. It is not added to a playlist and does
-              not replace anything already stored.
-              {demoOn
-                ? " Demo mode sends it to the simulator, not to a real watch."
-                : " The watch must be connected over Bluetooth."}
-            </p>
-            <div className="inline" style={{ marginTop: 16, justifyContent: "flex-end" }}>
-              <Dialog.Close asChild>
-                <button type="button" className="btn btn-sm">
-                  Cancel
+            <div className="stack">
+              <p className="note-text">
+                The file is sent to the watch's music storage. It is not added to a playlist and does
+                not replace anything already stored.
+                {demoOn
+                  ? " Demo mode sends it to the simulator, not to a real watch."
+                  : " The watch must be connected over Bluetooth."}
+              </p>
+              <div className="inline">
+                <Dialog.Close asChild>
+                  <button type="button" className="btn">
+                    Cancel
+                  </button>
+                </Dialog.Close>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => chosen && void upload(chosen)}
+                >
+                  Upload {chosen?.name ?? "the file"}
                 </button>
-              </Dialog.Close>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => chosen && void upload(chosen)}
-              >
-                Upload {chosen?.name ?? "the file"}
-              </button>
+              </div>
             </div>
           </Dialog.Content>
         </Dialog.Portal>

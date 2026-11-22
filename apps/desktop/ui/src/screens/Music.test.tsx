@@ -20,7 +20,7 @@ const LIBRARY: MusicLibrary = {
     { index: 1, title: "Low Tide", artist: "Neon Ferry", file: "low_tide.mp3" },
   ],
   playlists: [{ name: "Morning", tracks: 2 }],
-  formats: ["mp3", "aac", "wav", "flac"],
+  formats: ["mp3", "wav", "aac", "sbc"],
   maxTracks: 200,
   availableSpaceKb: 4_198,
   frameCount: 2,
@@ -69,6 +69,7 @@ describe("Music screen", () => {
 
     expect(markup).toContain("Music has not been read");
     expect(markup).toContain("Sync music");
+    expect(markup).toContain("Sync the watch&#x27;s music before uploading");
     expect(markup).not.toContain("No tracks on the watch");
   });
 
