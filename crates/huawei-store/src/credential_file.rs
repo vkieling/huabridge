@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -202,6 +202,79 @@ impl FileCredentialStore {
         self.save(&entries)
     }
 
+    /// Copies the whole credential file to a timestamped sibling.
+    ///
+    /// The stale-pairing recovery in `huawei-session` calls this before retiring a verified
+    /// credential, so the old record can be restored by hand. The copy keeps the original bytes,
+    /// is created with mode 0600, and never replaces an existing file: the second backup in the
+    /// same second becomes `…-2.json`, then `…-3.json`.
+    fn backup_file(&self, label: &str) -> Result<Option<PathBuf>, CredentialFileError> {
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        self.backup_file_with_stamp(label, &stamp)
+    }
+
+    /// [`Self::backup_file`] with an explicit timestamp, for a deterministic test.
+    fn backup_file_with_stamp(
+        &self,
+        label: &str,
+        stamp: &str,
+    ) -> Result<Option<PathBuf>, CredentialFileError> {
+        let bytes = match fs::read(&self.url) {
+            Ok(bytes) => bytes,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => {
+                return Err(CredentialFileError::Io {
+                    path: self.url.clone(),
+                    source,
+                });
+            }
+        };
+        let directory = self
+            .url
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let stem = self
+            .url
+            .file_stem()
+            .map_or_else(|| "credentials".into(), |stem| stem.to_string_lossy());
+        let extension = self
+            .url
+            .extension()
+            .map(|extension| extension.to_string_lossy());
+
+        for suffix in 1_u32.. {
+            let name = backup_name(&stem, label, stamp, suffix, extension.as_deref());
+            let path = directory.join(name);
+            let mut file = match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => file,
+                Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(source) => {
+                    return Err(CredentialFileError::Io {
+                        path: path.clone(),
+                        source,
+                    });
+                }
+            };
+            let write_result = file.write_all(&bytes).and_then(|()| file.sync_all());
+            drop(file);
+            if let Err(source) = write_result {
+                let _ = fs::remove_file(&path);
+                return Err(CredentialFileError::Io {
+                    path: path.clone(),
+                    source,
+                });
+            }
+            set_mode(&path, 0o600);
+            return Ok(Some(path));
+        }
+        unreachable!("the backup suffix loop always returns")
+    }
+
     /// Serialises every entry with sorted keys and replaces the file atomically.
     ///
     /// Port of the private `save` method (`FileHuaweiCredentialStore.swift`), which writes with
@@ -275,6 +348,33 @@ impl CredentialStore for FileCredentialStore {
     ) -> Result<(), CredentialError> {
         self.delete_entry(slot, device_address)?;
         Ok(())
+    }
+
+    fn backup(&self, label: &str) -> Result<Option<String>, CredentialError> {
+        Ok(self.backup_file(label)?.map(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        }))
+    }
+}
+
+/// File name of one backup: `stem.label-YYYYMMDD-HHMMSS[-N].ext`.
+fn backup_name(
+    stem: &str,
+    label: &str,
+    stamp: &str,
+    suffix: u32,
+    extension: Option<&str>,
+) -> String {
+    let counter = if suffix == 1 {
+        String::new()
+    } else {
+        format!("-{suffix}")
+    };
+    match extension {
+        Some(extension) => format!("{stem}.{label}-{stamp}{counter}.{extension}"),
+        None => format!("{stem}.{label}-{stamp}{counter}"),
     }
 }
 
@@ -806,6 +906,71 @@ mod tests {
                 .expect("read deleted record")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn backup_copies_the_bytes_with_mode_0600_and_never_overwrites() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let store = test_store(&directory);
+        store
+            .write(
+                CredentialSlot::PersistentAuthCredential,
+                Some("AA:BB:CC:DD:EE:FF"),
+                b"old-record",
+            )
+            .expect("write record");
+        let original = fs::read(store.url()).expect("original bytes");
+
+        let first = store
+            .backup_file_with_stamp("stale", "20261122-164212")
+            .expect("first backup")
+            .expect("a backup file");
+        assert_eq!(
+            first.file_name().and_then(|name| name.to_str()),
+            Some("credentials.stale-20261122-164212.json")
+        );
+        assert_eq!(fs::read(&first).expect("backup bytes"), original);
+
+        let second = store
+            .backup_file_with_stamp("stale", "20261122-164212")
+            .expect("second backup")
+            .expect("a second backup file");
+        assert_eq!(
+            second.file_name().and_then(|name| name.to_str()),
+            Some("credentials.stale-20261122-164212-2.json")
+        );
+        assert_eq!(fs::read(&second).expect("second backup bytes"), original);
+        // The original is untouched.
+        assert_eq!(
+            fs::read(store.url()).expect("original after backup"),
+            original
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            for path in [&first, &second] {
+                let mode = fs::metadata(path)
+                    .expect("backup metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(mode, 0o600, "{}", path.display());
+            }
+        }
+    }
+
+    #[test]
+    fn backup_of_a_missing_file_is_absent_and_creates_nothing() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let store = test_store(&directory);
+        assert_eq!(store.backup("stale").expect("backup"), None);
+        assert!(!store.url().exists());
+        let siblings: Vec<PathBuf> = fs::read_dir(directory.path())
+            .expect("directory")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        assert!(siblings.is_empty(), "{siblings:?}");
     }
 
     #[test]
