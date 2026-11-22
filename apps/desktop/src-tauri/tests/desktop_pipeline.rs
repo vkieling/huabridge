@@ -1,0 +1,209 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! End-to-end command tests: the simulator, a throwaway store and the view-model queries.
+//!
+//! No Bluetooth and no real store: `AppState::demo()` creates a temporary database and credential
+//! file, and every session is a `SimTransport`. The coordinator's rule "one command per area
+//! against the sim and a temp store" is covered by `seed_demo` (all areas) plus the individual
+//! query calls.
+
+use std::sync::Arc;
+
+use huawei_desktop_lib::dto::{
+    ConnectionPhase, PairStage, SyncRequest, SyncTrigger, TraceDirection,
+};
+use huawei_desktop_lib::pair::{PairObserver, pair};
+use huawei_desktop_lib::queries;
+use huawei_desktop_lib::state::AppState;
+use huawei_desktop_lib::sync::{SyncObserver, seed_demo, start_sync};
+
+struct Quiet;
+
+impl SyncObserver for Quiet {
+    fn sync_progress(&self, _progress: &huawei_desktop_lib::dto::SyncProgress) {}
+    fn connection(&self, _snapshot: &huawei_desktop_lib::dto::ConnectionSnapshot) {}
+    fn trace(&self, _event: &huawei_desktop_lib::dto::TraceEvent) {}
+}
+
+impl PairObserver for Quiet {
+    fn pair_progress(&self, _progress: &huawei_desktop_lib::dto::PairProgress) {}
+    fn trace(&self, _event: &huawei_desktop_lib::dto::TraceEvent) {}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn demo_seed_fills_every_screen_from_the_simulator() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let run = seed_demo(Arc::clone(&state), Arc::new(Quiet))
+        .await
+        .expect("demo seed");
+
+    assert!(run.ok, "the sim run must succeed: {run:?}");
+    assert_eq!(run.trigger, SyncTrigger::Connect);
+    assert_eq!(run.areas.len(), 12, "every area is seeded");
+    assert!(
+        run.areas
+            .iter()
+            .all(|area| area.state != huawei_desktop_lib::dto::AreaState::Failed),
+        "{:?}",
+        run.areas
+    );
+
+    let (address, name) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+
+    // Device and capabilities come from the raw area documents.
+    let device = state
+        .with_database(|database| queries::device_info(database, &cache, &address, &name))
+        .expect("device info");
+    assert_eq!(device.product_model, "Watch Fit 4 SIM");
+    assert_eq!(device.battery_percent, Some(93));
+    assert!(device.service_count > 20, "{}", device.service_count);
+    assert!(
+        device.watchfaces.len() > 10,
+        "{} faces",
+        device.watchfaces.len()
+    );
+    assert!(!device.apps.is_empty());
+    assert!(
+        device.alarms.is_empty(),
+        "the observed Fit 4 has no event alarms"
+    );
+    assert!(!device.settings.is_empty());
+    assert!(device.serial_masked.starts_with("****"));
+
+    let capabilities = queries::capability_report(&cache).expect("capabilities");
+    assert!(!capabilities.rows.is_empty());
+    assert!(!capabilities.services.is_empty());
+    assert!(capabilities.expanded_bits.iter().any(|bit| bit.set));
+
+    // Activity and sleep are typed rows, aggregated by the day query.
+    let today = huawei_desktop_lib::time::local_date(chrono::Utc::now().timestamp());
+    let day = state
+        .with_database(|database| queries::day_summary(database, &cache, &address, &today))
+        .expect("day summary");
+    assert_eq!(day.date, today);
+    assert!(day.steps > 0, "steps: {}", day.steps);
+    assert!(day.hourly.len() == 24);
+    assert!(day.hourly.iter().filter_map(|hour| hour.steps).sum::<i64>() > 0);
+    assert!(day.heart_rate.max > 0);
+
+    let nights = state
+        .with_database(|database| queries::sleep_nights(database, &cache, &address, 30))
+        .expect("sleep nights");
+    assert!(!nights.is_empty(), "the sim stores basic sleep records");
+    assert!(nights[0].stages.len() > 1);
+
+    let metrics = state
+        .with_database(|database| {
+            queries::daily_metrics(
+                database,
+                &cache,
+                &address,
+                &huawei_desktop_lib::time::shift_day(&today, -6).expect("date"),
+                &today,
+            )
+        })
+        .expect("metrics");
+    assert_eq!(metrics.len(), 7);
+    assert!(metrics.iter().any(|metric| metric.steps > 0));
+
+    // Workouts come from the sim's 30-day history.
+    let workouts = queries::workouts(&cache).expect("workouts");
+    assert!(!workouts.is_empty());
+    let first = &workouts[0];
+    let detail = state
+        .with_database(|database| queries::workout_detail(database, &cache, &address, &first.id))
+        .expect("workout detail");
+    assert_eq!(detail.summary.number, first.number);
+    assert!(!detail.samples.is_empty());
+    assert!(detail.hr_max_baseline.is_some());
+
+    // The run is in the log and the link is the demo one.
+    let log = state.sync_log(&address, 5).expect("sync log");
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].id, run.id);
+    assert_eq!(state.connection().phase, ConnectionPhase::Connected);
+    assert!(state.demo_status().enabled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_partial_sync_reads_only_the_requested_areas() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let run = start_sync(
+        Arc::clone(&state),
+        Arc::new(Quiet),
+        SyncRequest {
+            device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            areas: vec!["device".to_owned(), "activity".to_owned()],
+            since_days: 7,
+        },
+        SyncTrigger::Manual,
+    )
+    .await
+    .expect("partial sync");
+    assert!(run.ok);
+    assert_eq!(run.areas.len(), 2);
+    assert_eq!(run.trigger, SyncTrigger::Manual);
+
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+    assert!(cache.read("activity").expect("activity cache").is_some());
+    assert!(cache.read("sleep").expect("sleep cache").is_none());
+    assert!(queries::workouts(&cache).expect("workouts").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_trace_is_redacted_and_the_pair_refuses_in_demo() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let _ = seed_demo(Arc::clone(&state), Arc::new(Quiet))
+        .await
+        .expect("seed");
+
+    let trace = state.trace_since(0);
+    assert!(!trace.is_empty());
+    assert!(trace.iter().all(|event| event.tags.is_empty()));
+    assert!(trace.iter().all(|event| event.keys.is_empty()));
+    assert!(
+        trace
+            .iter()
+            .all(|event| event.direction == TraceDirection::Event),
+        "the desktop trace only carries local stage events today"
+    );
+
+    let outcome = pair(
+        Arc::clone(&state),
+        Arc::new(Quiet),
+        huawei_sim::transport::SIM_ADDRESS.to_owned(),
+        true,
+    )
+    .await
+    .expect("paired call");
+    assert!(!outcome.ok);
+    let message = outcome.message.unwrap_or_default();
+    assert!(message.contains("disabled in demo mode"), "{message}");
+    assert_eq!(state.connection().phase, ConnectionPhase::Connected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_night_is_a_typed_error() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let _ = seed_demo(Arc::clone(&state), Arc::new(Quiet))
+        .await
+        .expect("seed");
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+    let error = state
+        .with_database(|database| queries::sleep_night(database, &cache, &address, "1999-01-01"))
+        .expect_err("no night in 1999");
+    assert!(error.to_string().contains("1999-01-01"));
+}
+
+#[test]
+fn the_pair_stage_names_match_the_connect_screen() {
+    // The Connect screen's step list is keyed by these camelCase names.
+    assert_eq!(
+        serde_json::to_string(&PairStage::Authenticating).unwrap(),
+        "\"authenticating\""
+    );
+    assert_eq!(serde_json::to_string(&PairStage::Done).unwrap(), "\"done\"");
+}

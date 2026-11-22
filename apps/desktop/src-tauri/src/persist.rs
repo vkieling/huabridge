@@ -1,0 +1,505 @@
+//! Turns the session's `fetch` report into store rows and one raw area document per area.
+//!
+//! `huawei_session::fetch` serialises each area with the CLI's camelCase keys, so this module
+//! reads those documents back into the few shapes `huawei-store` upserts:
+//!
+//! - activity: daily totals and per-minute samples (`activity_minutes`);
+//! - sleep: `07/0D` records and periods (`sleep_periods`);
+//! - workouts: summaries and sample pages (`workouts`, `workout_samples`);
+//! - files: GPS/PDR tracks (`track_points`) and the verbatim raw files (`raw_files`);
+//! - p2p: dictionary records (`p2p_records`);
+//! - device: the watch row (`devices`).
+//!
+//! Every successful area document is also written to the [`AreaCache`], because several view-model
+//! fields (capabilities, alarms, the TruSleep dictionary, stress entries, pace and sections) have
+//! no store table. A failed or skipped area leaves the previous rows alone.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use huawei_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
+use huawei_proto::codec::p2p::{RecordOutput, ValueOutput};
+use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
+use huawei_proto::codec::workout::{SamplePage, WorkoutSample, WorkoutSummary};
+use huawei_proto::parsers::gps::GpsTrack;
+use huawei_proto::parsers::pdr::PdrTrack;
+use huawei_proto::policy::Area;
+use huawei_session::fetch::{AreaOutcome, FetchReport};
+use huawei_store::records::{DeviceRecord, SyncOutcome};
+use huawei_store::schema::Database;
+
+use crate::cache::AreaCache;
+use crate::error::{CommandError, CommandResult};
+
+/* ---------------------------------------------------------------- documents */
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityDoc {
+    totals: Option<TotalsDoc>,
+    records: Vec<ActivityRecordDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TotalsDoc {
+    steps: i64,
+    calories: i64,
+    distance_meters: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityRecordDoc {
+    index: i64,
+    base_timestamp: i64,
+    samples: Vec<ActivitySampleDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivitySampleDoc {
+    t: i64,
+    steps: Option<u16>,
+    kcal: Option<f64>,
+    kcal_raw: Option<u16>,
+    #[serde(rename = "m")]
+    metres: Option<u16>,
+    hr: Option<u8>,
+    spo2: Option<u8>,
+    rhr: Option<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SleepDoc {
+    records: Vec<SleepRecordDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SleepRecordDoc {
+    index: i64,
+    periods: Vec<SleepPeriodDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SleepPeriodDoc {
+    #[serde(rename = "type")]
+    type_name: String,
+    type_code: i64,
+    start: i64,
+    #[serde(rename = "startISO")]
+    start_iso: String,
+    minutes: u16,
+    end: i64,
+    #[serde(rename = "endISO")]
+    end_iso: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutsDoc {
+    workouts: Vec<WorkoutDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutDoc {
+    number: i64,
+    summary: Option<WorkoutSummary>,
+    data: Option<Vec<SamplePage>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesDoc {
+    workout_files: Option<SubRead<Vec<WorkoutFileDoc>>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum SubRead<T> {
+    Parsed(T),
+    Failure { error: String },
+    Skipped { skipped: String },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutFileDoc {
+    workout_number: i64,
+    gps: Option<GpsTrack>,
+    pdr: Option<PdrTrack>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceDoc {
+    product_information: Option<ProductInfoDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProductInfoDoc {
+    hardware_version: Option<String>,
+    software_version: Option<String>,
+    serial_number: Option<String>,
+    product_model: Option<String>,
+    device_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct P2pDoc {
+    classes: Option<std::collections::BTreeMap<String, P2pClassDoc>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct P2pClassDoc {
+    #[serde(default)]
+    values: Vec<P2pRecordDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct P2pRecordDoc {
+    start: i64,
+    #[serde(rename = "startISO")]
+    start_iso: String,
+    end: Option<i64>,
+    #[serde(rename = "endISO")]
+    end_iso: Option<String>,
+    modify: Option<i64>,
+    #[serde(default)]
+    values: Vec<P2pValueDoc>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct P2pValueDoc {
+    id: u32,
+    name: String,
+    value: Option<f64>,
+    string: Option<String>,
+}
+
+/* ------------------------------------------------------------------ results */
+
+/// What one fetch report added to the store.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Persisted {
+    /// Rows written across every area.
+    pub records: i64,
+    /// How many area documents were cached.
+    pub areas: u32,
+}
+
+/// Persists every successful area of `report`.
+///
+/// # Errors
+///
+/// [`CommandError::Store`] for a typed upsert, or [`CommandError::Cache`] when an area document
+/// cannot be written.
+pub fn persist_report(
+    database: &Database,
+    cache: &AreaCache,
+    device_address: &str,
+    captured_at: i64,
+    report: &FetchReport,
+) -> CommandResult<Persisted> {
+    let mut persisted = Persisted::default();
+    // Files run last in the orchestrator, so the workouts area is already stored when the tracks
+    // arrive; the loop order is the report's BTreeMap order but the two do not depend on each
+    // other for the track upsert.
+    for (area_name, outcome) in &report.results {
+        let Some(area) = Area::from_name(area_name) else {
+            continue;
+        };
+        let AreaOutcome::Ok(value) = outcome else {
+            continue;
+        };
+        cache
+            .write(area.name(), value)
+            .map_err(|error| CommandError::Cache {
+                area: area.name().to_owned(),
+                detail: error.detail(),
+            })?;
+        persisted.areas += 1;
+        let records = match area {
+            Area::Activity => persist_activity(database, device_address, value, captured_at)?,
+            Area::Sleep => persist_sleep(database, device_address, value)?,
+            Area::Workouts => persist_workouts(database, device_address, value)?,
+            Area::Files => persist_files(database, device_address, value, captured_at)?,
+            Area::P2p => persist_p2p(database, device_address, value)?,
+            Area::Device => persist_device(database, device_address, value, captured_at)?,
+            Area::Capabilities
+            | Area::Alarms
+            | Area::Watchfaces
+            | Area::Apps
+            | Area::Music
+            | Area::Contacts => 0,
+        };
+        persisted.records += records;
+    }
+    for file in &report.raw_files {
+        database.store_raw_file(
+            device_address,
+            Area::Files,
+            &file.name,
+            &file.data,
+            captured_at,
+        )?;
+        persisted.records += 1;
+    }
+    Ok(persisted)
+}
+
+/// Writes one area's `sync_runs` row and returns its id.
+///
+/// # Errors
+///
+/// [`CommandError::Store`].
+pub fn record_area(
+    database: &Database,
+    device_address: &str,
+    area: Area,
+    times: (i64, i64),
+    outcome: SyncOutcome,
+    records: i64,
+    message: Option<&str>,
+) -> CommandResult<()> {
+    let (started_at, finished_at) = times;
+    let run = database.start_sync(device_address, area, started_at)?;
+    database.finish_sync(run, outcome, Some(records), message, finished_at)?;
+    Ok(())
+}
+
+/* --------------------------------------------------------------- area kinds */
+
+fn persist_activity(
+    database: &Database,
+    device_address: &str,
+    value: &Value,
+    captured_at: i64,
+) -> CommandResult<i64> {
+    let doc: ActivityDoc =
+        serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
+            area: "activity".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let mut records = 0;
+    if let Some(totals) = doc.totals {
+        let day = crate::time::local_date(captured_at);
+        database.upsert_daily_totals(
+            device_address,
+            &day,
+            &DailyTotals {
+                steps: totals.steps,
+                calories: totals.calories,
+                distance_meters: totals.distance_meters,
+            },
+        )?;
+    }
+    let step_records: Vec<StepRecord> = doc
+        .records
+        .into_iter()
+        .map(|record| StepRecord {
+            index: record.index,
+            base_timestamp: record.base_timestamp,
+            samples: record
+                .samples
+                .into_iter()
+                .map(|sample| StepSample {
+                    t: sample.t,
+                    steps: sample.steps,
+                    kcal: sample.kcal_raw.map(Kcal::from_millicalories).or_else(|| {
+                        sample.kcal.map(|value| {
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                            Kcal::from_millicalories(
+                                (value * 1000.0).clamp(0.0, f64::from(u16::MAX)) as u16,
+                            )
+                        })
+                    }),
+                    kcal_raw: sample.kcal_raw,
+                    metres: sample.metres,
+                    hr: sample.hr,
+                    spo2: sample.spo2,
+                    rhr: sample.rhr,
+                })
+                .collect(),
+        })
+        .collect();
+    records +=
+        i64::try_from(database.upsert_activity(device_address, &step_records)?).unwrap_or(i64::MAX);
+    Ok(records)
+}
+
+fn persist_sleep(database: &Database, device_address: &str, value: &Value) -> CommandResult<i64> {
+    let doc: SleepDoc =
+        serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
+            area: "sleep".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let records: Vec<SleepRecord> = doc
+        .records
+        .into_iter()
+        .map(|record| SleepRecord {
+            index: record.index,
+            periods: record
+                .periods
+                .into_iter()
+                .map(|period| SleepPeriod {
+                    type_name: period.type_name,
+                    type_code: period.type_code,
+                    start: period.start,
+                    start_iso: period.start_iso,
+                    minutes: period.minutes,
+                    end: period.end,
+                    end_iso: period.end_iso,
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(i64::try_from(database.upsert_sleep(device_address, &records)?).unwrap_or(i64::MAX))
+}
+
+fn persist_workouts(
+    database: &Database,
+    device_address: &str,
+    value: &Value,
+) -> CommandResult<i64> {
+    let doc: WorkoutsDoc =
+        serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
+            area: "workouts".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let mut records = 0;
+    for workout in doc.workouts {
+        let Some(summary) = workout.summary else {
+            continue;
+        };
+        let number = database.upsert_workout(device_address, &summary)?;
+        records += 1;
+        if let Some(pages) = workout.data {
+            let samples: Vec<WorkoutSample> =
+                pages.into_iter().flat_map(|page| page.samples).collect();
+            records += i64::try_from(database.upsert_workout_samples(
+                device_address,
+                workout.number,
+                &samples,
+            )?)
+            .unwrap_or(i64::MAX);
+        }
+        let _ = number;
+    }
+    Ok(records)
+}
+
+fn persist_files(
+    database: &Database,
+    device_address: &str,
+    value: &Value,
+    captured_at: i64,
+) -> CommandResult<i64> {
+    let doc: FilesDoc =
+        serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
+            area: "files".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let mut records = 0;
+    if let Some(SubRead::Parsed(files)) = doc.workout_files {
+        for file in files {
+            if let Some(track) = file.gps
+                && let Some(points) = track.points
+            {
+                records += i64::try_from(database.upsert_gps_points(
+                    device_address,
+                    file.workout_number,
+                    &points,
+                )?)
+                .unwrap_or(i64::MAX);
+            }
+            if let Some(track) = file.pdr
+                && let Some(points) = track.points
+            {
+                records += i64::try_from(database.upsert_pdr_points(
+                    device_address,
+                    file.workout_number,
+                    &points,
+                )?)
+                .unwrap_or(i64::MAX);
+            }
+        }
+    }
+    // The files area's own raw files travel separately in `FetchReport::raw_files`; this count
+    // only covers parsed tracks.
+    let _ = captured_at;
+    Ok(records)
+}
+
+fn persist_p2p(database: &Database, device_address: &str, value: &Value) -> CommandResult<i64> {
+    let doc: P2pDoc =
+        serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
+            area: "p2p".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let mut records = 0;
+    if let Some(classes) = doc.classes {
+        for (class, output) in classes {
+            if output.values.is_empty() {
+                continue;
+            }
+            let rows: Vec<RecordOutput> = output
+                .values
+                .into_iter()
+                .map(|record| RecordOutput {
+                    start: record.start,
+                    start_iso: record.start_iso,
+                    end: record.end,
+                    end_iso: record.end_iso,
+                    modify: record.modify,
+                    values: record
+                        .values
+                        .into_iter()
+                        .map(|value| ValueOutput {
+                            id: value.id,
+                            name: value.name,
+                            value: value.value,
+                            string: value.string,
+                        })
+                        .collect(),
+                })
+                .collect();
+            records += i64::try_from(database.upsert_p2p_records(device_address, &class, &rows)?)
+                .unwrap_or(i64::MAX);
+        }
+    }
+    Ok(records)
+}
+
+fn persist_device(
+    database: &Database,
+    device_address: &str,
+    value: &Value,
+    captured_at: i64,
+) -> CommandResult<i64> {
+    let doc: DeviceDoc =
+        serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
+            area: "device".to_owned(),
+            detail: error.to_string(),
+        })?;
+    let mut record = DeviceRecord::new(device_address);
+    record.last_seen = Some(captured_at);
+    if let Some(product) = doc.product_information {
+        record.name = product.device_name;
+        record.model = product.product_model;
+        record.serial = product.serial_number;
+        record.firmware = product.software_version.or(product.hardware_version);
+    }
+    database.upsert_device(&record)?;
+    Ok(1)
+}
