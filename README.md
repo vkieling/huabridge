@@ -127,6 +127,17 @@ Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace on stderr (tags, lengths and 
 only). `fetch` authenticates with the stored credential, never binds and never submits the
 account; each area gets its own connection and a short pause.
 
+`music upload <file> --confirm-upload` is the one writing command: it sends one audio file to the
+watch's music storage (`28/02`–`28/08` plus `25/09`; [`docs/data/music-upload.md`](docs/data/music-upload.md)).
+It reads the `25/04` capabilities first and refuses a file the watch would not accept, then prints
+each step with the bytes sent and the KB/s rate. Without `--confirm-upload` it refuses; with
+`--sim` the file goes to the simulator instead of a watch:
+
+```sh
+cargo run -p huawei-fit -- music upload track.mp3 --title "Track" --artist "Artist" \
+  --confirm-upload --device AA:BB:CC:DD:EE:FF
+```
+
 ## Reading data
 
 | Area | Contents |

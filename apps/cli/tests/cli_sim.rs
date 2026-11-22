@@ -672,6 +672,157 @@ fn every_command_runs_offline_with_sim() {
 }
 
 #[test]
+fn music_upload_refuses_without_the_confirmation_flag() {
+    let home = TempHome::new("music-refused");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.mp3");
+    std::fs::write(&file, b"ID3fake").expect("fixture");
+
+    let output = command(&home)
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--sim",
+            "default",
+        ])
+        .output()
+        .expect("run music upload");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("writes to the watch's music storage"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("re-run with --confirm-upload"), "{stderr}");
+    // A refused upload prints no announcement and never opens a session.
+    assert!(!stderr.contains("This writes to your watch"), "{stderr}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
+fn music_upload_sends_a_track_to_the_virtual_watch() {
+    let home = TempHome::new("music-upload");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.mp3");
+    let bytes: Vec<u8> = (0..4_096_u32).map(|index| (index % 251) as u8).collect();
+    std::fs::write(&file, &bytes).expect("fixture");
+
+    let output = command(&home)
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--title",
+            "Glass Harbour",
+            "--artist",
+            "Neon Ferry",
+            "--confirm-upload",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music upload");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "artist",
+            "bytesSent",
+            "elapsedMs",
+            "fileId",
+            "fileName",
+            "songIndex",
+            "title"
+        ]
+    );
+    assert_eq!(value["fileName"], "glass_harbour.mp3");
+    assert_eq!(value["title"], "Glass Harbour");
+    assert_eq!(value["artist"], "Neon Ferry");
+    assert_eq!(value["bytesSent"], 4_096);
+    assert_eq!(value["songIndex"], 1);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("This writes to your watch: uploads glass_harbour.mp3 (4 KB)."),
+        "{stderr}"
+    );
+    // Progress lines carry the step, the bytes and a rate.
+    assert!(stderr.contains("… announced 0 of 4,096 bytes"), "{stderr}");
+    assert!(
+        stderr.contains("… transferring 4,096 of 4,096 bytes"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("KB/s"), "{stderr}");
+    assert!(
+        stderr.contains("… complete 4,096 of 4,096 bytes"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
+}
+
+#[test]
+fn music_upload_refuses_a_format_the_watch_does_not_accept() {
+    let home = TempHome::new("music-format");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.ogg");
+    std::fs::write(&file, b"OggS").expect("fixture");
+
+    let output = command(&home)
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--confirm-upload",
+            "--sim",
+            "default",
+        ])
+        .output()
+        .expect("run music upload");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("This watch does not accept ogg files"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("mp3"), "{stderr}");
+    assert!(!stderr.contains("This writes to your watch"), "{stderr}");
+}
+
+#[test]
+fn music_upload_traces_every_frame_without_identifiers() {
+    let home = TempHome::new("music-trace");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.mp3");
+    std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(512)).expect("fixture");
+
+    let output = command(&home)
+        .env("HUAWEI_FIT_TRACE", "1")
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--confirm-upload",
+            "--sim",
+            "default",
+        ])
+        .output()
+        .expect("run music upload with trace");
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("huawei frame"), "{stderr}");
+    // The upload's own messages are traced: the watch's chunk request and the host's chunk.
+    assert!(stderr.contains("command=5"), "{stderr}");
+    assert!(stderr.contains("command=6"), "{stderr}");
+    assert!(stderr.contains("service=40"), "{stderr}");
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
+}
+
+#[test]
 fn the_trace_prints_without_identifiers() {
     let home = TempHome::new("trace");
     home.seed_credential();

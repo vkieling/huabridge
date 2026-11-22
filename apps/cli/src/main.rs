@@ -147,10 +147,37 @@ enum Command {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Upload one audio file to the watch's music storage.
+    Music {
+        #[command(subcommand)]
+        command: MusicCommand,
+    },
     /// Inspect the configured Huawei account (masked).
     Account {
         /// Only `status` is supported.
         action: String,
+    },
+}
+
+/// Music subcommands.
+#[derive(Debug, Subcommand)]
+enum MusicCommand {
+    /// Send one audio file to the watch (`28/02`–`28/08`, `25/09`).
+    Upload {
+        /// Audio file to upload; the name the watch stores is this file's name.
+        file: PathBuf,
+        /// Track title; defaults to the file name without its extension.
+        #[arg(long)]
+        title: Option<String>,
+        /// Track artist; defaults to "Unknown artist".
+        #[arg(long)]
+        artist: Option<String>,
+        /// Acknowledge that this writes to the watch's music storage.
+        #[arg(long = "confirm-upload")]
+        confirm_upload: bool,
+        /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
+        #[arg(long)]
+        device: Option<String>,
     },
 }
 
@@ -280,6 +307,24 @@ async fn run(cli: Cli) -> Result<(), CliError> {
             };
             commands::fetch(&mut backend, &args, options.json).await
         }
+        Command::Music { command } => match command {
+            MusicCommand::Upload {
+                file,
+                title,
+                artist,
+                confirm_upload,
+                device,
+            } => {
+                let mut backend = options.backend("music upload", device.as_deref(), true)?;
+                let args = commands::MusicUploadArgs {
+                    file,
+                    title,
+                    artist,
+                    confirm_upload,
+                };
+                commands::music_upload(&mut backend, &args, options.json).await
+            }
+        },
     }
 }
 
@@ -361,6 +406,43 @@ mod tests {
             vec!["huawei-fit", "account", "status"],
         ] {
             parse(&arguments).expect("command parses");
+        }
+    }
+
+    #[test]
+    fn music_upload_takes_a_file_and_the_write_confirmation() {
+        let cli = parse(&[
+            "huawei-fit",
+            "music",
+            "upload",
+            "/tmp/glass_harbour.mp3",
+            "--title",
+            "Glass Harbour",
+            "--artist",
+            "Neon Ferry",
+            "--confirm-upload",
+            "--device",
+            "AA:BB:CC:DD:EE:FF",
+        ])
+        .expect("music upload parses");
+        match cli.command {
+            Command::Music {
+                command:
+                    MusicCommand::Upload {
+                        file,
+                        title,
+                        artist,
+                        confirm_upload,
+                        device,
+                    },
+            } => {
+                assert_eq!(file, std::path::PathBuf::from("/tmp/glass_harbour.mp3"));
+                assert_eq!(title.as_deref(), Some("Glass Harbour"));
+                assert_eq!(artist.as_deref(), Some("Neon Ferry"));
+                assert!(confirm_upload);
+                assert_eq!(device.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+            }
+            other => panic!("expected music upload, got {other:?}"),
         }
     }
 
