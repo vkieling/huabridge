@@ -1,0 +1,199 @@
+# Music upload — `28` file transfer and `25/09` metadata
+
+This is the write path for one audio file to the watch's own music storage. It is not phone
+playback control and it does not add the track to a playlist. Everything below is taken from
+Gadgetbridge; the Fit 4 has not been observed receiving an upload (the read side reports
+`frameCount = 0`, 0 tracks and 1 playlist, `fit4-observed.md`).
+
+Sources, all under
+`~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
+
+| What | File and method |
+|---|---|
+| Picking the file and starting the install | `service/devices/huawei/HuaweiSupportProvider.java`, `onInstallApp` |
+| Reading title/artist and validating the format | `util/audio/MusicUtils.java`, `audioInfoFromUri`; `devices/huawei/HuaweiInstallHandler.java`, `checkMediaCompatibility` |
+| The upload state machine | `service/devices/huawei/AsynchronousResponse.java`, `handleFileUpload` and the `MusicControl.UploadMusicFileInfo` branch |
+| The chunk framing and inner encryption | `devices/huawei/HuaweiPacket.java`, `serializeFileChunk` |
+| The messages and tags | `devices/huawei/packets/FileUpload.java`, `devices/huawei/packets/MusicControl.java` |
+| The request classes | `service/devices/huawei/requests/SendFileUploadInfo.java`, `SendFileUploadHash.java`, `SendFileUploadAck.java`, `SendFileUploadChunk.java`, `SendFileUploadComplete.java`, `SendUploadMusicFileInfoResponse.java` |
+| The watch-side metadata handler | `service/devices/huawei/HuaweiMusicManager.java`, `uploadMusicInfo` |
+
+## Gate
+
+- Service `0x25` (`MusicControl.id`) must advertise command `0x04`:
+  `HuaweiState.supportsMusicUploading()` returns `supportsCommandForService(0x25, 0x04)`.
+- The file type is `FileUpload.Filetype.music = 2`.
+- Gadgetbridge validates the file extension against the `25/04` format bitmap and checks the
+  channel count against the per-format restriction before it opens the upload
+  (`HuaweiInstallHandler.checkMediaCompatibility`). An unsupported extension never reaches the
+  watch.
+
+## Sequence
+
+The watch drives every step after the file announcement. Steps 2–8 are asynchronous: the host
+answers whatever request arrives next, and `25/09` may arrive before or after `28/03`/`28/04`.
+
+| # | Direction | Message | Tags / payload |
+|---|---|---|---|
+| 1 | host → watch | `28/02` file info | `01` file name (UTF-8), `02` file size (u32 BE), `03` file type (`02`) |
+| 1 | watch → host | `28/02` result | `7f` result code (`0x000186a0` = OK) |
+| 2 | watch → host | `28/03` file id request | `01` file id (one byte) |
+| 2 | host → watch | `28/03` file hash | `01` file id, `03` SHA-256 (32 bytes) |
+| 3 | watch → host | `28/04` upload consult | `01` file id, `02` protocol version, `03` app wait time, `04` bitmap enable, `05` unit size, `06` max apply data size, `07` interval, `08` received file size, `09` no-encrypt (optional) |
+| 3 | host → watch | `28/04` consult ack | `7f` `0x000186a0`, `01` file id, and `09` = `01` only when the watch's `09` was `1` |
+| 4 | watch → host | `28/05` next chunk | `02` bytes uploaded (u32 BE), `03` next chunk size (u32 BE) |
+| 4 | host → watch | `28/06` chunk | raw payload, see below; one message per sub-packet |
+| 5 | watch → host | `25/09` metadata request | `01` song index (u16 BE), `02` file name (UTF-8) |
+| 5 | host → watch | `25/09` metadata response | `01` song index, `03` title (UTF-8), `04` artist (UTF-8) |
+| 6 | watch → host | `28/07` completion request | empty TLV |
+| 6 | host → watch | `28/07` completion ack | `7f` `0x000186a0`, `01` file id |
+| 7 | watch → host | `28/08` device error | `01` file id, `7f` error code |
+
+Steps 4 repeats until the watch's `02` offset reaches the file size. The host never sends `28/05`;
+the watch asks for every range.
+
+### 1. File info (`28/02`)
+
+`FileUpload.FileInfoSend.Request` builds `01` file name, `02` file size and `03` file type.
+Music sets only these three tags; the `08`–`0c` source/destination package and fingerprint fields
+belong to watchface and app uploads. `SendFileUploadInfo.createRequest` sends the selected file's
+display name (including its extension), its byte length and `Filetype.music`.
+
+`AsynchronousResponse.handleFileUpload` checks `FileInfoSend.Response.result` (`7f`). Any value
+other than `100000` is reported to the caller and the upload is dropped; the host sends nothing
+else.
+
+### 2. File id and hash (`28/03`)
+
+The watch sends `28/03` first with tag `01` = the file id it assigned.
+`FileHashSend.Response.parseTlv` reads that byte, and the host stores it as the file id.
+`SendFileUploadHash` then sends `28/03` with `01` = the same id and `03` = the file's SHA-256.
+
+### 3. Upload consult (`28/04`)
+
+`FileUpload.FileUploadConsultAck.Response.parseTlv` reads the parameters:
+
+| Tag | Meaning |
+|---|---|
+| `01` | file id |
+| `02` | protocol version string |
+| `03` | application wait time |
+| `04` | bitmap enable |
+| `05` | unit size: the maximum bytes in one `28/06` sub-packet |
+| `06` | maximum apply data size |
+| `07` | interval |
+| `08` | bytes the watch already has |
+| `09` | no-encrypt flag; absent on older watches |
+
+The host stores the parameters and `SendFileUploadAck` answers with `7f = 0x000186a0`,
+`01` = the file id, and `09 = 01` when the watch's `09` was `1` (`FileUploadConsultAck.Request`).
+Gadgetbridge's constructor parameter is named `fileType`, but the call site
+(`AsynchronousResponse.handleFileUpload`) passes the file id, and the request writes tag `01`; the
+wire field is the file id.
+
+Gadgetbridge parses `06` and `07` but does not use them: it honours only the watch's
+`28/05` chunk size and the consult's `unit_size`. It also ignores `08` (resume offset) and starts
+from the first chunk request.
+
+### 4. Chunks (`28/05`, `28/06`)
+
+`FileUpload.FileNextChunkParams` reads `02` = bytes uploaded and `03` = next chunk size.
+`SendFileUploadChunk` takes that many bytes from the file, starting at the uploaded offset, and
+calls `HuaweiPacket.serializeFileChunk(chunk, uploadPosition, unitSize, fileId, encrypted)`.
+
+`28/06` is **not TLV**. Each sub-packet is:
+
+```
+byte 0        file id
+byte 1        packet index, starting at 0 for every watch request
+bytes 2..6    absolute upload offset, u32 big-endian
+bytes 6..     file bytes
+```
+
+`serializeFileChunk` splits the requested range into
+`ceil(nextChunkSize / unit_size)` sub-packets, increments the offset by each sub-packet's content
+length, and starts the packet index at zero for every `28/05`. Each sub-packet is written as its own
+frame batch, so the host sends one `28/06` message per sub-packet.
+
+The inner payload is encrypted separately from the normal transaction envelope:
+`encrypted = fileUploadParams.no_encrypt == 0 && paramsProvider.areTransactionsCrypted()`. When
+encrypted, `HuaweiTLV.encryptRaw` wraps the raw chunk in the usual envelope tags (`7c = 01`,
+`7d` = nonce, `7e` = ciphertext). The Fit 4's support type 4 always selects AES-GCM. When the watch
+set `no_encrypt = 1`, the raw chunk goes out clear even though the session itself is encrypted.
+
+### 5. Track metadata (`25/09`)
+
+`MusicControl.UploadMusicFileInfo.UploadMusicFileInfoRequest` reads `01` = song index (u16) and
+`02` = file name. `AsynchronousResponse` passes both to `HuaweiMusicManager.uploadMusicInfo`, which
+replies only when the file name equals the selected file's name. The reply is
+`UploadMusicFileInfoResponse`: `01` = the same song index, `03` = title, `04` = artist.
+
+`MusicUtils.audioInfoFromUri` fills the metadata from Android's `MediaMetadataRetriever`; an empty
+title becomes the file name without its extension and an empty artist becomes the localized
+"unknown" string. Gadgetbridge refuses to start when either is empty
+(`HuaweiInstallHandler.validateInstallation`).
+
+There is no format, size or hash tag in `25/09`: format is the file extension checked against
+`25/04`, size is `28/02` tag `02`, and the hash is `28/03` tag `03`.
+
+### 6. Completion (`28/07`)
+
+When the watch has all bytes, it sends `28/07` (empty TLV). `AsynchronousResponse.handleFileUpload`
+does not parse a status from it: it sends `FileUploadResult.Request` with `7f = 0x000186a0` and
+`01` = file id, reports "upload complete", and clears the upload state. The watch's `28/07` is
+therefore the success signal; the host's `28/07` is the acknowledgement.
+
+### 7. Failure (`28/08` and `28/02`)
+
+- A failed `28/02` result (any `7f` other than `100000`) stops the upload before any bytes move.
+- `28/08` carries `01` = file id and `7f` = error code. `HuaweiSupportProvider.onInstallApp` names
+  three codes: `140004` (too many watchfaces or tracks installed), `140008` (file already exists)
+  and `140009` (insufficient space). Every other code is reported with the generic upload error.
+
+## Accepted audio formats
+
+The capability bitmap in `25/04` tag `03` is decoded by `HuaweiMusicUtils.parseFormatBits`. The
+bit order is **not** the same as the four `mp3, aac, wav, flac` labels in
+[`other.md`](other.md):
+
+| Byte | Bits, low to high |
+|---|---|
+| 0 | `mp3`, `wav`, `aac`, `sbc`, `msbc`, `hwa`, `cvsd` |
+| 1 | `pcm`, `ape`, `m4a`, `flac`, `opus`, `ogg`, `butt` |
+| 2 | `amr`, `imy` |
+
+Gadgetbridge stops reading the bitmap after the first byte whose bit 7 is clear
+(`parseFormatBits`). It compares the lower-case file extension against that list and rejects the
+file when the extension is absent. `25/0d` may additionally advertise per-format restrictions
+(bitrate, sample rates, channels, encoding); `checkMediaCompatibility` checks only the channel
+count and leaves the rest as TODOs.
+
+## Open points
+
+These are gaps in the sources, not guessed behaviour:
+
+- **No captured Fit 4 upload.** No trace of a real upload exists in this repository or in the
+  Gadgetbridge sources used here. The sequence above is Gadgetbridge's code path; the Fit 4's
+  actual parameter values (`unit_size`, `max_apply_data_size`, `interval`, `protocolVersion`) and
+  its error codes for a hash/size mismatch are unknown.
+- **Hash mismatch has no named error code.** Gadgetbridge compares nothing after the transfer; it
+  only reacts to `28/08`. A watch that rejects a bad hash reports some `28/08` code, but the code
+  is not documented.
+- **`max_apply_data_size` and `interval` are parsed and ignored** by Gadgetbridge. This port does
+  the same.
+- **`received_file_size` is not used to resume**; every upload starts at offset zero.
+- **Ordering of `25/09` relative to `28/03`/`28/04` is not fixed** by the sources. Gadgetbridge's
+  handler is asynchronous and can answer the metadata request at any point, so the client must
+  accept it whenever it arrives.
+- **Title/artist extraction is Android-specific** (`MediaMetadataRetriever`). The desktop passes
+  the values the user confirms, defaulting to the file stem and "Unknown artist".
+
+## In this repository
+
+- `crates/huawei-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
+- `crates/huawei-session/src/music_upload.rs`: the watch-driven loop.
+- `crates/huawei-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in
+  the table and nothing else. Every `fetch` intent still refuses them.
+- `crates/huawei-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
+  bytes it receives and exposes them through `SimWatch::uploaded_music`.
+- `apps/desktop/src-tauri`: the `upload_music` command and its progress event.

@@ -21,6 +21,7 @@ import {
   IconClose,
   IconMenu,
   IconMoon,
+  IconMusic,
   IconPlug,
   IconRefresh,
   IconSliders,
@@ -49,6 +50,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
     group: "Watch",
     items: [
       { to: "/device", label: "Device", icon: IconWatch },
+      { to: "/music", label: "Music", icon: IconMusic },
       { to: "/settings", label: "Watch settings", icon: IconSliders },
       { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal },
       { to: "/connect", label: "Connect a watch", icon: IconPlug },
@@ -62,6 +64,7 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/sleep/, title: "Sleep" },
   { match: /^\/workouts/, title: "Workouts" },
   { match: /^\/device/, title: "Device" },
+  { match: /^\/music/, title: "Music" },
   { match: /^\/settings/, title: "Watch settings" },
   { match: /^\/diagnostics/, title: "Diagnostics" },
   { match: /^\/connect/, title: "Connect a watch" },

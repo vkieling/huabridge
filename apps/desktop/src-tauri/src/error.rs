@@ -39,6 +39,12 @@ pub enum CommandError {
         "Pairing needs the same-account confirmation. Tick the preflight box and press Pair again."
     )]
     ConfirmationRequired,
+    /// A music upload to a real watch needs the explicit confirmation the dialog provides.
+    #[error("A music upload to a real watch needs the confirmation dialog.")]
+    UploadConfirmationRequired,
+    /// The music upload failed.
+    #[error("The music upload failed: {0}")]
+    Upload(String),
     /// Pairing is unavailable in demo mode.
     #[error(
         "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."

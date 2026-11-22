@@ -93,11 +93,14 @@ Gadgetbridge is the reference implementation (`HuaweiSupportProvider`, `HuaweiWo
 `HuaweiFileDownloadManager`, `HuaweiP2PDataDictionarySyncService`). The CLI ports the read paths
 and the parsers. Not ported:
 
-- playback/notification/settings writes, OTA, watchface and music uploads;
+- playback/notification/settings writes, OTA and watchface uploads;
 - live RR-interval measurement (`19/01`), which starts a measurement on the watch;
 - the dual RFCOMM channel (`01/3C`); the Fit 4 answers `2C` on the main channel while dual
   channel is inactive;
 - sleep analysis from `sleep_data.bin` PPG/ACC streams (Gadgetbridge leaves it as a FIXME).
+
+Music upload is implemented separately from `fetch`, behind `Intent::UploadMusic`; its wire
+sequence and its open points are in [music-upload.md](music-upload.md).
 
 ## Privacy
 

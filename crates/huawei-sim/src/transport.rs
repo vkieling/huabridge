@@ -82,6 +82,12 @@ impl SimWatchHandle {
         self.lock().violations().to_vec()
     }
 
+    /// The last music file the virtual watch accepted, if any.
+    #[must_use]
+    pub fn uploaded_music(&self) -> Option<crate::areas::other::UploadedMusic> {
+        self.lock().uploaded_music().cloned()
+    }
+
     /// Whether the engine closed the link.
     #[must_use]
     pub fn is_closed(&self) -> bool {

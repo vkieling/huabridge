@@ -298,6 +298,33 @@ export interface WatchAppInfo {
   sizeKb: number;
 }
 
+/** One track stored on the watch. */
+export interface MusicTrackInfo {
+  /** Index the watch assigned the track. */
+  index: number | null;
+  title: string;
+  artist: string;
+  /** File name on the watch. */
+  file: string;
+}
+
+/** Everything the Music screen prints. */
+export interface MusicLibrary {
+  tracks: MusicTrackInfo[];
+  playlists: { name: string; tracks: number }[];
+  /** Audio formats the watch accepts, named from the capability bitmap. */
+  formats: string[];
+  /** Maximum number of tracks the watch accepts. */
+  maxTracks: number | null;
+  /** Free space in kilobytes, when reported. */
+  availableSpaceKb: number | null;
+  /** Number of track pages the watch announced. */
+  frameCount: number;
+  /** False means the music area was never read, not that the watch is empty. */
+  synced: boolean;
+  readAt: IsoInstant;
+}
+
 export interface AlarmInfo {
   index: number;
   enabled: boolean;
@@ -364,6 +391,35 @@ export interface CapabilityReport {
   services: ServiceInfo[];
   expandedBits: { bit: number; name: string; set: boolean }[];
   readAt: IsoInstant;
+}
+
+/** Progress of one music upload. */
+export interface MusicUploadProgress {
+  stage: "announced" | "identified" | "transferring" | "metadata" | "complete";
+  sent: number;
+  total: number;
+  /** 0–1. */
+  fraction: number;
+}
+
+/** What the file picker sends to the upload command. */
+export interface MusicUploadRequest {
+  fileName: string;
+  data: Uint8Array;
+  title: string;
+  artist: string;
+  /** True only after the confirmation dialog. */
+  confirmed: boolean;
+}
+
+/** What one finished music upload did. */
+export interface MusicUploadResult {
+  fileName: string;
+  title: string;
+  artist: string;
+  fileId: number;
+  songIndex: number | null;
+  bytesSent: number;
 }
 
 /* -------------------------------------------------------------------- sync */

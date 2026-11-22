@@ -1,0 +1,193 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! End-to-end music upload against the virtual Watch Fit 4.
+//!
+//! The virtual watch plays the watch side of the `28`/`25/09` handshake independently of the
+//! client codec, stores the bytes it receives and the metadata it asked for. The test proves the
+//! uploaded file is byte-identical and that no command left the upload's policy.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use chrono::{DateTime, Utc};
+
+use huawei_devices::DeviceProfile;
+use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
+use huawei_proto::crypto::primitives::AuthToken;
+use huawei_proto::policy::Intent;
+use huawei_session::account::Account;
+use huawei_session::clock::Clock;
+use huawei_session::connect::{ConnectOptions, SessionIntent, connect_with};
+use huawei_session::credentials::{
+    CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
+};
+use huawei_session::music_upload::{
+    MusicUploadMetadata, UploadProgress, UploadStage, upload_music,
+};
+use huawei_sim::engine::SimConfig;
+use huawei_sim::transport::{SIM_ADDRESS, SimTransport};
+
+const ACCOUNT: &str = "12345678901234567890";
+
+fn fit4_mode() -> AuthenticationMode {
+    AuthenticationMode {
+        path: AuthPath::HiChain,
+        support_type: 4,
+        authentication_mode: 4,
+    }
+}
+
+type RecordKey = (String, Option<String>);
+
+#[derive(Default)]
+struct MemoryStore(Mutex<HashMap<RecordKey, Vec<u8>>>);
+
+impl CredentialStore for MemoryStore {
+    fn read(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        Ok(guard.get(&key).cloned())
+    }
+
+    fn write(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+        value: &[u8],
+    ) -> Result<(), CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        guard.insert(key, value.to_vec());
+        Ok(())
+    }
+
+    fn delete(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+    ) -> Result<(), CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        guard.remove(&key);
+        Ok(())
+    }
+}
+
+fn store_with_verified() -> MemoryStore {
+    let store = MemoryStore::default();
+    let lifecycle = CredentialLifecycle::new(&store);
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(huawei_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&fit4_mode()),
+        )
+        .expect("register pending");
+    lifecycle
+        .promote_pending(
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+        )
+        .expect("promote");
+    store
+}
+
+fn account() -> Account {
+    Account::new(ACCOUNT).expect("valid account id")
+}
+
+struct FixedClock(DateTime<Utc>);
+
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+fn clock() -> &'static FixedClock {
+    static CLOCK: std::sync::OnceLock<FixedClock> = std::sync::OnceLock::new();
+    CLOCK.get_or_init(|| {
+        FixedClock(DateTime::from_timestamp(1_700_000_000, 0).expect("fixed clock"))
+    })
+}
+
+/// A deterministic fake track large enough for several chunk requests.
+fn track() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(20_000);
+    bytes.extend_from_slice(b"ID3\x04\x00\x00\x00\x00\x00\x00");
+    for index in 0..20_000_u32 {
+        bytes.push((index % 251) as u8);
+    }
+    bytes
+}
+
+#[tokio::test]
+async fn a_music_file_round_trips_through_the_virtual_watch() {
+    let store = store_with_verified();
+    let (transport, watch) = SimTransport::start(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .expect("start the virtual watch");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated upload session");
+
+    let file = track();
+    let metadata = MusicUploadMetadata {
+        file_name: "glass_harbour.mp3".to_owned(),
+        title: "Glass Harbour".to_owned(),
+        artist: "Neon Ferry".to_owned(),
+    };
+    let mut events: Vec<UploadProgress> = Vec::new();
+    let outcome = upload_music(&mut session, &file, &metadata, &mut |progress| {
+        events.push(progress);
+    })
+    .await
+    .expect("upload finishes");
+
+    assert_eq!(outcome.file_name, metadata.file_name);
+    assert_eq!(outcome.title, metadata.title);
+    assert_eq!(outcome.artist, metadata.artist);
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert!(
+        events
+            .iter()
+            .any(|event| event.stage == UploadStage::Transferring)
+    );
+    assert_eq!(
+        events.last().map(|event| event.stage),
+        Some(UploadStage::Complete)
+    );
+
+    let uploaded = watch.uploaded_music().expect("the watch stored the track");
+    assert_eq!(uploaded.file_name, metadata.file_name);
+    assert_eq!(uploaded.title, metadata.title);
+    assert_eq!(uploaded.artist, metadata.artist);
+    assert_eq!(uploaded.declared_size, file.len() as u32);
+    assert_eq!(uploaded.bytes, file);
+    assert!(
+        watch.violations().is_empty(),
+        "no command left the upload intent"
+    );
+}

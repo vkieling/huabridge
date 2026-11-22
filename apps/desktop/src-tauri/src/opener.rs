@@ -129,19 +129,49 @@ impl WatchOpener {
             config = config.with_now(now);
         }
         let (transport, _watch) = SimTransport::start(config)?;
-        self.connect(transport, area).await
+        self.connect(transport, SessionIntent::Fetch(area), area)
+            .await
     }
 
     /// Opens the area connection over the Bluetooth helper.
     async fn open_live(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
         let transport = open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
-        self.connect(transport, area).await
+        self.connect(transport, SessionIntent::Fetch(area), area)
+            .await
+    }
+
+    /// Opens one upload session: the simulator restricted to `Intent::UploadMusic`, or the helper.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectError`] from the transport, the credential check or the handshake.
+    pub async fn open_upload(&mut self) -> Result<AuthenticatedSession, ConnectError> {
+        match self.setup.mode {
+            Mode::Demo => {
+                let mut config =
+                    huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+                        .with_intent(huawei_proto::policy::Intent::UploadMusic);
+                if let Some(now) = self.setup.demo_now {
+                    config = config.with_now(now);
+                }
+                let (transport, _watch) = SimTransport::start(config)?;
+                self.connect(transport, SessionIntent::UploadMusic, Area::Music)
+                    .await
+            }
+            Mode::Live => {
+                let transport =
+                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                self.connect(transport, SessionIntent::UploadMusic, Area::Music)
+                    .await
+            }
+        }
     }
 
     /// Runs the shared connect sequence and keeps its progress lines.
     async fn connect<T: Transport + 'static>(
         &mut self,
         transport: T,
+        intent: SessionIntent,
         area: Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
         let mut progress = Vec::new();
@@ -149,7 +179,7 @@ impl WatchOpener {
             Mode::Live => huawei_session::LIVE_REQUEST_SPACING,
             Mode::Demo => Duration::ZERO,
         };
-        let options = ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+        let options = ConnectOptions::new(intent, &SystemClock)
             .with_device_address(&self.setup.device_address)
             .with_request_spacing(spacing)
             .with_progress(&mut progress);

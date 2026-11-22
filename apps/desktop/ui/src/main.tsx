@@ -13,6 +13,7 @@ import AppShell from "./components/AppShell";
 import Connect from "./screens/Connect";
 import Device from "./screens/Device";
 import Diagnostics from "./screens/Diagnostics";
+import Music from "./screens/Music";
 import NotFound from "./screens/NotFound";
 import Settings from "./screens/Settings";
 import Sleep from "./screens/Sleep";
@@ -38,6 +39,7 @@ const router = createHashRouter([
       { path: "workouts", element: <Workouts /> },
       { path: "workouts/:id", element: <WorkoutDetail /> },
       { path: "device", element: <Device /> },
+      { path: "music", element: <Music /> },
       { path: "settings", element: <Settings /> },
       { path: "diagnostics", element: <Diagnostics /> },
       { path: "connect", element: <Connect /> },

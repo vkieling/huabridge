@@ -113,6 +113,13 @@ pub enum Intent {
     Pair,
     /// Authenticate with a stored credential and read one area (`fetch`).
     Fetch(Area),
+    /// Authenticate with a stored credential and upload one music file (`upload-music`).
+    ///
+    /// The only write intent this build has. Its rows are exactly the commands Gadgetbridge's
+    /// music upload sends (`HuaweiSupportProvider.onInstallApp`, `AsynchronousResponse
+    /// .handleFileUpload` and `HuaweiMusicManager.uploadMusicInfo`); see
+    /// `docs/data/music-upload.md`.
+    UploadMusic,
 }
 
 /// Watch-initiated pushes Gadgetbridge routes to `AsynchronousResponse` and which this host
@@ -270,6 +277,71 @@ const PUSHES: &[PolicyRow] = &[
         0x04,
         WATCH,
         "docs/fit4-connection-flow.md unsolicited pushes",
+    ),
+];
+
+/// Music upload over `28` and the `25/09` metadata reply.
+///
+/// Sources: `~/code/Gadgetbridge/.../service/devices/huawei/HuaweiSupportProvider.java`
+/// (`onInstallApp`), `AsynchronousResponse.java` (`handleFileUpload` and the
+/// `UploadMusicFileInfo` branch), `packets/FileUpload.java` and `packets/MusicControl.java`.
+/// The sequence is written out in `docs/data/music-upload.md`.
+const UPLOAD_MUSIC: &[PolicyRow] = &[
+    // File info, hash, consult ack, one chunk per watch request, and the completion ack.
+    row(0x28, 0x02, HOST, "docs/data/music-upload.md 1. File info"),
+    row(0x28, 0x03, HOST, "docs/data/music-upload.md 2. File hash"),
+    row(0x28, 0x04, HOST, "docs/data/music-upload.md 3. Consult ack"),
+    row(0x28, 0x06, HOST, "docs/data/music-upload.md 4. Chunks"),
+    row(0x28, 0x07, HOST, "docs/data/music-upload.md 6. Completion"),
+    // The watch asks for the title and artist when it starts the upload.
+    row(
+        0x25,
+        0x09,
+        HOST,
+        "docs/data/music-upload.md 5. Track metadata",
+    ),
+    // Watch-initiated steps: the file id, the consult, each chunk request, the result and error.
+    row(
+        0x28,
+        0x02,
+        WATCH,
+        "docs/data/music-upload.md 1. File info reply",
+    ),
+    row(
+        0x28,
+        0x03,
+        WATCH,
+        "docs/data/music-upload.md 2. File id request",
+    ),
+    row(
+        0x28,
+        0x04,
+        WATCH,
+        "docs/data/music-upload.md 3. Upload consult",
+    ),
+    row(
+        0x28,
+        0x05,
+        WATCH,
+        "docs/data/music-upload.md 4. Chunk request",
+    ),
+    row(
+        0x28,
+        0x07,
+        WATCH,
+        "docs/data/music-upload.md 6. Completion request",
+    ),
+    row(
+        0x28,
+        0x08,
+        WATCH,
+        "docs/data/music-upload.md 7. Device error",
+    ),
+    row(
+        0x25,
+        0x09,
+        WATCH,
+        "docs/data/music-upload.md 5. Track metadata request",
     ),
 ];
 
@@ -571,6 +643,12 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(area_rows(area));
             push(PUSHES);
         }
+        Intent::UploadMusic => {
+            push(AUTH_RECONNECT);
+            push(CAPABILITIES);
+            push(UPLOAD_MUSIC);
+            push(PUSHES);
+        }
     }
 
     rows.into_iter()
@@ -609,7 +687,12 @@ mod tests {
     ];
 
     fn every_intent() -> Vec<Intent> {
-        let mut intents = vec![Intent::Probe, Intent::Diagnose, Intent::Pair];
+        let mut intents = vec![
+            Intent::Probe,
+            Intent::Diagnose,
+            Intent::Pair,
+            Intent::UploadMusic,
+        ];
         intents.extend(Area::ALL.into_iter().map(Intent::Fetch));
         intents
     }
@@ -811,8 +894,76 @@ mod tests {
     }
 
     #[test]
+    fn upload_music_allows_only_the_file_upload_and_metadata_exchange() {
+        let upload = Intent::UploadMusic;
+        for (service, command) in [
+            (0x28, 0x02),
+            (0x28, 0x03),
+            (0x28, 0x04),
+            (0x28, 0x05),
+            (0x28, 0x07),
+            (0x28, 0x08),
+            (0x25, 0x09),
+        ] {
+            assert!(
+                is_allowed(upload, service, command, Direction::WatchToHost),
+                "upload should accept {service:02x}/{command:02x}"
+            );
+        }
+        for (service, command) in [
+            (0x28, 0x02),
+            (0x28, 0x03),
+            (0x28, 0x04),
+            (0x28, 0x06),
+            (0x28, 0x07),
+        ] {
+            assert!(
+                is_allowed(upload, service, command, Direction::HostToWatch),
+                "upload should send {service:02x}/{command:02x}"
+            );
+        }
+        assert!(is_allowed(upload, 0x25, 0x09, Direction::HostToWatch));
+        // The watch drives every step; the client never sends its own chunk request, and it never
+        // sends the device-error reply.
+        assert!(!is_allowed(upload, 0x28, 0x05, Direction::HostToWatch));
+        assert!(!is_allowed(upload, 0x28, 0x08, Direction::HostToWatch));
+        // Reading music is not part of the write intent, and playback/write commands stay out.
+        for (service, command) in [
+            (0x25, 0x04),
+            (0x25, 0x05),
+            (0x25, 0x06),
+            (0x25, 0x01),
+            (0x27, 0x03),
+        ] {
+            assert!(
+                !is_allowed(upload, service, command, Direction::HostToWatch),
+                "upload must not send {service:02x}/{command:02x}"
+            );
+        }
+    }
+
+    #[test]
+    fn fetch_never_sends_music_upload_commands() {
+        for intent in Area::ALL.into_iter().map(Intent::Fetch) {
+            for (service, command) in [
+                (0x28, 0x02),
+                (0x28, 0x03),
+                (0x28, 0x04),
+                (0x28, 0x06),
+                (0x28, 0x07),
+                (0x25, 0x09),
+            ] {
+                assert!(
+                    !is_allowed(intent, service, command, Direction::HostToWatch),
+                    "fetch {intent:?} must not send upload {service:02x}/{command:02x}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ignorable_pushes_are_allowed_in_every_connecting_intent() {
-        for intent in [Intent::Probe, Intent::Pair]
+        for intent in [Intent::Probe, Intent::Pair, Intent::UploadMusic]
             .into_iter()
             .chain(Area::ALL.into_iter().map(Intent::Fetch))
         {

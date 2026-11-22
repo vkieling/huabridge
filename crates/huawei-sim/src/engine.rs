@@ -428,6 +428,12 @@ impl SimWatch {
         self.files.completed()
     }
 
+    /// The last music file uploaded over `28`/`25/09`, when the client finished one.
+    #[must_use]
+    pub fn uploaded_music(&self) -> Option<&areas::other::UploadedMusic> {
+        self.other.uploaded_music()
+    }
+
     /// The slice size replies are framed at.
     #[must_use]
     pub fn slice_size(&self) -> u16 {
@@ -546,6 +552,7 @@ impl SimWatch {
             None => {
                 policy::is_allowed(Intent::Probe, service, command, direction)
                     || policy::is_allowed(Intent::Pair, service, command, direction)
+                    || policy::is_allowed(Intent::UploadMusic, service, command, direction)
                     || Area::ALL.into_iter().any(|area| {
                         policy::is_allowed(Intent::Fetch(area), service, command, direction)
                     })

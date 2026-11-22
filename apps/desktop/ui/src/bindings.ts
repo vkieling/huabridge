@@ -124,6 +124,34 @@ export const commands = {
 	 *  [`CommandError::NotRead`] before the first capability read.
 	 */
 	capabilities: (options?: InvokeOptions) => __TAURI_INVOKE<CapabilityReport>("capabilities", undefined, options),
+	/**
+	 *  The Music screen's stored capabilities, tracks and playlists.
+	 *
+	 *  A missing music cache file is not an error: `synced` is false so the screen can offer a sync.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Cache`] when the cached music document cannot be read or parsed.
+	 */
+	music: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibrary>("music", undefined, options),
+	/**
+	 *  Uploads one music file to the watch, or to the simulator in demo mode.
+	 *
+	 *  The webview has no native file-dialog plugin in this app, so the screen passes the selected
+	 *  file's bytes rather than a path. `title` and `artist` fall back to the file stem and
+	 *  "Unknown artist", which is what Gadgetbridge does when a file has no tags.
+	 *
+	 *  A real watch needs `confirmed` from the screen's "This writes to your watch" dialog. Demo mode
+	 *  targets the in-process simulator and needs no confirmation. This command is never run against a
+	 *  live watch by the offline gate.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
+	 *  [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the upload's own
+	 *  failure.
+	 */
+	uploadMusic: (fileName: string, data: number[], title: string | null, artist: string | null, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_music", { fileName, data, title, artist, confirmed }, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -142,6 +170,7 @@ export const commands = {
 /** Events */
 export const events = {
 	connectionChange: makeEvent<ConnectionSnapshot, ConnectionSnapshot>("connection-change"),
+	musicUploadProgress: makeEvent<MusicUploadProgress, MusicUploadProgress>("music-upload-progress"),
 	pairProgress: makeEvent<PairProgress, PairProgress>("pair-progress"),
 	syncProgress: makeEvent<SyncProgress, SyncProgress>("sync-progress"),
 	traceEvent: makeEvent<TraceEvent, TraceEvent>("trace-event"),
@@ -250,40 +279,44 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The credential file could not be opened. */
-({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
+/**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
+"UploadConfirmationRequired" |
+/**  The music upload failed. */
+({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
 "SyncAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -533,6 +566,26 @@ export type HrRange = {
 	max: number,
 };
 
+/**  Everything the Music screen prints. */
+export type MusicLibrary = {
+	/**  Stored tracks. */
+	tracks: MusicTrackInfo[],
+	/**  Playlists and their track counts. */
+	playlists: PlaylistInfo[],
+	/**  Audio formats the watch accepts, named from the capability bitmap. */
+	formats: string[],
+	/**  Maximum number of tracks the watch accepts. */
+	maxTracks: number | null,
+	/**  Free space in kilobytes, when reported. */
+	availableSpaceKb: number | null,
+	/**  Number of track pages the watch announced. */
+	frameCount: number,
+	/**  Whether the music area has been read. False means "not synced", not "empty". */
+	synced: boolean,
+	/**  When the music area was read. */
+	readAt: string,
+};
+
 /**  Music storage on the watch. */
 export type MusicStorage = {
 	/**  Number of stored tracks. */
@@ -541,6 +594,46 @@ export type MusicStorage = {
 	playlists: PlaylistInfo[],
 	/**  Free space in kilobytes. */
 	availableSpaceKb: number,
+};
+
+/**  One track stored on the watch. */
+export type MusicTrackInfo = {
+	/**  Index the watch assigned the track. */
+	index: number | null,
+	/**  Title. */
+	title: string,
+	/**  Artist. */
+	artist: string,
+	/**  File name on the watch. */
+	file: string,
+};
+
+/**  Progress of one music upload, emitted as it advances. */
+export type MusicUploadProgress = {
+	/**  Short stage name: `announced`, `identified`, `transferring`, `metadata` or `complete`. */
+	stage: string,
+	/**  Bytes the watch has accepted. */
+	sent: number,
+	/**  File size in bytes. */
+	total: number,
+	/**  `sent / total`, between 0 and 1. */
+	fraction: number | null,
+};
+
+/**  What one finished music upload did. */
+export type MusicUploadResult = {
+	/**  File name announced to the watch. */
+	fileName: string,
+	/**  Title stored by the watch. */
+	title: string,
+	/**  Artist stored by the watch. */
+	artist: string,
+	/**  File id the watch assigned. */
+	fileId: number,
+	/**  Song index the watch assigned, when it asked for metadata. */
+	songIndex: number | null,
+	/**  Bytes sent. */
+	bytesSent: number,
 };
 
 /**  What pairing produced. */

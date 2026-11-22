@@ -12,6 +12,7 @@ pub mod encoding;
 pub mod file_transfer;
 pub mod link;
 pub mod music;
+pub mod music_upload;
 pub mod p2p;
 pub mod security;
 pub mod sleep;

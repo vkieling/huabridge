@@ -25,6 +25,10 @@ import type {
   IsoInstant,
   MetricId,
   MetricSeries,
+  MusicLibrary,
+  MusicUploadProgress,
+  MusicUploadRequest,
+  MusicUploadResult,
   PairOutcome,
   PairProgress,
   RangeKey,
@@ -98,6 +102,17 @@ function subscribe<T>(listen: (handler: (event: { payload: T }) => void) => Prom
 type WireAreaProgress = Awaited<ReturnType<typeof commands.syncLog>>[number]["areas"][number];
 type WireSyncRun = Awaited<ReturnType<typeof commands.syncLog>>[number];
 type WireSyncProgress = Parameters<Parameters<typeof events.syncProgress.listen>[0]>[0]["payload"];
+type WireUploadProgress = Parameters<Parameters<typeof events.musicUploadProgress.listen>[0]>[0]["payload"];
+
+/** The generated event carries a free-form stage string; the screens use the closed union. */
+function toUploadProgress(progress: WireUploadProgress): MusicUploadProgress {
+  return {
+    stage: progress.stage as MusicUploadProgress["stage"],
+    sent: progress.sent,
+    total: progress.total,
+    fraction: progress.fraction ?? 0,
+  };
+}
 
 /** The Rust side names areas as strings; the request only ever sends these ten. */
 function toAreaProgress(area: WireAreaProgress): AreaProgress {
@@ -264,6 +279,32 @@ export const tauriSource: DataSource = {
 
   async capabilities(): Promise<CapabilityReport> {
     return call(commands.capabilities());
+  },
+
+  async music(): Promise<MusicLibrary> {
+    return call(commands.music());
+  },
+
+  async uploadMusic(
+    request: MusicUploadRequest,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ): Promise<MusicUploadResult> {
+    const stop = subscribe(events.musicUploadProgress.listen, (progress: WireUploadProgress) =>
+      onProgress(toUploadProgress(progress)),
+    );
+    try {
+      return await call(
+        commands.uploadMusic(
+          request.fileName,
+          Array.from(request.data),
+          request.title,
+          request.artist,
+          request.confirmed,
+        ),
+      );
+    } finally {
+      stop();
+    }
   },
 
   async traceEvents(afterSeq: number): Promise<TraceEvent[]> {

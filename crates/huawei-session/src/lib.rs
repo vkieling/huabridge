@@ -12,6 +12,7 @@ pub mod clock;
 pub mod connect;
 pub mod credentials;
 pub mod fetch;
+pub mod music_upload;
 
 pub mod areas;
 

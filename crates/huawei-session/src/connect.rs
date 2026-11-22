@@ -69,6 +69,8 @@ pub enum SessionIntent {
     Pair(BindConsent),
     /// `fetch`: reconnect with a verified credential only.
     Fetch(Area),
+    /// `upload-music`: reconnect with a verified credential and write one music file.
+    UploadMusic,
 }
 
 /// Explicit consent for a first bind.
@@ -87,6 +89,7 @@ impl SessionIntent {
         match self {
             Self::Pair(_) => Intent::Pair,
             Self::Fetch(area) => Intent::Fetch(area),
+            Self::UploadMusic => Intent::UploadMusic,
         }
     }
 
@@ -102,6 +105,7 @@ impl SessionIntent {
         match self {
             Self::Pair(_) => "pair",
             Self::Fetch(_) => "fetch",
+            Self::UploadMusic => "upload-music",
         }
     }
 }
@@ -1026,6 +1030,7 @@ fn choose_intent(
         }
         SessionIntent::Pair(BindConsent::Refused) => Err(ConnectError::BindNotConfirmed),
         SessionIntent::Fetch(_) => Err(ConnectError::CredentialRequired),
+        SessionIntent::UploadMusic => Err(ConnectError::CredentialRequired),
     }
 }
 
