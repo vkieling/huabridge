@@ -1,1 +1,761 @@
-//! Request/response engine wiring auth peers and area responders. S3.
+//! Request/response engine wiring auth peers and area responders. Lane S3.
+//!
+//! One [`SimWatch`] is one virtual Watch Fit 4 on one byte link. It decodes frames at the
+//! negotiated slice size, runs the HiChain classic peer for the handshake commands, then opens the
+//! transaction envelope with the peer's session key and dispatches each decrypted request to the
+//! area responders (lane S2a/S2b). Replies are sealed when the request was sealed, and the
+//! documented unsolicited pushes travel in the same batch as the reply they follow
+//! (`docs/fit4-connection-flow.md`, "Unsolicited pushes arrive in the same read batch").
+//!
+//! Every host-to-watch command passes `huawei_proto::policy::is_allowed` first. A refused command
+//! is recorded in [`SimWatch::violations`] and closes the link, which is what the tests in the
+//! other crates assert against.
+//!
+//! The engine is deliberately synchronous: it consumes bytes and returns the bytes to write. The
+//! async shells around it live in [`crate::transport`] and in `huawei-sim-helper`.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use rand::SeedableRng;
+use rand_chacha::ChaCha20Rng;
+use thiserror::Error;
+
+use huawei_proto::ProtoError;
+use huawei_proto::crypto::envelope::{EnvelopeCipher, EnvelopeError, is_encrypted_envelope};
+use huawei_proto::crypto::pin::Pin;
+use huawei_proto::crypto::random::SeededRandom;
+use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
+use huawei_proto::message::Message;
+use huawei_proto::policy::{self, Area, Direction, Intent};
+use huawei_proto::tlv::Tlv;
+
+use crate::areas::{
+    self,
+    activity::ActivityResponder,
+    capabilities::CapabilitiesResponder,
+    device::DeviceResponder,
+    files::FilesResponder,
+    other::{self, OtherResponder},
+    p2p::P2pResponder,
+    sleep::SleepResponder,
+    workouts::WorkoutsResponder,
+};
+use crate::auth::SessionCredential;
+use crate::auth::hichain_classic::{HiChainClassicConfig, HiChainClassicPeer};
+use crate::dataset::SimDataset;
+use crate::scenario::{self, FIT4_DEVICE_NAME};
+use crate::{AuthPeer, PeerState, Responder, Scenario, SessionKey, SimContext, SimError};
+
+/// Seed every repeatable run uses unless the caller overrides it.
+pub const DEFAULT_SEED: u64 = 0x5eed_f17a;
+/// Wall clock every repeatable run uses unless the caller overrides it:
+/// 2023-11-14T22:13:20Z.
+pub const DEFAULT_NOW_EPOCH: i64 = 1_700_000_000;
+/// PIN the `first-bind` and `bad-proof` scenarios display. Obviously fake.
+pub const DEFAULT_PIN: &[u8] = b"123456";
+/// Verified `authToken` the bound scenarios accept. Obviously fake.
+pub const DEFAULT_STORED_TOKEN: [u8; 32] = [0x5a; 32];
+/// Cut-out point for the `drop-mid-file` scenario: half the first file's size.
+const DROP_FRACTION_DENOMINATOR: u32 = 2;
+/// Service of the account command, answered by the engine rather than an area responder.
+const ACCOUNT_SERVICE: u8 = 0x1a;
+/// Command of the account command (`docs/fit4-connection-flow.md` step 8).
+const ACCOUNT_COMMAND: u8 = 0x05;
+
+/// Handshake commands the HiChain classic peer answers on service `0x01`.
+const AUTH_COMMANDS: [u8; 8] = [0x01, 0x0e, 0x0f, 0x13, 0x16, 0x28, 0x2c, 0x33];
+
+/// One command the engine refused because the policy does not allow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Violation {
+    /// Service of the refused command.
+    pub service: u8,
+    /// Command that was refused.
+    pub command: u8,
+}
+
+impl Violation {
+    /// Records one refused host-to-watch command.
+    #[must_use]
+    pub fn new(service: u8, command: u8) -> Self {
+        Self { service, command }
+    }
+}
+
+/// Configuration for one virtual watch.
+#[derive(Clone)]
+pub struct SimConfig {
+    /// Behaviour to play.
+    pub scenario: Scenario,
+    /// Seed for every random stream the watch owns.
+    pub seed: u64,
+    /// Simulated wall clock.
+    pub now: DateTime<Utc>,
+    /// Intent the policy is checked against.
+    ///
+    /// `Some(intent)` is strict: only commands that intent may send are served, so a test can
+    /// prove the engine refuses what a `probe` or one `fetch` area must never send. `None` accepts
+    /// everything any documented intent may send, which is what the CLI's `--sim` mode and the
+    /// conformance export use.
+    pub intent: Option<Intent>,
+    /// PIN the watch displays in the binding scenarios.
+    pub pin: Vec<u8>,
+    /// Verified `authToken` the bound scenarios hold.
+    pub stored_token: [u8; 32],
+    /// Link reply the watch reports from `01/01`, including the negotiated slice size.
+    pub link_parameters: crate::auth::LinkParametersReply,
+}
+
+impl Default for SimConfig {
+    fn default() -> Self {
+        Self {
+            scenario: Scenario::Default,
+            seed: DEFAULT_SEED,
+            now: DateTime::from_timestamp(DEFAULT_NOW_EPOCH, 0).unwrap_or_default(),
+            intent: None,
+            pin: DEFAULT_PIN.to_vec(),
+            stored_token: DEFAULT_STORED_TOKEN,
+            link_parameters: crate::auth::LinkParametersReply::fit4(),
+        }
+    }
+}
+
+impl std::fmt::Debug for SimConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SimConfig")
+            .field("scenario", &self.scenario)
+            .field("seed", &self.seed)
+            .field("now", &self.now)
+            .field("intent", &self.intent)
+            .field("pin", &"<redacted>")
+            .field("stored_token", &"<redacted>")
+            .field("link_parameters", &self.link_parameters)
+            .finish()
+    }
+}
+
+impl SimConfig {
+    /// Configuration for one named scenario with every other value at its default.
+    #[must_use]
+    pub fn for_scenario(scenario: Scenario) -> Self {
+        Self {
+            scenario,
+            ..Self::default()
+        }
+    }
+
+    /// Overrides the seed.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    /// Overrides the simulated clock.
+    #[must_use]
+    pub fn with_now(mut self, now: DateTime<Utc>) -> Self {
+        self.now = now;
+        self
+    }
+
+    /// Narrows the policy to one intent.
+    #[must_use]
+    pub fn with_intent(mut self, intent: Intent) -> Self {
+        self.intent = Some(intent);
+        self
+    }
+
+    /// Name the virtual watch advertises.
+    #[must_use]
+    pub fn device_name(&self) -> &'static str {
+        self.scenario.device_name()
+    }
+}
+
+/// Bytes the engine produced for one write and whether the link must now close.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SimOutput {
+    /// Encoded frames to write back, possibly empty.
+    pub bytes: Vec<u8>,
+    /// True when the link is closed and no further reply should be expected.
+    pub closed: bool,
+}
+
+impl SimOutput {
+    /// An empty batch that keeps the link open.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// A batch that closes the link after it is written.
+    #[must_use]
+    pub fn closing(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            closed: true,
+        }
+    }
+}
+
+/// The engine refused to continue.
+#[derive(Debug, Error)]
+pub enum EngineError {
+    /// The incoming bytes were not a valid frame sequence.
+    #[error("frame decode failed: {0}")]
+    Frame(#[from] ProtoError),
+    /// The auth peer rejected a handshake command.
+    #[error(transparent)]
+    Peer(#[from] SimError),
+    /// A transaction envelope could not be sealed or opened.
+    #[error("transaction envelope: {0}")]
+    Envelope(#[from] EnvelopeError),
+    /// A session command arrived before authentication completed.
+    #[error("no authenticated session is available")]
+    NotAuthenticated,
+}
+
+/// A batch of replies and whether the link must close.
+#[derive(Debug, Default)]
+struct Batch {
+    messages: Vec<Message>,
+    close: bool,
+}
+
+impl Batch {
+    fn closing() -> Self {
+        Self {
+            messages: Vec::new(),
+            close: true,
+        }
+    }
+}
+
+/// State of the `drop-mid-file` scenario's first transfer.
+#[derive(Debug, Clone, Copy)]
+struct DropState {
+    file_id: u8,
+    size: u32,
+    sent: u32,
+}
+
+/// One virtual Watch Fit 4 on a byte link.
+pub struct SimWatch {
+    config: SimConfig,
+    dataset: Arc<SimDataset>,
+    peer: HiChainClassicPeer,
+    cipher: Option<EnvelopeCipher>,
+    context: SimContext,
+    capabilities: CapabilitiesResponder,
+    device: DeviceResponder,
+    activity: ActivityResponder,
+    sleep: SleepResponder,
+    workouts: WorkoutsResponder,
+    files: FilesResponder,
+    p2p: P2pResponder,
+    other: OtherResponder,
+    decoder: FrameDecoder,
+    slice_size: u16,
+    violations: Vec<Violation>,
+    closed: bool,
+    reply_random: SeededRandom,
+    drop_state: Option<DropState>,
+}
+
+impl std::fmt::Debug for SimWatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SimWatch")
+            .field("config", &self.config)
+            .field("state", &self.peer.state())
+            .field("encrypted", &self.cipher.is_some())
+            .field("slice_size", &self.slice_size)
+            .field("commands_served", &self.context.commands_served)
+            .field("violations", &self.violations)
+            .field("closed", &self.closed)
+            .finish()
+    }
+}
+
+impl SimWatch {
+    /// Builds the virtual watch for `config`.
+    #[must_use]
+    pub fn new(config: SimConfig) -> Self {
+        let mut dataset = SimDataset::generate(config.seed, config.now);
+        config.scenario.apply_to_dataset(&mut dataset);
+        let dataset = Arc::new(dataset);
+        let peer =
+            HiChainClassicPeer::new(peer_config(&config), SeededRandom::from_u64(config.seed));
+        let responders = responders(Arc::clone(&dataset), config.link_parameters.slice_size);
+        let slice_size = config.link_parameters.slice_size;
+        let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
+        let context = SimContext {
+            now: config.now,
+            encrypted: false,
+            rng: ChaCha20Rng::seed_from_u64(config.seed),
+            commands_served: 0,
+            scenario: config.scenario,
+        };
+        let (capabilities, device, activity, sleep, workouts, files, p2p, other) = responders;
+        Self {
+            config,
+            dataset,
+            peer,
+            cipher: None,
+            context,
+            capabilities,
+            device,
+            activity,
+            sleep,
+            workouts,
+            files,
+            p2p,
+            other,
+            decoder: FrameDecoder::new(),
+            slice_size,
+            violations: Vec::new(),
+            closed: false,
+            reply_random,
+            drop_state: None,
+        }
+    }
+
+    /// Builds a watch whose transaction envelope is already open, for the conformance export.
+    ///
+    /// The export records post-authentication area traffic; the handshake itself is covered by the
+    /// S1 fixture replays and by [`SimWatch::new`]'s engine tests, so no auth transcript is faked
+    /// here. `key` must be the same key the exporting client uses.
+    pub(crate) fn with_session(config: SimConfig, key: &[u8]) -> Result<Self, EngineError> {
+        let mut watch = Self::new(config);
+        let method = watch.config.link_parameters.encryption_method.unwrap_or(0);
+        watch.cipher = Some(EnvelopeCipher::new(
+            key.to_vec(),
+            method,
+            watch.config.link_parameters.support_type,
+            0,
+        )?);
+        Ok(watch)
+    }
+
+    /// The generated dataset, including the scenario's deviations.
+    #[must_use]
+    pub fn dataset(&self) -> &SimDataset {
+        &self.dataset
+    }
+
+    /// Scenario being played.
+    #[must_use]
+    pub fn scenario(&self) -> Scenario {
+        self.config.scenario
+    }
+
+    /// The configured intent, or `None` when the policy accepts every documented intent.
+    #[must_use]
+    pub fn intent(&self) -> Option<Intent> {
+        self.config.intent
+    }
+
+    /// Name the virtual watch advertises.
+    #[must_use]
+    pub fn device_name(&self) -> &'static str {
+        if self.config.scenario == Scenario::UnknownModel {
+            scenario::UNKNOWN_MODEL_DEVICE_NAME
+        } else {
+            FIT4_DEVICE_NAME
+        }
+    }
+
+    /// Current handshake state.
+    #[must_use]
+    pub fn state(&self) -> PeerState {
+        self.peer.state()
+    }
+
+    /// Session key once the handshake finished.
+    #[must_use]
+    pub fn session_key(&self) -> Option<SessionKey> {
+        self.peer.session_key()
+    }
+
+    /// Length of the session key once it is available; the value itself stays private.
+    #[must_use]
+    pub fn session_key_len(&self) -> Option<usize> {
+        self.peer.session_key().map(|key| key.as_bytes().len())
+    }
+
+    /// True when the transaction envelope is open.
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.cipher.is_some()
+    }
+
+    /// Commands served on this connection.
+    #[must_use]
+    pub fn commands_served(&self) -> u32 {
+        self.context.commands_served
+    }
+
+    /// File transfers the client acknowledged with `2C/06` or `0A/06`, in order.
+    #[must_use]
+    pub fn completed_files(&self) -> &[areas::files::CompletedFile] {
+        self.files.completed()
+    }
+
+    /// The slice size replies are framed at.
+    #[must_use]
+    pub fn slice_size(&self) -> u16 {
+        self.slice_size
+    }
+
+    /// Commands refused by the policy, in arrival order.
+    #[must_use]
+    pub fn violations(&self) -> &[Violation] {
+        &self.violations
+    }
+
+    /// True once the engine closed the link.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// PIN the watch displays in the binding scenarios.
+    #[must_use]
+    pub fn pin(&self) -> &[u8] {
+        &self.config.pin
+    }
+
+    /// Verified `authToken` the bound scenarios accept.
+    #[must_use]
+    pub fn stored_token(&self) -> &[u8; 32] {
+        &self.config.stored_token
+    }
+
+    /// Closes the link; further calls return a closed batch.
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
+    /// Feeds received bytes to the watch and returns the frames to write back.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Frame`] for malformed bytes, [`EngineError::Peer`] when the auth peer
+    /// refuses a handshake command, [`EngineError::Envelope`] when a request envelope does not
+    /// open, and [`EngineError::NotAuthenticated`] when a session command arrives before the
+    /// handshake completed. The link is closed in every error case.
+    pub fn receive(&mut self, bytes: &[u8]) -> Result<SimOutput, EngineError> {
+        if self.closed {
+            return Ok(SimOutput {
+                bytes: Vec::new(),
+                closed: true,
+            });
+        }
+        if self.config.scenario == Scenario::PhoneBusy {
+            // The watch is connected to the phone: it never answers link parameters and drops the
+            // link (`docs/fit4-connection-flow.md`, "phone-busy" in the simulator plan).
+            self.closed = true;
+            return Ok(SimOutput {
+                bytes: Vec::new(),
+                closed: true,
+            });
+        }
+
+        let messages = match self.decoder.push(bytes) {
+            Ok(messages) => messages,
+            Err(error) => {
+                self.closed = true;
+                return Err(EngineError::Frame(error));
+            }
+        };
+
+        let mut output = Vec::new();
+        for request in messages {
+            let batch = match self.dispatch(&request) {
+                Ok(batch) => batch,
+                Err(error) => {
+                    self.closed = true;
+                    return Err(error);
+                }
+            };
+            for reply in &batch.messages {
+                match encode_frames(reply, self.slice_size) {
+                    Ok(frames) => output.extend(frames.concat()),
+                    Err(error) => {
+                        self.closed = true;
+                        return Err(EngineError::Frame(error));
+                    }
+                }
+            }
+            if batch.close {
+                self.closed = true;
+                return Ok(SimOutput::closing(output));
+            }
+        }
+        Ok(SimOutput {
+            bytes: output,
+            closed: false,
+        })
+    }
+
+    /// One decoded request to one batch of replies.
+    fn dispatch(&mut self, request: &Message) -> Result<Batch, EngineError> {
+        if !self.permitted(request.service, request.command) {
+            self.violations
+                .push(Violation::new(request.service, request.command));
+            return Ok(Batch::closing());
+        }
+        if is_auth_command(request) {
+            return self.dispatch_auth(request);
+        }
+        self.dispatch_session(request)
+    }
+
+    /// Policy check for one host-to-watch command.
+    fn permitted(&self, service: u8, command: u8) -> bool {
+        let direction = Direction::HostToWatch;
+        match self.config.intent {
+            Some(intent) => policy::is_allowed(intent, service, command, direction),
+            None => {
+                policy::is_allowed(Intent::Probe, service, command, direction)
+                    || policy::is_allowed(Intent::Pair, service, command, direction)
+                    || Area::ALL.into_iter().any(|area| {
+                        policy::is_allowed(Intent::Fetch(area), service, command, direction)
+                    })
+            }
+        }
+    }
+
+    /// The HiChain classic handshake.
+    fn dispatch_auth(&mut self, request: &Message) -> Result<Batch, EngineError> {
+        let replies = self.peer.handle(request)?;
+        // The link reply fixes the slice size every later reply is framed at.
+        if request.command == crate::auth::LINK_PARAMETERS {
+            self.slice_size = self.config.link_parameters.slice_size;
+        }
+        self.open_envelope()?;
+        Ok(Batch {
+            messages: replies,
+            close: false,
+        })
+    }
+
+    /// Opens the transaction envelope once the peer has a session credential.
+    fn open_envelope(&mut self) -> Result<(), EngineError> {
+        if self.cipher.is_some() {
+            return Ok(());
+        }
+        let Some(key) = SessionCredential::session_credential(&self.peer) else {
+            return Ok(());
+        };
+        let method = self.config.link_parameters.encryption_method.unwrap_or(0);
+        self.cipher = Some(EnvelopeCipher::new(
+            key.to_vec(),
+            method,
+            self.config.link_parameters.support_type,
+            0,
+        )?);
+        Ok(())
+    }
+
+    /// One post-authentication request: decrypt, dispatch and seal the replies.
+    fn dispatch_session(&mut self, request: &Message) -> Result<Batch, EngineError> {
+        let encrypted = is_encrypted_envelope(&request.payload);
+        let payload = if encrypted {
+            let cipher = self.cipher.as_ref().ok_or(EngineError::NotAuthenticated)?;
+            cipher.open(&request.payload)?
+        } else {
+            request.payload.clone()
+        };
+        let message = Message::new(request.service, request.command, payload);
+        self.context.encrypted = encrypted;
+
+        let mut replies = self.answer(&message);
+        let close = self.apply_drop_mid_file(&message, &mut replies);
+        self.context.commands_served = self.context.commands_served.saturating_add(1);
+
+        if encrypted {
+            let cipher = self.cipher.as_mut().ok_or(EngineError::NotAuthenticated)?;
+            let mut sealed = Vec::with_capacity(replies.len());
+            for reply in replies {
+                let payload = cipher.seal(&reply.payload, &self.reply_random)?;
+                sealed.push(Message::new(reply.service, reply.command, payload));
+            }
+            replies = sealed;
+        }
+
+        Ok(Batch {
+            messages: replies,
+            close,
+        })
+    }
+
+    /// Routes one decrypted session request to the account reply or an area responder.
+    fn answer(&mut self, request: &Message) -> Vec<Message> {
+        if request.service == ACCOUNT_SERVICE && request.command == ACCOUNT_COMMAND {
+            // The reply itself was never captured (`docs/fit4-connection-flow.md`, open points),
+            // so the virtual watch answers with an empty TLV body and the two pushes the Fit 4
+            // sends in the same batch. Documented as a gap in `docs/sim.md`.
+            let mut replies = vec![Message::new(ACCOUNT_SERVICE, ACCOUNT_COMMAND, Vec::new())];
+            replies.extend(other::account_pushes());
+            return replies;
+        }
+        if let Some(replies) = self.capabilities.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.device.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.activity.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.sleep.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.workouts.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.files.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.p2p.handle(request, &mut self.context) {
+            return replies;
+        }
+        if let Some(replies) = self.other.handle(request, &mut self.context) {
+            return replies;
+        }
+        // Policy allows the command but the virtual watch does not implement it (contacts on the
+        // observed Fit 4, for example). Answer with the no-data result instead of hanging the
+        // client; `areas::other` leaves unadvertised services to the engine for exactly this.
+        vec![areas::error_reply(request, areas::RESULT_NO_DATA)]
+    }
+
+    /// Applies the `drop-mid-file` fault and reports whether the link must close.
+    fn apply_drop_mid_file(&mut self, request: &Message, replies: &mut Vec<Message>) -> bool {
+        if self.config.scenario != Scenario::DropMidFile {
+            return false;
+        }
+        if request.service == 0x2c
+            && request.command == 0x01
+            && self.drop_state.is_none()
+            && let Some(reply) = replies.first()
+            && let Ok(tlv) = Tlv::parse(&reply.payload)
+            && let (Some(file_id), Some(size)) = (
+                tlv.first(0x03).and_then(areas::be_int),
+                tlv.first(0x04).and_then(areas::be_int),
+            )
+            && let Ok(file_id) = u8::try_from(file_id)
+        {
+            self.drop_state = Some(DropState {
+                file_id,
+                size,
+                sent: 0,
+            });
+            return false;
+        }
+
+        let Some(mut state) = self.drop_state else {
+            return false;
+        };
+        if request.service != 0x2c || request.command != 0x04 {
+            return false;
+        }
+        let requested_file = Tlv::parse(&request.payload)
+            .ok()
+            .and_then(|tlv| tlv.first(0x01).and_then(areas::be_int))
+            .and_then(|value| u8::try_from(value).ok());
+        if requested_file != Some(state.file_id) {
+            return false;
+        }
+
+        let half = state.size / DROP_FRACTION_DENOMINATOR;
+        let mut keep = 0_usize;
+        for reply in replies.iter() {
+            keep += 1;
+            if reply.service == 0x2c && reply.command == 0x05 {
+                let data = reply
+                    .payload
+                    .len()
+                    .saturating_sub(areas::files::PUSH_HEADER_LEN);
+                state.sent = state
+                    .sent
+                    .saturating_add(u32::try_from(data).unwrap_or(u32::MAX));
+            }
+            if state.sent >= half {
+                break;
+            }
+        }
+        replies.truncate(keep);
+        self.drop_state = Some(state);
+        state.sent >= half
+    }
+}
+
+/// True when `request` belongs to the classic HiChain handshake.
+fn is_auth_command(request: &Message) -> bool {
+    request.service == crate::auth::SERVICE && AUTH_COMMANDS.contains(&request.command)
+}
+
+/// Auth peer configuration for one scenario.
+fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
+    let pinned = || Some(Pin::new(config.pin.clone()));
+    let base = HiChainClassicConfig {
+        link_parameters: config.link_parameters,
+        pin: None,
+        ..HiChainClassicConfig::default()
+    };
+    match config.scenario {
+        Scenario::FirstBind => HiChainClassicConfig {
+            pin: pinned(),
+            ..base
+        },
+        Scenario::BadProof => HiChainClassicConfig {
+            pin: pinned(),
+            corrupt_first_peer_proof: true,
+            ..base
+        },
+        Scenario::ResumeBind => HiChainClassicConfig {
+            stored_auth_token: Some(config.stored_token),
+            stored_token_is_verified: false,
+            ..base
+        },
+        Scenario::Default
+        | Scenario::PhoneBusy
+        | Scenario::DropMidFile
+        | Scenario::SlowLink
+        | Scenario::UnknownModel => HiChainClassicConfig {
+            stored_auth_token: Some(config.stored_token),
+            stored_token_is_verified: true,
+            ..base
+        },
+    }
+}
+
+/// Area responders in dispatch order.
+fn responders(
+    dataset: Arc<SimDataset>,
+    slice_size: u16,
+) -> (
+    CapabilitiesResponder,
+    DeviceResponder,
+    ActivityResponder,
+    SleepResponder,
+    WorkoutsResponder,
+    FilesResponder,
+    P2pResponder,
+    OtherResponder,
+) {
+    let ecg = dataset.capabilities.expanded.contains(&106);
+    (
+        CapabilitiesResponder::new(Arc::clone(&dataset)),
+        DeviceResponder::new(Arc::clone(&dataset)),
+        ActivityResponder::new(Arc::clone(&dataset)),
+        SleepResponder::new(Arc::clone(&dataset)),
+        WorkoutsResponder::new(Arc::clone(&dataset)),
+        FilesResponder::new(Arc::clone(&dataset), slice_size).with_ecg(ecg),
+        P2pResponder::new(),
+        OtherResponder::new(dataset),
+    )
+}

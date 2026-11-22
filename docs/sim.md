@@ -1,0 +1,132 @@
+# Simulator
+
+`huawei-sim` is an independent implementation of the watch side of the protocol: the watch's
+authentication peers, its area responders, a deterministic dataset and the engine that wires them
+together. It never touches Bluetooth and never reads a real credential. Everything it reports is
+synthetic, including the device name, serial number, PIN and session keys.
+
+Why independent: the simulator may use `huawei_proto::{crc, frame, message, tlv, crypto, policy}`
+but **not** `huawei_proto::{auth, codec}`. A bug shared with the client's codecs or auth state
+machines therefore cannot make a replay test pass twice (`docs/architecture.md`).
+
+## What it models
+
+- **Link and framing.** `01/01` link parameters (protocol 2, slice 1022, MTU 666, auth version 1,
+  support type 4, no tags `08`/`0c`), the negotiated reply slice size, `FrameDecoder` reassembly and
+  `frame::encode` fragmentation.
+- **Authentication.** The HiChain classic peer (`auth/hichain_classic.rs`) with the Fit 4 quirks
+  from `docs/fit4-connection-flow.md`: NUL-terminated JSON and a zeroed op-2 result request ID.
+  The PIN is a fake six-digit value (`123456`); the stored `authToken` is 32 bytes of `0x5a`.
+  The legacy (`01/13`) and HiChain Lite peers exist and are replay-tested against the S1 fixtures,
+  but the engine currently selects the classic path for every scenario.
+- **Transaction envelope.** Once the peer has a session credential the engine opens an
+  `EnvelopeCipher` with the negotiated support type (4 on the Fit 4, which always seals with
+  AES-GCM) and answers every encrypted request with an encrypted reply. 01/07 and 01/08 refuse a
+  plaintext request with `0x7F = 0x000186AA`, like the real watch.
+- **Areas.** Capabilities (`01/02`, `01/03`, `01/37`), device (`01/07`, `01/08`, `01/31`, `01/35`,
+  `01/3D`), activity (`07/03`, `07/0A`, `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
+  `17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and
+  alarms, watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
+- **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
+  the `1a/05` batch (`areas::other::account_pushes`).
+- **Policy.** Every incoming host-to-watch command is checked with
+  `huawei_proto::policy::is_allowed`. A refused command is recorded in `SimWatch::violations()` and
+  closes the link, so tests in other crates can assert `violations()` stays empty on healthy paths.
+  By default the virtual watch accepts whatever any documented intent may send (`probe`, `pair` or
+  any `fetch` area); `SimConfig::with_intent` narrows it to one intent, which is how the engine
+  tests prove that one area's lease cannot send another area's commands.
+- **File transfers.** The `2C`/`0A` state machines, including the Fit 4 quirks: the dictionary id is
+  required on `2C/04`, the old PDR file answers `2C/01` without a file id, and `sequence_data`
+  holds only stale nights.
+
+## Scenarios
+
+| `--scenario` | Behaviour |
+|---|---|
+| `default` | Bound Fit 4; the client reconnects with the stored `authToken` (op 2). |
+| `first-bind` | Nothing stored: PIN fetch, op 1, then op 2. |
+| `resume-bind` | A pending `authToken` only (op 1 finished, op 2 did not): op 2, then promotion. |
+| `bad-proof` | The watch's first op-1 proof is corrupted; the client must stop before binding. |
+| `phone-busy` | The link never answers link parameters and closes on the first write. |
+| `drop-mid-file` | The link vanishes after about half of the first file's bytes. |
+| `slow-link` | Every write arrives in 64-byte chunks, 10 ms apart. |
+| `unknown-model` | Different name/model and fewer capabilities (workouts, music, three expanded bits). |
+
+Seed and clock are configurable (`--seed`, `--now`); the defaults (`0x5eedf17a`,
+`2023-11-14T22:13:20Z`) make every test repeatable. Randomness comes from
+`huawei_proto::crypto::random::SeededRandom`, never from the OS.
+
+## Ways to run it
+
+### In-process
+
+```rust
+use huawei_sim::engine::SimConfig;
+use huawei_sim::transport::{SimTransport, SimDiscovery};
+use huawei_sim::Scenario;
+
+let (transport, watch) = SimTransport::start(SimConfig::for_scenario(Scenario::Default))?;
+// transport implements huawei_transport::Transport; watch exposes state/violations.
+let discovery = SimDiscovery::new(); // one Fit 4 at AA:BB:CC:DD:EE:FF
+```
+
+`SimTransport` needs a Tokio runtime, puts the engine on the watch end of a `MemoryLink` and
+returns the client end. Dropping it aborts the engine task.
+
+### As a helper process
+
+`huawei-sim-helper` speaks the same NDJSON protocol as the macOS Bluetooth helper
+(`docs/helper-protocol.md`) on stdio, so `SwiftHelperTransport` and the session layer can be tested
+end to end:
+
+```sh
+cargo run -p huawei-sim --bin huawei-sim-helper -- --scenario default --seed 7
+```
+
+It answers `hello`, `diagnose`, `paired_devices`, `scan`, `services`, `open`, `write` and `close`
+from the simulator. `open` returns MTU 244; `write` feeds the engine and returns its bytes as
+`data` events. stdin EOF closes the channel and exits 0.
+
+### Fixture export
+
+```sh
+cargo run -p huawei-sim --bin huawei-sim-helper -- export --out /tmp/sim-fixtures
+```
+
+writes one Phase 0b-style suite per area (`capabilities.json`, `device.json`, …, `p2p.json`). Each
+suite has `schema: 1`, `suite: "sim.<area>"` and:
+
+1. a `<area>-dataset` case with the dataset ground truth for that area (counts, values, file
+   hashes for the four directly addressable files, track point counts for workouts);
+2. one case per documented request with the **decrypted** request payload (`input.payloadHex`), the
+   service/command and the **decrypted** reply batch (`expected.services`, `expected.commands`,
+   `expected.payloadsHex`).
+
+Output is byte-identical for the same seed and clock; a different seed or clock changes the
+dataset cases. The export is meant for the Swift/simulator conformance check (lane K); it does not
+replay the handshake, which the S1 fixtures already cover.
+
+## Known gaps
+
+- **Bluetooth-level behaviour is not modelled.** There is no RFCOMM, SDP, pairing confirmation,
+  connection interval or packet loss; the helper reports an MTU and an RFCOMM channel as constants.
+- **The `1a/05` reply was never captured** (`docs/fit4-connection-flow.md`, open points). The
+  simulator replies with an empty TLV body and appends the two documented pushes. A client must
+  keep reporting "received but unclassified".
+- **Health values are synthetic.** Counts and ranges follow `docs/data/fit4-observed.md`, but no
+  value is copied from the development watch.
+- **Only the HiChain classic path is reachable through the engine.** Legacy and Lite peers exist and
+  are fixture-tested, but no scenario selects them yet.
+- **The simulator does not enforce client deadlines or retries.** It reacts to what it receives; the
+  Swift/Rust session layers own timing. The responder-level command limit (4096 per connection) is
+  enforced.
+- **ECG is disabled** unless the capability map advertises bit 106; the observed Fit 4 does not.
+- **Contacts are unadvertised.** `03/02` is allowed by the policy but answered with the no-data
+  result, which is what the engine does for any allowed command no responder implements.
+
+## Privacy
+
+The simulator's data, PIN, `authToken`, session keys and envelope key are constants chosen to be
+obviously fake. They must stay that way: do not paste a real watch's values into a scenario, a
+fixture or an issue. `HUAWEI_FIT_TRACE=1` still applies to the client side and prints tags, lengths
+and JSON key names only.
