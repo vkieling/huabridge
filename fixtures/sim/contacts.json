@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "maxContacts": 100,
+        "serviceAdvertised": false
+      },
+      "input": {
+        "now": "2023-11-14T22:13:20+00:00",
+        "scenario": "default",
+        "seed": 1592652154
+      },
+      "name": "contacts-dataset",
+      "source": "huawei-sim dataset"
+    },
+    {
+      "expected": {
+        "commands": [
+          2
+        ],
+        "payloadsHex": [
+          "7f040001e079"
+        ],
+        "services": [
+          3
+        ]
+      },
+      "input": {
+        "command": 2,
+        "encrypted": true,
+        "payloadHex": "0100",
+        "service": 3
+      },
+      "name": "contact-capacity",
+      "source": "huawei-sim engine (decrypted)"
+    }
+  ],
+  "generatedBy": "huawei-sim-helper export",
+  "schema": 1,
+  "suite": "sim.contacts"
+}
