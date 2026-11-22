@@ -52,6 +52,7 @@ The persistent secret is the **op-1 authToken** (Gadgetbridge's `authkey`), neve
 - **verified credential** → `reconnect`: op 2 with the stored token; no PIN.
 - **pending only** → `resumeBind`: op 2 with the pending token, then promote. This covers a bind that was interrupted after op 1.
 - **nothing stored** → `firstBind`: PIN, op 1, then op 2.
+- **verified but rejected** → the watch no longer holds this Mac's token (it was reset or re-paired). A read stops with `StoredCredentialRejected` and leaves the file alone. `pair` copies the whole file to `credentials.stale-YYYYMMDD-HHMMSS.json` beside it (mode 0600, never overwriting), deletes only that watch's `persistent-auth-credential` and `pending-auth-credential` (the `client-identity` and other watches stay), closes the failed link and runs one `firstBind` on a fresh one. A second failure is returned as-is: the backup stays, the store has no verified credential, and the next `pair` starts at `firstBind` directly.
 
 ## Open points
 

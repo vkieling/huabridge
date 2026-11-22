@@ -68,9 +68,10 @@ the release binary; `scripts/build-cli-app.sh` bundles it next to the Rust CLI.
 - The Huawei user ID is read from `HUAWEI_USER_ID`: the environment first, otherwise the nearest
   `.env` from the current directory upward. `.env` is git-ignored; `account status` shows only a
   masked ID.
-- `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, never
-  retries, and stores the watch credential in a `0600` file only after the watch's HiChain proofs
-  verify. Accept an on-watch pairing confirmation; decline any reset or restore prompt.
+- `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, retries once
+  only when the watch has rejected the stored credential (after backing the old record up to a
+  `0600` sibling), and stores the watch credential in a `0600` file only after the watch's HiChain
+  proofs verify. Accept an on-watch pairing confirmation; decline any reset or restore prompt.
 - Re-enable phone Bluetooth after testing and verify Huawei Health reconnects.
 
 ## Commands
