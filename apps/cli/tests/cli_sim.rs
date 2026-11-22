@@ -1,0 +1,619 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! End-to-end tests for every `huawei-fit` command against the virtual Watch Fit 4.
+//!
+//! Nothing here touches Bluetooth: `--sim` starts an in-process simulator on a memory link. Each
+//! test uses its own temp HOME, credential file and working directory, so no real account,
+//! credential or sample can be read or written.
+
+mod support;
+
+use std::path::Path;
+
+use predicates::prelude::*;
+use serde_json::json;
+
+use support::{
+    ACCOUNT, ADDRESS, STORED_TOKEN, TempHome, command, keys, only_run, read_json, stdout_json,
+};
+
+/// The Fit 4's advertised RFCOMM channel.
+const SIM_CHANNEL: u64 = 16;
+
+#[test]
+fn doctor_reports_platform_and_controller_state() {
+    let home = TempHome::new("doctor");
+    let output = command(&home)
+        .args(["doctor", "--sim", "default", "--json"])
+        .output()
+        .expect("run doctor");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "authenticationAttempted",
+            "bluetoothControllerAvailable",
+            "bluetoothPowerState",
+            "healthDataAccessed",
+            "huaweiServiceUUID",
+            "platform"
+        ]
+    );
+    assert_eq!(value["platform"], "simulator");
+    assert_eq!(value["authenticationAttempted"], false);
+    assert_eq!(value["healthDataAccessed"], false);
+}
+
+#[test]
+fn devices_and_scan_list_the_virtual_watch() {
+    let home = TempHome::new("devices");
+    for subcommand in ["devices", "scan"] {
+        let output = command(&home)
+            .args([subcommand, "--sim", "default", "--json"])
+            .output()
+            .expect("run list command");
+        assert!(output.status.success(), "{output:?}");
+        let value = stdout_json(&output);
+        let devices = value["devices"].as_array().expect("devices array");
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0]["address"], ADDRESS);
+        assert_eq!(devices[0]["name"], "HUAWEI WATCH FIT 4");
+        assert_eq!(devices[0]["paired"], true);
+        if subcommand == "scan" {
+            assert_eq!(value["scanTimedOut"], false);
+        }
+    }
+}
+
+#[test]
+fn services_returns_the_huawei_record_and_channel() {
+    let home = TempHome::new("services");
+    let output = command(&home)
+        .args(["services", "--sim", "default", "--json"])
+        .output()
+        .expect("run services");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "address",
+            "authenticated",
+            "device",
+            "found",
+            "rfcommChannel",
+            "serviceUUID"
+        ]
+    );
+    assert_eq!(value["found"], true);
+    assert_eq!(value["authenticated"], false);
+    assert_eq!(value["rfcommChannel"], SIM_CHANNEL);
+    assert_eq!(value["serviceUUID"], "82FF3820-8411-400C-B85A-55BDB32CF060");
+}
+
+#[test]
+fn probe_sends_one_query_and_capture_never_overwrites() {
+    let home = TempHome::new("probe");
+    let output = command(&home)
+        .args(["probe", "--sim", "default", "--json"])
+        .output()
+        .expect("run probe");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "address",
+            "authenticated",
+            "crcValid",
+            "device",
+            "healthDataSynced",
+            "parameters",
+            "responseBytes",
+            "serviceUUID"
+        ]
+    );
+    assert_eq!(value["crcValid"], true);
+    assert_eq!(value["authenticated"], false);
+    assert_eq!(value["healthDataSynced"], false);
+    assert_eq!(value["parameters"]["sliceSize"], 1022);
+    assert_eq!(value["parameters"]["mtu"], 666);
+    assert_eq!(value["parameters"]["deviceSupportType"], 4);
+    assert_eq!(value["parameters"]["serverNonceLength"], 16);
+    // The probe summary reports the nonce length, never the nonce itself.
+    assert!(value["parameters"].get("serverNonce").is_none());
+
+    let capture = home.path().join("probe.bin");
+    command(&home)
+        .args([
+            "probe",
+            "--sim",
+            "default",
+            "--capture",
+            capture.to_str().expect("path"),
+        ])
+        .assert()
+        .success();
+    assert!(std::fs::metadata(&capture).expect("capture").len() > 0);
+
+    let refused = command(&home)
+        .args([
+            "probe",
+            "--sim",
+            "default",
+            "--capture",
+            capture.to_str().expect("path"),
+        ])
+        .output()
+        .expect("second capture");
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("refusing to overwrite"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn diagnose_reports_the_stored_credential_state() {
+    let home = TempHome::new("diagnose");
+    let output = command(&home)
+        .args(["diagnose", "--sim", "default"])
+        .output()
+        .expect("run diagnose");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    for key in [
+        "bluetoothAuthorization",
+        "controllerPowered",
+        "credentialFile",
+        "credentialState",
+        "deviceObject",
+        "foundInPairedDevices",
+        "pairedDeviceCount",
+    ] {
+        assert!(value.get(key).is_some(), "missing {key}: {value}");
+    }
+    assert_eq!(value["credentialState"], "none");
+    assert_eq!(value["foundInPairedDevices"], true);
+
+    home.seed_credential();
+    let output = command(&home)
+        .args(["diagnose", "--sim", "default"])
+        .output()
+        .expect("run diagnose with a credential");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(stdout_json(&output)["credentialState"], "verified");
+}
+
+#[test]
+fn pair_refuses_without_the_confirmation_flag_before_connecting() {
+    let home = TempHome::new("pair-refused");
+    let output = command(&home)
+        .args(["pair", "--sim", "first-bind"])
+        .output()
+        .expect("run pair");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("re-run with --confirm-same-account-pair"),
+        "{stderr}"
+    );
+    // Nothing was written: no credential, no client identity.
+    assert!(!home.credentials_path().exists());
+    assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
+fn pair_first_bind_reports_the_swift_keys_and_stores_the_credential() {
+    let home = TempHome::new("pair-bind");
+    let output = command(&home)
+        .args(["pair", "--sim", "first-bind", "--confirm-same-account-pair"])
+        .output()
+        .expect("run pair");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "accountResponse",
+            "accountSubmitted",
+            "authenticated",
+            "authenticationPath",
+            "device",
+            "expandedCapabilityCount",
+            "intent",
+            "settingsOrTimeWritten",
+            "supportedServices"
+        ]
+    );
+    assert_eq!(value["intent"], "firstBind");
+    assert_eq!(value["authenticationPath"], "hiChain");
+    assert_eq!(value["authenticated"], true);
+    assert_eq!(value["accountSubmitted"], true);
+    assert_eq!(value["accountResponse"], "receivedButUnclassified");
+    assert_eq!(value["settingsOrTimeWritten"], false);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Accept a pairing confirmation on the watch"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("DECLINE any reset/restore prompt"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("No retries."), "{stderr}");
+    // The account is masked everywhere; the watch credential is never printed.
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(ACCOUNT));
+
+    let status = command(&home)
+        .args(["credentials", "status", "--device", ADDRESS, "--json"])
+        .output()
+        .expect("run credentials status");
+    assert!(status.status.success(), "{status:?}");
+    let slots = stdout_json(&status)["slots"].clone();
+    assert!(
+        slots
+            .as_array()
+            .expect("slots")
+            .iter()
+            .any(|slot| slot == "persistent-auth-credential"),
+        "{slots}"
+    );
+}
+
+#[test]
+fn pair_reconnects_with_a_stored_credential() {
+    let home = TempHome::new("pair-reconnect");
+    home.seed_credential();
+    let output = command(&home)
+        .args(["pair", "--sim", "default", "--confirm-same-account-pair"])
+        .output()
+        .expect("run pair");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["intent"], "reconnect");
+    assert_eq!(value["authenticated"], true);
+    assert_eq!(value["accountResponse"], "receivedButUnclassified");
+}
+
+#[test]
+fn pair_stops_on_a_bad_peer_proof_without_storing_a_credential() {
+    let home = TempHome::new("pair-bad-proof");
+    let output = command(&home)
+        .args(["pair", "--sim", "bad-proof", "--confirm-same-account-pair"])
+        .output()
+        .expect("run pair");
+    assert_eq!(output.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        message.contains("\"error\"") || String::from_utf8_lossy(&output.stderr).contains("Error:"),
+        "{output:?}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(ACCOUNT));
+
+    // A failed bind may leave the pending token and the client identity behind (an interrupted
+    // bind must be resumable), but only a verified proof may promote it.
+    let status = command(&home)
+        .args(["credentials", "status", "--device", ADDRESS, "--json"])
+        .output()
+        .expect("run credentials status");
+    assert!(status.status.success(), "{status:?}");
+    let slots = stdout_json(&status)["slots"].clone();
+    assert!(
+        !slots
+            .as_array()
+            .expect("slots")
+            .iter()
+            .any(|slot| slot == "persistent-auth-credential"),
+        "a bad proof must not store a verified credential: {slots}"
+    );
+}
+
+#[test]
+fn fetch_without_a_credential_refuses_before_writing_samples() {
+    let home = TempHome::new("fetch-no-credential");
+    let output = command(&home)
+        .args([
+            "fetch",
+            "activity",
+            "--sim",
+            "default",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("No verified credential for this account/watch"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("fetch never binds"), "{stderr}");
+    assert!(!home.samples().exists());
+}
+
+#[test]
+fn fetch_activity_writes_the_sample_layout_and_a_value_free_summary() {
+    let home = TempHome::new("fetch-activity");
+    home.seed_credential();
+    let output = command(&home)
+        .args([
+            "fetch",
+            "activity",
+            "--sim",
+            "default",
+            "--since",
+            "30d",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Stored samples in"), "{stdout}");
+    assert!(stdout.contains("  activity: "), "{stdout}");
+    assert!(stdout.contains("recordCount="), "{stdout}");
+    // The summary carries counts and flags, never a value: no serial, name or health sample.
+    assert!(!stdout.contains("SIM0000000001"), "{stdout}");
+    assert!(!stdout.contains("SIM Fit 4"), "{stdout}");
+
+    let run = only_run(&home.samples());
+    assert!(run.join("activity.json").is_file());
+    assert!(run.join("meta.json").is_file());
+    let meta = read_json(&run.join("meta.json"));
+    assert_eq!(
+        keys(&meta),
+        vec![
+            "connectionsPerArea",
+            "device",
+            "intent",
+            "sampleDirectory",
+            "since",
+            "until"
+        ]
+    );
+    assert_eq!(meta["intent"], "reconnect");
+    assert_eq!(meta["connectionsPerArea"], true);
+    assert_eq!(meta["device"], "HUAWEI WATCH FIT 4");
+    // No address, account id or key in meta.json.
+    let text = std::fs::read_to_string(run.join("meta.json")).expect("meta");
+    assert!(!text.contains(ADDRESS), "{text}");
+    assert!(!text.contains(ACCOUNT), "{text}");
+    assert!(!text.contains("5a5a"), "{text}");
+}
+
+#[test]
+fn fetch_files_stores_the_raw_downloads_below_raw() {
+    let home = TempHome::new("fetch-files");
+    home.seed_credential();
+    let output = command(&home)
+        .args([
+            "fetch",
+            "files",
+            "--sim",
+            "default",
+            "--since",
+            "30d",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch files");
+    assert!(output.status.success(), "{output:?}");
+    let run = only_run(&home.samples());
+    let raw = run.join("raw");
+    for name in ["sequence_data.bin", "rrisqi_data.bin"] {
+        let path = raw.join(name);
+        let metadata =
+            std::fs::metadata(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        assert!(metadata.len() > 0, "{name} is empty");
+    }
+    let files = read_json(&run.join("files.json"));
+    assert_eq!(
+        files["sleep"]["source"],
+        "sequence_data (dictionary 700013)"
+    );
+    assert!(files["ecg"].get("skipped").is_some());
+}
+
+#[test]
+fn sim_files_serves_one_runs_raw_files_instead_of_the_generated_ones() {
+    let home = TempHome::new("sim-files");
+    home.seed_credential();
+
+    // One local run's layout: meta.json plus raw/. The bytes are synthetic.
+    let run = home.path().join("replay-run");
+    std::fs::create_dir_all(run.join("raw")).expect("replay raw");
+    std::fs::write(
+        run.join("meta.json"),
+        serde_json::to_vec(&json!({
+            "since": "2026-11-01T00:00:00Z",
+            "until": "2026-11-22T00:00:00Z",
+        }))
+        .expect("meta"),
+    )
+    .expect("write replay meta");
+    let planted: Vec<u8> = (0..64_u8).collect();
+    std::fs::write(run.join("raw/rrisqi_data.bin"), &planted).expect("planted file");
+
+    let output = command(&home)
+        .args([
+            "fetch",
+            "files",
+            "--sim",
+            "default",
+            "--sim-files",
+            run.to_str().expect("path"),
+            "--since",
+            "2026-11-01",
+            "--until",
+            "2026-11-22",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch with replay");
+    assert!(output.status.success(), "{output:?}");
+    let stored = only_run(&home.samples()).join("raw/rrisqi_data.bin");
+    assert_eq!(std::fs::read(stored).expect("stored raw"), planted);
+}
+
+#[test]
+fn account_status_masks_the_configured_id() {
+    let home = TempHome::new("account");
+    let output = command(&home)
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["configured"], true);
+    assert_eq!(value["source"], "environment");
+    let masked = value["maskedAccountID"].as_str().expect("masked");
+    assert!(masked.ends_with("7890"), "{masked}");
+    assert!(!stdout_text(&output).contains(ACCOUNT));
+}
+
+#[test]
+fn account_status_reports_a_missing_value_without_failing() {
+    let home = TempHome::new("account-missing");
+    let output = command(&home)
+        .env_remove("HUAWEI_USER_ID")
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(stdout_json(&output)["configured"], false);
+}
+
+#[test]
+fn credentials_migrate_points_at_the_swift_cli() {
+    let home = TempHome::new("credentials-migrate");
+    let output = command(&home)
+        .args(["credentials", "migrate", "--device", ADDRESS])
+        .output()
+        .expect("run credentials migrate");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Swift-only"), "{stderr}");
+    assert!(
+        stderr.contains("swift run huawei-fit credentials migrate"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn unknown_area_and_reversed_window_are_usage_errors() {
+    let home = TempHome::new("usage");
+    home.seed_credential();
+    let unknown = command(&home)
+        .args(["fetch", "steps", "--sim", "default"])
+        .output()
+        .expect("unknown area");
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr).contains("fetch requires an area"),
+        "{unknown:?}"
+    );
+
+    let reversed = command(&home)
+        .args([
+            "fetch",
+            "activity",
+            "--sim",
+            "default",
+            "--since",
+            "2026-11-22",
+            "--until",
+            "2026-11-01",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("reversed window");
+    assert_eq!(reversed.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&reversed.stderr).contains("--since must be before --until"),
+        "{reversed:?}"
+    );
+    assert!(!home.samples().exists());
+}
+
+#[test]
+fn every_command_runs_offline_with_sim() {
+    let home = TempHome::new("all-commands");
+    home.seed_credential();
+    let samples = home.samples();
+    let runs: Vec<Vec<String>> = vec![
+        vec!["doctor".into(), "--sim".into(), "default".into()],
+        vec!["devices".into(), "--sim".into(), "default".into()],
+        vec!["scan".into(), "--sim".into(), "default".into()],
+        vec!["services".into(), "--sim".into(), "default".into()],
+        vec!["probe".into(), "--sim".into(), "default".into()],
+        vec!["diagnose".into(), "--sim".into(), "default".into()],
+        vec!["account".into(), "status".into()],
+        vec!["credentials".into(), "status".into()],
+        vec![
+            "fetch".into(),
+            "capabilities".into(),
+            "--sim".into(),
+            "default".into(),
+            "--out".into(),
+            samples.to_str().expect("path").into(),
+        ],
+    ];
+    for arguments in runs {
+        command(&home)
+            .args(&arguments)
+            .assert()
+            .success()
+            .code(predicate::eq(0));
+    }
+}
+
+#[test]
+fn the_trace_prints_without_identifiers() {
+    let home = TempHome::new("trace");
+    home.seed_credential();
+    let output = command(&home)
+        .env("HUAWEI_FIT_TRACE", "1")
+        .args([
+            "fetch",
+            "capabilities",
+            "--sim",
+            "default",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run with trace");
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("huawei frame"), "{stderr}");
+    assert!(stderr.contains("payload_len"), "{stderr}");
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
+    assert!(!stderr.contains("5a5a5a"), "{stderr}");
+}
+
+/// Whole stdout as text, for privacy assertions.
+fn stdout_text(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Reads a JSON file from a run directory.
+#[allow(dead_code)]
+fn run_json(root: &Path, name: &str) -> serde_json::Value {
+    read_json(&only_run(root).join(name))
+}
+
+#[test]
+fn the_stored_token_constant_is_the_fake_one() {
+    // Guard rail: a test credential must stay obviously fake.
+    assert!(STORED_TOKEN.iter().all(|byte| *byte == 0x5a));
+}
