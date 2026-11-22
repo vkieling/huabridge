@@ -15,6 +15,7 @@ import { dataSource, errorMessage } from "../data";
 import { formatFixed, formatInt, formatRelative } from "../data/format";
 import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
+import { withWatchWrite } from "../lib/refresh";
 import { MUSIC_NOT_READ, musicUploadProblem } from "../lib/music";
 import {
   EmptyState,
@@ -277,23 +278,21 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
     setResult(null);
     setProgress({ stage: "announced", sent: 0, total: track.bytes.length, fraction: 0 });
     try {
-      const outcome = await dataSource.uploadMusic(
-        {
-          fileName: track.name,
-          data: track.bytes,
-          title: track.title.trim(),
-          artist: track.artist.trim(),
-          confirmed: true,
-        },
-        setProgress,
+      const outcome = await withWatchWrite(queryClient, () =>
+        dataSource.uploadMusic(
+          {
+            fileName: track.name,
+            data: track.bytes,
+            title: track.title.trim(),
+            artist: track.artist.trim(),
+            confirmed: true,
+          },
+          setProgress,
+        ),
       );
       setResult(outcome);
       setChosen(null);
       if (fileInput.current) fileInput.current.value = "";
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: keys.music }),
-        queryClient.invalidateQueries({ queryKey: keys.device }),
-      ]);
     } catch (error) {
       setFailure(errorMessage(error));
     } finally {
