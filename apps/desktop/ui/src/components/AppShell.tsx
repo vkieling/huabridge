@@ -6,6 +6,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -15,6 +16,8 @@ import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
 import { formatRelative } from "../data/format";
 import { keys } from "../lib/keys";
+import { startWatchReadSession } from "../lib/refresh";
+import type { WatchReadSession } from "../lib/refresh";
 import { useTheme } from "../lib/theme";
 import {
   BrandMark,
@@ -86,6 +89,32 @@ export function syncRequestFor(
   return { deviceId, areas, sinceDays: 7 };
 }
 
+/**
+ * Runs one sync and refreshes every screen whichever way it ends.
+ *
+ * The refresh sits in a `finally` on purpose: a failed or cancelled sync has still stored the areas
+ * it finished, so leaving the screens as they were would show data the store no longer has. The
+ * session is handed to the shell through `onSession` so the progress events feed the same throttle.
+ * Exported for the test; the button only adds the dialog state around it.
+ */
+export async function startSyncWithRefresh(
+  request: SyncRequest,
+  deps: {
+    queryClient: QueryClient;
+    start: (request: SyncRequest) => Promise<SyncRun>;
+    onSession?: (session: WatchReadSession | null) => void;
+  },
+): Promise<SyncRun> {
+  const session = startWatchReadSession(deps.queryClient);
+  deps.onSession?.(session);
+  try {
+    return await deps.start(request);
+  } finally {
+    deps.onSession?.(null);
+    await session.finish();
+  }
+}
+
 export default function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -97,6 +126,7 @@ export default function AppShell() {
   const [run, setRun] = useState<SyncRun | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [session, setSession] = useState<WatchReadSession | null>(null);
 
   const connection = useQuery({
     queryKey: keys.connection,
@@ -118,7 +148,14 @@ export default function AppShell() {
     if (sheet instanceof HTMLElement) sheet.scrollTop = 0;
   }, [location.pathname, location.search]);
 
-  useEffect(() => dataSource.onSyncProgress((next) => setProgress(next)), []);
+  useEffect(
+    () =>
+      dataSource.onSyncProgress((next) => {
+        setProgress(next);
+        session?.observe(next);
+      }),
+    [session],
+  );
 
   const link = connection.data;
   const now = dataSource.now();
@@ -139,18 +176,12 @@ export default function AppShell() {
     setSyncOpen(true);
     setSyncing(true);
     try {
-      const result = await dataSource.startSync(request);
+      const result = await startSyncWithRefresh(request, {
+        queryClient,
+        start: (next) => dataSource.startSync(next),
+        onSession: (next) => setSession(next),
+      });
       setRun(result);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["day"] }),
-        queryClient.invalidateQueries({ queryKey: ["series"] }),
-        queryClient.invalidateQueries({ queryKey: ["sleep-nights"] }),
-        queryClient.invalidateQueries({ queryKey: ["sleep-night"] }),
-        queryClient.invalidateQueries({ queryKey: ["workouts"] }),
-        queryClient.invalidateQueries({ queryKey: ["device"] }),
-        queryClient.invalidateQueries({ queryKey: ["sync-log"] }),
-        queryClient.invalidateQueries({ queryKey: ["sync-status"] }),
-      ]);
     } catch (error) {
       setSyncError(errorMessage(error));
     } finally {

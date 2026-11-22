@@ -7,9 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { ConnectionSnapshot, DemoStatus } from "../data/types";
+import type { ConnectionSnapshot, DemoStatus, SyncRequest, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
-import AppShell, { syncRequestFor } from "./AppShell";
+import type { WatchReadSession } from "../lib/refresh";
+import AppShell, { startSyncWithRefresh, syncRequestFor } from "./AppShell";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
@@ -76,5 +77,71 @@ describe("AppShell sync request", () => {
     expect(request?.deviceId).not.toBe("dev-fit4-01");
     expect(request?.areas).toEqual(["activity", "sleep"]);
     expect(request?.sinceDays).toBe(7);
+  });
+});
+
+const REQUEST: SyncRequest = { deviceId: "AA:BB:CC:DD:EE:FF", areas: ["activity", "music"], sinceDays: 7 };
+
+const RUN: SyncRun = {
+  id: "sync-test",
+  startedAt: "2026-11-22T16:38:00+01:00",
+  finishedAt: "2026-11-22T16:39:02+01:00",
+  ok: true,
+  trigger: "manual",
+  deviceName: "Watch Fit 4",
+  areas: [{ area: "activity", label: "Activity", state: "done", records: 147, message: null }],
+  records: 147,
+  durationMs: 62_000,
+  note: null,
+};
+
+/** A client holding the screens this bug left stale: Music and Device among them. */
+function syncClient(): QueryClient {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  for (const key of [keys.music, keys.capabilities, keys.device, keys.connection, keys.workouts]) {
+    client.setQueryData(key, { seeded: true });
+  }
+  client.setQueryData(keys.demo, DEMO);
+  return client;
+}
+
+describe("startSyncWithRefresh", () => {
+  it("refreshes every screen after a sync that resolved", async () => {
+    const client = syncClient();
+    const sessions: (WatchReadSession | null)[] = [];
+
+    const result = await startSyncWithRefresh(REQUEST, {
+      queryClient: client,
+      start: async () => RUN,
+      onSession: (session) => sessions.push(session),
+    });
+
+    expect(result).toEqual(RUN);
+    for (const key of [keys.music, keys.capabilities, keys.device, keys.connection, keys.workouts]) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    }
+    expect(client.getQueryState(keys.demo)?.isInvalidated).toBe(false);
+    // The shell gets the session before the sync runs and loses it when the run ends.
+    expect(sessions[0]).not.toBeNull();
+    expect(sessions.at(-1)).toBeNull();
+  });
+
+  it("refreshes every screen after a sync that rejected", async () => {
+    const client = syncClient();
+
+    await expect(
+      startSyncWithRefresh(REQUEST, {
+        queryClient: client,
+        start: async () => {
+          throw new Error("The watch stopped answering after 3 blocks");
+        },
+      }),
+    ).rejects.toThrow("The watch stopped answering after 3 blocks");
+
+    expect(client.getQueryState(keys.music)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(keys.capabilities)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(keys.demo)?.isInvalidated).toBe(false);
   });
 });
