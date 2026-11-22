@@ -118,6 +118,20 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(!detail.samples.is_empty());
     assert!(detail.hr_max_baseline.is_some());
 
+    // The files area persisted the trajectories the workouts list announced.
+    let routed = workouts
+        .iter()
+        .find(|workout| workout.has_route)
+        .expect("a routed workout");
+    let routed_detail = state
+        .with_database(|database| queries::workout_detail(database, &cache, &address, &routed.id))
+        .expect("routed workout detail");
+    assert!(
+        !routed_detail.route.is_empty(),
+        "workout {} announced a route but stored no points",
+        routed.number
+    );
+
     // The run is in the log and the link is the demo one.
     let log = state.sync_log(&address, 5).expect("sync log");
     assert_eq!(log.len(), 1);
