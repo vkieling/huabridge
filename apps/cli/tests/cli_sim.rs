@@ -731,13 +731,17 @@ fn music_upload_sends_a_track_to_the_virtual_watch() {
         vec![
             "artist",
             "bytesSent",
+            "connections",
             "elapsedMs",
             "fileId",
             "fileName",
+            "restarted",
             "songIndex",
             "title"
         ]
     );
+    assert_eq!(value["connections"], 1);
+    assert_eq!(value["restarted"], false);
     assert_eq!(value["fileName"], "glass_harbour.mp3");
     assert_eq!(value["title"], "Glass Harbour");
     assert_eq!(value["artist"], "Neon Ferry");

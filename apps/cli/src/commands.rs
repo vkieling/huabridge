@@ -18,11 +18,15 @@ use huawei_proto::policy::{Area, Intent};
 use huawei_proto::tlv::Tlv;
 use huawei_session::account::{self as account_source, AccountError};
 use huawei_session::channel::{Channel, Request};
-use huawei_session::connect::{ProgressEvent, ProgressSink};
+use huawei_session::connect::{AuthenticatedSession, ConnectError, ProgressEvent, ProgressSink};
 use huawei_session::credentials::CredentialLifecycle;
 use huawei_session::fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
     fetch_areas,
+};
+use huawei_session::music_upload::{
+    LIVE_UPLOAD_BUDGET, MAX_UPLOAD_CONNECTIONS, UPLOAD_RECONNECT_PAUSE, UploadOptions,
+    UploadSessions,
 };
 use huawei_store::credential_file::FileCredentialStore;
 
@@ -569,7 +573,19 @@ pub async fn music_upload(
         size.saturating_add(1023) / 1024
     );
     let started = std::time::Instant::now();
-    let mut connected = backend.open_upload(&resolved.account, &profile).await?;
+    let options = upload_options(backend.is_sim());
+    let first = backend
+        .open_upload(&resolved.account, &profile)
+        .await
+        .map_err(|error| CliError::failure(error.to_string()))?;
+    let mut sessions = BackendSessions {
+        backend,
+        account: resolved.account.clone(),
+        profile: profile.clone(),
+        max_connections: options.max_connections,
+        current: first,
+        previous: Vec::new(),
+    };
     let metadata = huawei_session::music_upload::MusicUploadMetadata {
         file_name: file_name.clone(),
         title: title.clone(),
@@ -577,22 +593,28 @@ pub async fn music_upload(
     };
     let mut progress = |event: huawei_session::music_upload::UploadProgress| {
         let transfer = event.transfer();
+        let prefix = if event.connection > 1 {
+            format!("connection {} · ", event.connection)
+        } else {
+            String::new()
+        };
         eprintln!(
-            "… {} {} ({:.1} KB/s)",
+            "… {prefix}{} {} ({:.1} KB/s)",
             event.stage.as_str(),
             transfer,
             transfer.kibibytes_per_second()
         );
     };
     let outcome = huawei_session::music_upload::upload_music(
-        &mut connected.session,
+        &mut sessions,
+        &options,
         &data,
         &metadata,
         &mut progress,
     )
     .await
     .map_err(|error| CliError::failure(error.description()))?;
-    connected.session.close().await;
+    sessions.session().close().await;
 
     let mut result = Map::new();
     result.insert("fileName".to_owned(), Value::String(outcome.file_name));
@@ -608,6 +630,8 @@ pub async fn music_upload(
         "elapsedMs".to_owned(),
         Value::from(u64::try_from(outcome.elapsed.as_millis()).unwrap_or(u64::MAX)),
     );
+    result.insert("connections".to_owned(), Value::from(outcome.connections));
+    result.insert("restarted".to_owned(), Value::Bool(outcome.restarted));
     let transfer = huawei_session::music_upload::TransferProgress {
         sent: outcome.bytes_sent,
         total: size,
@@ -631,8 +655,67 @@ pub async fn music_upload(
             transfer.kibibytes_per_second(),
             started.elapsed().as_secs_f64()
         );
+        if outcome.connections > 1 {
+            println!(
+                "Took {} connections; the watch ended the first and the upload resumed at the \"
+                offset it reported.",
+                outcome.connections
+            );
+        }
+        if outcome.restarted {
+            println!("The watch restarted the upload from zero at least once.");
+        }
     });
     Ok(())
+}
+
+/// The upload options for one front end.
+///
+/// A live upload gets the fetch connection budget and pause: the Fit 4 ended an upload connection
+/// 26 s after it opened, so the host stops answering `28/05` at 22 s and reconnects. The simulator
+/// has no such limit and must not spend real time between connections.
+fn upload_options(sim: bool) -> UploadOptions {
+    if sim {
+        return UploadOptions::new();
+    }
+    UploadOptions::new()
+        .with_session_budget(Some(LIVE_UPLOAD_BUDGET))
+        .with_pause(UPLOAD_RECONNECT_PAUSE)
+}
+
+/// The sessions `music upload` runs on: one fresh connection per attempt, through the same
+/// [`Backend::open_upload`] path the first connection uses. A bind never happens here.
+struct BackendSessions<'a> {
+    backend: &'a Backend,
+    account: huawei_session::account::Account,
+    profile: huawei_devices::profile::DeviceProfile,
+    /// Connection cap, for the reconnect line.
+    max_connections: u32,
+    /// The connection the upload is using.
+    current: crate::backend::Connected,
+    /// Closed connections, kept alive so their helper child processes outlive the link.
+    previous: Vec<crate::backend::Connected>,
+}
+
+impl UploadSessions for BackendSessions<'_> {
+    fn session(&mut self) -> &mut AuthenticatedSession {
+        &mut self.current.session
+    }
+
+    async fn connect(&mut self) -> Result<(), ConnectError> {
+        let connection = u32::try_from(self.previous.len()).unwrap_or(u32::MAX) + 2;
+        eprintln!(
+            "… reconnecting for the upload: connection {connection} of {}",
+            self.max_connections
+        );
+        let next = self
+            .backend
+            .open_upload(&self.account, &self.profile)
+            .await?;
+        let previous = std::mem::replace(&mut self.current, next);
+        self.previous.push(previous);
+        Ok(())
+    }
 }
 
 /// Reads the `25/04` capabilities and stored tracks on a fresh read-only session.
@@ -1049,6 +1132,23 @@ mod tests {
         );
         assert_eq!(meta["intent"], "reconnect");
         assert!(!meta.values().any(|value| value == "AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn a_live_upload_gets_the_budget_and_a_simulated_one_does_not() {
+        let live = upload_options(false);
+        assert_eq!(
+            live.session_budget,
+            Some(huawei_session::music_upload::LIVE_UPLOAD_BUDGET)
+        );
+        assert_eq!(
+            live.pause_between_connections,
+            huawei_session::music_upload::UPLOAD_RECONNECT_PAUSE
+        );
+        assert_eq!(live.max_connections, MAX_UPLOAD_CONNECTIONS);
+        let sim = upload_options(true);
+        assert_eq!(sim.session_budget, None);
+        assert_eq!(sim.pause_between_connections, Duration::ZERO);
     }
 
     #[test]
