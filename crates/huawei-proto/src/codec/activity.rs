@@ -495,6 +495,20 @@ mod tests {
     }
 
     #[test]
+    fn bitmap2_reports_the_resting_heart_rate_byte_verbatim() {
+        // docs/data/activity.md: bitmap 2 bit `0x02` is one byte, and the Fit 4 sends `0` for a
+        // minute without a resting value. The decoder keeps the wire value (the data fixtures pin
+        // `rhr: 0`); `huawei-store` maps the sentinel to NULL so means skip it.
+        let mut sentinel = StepSample::new(0);
+        decode_step_sample(&[0x80, 0x02, 0x00], &mut sentinel);
+        assert_eq!(sentinel.rhr, Some(0));
+
+        let mut measured = StepSample::new(0);
+        decode_step_sample(&[0x80, 0x02, 0x37], &mut measured);
+        assert_eq!(measured.rhr, Some(0x37));
+    }
+
+    #[test]
     fn watch_errors_keep_the_swift_wording() {
         let error = parse_totals(&[0x7f, 0x04, 0x00, 0x01, 0x86, 0xaa]).expect_err("refused");
         assert_eq!(error.to_string(), "The watch rejected 07/03 (0x000186aa).");

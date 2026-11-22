@@ -688,7 +688,10 @@ impl Database {
                         sample.metres.map(i64::from),
                         sample.hr.map(i64::from),
                         sample.spo2.map(i64::from),
-                        sample.rhr.map(i64::from),
+                        // Bitmap 2 bit `0x02` carries `0` whenever the watch has no resting value
+                        // for the minute. Keep the sentinel as absent so `AVG` skips it
+                        // (`docs/data/activity.md`).
+                        sample.rhr.filter(|value| *value > 0).map(i64::from),
                     ])?;
                     written += 1;
                 }
@@ -1817,6 +1820,136 @@ mod tests {
                 .expect("other device")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn resting_heart_rate_sentinels_are_stored_as_missing() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        // The watch writes `0` in bitmap 2 bit `0x02` when it has no resting value for the
+        // minute (`docs/data/activity.md`); only the middle minute carries a real reading.
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: base,
+                    samples: vec![
+                        StepSample {
+                            t: base,
+                            hr: Some(70),
+                            rhr: Some(0),
+                            ..StepSample::default()
+                        },
+                        StepSample {
+                            t: base + 60,
+                            hr: Some(72),
+                            rhr: Some(55),
+                            ..StepSample::default()
+                        },
+                        StepSample {
+                            t: base + 120,
+                            hr: Some(74),
+                            rhr: Some(0),
+                            ..StepSample::default()
+                        },
+                    ],
+                }],
+            )
+            .expect("activity");
+
+        let stored_nulls: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM activity_minutes
+                 WHERE device_address = ?1 AND resting_heart_rate IS NULL",
+                [DEVICE],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(stored_nulls, 2);
+
+        let resting = database
+            .metric_range(
+                DEVICE,
+                Metric::RestingHeartRate,
+                base,
+                base + 180,
+                Bucket::Day,
+            )
+            .expect("resting heart rate");
+        assert_eq!(resting.len(), 1);
+        assert_eq!(resting[0].count, 1);
+        assert_eq!(resting[0].value, 55.0);
+    }
+
+    #[test]
+    fn a_three_day_window_averages_only_days_with_readings() {
+        let (_directory, database) = database();
+        let first = day_start("2026-11-20");
+        let second = day_start("2026-11-21");
+        let third = day_start("2026-11-22");
+        // Day one has two readings, day two only steps (no heart rate), day three one reading.
+        for (base, samples) in [
+            (
+                first,
+                vec![
+                    StepSample {
+                        t: first,
+                        steps: Some(10),
+                        hr: Some(60),
+                        ..StepSample::default()
+                    },
+                    StepSample {
+                        t: first + 60,
+                        steps: Some(20),
+                        hr: Some(80),
+                        ..StepSample::default()
+                    },
+                ],
+            ),
+            (
+                second,
+                vec![StepSample {
+                    t: second,
+                    steps: Some(30),
+                    ..StepSample::default()
+                }],
+            ),
+            (
+                third,
+                vec![StepSample {
+                    t: third,
+                    steps: Some(40),
+                    hr: Some(70),
+                    ..StepSample::default()
+                }],
+            ),
+        ] {
+            database
+                .upsert_activity(
+                    DEVICE,
+                    &[StepRecord {
+                        index: 0,
+                        base_timestamp: base,
+                        samples,
+                    }],
+                )
+                .expect("activity");
+        }
+
+        let points = database
+            .metric_range(
+                DEVICE,
+                Metric::HeartRate,
+                first,
+                third + 86_400,
+                Bucket::Day,
+            )
+            .expect("heart rate");
+        assert_eq!(points.len(), 2, "the empty day has no bucket");
+        let mean = points.iter().map(|point| point.value).sum::<f64>() / points.len() as f64;
+        assert_eq!(mean, 70.0, "divide by the days that have a reading");
     }
 
     #[test]
