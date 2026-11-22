@@ -13,6 +13,7 @@ import { Link, useParams } from "react-router-dom";
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import {
+  formatDate,
   formatDay,
   formatDayLong,
   formatDuration,
@@ -41,7 +42,11 @@ export default function Sleep() {
   const nights = useQuery({ queryKey: keys.nights(30), queryFn: () => dataSource.sleepNights(30) });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const filesStatus = syncStatus.data?.find((row) => row.area === "files");
-  const filesNeverSynced = syncStatus.isSuccess && filesStatus?.outcome !== "ok";
+  // A skipped files area means the watch has no files capability; only a missing or failed run is
+  // worth prompting a sync for.
+  const filesNeverSynced =
+    syncStatus.isSuccess &&
+    (filesStatus === undefined || filesStatus.outcome === null || filesStatus.outcome === "error");
   const today = isoDateOf(dataSource.now());
   const latest = nights.data?.[0]?.date;
   const latestNight = nights.data?.[0];
@@ -59,7 +64,7 @@ export default function Sleep() {
     recordedNights === 0
       ? "The nights the watch recorded."
       : latestNight && latestNight.date !== today
-        ? `${recordedNights} nights on record · the latest is ${formatDay(latestNight.date)} · ${timedOnly} with only start and end times.`
+        ? `${recordedNights} ${recordedNights === 1 ? "night" : "nights"} on record · the latest is ${formatDate(latestNight.date)} · ${timedOnly} with only start and end times.`
         : `The last 30 nights · ${recordedNights} recorded · ${timedOnly} with only start and end times.`;
 
   return (
@@ -74,7 +79,7 @@ export default function Sleep() {
         <Panel
           className="sleep-list-panel"
           title="Nights"
-          note={recordedNights > 0 ? `${recordedNights} in the window` : undefined}
+          note={recordedNights > 0 ? `${recordedNights} stored` : undefined}
           footer={
             recordedNights > 0 && filesNeverSynced ? (
               <span>
@@ -156,7 +161,12 @@ export default function Sleep() {
 
 function NightRow({ night, selected }: { night: SleepNight; selected: boolean }) {
   const today = isoDateOf(dataSource.now());
-  const label = night.date === today ? "Last night" : formatDay(night.date);
+  const label =
+    night.date === today
+      ? "Last night"
+      : night.date.slice(0, 4) === today.slice(0, 4)
+        ? formatDay(night.date)
+        : formatDate(night.date);
   return (
     <Link
       className="list-row link-row"
