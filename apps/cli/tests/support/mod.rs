@@ -57,6 +57,11 @@ impl TempHome {
     pub fn seed_credential(&self) {
         seed_credential_at(&self.credentials_path());
     }
+
+    /// Writes a verified credential the virtual watch will not accept: the watch forgot this Mac.
+    pub fn seed_stale_credential(&self) {
+        seed_credential_token_at(&self.credentials_path(), &[0x11; 32]);
+    }
 }
 
 impl Drop for TempHome {
@@ -67,11 +72,16 @@ impl Drop for TempHome {
 
 /// Writes a verified credential for `ADDRESS` and `ACCOUNT` into `path`.
 pub fn seed_credential_at(path: &Path) {
+    seed_credential_token_at(path, &STORED_TOKEN);
+}
+
+/// Writes a verified credential with an explicit token into `path`.
+pub fn seed_credential_token_at(path: &Path, token: &[u8]) {
     let store = FileCredentialStore::new(path);
     let record = AuthCredentialRecord {
         version: 1,
         account_fingerprint: account_fingerprint(ACCOUNT),
-        credential: STORED_TOKEN.to_vec(),
+        credential: token.to_vec(),
         authentication_mode: Some(StoredAuthenticationMode {
             path: "hiChain".to_owned(),
             support_type: 4,

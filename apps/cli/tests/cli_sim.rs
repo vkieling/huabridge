@@ -244,7 +244,7 @@ fn pair_first_bind_reports_the_swift_keys_and_stores_the_credential() {
         stderr.contains("DECLINE any reset/restore prompt"),
         "{stderr}"
     );
-    assert!(stderr.contains("No retries."), "{stderr}");
+    assert!(stderr.contains("nothing else is retried"), "{stderr}");
     // The account is masked everywhere; the watch credential is never printed.
     assert!(!stderr.contains(ACCOUNT), "{stderr}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains(ACCOUNT));
@@ -278,6 +278,76 @@ fn pair_reconnects_with_a_stored_credential() {
     assert_eq!(value["intent"], "reconnect");
     assert_eq!(value["authenticated"], true);
     assert_eq!(value["accountResponse"], "receivedButUnclassified");
+}
+
+#[test]
+fn pair_backs_up_and_recovers_from_a_stale_verified_credential() {
+    let home = TempHome::new("pair-stale");
+    home.seed_stale_credential();
+    let original = huawei_store::credential_file::FileCredentialStore::new(home.credentials_path())
+        .load_entries()
+        .expect("stale credential file");
+    let output = command(&home)
+        .args(["pair", "--sim", "default", "--confirm-same-account-pair"])
+        .output()
+        .expect("run pair");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["intent"], "firstBind");
+    assert_eq!(value["authenticated"], true);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no longer accepts the stored pairing"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+
+    let backups: Vec<std::path::PathBuf> = std::fs::read_dir(home.path())
+        .expect("temp home")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("credentials.stale-"))
+        })
+        .collect();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    // The first attempt saves a client identity before it fails, so the backup is the file as it
+    // stood at recovery time: every originally seeded entry must still be there, byte-for-byte.
+    let backup = huawei_store::credential_file::FileCredentialStore::new(&backups[0])
+        .load_entries()
+        .expect("backup entries");
+    for (key, value) in &original {
+        assert_eq!(backup.get(key), Some(value), "{key} changed in the backup");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&backups[0])
+            .expect("backup metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "{}", backups[0].display());
+    }
+
+    let status = command(&home)
+        .args(["credentials", "status", "--device", ADDRESS, "--json"])
+        .output()
+        .expect("run credentials status");
+    assert!(status.status.success(), "{status:?}");
+    let slots = stdout_json(&status)["slots"].clone();
+    let slots = slots.as_array().expect("slots");
+    assert!(
+        slots
+            .iter()
+            .any(|slot| slot == "persistent-auth-credential"),
+        "{slots:?}"
+    );
+    assert!(
+        !slots.iter().any(|slot| slot == "pending-auth-credential"),
+        "{slots:?}"
+    );
 }
 
 #[test]

@@ -319,10 +319,12 @@ pub async fn diagnose(backend: &Backend, _json: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// `pair`: one same-account attempt, never retried, with the on-watch prompt warning first.
+/// `pair`: one same-account attempt, plus one stale-pairing recovery, with the on-watch prompt
+/// warning first.
 ///
 /// Port of the `pair` case and `PairingClient.pairSameAccount`. The confirmation flag is checked
-/// before any account or transport work.
+/// before any account or transport work. When the watch rejects a verified credential, the shared
+/// recovery backs the record up, retires it and does one first bind; every other failure stands.
 ///
 /// # Errors
 ///
@@ -336,15 +338,16 @@ pub async fn pair(backend: &mut Backend, confirm: bool) -> Result<(), CliError> 
     }
     let resolved = resolve_account()?;
     eprintln!(
-        "Same-account pairing with {}. Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. No retries.",
+        "Same-account pairing with {}. Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. One stale-pairing rebind may follow; nothing else is retried.",
         resolved.account.masked()
     );
     // Resolve the model before connecting, as fetch does: the live backend learns the profile
     // from the paired device name (the simulator sets it up front).
     backend.prepare_session().await?;
     let mut progress = StderrProgress;
+    let mut announce = |message: &str| eprintln!("… {message}");
     let mut connected = backend
-        .connect_pair(&resolved.account, &mut progress)
+        .connect_pair(&resolved.account, &mut progress, &mut announce)
         .await?;
     let session = &connected.session;
     let capabilities = &session.capabilities().capabilities;
