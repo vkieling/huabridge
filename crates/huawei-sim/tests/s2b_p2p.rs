@@ -261,7 +261,9 @@ fn fixture_reader_cases_replay() {
             let read = p2p_read(&mut NoPing, &[29], 0, 0)?;
             compare_reader_output(case, &read)
         }
-        _ => Ok(()),
+        // Decoded by `p2p_frame_decoder_matches_the_fixture`.
+        "packet-parse" => Ok(()),
+        other => Err(format!("unhandled fixture case {other}")),
     });
 }
 

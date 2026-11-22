@@ -451,6 +451,90 @@ fn expected_alarm(value: &serde_json::Value) -> Alarm {
     }
 }
 
+/// Reads a smart alarm from the fixture JSON.
+fn expected_smart_alarm(value: &serde_json::Value) -> SmartAlarm {
+    SmartAlarm {
+        enabled: json_bool(value, &["enabled"]),
+        hour: u8::try_from(json_u64(value, &["hour"])).expect("hour"),
+        minute: u8::try_from(json_u64(value, &["minute"])).expect("minute"),
+        repeat: u8::try_from(json_u64(value, &["repeat"])).expect("repeat"),
+        ahead_minutes: u8::try_from(json_u64(value, &["aheadMinutes"])).expect("aheadMinutes"),
+    }
+}
+
+/// Reads an installed application from the fixture JSON.
+fn expected_app(value: &serde_json::Value) -> Application {
+    Application {
+        package: value
+            .get("package")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        version: value
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        size: value
+            .get("size")
+            .and_then(serde_json::Value::as_u64)
+            .map(|size| u32::try_from(size).expect("size")),
+        name: value
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        install_time: value
+            .get("installTime")
+            .and_then(serde_json::Value::as_u64)
+            .map(|time| u32::try_from(time).expect("installTime")),
+        version_code: value
+            .get("versionCode")
+            .and_then(serde_json::Value::as_u64)
+            .map(|code| u32::try_from(code).expect("versionCode")),
+        package_type: value
+            .get("packageType")
+            .and_then(serde_json::Value::as_u64)
+            .map(|kind| u32::try_from(kind).expect("packageType")),
+    }
+}
+
+/// Compares decoded parameters with the fixture's `parameters` object.
+fn compare_app_parameters(
+    actual: &AppParameters,
+    expected: &serde_json::Value,
+) -> Result<(), String> {
+    check(
+        u64::from(actual.kind) == json_u64(expected, &["type"]),
+        "type",
+    )?;
+    check(
+        u64::from(actual.os_api_level) == json_u64(expected, &["osApiLevel"]),
+        "osApiLevel",
+    )?;
+    check(
+        actual.os_version == json_text(expected, &["osVersion"]),
+        "osVersion",
+    )?;
+    check(
+        actual.screen_shape == json_text(expected, &["screenShape"]),
+        "screenShape",
+    )?;
+    check(
+        u64::from(actual.width) == json_u64(expected, &["width"]),
+        "width",
+    )?;
+    check(
+        u64::from(actual.height) == json_u64(expected, &["height"]),
+        "height",
+    )?;
+    check(
+        u64::from(actual.build_level) == json_u64(expected, &["buildLevel"]),
+        "buildLevel",
+    )?;
+    check(
+        actual.build_type == json_text(expected, &["buildType"]),
+        "buildType",
+    )
+}
+
 /// Reads a watchface from the fixture JSON.
 fn expected_face(value: &serde_json::Value) -> Face {
     Face {
@@ -495,17 +579,8 @@ fn alarm_fixture_cases_decode() {
         }
         "smart-alarm" => {
             let alarm = decode_smart_alarm(&canned(case, "8/4")).expect("smart alarm");
-            let expected = case.json_out("output");
             check(
-                alarm
-                    == SmartAlarm {
-                        enabled: json_bool(expected, &["enabled"]),
-                        hour: u8::try_from(json_u64(expected, &["hour"])).expect("hour"),
-                        minute: u8::try_from(json_u64(expected, &["minute"])).expect("minute"),
-                        repeat: u8::try_from(json_u64(expected, &["repeat"])).expect("repeat"),
-                        ahead_minutes: u8::try_from(json_u64(expected, &["aheadMinutes"]))
-                            .expect("aheadMinutes"),
-                    },
+                alarm == expected_smart_alarm(case.json_out("output")),
                 "smart alarm fields",
             )
         }
@@ -521,12 +596,7 @@ fn alarm_fixture_cases_decode() {
                 check(alarm == &expected_alarm(expected), "alarm fields")?;
             }
             check(
-                smart.ahead_minutes
-                    == u8::try_from(json_u64(
-                        json_path(expected, &["smartAlarm"]),
-                        &["aheadMinutes"],
-                    ))
-                    .expect("aheadMinutes"),
+                smart == expected_smart_alarm(json_path(expected, &["smartAlarm"])),
                 "smart alarm",
             )
         }
@@ -581,28 +651,37 @@ fn watchface_fixture_cases_decode() {
             let faces = decode_watchfaces(&canned(case, "39/2"));
             let names = decode_watchface_names(&canned(case, "39/6"));
             let expected = case.json_out("output");
+            let expected_parameters = json_path(expected, &["parameters"]);
             check(
-                parameters.width
-                    == u16::try_from(json_u64(json_path(expected, &["parameters"]), &["width"]))
-                        .expect("width"),
+                parameters
+                    == WatchfaceParameters {
+                        max_version: json_text(expected_parameters, &["maxVersion"]).to_owned(),
+                        width: u16::try_from(json_u64(expected_parameters, &["width"]))
+                            .expect("width"),
+                        height: u16::try_from(json_u64(expected_parameters, &["height"]))
+                            .expect("height"),
+                        file_type: u8::try_from(json_u64(expected_parameters, &["fileType"]))
+                            .expect("fileType"),
+                        sort: u8::try_from(json_u64(expected_parameters, &["sort"])).expect("sort"),
+                        other_versions: json_text(expected_parameters, &["otherVersions"])
+                            .to_owned(),
+                    },
                 "parameters",
             )?;
-            check(
-                faces.len() as u64
-                    == json_path(expected, &["faces"])
-                        .as_array()
-                        .expect("faces")
-                        .len() as u64,
-                "faces",
-            )?;
-            check(
-                names.len() as u64
-                    == json_path(expected, &["names"])
-                        .as_object()
-                        .expect("names")
-                        .len() as u64,
-                "names",
-            )
+            let expected_faces = json_path(expected, &["faces"]).as_array().expect("faces");
+            check(faces.len() == expected_faces.len(), "face count")?;
+            for (face, expected) in faces.iter().zip(expected_faces) {
+                check(face == &expected_face(expected), "face fields")?;
+            }
+            let expected_names = json_path(expected, &["names"]).as_object().expect("names");
+            check(names.len() == expected_names.len(), "name count")?;
+            for (file, name) in expected_names {
+                check(
+                    names.get(file).map(String::as_str) == name.as_str(),
+                    "display name",
+                )?;
+            }
+            Ok(())
         }
         other => Err(format!("unhandled fixture case {other}")),
     });
@@ -655,53 +734,22 @@ fn app_fixture_cases_decode() {
             let apps = decode_apps(&canned(case, "42/3"));
             let expected = case.json_out("output").as_array().expect("array");
             check(apps.len() == expected.len(), "app count")?;
-            check(
-                apps[0].package.as_deref() == Some(json_text(&expected[0], &["package"])),
-                "package",
-            )?;
-            check(
-                apps[0].install_time
-                    == Some(
-                        u32::try_from(json_u64(&expected[0], &["installTime"]))
-                            .expect("installTime"),
-                    ),
-                "installTime",
-            )?;
-            check(
-                apps[0].version_code
-                    == Some(
-                        u32::try_from(json_u64(&expected[0], &["versionCode"]))
-                            .expect("versionCode"),
-                    ),
-                "versionCode",
-            )?;
-            check(
-                apps[1].package.as_deref() == Some(json_text(&expected[1], &["package"])),
-                "second package",
-            )?;
-            check(
-                apps[1].name.is_none() && expected[1].get("name").is_none(),
-                "an app may omit its name",
-            )
+            for (app, expected) in apps.iter().zip(expected) {
+                check(app == &expected_app(expected), "app fields")?;
+            }
+            Ok(())
         }
         "read-parameters-and-apps" => {
             let parameters = decode_app_parameters(&canned(case, "42/6"));
             let apps = decode_apps(&canned(case, "42/3"));
             let expected = case.json_out("output");
-            check(
-                parameters.width
-                    == u16::try_from(json_u64(json_path(expected, &["parameters"]), &["width"]))
-                        .expect("width"),
-                "parameters",
-            )?;
-            check(
-                apps.len()
-                    == json_path(expected, &["apps"])
-                        .as_array()
-                        .expect("apps")
-                        .len(),
-                "apps",
-            )
+            compare_app_parameters(&parameters, json_path(expected, &["parameters"]))?;
+            let expected_apps = json_path(expected, &["apps"]).as_array().expect("apps");
+            check(apps.len() == expected_apps.len(), "app count")?;
+            for (app, expected) in apps.iter().zip(expected_apps) {
+                check(app == &expected_app(expected), "app fields")?;
+            }
+            Ok(())
         }
         other => Err(format!("unhandled fixture case {other}")),
     });
@@ -742,11 +790,35 @@ fn music_fixture_case_decodes() {
             .map(|format| format.as_str().expect("format"))
             .collect();
         check(capabilities.formats == expected_formats, "format names")?;
+        let expected_bits: Vec<u64> = json_path(expected_capabilities, &["formatBits"])
+            .as_array()
+            .expect("formatBits")
+            .iter()
+            .map(|bit| bit.as_u64().expect("bit"))
+            .collect();
+        check(
+            capabilities
+                .format_bits
+                .as_ref()
+                .map(|bits| bits.iter().map(|&bit| u64::from(bit)).collect::<Vec<_>>())
+                .unwrap_or_default()
+                == expected_bits,
+            "formatBits",
+        )?;
         let expected_tracks = json_path(expected, &["tracks"]).as_array().expect("tracks");
         check(tracks.len() == expected_tracks.len(), "track count")?;
         check(
+            tracks[0].index
+                == u32::try_from(json_u64(&expected_tracks[0], &["index"])).expect("index"),
+            "track index",
+        )?;
+        check(
             tracks[0].title == json_text(&expected_tracks[0], &["title"]),
             "track title",
+        )?;
+        check(
+            tracks[0].artist == json_text(&expected_tracks[0], &["artist"]),
+            "track artist",
         )?;
         check(
             tracks[0].file == json_text(&expected_tracks[0], &["file"]),
@@ -762,6 +834,11 @@ fn music_fixture_case_decodes() {
         check(
             playlists[0].name == json_text(&expected_playlists[0], &["name"]),
             "playlist name",
+        )?;
+        check(
+            playlists[0].id
+                == u32::try_from(json_u64(&expected_playlists[0], &["id"])).expect("id"),
+            "playlist id",
         )?;
         check(
             u64::from(playlists[0].frame_count)
