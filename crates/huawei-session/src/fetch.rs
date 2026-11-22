@@ -1,7 +1,44 @@
-//! Fetch window and per-area outcome types.
+//! The `fetch` orchestrator: one authenticated connection per area, typed results per area.
+//!
+//! Port of `HuaweiWatchDataFetcher.fetch` and `HuaweiWatchDataFetcher.read`
+//! (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`), with the Rust-side rule from
+//! `docs/data/README.md`: "the watch starts rejecting commands after a long single session
+//! (`0x000186A4`), so `fetch` opens one authenticated connection per area with a short pause
+//! between them."
+//!
+//! Safety rules carried over from the Swift CLI:
+//!
+//! - `fetch` never binds and never submits the account: every session must be opened with
+//!   [`SessionIntent::Fetch`], and [`run_area`] rejects a session whose [`SessionIntent`] is not
+//!   the read-only intent for that area.
+//! - One area's failure never stops the run; [`AreaOutcome`] carries `error` and `skipped` per area.
+//! - `files` runs last.
+//! - If an area still hits `0x000186A4`, the fetcher closes the connection, opens a fresh one and
+//!   retries that area once before reporting the error.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use tokio::time::sleep;
+
+use huawei_proto::codec::workout::WorkoutNumbers;
+use huawei_proto::policy::Area;
+
+use crate::areas::{self, AreaError, ReaderOptions};
+use crate::connect::{AuthenticatedSession, ConnectError, SessionIntent};
+
+/// Default cap on indexed records (`--max-records`), from `HuaweiFetchOptions.maxRecords`.
+pub const DEFAULT_MAX_RECORDS: usize = 2_000;
+
+/// Pause between two area connections.
+///
+/// The real watch needs a moment to accept a new link and refuses commands after a long session
+/// (`0x000186A4`); 500 ms is long enough for the Fit 4 and short enough to keep an all-area fetch
+/// under a minute. Tests pass [`Duration::ZERO`].
+pub const DEFAULT_PAUSE_BETWEEN_AREAS: Duration = Duration::from_millis(500);
 
 /// Time window and record cap for one `fetch` run.
 ///
@@ -78,6 +115,447 @@ impl<T> AreaOutcome<T> {
             _ => None,
         }
     }
+
+    /// The status of this outcome, for progress reporting.
+    #[must_use]
+    pub const fn status(&self) -> AreaStatus {
+        match self {
+            Self::Ok(_) => AreaStatus::Ok,
+            Self::Skipped(_) => AreaStatus::Skipped,
+            Self::Error(_) => AreaStatus::Error,
+        }
+    }
+}
+
+/// Coarse status of one area, without the payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AreaStatus {
+    /// The area was read.
+    Ok,
+    /// The capability gate is not set.
+    Skipped,
+    /// The area failed.
+    Error,
+}
+
+/// One progress event for the CLI and the desktop app.
+///
+/// Port of the `progress: (String) -> Void` closure `HuaweiFetchOptions` carries, made explicit so
+/// both front ends can forward the area boundaries and the Swift reader's per-record lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchEvent {
+    /// An area started; the CLI prints "reading <area>".
+    AreaStarted(Area),
+    /// One human-readable line from the fetcher or a reader ("step record 12/303").
+    Message(String),
+    /// An area finished.
+    AreaFinished {
+        /// The area that finished.
+        area: Area,
+        /// Whether it was read, skipped or failed.
+        status: AreaStatus,
+    },
+}
+
+/// Receives [`FetchEvent`]s.
+pub trait FetchProgressSink: Send {
+    /// Records one event.
+    fn event(&mut self, event: FetchEvent);
+}
+
+impl FetchProgressSink for Vec<FetchEvent> {
+    fn event(&mut self, event: FetchEvent) {
+        self.push(event);
+    }
+}
+
+/// A sink that discards every event.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullFetchProgress;
+
+impl FetchProgressSink for NullFetchProgress {
+    fn event(&mut self, _event: FetchEvent) {}
+}
+
+/// Everything one `fetch` run needs.
+///
+/// Port of `HuaweiFetchOptions` without the raw-output directory (the CLI owns the sample store)
+/// and with the per-area pause the live watch needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchOptions {
+    /// Window and record cap.
+    pub window: FetchWindow,
+    /// `--no-workout-samples` and `--ecg-samples`.
+    pub reader: ReaderOptions,
+    /// Pause between two area connections.
+    pub pause_between_areas: Duration,
+}
+
+impl FetchOptions {
+    /// The CLI defaults except for the window.
+    #[must_use]
+    pub fn new(window: FetchWindow) -> Self {
+        Self {
+            window,
+            reader: ReaderOptions::default(),
+            pause_between_areas: DEFAULT_PAUSE_BETWEEN_AREAS,
+        }
+    }
+
+    /// `--no-workout-samples`.
+    #[must_use]
+    pub fn with_workout_samples(mut self, include: bool) -> Self {
+        self.reader.include_workout_samples = include;
+        self
+    }
+
+    /// `--ecg-samples`.
+    #[must_use]
+    pub fn with_ecg_samples(mut self, include: bool) -> Self {
+        self.reader.include_ecg_samples = include;
+        self
+    }
+
+    /// Overrides the pause between area connections (tests pass `Duration::ZERO`).
+    #[must_use]
+    pub fn with_pause(mut self, pause: Duration) -> Self {
+        self.pause_between_areas = pause;
+        self
+    }
+}
+
+/// Report of one `fetch` run.
+///
+/// Keys match the Swift output (area name to its dictionary), and the raw files travel separately
+/// so the CLI can store them under `samples/<timestamp>/raw/`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchReport {
+    /// Window start in ISO 8601.
+    pub since: String,
+    /// Window end in ISO 8601.
+    pub until: String,
+    /// One outcome per requested area, keyed by [`Area::name`].
+    pub results: BTreeMap<String, AreaOutcome<serde_json::Value>>,
+    /// Verbatim files the files area downloaded; never serialized.
+    #[serde(skip)]
+    pub raw_files: Vec<areas::files::RawFile>,
+}
+
+impl FetchReport {
+    /// An empty report for the window.
+    #[must_use]
+    pub fn new(window: &FetchWindow) -> Self {
+        Self {
+            since: areas::iso(window.since.timestamp()),
+            until: areas::iso(window.until.timestamp()),
+            results: BTreeMap::new(),
+            raw_files: Vec::new(),
+        }
+    }
+
+    /// The outcome of one area.
+    #[must_use]
+    pub fn area(&self, area: Area) -> Option<&AreaOutcome<serde_json::Value>> {
+        self.results.get(area.name())
+    }
+}
+
+/// Opens one authenticated, read-only session per area.
+///
+/// `fetch` never binds and never submits the account, so [`open`](Self::open) must use
+/// [`SessionIntent::Fetch`]; [`run_area`] verifies it. The CLI implements this over
+/// [`crate::connect_device`] with the real transport, the tests over
+/// [`huawei_sim::SimTransport`].
+pub trait SessionOpener {
+    /// Opens a session for `area`.
+    fn open(
+        &mut self,
+        area: Area,
+    ) -> impl Future<Output = Result<AuthenticatedSession, ConnectError>> + Send;
+}
+
+/// Every area in the order `fetch all` runs them; `files` last.
+pub const FETCH_ORDER: [Area; 12] = [
+    Area::Capabilities,
+    Area::Device,
+    Area::Activity,
+    Area::Sleep,
+    Area::Workouts,
+    Area::Alarms,
+    Area::Watchfaces,
+    Area::Apps,
+    Area::Music,
+    Area::Contacts,
+    Area::P2p,
+    Area::Files,
+];
+
+/// Runs every area, `files` last.
+///
+/// Port of `HuaweiWatchDataFetcher.fetch` for `HuaweiDataArea.all`.
+///
+/// # Errors
+///
+/// Never fails: each area is reported in the returned [`FetchReport`].
+pub async fn fetch_all<O: SessionOpener>(
+    opener: &mut O,
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+) -> FetchReport {
+    fetch_areas(opener, &FETCH_ORDER, options, progress).await
+}
+
+/// Runs the requested areas, in the order given but with `files` last.
+///
+/// Port of `HuaweiWatchDataFetcher.fetch` (`HuaweiWatchDataFetcher.swift`). The workout list is
+/// cached for the files area, so `fetch all` does not ask for it twice; a `fetch files` run opens
+/// one extra read-only workouts connection to list the trajectories, because the files intent may
+/// not send `17/07` (`huawei_proto::policy`).
+pub async fn fetch_areas<O: SessionOpener>(
+    opener: &mut O,
+    areas: &[Area],
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+) -> FetchReport {
+    let mut report = FetchReport::new(&options.window);
+    let mut workout_numbers: Option<Vec<WorkoutNumbers>> = None;
+    for (position, area) in order_areas(areas).into_iter().enumerate() {
+        if position > 0 && !options.pause_between_areas.is_zero() {
+            sleep(options.pause_between_areas).await;
+        }
+        progress.event(FetchEvent::AreaStarted(area));
+        let (outcome, raw_files) =
+            run_area(opener, area, options, progress, &mut workout_numbers).await;
+        progress.event(FetchEvent::AreaFinished {
+            area,
+            status: outcome.status(),
+        });
+        report.raw_files.extend(raw_files);
+        report.results.insert(area.name().to_owned(), outcome);
+    }
+    report
+}
+
+/// Copies the requested areas, moving `files` to the end.
+fn order_areas(areas: &[Area]) -> Vec<Area> {
+    let mut ordered: Vec<Area> = areas
+        .iter()
+        .copied()
+        .filter(|area| *area != Area::Files)
+        .collect();
+    if areas.contains(&Area::Files) {
+        ordered.push(Area::Files);
+    }
+    ordered
+}
+
+/// What one attempt at an area produced.
+enum Attempt {
+    /// The area was read.
+    Done(
+        serde_json::Value,
+        Vec<areas::files::RawFile>,
+        Option<Vec<WorkoutNumbers>>,
+    ),
+    /// The gate is not set.
+    Skipped(String),
+    /// The watch refused further commands; a reconnect may succeed.
+    Retry,
+    /// The area failed.
+    Failed(String),
+}
+
+/// Reads one area with its own connection, retrying a too-long session once.
+async fn run_area<O: SessionOpener>(
+    opener: &mut O,
+    area: Area,
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+    workout_numbers: &mut Option<Vec<WorkoutNumbers>>,
+) -> (AreaOutcome<serde_json::Value>, Vec<areas::files::RawFile>) {
+    let (numbers, workout_error) = if area == Area::Files {
+        match prepare_workout_numbers(opener, options, progress, workout_numbers).await {
+            Ok(numbers) => (numbers, None),
+            Err(reason) => (Vec::new(), Some(reason)),
+        }
+    } else {
+        (Vec::new(), None)
+    };
+
+    let mut attempt = attempt_area(
+        opener,
+        area,
+        options,
+        progress,
+        &numbers,
+        workout_error.as_deref(),
+    )
+    .await;
+    if matches!(attempt, Attempt::Retry) {
+        progress.event(FetchEvent::Message(
+            "the watch refused further commands; reconnecting for this area".to_owned(),
+        ));
+        attempt = attempt_area(
+            opener,
+            area,
+            options,
+            progress,
+            &numbers,
+            workout_error.as_deref(),
+        )
+        .await;
+    }
+    match attempt {
+        Attempt::Done(value, raw_files, numbers) => {
+            if area == Area::Workouts
+                && let Some(numbers) = numbers
+            {
+                *workout_numbers = Some(numbers);
+            }
+            (AreaOutcome::Ok(value), raw_files)
+        }
+        Attempt::Skipped(reason) => (AreaOutcome::Skipped(reason), Vec::new()),
+        Attempt::Retry => (
+            AreaOutcome::Error("the watch refused further commands on a fresh session".to_owned()),
+            Vec::new(),
+        ),
+        Attempt::Failed(message) => (AreaOutcome::Error(message), Vec::new()),
+    }
+}
+
+/// Opens a session, verifies it is read-only and runs the area reader.
+async fn attempt_area<O: SessionOpener>(
+    opener: &mut O,
+    area: Area,
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+    numbers: &[WorkoutNumbers],
+    workout_error: Option<&str>,
+) -> Attempt {
+    let mut session = match opener.open(area).await {
+        Ok(session) => session,
+        Err(error) => return Attempt::Failed(error.to_string()),
+    };
+    if session.request_intent() != SessionIntent::Fetch(area) {
+        session.close().await;
+        return Attempt::Failed(
+            "fetch requires a read-only session (it never binds or submits the account)".to_owned(),
+        );
+    }
+    // Data sessions repeat `07/0B`, `2C/04`, …; the framing channel refuses a repeated key unless
+    // the session allows it (`HuaweiCommandSession.allowsRepeatedRequests`).
+    session
+        .channel_mut()
+        .wire_mut()
+        .set_allows_repeated_requests(true);
+
+    let result = read_area(
+        &mut session,
+        area,
+        options,
+        progress,
+        numbers,
+        workout_error,
+    )
+    .await;
+    session.close().await;
+    match result {
+        Ok((value, raw_files, numbers)) => Attempt::Done(value, raw_files, numbers),
+        Err(AreaError::Unsupported(reason)) => Attempt::Skipped(reason),
+        Err(error) if error.is_session_too_long() => Attempt::Retry,
+        Err(error) => Attempt::Failed(error.to_string()),
+    }
+}
+
+/// Opens a read-only workouts connection to list the trajectories the files area needs.
+async fn prepare_workout_numbers<O: SessionOpener>(
+    opener: &mut O,
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+    cache: &mut Option<Vec<WorkoutNumbers>>,
+) -> Result<Vec<WorkoutNumbers>, String> {
+    if let Some(numbers) = cache.clone() {
+        return Ok(numbers);
+    }
+    let area = Area::Workouts;
+    let mut session = opener.open(area).await.map_err(|error| error.to_string())?;
+    if session.request_intent() != SessionIntent::Fetch(area) {
+        session.close().await;
+        return Err("the workout list for the files area needs a read-only session".to_owned());
+    }
+    session
+        .channel_mut()
+        .wire_mut()
+        .set_allows_repeated_requests(true);
+    progress.event(FetchEvent::Message(
+        "reading the workout list for the files area".to_owned(),
+    ));
+    let numbers = areas::workouts::number_list(&mut session, &options.window).await;
+    session.close().await;
+    match numbers {
+        Ok(numbers) => {
+            *cache = Some(numbers.clone());
+            Ok(numbers)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Reads one area over an authenticated session and serialises its typed result.
+async fn read_area(
+    session: &mut AuthenticatedSession,
+    area: Area,
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+    numbers: &[WorkoutNumbers],
+    workout_error: Option<&str>,
+) -> Result<
+    (
+        serde_json::Value,
+        Vec<areas::files::RawFile>,
+        Option<Vec<WorkoutNumbers>>,
+    ),
+    AreaError,
+> {
+    let window = &options.window;
+    let reader = options.reader;
+    let mut raw_files = Vec::new();
+    let mut workout_numbers = None;
+    let value = match area {
+        Area::Capabilities => serialize(areas::capabilities::summarize(session.capabilities()))?,
+        Area::Device => serialize(areas::device::read(session).await?)?,
+        Area::Activity => serialize(areas::activity::read(session, window, progress).await?)?,
+        Area::Sleep => serialize(areas::sleep::read(session, window, progress).await?)?,
+        Area::Workouts => {
+            let workouts = areas::workouts::read(session, window, reader, progress).await?;
+            workout_numbers = Some(workouts.numbers.clone());
+            serialize(workouts)?
+        }
+        Area::Alarms => serialize(areas::alarms::read(session).await?)?,
+        Area::Watchfaces => serialize(areas::watchface::read(session).await?)?,
+        Area::Apps => serialize(areas::apps::read(session).await?)?,
+        Area::Music => serialize(areas::music::read(session).await?)?,
+        Area::Contacts => serialize(areas::contacts::read(session).await?)?,
+        Area::P2p => serialize(areas::p2p::read(session, window, progress).await?)?,
+        Area::Files => {
+            let workouts = match workout_error {
+                Some(reason) => areas::files::WorkoutList::Unavailable(reason),
+                None => areas::files::WorkoutList::Numbers(numbers),
+            };
+            let files = areas::files::read(session, window, reader, workouts, progress).await?;
+            raw_files = files.raw_files.clone();
+            serialize(files)?
+        }
+    };
+    Ok((value, raw_files, workout_numbers))
+}
+
+/// Serialises one typed area result, reporting a failure as a malformed area.
+fn serialize<T: Serialize>(value: T) -> Result<serde_json::Value, AreaError> {
+    serde_json::to_value(value).map_err(|error| {
+        AreaError::Malformed(format!("the area result did not serialize: {error}"))
+    })
 }
 
 #[cfg(test)]
@@ -120,6 +598,23 @@ mod tests {
         assert!(!skipped.is_ok());
         let json = serde_json::to_string(&skipped).expect("serializes");
         assert!(json.contains("\"status\":\"skipped\""));
+        assert_eq!(skipped.status(), AreaStatus::Skipped);
         assert_eq!(skipped.ok(), None);
+    }
+
+    #[test]
+    fn files_runs_last_and_every_area_can_be_requested() {
+        let order = order_areas(&Area::ALL);
+        assert_eq!(order.len(), Area::ALL.len());
+        assert_eq!(order.last(), Some(&Area::Files));
+        assert_eq!(order.first(), Some(&Area::Capabilities));
+        assert_eq!(FETCH_ORDER.len(), Area::ALL.len());
+        // A files-only run still puts files last (it is the only area).
+        assert_eq!(order_areas(&[Area::Files]), vec![Area::Files]);
+        // A subset keeps its order except for the files move.
+        assert_eq!(
+            order_areas(&[Area::Files, Area::Activity, Area::Sleep]),
+            vec![Area::Activity, Area::Sleep, Area::Files]
+        );
     }
 }
