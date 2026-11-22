@@ -340,6 +340,9 @@ pub async fn pair(backend: &mut Backend, confirm: bool) -> Result<(), CliError> 
         "Same-account pairing with {}. Accept a pairing confirmation on the watch if shown; DECLINE any reset/restore prompt. No retries.",
         resolved.account.masked()
     );
+    // Resolve the model before connecting, as fetch does: the live backend learns the profile
+    // from the paired device name (the simulator sets it up front).
+    backend.prepare_session().await?;
     let mut progress = StderrProgress;
     let mut connected = backend
         .connect_pair(&resolved.account, &mut progress)
