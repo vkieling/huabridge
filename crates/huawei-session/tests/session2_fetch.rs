@@ -257,6 +257,100 @@ impl Transport for PoisonTransport {
     }
 }
 
+/// How a [`LimitTransport`] behaves once a connection has used its data requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LimitMode {
+    /// Answer later data requests with `7f = 0x000186A4` (the watch's session-too-long code).
+    Refuse,
+    /// Swallow later writes and send no reply, so the request times out.
+    Silent,
+}
+
+/// A transport that models the Fit 4 ending a connection after a number of data requests.
+///
+/// The counter is per instance, and [`SimOpener`] makes a fresh instance for every `open()`, so the
+/// limit applies per connection exactly like the watch's wall-clock limit.
+struct LimitTransport {
+    inner: PoisonTransport,
+    limit: usize,
+    mode: LimitMode,
+    data_requests: usize,
+    silent: bool,
+    pending: Option<Vec<u8>>,
+}
+
+impl LimitTransport {
+    fn new(inner: PoisonTransport, limit: usize, mode: LimitMode) -> Self {
+        Self {
+            inner,
+            limit,
+            mode,
+            data_requests: 0,
+            silent: false,
+            pending: None,
+        }
+    }
+
+    /// Data requests in a written chunk (the payload is sealed, but the header is not).
+    fn data_messages(bytes: &[u8]) -> Vec<Message> {
+        messages_of(bytes)
+            .map(|messages| {
+                messages
+                    .into_iter()
+                    .filter(|message| message.service != 0x01)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl Transport for LimitTransport {
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+        if self.silent {
+            return Ok(());
+        }
+        let data = Self::data_messages(bytes);
+        if !data.is_empty() {
+            self.data_requests += 1;
+            if self.data_requests > self.limit {
+                match self.mode {
+                    LimitMode::Silent => {
+                        self.silent = true;
+                        return Ok(());
+                    }
+                    LimitMode::Refuse => {
+                        let mut frames = Vec::new();
+                        for message in data {
+                            let reply = Message::new(
+                                message.service,
+                                message.command,
+                                Tlv::encode(&[TlvField::new(0x7f, 0x0001_86A4_u32.to_be_bytes())]),
+                            );
+                            frames.extend(
+                                encode_frames(&reply, 1022).expect("valid frames").concat(),
+                            );
+                        }
+                        self.pending = Some(frames);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        self.inner.write(bytes).await
+    }
+
+    async fn read(&mut self) -> Option<Vec<u8>> {
+        if let Some(pending) = self.pending.take() {
+            return Some(pending);
+        }
+        self.inner.read().await
+    }
+
+    async fn close(&mut self) {
+        self.inner.close().await;
+    }
+}
+
 /// Opens one fresh virtual Fit 4 per area, scoped to that area's read-only intent.
 struct SimOpener {
     scenario: Scenario,
@@ -265,6 +359,8 @@ struct SimOpener {
     handles: Vec<SimWatchHandle>,
     opened: Vec<Area>,
     poison: Option<(Area, Poison)>,
+    limit: Option<(usize, LimitMode)>,
+    timeout: Duration,
 }
 
 impl SimOpener {
@@ -276,12 +372,26 @@ impl SimOpener {
             handles: Vec::new(),
             opened: Vec::new(),
             poison: None,
+            limit: None,
+            timeout: Duration::from_secs(5),
         }
     }
 
     /// Answers one request on `area`'s connection with a scripted reply instead of forwarding it.
     fn poisoning(mut self, area: Area, poison: Poison) -> Self {
         self.poison = Some((area, poison));
+        self
+    }
+
+    /// Ends every connection after `limit` data requests, in `mode`.
+    fn limiting(mut self, limit: usize, mode: LimitMode) -> Self {
+        self.limit = Some((limit, mode));
+        self
+    }
+
+    /// Overrides the per-request timeout (the silent mode needs a short one).
+    fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 }
@@ -299,7 +409,8 @@ impl SessionOpener for SimOpener {
         } else {
             None
         };
-        let transport = PoisonTransport::new(transport, poison);
+        let (limit, mode) = self.limit.unwrap_or((usize::MAX, LimitMode::Refuse));
+        let transport = LimitTransport::new(PoisonTransport::new(transport, poison), limit, mode);
         connect_with(
             transport,
             &DeviceProfile::watch_fit_4(),
@@ -307,7 +418,7 @@ impl SessionOpener for SimOpener {
             &self.account,
             ConnectOptions::new(SessionIntent::Fetch(area), clock())
                 .with_device_address(SIM_ADDRESS)
-                .with_timeout(Duration::from_secs(5)),
+                .with_timeout(self.timeout),
         )
         .await
     }
@@ -324,6 +435,19 @@ fn window(days: i64, max_records: usize) -> FetchWindow {
 
 fn options(window: FetchWindow) -> FetchOptions {
     FetchOptions::new(window).with_pause(Duration::ZERO)
+}
+
+fn options_with_budget(window: FetchWindow, budget: Duration) -> FetchOptions {
+    options(window).with_session_budget(Some(budget))
+}
+
+/// Connections the opener made for one area.
+fn opened_for(opener: &SimOpener, area: Area) -> usize {
+    opener
+        .opened
+        .iter()
+        .filter(|opened| **opened == area)
+        .count()
 }
 
 /// The typed result of one area, panicking with the outcome on a non-success.
@@ -663,9 +787,12 @@ async fn drop_mid_file_errors_the_files_area_and_keeps_the_earlier_ones() {
         Some(dataset().activity.records.len())
     );
     let message = area_error(&report, Area::Files);
-    assert!(
-        message.contains("closed") || message.contains("stopped early"),
-        "unexpected files error: {message}"
+    // The dropped link is resumable for the fetcher (it reconnects once), and the files area has
+    // no resume state, so the second attempt is the last one and the area reports the fetcher's
+    // final retry text.
+    assert_eq!(
+        message,
+        "the watch refused further commands on a fresh session"
     );
     assert!(report.raw_files.is_empty(), "no file was completed");
     assert_no_violations(&opener);
@@ -860,5 +987,236 @@ async fn stale_dictionary_sleep_is_kept_next_to_the_basic_records() {
             .expect("basic periods")
             .is_empty()
     );
+    assert_no_violations(&opener);
+}
+
+/// Test 1: refusing data requests after a per-connection limit must not change the result.
+#[tokio::test]
+async fn refused_requests_resume_activity_sleep_and_workouts() {
+    let fetch_window = window(14, 2_000);
+    let opts = options(fetch_window.clone());
+    let requested = [Area::Activity, Area::Sleep, Area::Workouts];
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut limited = SimOpener::new(Scenario::Default).limiting(25, LimitMode::Refuse);
+    let resumed = fetch_areas(
+        &mut limited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    for area in requested {
+        assert!(
+            area_json(&resumed, area) == area_json(&baseline, area),
+            "{area:?} differs after resuming"
+        );
+    }
+    assert!(
+        opened_for(&limited, Area::Activity) > 2,
+        "activity needs several connections"
+    );
+    assert!(
+        opened_for(&limited, Area::Workouts) > 2,
+        "workouts need several connections"
+    );
+    assert_no_violations(&limited);
+}
+
+/// Test 2: a connection that goes silent must time out and resume, not drop items.
+#[tokio::test]
+async fn silent_connections_resume_without_losing_workouts() {
+    let fetch_window = window(7, 2_000);
+    let opts = options(fetch_window);
+    let requested = [Area::Activity, Area::Workouts];
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut limited = SimOpener::new(Scenario::Default)
+        .limiting(25, LimitMode::Silent)
+        .with_timeout(Duration::from_millis(300));
+    let resumed = fetch_areas(
+        &mut limited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    for area in requested {
+        assert!(
+            area_json(&resumed, area) == area_json(&baseline, area),
+            "{area:?} differs after resuming"
+        );
+    }
+    let workouts = area_json(&resumed, Area::Workouts);
+    for workout in workouts["workouts"].as_array().expect("workouts") {
+        assert!(
+            workout.get("summaryError").is_none(),
+            "a workout summary failed on the dead channel"
+        );
+    }
+    assert_no_violations(&limited);
+}
+
+/// Test 3: a connection refused from its first data request fails after exactly one retry.
+#[tokio::test]
+async fn a_first_request_refusal_fails_after_one_retry() {
+    let mut opener = SimOpener::new(Scenario::Default).limiting(0, LimitMode::Refuse);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(window(30, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_error(&report, Area::Activity),
+        "the watch refused further commands on a fresh session"
+    );
+    assert_eq!(opened_for(&opener, Area::Activity), 2);
+    assert_no_violations(&opener);
+}
+
+/// Test 4: a zero budget finishes one indexed item per connection and still matches a full run.
+#[tokio::test]
+async fn a_zero_budget_reads_one_indexed_item_per_connection() {
+    let fetch_window = window(30, 5);
+    let requested = [Area::Activity, Area::Sleep];
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &requested,
+        &options(fetch_window.clone()),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut budgeted = SimOpener::new(Scenario::Default);
+    let resumed = fetch_areas(
+        &mut budgeted,
+        &requested,
+        &options_with_budget(fetch_window, Duration::ZERO),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    for area in requested {
+        assert!(
+            area_json(&resumed, area) == area_json(&baseline, area),
+            "{area:?} differs under a zero budget"
+        );
+    }
+    // A bound, not an exact count: every connection does at least one item and the first one also
+    // reads the count.
+    let activity_records = area_json(&resumed, Area::Activity)["records"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or(0);
+    assert!(activity_records > 1);
+    assert!(opened_for(&budgeted, Area::Activity) <= activity_records + 1);
+    let sleep_records = area_json(&resumed, Area::Sleep)["records"]
+        .as_array()
+        .map(Vec::len)
+        .unwrap_or(0);
+    assert!(sleep_records > 1);
+    assert!(opened_for(&budgeted, Area::Sleep) <= sleep_records + 1);
+    assert_no_violations(&budgeted);
+}
+
+/// Test 5: one workout's sample pages may span connections and still match the full run.
+#[tokio::test]
+async fn a_workout_whose_pages_exceed_the_limit_still_completes() {
+    let truth = dataset();
+    let long_run = truth
+        .workouts
+        .workouts
+        .iter()
+        .find(|workout| workout.max_met == LONG_RUN_MAX_MET)
+        .expect("the long run is in the dataset");
+    assert!(
+        long_run.data_pages.len() > 2,
+        "the limit must be smaller than one workout's page count"
+    );
+    let since = DateTime::from_timestamp(i64::from(long_run.start) - 1, 0).expect("since");
+    let until = DateTime::from_timestamp(i64::from(long_run.end) + 1, 0).expect("until");
+    let fetch_window = FetchWindow::new(since, until, 2_000).expect("valid window");
+    let opts = options(fetch_window);
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &[Area::Workouts],
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut limited = SimOpener::new(Scenario::Default).limiting(2, LimitMode::Refuse);
+    let resumed = fetch_areas(
+        &mut limited,
+        &[Area::Workouts],
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let find_data = |json: &Value| {
+        json["workouts"]
+            .as_array()
+            .expect("workouts")
+            .iter()
+            .find(|workout| workout["number"].as_i64() == Some(i64::from(long_run.number)))
+            .and_then(|workout| workout.get("data").cloned())
+            .expect("the long run's sample pages")
+    };
+    let resumed_data = find_data(&area_json(&resumed, Area::Workouts));
+    let baseline_data = find_data(&area_json(&baseline, Area::Workouts));
+    assert!(
+        resumed_data == baseline_data,
+        "the resumed workout's sample pages differ"
+    );
+    assert!(
+        opened_for(&limited, Area::Workouts) > 2,
+        "the workout must span several connections"
+    );
+    assert_no_violations(&limited);
+}
+
+/// Test 7: a connection that refuses after two data requests reaches the hard connection cap.
+#[tokio::test]
+async fn an_area_that_never_finishes_reports_the_connection_cap() {
+    let mut opener = SimOpener::new(Scenario::Default).limiting(2, LimitMode::Refuse);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(window(30, 45)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_error(&report, Area::Activity),
+        "the area needed more than 40 connections"
+    );
+    assert_eq!(opened_for(&opener, Area::Activity), 40);
     assert_no_violations(&opener);
 }
