@@ -312,7 +312,8 @@ final class SimConformanceAreaTests: XCTestCase {
                 report.int("\(prefix).minutes",
                            expected: simInt(expectedPeriod["minutes"]),
                            actual: period["minutes"] as? Int)
-                if let start = period["start"] as? Int, let minutes = period["minutes"] as? Int {
+                if let start = simInt(expectedPeriod["start"]),
+                   let minutes = simInt(expectedPeriod["minutes"]) {
                     report.int("\(prefix).end", expected: start + minutes * 60, actual: period["end"] as? Int)
                 }
                 report.unexpectedKeys(prefix, actual: period,
@@ -766,7 +767,7 @@ final class SimConformanceAreaTests: XCTestCase {
                       actual: actual["trainingEffectAnaerobic"] as? Double)
         report.int("summary.maxMET", expected: simInt(expected["maxMet"]), actual: actual["maxMET"] as? Int)
         report.double("summary.vo2Max",
-                      expected: Double(simInt(expected["maxMet"]) ?? 0) * 3.5 / 65_536,
+                      expected: simDouble(expected["vo2Max"]),
                       actual: actual["vo2MaxMlKgMin"] as? Double,
                       tolerance: 0.000_1)
         report.int("summary.recoveryTimeMinutes",
