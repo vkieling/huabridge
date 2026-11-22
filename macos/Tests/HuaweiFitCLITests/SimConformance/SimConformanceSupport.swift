@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import HuaweiWatchCore
@@ -84,7 +85,6 @@ func simDescribe(_ value: Any?) -> String {
 final class SimReport {
     let area: String
     private(set) var problems: [String] = []
-    private(set) var notes: [String] = []
 
     init(area: String) {
         self.area = area
@@ -92,10 +92,6 @@ final class SimReport {
 
     func fail(_ field: String, expected: Any?, actual: Any?) {
         problems.append("\(area).\(field): expected \(simDescribe(expected)), got \(simDescribe(actual))")
-    }
-
-    func note(_ message: String) {
-        notes.append("\(area): \(message)")
     }
 
     func expect(_ condition: Bool, _ field: String, _ detail: @autoclosure () -> String) {
@@ -143,9 +139,11 @@ final class SimReport {
     static func matches(_ expected: Any?, _ actual: Any?, tolerance: Double) -> Bool {
         if expected == nil || expected is NSNull { return actual == nil || actual is NSNull }
         guard let expected else { return actual == nil }
-        if expected is Bool {
-            guard let expected = expected as? Bool, let actual = actual as? Bool else { return false }
-            return expected == actual
+        // JSON booleans and numbers both arrive as NSNumber, so ask CoreFoundation which one it
+        // is before the numeric comparison below can treat `true` as 1.
+        if CFGetTypeID(expected as CFTypeRef) == CFBooleanGetTypeID() {
+            guard let actual, CFGetTypeID(actual as CFTypeRef) == CFBooleanGetTypeID() else { return false }
+            return (expected as? NSNumber)?.boolValue == (actual as? NSNumber)?.boolValue
         }
         if let expected = expected as? String { return (actual as? String) == expected }
         if let expected = expected as? [Any] {
@@ -404,19 +402,6 @@ extension SimReport {
         }
         equal(field, expected: SimHex.string(expected.requestPayload), actual: SimHex.string(sent.payload))
     }
-
-    /// Records a known, explained request-shape difference without failing the suite.
-    func requestNote(_ field: String, expected: SimCase, watch: SimWatch, reason: String) {
-        guard let service = expected.service, let command = expected.command else { return }
-        guard let sent = watch.requests(service: service, command: command).first else {
-            problems.append("\(area).\(field): the reader never sent \(String(format: "%02x/%02x", service, command))")
-            return
-        }
-        let exported = SimHex.string(expected.requestPayload)
-        let actual = SimHex.string(sent.payload)
-        guard exported != actual else { return }
-        note("\(field): exported request \(exported) differs from the reader's \(actual); \(reason)")
-    }
 }
 
 extension SimFixtures {
@@ -438,4 +423,41 @@ extension SimFixtures {
             expandedCapabilityIDs: expanded
         )
     }
+}
+
+// MARK: - Exported transfer replay
+
+/// Replays exported request/reply cases by matching each reader request to a case with the same
+/// decrypted payload. A block request that changed shape is therefore reported as `unmatched`
+/// instead of silently receiving the wrong reply.
+final class SimReplay {
+    let watch = SimWatch()
+    private(set) var sent: [String] = []
+    private(set) var unmatched: [String] = []
+    private let replies: [String: [HuaweiMessage]]
+
+    init(cases: [SimCase]) {
+        replies = Dictionary(
+            cases.map { (SimHex.string($0.requestPayload), $0.replyMessages) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        watch.handler = { [self] request in
+            let key = SimHex.string(request.payload)
+            sent.append(key)
+            guard let reply = replies[key] else {
+                unmatched.append(key)
+                return []
+            }
+            return reply
+        }
+    }
+
+    func channel() throws -> HuaweiDataChannel {
+        try makeSimChannel(watch).channel
+    }
+}
+
+/// Lowercase SHA-256 of reassembled file bytes, the form the dataset truth uses.
+func simSha256Hex(_ data: Data) -> String {
+    Data(SHA256.hash(data: data)).map { String(format: "%02x", $0) }.joined()
 }

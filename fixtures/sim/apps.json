@@ -56,7 +56,7 @@
       "input": {
         "command": 6,
         "encrypted": true,
-        "payloadHex": "0100",
+        "payloadHex": "8100",
         "service": 42
       },
       "name": "app-parameters",
@@ -77,7 +77,7 @@
       "input": {
         "command": 3,
         "encrypted": true,
-        "payloadHex": "0100",
+        "payloadHex": "8100",
         "service": 42
       },
       "name": "installed-apps",

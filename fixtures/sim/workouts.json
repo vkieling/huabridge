@@ -2,6 +2,631 @@
   "cases": [
     {
       "expected": {
+        "pages": {
+          "data": [
+            {
+              "baseTimestamp": 1697364960,
+              "intervalSeconds": 60,
+              "samples": [
+                {
+                  "altitudeTenthsM": 1930,
+                  "heartRate": 108,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697364960
+                },
+                {
+                  "altitudeTenthsM": 1931,
+                  "heartRate": 109,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697365020
+                },
+                {
+                  "altitudeTenthsM": 1932,
+                  "heartRate": 110,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697365080
+                },
+                {
+                  "altitudeTenthsM": 1933,
+                  "heartRate": 111,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697365140
+                },
+                {
+                  "altitudeTenthsM": 1934,
+                  "heartRate": 111,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697365200
+                },
+                {
+                  "altitudeTenthsM": 1935,
+                  "heartRate": 112,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697365260
+                },
+                {
+                  "altitudeTenthsM": 1935,
+                  "heartRate": 113,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697365320
+                },
+                {
+                  "altitudeTenthsM": 1936,
+                  "heartRate": 114,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697365380
+                },
+                {
+                  "altitudeTenthsM": 1937,
+                  "heartRate": 115,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697365440
+                },
+                {
+                  "altitudeTenthsM": 1938,
+                  "heartRate": 115,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697365500
+                },
+                {
+                  "altitudeTenthsM": 1939,
+                  "heartRate": 116,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697365560
+                },
+                {
+                  "altitudeTenthsM": 1940,
+                  "heartRate": 117,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697365620
+                },
+                {
+                  "altitudeTenthsM": 1941,
+                  "heartRate": 118,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697365680
+                },
+                {
+                  "altitudeTenthsM": 1942,
+                  "heartRate": 119,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697365740
+                },
+                {
+                  "altitudeTenthsM": 1943,
+                  "heartRate": 119,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697365800
+                },
+                {
+                  "altitudeTenthsM": 1944,
+                  "heartRate": 120,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697365860
+                },
+                {
+                  "altitudeTenthsM": 1945,
+                  "heartRate": 121,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697365920
+                },
+                {
+                  "altitudeTenthsM": 1945,
+                  "heartRate": 122,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697365980
+                },
+                {
+                  "altitudeTenthsM": 1946,
+                  "heartRate": 123,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697366040
+                },
+                {
+                  "altitudeTenthsM": 1947,
+                  "heartRate": 124,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697366100
+                },
+                {
+                  "altitudeTenthsM": 1948,
+                  "heartRate": 124,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697366160
+                },
+                {
+                  "altitudeTenthsM": 1949,
+                  "heartRate": 125,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697366220
+                },
+                {
+                  "altitudeTenthsM": 1950,
+                  "heartRate": 126,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697366280
+                },
+                {
+                  "altitudeTenthsM": 1951,
+                  "heartRate": 127,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697366340
+                },
+                {
+                  "altitudeTenthsM": 1952,
+                  "heartRate": 128,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697366400
+                },
+                {
+                  "altitudeTenthsM": 1953,
+                  "heartRate": 128,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697366460
+                },
+                {
+                  "altitudeTenthsM": 1954,
+                  "heartRate": 129,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697366520
+                },
+                {
+                  "altitudeTenthsM": 1955,
+                  "heartRate": 130,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697366580
+                },
+                {
+                  "altitudeTenthsM": 1955,
+                  "heartRate": 131,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697366640
+                },
+                {
+                  "altitudeTenthsM": 1956,
+                  "heartRate": 132,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697366700
+                }
+              ]
+            },
+            {
+              "baseTimestamp": 1697366760,
+              "intervalSeconds": 60,
+              "samples": [
+                {
+                  "altitudeTenthsM": 1957,
+                  "heartRate": 133,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697366760
+                },
+                {
+                  "altitudeTenthsM": 1958,
+                  "heartRate": 133,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697366820
+                },
+                {
+                  "altitudeTenthsM": 1959,
+                  "heartRate": 134,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697366880
+                },
+                {
+                  "altitudeTenthsM": 1960,
+                  "heartRate": 135,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697366940
+                },
+                {
+                  "altitudeTenthsM": 1961,
+                  "heartRate": 136,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697367000
+                },
+                {
+                  "altitudeTenthsM": 1962,
+                  "heartRate": 137,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697367060
+                },
+                {
+                  "altitudeTenthsM": 1963,
+                  "heartRate": 137,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697367120
+                },
+                {
+                  "altitudeTenthsM": 1964,
+                  "heartRate": 138,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697367180
+                },
+                {
+                  "altitudeTenthsM": 1965,
+                  "heartRate": 139,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697367240
+                },
+                {
+                  "altitudeTenthsM": 1965,
+                  "heartRate": 140,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697367300
+                },
+                {
+                  "altitudeTenthsM": 1966,
+                  "heartRate": 141,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697367360
+                },
+                {
+                  "altitudeTenthsM": 1967,
+                  "heartRate": 142,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697367420
+                },
+                {
+                  "altitudeTenthsM": 1968,
+                  "heartRate": 142,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697367480
+                },
+                {
+                  "altitudeTenthsM": 1969,
+                  "heartRate": 143,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697367540
+                },
+                {
+                  "altitudeTenthsM": 1970,
+                  "heartRate": 144,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697367600
+                },
+                {
+                  "altitudeTenthsM": 1971,
+                  "heartRate": 145,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697367660
+                },
+                {
+                  "altitudeTenthsM": 1972,
+                  "heartRate": 146,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697367720
+                },
+                {
+                  "altitudeTenthsM": 1973,
+                  "heartRate": 146,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697367780
+                },
+                {
+                  "altitudeTenthsM": 1974,
+                  "heartRate": 147,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697367840
+                },
+                {
+                  "altitudeTenthsM": 1975,
+                  "heartRate": 148,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697367900
+                },
+                {
+                  "altitudeTenthsM": 1975,
+                  "heartRate": 149,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697367960
+                },
+                {
+                  "altitudeTenthsM": 1976,
+                  "heartRate": 150,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697368020
+                },
+                {
+                  "altitudeTenthsM": 1977,
+                  "heartRate": 151,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697368080
+                },
+                {
+                  "altitudeTenthsM": 1978,
+                  "heartRate": 151,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697368140
+                },
+                {
+                  "altitudeTenthsM": 1979,
+                  "heartRate": 152,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697368200
+                },
+                {
+                  "altitudeTenthsM": 1980,
+                  "heartRate": 153,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697368260
+                },
+                {
+                  "altitudeTenthsM": 1981,
+                  "heartRate": 154,
+                  "speedTenthsMps": 31,
+                  "timestamp": 1697368320
+                },
+                {
+                  "altitudeTenthsM": 1982,
+                  "heartRate": 155,
+                  "speedTenthsMps": 25,
+                  "timestamp": 1697368380
+                },
+                {
+                  "altitudeTenthsM": 1983,
+                  "heartRate": 155,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697368440
+                },
+                {
+                  "altitudeTenthsM": 1984,
+                  "heartRate": 156,
+                  "speedTenthsMps": 28,
+                  "timestamp": 1697368500
+                }
+              ]
+            },
+            {
+              "baseTimestamp": 1697368560,
+              "intervalSeconds": 60,
+              "samples": [
+                {
+                  "altitudeTenthsM": 1985,
+                  "heartRate": 157,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697368560
+                },
+                {
+                  "altitudeTenthsM": 1985,
+                  "heartRate": 158,
+                  "speedTenthsMps": 30,
+                  "timestamp": 1697368620
+                },
+                {
+                  "altitudeTenthsM": 1986,
+                  "heartRate": 159,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697368680
+                },
+                {
+                  "altitudeTenthsM": 1987,
+                  "heartRate": 160,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697368740
+                },
+                {
+                  "altitudeTenthsM": 1988,
+                  "heartRate": 160,
+                  "speedTenthsMps": 27,
+                  "timestamp": 1697368800
+                },
+                {
+                  "altitudeTenthsM": 1989,
+                  "heartRate": 161,
+                  "speedTenthsMps": 26,
+                  "timestamp": 1697368860
+                },
+                {
+                  "altitudeTenthsM": 1990,
+                  "heartRate": 162,
+                  "speedTenthsMps": 29,
+                  "timestamp": 1697368920
+                }
+              ]
+            }
+          ],
+          "pace": [
+            [
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 367,
+                "pointIndex": 0,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 377,
+                "pointIndex": 300,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 357,
+                "pointIndex": 600,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 364,
+                "pointIndex": 900,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 375,
+                "pointIndex": 1200,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 374,
+                "pointIndex": 1500,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 370,
+                "pointIndex": 1800,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 357,
+                "pointIndex": 2100,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 357,
+                "pointIndex": 2400,
+                "unit": 0
+              },
+              {
+                "correction": 0,
+                "distance": 1,
+                "paceSeconds": 377,
+                "pointIndex": 2700,
+                "unit": 0
+              }
+            ]
+          ],
+          "sections": [
+            [
+              {
+                "averageCadence": 178,
+                "cadence": 173,
+                "distanceMeters": 1000,
+                "eversion": 8,
+                "groundContactTime": 251,
+                "groundImpact": 3,
+                "heartRate": 93,
+                "intervalType": 1,
+                "number": 1,
+                "paceSeconds": 371,
+                "stepLength": 1039,
+                "swingAngle": 51,
+                "timeSeconds": 357,
+                "totalDescend": 5,
+                "totalRise": 38
+              },
+              {
+                "averageCadence": 184,
+                "cadence": 184,
+                "distanceMeters": 2000,
+                "eversion": 10,
+                "groundContactTime": 211,
+                "groundImpact": 1,
+                "heartRate": 107,
+                "intervalType": 1,
+                "number": 2,
+                "paceSeconds": 362,
+                "stepLength": 1214,
+                "swingAngle": 64,
+                "timeSeconds": 714,
+                "totalDescend": 13,
+                "totalRise": 1
+              },
+              {
+                "averageCadence": 176,
+                "cadence": 170,
+                "distanceMeters": 3000,
+                "eversion": 9,
+                "groundContactTime": 204,
+                "groundImpact": 0,
+                "heartRate": 121,
+                "intervalType": 1,
+                "number": 3,
+                "paceSeconds": 371,
+                "stepLength": 1049,
+                "swingAngle": 71,
+                "timeSeconds": 1071,
+                "totalDescend": 4,
+                "totalRise": 5
+              },
+              {
+                "averageCadence": 168,
+                "cadence": 176,
+                "distanceMeters": 4000,
+                "eversion": 4,
+                "groundContactTime": 238,
+                "groundImpact": 2,
+                "heartRate": 134,
+                "intervalType": 1,
+                "number": 4,
+                "paceSeconds": 386,
+                "stepLength": 1000,
+                "swingAngle": 69,
+                "timeSeconds": 1428,
+                "totalDescend": 17,
+                "totalRise": 29
+              },
+              {
+                "averageCadence": 161,
+                "cadence": 168,
+                "distanceMeters": 5000,
+                "eversion": 0,
+                "groundContactTime": 211,
+                "groundImpact": 2,
+                "heartRate": 148,
+                "intervalType": 1,
+                "number": 5,
+                "paceSeconds": 372,
+                "stepLength": 1080,
+                "swingAngle": 70,
+                "timeSeconds": 1785,
+                "totalDescend": 25,
+                "totalRise": 16
+              },
+              {
+                "averageCadence": 183,
+                "cadence": 179,
+                "distanceMeters": 6000,
+                "eversion": 9,
+                "groundContactTime": 250,
+                "groundImpact": 3,
+                "heartRate": 162,
+                "intervalType": 1,
+                "number": 6,
+                "paceSeconds": 364,
+                "stepLength": 1069,
+                "swingAngle": 79,
+                "timeSeconds": 2142,
+                "totalDescend": 30,
+                "totalRise": 7
+              }
+            ]
+          ],
+          "spo2": [
+            [
+              {
+                "interval": 300,
+                "value": 96
+              },
+              {
+                "interval": 600,
+                "value": 99
+              },
+              {
+                "interval": 900,
+                "value": 94
+              },
+              {
+                "interval": 1200,
+                "value": 97
+              }
+            ]
+          ],
+          "workoutNumber": 1
+        },
         "supportsNewSteps": true,
         "workouts": [
           {
@@ -1374,7 +1999,7 @@
           7
         ],
         "payloadsHex": [
-          "81816402020008851a0602002407020003080200010c0200010d0200010e01010f0100851a0602002507020002080200010c0200010d0200000e01010f0100851a0602002607020003080200010c0200010d0200010e01010f0100851a0602002707020002080200010c0200010d0200010e01010f0100851a0602002807020002080200010c0200010d0200000e01010f0100851a0602002907020003080200010c0200010d0200010e01010f0100851a0602002a07020002080200010c0200010d0200010e01010f0100851a0602002b07020003080200000c0200000d0200000e01000f0100"
+          "8189380202002b851a0602000107020003080200010c0200010d0200010e01010f0100851a0602000207020001080200010c0200010d0200000e01010f0100851a0602000307020002080200010c0200010d0200010e01010f0100851a0602000407020002080200010c0200010d0200010e01010f0100851a0602000507020003080200010c0200010d0200000e01010f0100851a0602000607020002080200010c0200010d0200010e01010f0100851a0602000707020004080200000c0200000d0200000e01000f0100851a0602000807020005080200010c0200010d0200010e01010f0100851a0602000907020004080200000c0200000d0200000e01000f0100851a0602000a07020002080200010c0200010d0200010e01010f0100851a0602000b07020003080200000c0200000d0200000e01000f0100851a0602000c07020004080200010c0200010d0200010e01010f0100851a0602000d07020003080200010c0200010d0200010e01010f0100851a0602000e07020003080200010c0200010d0200010e01010f0100851a0602000f07020003080200010c0200010d0200010e01010f0100851a0602001007020002080200010c0200010d0200010e01010f0100851a0602001107020001080200010c0200010d0200000e01010f0100851a0602001207020002080200010c0200010d0200000e01010f0100851a0602001307020002080200000c0200000d0200000e01000f0100851a0602001407020004080200000c0200000d0200000e01000f0100851a0602001507020002080200000c0200000d0200000e01000f0100851a0602001607020003080200010c0200010d0200010e01010f0100851a0602001707020003080200000c0200000d0200000e01000f0100851a0602001807020003080200010c0200010d0200010e01010f0100851a0602001907020002080200010c0200010d0200010e01010f0100851a0602001a07020001080200010c0200010d0200000e01010f0100851a0602001b07020003080200010c0200010d0200010e01010f0100851a0602001c07020003080200010c0200010d0200010e01010f0100851a0602001d07020003080200010c0200010d0200010e01010f0100851a0602001e07020002080200000c0200000d0200000e01000f0100851a0602001f07020001080200010c0200010d0200000e01010f0100851a0602002007020003080200000c0200000d0200000e01000f0100851a0602002107020003080200000c0200000d0200000e01000f0100851a0602002207020004080200000c0200000d0200000e01000f0100851a0602002307020001080200010c0200010d0200000e01010f0100851a0602002407020003080200010c0200010d0200010e01010f0100851a0602002507020002080200010c0200010d0200000e01010f0100851a0602002607020003080200010c0200010d0200010e01010f0100851a0602002707020002080200010c0200010d0200010e01010f0100851a0602002807020002080200010c0200010d0200000e01010f0100851a0602002907020003080200010c0200010d0200010e01010f0100851a0602002a07020002080200010c0200010d0200010e01010f0100851a0602002b07020003080200000c0200000d0200000e01000f0100"
         ],
         "services": [
           23
@@ -1383,7 +2008,7 @@
       "input": {
         "command": 7,
         "encrypted": true,
-        "payloadHex": "810c0304654ab68004046553f100",
+        "payloadHex": "810c0304652bbbe0040465524170",
         "service": 23
       },
       "name": "workout-count",

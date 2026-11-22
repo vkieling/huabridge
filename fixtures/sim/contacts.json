@@ -28,7 +28,7 @@
       "input": {
         "command": 2,
         "encrypted": true,
-        "payloadHex": "0100",
+        "payloadHex": "01000200",
         "service": 3
       },
       "name": "contact-capacity",

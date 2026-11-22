@@ -1777,6 +1777,174 @@
       },
       "name": "sleep-record",
       "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "811e02020002830b0401010506652b54c00044830b0401010506652b64b00027"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020002",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "811e02020003830b0401010506652b6dd4004b830b0401010506652b7f680044"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020003",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "812b02020004830b0401010506652c6c20001f830b0401030506652c73640039830b0401010506652c80c00042"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020004",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "812b02020005830b0401010506652c90380012830b0401010506652c94700042830b0401010506652ca3e80018"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020005",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "812b02020006830b0401010506652ca9880042830b0401010506652cb9000046830b0401010506652cc968002f"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020006",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "811e02020007830b0401010506652dbe540011830b0401010506652dc2500014"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020007",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "811e02020008830b0401010506652dc7000015830b0401010506652dcbec0044"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020008",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          13
+        ],
+        "payloadsHex": [
+          "811e02020009830b0401010506652ddbdc001e830b0401010506652de2e4002b"
+        ],
+        "services": [
+          7
+        ]
+      },
+      "input": {
+        "command": 13,
+        "encrypted": true,
+        "payloadHex": "810402020009",
+        "service": 7
+      },
+      "name": "sleep-record",
+      "source": "huawei-sim engine (decrypted)"
     }
   ],
   "generatedBy": "huawei-sim-helper export",
