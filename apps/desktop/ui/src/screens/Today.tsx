@@ -206,9 +206,13 @@ export default function Today() {
         <Kpi
           to="/trends/spo2"
           label="Blood oxygen"
-          value={empty ? "—" : formatInt(summary.spo2.avg)}
-          unit={empty ? undefined : "%"}
-          sub={empty ? "No readings" : `min ${summary.spo2.min}% · latest ${summary.spo2.latest}%`}
+          value={empty || summary.spo2.avg === null ? "—" : formatInt(summary.spo2.avg)}
+          unit={empty || summary.spo2.avg === null ? undefined : "%"}
+          sub={
+            empty || summary.spo2.avg === null
+              ? "No readings"
+              : `min ${summary.spo2.min ?? "—"}% · latest ${summary.spo2.latest ?? "—"}%`
+          }
         />
         <Kpi
           to={sleep ? `/sleep/${sleep.date}` : "/sleep"}

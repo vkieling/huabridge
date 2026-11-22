@@ -85,6 +85,17 @@ describe("aggregateMetric", () => {
     expect(resting.average).toBe(56);
   });
 
+  it("leaves a day without blood oxygen out of the mean too", () => {
+    const days = [
+      day("2026-11-20", 900, { spo2Avg: 97 }),
+      day("2026-11-21", 800, { spo2Avg: null }),
+      day("2026-11-22", 1_200, { spo2Avg: 95 }),
+    ];
+    const series = aggregateMetric(days, "spo2", "week");
+    expect(series.points.at(-2)?.value).toBeNull();
+    expect(series.average).toBe(96);
+  });
+
   it("buckets a year into twelve months and keeps partial months honest", () => {
     const days = seriesDays(400);
     const series = aggregateMetric(days, "steps", "year");

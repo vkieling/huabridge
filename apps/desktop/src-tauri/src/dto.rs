@@ -148,18 +148,20 @@ pub struct DayStress {
 }
 
 /// Blood-oxygen range for the day.
+///
+/// Every field is `None` when the day has no SpO₂ sample; the card prints `—` instead of 0 %.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DaySpo2 {
     /// Mean saturation.
-    #[specta(type = specta_typescript::Number)]
-    pub avg: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub avg: Option<i64>,
     /// Lowest saturation.
-    #[specta(type = specta_typescript::Number)]
-    pub min: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub min: Option<i64>,
     /// Most recent saturation.
-    #[specta(type = specta_typescript::Number)]
-    pub latest: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub latest: Option<i64>,
 }
 
 /// Headline numbers for one day.
@@ -223,9 +225,9 @@ pub struct DayMetric {
     /// Mean stress score, or `None` when the watch's stress file was not parsed.
     #[specta(type = Option<specta_typescript::Number>)]
     pub stress_avg: Option<f64>,
-    /// Mean blood oxygen.
-    #[specta(type = specta_typescript::Number)]
-    pub spo2_avg: f64,
+    /// Mean blood oxygen, or `None` when the day has no SpO₂ sample.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub spo2_avg: Option<f64>,
     /// Night score, when a dictionary night covered this date.
     #[specta(type = Option<specta_typescript::Number>)]
     pub sleep_score: Option<i64>,

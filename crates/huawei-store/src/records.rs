@@ -687,7 +687,13 @@ impl Database {
                         sample.kcal_raw.map(i64::from),
                         sample.metres.map(i64::from),
                         sample.hr.map(i64::from),
-                        sample.spo2.map(i64::from),
+                        // Bitmap 2 bit `0x01` is the SpO₂ percentage and is simply absent for a
+                        // minute without a reading; reject an impossible 0 or 0xFF as well, so a
+                        // day's mean only uses real measurements (`docs/data/activity.md`).
+                        sample
+                            .spo2
+                            .filter(|value| (1..=100).contains(value))
+                            .map(i64::from),
                         // Bitmap 2 bit `0x02` carries `0` whenever the watch has no resting value
                         // for the minute. Keep the sentinel as absent so `AVG` skips it
                         // (`docs/data/activity.md`).
@@ -1901,6 +1907,58 @@ mod tests {
         assert_eq!(resting.len(), 1);
         assert_eq!(resting[0].count, 1);
         assert_eq!(resting[0].value, 55.0);
+    }
+
+    #[test]
+    fn spo2_outside_a_percentage_is_stored_as_missing() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        // The bit is absent when the watch has no reading, so the store sees `None`; a `0` or
+        // `0xFF` byte is not a percentage either (`docs/data/activity.md`).
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: base,
+                    samples: vec![
+                        StepSample {
+                            t: base,
+                            spo2: Some(0),
+                            ..StepSample::default()
+                        },
+                        StepSample {
+                            t: base + 60,
+                            spo2: Some(97),
+                            ..StepSample::default()
+                        },
+                        StepSample {
+                            t: base + 120,
+                            spo2: Some(0xff),
+                            ..StepSample::default()
+                        },
+                    ],
+                }],
+            )
+            .expect("activity");
+
+        let stored_nulls: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM activity_minutes
+                 WHERE device_address = ?1 AND spo2 IS NULL",
+                [DEVICE],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(stored_nulls, 2);
+
+        let spo2 = database
+            .metric_range(DEVICE, Metric::Spo2, base, base + 180, Bucket::Day)
+            .expect("spo2");
+        assert_eq!(spo2.len(), 1);
+        assert_eq!(spo2[0].count, 1);
+        assert_eq!(spo2[0].value, 97.0);
     }
 
     #[test]

@@ -392,20 +392,24 @@ export type DayMetric = {
 	restingHeartRate: number | null,
 	/**  Mean stress score, or `None` when the watch's stress file was not parsed. */
 	stressAvg: number | null,
-	/**  Mean blood oxygen. */
-	spo2Avg: number,
+	/**  Mean blood oxygen, or `None` when the day has no SpO₂ sample. */
+	spo2Avg: number | null,
 	/**  Night score, when a dictionary night covered this date. */
 	sleepScore: number | null,
 };
 
-/**  Blood-oxygen range for the day. */
+/**
+ *  Blood-oxygen range for the day.
+ *
+ *  Every field is `None` when the day has no SpO₂ sample; the card prints `—` instead of 0 %.
+ */
 export type DaySpo2 = {
 	/**  Mean saturation. */
-	avg: number,
+	avg: number | null,
 	/**  Lowest saturation. */
-	min: number,
+	min: number | null,
 	/**  Most recent saturation. */
-	latest: number,
+	latest: number | null,
 };
 
 /**  Stress range for the day. */

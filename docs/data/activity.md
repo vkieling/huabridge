@@ -66,6 +66,12 @@ so the decoder reports the byte as it came off the wire (the fixtures pin `rhr: 
 keeps `0` as `NULL`. Every mean skips a missing value, and a day without a resting reading is
 `null`, never `0` (`crates/huawei-store/src/records.rs`, `schema.rs`).
 
+SpO₂ has no sentinel byte: when the watch has no reading for a minute it leaves bitmap 2 bit `0x01`
+unset, so the sample simply has no `spo2` key (Gadgetbridge's `HuaweiSpo2SampleProvider` skips the
+`-1` it keeps for an absent bit). The live Fit 4 store has no `0` and no `0xFF` in the column. The
+store accepts only 1–100 %, so an impossible byte is kept as `NULL` like an absent bit, and a day
+without a reading is `null`, never `0 %`.
+
 ```json
 {
   "totals": { "steps": 8123, "calories": 240, "distanceMeters": 6100 },

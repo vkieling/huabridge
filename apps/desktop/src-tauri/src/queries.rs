@@ -111,6 +111,12 @@ fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> Com
         .into_iter()
         .filter(|point| point.value > 0.0)
         .collect();
+    // SpO₂ is a percentage; the bit is absent when the watch has no reading, and the store already
+    // rejects 0 and 0xFF. Keep the same guard here so no layer can average an impossible value.
+    let spo2: Vec<huawei_store::records::MetricPoint> = spo2
+        .into_iter()
+        .filter(|point| (1.0..=100.0).contains(&point.value))
+        .collect();
 
     let aggregate = DayAgg {
         steps: rounded(steps.iter().map(|point| point.value).sum()),
@@ -122,11 +128,7 @@ fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> Com
         heart_max: heart.iter().map(|point| rounded(point.value)).max(),
         heart_avg: weighted(&heart),
         resting_avg: weighted(&resting),
-        spo2_min: spo2
-            .iter()
-            .map(|point| rounded(point.value))
-            .filter(|value| *value > 0)
-            .min(),
+        spo2_min: spo2.iter().map(|point| rounded(point.value)).min(),
         spo2_avg: weighted(&spo2),
         spo2_latest: spo2.last().map(|point| rounded(point.value)),
     };
@@ -292,9 +294,9 @@ pub fn day_summary(
             level: stress.level,
         }),
         spo2: DaySpo2 {
-            avg: rounded(aggregate.spo2_avg.unwrap_or_default()),
-            min: aggregate.spo2_min.unwrap_or(0),
-            latest: aggregate.spo2_latest.unwrap_or(0),
+            avg: aggregate.spo2_avg.map(rounded),
+            min: aggregate.spo2_min,
+            latest: aggregate.spo2_latest,
         },
         sleep,
         battery_percent: battery.map(|(level, _)| level),
@@ -331,7 +333,7 @@ pub fn daily_metrics(
             heart_rate_avg: aggregate.heart_avg,
             resting_heart_rate: aggregate.resting_avg,
             stress_avg: stress.map(|stress| stress.avg as f64),
-            spo2_avg: aggregate.spo2_avg.unwrap_or_default(),
+            spo2_avg: aggregate.spo2_avg,
             sleep_score: score,
         });
     }
@@ -1775,14 +1777,15 @@ mod tests {
 
     use huawei_proto::codec::activity::{StepRecord, StepSample};
 
-    fn store_with(
-        days: &[(&str, Option<u8>, Option<u8>)],
-    ) -> (tempfile::TempDir, Database, AreaCache) {
+    /// One stored day: date, heart rate, resting heart rate, SpO₂ (each `None` when absent).
+    type StoredDay = (&'static str, Option<u8>, Option<u8>, Option<u8>);
+
+    fn store_with(days: &[StoredDay]) -> (tempfile::TempDir, Database, AreaCache) {
         let directory = tempfile::tempdir().expect("temp dir");
         let database =
             Database::open(directory.path().join("store.sqlite3")).expect("open database");
         let cache = AreaCache::new(directory.path(), DEVICE);
-        for (day, heart_rate, resting) in days {
+        for (day, heart_rate, resting, spo2) in days {
             let (start, _) = time::day_bounds(day).expect("day bounds");
             database
                 .upsert_activity(
@@ -1795,6 +1798,7 @@ mod tests {
                             steps: Some(10),
                             hr: *heart_rate,
                             rhr: *resting,
+                            spo2: *spo2,
                             ..StepSample::default()
                         }],
                     }],
@@ -1807,9 +1811,9 @@ mod tests {
     #[test]
     fn a_day_without_heart_rate_has_no_mean() {
         let (_directory, database, cache) = store_with(&[
-            ("2026-11-20", Some(60), None),
-            ("2026-11-21", None, None),
-            ("2026-11-22", Some(80), None),
+            ("2026-11-20", Some(60), None, None),
+            ("2026-11-21", None, None, None),
+            ("2026-11-22", Some(80), None, None),
         ]);
         let metrics = daily_metrics(&database, &cache, DEVICE, "2026-11-20", "2026-11-22")
             .expect("daily metrics");
@@ -1834,13 +1838,45 @@ mod tests {
     #[test]
     fn resting_heart_rate_is_the_watch_value_or_absent() {
         let (_directory, database, cache) = store_with(&[
-            ("2026-11-20", Some(60), Some(58)),
+            ("2026-11-20", Some(60), Some(58), None),
             // The watch's `0` sentinel is stored as NULL, so this day has no resting value.
-            ("2026-11-21", Some(70), Some(0)),
+            ("2026-11-21", Some(70), Some(0), None),
         ]);
         let metrics =
             daily_metrics(&database, &cache, DEVICE, "2026-11-20", "2026-11-21").expect("metrics");
         assert_eq!(metrics[0].resting_heart_rate, Some(58.0));
         assert_eq!(metrics[1].resting_heart_rate, None);
+    }
+
+    #[test]
+    fn a_day_without_spo2_has_no_mean() {
+        let (_directory, database, cache) = store_with(&[
+            ("2026-11-20", Some(60), None, Some(97)),
+            ("2026-11-21", Some(70), None, None),
+            ("2026-11-22", Some(80), None, Some(95)),
+        ]);
+        let metrics = daily_metrics(&database, &cache, DEVICE, "2026-11-20", "2026-11-22")
+            .expect("daily metrics");
+        assert_eq!(metrics[0].spo2_avg, Some(97.0));
+        assert_eq!(metrics[1].spo2_avg, None, "never a fabricated zero");
+        assert_eq!(metrics[2].spo2_avg, Some(95.0));
+
+        // The multi-day mean divides by the two days with a reading, not by three.
+        let present: Vec<f64> = metrics
+            .iter()
+            .filter_map(|metric| metric.spo2_avg)
+            .collect();
+        assert_eq!(present.len(), 2);
+        assert_eq!(present.iter().sum::<f64>() / present.len() as f64, 96.0);
+
+        let empty = day_summary(&database, &cache, DEVICE, "2026-11-21").expect("empty day");
+        assert_eq!(empty.spo2.avg, None);
+        assert_eq!(empty.spo2.min, None);
+        assert_eq!(empty.spo2.latest, None);
+
+        let measured = day_summary(&database, &cache, DEVICE, "2026-11-20").expect("measured day");
+        assert_eq!(measured.spo2.avg, Some(97));
+        assert_eq!(measured.spo2.min, Some(97));
+        assert_eq!(measured.spo2.latest, Some(97));
     }
 }
