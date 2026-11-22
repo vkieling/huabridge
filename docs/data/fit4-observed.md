@@ -26,7 +26,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 | `apps` | 2 applications; platform parameters present |
 | `music` | `frameCount = 0`, 0 tracks, 1 playlist: nothing stored on the watch |
 | `contacts` | unsupported (`0x03` absent) |
-| `files` | `sequence_data` 27 014 bytes (43 sleep entries, all from June 2026; recent sleep is not in the dictionary). The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). Stress file uses an unparsed version (3584). GPS and PDR tracks parse: 7542 and 7549 points for one run |
+| `files` | `sequence_data` 27 014 bytes (43 sleep entries, all from June 2026; recent sleep is not in the dictionary). The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). A later 2026-11-22 run with a 30-day window was answered with `7F = 0x00023281` (the watch has no data for the window); the rejection is reported in `sleep` and the legacy fallback still runs. Stress file uses an unparsed version (3584). GPS and PDR tracks parse: 7542 and 7549 points for one run |
 | `p2p` | ping `0xCA`; HRV, emotion and sleep apnea acknowledged but empty; skin temperature skipped |
 
 ## Quirks versus Gadgetbridge
@@ -45,8 +45,10 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    than Gadgetbridge's 6/7, with no upstream mapping; the JSON keeps `typeCode`.
 6. **P2P acks are not data.** The watch answers a dictionary request with `cmd 3` code `0xCF`,
    then sends `cmd 2` data only if it has any. An ack alone is reported as `empty`.
-7. **PDR for an old workout** returned a `2C/01` reply without a file id; that workout reports a
-   `pdrError` while its GPS still downloads.
+7. **PDR for an old workout seemed to lack a file id** — **not reproduced after 2026-11-22**: with
+   the session limit handled, all 18 PDR files downloaded on the first attempt. The earlier `2C/01`
+   reply without a file id was most likely the `7F = 0x000186A4` refusal misread. The
+   `MissingFileId` handling stays in code for replies that genuinely have no tag `03`.
 8. **A connection ends after about 26–30 s.** The limit is wall-clock, not a request count: live
    runs on 2026-11-22 ended regardless of how fast requests were sent. Sometimes the in-flight
    request is answered with `7F = 0x000186A4`; sometimes the watch just stops answering and the
