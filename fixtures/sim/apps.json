@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "apps": [
+          {
+            "installTime": 1697408000,
+            "name": "Synthetic One",
+            "package": "com.example.one",
+            "packageType": 1,
+            "size": 4096,
+            "version": "1.0.0",
+            "versionCode": 256
+          },
+          {
+            "installTime": 1697494400,
+            "name": "Synthetic Two",
+            "package": "com.example.two",
+            "packageType": 1,
+            "size": 8192,
+            "version": "2.0.0",
+            "versionCode": 512
+          }
+        ],
+        "platform": {
+          "buildLevel": 2,
+          "buildType": "user",
+          "height": 450,
+          "osApiLevel": 10,
+          "osVersion": "5.1",
+          "platformType": 1,
+          "screenShape": "round",
+          "width": 390
+        }
+      },
+      "input": {
+        "now": "2023-11-14T22:13:20+00:00",
+        "scenario": "default",
+        "seed": 1592652154
+      },
+      "name": "apps-dataset",
+      "source": "huawei-sim dataset"
+    },
+    {
+      "expected": {
+        "commands": [
+          6
+        ],
+        "payloadsHex": [
+          "8125822303010104010a0503352e310605726f756e6407020186080201c20901020a0475736572"
+        ],
+        "services": [
+          42
+        ]
+      },
+      "input": {
+        "command": 6,
+        "encrypted": true,
+        "payloadHex": "0100",
+        "service": 42
+      },
+      "name": "app-parameters",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          3
+        ],
+        "payloadsHex": [
+          "8178823a030f636f6d2e6578616d706c652e6f6e650405312e302e30050400001000060d53796e746865746963204f6e650704652c6400090201000d0101823a030f636f6d2e6578616d706c652e74776f0405322e302e30050400002000060d53796e7468657469632054776f0704652db580090202000d0101"
+        ],
+        "services": [
+          42
+        ]
+      },
+      "input": {
+        "command": 3,
+        "encrypted": true,
+        "payloadHex": "0100",
+        "service": 42
+      },
+      "name": "installed-apps",
+      "source": "huawei-sim engine (decrypted)"
+    }
+  ],
+  "generatedBy": "huawei-sim-helper export",
+  "schema": 1,
+  "suite": "sim.apps"
+}

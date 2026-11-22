@@ -1,0 +1,224 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "faces": [
+          {
+            "displayName": "Synthetic Face 01",
+            "expandedType": 0,
+            "fileName": "face001.hwt",
+            "typeFlags": 11,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 02",
+            "expandedType": 0,
+            "fileName": "face002.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 03",
+            "expandedType": 0,
+            "fileName": "face003.hwt",
+            "typeFlags": 34,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 04",
+            "expandedType": 0,
+            "fileName": "face004.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 05",
+            "expandedType": 0,
+            "fileName": "face005.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 06",
+            "expandedType": 0,
+            "fileName": "face006.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 07",
+            "expandedType": 0,
+            "fileName": "face007.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 08",
+            "expandedType": 0,
+            "fileName": "face008.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 09",
+            "expandedType": 0,
+            "fileName": "face009.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 10",
+            "expandedType": 0,
+            "fileName": "face010.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 11",
+            "expandedType": 0,
+            "fileName": "face011.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 12",
+            "expandedType": 0,
+            "fileName": "face012.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 13",
+            "expandedType": 0,
+            "fileName": "face013.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 14",
+            "expandedType": 0,
+            "fileName": "face014.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 15",
+            "expandedType": 0,
+            "fileName": "face015.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 16",
+            "expandedType": 0,
+            "fileName": "face016.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 17",
+            "expandedType": 0,
+            "fileName": "face017.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 18",
+            "expandedType": 0,
+            "fileName": "face018.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          },
+          {
+            "displayName": "Synthetic Face 19",
+            "expandedType": 0,
+            "fileName": "face019.hwt",
+            "typeFlags": 2,
+            "version": "1.0"
+          }
+        ],
+        "parameters": {
+          "fileType": 1,
+          "height": 450,
+          "maxVersion": "2.0",
+          "otherVersions": "1.0;1.1",
+          "sort": 2,
+          "width": 390
+        }
+      },
+      "input": {
+        "now": "2023-11-14T22:13:20+00:00",
+        "scenario": "default",
+        "seed": 1592652154
+      },
+      "name": "watchfaces-dataset",
+      "source": "huawei-sim dataset"
+    },
+    {
+      "expected": {
+        "commands": [
+          1
+        ],
+        "payloadsHex": [
+          "0103322e3002020186030201c20401010501020607312e303b312e31"
+        ],
+        "services": [
+          39
+        ]
+      },
+      "input": {
+        "command": 1,
+        "encrypted": true,
+        "payloadHex": "0100",
+        "service": 39
+      },
+      "name": "watchface-parameters",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          2
+        ],
+        "payloadsHex": [
+          "81836e8218030b666163653030312e6877740403312e3005010b0701008218030b666163653030322e6877740403312e300501020701008218030b666163653030332e6877740403312e300501220701008218030b666163653030342e6877740403312e300501020701008218030b666163653030352e6877740403312e300501020701008218030b666163653030362e6877740403312e300501020701008218030b666163653030372e6877740403312e300501020701008218030b666163653030382e6877740403312e300501020701008218030b666163653030392e6877740403312e300501020701008218030b666163653031302e6877740403312e300501020701008218030b666163653031312e6877740403312e300501020701008218030b666163653031322e6877740403312e300501020701008218030b666163653031332e6877740403312e300501020701008218030b666163653031342e6877740403312e300501020701008218030b666163653031352e6877740403312e300501020701008218030b666163653031362e6877740403312e300501020701008218030b666163653031372e6877740403312e300501020701008218030b666163653031382e6877740403312e300501020701008218030b666163653031392e6877740403312e30050102070100"
+        ],
+        "services": [
+          39
+        ]
+      },
+      "input": {
+        "command": 2,
+        "encrypted": true,
+        "payloadHex": "0100",
+        "service": 39
+      },
+      "name": "installed-watchfaces",
+      "source": "huawei-sim engine (decrypted)"
+    },
+    {
+      "expected": {
+        "commands": [
+          6
+        ],
+        "payloadsHex": [
+          "82228320040b666163653030312e687774051153796e7468657469632046616365203031"
+        ],
+        "services": [
+          39
+        ]
+      },
+      "input": {
+        "command": 6,
+        "encrypted": true,
+        "payloadHex": "820f830d040b666163653030312e687774",
+        "service": 39
+      },
+      "name": "watchface-names",
+      "source": "huawei-sim engine (decrypted)"
+    }
+  ],
+  "generatedBy": "huawei-sim-helper export",
+  "schema": 1,
+  "suite": "sim.watchfaces"
+}
