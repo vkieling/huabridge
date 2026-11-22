@@ -13,6 +13,7 @@ import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { weekdayAverage } from "../data/derive";
 import {
+  formatDay,
   formatDayLong,
   formatDistance,
   formatDuration,
@@ -102,6 +103,9 @@ export default function Today() {
 
   const summary = day.data;
   const sleep = summary.sleep;
+  // The backend sends the most recent real night when today has none; keep its own date visible so
+  // months-old sleep is not read as last night's.
+  const sleepIsToday = sleep?.date === today;
   const stress = summary.stress;
   const empty = summary.steps === 0 && summary.hourly.length === 0;
   const usualSunday =
@@ -141,7 +145,9 @@ export default function Today() {
           <>
             {formatDayLong(today)}
             {summary.batteryPercent !== null ? ` · battery ${summary.batteryPercent}%` : ""}
-            {sleep ? ` · ${formatMinutes(sleep.asleepMinutes)} asleep` : " · no sleep record"}
+            {sleep
+              ? ` · ${formatMinutes(sleep.asleepMinutes)} asleep${sleepIsToday ? "" : ` (${formatDay(sleep.date)})`}`
+              : " · no sleep record"}
           </>
         }
         freshness={<Freshness label={freshness} onRefresh={() => openSync()} />}
@@ -213,7 +219,7 @@ export default function Today() {
             sleep
               ? sleep.score === null
                 ? `${formatMinutes(sleep.asleepMinutes)} · times only`
-                : `${formatMinutes(sleep.asleepMinutes)} asleep · ${sleep.efficiency}% efficiency`
+                : `${sleepIsToday ? "" : `${formatDay(sleep.date)} · `}${formatMinutes(sleep.asleepMinutes)} asleep · ${sleep.efficiency}% efficiency`
               : "No night recorded"
           }
         />
@@ -262,7 +268,7 @@ export default function Today() {
         </Panel>
 
         <Panel
-          title="Sleep, last night"
+          title={sleep ? (sleepIsToday ? "Sleep, last night" : `Sleep, ${formatDay(sleep.date)}`) : "Sleep, last night"}
           actions={sleep ? <Pill tone="accent">{sleep.efficiency !== null ? `${sleep.efficiency}%` : "basic"}</Pill> : undefined}
           footer={sleep ? <PanelLink to={`/sleep/${sleep.date}`}>Open the night →</PanelLink> : undefined}
         >
@@ -285,7 +291,7 @@ export default function Today() {
             </div>
             <div>
               <dt>Sleep</dt>
-              <dd>This watch numbers its stages instead of naming them</dd>
+              <dd>Detailed nights come from the watch&rsquo;s files area</dd>
             </div>
             <div>
               <dt>Not measured</dt>

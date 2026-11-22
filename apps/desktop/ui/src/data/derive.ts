@@ -355,9 +355,27 @@ export function buildSplits(samples: WorkoutSample[]): WorkoutSplit[] {
  * Spec: `docs/data/sleep.md`, `HuaweiTrueSleepSequenceDataParser.java`.
  */
 export function stageLabel(code: number, source: "truSleep" | "basic"): string {
-  if (source === "basic" && code === 6) return "Light";
-  if (source === "basic" && code === 7) return "Deep";
-  return `Stage ${code}`;
+  if (source === "basic") {
+    if (code === 6) return "Light";
+    if (code === 7) return "Deep";
+    return `Stage ${code}`;
+  }
+  // The dictionary's numbers, named as Gadgetbridge names them
+  // (`HuaweiSleepSessionProvider.sleepStageToActivityKind`): 1 light, 2 REM, 3 deep, 4 awake, 5 nap.
+  switch (code) {
+    case 1:
+      return "Light";
+    case 2:
+      return "REM";
+    case 3:
+      return "Deep";
+    case 4:
+      return "Awake";
+    case 5:
+      return "Nap";
+    default:
+      return `Stage ${code}`;
+  }
 }
 
 export interface StageTotal {

@@ -17,5 +17,6 @@ export const keys = {
   device: ["device"] as const,
   capabilities: ["capabilities"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
+  syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,
 };

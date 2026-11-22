@@ -19,7 +19,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 |---|---|
 | `device` | Product info and battery read **only when sent encrypted** (see quirks); battery 93 %, firmware/model/serial/region present |
 | `activity` | 303 per-minute records for 7 days; steps/HR/SpO₂ plausible (10 080 samples, HR 45–174, SpO₂ 94–99). Calories arrive in millicalories (13 680 during a 12 km/h minute) and are scaled to kcal |
-| `sleep` | 97 basic records / 260 periods in 30 days. Stage codes seen: 1 (233), 3 (22), 2 (5). Gadgetbridge only names 6/7 |
+| `sleep` | 97 basic records / 260 periods in 30 days, but they are not sleep: the type codes are 1 (232 periods), 3 (22), 2 (10), 0 (2) and 4 (1), none starts between 00:00 and 06:00, and 263 of 267 are under 30 minutes. Gadgetbridge names only 6/7 as sleep. The real nights are the 43 dictionary entries in `files`, all from June |
 | `workouts` | 43 workouts in 30 days, `newSteps = true`. A 21.3 km run: `maxMET` 969101 → **VO₂max 51.76 ml/kg/min** |
 | `alarms` | 0 event alarms; smart alarm not advertised |
 | `watchfaces` | 19 installed faces plus display names |
@@ -40,9 +40,18 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 3. **`17/07` for a very wide window returns `0x0001E079`.** Treated as "no workouts" and windows
    are split for the count; the list reader splits too.
 4. **The dictionary sleep file can be stale.** With a `since` of 1970 the watch returned only 43
-   entries from months earlier; the recent nights live in `07/0D`. Both sources are kept.
-5. **Basic sleep stage codes differ.** This firmware uses 1/2/3 (and TruSleep status 5) rather
-   than Gadgetbridge's 6/7, with no upstream mapping; the JSON keeps `typeCode`.
+   entries from June; no recent night is in the dictionary. The `07/0D` periods that cover recent
+   days are daytime watch states, not sleep (quirk 5), so recent nights have no source at all. Both
+   data sources are still kept.
+5. **Only type codes 6 and 7 are sleep.** The basic `07/0D` records on this firmware carry type
+   codes 1 (232 periods), 3 (22), 2 (10), 0 (2) and 4 (1) over 8 days. None of them starts between
+   00:00 and 06:00 and 263 of 267 are under 30 minutes, so they are short daytime watch states, not
+   sleep stages. Gadgetbridge names only `0x06` (`LIGHT_SLEEP`) and `0x07` (`DEEP_SLEEP`) and maps
+   every other raw type to `ActivityKind.UNKNOWN` (`devices/huawei/HuaweiSampleProvider.java`,
+   `RawTypes` and `normalizeType`). The real nights are the TruSleep dictionary entries in `files`,
+   all from June, which is what Huawei Health shows as the last tracked sleep. The JSON keeps every
+   period with its raw `typeCode`, but every sleep total, night and "last sleep" uses only 6/7
+   (`huawei_proto::codec::sleep::is_sleep`).
 6. **P2P acks are not data.** The watch answers a dictionary request with `cmd 3` code `0xCF`,
    then sends `cmd 2` data only if it has any. An ack alone is reported as `empty`.
 7. **PDR for an old workout seemed to lack a file id** — **not reproduced after 2026-11-22**: with

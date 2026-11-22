@@ -1,8 +1,8 @@
 /**
- * Hypnogram: one row per raw stage code, time across. Values stay raw where the firmware's code is
- * not documented (`Code 1`, `Code 2`, `Code 3`), and only 6/7 carry names, exactly as
- * `docs/data/sleep.md` describes. Breaks between runs are nights' unlabelled awake gaps, not a
- * stage this firmware reports.
+ * Hypnogram: one row per stage, time across. Labels come from `stageLabel`: light and deep for the
+ * basic periods (only 6/7 are sleep, `docs/data/sleep.md`) and Gadgetbridge's names for the
+ * TruSleep dictionary's numbers (`light`, `REM`, `deep`, `awake`, `nap`). Breaks between runs are
+ * the night's unlabelled awake gaps, not a stage this firmware reports.
  */
 
 import { formatDuration, isoClock } from "../../data/format";

@@ -400,6 +400,21 @@ export interface SyncRun {
   note: string | null;
 }
 
+/**
+ * The last finished run of one area, from the store.
+ *
+ * Unlike `SyncRun`, which only covers the newest runs, this survives any number of syncs: the sleep
+ * and workouts screens use it to tell "never synced" from "synced, but empty".
+ */
+export interface AreaSyncStatus {
+  area: AreaId;
+  label: string;
+  finishedAt: IsoInstant | null;
+  outcome: "ok" | "skipped" | "error" | null;
+  records: number | null;
+  message: string | null;
+}
+
 /* ------------------------------------------------------------------- trace */
 
 export type TraceDirection = "out" | "in" | "event";
