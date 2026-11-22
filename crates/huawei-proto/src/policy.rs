@@ -462,6 +462,13 @@ fn area_rows(area: Area) -> &'static [PolicyRow] {
     const FILES: &[PolicyRow] = &[
         row(0x01, 0x31, HOST, "docs/data/files.md settingRelated gate"),
         row(0x01, 0x31, WATCH, "docs/data/files.md settingRelated reply"),
+        row(
+            0x17,
+            0x07,
+            HOST,
+            "docs/data/files.md workout list for <n>_gps.bin / <n>_pdr.bin (HuaweiFileReader)",
+        ),
+        row(0x17, 0x07, WATCH, "docs/data/files.md workout list reply"),
         row(0x2c, 0x01, HOST, "docs/data/files.md init 2C/01"),
         row(0x2c, 0x03, HOST, "docs/data/files.md info 2C/03"),
         row(0x2c, 0x04, HOST, "docs/data/files.md block 2C/04"),
