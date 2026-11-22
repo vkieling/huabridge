@@ -8,6 +8,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
 import { addDays, formatAlarmTime, formatDayLong, isoDateOf } from "../data/format";
@@ -48,7 +49,7 @@ export default function Settings() {
       <div className="notice notice-warning" style={{ marginBottom: 20 }}>
         <div>
           <strong>Writes not yet supported for this model.</strong> Every watch control below is disabled. The app can show an alarm,
-          a watchface and the music storage, but cannot change them.
+          a watchface and the apps installed, but cannot change them.
         </div>
       </div>
 
@@ -85,6 +86,11 @@ export default function Settings() {
                   {group.id === "apps" ? (
                     <p className="settings-desc">
                       Installed: {device.data.apps.map((app) => `${app.name} ${app.version}`).join(", ") || "none read"}
+                      <br />
+                      Music storage has its own screen:{" "}
+                      <Link className="link" to="/music">
+                        Open Music
+                      </Link>
                     </p>
                   ) : null}
                 </div>

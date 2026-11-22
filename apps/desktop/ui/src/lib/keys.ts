@@ -16,6 +16,7 @@ export const keys = {
   workout: (id: string) => ["workout", id] as const,
   device: ["device"] as const,
   capabilities: ["capabilities"] as const,
+  music: ["music"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   trace: ["trace"] as const,
 };

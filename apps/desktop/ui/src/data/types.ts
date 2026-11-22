@@ -292,6 +292,33 @@ export interface WatchAppInfo {
   sizeKb: number;
 }
 
+/** One track stored on the watch. */
+export interface MusicTrackInfo {
+  /** Index the watch assigned the track. */
+  index: number | null;
+  title: string;
+  artist: string;
+  /** File name on the watch. */
+  file: string;
+}
+
+/** Everything the Music screen prints. */
+export interface MusicLibrary {
+  tracks: MusicTrackInfo[];
+  playlists: { name: string; tracks: number }[];
+  /** Audio formats the watch accepts, named from the capability bitmap. */
+  formats: string[];
+  /** Maximum number of tracks the watch accepts. */
+  maxTracks: number | null;
+  /** Free space in kilobytes, when reported. */
+  availableSpaceKb: number | null;
+  /** Number of track pages the watch announced. */
+  frameCount: number;
+  /** False means the music area was never read, not that the watch is empty. */
+  synced: boolean;
+  readAt: IsoInstant;
+}
+
 export interface AlarmInfo {
   index: number;
   enabled: boolean;

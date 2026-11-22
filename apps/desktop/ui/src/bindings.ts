@@ -116,6 +116,16 @@ export const commands = {
 	 *  [`CommandError::NotRead`] before the first capability read.
 	 */
 	capabilities: (options?: InvokeOptions) => __TAURI_INVOKE<CapabilityReport>("capabilities", undefined, options),
+	/**
+	 *  The Music screen's stored capabilities, tracks and playlists.
+	 *
+	 *  A missing music cache file is not an error: `synced` is false so the screen can offer a sync.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Cache`] when the cached music document cannot be read or parsed.
+	 */
+	music: (options?: InvokeOptions) => __TAURI_INVOKE<MusicLibrary>("music", undefined, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -221,20 +231,22 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+/**  The credential file could not be opened. */
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  Pairing is unavailable in demo mode. */
@@ -242,17 +254,17 @@ export type CommandError =
 /**  A sync is already running. */
 "SyncAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -497,6 +509,26 @@ export type HrRange = {
 	max: number,
 };
 
+/**  Everything the Music screen prints. */
+export type MusicLibrary = {
+	/**  Stored tracks. */
+	tracks: MusicTrackInfo[],
+	/**  Playlists and their track counts. */
+	playlists: PlaylistInfo[],
+	/**  Audio formats the watch accepts, named from the capability bitmap. */
+	formats: string[],
+	/**  Maximum number of tracks the watch accepts. */
+	maxTracks: number | null,
+	/**  Free space in kilobytes, when reported. */
+	availableSpaceKb: number | null,
+	/**  Number of track pages the watch announced. */
+	frameCount: number,
+	/**  Whether the music area has been read. False means "not synced", not "empty". */
+	synced: boolean,
+	/**  When the music area was read. */
+	readAt: string,
+};
+
 /**  Music storage on the watch. */
 export type MusicStorage = {
 	/**  Number of stored tracks. */
@@ -505,6 +537,18 @@ export type MusicStorage = {
 	playlists: PlaylistInfo[],
 	/**  Free space in kilobytes. */
 	availableSpaceKb: number,
+};
+
+/**  One track stored on the watch. */
+export type MusicTrackInfo = {
+	/**  Index the watch assigned the track. */
+	index: number | null,
+	/**  Title. */
+	title: string,
+	/**  Artist. */
+	artist: string,
+	/**  File name on the watch. */
+	file: string,
 };
 
 /**  What pairing produced. */

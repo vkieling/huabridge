@@ -35,8 +35,8 @@ use huawei_transport::Discovery as _;
 
 use dto::{
     CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus, DeviceInfo,
-    DeviceSummary, PairOutcome, PairProgress, SleepNight, SyncProgress, SyncRequest, SyncRun,
-    SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
+    DeviceSummary, MusicLibrary, PairOutcome, PairProgress, SleepNight, SyncProgress, SyncRequest,
+    SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
 };
 use error::CommandResult;
 use pair::{PairObserver, pair as run_pair};
@@ -321,6 +321,21 @@ fn capabilities(state: State<'_, Arc<AppState>>) -> CommandResult<CapabilityRepo
     queries::capability_report(&cache)
 }
 
+/// The Music screen's stored capabilities, tracks and playlists.
+///
+/// A missing music cache file is not an error: `synced` is false so the screen can offer a sync.
+///
+/// # Errors
+///
+/// [`CommandError::Cache`] when the cached music document cannot be read or parsed.
+#[tauri::command]
+#[specta::specta]
+fn music(state: State<'_, Arc<AppState>>) -> CommandResult<MusicLibrary> {
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address)?;
+    queries::music_library(&cache)
+}
+
 /* --------------------------------------------------------------- diagnostics */
 
 /// Trace lines newer than `after_seq`.
@@ -415,6 +430,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             workout,
             device_info,
             capabilities,
+            music,
             trace_events,
             pair,
         ])

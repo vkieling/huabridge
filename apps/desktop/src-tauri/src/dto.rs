@@ -635,6 +635,46 @@ pub struct PlaylistInfo {
     pub tracks: u32,
 }
 
+/// One track stored on the watch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicTrackInfo {
+    /// Index the watch assigned the track.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub index: Option<i64>,
+    /// Title.
+    pub title: String,
+    /// Artist.
+    pub artist: String,
+    /// File name on the watch.
+    pub file: String,
+}
+
+/// Everything the Music screen prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicLibrary {
+    /// Stored tracks.
+    pub tracks: Vec<MusicTrackInfo>,
+    /// Playlists and their track counts.
+    pub playlists: Vec<PlaylistInfo>,
+    /// Audio formats the watch accepts, named from the capability bitmap.
+    pub formats: Vec<String>,
+    /// Maximum number of tracks the watch accepts.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub max_tracks: Option<i64>,
+    /// Free space in kilobytes, when reported.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub available_space_kb: Option<i64>,
+    /// Number of track pages the watch announced.
+    #[specta(type = specta_typescript::Number)]
+    pub frame_count: i64,
+    /// Whether the music area has been read. False means "not synced", not "empty".
+    pub synced: bool,
+    /// When the music area was read.
+    pub read_at: String,
+}
+
 /// Contact capacity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

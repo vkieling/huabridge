@@ -17,6 +17,7 @@ import type {
   IsoInstant,
   MetricId,
   MetricSeries,
+  MusicLibrary,
   PairOutcome,
   PairProgress,
   RangeKey,
@@ -69,6 +70,8 @@ export interface DataSource {
   /* watch */
   deviceInfo(): Promise<DeviceInfo>;
   capabilities(): Promise<CapabilityReport>;
+  /** Stored music: capabilities, tracks and playlists. */
+  music(): Promise<MusicLibrary>;
 
   /* diagnostics */
   traceEvents(afterSeq: number): Promise<TraceEvent[]>;

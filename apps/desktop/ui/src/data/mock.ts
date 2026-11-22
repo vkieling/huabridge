@@ -34,6 +34,7 @@ import type {
   IsoDate,
   IsoInstant,
   MetricId,
+  MusicLibrary,
   PairOutcome,
   PairProgress,
   RangeKey,
@@ -610,16 +611,34 @@ const WATCH_SETTINGS: WatchSettingGroup[] = [
   },
   {
     id: "apps",
-    title: "Music and apps",
-    description: "On-watch storage, not the phone's library.",
+    title: "Apps and contacts",
+    description: "On-watch storage, not the phone's library. Music has its own screen.",
     rows: [
-      { label: "Music", value: "0 tracks, 1 playlist" },
-      { label: "Music space", value: "4.1 MB of 4.2 MB free" },
       { label: "Apps", value: "Calendar, Weather" },
       { label: "Contacts", value: "Not supported by this watch" },
     ],
   },
 ];
+
+/** Stored music for the Music screen; the tracks and playlists are invented. */
+const MUSIC: MusicLibrary = {
+  tracks: [
+    { index: 0, title: "Glass Harbour", artist: "Neon Ferry", file: "glass_harbour.mp3" },
+    { index: 1, title: "Low Tide", artist: "Neon Ferry", file: "low_tide.mp3" },
+    { index: 2, title: "Paper Lanterns", artist: "Field Notes", file: "paper_lanterns.mp3" },
+    { index: 3, title: "Northbound", artist: "Field Notes", file: "northbound.mp3" },
+  ],
+  playlists: [
+    { name: "Morning", tracks: 2 },
+    { name: "Long run", tracks: 3 },
+  ],
+  formats: ["mp3", "aac", "wav", "flac"],
+  maxTracks: 200,
+  availableSpaceKb: 4_198,
+  frameCount: 4,
+  synced: true,
+  readAt: MOCK_NOW,
+};
 
 const DEVICE: DeviceInfo = {
   deviceId: "dev-fit4-01",
@@ -644,7 +663,7 @@ const DEVICE: DeviceInfo = {
     { name: "Calendar", version: "1.0.4", sizeKb: 212 },
     { name: "Weather", version: "2.3.1", sizeKb: 486 },
   ],
-  music: { tracks: 0, playlists: [{ name: "Morning", tracks: 0 }], availableSpaceKb: 4_198 },
+  music: { tracks: 4, playlists: MUSIC.playlists, availableSpaceKb: 4_198 },
   contacts: { supported: false, capacity: null },
   alarms: ALARMS,
   smartAlarmSupported: false,
@@ -1242,6 +1261,24 @@ export const mockSource: DataSource = {
       return { ...CAPABILITIES, rows: [], services: [], expandedBits: [] };
     }
     return CAPABILITIES;
+  },
+
+  async music() {
+    await latency();
+    failIfAsked("The music list");
+    if (emptyIfAsked()) {
+      return {
+        tracks: [],
+        playlists: [],
+        formats: [],
+        maxTracks: null,
+        availableSpaceKb: null,
+        frameCount: 0,
+        synced: false,
+        readAt: MOCK_NOW,
+      };
+    }
+    return MUSIC;
   },
 
   async traceEvents(afterSeq) {

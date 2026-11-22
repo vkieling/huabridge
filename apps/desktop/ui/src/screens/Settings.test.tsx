@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { DemoStatus } from "../data/types";
+import type { DemoStatus, DeviceInfo } from "../data/types";
 import { keys } from "../lib/keys";
 import Settings from "./Settings";
 
@@ -21,11 +21,41 @@ const DEMO: DemoStatus = {
   directory: "/tmp/huawei-desktop-demo-example",
 };
 
-function render(status?: DemoStatus): string {
+const DEVICE: DeviceInfo = {
+  deviceId: "dev-fit4-01",
+  productModel: "Watch Fit 4",
+  firmware: "20.0.0.58(C00M01)",
+  hardware: "FT4-A",
+  packageName: "com.huawei.health.watch.fit4",
+  region: "Europe",
+  serialMasked: "FF:FF:FF:xx:xx:xx",
+  batteryPercent: 93,
+  charging: false,
+  serviceCount: 27,
+  watchfaces: [],
+  apps: [{ name: "Calendar", version: "1.0.4", sizeKb: 212 }],
+  music: { tracks: 0, playlists: [], availableSpaceKb: 0 },
+  contacts: { supported: false, capacity: null },
+  alarms: [],
+  smartAlarmSupported: false,
+  wearStatus: "On the wrist",
+  settings: [
+    {
+      id: "apps",
+      title: "Apps and contacts",
+      description: "On-watch storage, not the phone's library. Music has its own screen.",
+      rows: [{ label: "Apps", value: "1 installed" }],
+    },
+  ],
+  readAt: "2026-11-22T16:38:00+01:00",
+};
+
+function render(status?: DemoStatus, device?: DeviceInfo): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   if (status) client.setQueryData(keys.demo, status);
+  if (device) client.setQueryData(keys.device, device);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -61,5 +91,14 @@ describe("Settings data source panel", () => {
 
     expect(markup).toContain("Reading the source…");
     expect(markup).toContain("disabled");
+  });
+
+  it("leaves music out of the watch settings and links to its screen", () => {
+    const markup = render(LIVE, DEVICE);
+
+    expect(markup).toContain("Apps and contacts");
+    expect(markup).toContain('href="/music"');
+    expect(markup).not.toContain("Music and apps");
+    expect(markup).not.toContain("Music space");
   });
 });

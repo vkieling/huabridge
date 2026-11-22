@@ -1027,15 +1027,7 @@ pub fn device_info(
         .and_then(|record| record.serial.clone())
         .or_else(|| text(&product, "serialNumber"))
         .unwrap_or_default();
-    let settings = settings_groups(
-        &product,
-        &watchfaces,
-        &apps,
-        &music,
-        &contacts,
-        &alarms,
-        &expanded,
-    );
+    let settings = settings_groups(&product, &watchfaces, &apps, &contacts, &alarms, &expanded);
     Ok(DeviceInfo {
         device_id: device.to_owned(),
         product_model: model,
@@ -1166,6 +1158,68 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
     })
 }
 
+/// The Music screen's data: capabilities, tracks and playlists.
+///
+/// `synced` distinguishes "the music area was never read" from "the watch stores nothing", because
+/// the Fit 4 legitimately reports zero tracks.
+///
+/// # Errors
+///
+/// A cache read or parse failure.
+pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
+    let read_at = time::now_iso();
+    let Some(value) = cached(cache, "music")? else {
+        return Ok(MusicLibrary {
+            tracks: Vec::new(),
+            playlists: Vec::new(),
+            formats: Vec::new(),
+            max_tracks: None,
+            available_space_kb: None,
+            frame_count: 0,
+            synced: false,
+            read_at,
+        });
+    };
+    let read: MusicRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
+        area: "music".to_owned(),
+        detail: error.to_string(),
+    })?;
+    let MusicRead {
+        capabilities,
+        frame_count,
+        tracks,
+        playlists,
+    } = read;
+    Ok(MusicLibrary {
+        tracks: tracks
+            .into_iter()
+            .map(|track| MusicTrackInfo {
+                index: track.index.and_then(|value| i64::try_from(value).ok()),
+                title: track.title.unwrap_or_default(),
+                artist: track.artist.unwrap_or_default(),
+                file: track.file.unwrap_or_default(),
+            })
+            .collect(),
+        playlists: playlists
+            .into_iter()
+            .map(|playlist| PlaylistInfo {
+                name: playlist.name.unwrap_or_else(|| "Playlist".to_owned()),
+                tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
+            })
+            .collect(),
+        formats: capabilities.formats.unwrap_or_default(),
+        max_tracks: capabilities
+            .max_music_count
+            .and_then(|value| i64::try_from(value).ok()),
+        available_space_kb: capabilities
+            .available_space
+            .and_then(|value| i64::try_from(value / 1024).ok()),
+        frame_count: i64::try_from(frame_count).unwrap_or(i64::MAX),
+        synced: true,
+        read_at,
+    })
+}
+
 fn contacts(cache: &AreaCache) -> CommandResult<ContactsInfo> {
     let Some(value) = cached(cache, "contacts")? else {
         return Ok(ContactsInfo {
@@ -1225,7 +1279,6 @@ fn settings_groups(
     product: &Value,
     watchfaces: &[WatchfaceInfo],
     apps: &[WatchAppInfo],
-    music: &MusicStorage,
     contacts: &ContactsInfo,
     alarms: &[AlarmInfo],
     expanded: &BTreeMap<String, bool>,
@@ -1284,14 +1337,10 @@ fn settings_groups(
         },
         WatchSettingGroup {
             id: "apps".to_owned(),
-            title: "Music and apps".to_owned(),
-            description: "On-watch storage, not the phone's library.".to_owned(),
+            title: "Apps and contacts".to_owned(),
+            description: "On-watch storage, not the phone's library. Music has its own screen."
+                .to_owned(),
             rows: vec![
-                device("Music", format!("{} tracks", music.tracks)),
-                device(
-                    "Music space",
-                    format!("{} KB free", music.available_space_kb),
-                ),
                 device("Apps", format!("{} installed", apps.len())),
                 device(
                     "Contacts",

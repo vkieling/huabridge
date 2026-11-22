@@ -24,6 +24,7 @@ import type {
   IsoInstant,
   MetricId,
   MetricSeries,
+  MusicLibrary,
   PairOutcome,
   PairProgress,
   RangeKey,
@@ -249,6 +250,10 @@ export const tauriSource: DataSource = {
 
   async capabilities(): Promise<CapabilityReport> {
     return call(commands.capabilities());
+  },
+
+  async music(): Promise<MusicLibrary> {
+    return call(commands.music());
   },
 
   async traceEvents(afterSeq: number): Promise<TraceEvent[]> {
