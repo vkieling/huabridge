@@ -108,6 +108,7 @@ Usage:
   huawei-fit scan [--timeout seconds] [--json]
   huawei-fit services --device <address> [--timeout seconds] [--json]
   huawei-fit probe --device <address> [--timeout seconds] [--capture path] [--json]
+  huawei-fit music upload <file> --device <address> --confirm-upload [--title title] [--artist artist] [--json]
 
 Offline:
   --sim <scenario>       use the virtual Watch Fit 4 (default: default)
@@ -121,6 +122,7 @@ The Huawei user ID is read from HUAWEI_USER_ID (environment, else the nearest .e
 pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
 diagnose reads only state macOS already has. HUAWEI_FIT_TRACE=1 prints a redacted wire trace.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.
+music upload writes one audio file to the watch's music storage; nothing else is written.
 Dates accept YYYY-MM-DD, ISO 8601, or a day offset such as 7d.
 Cancel any unexpected pairing/transfer/reset prompt.
 ",
@@ -146,6 +148,7 @@ mod tests {
             "scan",
             "services",
             "probe",
+            "music upload",
         ] {
             assert!(text.contains(command), "missing {command}");
         }

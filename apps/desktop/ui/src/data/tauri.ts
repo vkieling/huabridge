@@ -110,6 +110,7 @@ function toUploadProgress(progress: WireUploadProgress): MusicUploadProgress {
     stage: progress.stage as MusicUploadProgress["stage"],
     sent: progress.sent,
     total: progress.total,
+    elapsedMs: progress.elapsedMs,
     fraction: progress.fraction ?? 0,
   };
 }

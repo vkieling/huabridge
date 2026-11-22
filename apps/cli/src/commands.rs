@@ -21,7 +21,8 @@ use huawei_session::channel::{Channel, Request};
 use huawei_session::connect::{ProgressEvent, ProgressSink};
 use huawei_session::credentials::CredentialLifecycle;
 use huawei_session::fetch::{
-    AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, fetch_areas,
+    AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
+    fetch_areas,
 };
 use huawei_store::credential_file::FileCredentialStore;
 
@@ -455,17 +456,7 @@ pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Resul
     let mut progress = StderrFetchProgress;
     let report = fetch_areas(&mut opener, &areas, &options, &mut progress).await;
 
-    let violations = opener.violations();
-    if !violations.is_empty() {
-        let commands: Vec<String> = violations
-            .iter()
-            .map(|(service, command)| format!("{service:02x}/{command:02x}"))
-            .collect();
-        return Err(CliError::failure(format!(
-            "the simulator refused a command the policy does not allow: {}",
-            commands.join(", ")
-        )));
-    }
+    check_sim_policy(&opener)?;
 
     store.write_raw(&run_directory, &report.raw_files)?;
 
@@ -485,6 +476,206 @@ pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Resul
         println!("{}", summary(&output));
     }
     Ok(())
+}
+
+/// Options of one `music upload` command.
+#[derive(Debug, Clone)]
+pub struct MusicUploadArgs {
+    /// Audio file to upload.
+    pub file: PathBuf,
+    /// `--title`.
+    pub title: Option<String>,
+    /// `--artist`.
+    pub artist: Option<String>,
+    /// `--confirm-upload`.
+    pub confirm_upload: bool,
+}
+
+/// `music upload`: send one audio file to the watch, traced step by step.
+///
+/// The upload is the watch-driven `28/02`–`28/08` sequence of `docs/data/music-upload.md`. This
+/// command is the traced live run the diagnostics lane needs: it reads the `25/04` capabilities and
+/// the stored tracks first, applies the same pre-upload check as the desktop
+/// ([`huawei_session::music_upload::upload_problem`]), then opens a second, upload-only session and
+/// prints every progress event the watch causes.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] without `--confirm-upload` or a file name; [`CliError::Failure`] when the
+/// file cannot be read, the credential is missing, the capabilities cannot be read, the check
+/// refuses the file or the upload fails.
+pub async fn music_upload(
+    backend: &mut Backend,
+    args: &MusicUploadArgs,
+    json: bool,
+) -> Result<(), CliError> {
+    if !args.confirm_upload {
+        return Err(CliError::usage(
+            "music upload writes to the watch's music storage; re-run with --confirm-upload",
+        ));
+    }
+    let data = std::fs::read(&args.file).map_err(|error| {
+        CliError::failure(format!(
+            "the file {} could not be read: {error}",
+            args.file.display()
+        ))
+    })?;
+    let file_name = args
+        .file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            CliError::usage(format!(
+                "{} has no file name the watch can store",
+                args.file.display()
+            ))
+        })?;
+    let title = args
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| file_stem(&file_name));
+    let artist = args
+        .artist
+        .as_deref()
+        .map(str::trim)
+        .filter(|artist| !artist.is_empty())
+        .unwrap_or("Unknown artist")
+        .to_owned();
+
+    // Uploading needs an authenticated session; like `fetch`, this never binds or finishes a bind.
+    let resolved = resolve_account()?;
+    let lifecycle = CredentialLifecycle::new(backend.store());
+    match lifecycle.verified_credential(resolved.account.id(), Some(backend.address())) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(credential_required()),
+        Err(error) => return Err(CliError::failure(error.to_string())),
+    }
+
+    let profile = backend.prepare_session().await?;
+    let capabilities = read_capabilities(backend, &resolved.account, &profile).await?;
+    let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
+    if let Some(problem) =
+        huawei_session::music_upload::upload_problem(&file_name, size, &capabilities)
+    {
+        return Err(CliError::failure(problem));
+    }
+
+    eprintln!(
+        "This writes to your watch: uploads {file_name} ({} KB).",
+        size.saturating_add(1023) / 1024
+    );
+    let started = std::time::Instant::now();
+    let mut connected = backend.open_upload(&resolved.account, &profile).await?;
+    let metadata = huawei_session::music_upload::MusicUploadMetadata {
+        file_name: file_name.clone(),
+        title: title.clone(),
+        artist: artist.clone(),
+    };
+    let mut progress = |event: huawei_session::music_upload::UploadProgress| {
+        let transfer = event.transfer();
+        eprintln!(
+            "… {} {} ({:.1} KB/s)",
+            event.stage.as_str(),
+            transfer,
+            transfer.kibibytes_per_second()
+        );
+    };
+    let outcome = huawei_session::music_upload::upload_music(
+        &mut connected.session,
+        &data,
+        &metadata,
+        &mut progress,
+    )
+    .await
+    .map_err(|error| CliError::failure(error.description()))?;
+    connected.session.close().await;
+
+    let mut result = Map::new();
+    result.insert("fileName".to_owned(), Value::String(outcome.file_name));
+    result.insert("title".to_owned(), Value::String(outcome.title));
+    result.insert("artist".to_owned(), Value::String(outcome.artist));
+    result.insert("fileId".to_owned(), Value::from(outcome.file_id));
+    result.insert(
+        "songIndex".to_owned(),
+        outcome.song_index.map_or(Value::Null, Value::from),
+    );
+    result.insert("bytesSent".to_owned(), Value::from(outcome.bytes_sent));
+    result.insert(
+        "elapsedMs".to_owned(),
+        Value::from(u64::try_from(outcome.elapsed.as_millis()).unwrap_or(u64::MAX)),
+    );
+    let transfer = huawei_session::music_upload::TransferProgress {
+        sent: outcome.bytes_sent,
+        total: size,
+        elapsed: outcome.elapsed,
+    };
+    emit(&result, json, || {
+        println!("Uploaded {file_name}.");
+        println!(
+            "The watch stored \"{}\" by {}{}.",
+            title,
+            artist,
+            outcome
+                .song_index
+                .map(|index| format!(" as track {index}"))
+                .unwrap_or_default()
+        );
+        println!(
+            "{} bytes in {:.1} s ({:.1} KB/s, {:.1} s wall clock).",
+            outcome.bytes_sent,
+            outcome.elapsed.as_secs_f64(),
+            transfer.kibibytes_per_second(),
+            started.elapsed().as_secs_f64()
+        );
+    });
+    Ok(())
+}
+
+/// Reads the `25/04` capabilities and stored tracks on a fresh read-only session.
+async fn read_capabilities(
+    backend: &Backend,
+    account: &huawei_session::account::Account,
+    profile: &huawei_devices::profile::DeviceProfile,
+) -> Result<huawei_session::music_upload::UploadCapabilities, CliError> {
+    let mut opener = backend.opener(account.clone(), profile.clone())?;
+    let mut session = opener
+        .open(Area::Music)
+        .await
+        .map_err(|error| CliError::failure(error.to_string()))?;
+    let capabilities = huawei_session::music_upload::read_upload_capabilities(&mut session).await;
+    session.close().await;
+    check_sim_policy(&opener)?;
+    capabilities.map_err(|error| {
+        CliError::failure(format!(
+            "the watch's music capabilities could not be read: {error}"
+        ))
+    })
+}
+
+/// Fails when the simulator refused a host command the intent does not allow.
+fn check_sim_policy(opener: &crate::backend::CliOpener) -> Result<(), CliError> {
+    let violations = opener.violations();
+    if violations.is_empty() {
+        return Ok(());
+    }
+    let commands: Vec<String> = violations
+        .iter()
+        .map(|(service, command)| format!("{service:02x}/{command:02x}"))
+        .collect();
+    Err(CliError::failure(format!(
+        "the simulator refused a command the policy does not allow: {}",
+        commands.join(", ")
+    )))
+}
+
+/// The file name without its extension, or the whole name when it has none.
+fn file_stem(name: &str) -> String {
+    name.rsplit_once('.')
+        .map_or_else(|| name.to_owned(), |(stem, _)| stem.to_owned())
 }
 
 /// `credentials status`.

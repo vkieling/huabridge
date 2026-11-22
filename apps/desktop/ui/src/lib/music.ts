@@ -1,4 +1,14 @@
 /**
+ * Average upload rate in KB/s, from the bytes the watch accepted and the elapsed milliseconds.
+ *
+ * The unit is the same 1024-byte kilobyte the refusal text uses, so a rate and a size read alike.
+ */
+export function uploadRateKbPerSecond(sent: number, elapsedMs: number): number {
+  if (elapsedMs <= 0) return 0;
+  return sent / 1024 / (elapsedMs / 1000);
+}
+
+/**
  * The Music screen's copy of the pre-upload check.
  *
  * It mirrors `music_upload_problem` in `apps/desktop/src-tauri/src/lib.rs`, which runs before the

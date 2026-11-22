@@ -16,7 +16,7 @@ import { formatFixed, formatInt, formatRelative } from "../data/format";
 import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
 import { withWatchWrite } from "../lib/refresh";
-import { MUSIC_NOT_READ, musicUploadProblem } from "../lib/music";
+import { MUSIC_NOT_READ, musicUploadProblem, uploadRateKbPerSecond } from "../lib/music";
 import {
   EmptyState,
   ErrorBlock,
@@ -276,7 +276,13 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
     setUploading(true);
     setFailure(null);
     setResult(null);
-    setProgress({ stage: "announced", sent: 0, total: track.bytes.length, fraction: 0 });
+    setProgress({
+      stage: "announced",
+      sent: 0,
+      total: track.bytes.length,
+      elapsedMs: 0,
+      fraction: 0,
+    });
     try {
       const outcome = await withWatchWrite(queryClient, () =>
         dataSource.uploadMusic(
@@ -301,6 +307,7 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
   }
 
   const fraction = progress?.fraction ?? 0;
+  const rate = progress ? uploadRateKbPerSecond(progress.sent, progress.elapsedMs) : 0;
   const demoOn = demo.data?.enabled === true;
   const problem = chosen
     ? musicUploadProblem(chosen.name, chosen.bytes.length, library)
@@ -411,6 +418,7 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
               <span>
                 {formatInt(progress?.sent ?? 0)} /{" "}
                 {formatInt(progress?.total ?? chosen?.bytes.length ?? 0)}
+                {rate > 0 ? ` · ${rate.toFixed(1)} KB/s` : ""}
               </span>
             </div>
             <div

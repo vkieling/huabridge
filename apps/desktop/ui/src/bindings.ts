@@ -620,6 +620,8 @@ export type MusicUploadProgress = {
 	sent: number,
 	/**  File size in bytes. */
 	total: number,
+	/**  Milliseconds since the upload started; the screen derives the rate from this. */
+	elapsedMs: number,
 	/**  `sent / total`, between 0 and 1. */
 	fraction: number | null,
 };

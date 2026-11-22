@@ -692,6 +692,9 @@ pub struct MusicUploadProgress {
     /// File size in bytes.
     #[specta(type = specta_typescript::Number)]
     pub total: u32,
+    /// Milliseconds since the upload started; the screen derives the rate from this.
+    #[specta(type = specta_typescript::Number)]
+    pub elapsed_ms: u32,
     /// `sent / total`, between 0 and 1.
     pub fraction: f64,
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MusicLibrary } from "../data/types";
-import { MUSIC_NOT_READ, musicUploadProblem } from "./music";
+import { MUSIC_NOT_READ, musicUploadProblem, uploadRateKbPerSecond } from "./music";
 
 function library(): MusicLibrary {
   return {
@@ -64,5 +64,19 @@ describe("musicUploadProblem", () => {
     expect(musicUploadProblem("track.mp3", 1_000, { ...library(), synced: false })).toBe(
       MUSIC_NOT_READ,
     );
+  });
+});
+
+describe("uploadRateKbPerSecond", () => {
+  it("converts the bytes and elapsed milliseconds into KB/s", () => {
+    // 212,992 bytes in 10 s is 20.8 KB/s.
+    expect(uploadRateKbPerSecond(212_992, 10_000)).toBeCloseTo(20.8, 1);
+    expect(uploadRateKbPerSecond(1_024, 1_000)).toBeCloseTo(1, 5);
+  });
+
+  it("reports no rate before any time has passed", () => {
+    expect(uploadRateKbPerSecond(0, 0)).toBe(0);
+    expect(uploadRateKbPerSecond(4_096, 0)).toBe(0);
+    expect(uploadRateKbPerSecond(4_096, -1)).toBe(0);
   });
 });

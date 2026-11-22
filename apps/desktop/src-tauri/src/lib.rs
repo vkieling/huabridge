@@ -43,7 +43,7 @@ use error::{CommandError, CommandResult};
 use opener::WatchOpener;
 use pair::{PairObserver, pair as run_pair};
 use state::AppState;
-use sync::{SyncObserver, demo_store_is_empty, seed_demo, start_sync as run_sync};
+use sync::{SyncObserver, TraceEmitter, demo_store_is_empty, seed_demo, start_sync as run_sync};
 
 /// Liveness reply kept from Phase 0a, so an old bundle can prove the IPC path still works.
 #[derive(Debug, Clone, Serialize, Type)]
@@ -365,64 +365,41 @@ fn upload_allowed(demo: bool, confirmed: bool) -> bool {
 }
 
 /// Message when the music area has never been read, so the local check has no capabilities.
-pub const MUSIC_NOT_READ: &str =
-    "Sync the watch's music before uploading so its formats and free space are known.";
+pub use huawei_session::music_upload::MUSIC_NOT_READ;
+
+/// The capability values the shared pre-upload check needs, from the cached music library.
+///
+/// The check itself lives in `huawei_session::music_upload::upload_problem` so the CLI, this
+/// command and the screen's TypeScript copy give the same answer.
+#[must_use]
+fn upload_capabilities(library: &MusicLibrary) -> huawei_session::music_upload::UploadCapabilities {
+    huawei_session::music_upload::UploadCapabilities {
+        synced: library.synced,
+        formats: library.formats.clone(),
+        available_space_mb: library
+            .available_space_mb
+            .and_then(|value| u64::try_from(value).ok()),
+        max_tracks: library
+            .max_tracks
+            .and_then(|value| u64::try_from(value).ok()),
+        track_count: u64::try_from(library.tracks.len()).unwrap_or(u64::MAX),
+    }
+}
 
 /// The local pre-upload check Gadgetbridge performs before it opens a transfer.
 ///
 /// Port of `HuaweiInstallHandler.checkMediaCompatibility` and the `valid` test in
 /// `validateInstallation`: the file extension must be in the `25/04` format list, the file must fit
-/// the reported free space and the watch must have a free track slot. The message for an
-/// unsupported extension is the one the Music screen also prints. The free-space check is this
+/// the reported free space and the watch must have a free track slot. The free-space check is this
 /// port's own addition: `25/04` tag `02` is megabytes (`music_huawei_device_info`,
 /// "Watch storage: %2$d MB"), so the comparison scales it to bytes.
 #[must_use]
 fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary) -> Option<String> {
-    if !library.synced {
-        return Some(MUSIC_NOT_READ.to_owned());
-    }
-    let supported = library.formats.join(", ");
-    let Some(extension) = file_extension(file_name) else {
-        return Some(format!(
-            "This watch does not accept files without an extension (supported: {supported})"
-        ));
-    };
-    if !library
-        .formats
-        .iter()
-        .any(|format| format.eq_ignore_ascii_case(&extension))
-    {
-        return Some(format!(
-            "This watch does not accept {extension} files (supported: {supported})"
-        ));
-    }
-    if let Some(free_mb) = library.available_space_mb
-        && let Ok(free_mb) = u64::try_from(free_mb)
-        && file_size > free_mb.saturating_mul(1024).saturating_mul(1024)
-    {
-        let file_kb = file_size.saturating_add(1023) / 1024;
-        return Some(format!(
-            "This file is {file_kb} KB, larger than the watch's {free_mb} MB of free space."
-        ));
-    }
-    if let Some(max_tracks) = library.max_tracks
-        && let Ok(max_tracks) = u64::try_from(max_tracks)
-        && u64::try_from(library.tracks.len()).unwrap_or(u64::MAX) >= max_tracks
-    {
-        return Some(format!(
-            "This watch already stores its maximum of {max_tracks} tracks."
-        ));
-    }
-    None
-}
-
-/// Lower-case file extension, or `None` when the name has no usable one.
-fn file_extension(name: &str) -> Option<String> {
-    let (_, extension) = name.rsplit_once('.')?;
-    if extension.is_empty() || extension.contains('/') || extension.contains('\\') {
-        return None;
-    }
-    Some(extension.to_ascii_lowercase())
+    huawei_session::music_upload::upload_problem(
+        file_name,
+        file_size,
+        &upload_capabilities(library),
+    )
 }
 
 /// Uploads one music file to the watch, or to the simulator in demo mode.
@@ -487,26 +464,44 @@ async fn upload_music(
     let total = u32::try_from(data.len())
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
     let setup = state.session_setup(&address, &name)?;
+    // The upload reports into the Diagnostics trace ring like a sync does: one line for the
+    // session, one per connect stage, one per progress event and one for the failure or finish.
+    let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));
+    trace.event("music", "upload session requested");
     let mut opener = WatchOpener::new(setup);
-    let mut session = opener.open_upload().await?;
+    let mut session = match opener.open_upload().await {
+        Ok(session) => session,
+        Err(error) => {
+            trace.event("music", "the upload session could not be opened");
+            return Err(error.into());
+        }
+    };
+    for line in opener.take_traces() {
+        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+    }
     let metadata = huawei_session::music_upload::MusicUploadMetadata {
         file_name: file_name.clone(),
         title: title.clone(),
         artist: artist.clone(),
     };
     let mut progress = |event: huawei_session::music_upload::UploadProgress| {
-        let stage = match event.stage {
-            huawei_session::music_upload::UploadStage::Announced => "announced",
-            huawei_session::music_upload::UploadStage::Identified => "identified",
-            huawei_session::music_upload::UploadStage::Transferring => "transferring",
-            huawei_session::music_upload::UploadStage::Metadata => "metadata",
-            huawei_session::music_upload::UploadStage::Complete => "complete",
-        };
+        let transfer = event.transfer();
+        trace.event(
+            "music",
+            format!(
+                "{} {} ({:.1} KB/s)",
+                event.stage.as_str(),
+                transfer,
+                transfer.kibibytes_per_second()
+            ),
+        );
         let sent = u32::try_from(event.sent).unwrap_or(u32::MAX);
+        let elapsed_ms = u32::try_from(event.elapsed.as_millis()).unwrap_or(u32::MAX);
         let _ = MusicUploadProgress {
-            stage: stage.to_owned(),
+            stage: event.stage.as_str().to_owned(),
             sent,
             total,
+            elapsed_ms,
             fraction: if total == 0 {
                 1.0
             } else {
@@ -518,8 +513,15 @@ async fn upload_music(
     let outcome =
         huawei_session::music_upload::upload_music(&mut session, &data, &metadata, &mut progress)
             .await
-            .map_err(|error| CommandError::Upload(error.description()))?;
+            .map_err(|error| {
+                trace.event("music", format!("upload failed: {error}"));
+                CommandError::Upload(error.description())
+            })?;
     session.close().await;
+    trace.event(
+        "music",
+        format!("upload complete: {} bytes", outcome.bytes_sent),
+    );
     Ok(MusicUploadResult {
         file_name: outcome.file_name,
         title: outcome.title,

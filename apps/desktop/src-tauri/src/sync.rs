@@ -154,10 +154,7 @@ pub async fn start_sync(
             .with_pause(LIVE_AREA_PAUSE)
             .with_session_budget(Some(huawei_session::LIVE_SESSION_BUDGET))
     };
-    let trace = Arc::new(TraceEmitter {
-        state: Arc::clone(&state),
-        observer: Arc::clone(&observer),
-    });
+    let trace = Arc::new(TraceEmitter::new(Arc::clone(&state), Arc::clone(&observer)));
 
     let areas_state = Arc::new(Mutex::new(
         areas
@@ -486,13 +483,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Publishes redacted trace lines to the state ring and the frontend.
-struct TraceEmitter {
+///
+/// Sync, pairing's progress path and the music upload all publish through it, so the diagnostics
+/// ring sees the same lines whichever command is running.
+pub(crate) struct TraceEmitter {
     state: Arc<AppState>,
     observer: Arc<dyn SyncObserver>,
 }
 
 impl TraceEmitter {
-    fn event(&self, area: &str, label: impl Into<String>) {
+    /// Wraps the state ring and the frontend observer.
+    pub(crate) fn new(state: Arc<AppState>, observer: Arc<dyn SyncObserver>) -> Self {
+        Self { state, observer }
+    }
+
+    /// Publishes one local event line.
+    pub(crate) fn event(&self, area: &str, label: impl Into<String>) {
         let event = self.state.push_trace(crate::state::TraceLine {
             direction: TraceDirection::Event,
             area,
@@ -506,7 +512,8 @@ impl TraceEmitter {
         self.observer.trace(&event);
     }
 
-    fn connect_trace(&self, area: &str, event: &huawei_session::connect::ProgressEvent) {
+    /// Publishes one connect-stage line.
+    pub(crate) fn connect_trace(&self, area: &str, event: &huawei_session::connect::ProgressEvent) {
         use huawei_session::connect::ProgressEvent;
         let label = match event {
             ProgressEvent::Started(stage) => Some(format!("{} started", stage.as_str())),

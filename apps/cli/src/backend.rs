@@ -432,6 +432,63 @@ impl Backend {
         }
     }
 
+    /// Opens the one upload session `music upload` uses.
+    ///
+    /// The session's intent is [`SessionIntent::UploadMusic`], so `huawei_proto::policy` allows only
+    /// the `28`/`25/09` traffic of an upload even though the capabilities read ran on its own
+    /// session. On `--sim` the virtual watch is narrowed to `Intent::UploadMusic` as well; the
+    /// virtual watch keeps its own upload state, so it must be a fresh instance.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Failure`] when the helper cannot start or open the link, or the handshake fails.
+    pub async fn open_upload(
+        &self,
+        account: &Account,
+        profile: &DeviceProfile,
+    ) -> Result<Connected, CliError> {
+        let options = ConnectOptions::new(SessionIntent::UploadMusic, &SystemClock)
+            .with_device_address(&self.address)
+            .with_timeout(self.timeout)
+            .with_overall_timeout(overall_timeout(self.timeout))
+            .with_request_spacing(if self.is_sim() {
+                Duration::ZERO
+            } else {
+                LIVE_REQUEST_SPACING
+            });
+        match &self.kind {
+            Kind::Sim { scenario, replay } => {
+                let config = sim_config(*scenario, replay.as_ref())
+                    .with_intent(huawei_proto::policy::Intent::UploadMusic);
+                let (transport, _watch) = SimTransport::start(config)
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let session = connect_with(transport, profile, &self.store, account, options)
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                Ok(Connected {
+                    session,
+                    _helper: None,
+                })
+            }
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let transport = helper
+                    .open(OpenOptions::new(self.address.clone(), self.timeout))
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let session = connect_with(transport, profile, &self.store, account, options)
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                Ok(Connected {
+                    session,
+                    _helper: Some(helper),
+                })
+            }
+        }
+    }
+
     /// Builds the per-area opener `fetch` uses.
     ///
     /// # Errors
