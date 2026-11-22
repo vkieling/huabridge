@@ -84,7 +84,7 @@ describe("tauriSource", () => {
         heartRateAvg: null,
         restingHeartRate: null,
         stressAvg: null,
-        spo2Avg: 0,
+        spo2Avg: null,
         sleepScore: null,
       },
     ]);

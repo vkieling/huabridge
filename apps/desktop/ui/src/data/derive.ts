@@ -33,7 +33,8 @@ export interface DayMetric {
   /** Null when the watch recorded no resting value that day. */
   restingHeartRate: number | null;
   stressAvg: number | null;
-  spo2Avg: number;
+  /** Null when the day had no SpO₂ sample; means skip it instead of counting a zero. */
+  spo2Avg: number | null;
   sleepScore: number | null;
 }
 

@@ -107,7 +107,8 @@ export interface DaySummary {
   };
   /** Null when the watch's stress file was not parsed; never a fabricated zero. */
   stress: { avg: number; max: number; level: "low" | "normal" | "high" } | null;
-  spo2: { avg: number; min: number; latest: number };
+  /** Null when the day has no SpO₂ sample; the card prints — rather than 0 %. */
+  spo2: { avg: number | null; min: number | null; latest: number | null };
   sleep: SleepNightSummary | null;
   batteryPercent: number | null;
   lastSyncAt: IsoInstant | null;
