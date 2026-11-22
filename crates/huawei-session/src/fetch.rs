@@ -6,6 +6,12 @@
 //! (`0x000186A4`), so `fetch` opens one authenticated connection per area with a short pause
 //! between them."
 //!
+//! The development Fit 4 also ends a connection on a wall-clock limit (26–30 s). Activity, sleep
+//! and workouts keep a resume state across connections: a live run gives each connection a
+//! [`LIVE_SESSION_BUDGET`] and, when the budget or the watch ends it, reconnects and continues at
+//! the first item that was not read. Progress is measured by the state's `completed()` count; a
+//! connection that makes no progress is retried once before the area fails.
+//!
 //! Safety rules carried over from the Swift CLI:
 //!
 //! - `fetch` never binds and never submits the account: every session must be opened with
@@ -13,8 +19,8 @@
 //!   the read-only intent for that area.
 //! - One area's failure never stops the run; [`AreaOutcome`] carries `error` and `skipped` per area.
 //! - `files` runs last.
-//! - If an area still hits `0x000186A4`, the fetcher closes the connection, opens a fresh one and
-//!   retries that area once before reporting the error.
+//! - If an area still hits `0x000186A4`, a broken link or a spent budget, the fetcher closes the
+//!   connection, opens a fresh one and resumes the area. Non-resumable areas are retried once.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -27,11 +33,25 @@ use tokio::time::sleep;
 use huawei_proto::codec::workout::WorkoutNumbers;
 use huawei_proto::policy::Area;
 
-use crate::areas::{self, AreaError, ReaderOptions};
+use crate::areas::activity::ActivityResume;
+use crate::areas::sleep::SleepResume;
+use crate::areas::workouts::WorkoutsResume;
+use crate::areas::{self, AreaError, ConnectionBudget, ReaderOptions};
 use crate::connect::{AuthenticatedSession, ConnectError, SessionIntent};
 
 /// Default cap on indexed records (`--max-records`), from `HuaweiFetchOptions.maxRecords`.
 pub const DEFAULT_MAX_RECORDS: usize = 2_000;
+
+/// Per-connection time budget for live runs.
+///
+/// The development Fit 4 was observed on 2026-11-22 to end every authenticated connection 26–30 s
+/// after it opened. The budget is measured from before `open()` (authentication takes about 2–3 s),
+/// so 22 s leaves time to finish the in-flight request and reconnect before the watch does it.
+pub const LIVE_SESSION_BUDGET: Duration = Duration::from_secs(22);
+
+/// Hard cap on attempts for one area, so a watch that always ends the connection cannot loop
+/// forever.
+const MAX_CONNECTIONS_PER_AREA: usize = 40;
 
 /// Pause between two area connections.
 ///
@@ -190,6 +210,10 @@ pub struct FetchOptions {
     pub reader: ReaderOptions,
     /// Pause between two area connections.
     pub pause_between_areas: Duration,
+    /// Per-connection time budget for resumable areas; `None` is unlimited.
+    ///
+    /// Live runs pass [`LIVE_SESSION_BUDGET`]; tests and the simulator leave it `None`.
+    pub session_budget: Option<Duration>,
 }
 
 impl FetchOptions {
@@ -200,6 +224,7 @@ impl FetchOptions {
             window,
             reader: ReaderOptions::default(),
             pause_between_areas: DEFAULT_PAUSE_BETWEEN_AREAS,
+            session_budget: None,
         }
     }
 
@@ -221,6 +246,13 @@ impl FetchOptions {
     #[must_use]
     pub fn with_pause(mut self, pause: Duration) -> Self {
         self.pause_between_areas = pause;
+        self
+    }
+
+    /// Sets the per-connection time budget (live runs pass `Some(LIVE_SESSION_BUDGET)`).
+    #[must_use]
+    pub fn with_session_budget(mut self, budget: Option<Duration>) -> Self {
+        self.session_budget = budget;
         self
     }
 }
@@ -361,13 +393,48 @@ enum Attempt {
     ),
     /// The gate is not set.
     Skipped(String),
-    /// The watch refused further commands; a reconnect may succeed.
-    Retry,
+    /// A resumable failure; the string is the error's short text and carries no wire bytes.
+    Retry(String),
     /// The area failed, with the raw files it completed before the failure.
     Failed(String, Vec<areas::files::RawFile>),
 }
 
-/// Reads one area with its own connection, retrying a too-long session once.
+/// Resume state kept across connections for the three long areas.
+enum ResumeState {
+    /// Areas that are read in one connection (everything else).
+    None,
+    Activity(ActivityResume),
+    Sleep(SleepResume),
+    Workouts(Box<WorkoutsResume>),
+}
+
+impl ResumeState {
+    /// A fresh state for `area`; only activity, sleep and workouts resume.
+    fn for_area(area: Area) -> Self {
+        match area {
+            Area::Activity => Self::Activity(ActivityResume::default()),
+            Area::Sleep => Self::Sleep(SleepResume::default()),
+            Area::Workouts => Self::Workouts(Box::default()),
+            _ => Self::None,
+        }
+    }
+
+    /// Finished items; zero for areas without a resume state.
+    fn completed(&self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Activity(state) => state.completed(),
+            Self::Sleep(state) => state.completed(),
+            Self::Workouts(state) => state.completed(),
+        }
+    }
+}
+
+/// Reads one area with its own connection, resuming long areas across connections.
+///
+/// A resumable failure reconnects while the area's resume state grows. A connection that makes no
+/// progress is retried once; a second stall fails the area with the text the Swift fetcher used. At
+/// most [`MAX_CONNECTIONS_PER_AREA`] connections are opened per area.
 async fn run_area<O: SessionOpener>(
     opener: &mut O,
     area: Area,
@@ -378,28 +445,72 @@ async fn run_area<O: SessionOpener>(
     // `fetch all` hands the files area the workout list it already read; a standalone
     // `fetch files` lists the workouts on its own connection inside the files reader.
     let numbers = workout_numbers.as_deref();
-    let mut attempt = attempt_area(opener, area, options, progress, numbers).await;
-    if matches!(attempt, Attempt::Retry) {
-        progress.event(FetchEvent::Message(
-            "the watch refused further commands; reconnecting for this area".to_owned(),
-        ));
-        attempt = attempt_area(opener, area, options, progress, numbers).await;
-    }
-    match attempt {
-        Attempt::Done(value, raw_files, numbers) => {
-            if area == Area::Workouts
-                && let Some(numbers) = numbers
-            {
-                *workout_numbers = Some(numbers);
-            }
-            (AreaOutcome::Ok(value), raw_files)
+    let mut resume = ResumeState::for_area(area);
+    let mut attempts = 0_usize;
+    let mut stalled = false;
+    let mut last_completed = resume.completed();
+    loop {
+        if attempts >= MAX_CONNECTIONS_PER_AREA {
+            return (
+                AreaOutcome::Error(format!(
+                    "the area needed more than {MAX_CONNECTIONS_PER_AREA} connections"
+                )),
+                Vec::new(),
+            );
         }
-        Attempt::Skipped(reason) => (AreaOutcome::Skipped(reason), Vec::new()),
-        Attempt::Retry => (
-            AreaOutcome::Error("the watch refused further commands on a fresh session".to_owned()),
-            Vec::new(),
-        ),
-        Attempt::Failed(message, raw_files) => (AreaOutcome::Error(message), raw_files),
+        attempts += 1;
+        let deadline = options
+            .session_budget
+            .map(|budget| tokio::time::Instant::now() + budget);
+        let attempt = attempt_area(
+            opener,
+            area,
+            options,
+            progress,
+            numbers,
+            &mut resume,
+            deadline,
+        )
+        .await;
+        match attempt {
+            Attempt::Done(value, raw_files, numbers) => {
+                if area == Area::Workouts
+                    && let Some(numbers) = numbers
+                {
+                    *workout_numbers = Some(numbers);
+                }
+                return (AreaOutcome::Ok(value), raw_files);
+            }
+            Attempt::Skipped(reason) => return (AreaOutcome::Skipped(reason), Vec::new()),
+            Attempt::Failed(message, raw_files) => {
+                return (AreaOutcome::Error(message), raw_files);
+            }
+            Attempt::Retry(reason) => {
+                let completed = resume.completed();
+                if completed > last_completed {
+                    progress.event(FetchEvent::Message(format!(
+                        "connection ended after {completed} items ({reason}); reconnecting to resume"
+                    )));
+                    if !options.pause_between_areas.is_zero() {
+                        sleep(options.pause_between_areas).await;
+                    }
+                    last_completed = completed;
+                    stalled = false;
+                } else if stalled {
+                    return (
+                        AreaOutcome::Error(
+                            "the watch refused further commands on a fresh session".to_owned(),
+                        ),
+                        Vec::new(),
+                    );
+                } else {
+                    progress.event(FetchEvent::Message(
+                        "the watch refused further commands; reconnecting for this area".to_owned(),
+                    ));
+                    stalled = true;
+                }
+            }
+        }
     }
 }
 
@@ -410,7 +521,14 @@ async fn attempt_area<O: SessionOpener>(
     options: &FetchOptions,
     progress: &mut dyn FetchProgressSink,
     numbers: Option<&[WorkoutNumbers]>,
+    resume: &mut ResumeState,
+    deadline: Option<tokio::time::Instant>,
 ) -> Attempt {
+    // The budget starts before `open()` so authentication is inside it.
+    let mut budget = match deadline {
+        Some(deadline) => ConnectionBudget::until(deadline),
+        None => ConnectionBudget::unlimited(),
+    };
     let mut session = match opener.open(area).await {
         Ok(session) => session,
         Err(error) => return Attempt::Failed(error.to_string(), Vec::new()),
@@ -437,13 +555,15 @@ async fn attempt_area<O: SessionOpener>(
         progress,
         numbers,
         &mut raw_files,
+        resume,
+        &mut budget,
     )
     .await;
     session.close().await;
     match result {
         Ok((value, numbers)) => Attempt::Done(value, raw_files, numbers),
         Err(AreaError::Unsupported(reason)) => Attempt::Skipped(reason),
-        Err(error) if error.is_session_too_long() => Attempt::Retry,
+        Err(error) if error.is_resumable() => Attempt::Retry(error.to_string()),
         Err(error) => Attempt::Failed(error.to_string(), raw_files),
     }
 }
@@ -452,6 +572,7 @@ async fn attempt_area<O: SessionOpener>(
 ///
 /// `raw_files` collects the files area's completed transfers even when the read fails later, so a
 /// later sub-read error never loses bytes the CLI could have stored.
+#[allow(clippy::too_many_arguments)]
 async fn read_area(
     session: &mut AuthenticatedSession,
     area: Area,
@@ -459,6 +580,8 @@ async fn read_area(
     progress: &mut dyn FetchProgressSink,
     numbers: Option<&[WorkoutNumbers]>,
     raw_files: &mut Vec<areas::files::RawFile>,
+    resume: &mut ResumeState,
+    budget: &mut ConnectionBudget,
 ) -> Result<(serde_json::Value, Option<Vec<WorkoutNumbers>>), AreaError> {
     let window = &options.window;
     let reader = options.reader;
@@ -466,10 +589,39 @@ async fn read_area(
     let value = match area {
         Area::Capabilities => serialize(areas::capabilities::summarize(session.capabilities()))?,
         Area::Device => serialize(areas::device::read(session).await?)?,
-        Area::Activity => serialize(areas::activity::read(session, window, progress).await?)?,
-        Area::Sleep => serialize(areas::sleep::read(session, window, progress).await?)?,
+        Area::Activity => {
+            let ResumeState::Activity(state) = resume else {
+                return Err(AreaError::Malformed(
+                    "activity read has no resume state".to_owned(),
+                ));
+            };
+            serialize(
+                areas::activity::read_resuming(session, window, progress, state, budget).await?,
+            )?
+        }
+        Area::Sleep => {
+            let ResumeState::Sleep(state) = resume else {
+                return Err(AreaError::Malformed(
+                    "sleep read has no resume state".to_owned(),
+                ));
+            };
+            serialize(areas::sleep::read_resuming(session, window, progress, state, budget).await?)?
+        }
         Area::Workouts => {
-            let workouts = areas::workouts::read(session, window, reader, progress).await?;
+            let ResumeState::Workouts(state) = resume else {
+                return Err(AreaError::Malformed(
+                    "workouts read has no resume state".to_owned(),
+                ));
+            };
+            let workouts = areas::workouts::read_resuming(
+                session,
+                window,
+                reader,
+                progress,
+                state.as_mut(),
+                budget,
+            )
+            .await?;
             workout_numbers = Some(workouts.numbers.clone());
             serialize(workouts)?
         }
