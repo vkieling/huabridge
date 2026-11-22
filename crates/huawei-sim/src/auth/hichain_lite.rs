@@ -16,6 +16,7 @@ use huawei_proto::crypto::primitives::{self, METHOD_AES_CBC};
 use huawei_proto::crypto::random::SecureRandom;
 use huawei_proto::tlv::{Tlv, TlvField};
 
+use super::SessionCredential;
 use super::{
     BOND, BOND_PARAMETERS, LEGACY_AUTH, LinkParametersReply, PIN_CODE, PeerCommon, SERVICE,
     bond_parameters_reply, handle_common, is_empty_tag_request, parse_bond_request, random_bytes,
@@ -243,6 +244,12 @@ impl AuthPeer for HiChainLitePeer {
 
     fn state(&self) -> PeerState {
         self.state
+    }
+}
+
+impl SessionCredential for HiChainLitePeer {
+    fn session_credential(&self) -> Option<&[u8]> {
+        self.session.as_ref().map(|key| key.as_slice())
     }
 }
 

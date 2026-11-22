@@ -26,6 +26,7 @@ use huawei_proto::crypto::random::SecureRandom;
 use huawei_proto::tlv::{Tlv, TlvField};
 use serde_json::{Map, Value};
 
+use super::SessionCredential;
 use super::{
     BOND, BOND_PARAMETERS, HICHAIN, LEGACY_AUTH, LinkParametersReply, PIN_CODE, PeerCommon,
     SERVICE, WEAR_STATUS, WEAR_STATUS_PAYLOAD, handle_common, hex_array, hex_field,
@@ -564,6 +565,12 @@ impl AuthPeer for HiChainClassicPeer {
 
     fn state(&self) -> PeerState {
         self.state
+    }
+}
+
+impl SessionCredential for HiChainClassicPeer {
+    fn session_credential(&self) -> Option<&[u8]> {
+        self.returned_credential.as_ref().map(|key| key.as_slice())
     }
 }
 

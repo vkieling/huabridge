@@ -151,6 +151,12 @@ fn first_bind_transcript_replays_byte_for_byte() {
         if hex::encode(credential) != case.str_out("finalCredentialHex") {
             return Err("returned credential differs from the fixture".to_owned());
         }
+        // The fixed 16-byte `session_key` contract cannot carry this 32-byte key.
+        assert_eq!(
+            huawei_sim::auth::SessionCredential::session_credential(&peer),
+            Some(credential.as_slice())
+        );
+        assert!(peer.session_key().is_none());
         Ok(())
     });
 }

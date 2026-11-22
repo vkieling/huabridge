@@ -15,6 +15,7 @@ use huawei_proto::crypto::primitives;
 use huawei_proto::crypto::random::SecureRandom;
 use huawei_proto::tlv::{Tlv, TlvField};
 
+use super::SessionCredential;
 use super::{
     BOND, BOND_PARAMETERS, LEGACY_AUTH, LinkParametersReply, PeerCommon, SERVICE,
     bond_parameters_reply, handle_common, parse_bond_request, validate_bond_parameters_request,
@@ -213,6 +214,12 @@ impl AuthPeer for LegacyPeer {
 
     fn state(&self) -> PeerState {
         self.state
+    }
+}
+
+impl SessionCredential for LegacyPeer {
+    fn session_credential(&self) -> Option<&[u8]> {
+        self.session.as_ref().map(|key| key.as_slice())
     }
 }
 

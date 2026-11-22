@@ -51,6 +51,18 @@ pub const NEGOTIATION_UNBOUND: u8 = 0x01;
 /// Security-negotiation reply value once a bind was verified.
 pub const NEGOTIATION_BOUND: u8 = 0x02;
 
+/// A peer's session credential with its real length.
+///
+/// [`crate::AuthPeer::session_key`] is the fixed 16-byte contract from `docs/architecture.md`, but
+/// classic HiChain's transaction key is the 32-byte op-2 `hichain_return_key`
+/// (`docs/fit4-connection-flow.md`) while the legacy and Lite paths use the 16-byte bonded
+/// credential. Engine code that configures the transaction envelope should use this lane-local
+/// trait so the classic key is not truncated.
+pub trait SessionCredential {
+    /// The transaction key bytes, once the handshake completed.
+    fn session_credential(&self) -> Option<&[u8]>;
+}
+
 /// `01/3d` WearStatus body: one tag `0x01` holding the wear state (`docs/data/device.md`).
 pub const WEAR_STATUS_PAYLOAD: [u8; 3] = [0x01, 0x01, 0x00];
 

@@ -141,6 +141,10 @@ fn legacy_transcripts_replay_byte_for_byte() {
             if hex::encode(key.as_bytes()) != expected {
                 return Err("session key differs from the transaction key".to_owned());
             }
+            assert_eq!(
+                huawei_sim::auth::SessionCredential::session_credential(&peer),
+                Some(key.as_bytes().as_slice())
+            );
             assert_eq!(peer.state(), PeerState::Bound);
         } else {
             assert_ne!(peer.state(), PeerState::Bound);
