@@ -19,5 +19,6 @@ serde_json.workspace = true
 base64.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 test-fixtures.workspace = true
 tempfile.workspace = true
