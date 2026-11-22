@@ -47,9 +47,8 @@ pub enum Scenario {
     UnknownModel,
 }
 
-/// Synthetic Fit 4 dataset. Lane S2a fills the records; Phase 0a only declares the type.
-#[derive(Debug, Clone, Default)]
-pub struct SimDataset;
+/// Synthetic Fit 4 dataset (lane S2a, `dataset.rs`).
+pub use dataset::SimDataset;
 
 /// The current session key derived by an authentication peer.
 ///
