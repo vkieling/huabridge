@@ -29,7 +29,8 @@ use huawei_proto::tlv::{Tlv, TlvField};
 
 use crate::areas::other;
 use crate::areas::p2p;
-use crate::dataset::{KNOWN_SERVICES, SimDataset, TruSleepValue, known_commands};
+use crate::areas::{be_int, files::PUSH_HEADER_LEN};
+use crate::dataset::{KNOWN_SERVICES, SimDataset, TruSleepValue, WorkoutTruth, known_commands};
 use crate::engine::{EngineError, SimConfig, SimWatch};
 use crate::generate::files as generate;
 
@@ -41,9 +42,6 @@ pub const EXPORT_SCHEMA: u32 = 1;
 pub const EXPORT_SUFFIX: &str = ".json";
 /// Value that identifies the generator in every suite.
 pub const GENERATED_BY: &str = "huawei-sim-helper export";
-
-/// Byte length of the synthetic objectives written into the `files` suite.
-const EXPORT_FILE_BLOCK: u32 = 64;
 
 /// One exported suite file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,23 +226,15 @@ fn file_for_area(config: &SimConfig, area: Area) -> Result<ExportedFile, ExportE
         "expected": dataset_truth(area, &dataset),
     })];
 
-    for request in area_requests(area, &dataset) {
-        let replies = client.exchange(&mut watch, &request.message, request.name)?;
-        cases.push(json!({
-            "name": request.name,
-            "source": "huawei-sim engine (decrypted)",
-            "input": {
-                "service": request.message.service,
-                "command": request.message.command,
-                "payloadHex": hex::encode(&request.message.payload),
-                "encrypted": true,
-            },
-            "expected": {
-                "services": replies.iter().map(|reply| reply.service).collect::<Vec<_>>(),
-                "commands": replies.iter().map(|reply| reply.command).collect::<Vec<_>>(),
-                "payloadsHex": replies.iter().map(|reply| hex::encode(&reply.payload)).collect::<Vec<_>>(),
-            },
-        }));
+    if area == Area::Files {
+        // The file areas depend on their own replies (file id, block size), so they drive a real
+        // transfer instead of replaying one request at a time.
+        cases.extend(files_cases(&mut watch, &mut client, &dataset)?);
+    } else {
+        for request in area_requests(area, &dataset) {
+            let replies = client.exchange(&mut watch, &request.message, request.name)?;
+            cases.push(request_case(request.name, &request.message, &replies));
+        }
     }
 
     let suite = format!("sim.{}", area.name());
@@ -268,10 +258,29 @@ fn file_for_area(config: &SimConfig, area: Area) -> Result<ExportedFile, ExportE
     })
 }
 
+/// One exported request and the decrypted reply batch the virtual watch produced.
+fn request_case(name: &str, request: &Message, replies: &[Message]) -> Value {
+    json!({
+        "name": name,
+        "source": "huawei-sim engine (decrypted)",
+        "input": {
+            "service": request.service,
+            "command": request.command,
+            "payloadHex": hex::encode(&request.payload),
+            "encrypted": true,
+        },
+        "expected": {
+            "services": replies.iter().map(|reply| reply.service).collect::<Vec<_>>(),
+            "commands": replies.iter().map(|reply| reply.command).collect::<Vec<_>>(),
+            "payloadsHex": replies.iter().map(|reply| hex::encode(&reply.payload)).collect::<Vec<_>>(),
+        },
+    })
+}
+
 /// The documented requests of one area, in the order a reader sends them.
 fn area_requests(area: Area, dataset: &SimDataset) -> Vec<AreaRequest> {
     match area {
-        Area::Capabilities => capabilities_requests(),
+        Area::Capabilities => capabilities_requests(dataset),
         Area::Device => device_requests(),
         Area::Activity => activity_requests(dataset),
         Area::Sleep => sleep_requests(dataset),
@@ -286,13 +295,13 @@ fn area_requests(area: Area, dataset: &SimDataset) -> Vec<AreaRequest> {
                 "app-parameters",
                 0x2a,
                 0x06,
-                Tlv::encode_empty_tags(&[0x01]),
+                Tlv::encode_empty_tags(&[0x81]),
             ),
             AreaRequest::new(
                 "installed-apps",
                 0x2a,
                 0x03,
-                Tlv::encode_empty_tags(&[0x01]),
+                Tlv::encode_empty_tags(&[0x81]),
             ),
         ],
         Area::Music => vec![
@@ -300,9 +309,17 @@ fn area_requests(area: Area, dataset: &SimDataset) -> Vec<AreaRequest> {
                 "music-parameters",
                 0x25,
                 0x04,
-                Tlv::encode_empty_tags(&[0x01]),
+                Tlv::encode_empty_tags(&[0x01, 0x02, 0x03]),
             ),
-            AreaRequest::new("music-tracks", 0x25, 0x05, Tlv::encode_empty_tags(&[0x01])),
+            AreaRequest::new(
+                "music-tracks",
+                0x25,
+                0x05,
+                Tlv::encode(&[
+                    TlvField::new(0x01, 0_u16.to_be_bytes()),
+                    TlvField::new(0x04, u16::MAX.to_be_bytes()),
+                ]),
+            ),
             AreaRequest::new(
                 "music-playlists",
                 0x25,
@@ -314,22 +331,33 @@ fn area_requests(area: Area, dataset: &SimDataset) -> Vec<AreaRequest> {
             "contact-capacity",
             0x03,
             0x02,
-            Tlv::encode_empty_tags(&[0x01]),
+            Tlv::encode(&[
+                TlvField::new(0x01, Vec::new()),
+                TlvField::new(0x02, Vec::new()),
+            ]),
         )],
-        Area::Files => files_requests(dataset),
-        Area::P2p => p2p_requests(),
+        // The files suite drives complete transfers (init → info → every block → complete) so the
+        // client can reassemble and hash each file; `files_cases` owns those requests.
+        Area::Files => Vec::new(),
+        Area::P2p => p2p_requests(dataset),
     }
 }
 
-fn capabilities_requests() -> Vec<AreaRequest> {
+/// `01/02`, `01/03` and `01/37` exactly as `HuaweiCapabilityProbe.discoverAll` sends them.
+///
+/// Gadgetbridge's `DeviceConfig.SupportedCommands.Request.serialize` puts every requested service
+/// inside one `0x81`; the export used to open one container per service.
+fn capabilities_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
     let mut command_fields = Vec::new();
-    for service in [0x01_u8, 0x1a] {
+    let services =
+        std::iter::once(0x01_u8).chain(KNOWN_SERVICES.iter().copied().filter(|service| {
+            dataset.capabilities.supports_service(*service) && known_commands(*service).is_some()
+        }));
+    for service in services {
+        command_fields.push(TlvField::new(0x02, vec![service]));
         command_fields.push(TlvField::new(
-            0x81,
-            Tlv::encode(&[
-                TlvField::new(0x02, vec![service]),
-                TlvField::new(0x03, known_commands(service).unwrap_or(&[]).to_vec()),
-            ]),
+            0x03,
+            known_commands(service).unwrap_or(&[]).to_vec(),
         ));
     }
     vec![
@@ -343,7 +371,7 @@ fn capabilities_requests() -> Vec<AreaRequest> {
             "supported-commands",
             0x01,
             0x03,
-            Tlv::encode(&command_fields),
+            Tlv::encode(&[TlvField::new(0x81, Tlv::encode(&command_fields))]),
         ),
         AreaRequest::new(
             "expanded-capabilities",
@@ -398,7 +426,7 @@ fn activity_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
             window_request(since, until),
         ),
     ];
-    for index in [0_u16, 1] {
+    for index in 0_u16..10 {
         requests.push(AreaRequest::new(
             "activity-step-records",
             0x07,
@@ -416,7 +444,7 @@ fn sleep_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
         0x0c,
         window_request(dataset.sleep.since, dataset.sleep.until),
     )];
-    for index in [0_u16, 1] {
+    for index in 0_u16..10 {
         requests.push(AreaRequest::new(
             "sleep-record",
             0x07,
@@ -428,13 +456,14 @@ fn sleep_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
 }
 
 fn workouts_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
-    let now = u32::try_from(dataset.generated_at.timestamp()).unwrap_or(0);
-    let since = now.saturating_sub(7 * 24 * 60 * 60);
-    let first = dataset
+    let first_workout = dataset.workouts.workouts.first();
+    let since = first_workout.map_or(0, |workout| workout.start);
+    let until = dataset
         .workouts
         .workouts
-        .first()
-        .map(|workout| workout.number);
+        .last()
+        .map_or(since, |workout| workout.end);
+    let first = first_workout.map(|workout| workout.number);
     let mut requests = vec![
         AreaRequest::new(
             "workout-capability",
@@ -450,7 +479,7 @@ fn workouts_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
                 0x81,
                 Tlv::encode(&[
                     TlvField::new(0x03, since.to_be_bytes()),
-                    TlvField::new(0x04, now.to_be_bytes()),
+                    TlvField::new(0x04, until.to_be_bytes()),
                 ]),
             )]),
         ),
@@ -506,123 +535,65 @@ fn workouts_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
 }
 
 fn watchface_requests() -> Vec<AreaRequest> {
-    let first = other::watchfaces()
-        .first()
-        .map(|face| face.file_name.clone())
-        .unwrap_or_default();
-    let names = Tlv::encode(&[TlvField::new(
-        0x82,
-        Tlv::encode(&[TlvField::new(
-            0x83,
-            Tlv::encode(&[TlvField::new(0x04, first.into_bytes())]),
-        )]),
-    )]);
+    let faces = other::watchfaces();
+    let entries: Vec<u8> = faces
+        .iter()
+        .flat_map(|face| {
+            Tlv::encode(&[TlvField::new(
+                0x83,
+                Tlv::encode(&[TlvField::new(0x04, face.file_name.as_bytes().to_vec())]),
+            )])
+        })
+        .collect();
+    let names = Tlv::encode(&[
+        TlvField::new(0x01, vec![0x01]),
+        TlvField::new(0x82, entries),
+    ]);
     vec![
         AreaRequest::new(
             "watchface-parameters",
             0x27,
             0x01,
-            Tlv::encode_empty_tags(&[0x01]),
+            Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04, 0x05, 0x0e, 0x0f]),
         ),
         AreaRequest::new(
             "installed-watchfaces",
             0x27,
             0x02,
-            Tlv::encode_empty_tags(&[0x01]),
+            Tlv::encode(&[
+                TlvField::new(0x01, Vec::new()),
+                TlvField::new(0x06, vec![0x03]),
+            ]),
         ),
         AreaRequest::new("watchface-names", 0x27, 0x06, names),
     ]
 }
 
-fn files_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
-    let since = dataset
-        .tru_sleep
-        .records
-        .first()
-        .map_or(0, |record| record.start);
-    let until = dataset
-        .tru_sleep
-        .records
-        .last()
-        .map_or(since, |record| record.end);
-    let init = Tlv::encode(&[
-        TlvField::new(0x01, b"sequence_data".to_vec()),
-        TlvField::new(
-            0x02,
-            vec![u8::try_from(dataset.tru_sleep.file_type).unwrap_or(0)],
-        ),
-        TlvField::new(0x05, since.to_be_bytes()),
-        TlvField::new(0x06, until.to_be_bytes()),
-        TlvField::new(0x0c, dataset.tru_sleep.dict_id.to_be_bytes()),
+/// P2P ping and one dictionary request, in the shape `HuaweiP2PReader` sends.
+///
+/// `P2P.java` (and `docs/data/p2p.md`) put the sequence in a two-byte short; the exported ping
+/// used to send four bytes. The watch's ack echoes the request sequence, so the reply is two bytes
+/// wide too. The dataset has no `cmd 2` data pages, so the dictionary request is answered with an
+/// empty ack (Fit 4 quirk 6) and no data case is exported.
+fn p2p_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
+    let start_ms = u64::from(
+        dataset
+            .activity
+            .records
+            .first()
+            .map_or(0, |record| record.base_timestamp),
+    )
+    .saturating_mul(1_000);
+    let now_ms = u64::try_from(dataset.generated_at.timestamp_millis()).unwrap_or(0);
+    let inner = Tlv::encode(&[
+        TlvField::new(0x01, vec![0x01]),
+        TlvField::new(0x02, minimal_be(p2p::HRV_CLASS)),
+        TlvField::new(0x05, start_ms.to_be_bytes().to_vec()),
+        TlvField::new(0x06, now_ms.to_be_bytes().to_vec()),
+        TlvField::new(0x0d, vec![0x01]),
     ]);
-    let block = Tlv::encode(&[
-        TlvField::new(0x01, vec![1]),
-        TlvField::new(0x02, 0_u32.to_be_bytes()),
-        TlvField::new(0x03, EXPORT_FILE_BLOCK.to_be_bytes()),
-        TlvField::new(0x04, dataset.tru_sleep.dict_id.to_be_bytes()),
-    ]);
-    let legacy_init = Tlv::encode(&[
-        TlvField::new(0x02, vec![0x01]),
-        TlvField::new(
-            0x83,
-            Tlv::encode(&[
-                TlvField::new(0x04, since.to_be_bytes()),
-                TlvField::new(0x05, until.to_be_bytes()),
-            ]),
-        ),
-    ]);
-    vec![
-        AreaRequest::new("file-init", 0x2c, 0x01, init),
-        AreaRequest::new(
-            "file-info",
-            0x2c,
-            0x03,
-            Tlv::encode(&[TlvField::new(0x01, vec![1])]),
-        ),
-        AreaRequest::new("file-block", 0x2c, 0x04, block),
-        AreaRequest::new(
-            "file-complete",
-            0x2c,
-            0x06,
-            Tlv::encode(&[
-                TlvField::new(0x01, vec![1]),
-                TlvField::new(0x02, vec![0x01]),
-            ]),
-        ),
-        AreaRequest::new("legacy-init", 0x0a, 0x01, legacy_init),
-        AreaRequest::new(
-            "legacy-parameters",
-            0x0a,
-            0x02,
-            Tlv::encode_empty_tags(&[0x01]),
-        ),
-        AreaRequest::new(
-            "legacy-info",
-            0x0a,
-            0x03,
-            Tlv::encode(&[TlvField::new(0x01, b"sleep_state.bin".to_vec())]),
-        ),
-        AreaRequest::new(
-            "legacy-block",
-            0x0a,
-            0x04,
-            Tlv::encode(&[
-                TlvField::new(0x01, b"sleep_state.bin".to_vec()),
-                TlvField::new(0x02, 0_u32.to_be_bytes()),
-                TlvField::new(0x03, 128_u32.to_be_bytes()),
-            ]),
-        ),
-        AreaRequest::new(
-            "legacy-complete",
-            0x0a,
-            0x06,
-            Tlv::encode(&[TlvField::new(0x01, b"sleep_state.bin".to_vec())]),
-        ),
-    ]
-}
-
-fn p2p_requests() -> Vec<AreaRequest> {
-    let sequence = [0x00, 0x00, 0x00, 0x01];
+    let mut data = vec![0x01];
+    data.extend_from_slice(&inner);
     vec![
         AreaRequest::new(
             "p2p-ping",
@@ -630,7 +601,7 @@ fn p2p_requests() -> Vec<AreaRequest> {
             0x01,
             Tlv::encode(&[
                 TlvField::new(0x01, vec![p2p::COMMAND_PING]),
-                TlvField::new(0x02, sequence.to_vec()),
+                TlvField::new(0x02, 1_u16.to_be_bytes()),
                 TlvField::new(0x03, p2p::PING_PACKAGE.as_bytes().to_vec()),
                 TlvField::new(0x04, p2p::FILESYNC_PACKAGE.as_bytes().to_vec()),
             ]),
@@ -641,12 +612,460 @@ fn p2p_requests() -> Vec<AreaRequest> {
             0x01,
             Tlv::encode(&[
                 TlvField::new(0x01, vec![p2p::COMMAND_DATA]),
-                TlvField::new(0x02, sequence.to_vec()),
+                TlvField::new(0x02, 2_u16.to_be_bytes()),
                 TlvField::new(0x03, p2p::DICTIONARY_MODULE.as_bytes().to_vec()),
                 TlvField::new(0x04, p2p::FILESYNC_PACKAGE.as_bytes().to_vec()),
+                TlvField::new(0x05, b"UniteDeviceManagement".to_vec()),
+                TlvField::new(0x06, b"SystemApp".to_vec()),
+                TlvField::new(0x07, data),
             ]),
         ),
     ]
+}
+
+/// Big-endian bytes of a dictionary class without leading zeros, exactly as
+/// `HuaweiP2PReader.minimalBytes` encodes it.
+fn minimal_be(value: u32) -> Vec<u8> {
+    let bytes = value.to_be_bytes();
+    let start = bytes.iter().position(|byte| *byte != 0).unwrap_or(3);
+    bytes[start..].to_vec()
+}
+
+/// One file the suite transfers over the new (`0x2C`) sync path.
+struct FileSpec {
+    /// Case-name prefix, for example `file` or `gps-8`.
+    label: String,
+    /// Name the watch sees in `2C/01` and `0A/03`.
+    name: String,
+    /// File type byte.
+    type_code: u8,
+    /// Dictionary id only `sequence_data` carries.
+    dict_id: Option<u32>,
+    since: u32,
+    until: u32,
+}
+
+impl FileSpec {
+    fn new(label: impl Into<String>, name: impl Into<String>, type_code: u8) -> Self {
+        Self {
+            label: label.into(),
+            name: name.into(),
+            type_code,
+            dict_id: None,
+            since: 0,
+            until: 0,
+        }
+    }
+
+    fn window(mut self, since: u32, until: u32) -> Self {
+        self.since = since;
+        self.until = until;
+        self
+    }
+
+    fn dict_id(mut self, dict_id: u32) -> Self {
+        self.dict_id = Some(dict_id);
+        self
+    }
+}
+
+/// Every exported file transfer, with all blocks.
+///
+/// `HuaweiFileDownloader.download` asks for `min(remaining, maxBlockSize)` bytes per `2C/04`,
+/// where the block size comes from the `2C/03` reply (1022 on the Fit 4). The export follows that
+/// loop and records one case per block, so a reader can reassemble and hash the whole file.
+fn files_cases(
+    watch: &mut SimWatch,
+    client: &mut ExportClient,
+    dataset: &SimDataset,
+) -> Result<Vec<Value>, ExportError> {
+    let mut cases = Vec::new();
+
+    let sequence = generate::sequence_data(dataset);
+    cases.extend(new_sync_file(
+        watch,
+        client,
+        FileSpec::new("file", "sequence_data", 0x16)
+            .dict_id(dataset.tru_sleep.dict_id)
+            .window(
+                dataset
+                    .tru_sleep
+                    .records
+                    .first()
+                    .map_or(0, |record| record.start),
+                dataset
+                    .tru_sleep
+                    .records
+                    .last()
+                    .map_or(0, |record| record.end),
+            ),
+        &sequence,
+    )?);
+
+    let stress = generate::stress(dataset);
+    let (activity_since, activity_until) = activity_window(dataset);
+    cases.extend(new_sync_file(
+        watch,
+        client,
+        FileSpec::new("stress", "rrisqi_data.bin", 0x10).window(activity_since, activity_until),
+        &stress,
+    )?);
+
+    for workout in tracked_workouts(dataset) {
+        let gps = generate::gps(workout);
+        cases.extend(new_sync_file(
+            watch,
+            client,
+            FileSpec::new(
+                format!("gps-{}", workout.number),
+                format!("{}_gps.bin", workout.number),
+                0x11,
+            )
+            .window(workout.start, workout.end),
+            &gps,
+        )?);
+        if workout.pdr_file_missing || workout.pdr_track.is_empty() {
+            continue;
+        }
+        let pdr = generate::pdr(workout);
+        cases.extend(new_sync_file(
+            watch,
+            client,
+            FileSpec::new(
+                format!("pdr-{}", workout.number),
+                format!("{}_pdr.bin", workout.number),
+                0x12,
+            )
+            .window(workout.start, workout.end),
+            &pdr,
+        )?);
+    }
+
+    let sleep_state = generate::sleep_state(dataset);
+    let sleep_data = generate::sleep_data(dataset);
+    cases.extend(legacy_cases(
+        watch,
+        client,
+        dataset
+            .tru_sleep
+            .records
+            .first()
+            .map_or(0, |record| record.start),
+        dataset
+            .tru_sleep
+            .records
+            .last()
+            .map_or(0, |record| record.end),
+        &[
+            ("sleep-state", "sleep_state.bin", sleep_state.as_slice()),
+            ("sleep-data", "sleep_data.bin", sleep_data.as_slice()),
+        ],
+    )?);
+
+    Ok(cases)
+}
+
+/// The workouts the suite transfers GPS and PDR for: the longest track plus the first, so one
+/// file spans many blocks and every block is exercised for at least two workouts.
+fn tracked_workouts(dataset: &SimDataset) -> Vec<&WorkoutTruth> {
+    let mut selected: Vec<&WorkoutTruth> = Vec::new();
+    if let Some(longest) = dataset
+        .workouts
+        .workouts
+        .iter()
+        .filter(|workout| !workout.gps_track.is_empty())
+        .max_by_key(|workout| workout.gps_track.len())
+    {
+        selected.push(longest);
+    }
+    if let Some(first) = dataset
+        .workouts
+        .workouts
+        .iter()
+        .find(|workout| !workout.gps_track.is_empty())
+        && !selected
+            .iter()
+            .any(|workout| workout.number == first.number)
+    {
+        selected.push(first);
+    }
+    selected
+}
+
+/// Drives one complete `2C` transfer and records init, info, every block and complete.
+fn new_sync_file(
+    watch: &mut SimWatch,
+    client: &mut ExportClient,
+    spec: FileSpec,
+    data: &[u8],
+) -> Result<Vec<Value>, ExportError> {
+    let mut cases = Vec::new();
+    let mut init_fields = vec![
+        TlvField::new(0x01, spec.name.as_bytes().to_vec()),
+        TlvField::new(0x02, vec![spec.type_code]),
+        TlvField::new(0x05, spec.since.to_be_bytes()),
+        TlvField::new(0x06, spec.until.to_be_bytes()),
+    ];
+    if let Some(dict_id) = spec.dict_id {
+        init_fields.push(TlvField::new(0x0c, dict_id.to_be_bytes()));
+    }
+    let (case, replies) = exchange_case(
+        watch,
+        client,
+        &format!("{}-init", spec.label),
+        0x2c,
+        0x01,
+        Tlv::encode(&init_fields),
+    )?;
+    cases.push(case);
+    let init = first_tlv(&replies);
+    let file_id = init
+        .as_ref()
+        .and_then(|tlv| tlv.first(0x03))
+        .and_then(be_int)
+        .unwrap_or(1);
+    let size = init
+        .as_ref()
+        .and_then(|tlv| tlv.first(0x04))
+        .and_then(be_int)
+        .unwrap_or(0);
+    if usize::try_from(size).ok() != Some(data.len()) {
+        return Err(ExportError::Closed(format!(
+            "{} init reported {size} bytes, generated {}",
+            spec.name,
+            data.len()
+        )));
+    }
+
+    let (case, replies) = exchange_case(
+        watch,
+        client,
+        &format!("{}-info", spec.label),
+        0x2c,
+        0x03,
+        Tlv::encode(&[
+            TlvField::new(0x01, vec![u8::try_from(file_id).unwrap_or(1)]),
+            TlvField::new(0x02, Vec::new()),
+            TlvField::new(0x03, Vec::new()),
+            TlvField::new(0x04, Vec::new()),
+            TlvField::new(0x05, Vec::new()),
+        ]),
+    )?;
+    cases.push(case);
+    let info = first_tlv(&replies);
+    let block_size = info
+        .as_ref()
+        .and_then(|tlv| tlv.first(0x04))
+        .and_then(be_int)
+        .filter(|size| *size > 0)
+        .unwrap_or_else(|| u32::from(watch.slice_size()));
+
+    let mut offset = 0_usize;
+    let mut index = 0_usize;
+    while offset < data.len() {
+        let want = usize::try_from(block_size)
+            .unwrap_or(usize::MAX)
+            .min(data.len() - offset);
+        let mut fields = vec![
+            TlvField::new(0x01, vec![u8::try_from(file_id).unwrap_or(1)]),
+            TlvField::new(
+                0x02,
+                be32(u32::try_from(offset).unwrap_or(u32::MAX)).to_vec(),
+            ),
+            TlvField::new(0x03, be32(u32::try_from(want).unwrap_or(u32::MAX)).to_vec()),
+        ];
+        if let Some(dict_id) = spec.dict_id {
+            fields.push(TlvField::new(0x04, dict_id.to_be_bytes()));
+        }
+        let (case, replies) = exchange_case(
+            watch,
+            client,
+            &format!("{}-block-{index:03}", spec.label),
+            0x2c,
+            0x04,
+            Tlv::encode(&fields),
+        )?;
+        cases.push(case);
+        let chunk = push_bytes(&replies, 0x2c, PUSH_HEADER_LEN);
+        if chunk != data[offset..offset + want] {
+            return Err(ExportError::Closed(format!(
+                "{} block {index} did not reassemble",
+                spec.name
+            )));
+        }
+        offset += want;
+        index += 1;
+    }
+
+    let (case, _) = exchange_case(
+        watch,
+        client,
+        &format!("{}-complete", spec.label),
+        0x2c,
+        0x06,
+        Tlv::encode(&[
+            TlvField::new(0x01, vec![u8::try_from(file_id).unwrap_or(1)]),
+            TlvField::new(0x02, vec![0x01]),
+        ]),
+    )?;
+    cases.push(case);
+    Ok(cases)
+}
+
+/// Drives one complete legacy (`0x0A`) transfer for every name the watch offers.
+///
+/// The responder numbers `0A/05` packets from zero per block (docs/data/files.md), so the exported
+/// second block starts at zero again even though the Swift reader expects the number to keep
+/// growing. That is the observed Fit 4 failure, not an export shortcut.
+fn legacy_cases(
+    watch: &mut SimWatch,
+    client: &mut ExportClient,
+    since: u32,
+    until: u32,
+    files: &[(&str, &str, &[u8])],
+) -> Result<Vec<Value>, ExportError> {
+    let mut cases = Vec::new();
+    let (case, _) = exchange_case(
+        watch,
+        client,
+        "legacy-init",
+        0x0a,
+        0x01,
+        Tlv::encode(&[
+            TlvField::new(0x02, vec![0x01]),
+            TlvField::new(
+                0x83,
+                Tlv::encode(&[
+                    TlvField::new(0x04, since.to_be_bytes()),
+                    TlvField::new(0x05, until.to_be_bytes()),
+                ]),
+            ),
+        ]),
+    )?;
+    cases.push(case);
+
+    let (case, replies) = exchange_case(
+        watch,
+        client,
+        "legacy-parameters",
+        0x0a,
+        0x02,
+        Tlv::encode(&[TlvField::new(0x06, vec![0x01])]),
+    )?;
+    cases.push(case);
+    let parameters = first_tlv(&replies);
+    let block_size = parameters
+        .as_ref()
+        .and_then(|tlv| tlv.first(0x04))
+        .and_then(be_int)
+        .filter(|size| *size > 0)
+        .unwrap_or(256);
+
+    for (label, name, data) in files {
+        let (case, replies) = exchange_case(
+            watch,
+            client,
+            &format!("legacy-{label}-info"),
+            0x0a,
+            0x03,
+            Tlv::encode(&[TlvField::new(0x01, name.as_bytes().to_vec())]),
+        )?;
+        cases.push(case);
+        let info = first_tlv(&replies);
+        let size = info
+            .as_ref()
+            .and_then(|tlv| tlv.first(0x02))
+            .and_then(be_int)
+            .unwrap_or(0);
+        if usize::try_from(size).ok() != Some(data.len()) {
+            return Err(ExportError::Closed(format!(
+                "{name} info reported {size} bytes, generated {}",
+                data.len()
+            )));
+        }
+
+        let mut offset = 0_usize;
+        let mut index = 0_usize;
+        while offset < data.len() {
+            let want = usize::try_from(block_size)
+                .unwrap_or(usize::MAX)
+                .min(data.len() - offset);
+            let (case, replies) = exchange_case(
+                watch,
+                client,
+                &format!("legacy-{label}-block-{index:03}"),
+                0x0a,
+                0x04,
+                Tlv::encode(&[
+                    TlvField::new(0x01, name.as_bytes().to_vec()),
+                    TlvField::new(
+                        0x02,
+                        be32(u32::try_from(offset).unwrap_or(u32::MAX)).to_vec(),
+                    ),
+                    TlvField::new(0x03, be32(u32::try_from(want).unwrap_or(u32::MAX)).to_vec()),
+                ]),
+            )?;
+            cases.push(case);
+            let chunk = push_bytes(&replies, 0x0a, 1);
+            if chunk != data[offset..offset + want] {
+                return Err(ExportError::Closed(format!(
+                    "{name} block {index} did not reassemble"
+                )));
+            }
+            offset += want;
+            index += 1;
+        }
+
+        let (case, _) = exchange_case(
+            watch,
+            client,
+            &format!("legacy-{label}-complete"),
+            0x0a,
+            0x06,
+            Tlv::encode(&[TlvField::new(0x06, vec![0x01])]),
+        )?;
+        cases.push(case);
+    }
+    Ok(cases)
+}
+
+/// Sends one request, records its case and returns the decrypted replies.
+fn exchange_case(
+    watch: &mut SimWatch,
+    client: &mut ExportClient,
+    name: &str,
+    service: u8,
+    command: u8,
+    payload: Vec<u8>,
+) -> Result<(Value, Vec<Message>), ExportError> {
+    let request = Message::new(service, command, payload);
+    let replies = client.exchange(watch, &request, name)?;
+    Ok((request_case(name, &request, &replies), replies))
+}
+
+/// Parses the first reply's payload when it is a TLV body.
+fn first_tlv(replies: &[Message]) -> Option<Tlv> {
+    replies
+        .first()
+        .and_then(|reply| Tlv::parse(&reply.payload).ok())
+}
+
+/// Concatenates the data pushes of one reply batch, dropping each push's header.
+fn push_bytes(replies: &[Message], service: u8, header: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for reply in replies
+        .iter()
+        .filter(|reply| reply.service == service && reply.command == 0x05)
+    {
+        if reply.payload.len() > header {
+            bytes.extend_from_slice(&reply.payload[header..]);
+        }
+    }
+    bytes
+}
+
+fn be32(value: u32) -> [u8; 4] {
+    value.to_be_bytes()
 }
 
 fn window_request(since: u32, until: u32) -> Vec<u8> {
@@ -729,6 +1148,18 @@ fn device_truth(dataset: &SimDataset) -> Value {
         "batteryLevel": device.battery_level,
         "componentLevels": device.component_levels,
         "componentStatus": device.component_status,
+        // `01/31` (docs/data/files.md): bit 1 truSleep, bit 2 RRI, bit 3 GPS; tag 03 is the
+        // firmware version. `01/3D` and `01/35` are the raw TLVs the CLI reports because
+        // Gadgetbridge does not decode them.
+        "fileSyncFlags": 0x0e,
+        "smartWatchVersion": device.firmware_version,
+        "wearStatus": [
+            {"tag": "0x01", "length": 1, "value": 0},
+            {"tag": "0x02", "length": 2, "value": 0x0102},
+        ],
+        "connectStatus": [
+            {"tag": "0x01", "length": 1, "value": 1},
+        ],
     })
 }
 
@@ -853,9 +1284,109 @@ fn workouts_truth(dataset: &SimDataset) -> Value {
             })
         })
         .collect();
+    let pages = dataset
+        .workouts
+        .workouts
+        .first()
+        .map(workout_pages_truth)
+        .unwrap_or(Value::Null);
     json!({
         "supportsNewSteps": dataset.workouts.supports_new_steps,
         "workouts": workouts,
+        "pages": pages,
+    })
+}
+
+/// Ground truth for the `17/0A`, `17/0C`, `17/14` and `17/16` pages the suite replays (workout 1).
+fn workout_pages_truth(workout: &WorkoutTruth) -> Value {
+    let data: Vec<Value> = workout
+        .data_pages
+        .iter()
+        .map(|page| {
+            let samples: Vec<Value> = page
+                .samples
+                .iter()
+                .map(|sample| {
+                    json!({
+                        "timestamp": sample.timestamp,
+                        "heartRate": sample.heart_rate,
+                        "speedTenthsMps": sample.speed_tenths_mps,
+                        "altitudeTenthsM": sample.altitude_tenths_m,
+                    })
+                })
+                .collect();
+            json!({
+                "baseTimestamp": page.base_timestamp,
+                "intervalSeconds": page.interval_seconds,
+                "samples": samples,
+            })
+        })
+        .collect();
+    let pace: Vec<Value> = workout
+        .pace_pages
+        .iter()
+        .map(|page| {
+            Value::Array(
+                page.iter()
+                    .map(|block| {
+                        json!({
+                            "distance": block.distance,
+                            "unit": block.unit,
+                            "paceSeconds": block.pace_seconds,
+                            "pointIndex": block.point_index,
+                            "correction": block.correction,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let spo2: Vec<Value> = workout
+        .spo2_pages
+        .iter()
+        .map(|page| {
+            Value::Array(
+                page.iter()
+                    .map(|point| json!({"interval": point.interval, "value": point.value}))
+                    .collect(),
+            )
+        })
+        .collect();
+    let sections: Vec<Value> = workout
+        .sections_pages
+        .iter()
+        .map(|page| {
+            Value::Array(
+                page.iter()
+                    .map(|section| {
+                        json!({
+                            "number": section.number,
+                            "timeSeconds": section.time_seconds,
+                            "distanceMeters": section.distance_meters,
+                            "paceSeconds": section.pace_seconds,
+                            "heartRate": section.heart_rate,
+                            "cadence": section.cadence,
+                            "stepLength": section.step_length,
+                            "totalRise": section.total_rise,
+                            "totalDescend": section.total_descend,
+                            "groundContactTime": section.ground_contact_time,
+                            "groundImpact": section.ground_impact,
+                            "swingAngle": section.swing_angle,
+                            "eversion": section.eversion,
+                            "averageCadence": section.average_cadence,
+                            "intervalType": section.interval_type,
+                        })
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    json!({
+        "workoutNumber": workout.number,
+        "data": data,
+        "pace": pace,
+        "spo2": spo2,
+        "sections": sections,
     })
 }
 
@@ -962,22 +1493,7 @@ fn files_truth(dataset: &SimDataset) -> Value {
         file_truth("sleep_state.bin", &generate::sleep_state(dataset)),
         file_truth("sleep_data.bin", &generate::sleep_data(dataset)),
     ];
-    // Workout tracks are not encoded here: the counts are the ground truth the file responder
-    // serves, and hashing 40-odd multi-thousand-point tracks would dominate the export.
-    let tracks: Vec<Value> = dataset
-        .workouts
-        .workouts
-        .iter()
-        .map(|workout| {
-            json!({
-                "gpsFile": format!("{}_gps.bin", workout.number),
-                "gpsPointCount": workout.gps_track.len(),
-                "pdrFile": format!("{}_pdr.bin", workout.number),
-                "pdrPointCount": workout.pdr_track.len(),
-                "pdrFileMissing": workout.pdr_file_missing,
-            })
-        })
-        .collect();
+    let tracks: Vec<Value> = dataset.workouts.workouts.iter().map(track_truth).collect();
 
     json!({
         "truSleep": {
@@ -988,6 +1504,65 @@ fn files_truth(dataset: &SimDataset) -> Value {
         "files": files,
         "tracks": tracks,
     })
+}
+
+/// One workout's GPS/PDR file truth: bytes, hash, point counts and the first/last encoded point.
+///
+/// The file header carries the first track point as its origin and the records describe the rest,
+/// so `pointsInFile = track.len() - 1`. The Swift GPS reader double-adds that origin (~1 m) and the
+/// suite asserts every decoded point within 2 m of this truth.
+fn track_truth(workout: &WorkoutTruth) -> Value {
+    let gps = generate::gps(workout);
+    let pdr = generate::pdr(workout);
+    json!({
+        "workoutNumber": workout.number,
+        "gpsFile": format!("{}_gps.bin", workout.number),
+        "gpsLength": gps.len(),
+        "gpsSha256": hash_or_null(&gps),
+        "gpsPointCount": workout.gps_track.len(),
+        "gpsPointsInFile": workout.gps_track.len().saturating_sub(1),
+        "gpsFirstPoint": workout.gps_track.get(1).map(|point| json!({
+            "timestamp": point.timestamp,
+            "latitudeDegrees": point.latitude_degrees,
+            "longitudeDegrees": point.longitude_degrees,
+            "altitudeMeters": point.altitude_meters,
+            "paused": point.paused,
+        })),
+        "gpsLastPoint": workout.gps_track.last().map(|point| json!({
+            "timestamp": point.timestamp,
+            "latitudeDegrees": point.latitude_degrees,
+            "longitudeDegrees": point.longitude_degrees,
+            "altitudeMeters": point.altitude_meters,
+            "paused": point.paused,
+        })),
+        "pdrFile": format!("{}_pdr.bin", workout.number),
+        "pdrLength": pdr.len(),
+        "pdrSha256": hash_or_null(&pdr),
+        "pdrPointCount": workout.pdr_track.len(),
+        "pdrPointsInFile": workout.pdr_track.len().saturating_sub(1),
+        "pdrFirstPoint": workout.pdr_track.get(1).map(|point| json!({
+            "timestamp": point.timestamp,
+            "yawDegrees": point.yaw_degrees,
+            "distanceMeters": point.distance_meters,
+            "quality": point.quality,
+        })),
+        "pdrLastPoint": workout.pdr_track.last().map(|point| json!({
+            "timestamp": point.timestamp,
+            "yawDegrees": point.yaw_degrees,
+            "distanceMeters": point.distance_meters,
+            "quality": point.quality,
+        })),
+        "pdrFileMissing": workout.pdr_file_missing,
+    })
+}
+
+/// Hash of a generated file, or JSON null when the watch has no such file.
+fn hash_or_null(bytes: &[u8]) -> Value {
+    if bytes.is_empty() {
+        Value::Null
+    } else {
+        Value::from(hex::encode(sha256(bytes)))
+    }
 }
 
 fn tru_sleep_value(value: &TruSleepValue) -> Value {
@@ -1011,6 +1586,7 @@ fn p2p_truth() -> Value {
     json!({
         "pingCode": p2p::PING_CODE,
         "ackCode": p2p::ACK_CODE,
+        "dataPageCount": 0,
         "dictionaryClasses": p2p::DICTIONARY_CLASSES,
         "skinTemperatureClass": p2p::SKIN_TEMPERATURE_CLASS,
         "hrvClass": p2p::HRV_CLASS,

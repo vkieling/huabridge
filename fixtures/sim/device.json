@@ -11,14 +11,35 @@
           0,
           0
         ],
+        "connectStatus": [
+          {
+            "length": 1,
+            "tag": "0x01",
+            "value": 1
+          }
+        ],
         "deviceName": "SIM Fit 4",
+        "fileSyncFlags": 14,
         "firmwareVersion": "SIM-1.0.0.1",
         "hardwareVersion": "SIM-HW-FIT4",
         "otaSignatureLength": 512,
         "packageName": "com.huawei.health",
         "productModel": "Watch Fit 4 SIM",
         "regionCode": 1,
-        "serialNumber": "SIM0000000001"
+        "serialNumber": "SIM0000000001",
+        "smartWatchVersion": "SIM-1.0.0.1",
+        "wearStatus": [
+          {
+            "length": 1,
+            "tag": "0x01",
+            "value": 0
+          },
+          {
+            "length": 2,
+            "tag": "0x02",
+            "value": 258
+          }
+        ]
       },
       "input": {
         "now": "2023-11-14T22:13:20+00:00",

@@ -38,7 +38,7 @@
       "input": {
         "command": 4,
         "encrypted": true,
-        "payloadHex": "0100",
+        "payloadHex": "010002000300",
         "service": 37
       },
       "name": "music-parameters",
@@ -59,7 +59,7 @@
       "input": {
         "command": 5,
         "encrypted": true,
-        "payloadHex": "0100",
+        "payloadHex": "010200000402ffff",
         "service": 37
       },
       "name": "music-tracks",

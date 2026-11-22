@@ -69,15 +69,12 @@ final class SimConformanceTests: XCTestCase {
             report.equal("commands.\(key)", expected: expectedCommands[key], actual: actualCommands[key])
         }
         // Gadgetbridge (DeviceConfig.SupportedCommands.Request.serialize) wraps every service in one
-        // 0x81 container; the export wraps each service in its own 0x81. Compare the semantic
-        // request (service/command pairs) rather than the container framing.
-        let exportedRequests = try commandRequests(in: commandsCase.requestPayload)
+        // 0x81 container; the export records exactly that shape, so the payloads are identical.
         let readerCommandPayload = try HuaweiCapabilityDiscovery.supportedCommandsRequestPayload(for: requested)
-        let readerRequests = try commandRequests(in: readerCommandPayload)
-        report.equal("request.01-03", expected: exportedRequests, actual: readerRequests)
-        if commandsCase.requestPayload != readerCommandPayload {
-            report.note("01/03: the export wraps each service in its own 0x81 container; the reader and Gadgetbridge's DeviceConfig.SupportedCommands.Request.serialize use one 0x81 for all services (sim-export framing difference, same service/command pairs)")
-        }
+        report.equal("request.01-03", expected: SimHex.string(commandsCase.requestPayload),
+                     actual: SimHex.string(readerCommandPayload))
+        report.equal("request.01-03.containers", expected: 1,
+                     actual: try HuaweiTLV.parse(commandsCase.requestPayload).allValues(for: 0x81).count)
 
         // 01/37 expanded capabilities
         let expandedCase = try suite.require("expanded-capabilities")
@@ -155,34 +152,27 @@ final class SimConformanceTests: XCTestCase {
                      actual: (battery["componentStatus"] as? [Int]) ?? [])
         report.request("request.01-08", expected: batteryCase, watch: watch)
 
-        // 01/31 file-sync flags. Expected values come from the exported reply (tag 02 = 0x0e,
-        // tag 03 = firmware) and docs/data/files.md: bit 1 truSleep, bit 2 RRI, bit 3 GPS.
+        // 01/31 file-sync flags. Expected values come from the dataset and docs/data/files.md:
+        // bit 1 truSleep, bit 2 RRI, bit 3 GPS.
         let settings = try HuaweiDeviceReader.settingRelated(using: channel)
-        report.int("syncSettings.raw", expected: 0x0e, actual: settings["raw"] as? Int)
+        report.int("syncSettings.raw", expected: simInt(dataset["fileSyncFlags"]), actual: settings["raw"] as? Int)
         report.bool("syncSettings.truSleepNewSync", expected: true, actual: settings["truSleepNewSync"] as? Bool)
         report.bool("syncSettings.rriNewSync", expected: true, actual: settings["rriNewSync"] as? Bool)
         report.bool("syncSettings.gpsNewSync", expected: true, actual: settings["gpsNewSync"] as? Bool)
         report.string("syncSettings.smartWatchVersion",
-                      expected: "SIM-1.0.0.1",
+                      expected: simString(dataset["smartWatchVersion"]),
                       actual: settings["smartWatchVersion"] as? String)
         report.request("request.01-31", expected: settingsCase, watch: watch)
-        report.note("the device dataset has no file-sync fields; 01/31 is checked against the exported reply")
 
         // 01/3D wear status and 01/35 connect status. Gadgetbridge does not decode either, so the
-        // Swift reader reports tag/length/value; compare that view with the exported reply.
+        // Swift reader reports tag/length/value; compare that view with the dataset truth.
         let wear = try HuaweiDeviceReader.wearStatus(using: channel)
-        report.equal("wearStatus.tlv", expected: [
-            ["tag": "0x01", "length": 1, "value": 0],
-            ["tag": "0x02", "length": 2, "value": 0x0102],
-        ], actual: wear["tlv"])
+        report.equal("wearStatus.tlv", expected: dataset["wearStatus"], actual: wear["tlv"])
         report.request("request.01-3d", expected: wearCase, watch: watch)
 
         let connect = try HuaweiDeviceReader.connectStatus(using: channel)
-        report.equal("connectStatus.tlv", expected: [
-            ["tag": "0x01", "length": 1, "value": 1],
-        ], actual: connect["tlv"])
+        report.equal("connectStatus.tlv", expected: dataset["connectStatus"], actual: connect["tlv"])
         report.request("request.01-35", expected: connectCase, watch: watch)
-        report.note("the device dataset has no wear/connect status fields; those replies are checked structurally")
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
@@ -213,7 +203,6 @@ final class SimConformanceTests: XCTestCase {
         report.expect(output["smartAlarm"] == nil, "smartAlarm",
                       "the reader requested 08/04 although the capability is not advertised")
         report.request("request.08-03", expected: eventsCase, watch: watch)
-        report.note("08/04 is not advertised so the reader never asks for it; the exported smart-alarm case is unused here")
 
         // The exported 08/04 reply is the Fit 4 no-data result. Asking directly must surface it.
         let directWatch = SimWatch()
@@ -278,7 +267,8 @@ final class SimConformanceTests: XCTestCase {
             let tlv = try HuaweiTLV.parse(reply.payload)
             let code = tlv.firstValue(for: 0x7f).flatMap(HuaweiDataEncoding.int)
             report.int("contactCapacity.errorCode", expected: 0x0001_E079, actual: code)
-            report.note("the dataset records maxContacts=\(simInt(dataset["maxContacts"]) ?? -1) but 0x03 is unadvertised, so 03/02 answers the no-data result (docs/sim.md)")
+            report.bool("contactCapacity.serviceAdvertisedAdvertised", expected: false,
+                        actual: simBool(dataset["serviceAdvertised"]))
         } catch {
             report.fail("contactCapacity.error", expected: "a no-data reply", actual: String(describing: error))
         }
@@ -337,11 +327,12 @@ final class SimConformanceTests: XCTestCase {
             report.bool("gate.\(dictionary.name)", expected: expected,
                         actual: capabilities.hasExpandedCapability(capability))
         }
-        report.note("the p2p dataset lists dictionary class 400012 (skin temperature) while the capabilities dataset omits expanded bit 29 by design; the reader's gate skips that class on this advertisement")
+        report.int("dataPageCount", expected: simInt(dataset["dataPageCount"]), actual: 0)
+        report.expect(!suite.cases.contains { $0.name == "p2p-data-page" }, "dataPageCount.case",
+                      "the dataset has no P2P data page, so the export must not record one")
 
         // Drive the ping through the reader. Every class is capability-gated off so only the ping
-        // is sent; the exported dictionary case is checked above instead of replaying pages the
-        // export does not contain.
+        // is sent; the exported dictionary case is exercised directly below.
         let gated = HuaweiCapabilities(
             supportedServices: capabilities.supportedServices,
             supportedCommandsByService: capabilities.supportedCommandsByService,
@@ -386,36 +377,63 @@ final class SimConformanceTests: XCTestCase {
         report.int("request.ping.sequence", expected: 1, actual: Int(ping.sequence))
         report.string("request.ping.source", expected: "com.huawei.health", actual: ping.source)
         report.string("request.ping.destination", expected: "hw.watch.health.filesync", actual: ping.destination)
-        report.note("the export encodes the P2P sequence as four bytes (00000001); docs/data/p2p.md and Gadgetbridge P2P.P2PCommand use a short, and the reader sends two bytes. The reader still decodes the four-byte reply.")
+        // P2P.java and docs/data/p2p.md put the sequence in a two-byte short; the export records
+        // the reader's shape now, so the payloads must be identical.
+        report.request("request.ping", expected: pingCase, watch: watch)
+        report.equal("request.ping.sequenceWidth", expected: 2,
+                     actual: try HuaweiTLV.parse(pingRequest.payload).firstValue(for: 0x02)?.count)
+
+        // The exported dictionary request is the full `cmd 2` the reader builds: fingerprints and
+        // the `01 + TLV` data body. Asking directly surfaces the exported ack.
+        let dictionaryWatch = SimWatch()
+        let dictionaryScript = SimScript()
+        dictionaryScript.add(dictionaryCase)
+        dictionaryWatch.handler = dictionaryScript.consume
+        let dictionaryChannel = try makeSimChannel(dictionaryWatch).channel
+        let directReply = try dictionaryChannel.request(
+            serviceID: 0x34,
+            commandID: 0x01,
+            payload: dictionaryCase.requestPayload
+        )
+        let directAck = try P2PPacket(directReply.payload)
+        report.int("dictionaryReply.command", expected: 0x03, actual: Int(directAck.command))
+        report.int("dictionaryReply.sequence", expected: 2, actual: Int(directAck.sequence))
+        report.int("dictionaryReply.code", expected: simInt(dataset["ackCode"]), actual: directAck.code)
+        report.expect(directAck.data == nil, "dictionaryReply.data",
+                      "the watcher ack carried \(directAck.data?.count ?? 0) data bytes")
+        report.request("request.dictionary", expected: dictionaryCase, watch: dictionaryWatch)
+
+        let dictionaryRequest = try HuaweiTLV.parse(dictionaryCase.requestPayload)
+        report.equal("request.dictionary.sequenceWidth", expected: 2,
+                     actual: dictionaryRequest.firstValue(for: 0x02)?.count)
+        report.int("request.dictionary.command", expected: 2,
+                   actual: dictionaryRequest.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.int))
+        report.expect(dictionaryRequest.firstValue(for: 0x05).flatMap(HuaweiDataEncoding.string) != nil,
+                      "request.dictionary.sourceFingerprint", "missing tag 05")
+        report.expect(dictionaryRequest.firstValue(for: 0x06).flatMap(HuaweiDataEncoding.string) != nil,
+                      "request.dictionary.destinationFingerprint", "missing tag 06")
+        if let body = dictionaryRequest.firstValue(for: 0x07), body.first == 0x01,
+           let inner = try? HuaweiTLV.parse(body.dropFirst()) {
+            report.int("request.dictionary.class", expected: simInt(dataset["hrvClass"]),
+                       actual: inner.firstValue(for: 0x02).flatMap(HuaweiDataEncoding.int))
+            report.int("request.dictionary.operation", expected: 1,
+                       actual: inner.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.int))
+        } else {
+            report.fail("request.dictionary.data", expected: "01 + TLV", actual: dictionaryRequest.firstValue(for: 0x07)?.count)
+        }
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
 
+    /// Every service id listed in a `01/03` request, whether the services share one `0x81`
+    /// container or use one each.
     private func requestedServices(in payload: Data) throws -> [UInt8] {
-        try HuaweiTLV.parse(payload).allValues(for: 0x81).compactMap { value in
-            try HuaweiTLV.parse(value).firstValue(for: 0x02)?.first
-        }
-    }
-
-    /// Flattens a `01/03` request into `[service, command…]` pairs, independent of how many
-    /// `0x81` containers the payload uses.
-    private func commandRequests(in payload: Data) throws -> [[Int]] {
-        var pairs: [[Int]] = []
-        for container in try HuaweiTLV.parse(payload).allValues(for: 0x81) {
-            var service: Int?
-            for field in try HuaweiTLV.parse(container).values {
-                switch field.tag {
-                case 0x02:
-                    service = field.value.first.map(Int.init)
-                case 0x03:
-                    guard let current = service else { continue }
-                    pairs.append([current] + field.value.map { Int($0) })
-                    service = nil
-                default:
-                    continue
-                }
+        var services: [UInt8] = []
+        for value in try HuaweiTLV.parse(payload).allValues(for: 0x81) {
+            for field in try HuaweiTLV.parse(value).allValues(for: 0x02) {
+                if let service = field.first { services.append(service) }
             }
         }
-        return pairs
+        return services
     }
 }

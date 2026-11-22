@@ -47,8 +47,7 @@ final class SimConformanceAreaTests: XCTestCase {
         report.string("parameters.otherVersions",
                       expected: simString(expectedParameters["otherVersions"]),
                       actual: parameters["otherVersions"] as? String)
-        report.requestNote("request.27-01", expected: parametersCase, watch: watch,
-                           reason: "the export asks with tag 01 only; the reader asks for 01–05, 0e, 0f")
+        report.request("request.27-01", expected: parametersCase, watch: watch)
 
         let faces = try HuaweiWatchfaceReader.installed(using: channel)
         let expectedFaces = dataset["faces"] as? [[String: Any]] ?? []
@@ -68,19 +67,21 @@ final class SimConformanceAreaTests: XCTestCase {
                        expected: simInt(expected["expandedType"]),
                        actual: face["expandedType"] as? Int)
         }
-        report.requestNote("request.27-02", expected: installedCase, watch: watch,
-                           reason: "the export sends tag 01 only; the reader adds 06 = 3 (docs/data/other.md)")
+        report.request("request.27-02", expected: installedCase, watch: watch)
 
-        if let firstName = expectedFaces.first.flatMap({ simString($0["fileName"]) }) {
-            let names = try HuaweiWatchfaceReader.names(using: channel, faces: [["fileName": firstName]])
-            report.int("names.count", expected: 1, actual: names.count)
-            report.string("names.\(firstName)",
-                          expected: expectedFaces.first.flatMap { simString($0["displayName"]) },
-                          actual: names[firstName])
-            report.requestNote("request.27-06", expected: namesCase, watch: watch,
-                               reason: "the export sends 82/83/04 only; the reader adds 01 = 1 (docs/data/other.md)")
-            report.note("the export records one 27/06 reply (face001); the dataset's other display names have no reply to replay")
+        let requestedFaces = expectedFaces.compactMap { expected -> [String: Any]? in
+            guard let fileName = simString(expected["fileName"]) else { return nil }
+            return ["fileName": fileName]
         }
+        let names = try HuaweiWatchfaceReader.names(using: channel, faces: requestedFaces)
+        report.int("names.count", expected: expectedFaces.count, actual: names.count)
+        for expected in expectedFaces {
+            guard let fileName = simString(expected["fileName"]) else { continue }
+            report.string("names.\(fileName)",
+                          expected: simString(expected["displayName"]),
+                          actual: names[fileName])
+        }
+        report.request("request.27-06", expected: namesCase, watch: watch)
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
@@ -124,8 +125,7 @@ final class SimConformanceAreaTests: XCTestCase {
         report.string("parameters.buildType",
                       expected: simString(platform["buildType"]),
                       actual: parameters["buildType"] as? String)
-        report.requestNote("request.2A-06", expected: parametersCase, watch: watch,
-                           reason: "the export sends tag 01 only; the reader and Gadgetbridge App.AppInfoParams.Request send 81")
+        report.request("request.2A-06", expected: parametersCase, watch: watch)
 
         let apps = try HuaweiAppReader.installed(using: channel)
         let expectedApps = dataset["apps"] as? [[String: Any]] ?? []
@@ -154,8 +154,7 @@ final class SimConformanceAreaTests: XCTestCase {
                        expected: simInt(expected["packageType"]),
                        actual: app["packageType"] as? Int)
         }
-        report.requestNote("request.2A-03", expected: installedCase, watch: watch,
-                           reason: "the export sends tag 01 only; the reader and Gadgetbridge App.AppNames.Request send 81")
+        report.request("request.2A-03", expected: installedCase, watch: watch)
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
@@ -189,14 +188,23 @@ final class SimConformanceAreaTests: XCTestCase {
                    expected: simInt(dataset["currentCount"]),
                    actual: capabilities["currentMusicCount"] as? Int)
         report.int("frameCount", expected: simInt(dataset["frameCount"]), actual: output["frameCount"] as? Int)
-        report.requestNote("request.25-04", expected: infoCase, watch: watch,
-                           reason: "the export sends tag 01 only; the reader and Gadgetbridge MusicControl.MusicInfoParams.Request send 01, 02, 03")
+        report.request("request.25-04", expected: infoCase, watch: watch)
 
         let tracks = output["tracks"] as? [[String: Any]] ?? []
         report.expect(tracks.isEmpty, "tracks", "frameCount is 0, so no tracks were expected")
-        report.expect(watch.requests(service: 0x25, command: 0x05).isEmpty, "request.25-05",
+        report.expect(watch.requests(service: 0x25, command: 0x05).isEmpty, "request.25-05.reader",
                       "the reader sent a track-list request although the watch reports no frames")
-        report.note("the exported 25/05 case has no reply to decode for this dataset (frameCount 0), so it is unused")
+
+        // Ask for the exported 25/05 page directly so its shape and empty list are checked even
+        // though the reader stops after the zero frame count.
+        let pageWatch = SimWatch()
+        let pageScript = SimScript()
+        pageScript.add(tracksCase)
+        pageWatch.handler = pageScript.consume
+        let pageChannel = try makeSimChannel(pageWatch).channel
+        let page = try HuaweiMusicReader.list(using: pageChannel, frame: 0, endIndex: 65_535)
+        report.int("tracks.page.count", expected: 0, actual: page.items.count)
+        report.request("request.25-05", expected: tracksCase, watch: pageWatch)
 
         let playlists = output["playlists"] as? [[String: Any]] ?? []
         let expectedPlaylists = dataset["playlists"] as? [[String: Any]] ?? []
@@ -259,12 +267,15 @@ final class SimConformanceAreaTests: XCTestCase {
             checkActivityRecord(report, index: index, expected: expected, actual: records[index])
         }
         let sent = watch.requests(service: 0x07, command: 0x0b)
+        report.equal("records.exported", expected: 10, actual: recordCases.count)
+        report.expect(expectedRecords.count >= recordCases.count, "records.dataset",
+                      "the dataset has \(expectedRecords.count) records, fewer than the 10 exported")
         for (index, fixtureCase) in recordCases.enumerated() where index < sent.count {
             report.equal("request.07-0b[\(index)]",
                          expected: SimHex.string(fixtureCase.requestPayload),
                          actual: SimHex.string(sent[index].payload))
         }
-        report.note("the export contains 07/0B replies for record indexes 0 and 1 of \(expectedRecords.count); only those two are replayed")
+        report.equal("requests.07-0b.count", expected: recordCases.count, actual: sent.count)
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
@@ -321,12 +332,15 @@ final class SimConformanceAreaTests: XCTestCase {
             }
         }
         let sent = watch.requests(service: 0x07, command: 0x0d)
+        report.equal("records.exported", expected: 10, actual: recordCases.count)
+        report.expect(expectedRecords.count >= recordCases.count, "records.dataset",
+                      "the dataset has \(expectedRecords.count) records, fewer than the 10 exported")
         for (index, fixtureCase) in recordCases.enumerated() where index < sent.count {
             report.equal("request.07-0d[\(index)]",
                          expected: SimHex.string(fixtureCase.requestPayload),
                          actual: SimHex.string(sent[index].payload))
         }
-        report.note("the export contains 07/0D replies for record indexes 0 and 1 of \(expectedRecords.count); only those two are replayed")
+        report.equal("requests.07-0d.count", expected: recordCases.count, actual: sent.count)
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
@@ -395,7 +409,7 @@ final class SimConformanceAreaTests: XCTestCase {
             report.bool("\(prefix).hasTrajectories", expected: hasTrajectory, actual: item.hasTrajectories)
         }
         report.request("request.17-07", expected: countCase, watch: countWatch)
-        report.note("the export's 17/07 window (2023-11-07 to 2023-11-14) contains dataset workouts 36–43, not all \(expectedWorkouts.count)")
+        report.equal("numbers.exported", expected: expectedWorkouts.count, actual: numbers.count)
 
         let countAgain = SimWatch()
         let countAgainScript = SimScript()
@@ -405,101 +419,131 @@ final class SimConformanceAreaTests: XCTestCase {
         let count = try HuaweiWorkoutReader.count(using: countChannelAgain, since: window.since, until: window.until)
         report.int("count", expected: expectedNumbers.count, actual: count)
 
-        // 17/08 totals for workout 1
-        let workout = try XCTUnwrap(expectedWorkouts.first(where: { simInt($0["number"]) == 1 }))
+        let pages = simDictionary(dataset["pages"])
+        let pageNumber = simInt(pages["workoutNumber"]) ?? 1
+        let dataPages = pages["data"] as? [[String: Any]] ?? []
+        let pacePages = (pages["pace"] as? [Any] ?? []).compactMap { $0 as? [[String: Any]] }
+        let spo2Pages = (pages["spo2"] as? [Any] ?? []).compactMap { $0 as? [[String: Any]] }
+        let sectionPages = (pages["sections"] as? [Any] ?? []).compactMap { $0 as? [[String: Any]] }
+
+        // 17/08 totals for the dataset workout the export replays.
+        let workout = try XCTUnwrap(expectedWorkouts.first(where: { simInt($0["number"]) == pageNumber }))
         let summaryWatch = SimWatch()
         let summaryScript = SimScript()
         summaryScript.add(summaryCase)
         summaryWatch.handler = summaryScript.consume
         let summaryChannel = try makeSimChannel(summaryWatch).channel
-        let summary = try HuaweiWorkoutReader.totals(using: summaryChannel, number: 1)
+        let summary = try HuaweiWorkoutReader.totals(using: summaryChannel, number: pageNumber)
         checkWorkoutSummary(report, expected: workout, actual: summary)
         report.request("request.17-08", expected: summaryCase, watch: summaryWatch)
 
-        // 17/0A one sample page for workout 1
+        // 17/0A one sample page for the replayed workout, compared with the dataset's page truth.
         let samplesWatch = SimWatch()
         let samplesScript = SimScript()
         samplesScript.add(samplesCase)
         samplesWatch.handler = samplesScript.consume
         let samplesChannel = try makeSimChannel(samplesWatch).channel
-        let page = try HuaweiWorkoutReader.data(using: samplesChannel, number: 1, dataNumber: 0, newSteps: newSteps)
+        let page = try HuaweiWorkoutReader.data(
+            using: samplesChannel,
+            number: pageNumber,
+            dataNumber: 0,
+            newSteps: newSteps
+        )
         let samples = page["samples"] as? [[String: Any]] ?? []
-        report.int("samples.count", expected: 30, actual: samples.count)
-        if let first = samples.first {
-            report.int("samples[0].t", expected: 1_697_364_960, actual: first["t"] as? Int)
-            report.int("samples[0].heartRate", expected: 0x6c, actual: first["heartRate"] as? Int)
-            report.double("samples[0].speedMetersPerSecond", expected: 3.0,
-                          actual: first["speedMetersPerSecond"] as? Double)
-            report.double("samples[0].altitudeMeters", expected: 193.0,
-                          actual: first["altitudeMeters"] as? Double)
-        }
-        if samples.count > 1 {
-            let second = samples[1]
-            report.int("samples[1].heartRate", expected: 0x6d, actual: second["heartRate"] as? Int)
-            report.double("samples[1].speedMetersPerSecond", expected: 2.8,
-                          actual: second["speedMetersPerSecond"] as? Double)
-            report.double("samples[1].altitudeMeters", expected: 193.1,
-                          actual: second["altitudeMeters"] as? Double)
+        let expectedSamples = dataPages.first?["samples"] as? [[String: Any]] ?? []
+        report.int("samples.count", expected: expectedSamples.count, actual: samples.count)
+        for (index, expected) in expectedSamples.enumerated() where index < samples.count {
+            let sample = samples[index]
+            let prefix = "samples[\(index)]"
+            report.int("\(prefix).t", expected: simInt(expected["timestamp"]), actual: sample["t"] as? Int)
+            report.int("\(prefix).heartRate",
+                       expected: simInt(expected["heartRate"]), actual: sample["heartRate"] as? Int)
+            report.double("\(prefix).speedMetersPerSecond",
+                          expected: Double(simInt(expected["speedTenthsMps"]) ?? 0) / 10,
+                          actual: sample["speedMetersPerSecond"] as? Double,
+                          tolerance: 0.05)
+            report.double("\(prefix).altitudeMeters",
+                          expected: Double(simInt(expected["altitudeTenthsM"]) ?? 0) / 10,
+                          actual: sample["altitudeMeters"] as? Double,
+                          tolerance: 0.05)
         }
         report.request("request.17-0a", expected: samplesCase, watch: samplesWatch)
-        report.note("workout sample values are not in the dataset; the asserted values are the documented decode of the exported reply, and the dataset only states dataPageCount")
 
-        // 17/0C pace for workout 1, page 0
+        // 17/0C pace for the replayed workout, page 0.
         let paceWatch = SimWatch()
         let paceScript = SimScript()
         paceScript.add(paceCase)
         paceWatch.handler = paceScript.consume
         let paceChannel = try makeSimChannel(paceWatch).channel
-        let pace = try HuaweiWorkoutReader.pace(using: paceChannel, number: 1, count: 1)
-        report.int("pace.count", expected: 10, actual: pace.count)
-        if let first = pace.first {
-            report.int("pace[0].distance", expected: 1, actual: first["distance"] as? Int)
-            report.string("pace[0].unit", expected: "km", actual: first["unit"] as? String)
-            report.int("pace[0].paceSeconds", expected: 0x16f, actual: first["paceSeconds"] as? Int)
-            report.int("pace[0].pointIndex", expected: 0, actual: first["pointIndex"] as? Int)
-            report.int("pace[0].correction", expected: 0, actual: first["correction"] as? Int)
-        }
-        if let last = pace.last {
-            report.int("pace[9].paceSeconds", expected: 0x179, actual: last["paceSeconds"] as? Int)
-            report.int("pace[9].pointIndex", expected: 0x0a8c, actual: last["pointIndex"] as? Int)
+        let pace = try HuaweiWorkoutReader.pace(using: paceChannel, number: pageNumber, count: 1)
+        let expectedPace = pacePages.first ?? []
+        report.int("pace.count", expected: expectedPace.count, actual: pace.count)
+        for (index, expected) in expectedPace.enumerated() where index < pace.count {
+            let block = pace[index]
+            let prefix = "pace[\(index)]"
+            report.int("\(prefix).distance", expected: simInt(expected["distance"]), actual: block["distance"] as? Int)
+            let unit = simInt(expected["unit"]) == 0 ? "km" : "mile"
+            report.string("\(prefix).unit", expected: unit, actual: block["unit"] as? String)
+            report.int("\(prefix).paceSeconds",
+                       expected: simInt(expected["paceSeconds"]), actual: block["paceSeconds"] as? Int)
+            report.int("\(prefix).pointIndex",
+                       expected: simInt(expected["pointIndex"]), actual: block["pointIndex"] as? Int)
+            report.int("\(prefix).correction",
+                       expected: simInt(expected["correction"]), actual: block["correction"] as? Int)
         }
         report.request("request.17-0c", expected: paceCase, watch: paceWatch)
-        report.note("pace values are not in the dataset; the asserted values are the documented decode of the exported reply")
 
-        // 17/14 SpO2 for workout 1, page 0
+        // 17/14 SpO2 for the replayed workout, page 0.
         let spo2Watch = SimWatch()
         let spo2Script = SimScript()
         spo2Script.add(spo2Case)
         spo2Watch.handler = spo2Script.consume
         let spo2Channel = try makeSimChannel(spo2Watch).channel
-        let spo2 = try HuaweiWorkoutReader.spo2(using: spo2Channel, number: 1, count: 1)
-        report.equal("spo2", expected: [
-            ["interval": 300, "value": 96],
-            ["interval": 600, "value": 99],
-            ["interval": 900, "value": 94],
-            ["interval": 1200, "value": 97],
-        ], actual: spo2)
+        let spo2 = try HuaweiWorkoutReader.spo2(using: spo2Channel, number: pageNumber, count: 1)
+        let expectedSpo2 = (spo2Pages.first ?? []).map { point in
+            ["interval": simInt(point["interval"]) ?? 0, "value": simInt(point["value"]) ?? 0]
+        }
+        report.equal("spo2", expected: expectedSpo2, actual: spo2)
         report.request("request.17-14", expected: spo2Case, watch: spo2Watch)
 
-        // 17/16 sections for workout 1, page 0
+        // 17/16 sections for the replayed workout, page 0.
         let sectionsWatch = SimWatch()
         let sectionsScript = SimScript()
         sectionsScript.add(sectionsCase)
         sectionsWatch.handler = sectionsScript.consume
         let sectionsChannel = try makeSimChannel(sectionsWatch).channel
-        let sections = try HuaweiWorkoutReader.sections(using: sectionsChannel, number: 1, count: 1)
-        report.int("sections.count", expected: 6, actual: sections.count)
-        if let first = sections.first {
-            report.equal("sections[0]", expected: [
-                "number": 1, "time": 0x165, "distance": 0x3e8, "pace": 0x173,
-                "heartRate": 0x5d, "cadence": 0xad, "stepLength": 0x040f,
-                "totalRise": 0x26, "totalDescend": 0x05, "groundContactTime": 0x00fb,
-                "groundImpact": 3, "swingAngle": 0x33, "eversion": 0x08,
-                "avgCadence": 0xb2, "intervalType": 1,
-            ], actual: first)
+        let sections = try HuaweiWorkoutReader.sections(using: sectionsChannel, number: pageNumber, count: 1)
+        let expectedSections = sectionPages.first ?? []
+        report.int("sections.count", expected: expectedSections.count, actual: sections.count)
+        for (index, expected) in expectedSections.enumerated() where index < sections.count {
+            let section = sections[index]
+            let prefix = "sections[\(index)]"
+            report.int("\(prefix).number", expected: simInt(expected["number"]), actual: section["number"] as? Int)
+            report.int("\(prefix).time", expected: simInt(expected["timeSeconds"]), actual: section["time"] as? Int)
+            report.int("\(prefix).distance",
+                       expected: simInt(expected["distanceMeters"]), actual: section["distance"] as? Int)
+            report.int("\(prefix).pace", expected: simInt(expected["paceSeconds"]), actual: section["pace"] as? Int)
+            report.int("\(prefix).heartRate",
+                       expected: simInt(expected["heartRate"]), actual: section["heartRate"] as? Int)
+            report.int("\(prefix).cadence", expected: simInt(expected["cadence"]), actual: section["cadence"] as? Int)
+            report.int("\(prefix).stepLength",
+                       expected: simInt(expected["stepLength"]), actual: section["stepLength"] as? Int)
+            report.int("\(prefix).totalRise", expected: simInt(expected["totalRise"]), actual: section["totalRise"] as? Int)
+            report.int("\(prefix).totalDescend",
+                       expected: simInt(expected["totalDescend"]), actual: section["totalDescend"] as? Int)
+            report.int("\(prefix).groundContactTime",
+                       expected: simInt(expected["groundContactTime"]), actual: section["groundContactTime"] as? Int)
+            report.int("\(prefix).groundImpact",
+                       expected: simInt(expected["groundImpact"]), actual: section["groundImpact"] as? Int)
+            report.int("\(prefix).swingAngle",
+                       expected: simInt(expected["swingAngle"]), actual: section["swingAngle"] as? Int)
+            report.int("\(prefix).eversion", expected: simInt(expected["eversion"]), actual: section["eversion"] as? Int)
+            report.int("\(prefix).avgCadence",
+                       expected: simInt(expected["averageCadence"]), actual: section["avgCadence"] as? Int)
+            report.int("\(prefix).intervalType",
+                       expected: simInt(expected["intervalType"]), actual: section["intervalType"] as? Int)
         }
         report.request("request.17-16", expected: sectionsCase, watch: sectionsWatch)
-        report.note("section and SpO2 values are not in the dataset; the asserted values are the documented decode of the exported reply")
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
@@ -509,146 +553,150 @@ final class SimConformanceAreaTests: XCTestCase {
         let dataset = try suite.dataset()
         let report = SimReport(area: "files")
         let files = dataset["files"] as? [[String: Any]] ?? []
+        func fileTruth(_ name: String) -> [String: Any] {
+            (files.first { simString($0["name"]) == name }) ?? [:]
+        }
 
-        let initCase = try suite.require("file-init")
+        // 2C/03 reports the block size the reader asks for in 2C/04 (1022 on the Fit 4).
         let infoCase = try suite.require("file-info")
-        let blockCase = try suite.require("file-block")
-        let completeCase = try suite.require("file-complete")
+        let infoReply = try XCTUnwrap(infoCase.replyPayloads.first)
+        let blockSize = try XCTUnwrap(
+            try HuaweiTLV.parse(infoReply).firstValue(for: 0x04).flatMap(HuaweiDataEncoding.int)
+        )
+        report.int("blockSize", expected: 1022, actual: blockSize)
 
-        // The exported 2C/01 request carries the simulator's sequence_data window.
-        let initTLV = try HuaweiTLV.parse(initCase.requestPayload)
-        let sinceSeconds = try XCTUnwrap(initTLV.firstValue(for: 0x05).flatMap(HuaweiDataEncoding.int))
-        let untilSeconds = try XCTUnwrap(initTLV.firstValue(for: 0x06).flatMap(HuaweiDataEncoding.int))
-        let since = Date(timeIntervalSince1970: TimeInterval(sinceSeconds))
-        let until = Date(timeIntervalSince1970: TimeInterval(untilSeconds))
+        let sequenceTruth = fileTruth("sequence_data")
+        let sequence = try runNewSync(
+            suite, label: "file", name: "sequence_data", type: .sequenceData,
+            dictID: 700013, report: report
+        )
+        checkTransfer("sequence_data", truth: sequenceTruth, data: sequence, report: report)
+        try checkBlockCoverage(
+            suite.cases.filter { $0.name.hasPrefix("file-") && $0.name.contains("-block-") },
+            blockSize: blockSize, length: simInt(sequenceTruth["length"]) ?? 0, report: report
+        )
 
+        let stressTruth = fileTruth("rrisqi_data.bin")
+        let stress = try runNewSync(
+            suite, label: "stress", name: "rrisqi_data.bin", type: .rri,
+            dictID: 0, report: report
+        )
+        checkTransfer("rrisqi_data.bin", truth: stressTruth, data: stress, report: report)
+        try checkBlockCoverage(
+            suite.cases.filter { $0.name.hasPrefix("stress-") && $0.name.contains("-block-") },
+            blockSize: blockSize, length: simInt(stressTruth["length"]) ?? 0, report: report
+        )
+        // Version 3584 is the observed file: the parser reports it and must not parse entries.
+        let parsedStress = HuaweiFileParsers.parseStress(stress)
+        report.int("stress.version", expected: 3584, actual: parsedStress["version"] as? Int)
+        report.expect(parsedStress["entries"] == nil, "stress.entries",
+                      "expected only version 3 to parse, got \(simDescribe(parsedStress["entries"]))")
+        report.int("stress.fileSize", expected: stress.count, actual: parsedStress["fileSize"] as? Int)
+
+        // GPS and PDR for two workouts: the first track and the longest one, every block.
+        let tracks = dataset["tracks"] as? [[String: Any]] ?? []
+        let tracked = tracks.filter { (simInt($0["gpsLength"]) ?? 0) > 0 }
+        let longest = tracks.max { (simInt($0["gpsLength"]) ?? 0) < (simInt($1["gpsLength"]) ?? 0) }
+        var chosen: [[String: Any]] = []
+        if let longest { chosen.append(longest) }
+        if let first = tracked.first,
+           !chosen.contains(where: { simInt($0["workoutNumber"]) == simInt(first["workoutNumber"]) }) {
+            chosen.append(first)
+        }
+        report.expect(chosen.count >= 2, "tracks.workouts",
+                      "GPS/PDR coverage needs two workouts, got \(chosen.count)")
+
+        for truth in chosen {
+            guard let number = simInt(truth["workoutNumber"]) else { continue }
+            let label = "gps-\(number)"
+            let gps = try runNewSync(
+                suite, label: label, name: "\(number)_gps.bin", type: .gps,
+                dictID: 0, report: report
+            )
+            checkTransfer("\(number)_gps.bin", truth: truth, data: gps, report: report,
+                          lengthKey: "gpsLength", hashKey: "gpsSha256")
+            try checkBlockCoverage(
+                suite.cases.filter { $0.name.hasPrefix(label + "-") && $0.name.contains("-block-") },
+                blockSize: blockSize, length: simInt(truth["gpsLength"]) ?? 0, report: report
+            )
+            let parsed = HuaweiFileParsers.parseGPS(gps)
+            let points = parsed["points"] as? [[String: Any]] ?? []
+            report.bool("gps.\(number).altitudeSupported", expected: true,
+                        actual: parsed["altitudeSupported"] as? Bool)
+            report.int("gps.\(number).pointCount",
+                       expected: simInt(truth["gpsPointsInFile"]), actual: points.count)
+            report.int("gps.\(number).trackCount",
+                       expected: (simInt(truth["gpsPointCount"]) ?? 1) - 1, actual: points.count)
+            checkGPSPoint("gps.\(number).first", expected: truth["gpsFirstPoint"],
+                          actual: points.first, report: report)
+            checkGPSPoint("gps.\(number).last", expected: truth["gpsLastPoint"],
+                          actual: points.last, report: report)
+
+            report.expect((simInt(truth["pdrLength"]) ?? 0) > 0, "pdr.\(number).present",
+                          "the selected workouts must both carry a PDR file")
+            guard (simInt(truth["pdrLength"]) ?? 0) > 0 else { continue }
+            let pdr = try runNewSync(
+                suite, label: "pdr-\(number)", name: "\(number)_pdr.bin", type: .pdr,
+                dictID: 0, report: report
+            )
+            checkTransfer("\(number)_pdr.bin", truth: truth, data: pdr, report: report,
+                          lengthKey: "pdrLength", hashKey: "pdrSha256")
+            try checkBlockCoverage(
+                suite.cases.filter { $0.name.hasPrefix("pdr-\(number)-") && $0.name.contains("-block-") },
+                blockSize: blockSize, length: simInt(truth["pdrLength"]) ?? 0, report: report
+            )
+            let pdrPoints = HuaweiFileParsers.parsePDR(pdr)["points"] as? [[String: Any]] ?? []
+            report.int("pdr.\(number).pointCount",
+                       expected: simInt(truth["pdrPointsInFile"]), actual: pdrPoints.count)
+            checkPDRPoint("pdr.\(number).first", expected: truth["pdrFirstPoint"],
+                          actual: pdrPoints.first, report: report)
+            checkPDRPoint("pdr.\(number).last", expected: truth["pdrLastPoint"],
+                          actual: pdrPoints.last, report: report)
+        }
+
+        // Legacy 0A: reassemble both files from every exported block and hash them. The responder
+        // numbers 0A/05 packets from zero for every block (docs/data/files.md), so the reader's
+        // packet counter disagrees on the second block; that failure is asserted below.
+        let initCase = try suite.require("legacy-init")
         let initReply = try XCTUnwrap(initCase.replyPayloads.first)
-        let initReplyTLV = try HuaweiTLV.parse(initReply)
-        let reportedSize = initReplyTLV.firstValue(for: 0x04).flatMap(HuaweiDataEncoding.int)
-        let datasetSize = files.first(where: { simString($0["name"]) == "sequence_data" }).flatMap { simInt($0["length"]) }
-        report.int("sequenceData.length", expected: datasetSize, actual: reportedSize)
+        let names = (try HuaweiTLV.parse(initReply).firstValue(for: 0x01)
+            .flatMap(HuaweiDataEncoding.string) ?? "").split(separator: ";").map(String.init)
+        report.equal("legacy.names", expected: ["sleep_state.bin", "sleep_data.bin"], actual: names)
 
-        // The export records block 0 only; replay it for every block so the transfer completes and
-        // the header stripping can be checked. Full-file hashes are not replayable from the export.
-        let push = try XCTUnwrap(blockCase.replyPayloads.first)
-        let chunk = Data(push.dropFirst(6))
-        report.int("fileBlock.chunkLength", expected: 64, actual: chunk.count)
+        let sleepStateTruth = fileTruth("sleep_state.bin")
+        let sleepState = reassemble(suite, prefix: "legacy-sleep-state-", service: 0x0a)
+        checkTransfer("sleep_state.bin", truth: sleepStateTruth, data: sleepState, report: report)
+        let sleepDataTruth = fileTruth("sleep_data.bin")
+        let sleepData = reassemble(suite, prefix: "legacy-sleep-data-", service: 0x0a)
+        checkTransfer("sleep_data.bin", truth: sleepDataTruth, data: sleepData, report: report)
 
-        let watch = SimWatch()
-        watch.handler = { request in
-            switch (request.service, request.command) {
-            case (0x2c, 0x01):
-                return initCase.replyMessages
-            case (0x2c, 0x03):
-                return infoCase.replyMessages
-            case (0x2c, 0x04):
-                var body = Data([0x01, 0x00, 0x00, 0x00, 0x00, 0x00])
-                body.append(chunk)
-                return [HuaweiMessage(serviceID: 0x2c, commandID: 0x05, payload: body, wireData: Data())]
-            case (0x2c, 0x06):
-                return completeCase.replyMessages
-            default:
-                return []
-            }
+        let sleepStateBlocks = suite.cases.filter {
+            $0.name.hasPrefix("legacy-sleep-state-") && $0.name.contains("-block-")
         }
-        let channel = try makeSimChannel(watch).channel
-        let data = try HuaweiFileDownloader.download(
-            using: channel,
-            name: "sequence_data",
-            type: .sequenceData,
-            since: since,
-            until: until,
-            dictID: 700013
-        )
-        report.int("downloaded.count", expected: datasetSize, actual: data.count)
-        report.equal("downloaded.prefix",
-                     expected: SimHex.string(chunk),
-                     actual: SimHex.string(data.prefix(chunk.count)))
-        report.request("request.2c-01", expected: initCase, watch: watch)
-
-        let infoRequests = watch.requests(service: 0x2c, command: 0x03)
-        if let infoRequest = infoRequests.first {
-            let fields = try HuaweiTLV.parse(infoRequest.payload)
-            report.equal("request.2c-03.fileId", expected: 1, actual: fields.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.int))
-        } else {
-            report.fail("request.2c-03", expected: "one 2c/03 request", actual: "none")
-        }
-        report.requestNote("request.2c-03.shape", expected: infoCase, watch: watch,
-                           reason: "the export asks with the file id only; the reader also sends empty 02–05 tags (accepted by the simulator)")
-
-        let blockRequests = watch.requests(service: 0x2c, command: 0x04)
-        if let firstBlock = blockRequests.first {
-            let fields = try HuaweiTLV.parse(firstBlock.payload)
-            report.equal("request.2c-04.fileId", expected: 1,
-                         actual: fields.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.int))
-            report.equal("request.2c-04.dictID", expected: 700013,
-                         actual: fields.firstValue(for: 0x04).flatMap(HuaweiDataEncoding.int))
-            let exported = try HuaweiTLV.parse(blockCase.requestPayload)
-            report.equal("request.2c-04.exportedFileId", expected:
-                exported.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.int),
-                actual: fields.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.int))
-            report.note("2c/04: the export asks for 64 bytes (export sample block); the reader asks for the 1022-byte block size from 2c/03")
-        } else {
-            report.fail("request.2c-04", expected: "block requests", actual: "none")
+        report.equal("legacy.sleep-state.blocks", expected: 3, actual: sleepStateBlocks.count)
+        for (index, block) in sleepStateBlocks.enumerated() {
+            let payloads = block.replyPayloads
+            let commands = block.replyCommands
+            let packets = (0..<min(payloads.count, commands.count))
+                .filter { commands[$0] == 0x05 }
+                .map { payloads[$0] }
+            report.equal("legacy.sleep-state.block\(index).packets", expected: 2, actual: packets.count)
+            report.equal("legacy.sleep-state.block\(index).packetNumbers",
+                         expected: Array(0..<packets.count),
+                         actual: packets.compactMap { $0.first.map(Int.init) })
         }
 
-        let completeRequests = watch.requests(service: 0x2c, command: 0x06)
-        report.equal("request.2c-06.count", expected: 1, actual: completeRequests.count)
-        if let completed = completeRequests.first {
-            report.equal("request.2c-06", expected: SimHex.string(completeCase.requestPayload),
-                         actual: SimHex.string(completed.payload))
-        }
-        report.note("the export records one 2C/05 push (block 0), so the suite replays that block for the whole file; the dataset's sequence_data sha256 cannot be verified from the export")
-
-        // Legacy 0A: init/parameters/info decode, then the documented per-block packet numbering.
-        let legacyInitCase = try suite.require("legacy-init")
-        let legacyParametersCase = try suite.require("legacy-parameters")
-        let legacyInfoCase = try suite.require("legacy-info")
-        let legacyBlockCase = try suite.require("legacy-block")
-        let legacyInitTLV = try HuaweiTLV.parse(legacyInitCase.requestPayload)
-        let legacyWindow = try HuaweiTLV.parse(
-            try XCTUnwrap(legacyInitTLV.firstValue(for: 0x83))
-        )
-        let legacySinceSeconds = try XCTUnwrap(legacyWindow.firstValue(for: 0x04).flatMap(HuaweiDataEncoding.int))
-        let legacyUntilSeconds = try XCTUnwrap(legacyWindow.firstValue(for: 0x05).flatMap(HuaweiDataEncoding.int))
-        let legacySince = Date(timeIntervalSince1970: TimeInterval(legacySinceSeconds))
-        let legacyUntil = Date(timeIntervalSince1970: TimeInterval(legacyUntilSeconds))
-
-        let legacyInfoTLV = try HuaweiTLV.parse(legacyInfoCase.requestPayload)
-        let expectedLegacyName = try XCTUnwrap(legacyInfoTLV.firstValue(for: 0x01).flatMap(HuaweiDataEncoding.string))
-        let legacyInfoReply = try XCTUnwrap(legacyInfoCase.replyPayloads.first)
-        let legacySize = try HuaweiTLV.parse(legacyInfoReply).firstValue(for: 0x02).flatMap(HuaweiDataEncoding.int)
-        let datasetLegacySize = files.first(where: { simString($0["name"]) == expectedLegacyName })
-            .flatMap { simInt($0["length"]) }
-        report.int("sleepState.length", expected: datasetLegacySize, actual: legacySize)
-
-        let legacyPush = try XCTUnwrap(legacyBlockCase.replyPayloads.first(where: { $0.first == 0x00 }))
-        let legacyChunk = Data(legacyPush.dropFirst(1))
-        let legacyResponder: (SimWatch.Request) -> [HuaweiMessage] = { request in
-            switch (request.service, request.command) {
-            case (0x0a, 0x01):
-                return legacyInitCase.replyMessages
-            case (0x0a, 0x02):
-                return legacyParametersCase.replyMessages
-            case (0x0a, 0x03):
-                return legacyInfoCase.replyMessages
-            case (0x0a, 0x04):
-                // The simulator numbers 0A/05 packets from zero for every block.
-                var body = Data([0x00])
-                body.append(legacyChunk)
-                return [
-                    HuaweiMessage(serviceID: 0x0a, commandID: 0x04,
-                                  payload: SimHex.data("7f04000186a0"), wireData: Data()),
-                    HuaweiMessage(serviceID: 0x0a, commandID: 0x05, payload: body, wireData: Data()),
-                ]
-            default:
-                return []
-            }
-        }
-
-        let legacyWatch = SimWatch()
-        legacyWatch.handler = legacyResponder
-        let legacyChannel = try makeSimChannel(legacyWatch).channel
+        // Drive the reader: it must fail with the documented packet-number mismatch.
+        let legacyCases = suite.cases.filter { $0.name.hasPrefix("legacy-") }
+        let legacyReplay = SimReplay(cases: legacyCases)
+        let legacyChannel = try legacyReplay.channel()
+        let legacyInit = try HuaweiTLV.parse(initCase.requestPayload)
+        let legacySince = Date(timeIntervalSince1970: TimeInterval(
+            (try HuaweiTLV.parse(try XCTUnwrap(legacyInit.firstValue(for: 0x83)))
+                .firstValue(for: 0x04).flatMap(HuaweiDataEncoding.int)) ?? 0))
+        let legacyUntil = Date(timeIntervalSince1970: TimeInterval(
+            (try HuaweiTLV.parse(try XCTUnwrap(legacyInit.firstValue(for: 0x83)))
+                .firstValue(for: 0x05).flatMap(HuaweiDataEncoding.int)) ?? 0))
         do {
             _ = try HuaweiFileDownloader.downloadLegacy(
                 using: legacyChannel,
@@ -659,35 +707,171 @@ final class SimConformanceAreaTests: XCTestCase {
             )
             report.expect(false, "legacy.download", "expected the documented packet-number mismatch")
         } catch let error as HuaweiFileDownloadError {
-            if case .fileMismatch = error {
-                report.note("legacy 0A: the simulator numbers 0A/05 packets from zero per block (docs/data/files.md); the reader expects the number to keep increasing across blocks, so sleep_state.bin fails with a packet-number mismatch exactly as on the real Fit 4. Known Swift difference, sim is faithful.")
-            } else {
-                report.fail("legacy.download", expected: "fileMismatch", actual: String(describing: error))
-            }
+            report.expect(error == .fileMismatch, "legacy.download",
+                          "expected fileMismatch, got \(error)")
         } catch {
             report.fail("legacy.download", expected: "fileMismatch", actual: String(describing: error))
         }
-        report.request("request.0a-01", expected: legacyInitCase, watch: legacyWatch)
-        let legacyInfoRequest = legacyWatch.requests(service: 0x0a, command: 0x03).first
-        report.equal("request.0a-03", expected: SimHex.string(legacyInfoCase.requestPayload),
-                     actual: legacyInfoRequest.map { SimHex.string($0.payload) } ?? "none")
+        let exportedLegacyRequests = legacyCases.map { SimHex.string($0.requestPayload) }
+        report.expect(!legacyReplay.sent.isEmpty && Array(exportedLegacyRequests.prefix(legacyReplay.sent.count)) == legacyReplay.sent,
+                      "legacy.requests",
+                      "the reader's requests no longer match the exported legacy cases")
+        report.equal("legacy.requests.count", expected: 5, actual: legacyReplay.sent.count)
+        report.expect(legacyReplay.unmatched.isEmpty, "legacy.unmatched",
+                      "the reader sent requests with no exported case: \(legacyReplay.unmatched)")
 
-        // The reader's legacy TruSleep fallback surfaces exactly that failure.
+        // The TruSleep fallback surfaces exactly that failure.
         let fallbackWatch = SimWatch()
-        fallbackWatch.handler = legacyResponder
+        let fallbackScript = SimScript()
+        fallbackScript.add(legacyCases)
+        fallbackWatch.handler = fallbackScript.consume
         let fallbackChannel = try makeSimChannel(fallbackWatch).channel
         let fallback = HuaweiFileReader.readLegacyTruSleep(
             using: fallbackChannel,
             options: HuaweiFetchOptions(since: legacySince, until: legacyUntil, maxRecords: 10)
         )
-        report.string("sleepLegacy.error", expected: HuaweiFileDownloadError.fileMismatch.localizedDescription,
+        report.string("sleepLegacy.error",
+                      expected: HuaweiFileDownloadError.fileMismatch.localizedDescription,
                       actual: fallback["error"] as? String)
-        report.note("the export records one 0A/05 push (128 bytes of sleep_state.bin); the second block reuses it only to reach the numbering check")
 
         XCTAssertTrue(report.problems.isEmpty, "\n" + report.verdict())
     }
 
+    /// Downloads one exported 2C transfer and compares every request the reader sent with the
+    /// exported cases (so a request-shape change fails, not just a value mismatch).
+    private func runNewSync(
+        _ suite: SimSuite,
+        label: String,
+        name: String,
+        type: HuaweiFileType,
+        dictID: Int,
+        report: SimReport
+    ) throws -> Data {
+        let cases = suite.cases.filter { $0.name.hasPrefix("\(label)-") }
+        let initCase = try XCTUnwrap(cases.first { $0.name == "\(label)-init" })
+        let initTLV = try HuaweiTLV.parse(initCase.requestPayload)
+        let since = Date(timeIntervalSince1970: TimeInterval(
+            initTLV.firstValue(for: 0x05).flatMap(HuaweiDataEncoding.int) ?? 0))
+        let until = Date(timeIntervalSince1970: TimeInterval(
+            initTLV.firstValue(for: 0x06).flatMap(HuaweiDataEncoding.int) ?? 0))
+        let replay = SimReplay(cases: cases)
+        let channel = try replay.channel()
+        let data = try HuaweiFileDownloader.download(
+            using: channel, name: name, type: type,
+            since: since, until: until, dictID: dictID
+        )
+        report.expect(replay.unmatched.isEmpty, "\(label).unmatched",
+                      "the reader sent requests with no exported case: \(replay.unmatched)")
+        report.equal("\(label).requests",
+                     expected: cases.map { SimHex.string($0.requestPayload) },
+                     actual: replay.sent)
+        return data
+    }
+
+    /// Concatenates the exported data pushes of every block of one legacy transfer.
+    private func reassemble(
+        _ suite: SimSuite,
+        prefix: String,
+        service: UInt8
+    ) -> Data {
+        var data = Data()
+        for item in suite.cases where item.name.hasPrefix(prefix) && item.name.contains("-block-") {
+            let services = item.replyServices
+            let commands = item.replyCommands
+            let payloads = item.replyPayloads
+            for index in 0..<min(services.count, min(commands.count, payloads.count))
+            where services[index] == service && commands[index] == 0x05 {
+                data.append(payloads[index].dropFirst(1))
+            }
+        }
+        return data
+    }
+
+    private func checkTransfer(
+        _ field: String,
+        truth: [String: Any],
+        data: Data,
+        report: SimReport,
+        lengthKey: String = "length",
+        hashKey: String = "sha256"
+    ) {
+        report.int("\(field).length", expected: simInt(truth[lengthKey]), actual: data.count)
+        report.string("\(field).sha256", expected: simString(truth[hashKey]),
+                      actual: simSha256Hex(data))
+    }
+
+    /// Every exported block request must be contiguous and cover exactly the file.
+    private func checkBlockCoverage(
+        _ cases: [SimCase],
+        blockSize: Int,
+        length: Int,
+        report: SimReport
+    ) throws {
+        var offset = 0
+        for (index, item) in cases.enumerated() {
+            let tlv = try HuaweiTLV.parse(item.requestPayload)
+            let exportedOffset = tlv.firstValue(for: 0x02).flatMap(HuaweiDataEncoding.int)
+            let size = tlv.firstValue(for: 0x03).flatMap(HuaweiDataEncoding.int) ?? 0
+            report.int("block[\(index)].offset", expected: offset, actual: exportedOffset)
+            report.expect(size <= blockSize && size > 0, "block[\(index)].size",
+                          "asked for \(size) bytes with block size \(blockSize)")
+            offset += size
+        }
+        report.int("coverage", expected: length, actual: offset)
+    }
+
     // MARK: - Detail checks
+
+    /// Compares one decoded GPS point with the dataset truth.
+    ///
+    /// `HuaweiFileParsers.parseGPS` initialises its radian accumulator from the header origin and
+    /// then adds `origin / R` a second time, which is a constant ~1 m offset. That is the frozen
+    /// Swift reader's documented quirk, so the conformance check allows 2 m.
+    private func checkGPSPoint(
+        _ field: String,
+        expected: Any?,
+        actual: [String: Any]?,
+        report: SimReport
+    ) {
+        guard let expected = expected as? [String: Any], let actual else {
+            report.fail(field, expected: expected, actual: actual)
+            return
+        }
+        let latitude = simDouble(expected["latitudeDegrees"]) ?? 0
+        let longitude = simDouble(expected["longitudeDegrees"]) ?? 0
+        let decodedLatitude = simDouble(actual["latitude"]) ?? 0
+        let decodedLongitude = simDouble(actual["longitude"]) ?? 0
+        let deltaLatitude = (decodedLatitude - latitude) * 111_320
+        let deltaLongitude = (decodedLongitude - longitude) * 111_320 * cos(latitude * .pi / 180)
+        let offset = (deltaLatitude * deltaLatitude + deltaLongitude * deltaLongitude).squareRoot()
+        report.expect(offset <= 2.0, "\(field).offsetMeters",
+                      String(format: "%.3f m from the dataset point", offset))
+        report.int("\(field).t", expected: simInt(expected["timestamp"]), actual: actual["t"] as? Int)
+        report.bool("\(field).paused", expected: simBool(expected["paused"]), actual: actual["pause"] as? Bool)
+        if let altitude = simDouble(expected["altitudeMeters"]) {
+            // The file stores whole metres.
+            report.double("\(field).altitude", expected: altitude,
+                          actual: actual["altitude"] as? Double, tolerance: 0.5)
+        }
+    }
+
+    private func checkPDRPoint(
+        _ field: String,
+        expected: Any?,
+        actual: [String: Any]?,
+        report: SimReport
+    ) {
+        guard let expected = expected as? [String: Any], let actual else {
+            report.fail(field, expected: expected, actual: actual)
+            return
+        }
+        report.int("\(field).t", expected: simInt(expected["timestamp"]), actual: actual["t"] as? Int)
+        report.double("\(field).yawDegrees", expected: simDouble(expected["yawDegrees"]),
+                      actual: actual["yawDegrees"] as? Double, tolerance: 0.01)
+        report.double("\(field).distanceMeters", expected: simDouble(expected["distanceMeters"]),
+                      actual: actual["distanceMeters"] as? Double, tolerance: 0.05)
+        report.int("\(field).quality", expected: simInt(expected["quality"]), actual: actual["quality"] as? Int)
+    }
 
     private func checkActivityRecord(
         _ report: SimReport,

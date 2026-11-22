@@ -120,15 +120,38 @@ cargo run -p huawei-sim --bin huawei-sim-helper -- export --out /tmp/sim-fixture
 writes one Phase 0b-style suite per area (`capabilities.json`, `device.json`, …, `p2p.json`). Each
 suite has `schema: 1`, `suite: "sim.<area>"` and:
 
-1. a `<area>-dataset` case with the dataset ground truth for that area (counts, values, file
-   hashes for the four directly addressable files, track point counts for workouts);
-2. one case per documented request with the **decrypted** request payload (`input.payloadHex`), the
+1. a `<area>-dataset` case with the dataset ground truth for that area: counts and values, the
+   file-sync flags, wear/connect TLVs, the `17/0A`/`17/0C`/`17/14`/`17/16` pages of the replayed
+   workout, SHA-256 and lengths for the directly addressable files, and per-workout GPS/PDR
+   lengths, point counts and first/last points;
+2. one case per request with the **decrypted** request payload (`input.payloadHex`), the
    service/command and the **decrypted** reply batch (`expected.services`, `expected.commands`,
-   `expected.payloadsHex`).
+   `expected.payloadsHex`). The payloads are byte-identical to what the Swift readers and
+   Gadgetbridge's packet classes send, so the conformance suite compares requests as well as
+   replies.
+
+The file suite drives complete transfers instead of isolated requests, because each step depends
+on the previous reply:
+
+- `2C` (`file-*`, `stress-*`, `gps-<n>-*`, `pdr-<n>-*`): `init`, `info`, one
+  `block-NNN` per `min(remaining, 1022)`-byte block (the block size from the `2C/03` reply), then
+  `complete`. Every block of `sequence_data`, `rrisqi_data.bin` and the GPS/PDR tracks of two
+  workouts (the first and the longest) is present, so the client can reassemble and hash the
+  whole file. `sequence_data` block requests repeat dictionary `700013`.
+- `0A` (`legacy-*`): `init`, `parameters`, then `info`/`block-NNN`/`complete` for both
+  `sleep_state.bin` and `sleep_data.bin`. The responder numbers `0A/05` packets from zero for
+  every block, exactly as documented, so replaying the export reproduces the observed
+  packet-number mismatch on the second block.
+
+`01/03` puts every advertised service inside one `0x81` (`DeviceConfig.SupportedCommands.Request`);
+`27/06` asks one `83/04` name per installed face; `25/05` asks frame 0 with end index `0xffff`;
+and the P2P sequence is a two-byte short (`P2P.java`). The dataset has no P2P `cmd 2` data page, so
+no data case is exported and the dictionary request is answered with the documented empty ack.
 
 Output is byte-identical for the same seed and clock; a different seed or clock changes the
-dataset cases. The export is meant for the Swift/simulator conformance check (lane K); it does not
-replay the handshake, which the S1 fixtures already cover.
+dataset cases. `fixtures/sim/` is checked against a fresh export (`s3_export.rs`), so regenerate it
+with the command above rather than editing a file. The export does not replay the handshake, which
+the S1 fixtures already cover.
 
 ## Known gaps
 
