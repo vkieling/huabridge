@@ -12,7 +12,7 @@ sources stay recoverable from git history with `git show e8412f6^:macos/...`.
 ## Working loop
 
 - `scripts/check.sh` is the only gate: cargo fmt, clippy `-D warnings`, all Rust tests, `swift
-  test` in `macos/` (the Bluetooth helper), and the UI install/build/lint. It never connects to a
+  test` in `macos/` (the Bluetooth helper), and the UI install/build/lint/test. It never connects to a
   watch.
 - Rust comes from Homebrew's rustup, which is not on the default PATH; every shell command starts
   with `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.

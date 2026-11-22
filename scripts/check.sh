@@ -38,6 +38,9 @@ if [ -f apps/desktop/ui/package.json ]; then
 
     step "npm run lint (apps/desktop/ui)"
     ( cd apps/desktop/ui && npm run lint )
+
+    step "npm test (apps/desktop/ui)"
+    ( cd apps/desktop/ui && npm test )
 fi
 
 printf 'All gates passed.\n'
