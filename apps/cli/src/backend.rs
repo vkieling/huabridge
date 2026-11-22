@@ -1,0 +1,755 @@
+//! Transport selection: the macOS Swift Bluetooth helper, the offline simulator, or neither.
+//!
+//! One [`Backend`] is the command's view of the watch. It owns the credential file, the chosen
+//! address and the model profile, and it builds the [`SessionOpener`] `fetch` needs. The helper
+//! and the simulator both speak the same `Transport`/`Discovery` traits, so every command body is
+//! written once.
+//!
+//! The live paths are the Rust port of `WatchConnection.open` / `BluetoothClient`
+//! (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`,
+//! `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`) behind `huawei_transport`'s helper
+//! client. The `--sim` paths use `huawei_sim` (`docs/sim.md`).
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+
+use huawei_devices::profile::DeviceProfile;
+use huawei_devices::registry::Registry;
+use huawei_session::account::Account;
+use huawei_session::clock::SystemClock;
+use huawei_session::connect::{
+    AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, ProgressEvent, ProgressSink,
+    SessionIntent, connect_with,
+};
+use huawei_session::fetch::SessionOpener;
+use huawei_sim::Scenario;
+use huawei_sim::engine::SimConfig;
+use huawei_sim::replay::ReplayStore;
+use huawei_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
+use huawei_store::credential_file::FileCredentialStore;
+use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperDiscovery};
+use huawei_transport::{DeviceRef, Discovery, ServiceRecord, TransportError};
+
+use crate::output::CliError;
+
+/// The Huawei RFCOMM service UUID (`BluetoothClient.huaweiServiceUUID`).
+pub const HUAWEI_SERVICE_UUID: &str = "82FF3820-8411-400C-B85A-55BDB32CF060";
+
+/// Default per-request deadline, the Swift `Options.timeout` default.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// The address `diagnose` uses when only the controller state is wanted; obviously fake.
+const CONTROLLER_PROBE_ADDRESS: &str = "00:00:00:00:00:00";
+
+/// Which transport a command uses.
+#[derive(Debug, Clone)]
+enum Kind {
+    /// `--sim` / `--sim-files`.
+    Sim {
+        scenario: Scenario,
+        replay: Option<Arc<ReplayStore>>,
+    },
+    /// The macOS Swift helper (`huawei-bt-helper`).
+    Live,
+}
+
+/// The command's selected watch, credentials and model profile.
+pub struct Backend {
+    kind: Kind,
+    address: String,
+    device_name: String,
+    profile: Option<DeviceProfile>,
+    store: FileCredentialStore,
+    timeout: Duration,
+}
+
+impl Backend {
+    /// Parses a `--sim` scenario name.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Usage`] naming the accepted scenarios.
+    pub fn scenario_from_name(name: &str) -> Result<Scenario, CliError> {
+        match name {
+            "default" => Ok(Scenario::Default),
+            "first-bind" => Ok(Scenario::FirstBind),
+            "resume-bind" => Ok(Scenario::ResumeBind),
+            "bad-proof" => Ok(Scenario::BadProof),
+            "phone-busy" => Ok(Scenario::PhoneBusy),
+            "drop-mid-file" => Ok(Scenario::DropMidFile),
+            "slow-link" => Ok(Scenario::SlowLink),
+            "unknown-model" => Ok(Scenario::UnknownModel),
+            other => Err(CliError::usage(format!(
+                "Unknown simulator scenario {other}; use default, first-bind, resume-bind, bad-proof, \
+                 phone-busy, drop-mid-file, slow-link or unknown-model"
+            ))),
+        }
+    }
+
+    /// The simulator backend the `--sim` switch selects.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Failure`] when the credential file location cannot be resolved.
+    pub fn for_sim(
+        scenario: Scenario,
+        replay: Option<Arc<ReplayStore>>,
+        address: String,
+        timeout: Duration,
+    ) -> Result<Self, CliError> {
+        let device_name = SimConfig::for_scenario(scenario).device_name().to_owned();
+        Ok(Self {
+            kind: Kind::Sim { scenario, replay },
+            address,
+            device_name,
+            profile: Some(DeviceProfile::watch_fit_4()),
+            store: credential_store()?,
+            timeout,
+        })
+    }
+
+    /// The macOS helper backend.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Failure`] when the credential file location cannot be resolved.
+    pub fn for_live(address: String, timeout: Duration) -> Result<Self, CliError> {
+        Ok(Self {
+            kind: Kind::Live,
+            address,
+            device_name: "Unknown device".to_owned(),
+            profile: None,
+            store: credential_store()?,
+            timeout,
+        })
+    }
+
+    /// True when the simulator is selected.
+    #[must_use]
+    pub const fn is_sim(&self) -> bool {
+        matches!(&self.kind, Kind::Sim { .. })
+    }
+
+    /// The address every request is sent to.
+    #[must_use]
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// The name used in output and `meta.json`: never the address.
+    #[must_use]
+    pub fn device_name(&self) -> &str {
+        &self.device_name
+    }
+
+    /// The filesystem credential store every session uses.
+    #[must_use]
+    pub fn store(&self) -> &FileCredentialStore {
+        &self.store
+    }
+
+    /// The per-request deadline the command selected.
+    #[must_use]
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    /// Resolves the model name and profile before a session opens.
+    ///
+    /// The simulator advertises a synthetic Fit 4 name that carries no serial, so the profile is
+    /// the verified `Quirks::WATCH_FIT_4` row instead of a registry lookup. The live path asks the
+    /// helper for the paired device name and looks it up, as `BluetoothClient.resolveDevice` does.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Failure`] when the device is not visible to macOS or its model is not in the
+    /// registry.
+    pub async fn prepare_session(&mut self) -> Result<DeviceProfile, CliError> {
+        if let Some(profile) = &self.profile {
+            return Ok(profile.clone());
+        }
+        let name = self.live_device_name().await?;
+        let Some(profile) = Registry::global().lookup(&name) else {
+            return Err(CliError::failure(format!(
+                "{name} is not in the model registry; only models with a verified profile can connect"
+            )));
+        };
+        self.device_name = name;
+        self.profile = Some(profile.clone());
+        Ok(profile.clone())
+    }
+
+    /// The paired name of the live device, or an error when macOS does not know the address.
+    async fn live_device_name(&self) -> Result<String, CliError> {
+        let helper = SwiftHelper::spawn_resolved()
+            .await
+            .map_err(|error| helper_error(&error))?;
+        let discovery = helper.discovery();
+        let devices = discovery
+            .paired_devices()
+            .await
+            .map_err(|error| helper_error(&error))?;
+        find_device(&devices, &self.address)
+            .and_then(|device| device.name.clone())
+            .ok_or_else(|| {
+                CliError::failure(
+                    "No macOS Bluetooth device object is available for this address. \
+                     Pair/discoverability may be required; this tool does not pair devices.",
+                )
+            })
+    }
+
+    /// Devices already paired with this machine.
+    ///
+    /// # Errors
+    ///
+    /// The helper failure on macOS; the simulator never fails.
+    pub async fn paired_devices(&self) -> Result<Vec<DeviceRef>, CliError> {
+        match &self.kind {
+            Kind::Sim { scenario, .. } => Ok(sim_discovery(*scenario)
+                .paired_devices()
+                .await
+                .map_err(|error| helper_error(&error))?),
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| helper_error(&error))?;
+                helper
+                    .discovery()
+                    .paired_devices()
+                    .await
+                    .map_err(|error| helper_error(&error))
+            }
+        }
+    }
+
+    /// One bounded inquiry.
+    ///
+    /// # Errors
+    ///
+    /// The helper failure on macOS; the simulator never fails.
+    pub async fn scan(&self, timeout: Duration) -> Result<Vec<DeviceRef>, CliError> {
+        match &self.kind {
+            Kind::Sim { scenario, .. } => Ok(sim_discovery(*scenario)
+                .scan(timeout)
+                .await
+                .map_err(|error| helper_error(&error))?),
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| helper_error(&error))?;
+                helper
+                    .discovery()
+                    .scan(timeout)
+                    .await
+                    .map_err(|error| helper_error(&error))
+            }
+        }
+    }
+
+    /// SDP records for the configured address.
+    ///
+    /// # Errors
+    ///
+    /// The helper failure on macOS; the simulator returns one record for its own address.
+    pub async fn services(&self) -> Result<Vec<ServiceRecord>, CliError> {
+        match &self.kind {
+            Kind::Sim { scenario, .. } => Ok(sim_discovery(*scenario)
+                .services(&self.address)
+                .await
+                .map_err(|error| helper_error(&error))?),
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| helper_error(&error))?;
+                helper
+                    .discovery()
+                    .services(&self.address)
+                    .await
+                    .map_err(|error| helper_error(&error))
+            }
+        }
+    }
+
+    /// Radio-free diagnosis: the helper's `diagnose` result on macOS, a synthetic map offline.
+    ///
+    /// # Errors
+    ///
+    /// The helper failure on macOS.
+    pub async fn diagnose(&self) -> Result<Map<String, Value>, CliError> {
+        match &self.kind {
+            Kind::Sim { scenario, .. } => Ok(sim_diagnosis(*scenario)),
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| helper_error(&error))?;
+                diagnose(&helper.discovery(), &self.address).await
+            }
+        }
+    }
+
+    /// Controller state for `doctor`. No address is involved.
+    ///
+    /// # Errors
+    ///
+    /// The helper failure on macOS.
+    pub async fn controller(&self) -> Result<(bool, String), CliError> {
+        if self.is_sim() {
+            return Ok((false, "unavailable".to_owned()));
+        }
+        let helper = SwiftHelper::spawn_resolved()
+            .await
+            .map_err(|error| helper_error(&error))?;
+        let diagnosis = diagnose(&helper.discovery(), CONTROLLER_PROBE_ADDRESS).await?;
+        let powered = diagnosis
+            .get("controllerPowered")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok((powered, if powered { "on" } else { "off" }.to_owned()))
+    }
+
+    /// Opens the single session `pair` uses, keeping the helper alive beside it.
+    ///
+    /// # Errors
+    ///
+    /// Every [`ConnectError`] as a [`CliError::Failure`], and the helper spawn failure.
+    pub async fn connect_pair(
+        &self,
+        account: &Account,
+        progress: &mut dyn ProgressSink,
+    ) -> Result<Connected, CliError> {
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or_else(|| CliError::failure("the model profile was not resolved"))?;
+        let intent = SessionIntent::Pair(BindConsent::Confirmed);
+        let options = ConnectOptions::new(intent, &SystemClock)
+            .with_device_address(&self.address)
+            .with_timeout(self.timeout)
+            .with_overall_timeout(overall_timeout(self.timeout))
+            .with_progress(progress);
+        match &self.kind {
+            Kind::Sim { scenario, replay } => {
+                let (transport, _watch) =
+                    SimTransport::start(sim_config(*scenario, replay.as_ref()))
+                        .map_err(|error| CliError::failure(error.to_string()))?;
+                let session = connect_with(transport, profile, &self.store, account, options)
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                Ok(Connected {
+                    session,
+                    _helper: None,
+                })
+            }
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let transport = helper
+                    .open(OpenOptions::new(self.address.clone(), self.timeout))
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let session = connect_with(transport, profile, &self.store, account, options)
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                Ok(Connected {
+                    session,
+                    _helper: Some(helper),
+                })
+            }
+        }
+    }
+
+    /// Opens one byte link without authenticating.
+    ///
+    /// `probe` is the only caller: it sends exactly one `01/01` request and closes the link. The
+    /// helper child process travels with the transport so it cannot die underneath it.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Failure`] when the helper cannot start or the simulator cannot run.
+    pub async fn open_link(&self) -> Result<Link, CliError> {
+        match &self.kind {
+            Kind::Sim { scenario, replay } => {
+                let (transport, _watch) =
+                    SimTransport::start(sim_config(*scenario, replay.as_ref()))
+                        .map_err(|error| CliError::failure(error.to_string()))?;
+                Ok(Link {
+                    transport: huawei_transport::boxed(transport),
+                    _helper: None,
+                })
+            }
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved()
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let transport = helper
+                    .open(OpenOptions::new(self.address.clone(), self.timeout))
+                    .await
+                    .map_err(|error| CliError::failure(error.to_string()))?;
+                Ok(Link {
+                    transport: huawei_transport::boxed(transport),
+                    _helper: Some(helper),
+                })
+            }
+        }
+    }
+
+    /// Builds the per-area opener `fetch` uses.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Failure`] when the session profile was not prepared.
+    pub fn opener(&self, account: Account, profile: DeviceProfile) -> Result<CliOpener, CliError> {
+        match &self.kind {
+            Kind::Sim { scenario, replay } => Ok(CliOpener::Sim(SimOpener {
+                profile,
+                scenario: *scenario,
+                replay: replay.clone(),
+                store: self.store.clone(),
+                account,
+                timeout: self.timeout,
+                handles: Vec::new(),
+            })),
+            Kind::Live => Ok(CliOpener::Live(LiveOpener {
+                profile,
+                address: self.address.clone(),
+                store: self.store.clone(),
+                account,
+                timeout: self.timeout,
+                _helpers: Vec::new(),
+            })),
+        }
+    }
+}
+
+/// An authenticated session plus whatever keeps its transport alive.
+pub struct Connected {
+    /// The authenticated session.
+    pub session: AuthenticatedSession,
+    /// The helper child process on the live path; dropping it closes the link.
+    pub(crate) _helper: Option<SwiftHelper>,
+}
+
+/// One open byte link and the helper process that owns it, when there is one.
+pub struct Link {
+    /// The transport the channel frames over.
+    pub transport: huawei_transport::DynTransport,
+    /// Kept alive for as long as the link is used.
+    pub(crate) _helper: Option<SwiftHelper>,
+}
+
+/// The per-area `SessionOpener` for either transport.
+pub enum CliOpener {
+    /// In-process virtual watch.
+    Sim(SimOpener),
+    /// macOS helper child process.
+    Live(LiveOpener),
+}
+
+impl CliOpener {
+    /// Addresses whose virtual watch saw a policy violation; always empty on the live path.
+    ///
+    /// The simulator records a host-to-watch command that `huawei_proto::policy` refused, so a
+    /// non-empty list is a bug in the CLI or a reader.
+    #[must_use]
+    pub fn violations(&self) -> Vec<(u8, u8)> {
+        match self {
+            Self::Sim(opener) => opener
+                .handles
+                .iter()
+                .flat_map(|handle| {
+                    handle
+                        .violations()
+                        .into_iter()
+                        .map(|violation| (violation.service, violation.command))
+                })
+                .collect(),
+            Self::Live(_) => Vec::new(),
+        }
+    }
+}
+
+impl SessionOpener for CliOpener {
+    async fn open(
+        &mut self,
+        area: huawei_proto::policy::Area,
+    ) -> Result<AuthenticatedSession, ConnectError> {
+        match self {
+            Self::Sim(opener) => opener.open(area).await,
+            Self::Live(opener) => opener.open(area).await,
+        }
+    }
+}
+
+/// One virtual watch per area, all on the `--sim` scenario.
+pub struct SimOpener {
+    profile: DeviceProfile,
+    scenario: Scenario,
+    replay: Option<Arc<ReplayStore>>,
+    store: FileCredentialStore,
+    account: Account,
+    timeout: Duration,
+    handles: Vec<SimWatchHandle>,
+}
+
+impl SessionOpener for SimOpener {
+    async fn open(
+        &mut self,
+        area: huawei_proto::policy::Area,
+    ) -> Result<AuthenticatedSession, ConnectError> {
+        let config = sim_config(self.scenario, self.replay.as_ref());
+        let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
+        self.handles.push(watch);
+        connect_with(
+            transport,
+            &self.profile,
+            &self.store,
+            &self.account,
+            ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+                .with_device_address(SIM_ADDRESS)
+                .with_timeout(self.timeout)
+                .with_overall_timeout(overall_timeout(self.timeout)),
+        )
+        .await
+    }
+}
+
+/// One helper child process per area.
+pub struct LiveOpener {
+    profile: DeviceProfile,
+    address: String,
+    store: FileCredentialStore,
+    account: Account,
+    timeout: Duration,
+    /// Kept alive so the transport's helper child process outlives each area read.
+    _helpers: Vec<SwiftHelper>,
+}
+
+impl SessionOpener for LiveOpener {
+    async fn open(
+        &mut self,
+        area: huawei_proto::policy::Area,
+    ) -> Result<AuthenticatedSession, ConnectError> {
+        let helper = SwiftHelper::spawn_resolved()
+            .await
+            .map_err(ConnectError::Transport)?;
+        let transport = helper
+            .open(OpenOptions::new(self.address.clone(), self.timeout))
+            .await
+            .map_err(ConnectError::Transport)?;
+        let session = connect_with(
+            transport,
+            &self.profile,
+            &self.store,
+            &self.account,
+            ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+                .with_device_address(&self.address)
+                .with_timeout(self.timeout)
+                .with_overall_timeout(overall_timeout(self.timeout)),
+        )
+        .await?;
+        self._helpers.push(helper);
+        Ok(session)
+    }
+}
+
+/// The credential file from `HUAWEI_CREDENTIALS_FILE` or `~/.config/huawei-fit/credentials.json`.
+fn credential_store() -> Result<FileCredentialStore, CliError> {
+    FileCredentialStore::from_environment().map_err(|error| {
+        CliError::failure(format!(
+            "the credential file location is unavailable: {error}"
+        ))
+    })
+}
+
+/// The simulator configuration for one scenario and optional replay directory.
+fn sim_config(scenario: Scenario, replay: Option<&Arc<ReplayStore>>) -> SimConfig {
+    let config = SimConfig::for_scenario(scenario);
+    match replay {
+        Some(replay) => config.with_replay(Arc::clone(replay)),
+        None => config,
+    }
+}
+
+/// Simulator discovery for one scenario.
+fn sim_discovery(scenario: Scenario) -> SimDiscovery {
+    SimDiscovery::for_scenario(scenario)
+}
+
+/// The whole deadline the Swift CLI uses: `max(timeout, 20) + 60` seconds.
+fn overall_timeout(timeout: Duration) -> Duration {
+    Duration::from_secs(timeout.as_secs().max(20).saturating_add(60))
+}
+
+/// Loads `--sim-files` as a replay store.
+///
+/// # Errors
+///
+/// [`CliError::Failure`] with the replay loader's message (the path the user typed, no data).
+pub fn load_replay(directory: &Path) -> Result<Arc<ReplayStore>, CliError> {
+    ReplayStore::load(directory)
+        .map(Arc::new)
+        .map_err(|error| CliError::failure(error.to_string()))
+}
+
+/// The helper's `diagnose` map with the Swift CLI's two added keys.
+async fn diagnose(
+    discovery: &SwiftHelperDiscovery,
+    address: &str,
+) -> Result<Map<String, Value>, CliError> {
+    discovery
+        .diagnose(address)
+        .await
+        .map_err(|error| helper_error(&error))
+}
+
+/// Finds a device by address, comparing only hex digits.
+#[must_use]
+pub fn find_device<'a>(devices: &'a [DeviceRef], address: &str) -> Option<&'a DeviceRef> {
+    let wanted = address_digits(address);
+    devices
+        .iter()
+        .find(|device| address_digits(&device.address) == wanted)
+}
+
+/// Upper-case hex digits of an address, so `aa-bb-…` and `AA:BB:…` compare equal.
+#[must_use]
+pub fn address_digits(address: &str) -> String {
+    address
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// Canonical spelling: `-` becomes `:`, everything upper-case (Swift `normalizeAddress`).
+#[must_use]
+pub fn normalize_address(address: &str) -> String {
+    address.replace('-', ":").to_uppercase()
+}
+
+/// A helper failure with the transport message, never an address or payload.
+fn helper_error(error: &TransportError) -> CliError {
+    CliError::failure(error.to_string())
+}
+
+/// The simulator's radio-free diagnosis, in the helper's shape.
+fn sim_diagnosis(scenario: Scenario) -> Map<String, Value> {
+    // The simulator advertises exactly one paired device, whatever the scenario.
+    let name = SimConfig::for_scenario(scenario).device_name();
+    let mut map = Map::new();
+    map.insert(
+        "bluetoothAuthorization".to_owned(),
+        Value::String("allowedAlways".to_owned()),
+    );
+    map.insert("controllerPowered".to_owned(), Value::Bool(false));
+    map.insert("pairedDeviceCount".to_owned(), Value::from(1));
+    map.insert("foundInPairedDevices".to_owned(), Value::Bool(true));
+    map.insert("deviceObject".to_owned(), Value::Bool(true));
+    map.insert("isPaired".to_owned(), Value::Bool(true));
+    map.insert("isConnected".to_owned(), Value::Bool(false));
+    map.insert(
+        "classOfDevice".to_owned(),
+        Value::String("0x000000".to_owned()),
+    );
+    map.insert("cachedServiceCount".to_owned(), Value::from(1));
+    map.insert(
+        "cachedServiceNames".to_owned(),
+        Value::Array(vec![Value::String(name.to_owned())]),
+    );
+    map.insert("cachedHuaweiRecord".to_owned(), Value::Bool(true));
+    map.insert(
+        "cachedHuaweiRFCOMMChannel".to_owned(),
+        Value::from(huawei_sim::transport::SIM_RFCOMM_CHANNEL),
+    );
+    map
+}
+
+/// Converts an aligned progress event to the Swift CLI's `… stage` line.
+///
+/// Port of the `progress: (String) -> Void` closures in `CommandLine.swift` and
+/// `PairingClient.swift`: redacted stage names only.
+pub fn describe_progress(event: &ProgressEvent) -> Option<String> {
+    match event {
+        ProgressEvent::Started(stage) => Some(format!("… {}", stage.as_str())),
+        ProgressEvent::Finished(_) => None,
+        ProgressEvent::Failed { stage, reason } => {
+            Some(format!("… {} failed: {reason}", stage.as_str()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scenario_names_cover_the_documented_table() {
+        for (name, scenario) in [
+            ("default", Scenario::Default),
+            ("first-bind", Scenario::FirstBind),
+            ("resume-bind", Scenario::ResumeBind),
+            ("bad-proof", Scenario::BadProof),
+            ("phone-busy", Scenario::PhoneBusy),
+            ("drop-mid-file", Scenario::DropMidFile),
+            ("slow-link", Scenario::SlowLink),
+            ("unknown-model", Scenario::UnknownModel),
+        ] {
+            assert_eq!(
+                Backend::scenario_from_name(name).expect("scenario"),
+                scenario
+            );
+        }
+        assert!(Backend::scenario_from_name("nope").is_err());
+    }
+
+    #[test]
+    fn addresses_compare_on_their_hex_digits() {
+        assert_eq!(normalize_address("aa-bb-cc-dd-ee-ff"), "AA:BB:CC:DD:EE:FF");
+        assert_eq!(address_digits("aa:bb:cc:dd:ee:ff"), "AABBCCDDEEFF");
+        let devices = vec![DeviceRef {
+            address: "AA:BB:CC:DD:EE:FF".to_owned(),
+            name: Some("watch".to_owned()),
+            kind: huawei_transport::DeviceKind::Classic,
+        }];
+        assert!(find_device(&devices, "aa-bb-cc-dd-ee-ff").is_some());
+        assert!(find_device(&devices, "FF:FF:FF:00:00:01").is_none());
+    }
+
+    #[test]
+    fn the_overall_deadline_matches_the_swift_formula() {
+        assert_eq!(
+            overall_timeout(Duration::from_secs(5)),
+            Duration::from_secs(80)
+        );
+        assert_eq!(
+            overall_timeout(Duration::from_secs(35)),
+            Duration::from_secs(95)
+        );
+    }
+
+    #[test]
+    fn progress_lines_are_redacted_stage_names() {
+        assert_eq!(
+            describe_progress(&ProgressEvent::Started(
+                huawei_session::ConnectStage::LinkParameters
+            )),
+            Some("… linkParameters".to_owned())
+        );
+        assert_eq!(
+            describe_progress(&ProgressEvent::Finished(
+                huawei_session::ConnectStage::Authenticating
+            )),
+            None
+        );
+        let failed = describe_progress(&ProgressEvent::Failed {
+            stage: huawei_session::ConnectStage::Negotiation,
+            reason: "refused".to_owned(),
+        });
+        assert_eq!(failed, Some("… negotiation failed: refused".to_owned()));
+    }
+}
