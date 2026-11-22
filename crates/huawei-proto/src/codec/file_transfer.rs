@@ -126,7 +126,8 @@ pub enum FileTransferError {
         /// Request label used by the reference (`2C/01`, `0A/03`, …).
         request: String,
     },
-    /// `2C/01` reply without tag `03` (Fit 4 quirk 7: an old workout's PDR).
+    /// `2C/01` reply without tag `03` (Fit 4 quirk 7, a historical old-workout PDR observation;
+    /// not reproduced after 2026-11-22 and likely the session limit misread).
     #[error("2C/01 response has no file id")]
     MissingFileId,
     /// `2C/01` reply without tag `04`.

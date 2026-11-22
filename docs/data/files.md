@@ -42,6 +42,11 @@ Notes:
   (`docs/data/fit4-observed.md` quirk 8): the request was never answered, so `fetch` reconnects and
   downloads the interrupted file again from the start. The CLI reports the rejection instead of a
   missing file id, which is what the live 2026-11-22 run showed for the `2C/01` inits after 27 s.
+- `7F = 0x00023281` means the watch has no data for the requested file and window (observed for
+  `sequence_data` with a 30-day window on 2026-11-22). The CLI keeps the rejection text in `sleep`
+  and runs the legacy `sleep_state.bin` fallback exactly as for an empty transfer; any other
+  non-session rejection of the dictionary init does the same. A session refusal
+  (`0x000186A4`) stays a reconnect, never a fallback.
 - A `0A/04` block request is acknowledged with `7F` OK (see below); the CLI accepts that reply and
   treats a rejection as resumable.
 - `noEncrypt = 1` means the block request and the pushed body are plaintext. Otherwise the
