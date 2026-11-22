@@ -105,18 +105,20 @@ fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> Com
     let heart = points(database, device, Metric::HeartRate, start, end)?;
     let resting = points(database, device, Metric::RestingHeartRate, start, end)?;
     let spo2 = points(database, device, Metric::Spo2, start, end)?;
+    // A zero is not a measurement: the store already keeps NULL heart-rate rows out, and this
+    // guard covers a watch that writes 0 instead of leaving the field absent.
+    let heart: Vec<huawei_store::records::MetricPoint> = heart
+        .into_iter()
+        .filter(|point| point.value > 0.0)
+        .collect();
 
-    let mut aggregate = DayAgg {
+    let aggregate = DayAgg {
         steps: rounded(steps.iter().map(|point| point.value).sum()),
         kcal: rounded(calories.iter().map(|point| point.value).sum()),
         distance_meters: rounded(distance.iter().map(|point| point.value).sum()),
         active_minutes: i64::try_from(steps.iter().filter(|point| point.value > 0.0).count())
             .unwrap_or(i64::MAX),
-        heart_min: heart
-            .iter()
-            .map(|point| rounded(point.value))
-            .filter(|value| *value > 0)
-            .min(),
+        heart_min: heart.iter().map(|point| rounded(point.value)).min(),
         heart_max: heart.iter().map(|point| rounded(point.value)).max(),
         heart_avg: weighted(&heart),
         resting_avg: weighted(&resting),
@@ -128,9 +130,6 @@ fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> Com
         spo2_avg: weighted(&spo2),
         spo2_latest: spo2.last().map(|point| rounded(point.value)),
     };
-    if aggregate.heart_min.is_none() {
-        aggregate.heart_min = aggregate.heart_max;
-    }
     Ok(aggregate)
 }
 
@@ -282,15 +281,10 @@ pub fn day_summary(
         distance_meters: aggregate.distance_meters,
         active_minutes: aggregate.active_minutes,
         heart_rate: DayHeartRate {
-            min: aggregate.heart_min.unwrap_or(0),
-            avg: rounded(aggregate.heart_avg.unwrap_or_default()),
-            resting: rounded(
-                aggregate
-                    .resting_avg
-                    .or(aggregate.heart_min.map(|value| value as f64))
-                    .unwrap_or_default(),
-            ),
-            max: aggregate.heart_max.unwrap_or(0),
+            min: aggregate.heart_min,
+            avg: aggregate.heart_avg.map(rounded),
+            resting: aggregate.resting_avg.map(rounded),
+            max: aggregate.heart_max,
         },
         stress: stress.map(|stress| DayStress {
             avg: stress.avg,
@@ -334,11 +328,8 @@ pub fn daily_metrics(
             steps: aggregate.steps,
             kcal: aggregate.kcal,
             distance_meters: aggregate.distance_meters,
-            heart_rate_avg: aggregate.heart_avg.unwrap_or_default(),
-            resting_heart_rate: aggregate
-                .resting_avg
-                .or(aggregate.heart_min.map(|value| value as f64))
-                .unwrap_or_default(),
+            heart_rate_avg: aggregate.heart_avg,
+            resting_heart_rate: aggregate.resting_avg,
             stress_avg: stress.map(|stress| stress.avg as f64),
             spo2_avg: aggregate.spo2_avg.unwrap_or_default(),
             sleep_score: score,
@@ -1731,5 +1722,76 @@ mod tests {
             .find(|row| row.area == "workouts")
             .expect("workouts row");
         assert_eq!(workouts.outcome, None, "the area never finished a run");
+    }
+
+    use huawei_proto::codec::activity::{StepRecord, StepSample};
+
+    fn store_with(
+        days: &[(&str, Option<u8>, Option<u8>)],
+    ) -> (tempfile::TempDir, Database, AreaCache) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database =
+            Database::open(directory.path().join("store.sqlite3")).expect("open database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        for (day, heart_rate, resting) in days {
+            let (start, _) = time::day_bounds(day).expect("day bounds");
+            database
+                .upsert_activity(
+                    DEVICE,
+                    &[StepRecord {
+                        index: 0,
+                        base_timestamp: start,
+                        samples: vec![StepSample {
+                            t: start,
+                            steps: Some(10),
+                            hr: *heart_rate,
+                            rhr: *resting,
+                            ..StepSample::default()
+                        }],
+                    }],
+                )
+                .expect("store activity");
+        }
+        (directory, database, cache)
+    }
+
+    #[test]
+    fn a_day_without_heart_rate_has_no_mean() {
+        let (_directory, database, cache) = store_with(&[
+            ("2026-11-20", Some(60), None),
+            ("2026-11-21", None, None),
+            ("2026-11-22", Some(80), None),
+        ]);
+        let metrics = daily_metrics(&database, &cache, DEVICE, "2026-11-20", "2026-11-22")
+            .expect("daily metrics");
+        assert_eq!(metrics.len(), 3);
+        assert_eq!(metrics[0].heart_rate_avg, Some(60.0));
+        assert_eq!(metrics[1].heart_rate_avg, None, "never a fabricated zero");
+        assert_eq!(metrics[2].heart_rate_avg, Some(80.0));
+
+        // The multi-day mean divides by the two days with a reading, not by three.
+        let present: Vec<f64> = metrics
+            .iter()
+            .filter_map(|metric| metric.heart_rate_avg)
+            .collect();
+        assert_eq!(present.len(), 2);
+        assert_eq!(
+            present.iter().sum::<f64>() / present.len() as f64,
+            70.0,
+            "an empty day must not reach the denominator"
+        );
+    }
+
+    #[test]
+    fn resting_heart_rate_is_the_watch_value_or_absent() {
+        let (_directory, database, cache) = store_with(&[
+            ("2026-11-20", Some(60), Some(58)),
+            // The watch's `0` sentinel is stored as NULL, so this day has no resting value.
+            ("2026-11-21", Some(70), Some(0)),
+        ]);
+        let metrics =
+            daily_metrics(&database, &cache, DEVICE, "2026-11-20", "2026-11-21").expect("metrics");
+        assert_eq!(metrics[0].resting_heart_rate, Some(58.0));
+        assert_eq!(metrics[1].resting_heart_rate, None);
     }
 }

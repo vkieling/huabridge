@@ -59,6 +59,13 @@ when their bit is set, so the JSON stays sparse. The Fit 4 reports calories in m
 
 Gadgetbridge stores the raw number without scaling.
 
+The resting heart rate is a sentinel field: the watch writes `0` in almost every minute it has no
+resting value for, and a plausible reading is roughly 35–100 bpm. Gadgetbridge's heart-rate views
+count a resting value only when it is above zero (`activities/charts/HeartRatePeriodFragment.java`),
+so the decoder reports the byte as it came off the wire (the fixtures pin `rhr: 0`) and the store
+keeps `0` as `NULL`. Every mean skips a missing value, and a day without a resting reading is
+`null`, never `0` (`crates/huawei-store/src/records.rs`, `schema.rs`).
+
 ```json
 {
   "totals": { "steps": 8123, "calories": 240, "distanceMeters": 6100 },

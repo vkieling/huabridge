@@ -67,8 +67,22 @@ describe("aggregateMetric", () => {
     expect(series.aggregate).toBe("mean");
     expect(series.total).toBeNull();
     expect(series.points).toHaveLength(30);
-    const mean = days.reduce((sum, entry) => sum + entry.heartRateAvg, 0) / days.length;
+    const mean = days.reduce((sum, entry) => sum + (entry.heartRateAvg ?? 0), 0) / days.length;
     expect(series.average).toBe(Math.round(mean));
+  });
+
+  it("leaves days without a reading out of a mean instead of counting a zero", () => {
+    const days = [
+      day("2026-11-20", 900, { heartRateAvg: 60, restingHeartRate: 54 }),
+      day("2026-11-21", 0, { heartRateAvg: null, restingHeartRate: null }),
+      day("2026-11-22", 1_200, { heartRateAvg: 80, restingHeartRate: 58 }),
+    ];
+    const heart = aggregateMetric(days, "heartRate", "week");
+    expect(heart.points.at(-2)?.value).toBeNull();
+    expect(heart.average).toBe(70);
+    const resting = aggregateMetric(days, "restingHeartRate", "week");
+    expect(resting.points.at(-2)?.value).toBeNull();
+    expect(resting.average).toBe(56);
   });
 
   it("buckets a year into twelve months and keeps partial months honest", () => {

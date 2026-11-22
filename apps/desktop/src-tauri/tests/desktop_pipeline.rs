@@ -85,7 +85,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(day.steps > 0, "steps: {}", day.steps);
     assert!(day.hourly.len() == 24);
     assert!(day.hourly.iter().filter_map(|hour| hour.steps).sum::<i64>() > 0);
-    assert!(day.heart_rate.max > 0);
+    assert!(day.heart_rate.max.is_some_and(|value| value > 0));
     assert!(
         day.stress.is_none(),
         "the Fit 4 stress file is version 3584 and must not become a fake zero"

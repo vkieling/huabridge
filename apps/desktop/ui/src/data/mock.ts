@@ -1150,7 +1150,7 @@ export const mockSource: DataSource = {
         kcal: 0,
         distanceMeters: 0,
         activeMinutes: 0,
-        heartRate: { min: 0, avg: 0, resting: 0, max: 0 },
+        heartRate: { min: null, avg: null, resting: null, max: null },
         stress: null,
         spo2: { avg: 0, min: 0, latest: 0 },
         sleep: null,

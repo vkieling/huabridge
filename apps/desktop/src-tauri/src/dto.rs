@@ -101,21 +101,24 @@ pub struct HourlySample {
 }
 
 /// Heart-rate range for the day.
+///
+/// Every field is `None` when the day has no heart-rate sample; the screens print `—` instead of a
+/// fabricated 0. Resting comes from the watch's own resting value only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DayHeartRate {
     /// Lowest sample.
-    #[specta(type = specta_typescript::Number)]
-    pub min: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub min: Option<i64>,
     /// Mean sample.
-    #[specta(type = specta_typescript::Number)]
-    pub avg: i64,
-    /// Mean resting value.
-    #[specta(type = specta_typescript::Number)]
-    pub resting: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub avg: Option<i64>,
+    /// Mean resting value, or `None` when the watch recorded none.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub resting: Option<i64>,
     /// Highest sample.
-    #[specta(type = specta_typescript::Number)]
-    pub max: i64,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub max: Option<i64>,
 }
 
 /// Stress band the screens colour.
@@ -211,12 +214,12 @@ pub struct DayMetric {
     /// Metres.
     #[specta(type = specta_typescript::Number)]
     pub distance_meters: i64,
-    /// Mean heart rate.
-    #[specta(type = specta_typescript::Number)]
-    pub heart_rate_avg: f64,
-    /// Mean resting heart rate.
-    #[specta(type = specta_typescript::Number)]
-    pub resting_heart_rate: f64,
+    /// Mean heart rate, or `None` when the day has no heart-rate sample.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub heart_rate_avg: Option<f64>,
+    /// Mean resting heart rate, or `None` when the watch recorded none that day.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub resting_heart_rate: Option<f64>,
     /// Mean stress score, or `None` when the watch's stress file was not parsed.
     #[specta(type = Option<specta_typescript::Number>)]
     pub stress_avg: Option<f64>,

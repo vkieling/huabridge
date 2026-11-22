@@ -172,6 +172,16 @@ CREATE TABLE snapshots (
 );
 "#;
 
+/// Second migration: drop the resting-heart-rate sentinel older builds stored.
+///
+/// The Fit 4 reports `0` in bitmap 2 bit `0x02` for every minute without a resting value (see
+/// `docs/data/activity.md`). The first build stored that sentinel as a reading, so a day's mean
+/// came out as 1–2 bpm. Clearing the column makes every `AVG` skip those rows, and it is
+/// idempotent: re-running it changes nothing.
+const MIGRATION_2: &str = r#"
+UPDATE activity_minutes SET resting_heart_rate = NULL WHERE resting_heart_rate <= 0;
+"#;
+
 /// Errors from opening or migrating the database.
 ///
 /// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
@@ -200,13 +210,14 @@ pub enum StoreError {
     InvalidState(String),
 }
 
-/// The migration set; currently one migration creates the complete schema.
+/// The migration set. The first migration creates the complete schema; later ones repair data a
+/// previous build stored wrongly.
 ///
 /// `rusqlite_migration` records the applied count in `PRAGMA user_version`, so a database written
 /// by an older build is upgraded in place on the next open.
 #[must_use]
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(MIGRATION_1)])
+    Migrations::new(vec![M::up(MIGRATION_1), M::up(MIGRATION_2)])
 }
 
 /// An open store: one SQLite connection plus the directory raw files live in.
@@ -371,7 +382,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("store.sqlite3");
         let database = Database::open(&path).expect("open empty database");
-        assert_eq!(database.schema_version().expect("version"), 1);
+        assert_eq!(database.schema_version().expect("version"), 2);
 
         let tables: Vec<String> = database
             .connection()
@@ -404,7 +415,7 @@ mod tests {
 
         // Re-opening the same file applies no migration and keeps the data.
         let reopened = Database::open(&path).expect("reopen database");
-        assert_eq!(reopened.schema_version().expect("version"), 1);
+        assert_eq!(reopened.schema_version().expect("version"), 2);
         assert_eq!(
             migrations()
                 .pending_migrations(reopened.connection())
@@ -437,8 +448,49 @@ mod tests {
         assert_eq!(database.raw_dir(), directory.path().join("raw"));
 
         let memory = Database::open_in_memory().expect("in-memory database");
-        assert_eq!(memory.schema_version().expect("version"), 1);
+        assert_eq!(memory.schema_version().expect("version"), 2);
         assert!(!memory.data_dir().as_os_str().is_empty());
+    }
+
+    #[test]
+    fn the_resting_heart_rate_sentinel_is_cleared_by_the_second_migration() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("store.sqlite3");
+
+        // A database as the first build left it: migration 1 only, with the watch's `0` sentinel
+        // stored as a reading (bitmap 2 bit `0x02`, `docs/data/activity.md`).
+        {
+            let mut connection = Connection::open(&path).expect("open raw database");
+            Migrations::new(vec![M::up(MIGRATION_1)])
+                .to_latest(&mut connection)
+                .expect("first migration");
+            connection
+                .execute(
+                    "INSERT INTO activity_minutes
+                         (device_address, ts, heart_rate, resting_heart_rate)
+                     VALUES ('AA:BB:CC:DD:EE:FF', 1000, 60, 0)",
+                    [],
+                )
+                .expect("insert sentinel row");
+            assert_eq!(
+                connection
+                    .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                    .expect("version"),
+                1
+            );
+        }
+
+        let database = Database::open(&path).expect("upgrade database");
+        assert_eq!(database.schema_version().expect("version"), 2);
+        let stored: Option<i64> = database
+            .connection()
+            .query_row(
+                "SELECT resting_heart_rate FROM activity_minutes WHERE ts = 1000",
+                [],
+                |row| row.get(0),
+            )
+            .expect("stored value");
+        assert_eq!(stored, None);
     }
 
     #[test]

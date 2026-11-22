@@ -326,16 +326,21 @@ export type ContactsInfo = {
 	capacity: number | null,
 };
 
-/**  Heart-rate range for the day. */
+/**
+ *  Heart-rate range for the day.
+ *
+ *  Every field is `None` when the day has no heart-rate sample; the screens print `—` instead of a
+ *  fabricated 0. Resting comes from the watch's own resting value only.
+ */
 export type DayHeartRate = {
 	/**  Lowest sample. */
-	min: number,
+	min: number | null,
 	/**  Mean sample. */
-	avg: number,
-	/**  Mean resting value. */
-	resting: number,
+	avg: number | null,
+	/**  Mean resting value, or `None` when the watch recorded none. */
+	resting: number | null,
 	/**  Highest sample. */
-	max: number,
+	max: number | null,
 };
 
 /**  One row of the trends window. */
@@ -348,10 +353,10 @@ export type DayMetric = {
 	kcal: number,
 	/**  Metres. */
 	distanceMeters: number,
-	/**  Mean heart rate. */
-	heartRateAvg: number,
-	/**  Mean resting heart rate. */
-	restingHeartRate: number,
+	/**  Mean heart rate, or `None` when the day has no heart-rate sample. */
+	heartRateAvg: number | null,
+	/**  Mean resting heart rate, or `None` when the watch recorded none that day. */
+	restingHeartRate: number | null,
 	/**  Mean stress score, or `None` when the watch's stress file was not parsed. */
 	stressAvg: number | null,
 	/**  Mean blood oxygen. */

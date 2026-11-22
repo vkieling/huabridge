@@ -182,12 +182,12 @@ export default function Today() {
         <Kpi
           to="/trends/heartRate"
           label="Heart rate"
-          value={empty ? "—" : formatInt(summary.heartRate.avg)}
-          unit={empty ? undefined : "bpm"}
+          value={empty || summary.heartRate.avg === null ? "—" : formatInt(summary.heartRate.avg)}
+          unit={empty || summary.heartRate.avg === null ? undefined : "bpm"}
           sub={
-            empty
+            empty || summary.heartRate.avg === null
               ? "No readings"
-              : `${summary.heartRate.min}–${summary.heartRate.max} · resting ${summary.heartRate.resting}`
+              : `${summary.heartRate.min ?? "—"}–${summary.heartRate.max ?? "—"} · resting ${summary.heartRate.resting ?? "—"}`
           }
         />
         <Kpi
@@ -256,7 +256,11 @@ export default function Today() {
               <div className="stat-row" style={{ marginTop: 16 }}>
                 <Stat label="Distance" value={formatDistance(summary.distanceMeters)} />
                 <Stat label="Active minutes" value={formatInt(summary.activeMinutes)} />
-                <Stat label="Peak heart rate" value={formatInt(summary.heartRate.max)} unit="bpm" />
+                <Stat
+                  label="Peak heart rate"
+                  value={summary.heartRate.max === null ? "—" : formatInt(summary.heartRate.max)}
+                  unit={summary.heartRate.max === null ? undefined : "bpm"}
+                />
                 <Stat
                   label="Workouts"
                   value={workouts.data ? String(workouts.data.filter((entry) => isoDateOf(entry.start) === today).length) : "—"}
