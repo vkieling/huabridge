@@ -695,6 +695,12 @@ pub struct MusicUploadProgress {
     /// Milliseconds since the upload started; the screen derives the rate from this.
     #[specta(type = specta_typescript::Number)]
     pub elapsed_ms: u32,
+    /// Connection this event belongs to, 1-based.
+    #[specta(type = specta_typescript::Number)]
+    pub connection: u32,
+    /// Most connections this upload may open.
+    #[specta(type = specta_typescript::Number)]
+    pub max_connections: u32,
     /// `sent / total`, between 0 and 1.
     pub fraction: f64,
 }

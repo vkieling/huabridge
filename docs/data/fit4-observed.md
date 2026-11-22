@@ -65,7 +65,12 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    `activity`, `sleep`, `workouts` and `files` on a fresh connection, continuing at the first item
    that was not read. The files area also stops starting a file six seconds before the budget ends
    (one GPS file took 2.5–6 s), and a file interrupted mid-transfer is downloaded again from the
-   start.
+   start. **The limit applies to uploads too, and uploads end differently:** an upload connection
+   was ended 26.0 s after it opened; the watch then sent a burst of 15 plaintext `28/06` frames
+   (6-byte payloads carrying only a `7f` error code, not wrapped in the transaction envelope) and
+   went silent without closing the link. The host's next read timed out 9 s later. The same 22 s
+   budget and a reconnect now apply to `music upload`; see
+   [`music-upload.md`](music-upload.md), "Cut-off and resume".
 9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
    both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
    reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an

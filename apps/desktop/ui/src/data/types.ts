@@ -401,6 +401,10 @@ export interface MusicUploadProgress {
   total: number;
   /** Milliseconds since the upload started; the screen derives the KB/s rate from this. */
   elapsedMs: number;
+  /** Connection this event belongs to, 1-based. */
+  connection: number;
+  /** Most connections this upload may open. */
+  maxConnections: number;
   /** 0–1. */
   fraction: number;
 }

@@ -111,6 +111,8 @@ function toUploadProgress(progress: WireUploadProgress): MusicUploadProgress {
     sent: progress.sent,
     total: progress.total,
     elapsedMs: progress.elapsedMs,
+    connection: progress.connection,
+    maxConnections: progress.maxConnections,
     fraction: progress.fraction ?? 0,
   };
 }

@@ -31,6 +31,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager as _, State};
 use tauri_specta::{Builder, Event as _};
 
+use huawei_session::music_upload::UploadSessions as _;
 use huawei_transport::Discovery as _;
 
 use dto::{
@@ -40,7 +41,7 @@ use dto::{
     WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
-use opener::WatchOpener;
+use opener::{OpenerUpload, WatchOpener};
 use pair::{PairObserver, pair as run_pair};
 use state::AppState;
 use sync::{SyncObserver, TraceEmitter, demo_store_is_empty, seed_demo, start_sync as run_sync};
@@ -469,7 +470,7 @@ async fn upload_music(
     let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));
     trace.event("music", "upload session requested");
     let mut opener = WatchOpener::new(setup);
-    let mut session = match opener.open_upload().await {
+    let session = match opener.open_upload().await {
         Ok(session) => session,
         Err(error) => {
             trace.event("music", "the upload session could not be opened");
@@ -484,12 +485,24 @@ async fn upload_music(
         title: title.clone(),
         artist: artist.clone(),
     };
+    // The Fit 4 ends an upload connection about 26 s after it opens, so a live upload gets the same
+    // 22 s budget `fetch` uses and reconnects; the simulator needs neither.
+    let options = if demo {
+        huawei_session::music_upload::UploadOptions::new()
+    } else {
+        huawei_session::music_upload::UploadOptions::new()
+            .with_session_budget(Some(huawei_session::music_upload::LIVE_UPLOAD_BUDGET))
+            .with_pause(huawei_session::music_upload::UPLOAD_RECONNECT_PAUSE)
+    };
+    let max_connections = options.max_connections;
     let mut progress = |event: huawei_session::music_upload::UploadProgress| {
         let transfer = event.transfer();
         trace.event(
             "music",
             format!(
-                "{} {} ({:.1} KB/s)",
+                "connection {} of {} · {} {} ({:.1} KB/s)",
+                event.connection,
+                max_connections,
                 event.stage.as_str(),
                 transfer,
                 transfer.kibibytes_per_second()
@@ -502,6 +515,8 @@ async fn upload_music(
             sent,
             total,
             elapsed_ms,
+            connection: event.connection,
+            max_connections,
             fraction: if total == 0 {
                 1.0
             } else {
@@ -510,17 +525,37 @@ async fn upload_music(
         }
         .emit(&app);
     };
-    let outcome =
-        huawei_session::music_upload::upload_music(&mut session, &data, &metadata, &mut progress)
-            .await
-            .map_err(|error| {
-                trace.event("music", format!("upload failed: {error}"));
-                CommandError::Upload(error.description())
-            })?;
-    session.close().await;
+    let mut sessions = OpenerUpload::new(&mut opener, session);
+    let outcome = huawei_session::music_upload::upload_music(
+        &mut sessions,
+        &options,
+        &data,
+        &metadata,
+        &mut progress,
+    )
+    .await
+    .map_err(|error| {
+        trace.event("music", format!("upload failed: {error}"));
+        CommandError::Upload(error.description())
+    })?;
+    sessions.session().close().await;
+    drop(sessions);
+    // A reconnect opened its own session and collected its own connect lines.
+    for line in opener.take_traces() {
+        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+    }
     trace.event(
         "music",
-        format!("upload complete: {} bytes", outcome.bytes_sent),
+        format!(
+            "upload complete: {} bytes in {} connection(s){}",
+            outcome.bytes_sent,
+            outcome.connections,
+            if outcome.restarted {
+                ", restarted from zero"
+            } else {
+                ""
+            }
+        ),
     );
     Ok(MusicUploadResult {
         file_name: outcome.file_name,
@@ -676,7 +711,7 @@ fn init_trace() {
     }
     use tracing_subscriber::filter::EnvFilter;
     let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_transport::swift_helper=debug",
+        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::music_upload=debug,huawei_transport::swift_helper=debug",
     );
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)

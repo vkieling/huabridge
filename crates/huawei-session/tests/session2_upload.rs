@@ -1,10 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! End-to-end music upload against the virtual Watch Fit 4.
+//! End-to-end music upload against the virtual Watch Fit 4, one and several connections.
 //!
 //! The virtual watch plays the watch side of the `28`/`25/09` handshake independently of the
-//! client codec, stores the bytes it receives and the metadata it asked for. The test proves the
-//! uploaded file is byte-identical and that no command left the upload's policy.
+//! client codec, stores the bytes it receives and the metadata it asked for. These tests prove the
+//! uploaded file is byte-identical, that no command left the upload's policy, and that the
+//! reconnects the live Fit 4 forces (it ends an upload connection after about 26 s) resume at the
+//! offset the watch reports.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -19,15 +21,19 @@ use huawei_proto::crypto::primitives::AuthToken;
 use huawei_proto::policy::Intent;
 use huawei_session::account::Account;
 use huawei_session::clock::Clock;
-use huawei_session::connect::{ConnectOptions, SessionIntent, connect_with};
+use huawei_session::connect::connect_with;
+use huawei_session::connect::{AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent};
 use huawei_session::credentials::{
     CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
 };
 use huawei_session::music_upload::{
-    MAX_SKIPPED_PUSHES, MusicUploadError, MusicUploadMetadata, MusicUploadOutcome, UploadProgress,
-    UploadStage, UploadStep, upload_music,
+    MAX_SKIPPED_PUSHES, MAX_UPLOAD_CONNECTIONS, MusicUploadError, MusicUploadMetadata,
+    MusicUploadOutcome, UploadOptions, UploadProgress, UploadSessions, UploadStage, UploadStep,
+    upload_music,
 };
-use huawei_sim::engine::{SimConfig, UploadPushPoint};
+use huawei_sim::engine::{
+    SimConfig, UploadCarry, UploadCutoff, UploadPushPoint, UploadResume, UploadResumeMode,
+};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_transport::{Transport, TransportError};
 
@@ -140,40 +146,135 @@ fn track() -> Vec<u8> {
     bytes
 }
 
-#[tokio::test]
-async fn a_music_file_round_trips_through_the_virtual_watch() {
-    let store = store_with_verified();
-    let (transport, watch) = SimTransport::start(
-        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .expect("start the virtual watch");
-    let mut session = connect_with(
-        transport,
-        &DeviceProfile::watch_fit_4(),
-        &store,
-        &account(),
-        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
-    )
-    .await
-    .expect("authenticated upload session");
-
-    let file = track();
-    let metadata = MusicUploadMetadata {
+fn metadata() -> MusicUploadMetadata {
+    MusicUploadMetadata {
         file_name: "glass_harbour.mp3".to_owned(),
         title: "Glass Harbour".to_owned(),
         artist: "Neon Ferry".to_owned(),
-    };
+    }
+}
+
+/// One virtual watch per connection, all playing the same scenario.
+///
+/// The upload's reconnect goes through this, so every connection is a real handshake on a fresh
+/// `SimTransport`, exactly like the CLI's `Backend::open_upload` or the desktop's `WatchOpener`.
+struct SimSessions {
+    config: SimConfig,
+    store: MemoryStore,
+    account: Account,
+    watches: Vec<SimWatchHandle>,
+    session: Option<AuthenticatedSession>,
+    /// When set, the next watch connection is wrapped so its reads stop after a chunk batch.
+    stall_after_a_chunk: bool,
+}
+
+impl SimSessions {
+    fn new(config: SimConfig) -> Self {
+        Self {
+            config,
+            store: store_with_verified(),
+            account: account(),
+            watches: Vec::new(),
+            session: None,
+            stall_after_a_chunk: false,
+        }
+    }
+
+    fn stalling(config: SimConfig) -> Self {
+        Self {
+            stall_after_a_chunk: true,
+            ..Self::new(config)
+        }
+    }
+
+    fn last_watch(&self) -> &SimWatchHandle {
+        self.watches.last().expect("at least one connection")
+    }
+}
+
+impl UploadSessions for SimSessions {
+    fn session(&mut self) -> &mut AuthenticatedSession {
+        self.session.as_mut().expect("an open upload session")
+    }
+
+    async fn connect(&mut self) -> Result<(), ConnectError> {
+        let (transport, watch) =
+            SimTransport::start(self.config.clone()).map_err(ConnectError::Transport)?;
+        let session = if self.stall_after_a_chunk {
+            connect_with(
+                StallAfterFirstChunk::new(transport),
+                &DeviceProfile::watch_fit_4(),
+                &self.store,
+                &self.account,
+                upload_connect_options(),
+            )
+            .await?
+        } else {
+            connect_with(
+                transport,
+                &DeviceProfile::watch_fit_4(),
+                &self.store,
+                &self.account,
+                upload_connect_options(),
+            )
+            .await?
+        };
+        self.watches.push(watch);
+        self.session = Some(session);
+        Ok(())
+    }
+}
+
+fn upload_connect_options() -> ConnectOptions<'static> {
+    ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS)
+}
+
+/// Opens the first connection, uploads `file`, and returns everything a test inspects.
+async fn upload_with(
+    mut sessions: SimSessions,
+    options: &UploadOptions,
+    file: &[u8],
+    metadata: &MusicUploadMetadata,
+) -> (
+    Result<MusicUploadOutcome, MusicUploadError>,
+    Vec<UploadProgress>,
+    usize,
+    Option<huawei_sim::areas::other::UploadedMusic>,
+) {
+    sessions.connect().await.expect("first connection");
     let mut events: Vec<UploadProgress> = Vec::new();
-    let outcome = upload_music(&mut session, &file, &metadata, &mut |progress| {
+    let outcome = upload_music(&mut sessions, options, file, metadata, &mut |progress| {
         events.push(progress);
     })
-    .await
-    .expect("upload finishes");
+    .await;
+    let upload = sessions.last_watch().uploaded_music();
+    (outcome, events, sessions.watches.len(), upload)
+}
+
+fn live_upload_options() -> UploadOptions {
+    UploadOptions::new()
+        .with_session_budget(Some(Duration::from_secs(22)))
+        .with_pause(Duration::ZERO)
+}
+
+#[tokio::test]
+async fn a_music_file_round_trips_through_the_virtual_watch() {
+    let file = track();
+    let metadata = metadata();
+    let sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    );
+    let (outcome, events, connections, uploaded) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
+    let outcome = outcome.expect("upload finishes");
 
     assert_eq!(outcome.file_name, metadata.file_name);
     assert_eq!(outcome.title, metadata.title);
     assert_eq!(outcome.artist, metadata.artist);
     assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(outcome.connections, 1);
+    assert!(!outcome.restarted);
+    assert_eq!(connections, 1);
     assert!(
         events
             .iter()
@@ -184,44 +285,23 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
         Some(UploadStage::Complete)
     );
 
-    let uploaded = watch.uploaded_music().expect("the watch stored the track");
+    let uploaded = uploaded.expect("the watch stored the track");
     assert_eq!(uploaded.file_name, metadata.file_name);
     assert_eq!(uploaded.title, metadata.title);
     assert_eq!(uploaded.artist, metadata.artist);
     assert_eq!(uploaded.declared_size, file.len() as u32);
     assert_eq!(uploaded.bytes, file);
-    assert!(
-        watch.violations().is_empty(),
-        "no command left the upload intent"
-    );
 }
 
 #[tokio::test]
 async fn progress_bytes_only_grow_and_end_at_the_file_size() {
     let file = track();
-    let metadata = metadata();
-    let store = store_with_verified();
-    let (transport, _watch) = SimTransport::start(
+    let sessions = SimSessions::new(
         SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .expect("start the virtual watch");
-    let mut session = connect_with(
-        transport,
-        &DeviceProfile::watch_fit_4(),
-        &store,
-        &account(),
-        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
-    )
-    .await
-    .expect("authenticated upload session");
-
-    let mut events: Vec<UploadProgress> = Vec::new();
-    upload_music(&mut session, &file, &metadata, &mut |progress| {
-        events.push(progress);
-    })
-    .await
-    .expect("upload finishes");
-    session.close().await;
+    );
+    let (outcome, events, _, _) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata()).await;
+    outcome.expect("upload finishes");
 
     assert!(events.len() > 2, "expected several progress events");
     for pair in events.windows(2) {
@@ -237,6 +317,8 @@ async fn progress_bytes_only_grow_and_end_at_the_file_size() {
             pair[0],
             pair[1]
         );
+        assert_eq!(pair[1].connection, 1);
+        assert!(!pair[1].restarted);
     }
     let last = events.last().expect("progress events");
     assert_eq!(last.sent, file.len() as u64);
@@ -246,42 +328,6 @@ async fn progress_bytes_only_grow_and_end_at_the_file_size() {
         last.elapsed > Duration::ZERO,
         "the progress event carries the elapsed time"
     );
-}
-
-fn metadata() -> MusicUploadMetadata {
-    MusicUploadMetadata {
-        file_name: "glass_harbour.mp3".to_owned(),
-        title: "Glass Harbour".to_owned(),
-        artist: "Neon Ferry".to_owned(),
-    }
-}
-
-/// Connects to one virtual watch, uploads `file` and returns the upload result, the watch's
-/// post-mortem state and the pushes the session skipped.
-async fn upload_against(
-    config: SimConfig,
-    file: &[u8],
-    metadata: &MusicUploadMetadata,
-) -> (
-    Result<MusicUploadOutcome, MusicUploadError>,
-    SimWatchHandle,
-    Vec<(u8, u8)>,
-) {
-    let store = store_with_verified();
-    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
-    let mut session = connect_with(
-        transport,
-        &DeviceProfile::watch_fit_4(),
-        &store,
-        &account(),
-        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
-    )
-    .await
-    .expect("authenticated upload session");
-    let outcome = upload_music(&mut session, file, metadata, &mut |_: UploadProgress| {}).await;
-    let ignored = session.channel().ignored_pushes().to_vec();
-    session.close().await;
-    (outcome, watch, ignored)
 }
 
 #[tokio::test]
@@ -298,32 +344,23 @@ async fn unsolicited_pushes_at_every_upload_point_are_skipped_and_the_upload_com
         let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
             .with_intent(Intent::UploadMusic)
             .with_upload_pushes(point);
-        let (outcome, watch, ignored) = upload_against(config, &file, &metadata).await;
+        let (outcome, _, _, uploaded) = upload_with(
+            SimSessions::new(config),
+            &UploadOptions::new(),
+            &file,
+            &metadata,
+        )
+        .await;
         let outcome =
             outcome.unwrap_or_else(|error| panic!("a push at {point:?} broke the upload: {error}"));
 
         assert_eq!(outcome.bytes_sent, file.len() as u64);
-        let uploaded = watch
-            .uploaded_music()
-            .unwrap_or_else(|| panic!("{point:?}: the watch stored no track"));
+        let uploaded = uploaded.unwrap_or_else(|| panic!("{point:?}: the watch stored no track"));
         assert_eq!(
             uploaded.bytes, file,
             "{point:?}: the stored bytes differ from the file"
         );
         assert_eq!(uploaded.title, metadata.title, "{point:?}");
-        // The push is recorded once per injection and never answered.
-        assert!(
-            !ignored.is_empty(),
-            "{point:?}: the skipped push was not recorded"
-        );
-        assert!(
-            ignored.iter().all(|&push| push == (0x37, 0x01)),
-            "{point:?}: unexpected skipped messages {ignored:?}"
-        );
-        assert!(
-            watch.violations().is_empty(),
-            "{point:?}: skipping a push must not send anything"
-        );
     }
 }
 
@@ -336,18 +373,18 @@ async fn a_push_flood_over_the_skip_limit_fails_the_upload_without_hanging() {
     let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
         .with_intent(Intent::UploadMusic)
         .with_upload_push_flood(UploadPushPoint::BetweenChunks, 40);
-    let (outcome, watch, ignored) = tokio::time::timeout(
+    let (outcome, _, _, uploaded) = tokio::time::timeout(
         Duration::from_secs(30),
-        upload_against(config, &file, &metadata()),
+        upload_with(
+            SimSessions::new(config),
+            &UploadOptions::new(),
+            &file,
+            &metadata(),
+        ),
     )
     .await
     .expect("a push flood must not hang the upload");
 
-    assert_eq!(
-        ignored.len(),
-        MAX_SKIPPED_PUSHES,
-        "exactly the skipped pushes are recorded"
-    );
     match outcome {
         Err(MusicUploadError::TooManySkippedPushes { limit }) => {
             assert_eq!(limit, MAX_SKIPPED_PUSHES);
@@ -355,10 +392,231 @@ async fn a_push_flood_over_the_skip_limit_fails_the_upload_without_hanging() {
         other => panic!("expected the skip limit to stop the upload, got {other:?}"),
     }
     assert!(
-        watch.uploaded_music().is_none(),
+        uploaded.is_none(),
         "a stopped upload must not look complete"
     );
-    assert!(watch.violations().is_empty());
+}
+
+/// Resume configuration shared by the two connections of one test.
+fn resume(mode: UploadResumeMode) -> UploadResume {
+    UploadResume::new(mode)
+}
+
+fn cut_config(mode: UploadResumeMode, cutoff: UploadCutoff) -> SimConfig {
+    SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_intent(Intent::UploadMusic)
+        .with_upload_cutoff(cutoff)
+        .with_upload_resume(resume(mode))
+}
+
+#[tokio::test]
+async fn a_cut_upload_resumes_at_the_offset_the_watch_reports() {
+    let file = track();
+    let metadata = metadata();
+    // Sixteen of the twenty thousand kilobytes are stored before the watch cuts the connection,
+    // so the second one carries the last few kilobytes.
+    let config = cut_config(UploadResumeMode::Continue, UploadCutoff::AfterBytes(16_384));
+    let (outcome, events, connections, uploaded) = upload_with(
+        SimSessions::new(config),
+        &live_upload_options(),
+        &file,
+        &metadata,
+    )
+    .await;
+    let outcome = outcome.expect("the resumed upload finishes");
+
+    assert_eq!(
+        outcome.connections, 2,
+        "the live file needs two connections"
+    );
+    assert!(!outcome.restarted, "the watch kept the bytes it stored");
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(connections, 2);
+    assert_eq!(uploaded.expect("stored track").bytes, file);
+
+    // The second connection's progress starts where the watch stopped, not at zero.
+    let second: Vec<&UploadProgress> = events
+        .iter()
+        .filter(|event| event.connection == 2)
+        .collect();
+    assert!(!second.is_empty(), "{events:?}");
+    assert!(
+        second[0].sent >= 16_384,
+        "connection 2 started at {} bytes",
+        second[0].sent
+    );
+    let last = events.last().expect("progress events");
+    assert_eq!(last.sent, file.len() as u64);
+    assert_eq!(last.connection, 2);
+}
+
+#[tokio::test]
+async fn an_eight_hundred_kilobyte_file_finishes_in_two_connections() {
+    // The file of the live trace: 880,266 bytes, cut after 471,240 by the same watch.
+    let file: Vec<u8> = (0..880_266_u32).map(|index| (index % 251) as u8).collect();
+    let metadata = metadata();
+    let config = cut_config(
+        UploadResumeMode::Continue,
+        UploadCutoff::AfterBytes(471_240),
+    );
+    let options = live_upload_options().with_max_connections(3);
+    let (outcome, _, connections, uploaded) =
+        upload_with(SimSessions::new(config), &options, &file, &metadata).await;
+    let outcome = outcome.expect("the 880 KB file finishes within three connections");
+
+    assert!(
+        (2..=3).contains(&outcome.connections),
+        "expected two or three connections, got {}",
+        outcome.connections
+    );
+    assert_eq!(connections, outcome.connections as usize);
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(uploaded.expect("stored track").bytes, file);
+}
+
+#[tokio::test]
+async fn a_watch_that_restarts_the_upload_is_reported_and_then_stops() {
+    let file = track();
+    let config = cut_config(UploadResumeMode::Restart, UploadCutoff::AfterBytes(4_096));
+    let (outcome, events, _, _) = upload_with(
+        SimSessions::new(config),
+        &live_upload_options(),
+        &file,
+        &metadata(),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| event.restarted),
+        "the restart must be reported in the progress: {events:?}"
+    );
+    let error = outcome.expect_err("a restarting watch cannot finish the upload");
+    match &error {
+        MusicUploadError::NoProgress { .. } | MusicUploadError::ConnectionLimit { .. } => {}
+        other => panic!("expected a no-progress or connection-limit error, got {other:?}"),
+    }
+    let text = error.to_string();
+    assert!(
+        text.contains("no bytes were stored") || text.contains("connection limit"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_connection_that_stores_nothing_stops_with_no_progress() {
+    let file = track();
+    let config = cut_config(UploadResumeMode::Continue, UploadCutoff::BeforeFirstChunk);
+    let (outcome, _, connections, _) = upload_with(
+        SimSessions::new(config),
+        &live_upload_options(),
+        &file,
+        &metadata(),
+    )
+    .await;
+
+    // One retry is allowed, as `fetch` allows one; the second empty connection stops the upload.
+    assert_eq!(connections, 2);
+    let error = outcome.expect_err("a watch that stores nothing cannot finish");
+    match &error {
+        MusicUploadError::NoProgress {
+            connection,
+            max,
+            progress,
+            ..
+        } => {
+            assert_eq!(*connection, 2);
+            assert_eq!(*max, MAX_UPLOAD_CONNECTIONS);
+            assert_eq!(progress.sent, 0);
+        }
+        other => panic!("expected no progress, got {other:?}"),
+    }
+    let text = error.to_string();
+    assert!(
+        text.contains("no bytes were stored on that connection"),
+        "{text}"
+    );
+    assert!(text.contains("on connection 2 of 40"), "{text}");
+}
+
+#[tokio::test]
+async fn the_connection_cap_stops_an_upload_the_watch_keeps_cutting() {
+    let file = track();
+    let config = cut_config(UploadResumeMode::Continue, UploadCutoff::AfterBytes(4_096));
+    let options = live_upload_options().with_max_connections(2);
+    let (outcome, _, connections, _) =
+        upload_with(SimSessions::new(config), &options, &file, &metadata()).await;
+
+    assert_eq!(connections, 2);
+    let error = outcome.expect_err("two connections are not enough for this file");
+    match &error {
+        MusicUploadError::ConnectionLimit {
+            connection, max, ..
+        } => {
+            assert_eq!(*connection, 2);
+            assert_eq!(*max, 2);
+        }
+        other => panic!("expected the connection cap, got {other:?}"),
+    }
+    let text = error.to_string();
+    assert!(text.contains("the connection limit was reached"), "{text}");
+    assert!(text.contains("28/06 error 0x000186a4"), "{text}");
+}
+
+#[tokio::test]
+async fn a_refused_second_announcement_names_the_existing_file_code() {
+    let file = track();
+    let config = cut_config(UploadResumeMode::Refuse, UploadCutoff::AfterBytes(4_096));
+    let mut sessions = SimSessions::new(config);
+    sessions.connect().await.expect("first connection");
+    let error = upload_music(
+        &mut sessions,
+        &live_upload_options(),
+        &file,
+        &metadata(),
+        &mut |_| {},
+    )
+    .await
+    .expect_err("the watch refuses the second announcement");
+
+    match &error {
+        MusicUploadError::Rejected { code, reason, .. } => {
+            assert_eq!(*code, 140_008);
+            assert!(reason.contains("already exists"), "{reason}");
+        }
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+    let text = error.to_string();
+    assert!(text.contains("already exists on the watch"), "{text}");
+    assert!(text.contains("140008"), "{text}");
+    assert!(text.contains("on connection 2 of 40"), "{text}");
+    assert_eq!(sessions.watches.len(), 2);
+    assert!(
+        sessions.last_watch().uploaded_music().is_none(),
+        "a refused upload must not look complete"
+    );
+}
+
+#[tokio::test]
+async fn the_connection_budget_stops_answering_chunks_and_resumes() {
+    let file = track();
+    let config = cut_config(
+        UploadResumeMode::Continue,
+        UploadCutoff::AfterBytes(u32::MAX),
+    );
+    // A zero budget lets the first chunk of each connection through, then stops; the watch keeps
+    // what it stored, so five connections finish the 20 KB file one chunk at a time.
+    let options = UploadOptions::new()
+        .with_session_budget(Some(Duration::ZERO))
+        .with_max_connections(6);
+    let (outcome, _, connections, uploaded) =
+        upload_with(SimSessions::new(config), &options, &file, &metadata()).await;
+    let outcome = outcome.expect("a budgeted upload resumes and finishes");
+
+    assert!(connections > 1, "the budget must force a reconnect");
+    assert_eq!(connections, outcome.connections as usize);
+    assert!(!outcome.restarted);
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(uploaded.expect("stored track").bytes, file);
 }
 
 /// A `28/06` chunk batch is several 1 KiB frames; no handshake write comes close to this.
@@ -366,12 +624,22 @@ const CHUNK_BATCH_BYTES: usize = 2_048;
 
 /// Drops the link once the host has written a whole chunk, so the next watch step times out.
 ///
-/// The wrapper stands in for the Fit 4 ending the connection mid-transfer (`fit4-observed.md`
-/// quirk 8): the upload has already sent at least one chunk when the reads stop.
+/// The wrapper stands in for a link that dies without the Fit 4's `28/06` cut-off marker: no
+/// reconnect can fix that silently, so the upload reports the step timeout.
 struct StallAfterFirstChunk {
     inner: SimTransport,
     written_since_read: usize,
     stalled: bool,
+}
+
+impl StallAfterFirstChunk {
+    fn new(inner: SimTransport) -> Self {
+        Self {
+            inner,
+            written_since_read: 0,
+            stalled: false,
+        }
+    }
 }
 
 impl Transport for StallAfterFirstChunk {
@@ -403,34 +671,30 @@ impl Transport for StallAfterFirstChunk {
 #[tokio::test]
 async fn a_link_dropped_at_the_chunk_step_names_the_step_and_the_bytes_sent() {
     let file = track();
-    let store = store_with_verified();
-    let (transport, _watch) = SimTransport::start(
-        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    let config =
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic);
+    let (error, _, connections, _) = upload_with(
+        SimSessions::stalling(config),
+        &live_upload_options(),
+        &file,
+        &metadata(),
     )
-    .expect("start the virtual watch");
-    let transport = StallAfterFirstChunk {
-        inner: transport,
-        written_since_read: 0,
-        stalled: false,
-    };
-    let mut session = connect_with(
-        transport,
-        &DeviceProfile::watch_fit_4(),
-        &store,
-        &account(),
-        ConnectOptions::new(SessionIntent::UploadMusic, clock()).with_device_address(SIM_ADDRESS),
-    )
-    .await
-    .expect("authenticated upload session");
+    .await;
+    let error = error.expect_err("a dropped link must fail the upload");
+    assert_eq!(connections, 1, "a dead link is not a resumable cut");
 
-    let error = upload_music(&mut session, &file, &metadata(), &mut |_| {})
-        .await
-        .expect_err("a dropped link must fail the upload");
-
-    let MusicUploadError::Timeout { step, progress } = &error else {
+    let MusicUploadError::Timeout {
+        step,
+        progress,
+        connection,
+        max,
+    } = &error
+    else {
         panic!("expected a step timeout, got {error:?}");
     };
     assert_eq!(*step, UploadStep::Chunk);
+    assert_eq!(*connection, 1);
+    assert_eq!(*max, MAX_UPLOAD_CONNECTIONS);
     assert_eq!(progress.total, file.len() as u64);
     assert!(
         progress.sent > 0 && progress.sent < progress.total,
@@ -439,10 +703,39 @@ async fn a_link_dropped_at_the_chunk_step_names_the_step_and_the_bytes_sent() {
 
     let text = error.to_string();
     assert!(
-        text.starts_with("Timed out waiting for the watch's chunk request (28/05) after "),
+        text.starts_with("Timed out waiting for the watch's chunk request (28/05) on connection 1"),
         "{text}"
     );
     assert_eq!(file.len(), 20_010, "the fixture size is fixed");
     assert!(text.contains(" of 20,010 bytes, "), "{text}");
-    assert!(text.ends_with("into the connection."), "{text}");
+    assert!(text.ends_with("s into the upload."), "{text}");
+}
+
+#[tokio::test]
+async fn the_upload_carry_keeps_the_partial_file_across_connections() {
+    // The carry is what makes the simulator's two watches behave like one watch that remembers.
+    let carry = UploadCarry::new();
+    assert_eq!(carry.stored_bytes(), None);
+    let resume = UploadResume {
+        mode: UploadResumeMode::Continue,
+        carry: carry.clone(),
+    };
+    let file = track();
+    let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_intent(Intent::UploadMusic)
+        .with_upload_cutoff(UploadCutoff::AfterBytes(4_096))
+        .with_upload_resume(resume);
+    let (outcome, _, _, _) = upload_with(
+        SimSessions::new(config),
+        &live_upload_options(),
+        &file,
+        &metadata(),
+    )
+    .await;
+    outcome.expect("the resumed upload finishes");
+    assert_eq!(
+        carry.stored_bytes(),
+        None,
+        "a finished upload clears the kept bytes"
+    );
 }

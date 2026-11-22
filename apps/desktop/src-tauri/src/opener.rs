@@ -21,6 +21,7 @@ use huawei_session::connect::{
 };
 use huawei_session::credentials::CredentialStore;
 use huawei_session::fetch::SessionOpener;
+use huawei_session::music_upload::UploadSessions;
 use huawei_sim::transport::SimTransport;
 use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperTransport};
 use huawei_transport::{Transport, TransportError};
@@ -197,6 +198,35 @@ impl WatchOpener {
                 .map(|event| ConnectTrace { area, event }),
         );
         result
+    }
+}
+
+/// The upload's connections over a [`WatchOpener`]: one fresh session per connection.
+///
+/// The upload reconnects when the Fit 4 ends a connection after about 26 s
+/// (`docs/data/music-upload.md`). `open_upload` is the same path the first connection used, so a
+/// reconnect never binds and never submits the account again.
+pub struct OpenerUpload<'a> {
+    opener: &'a mut WatchOpener,
+    session: AuthenticatedSession,
+}
+
+impl<'a> OpenerUpload<'a> {
+    /// Wraps the session the caller already opened.
+    #[must_use]
+    pub fn new(opener: &'a mut WatchOpener, session: AuthenticatedSession) -> Self {
+        Self { opener, session }
+    }
+}
+
+impl UploadSessions for OpenerUpload<'_> {
+    fn session(&mut self) -> &mut AuthenticatedSession {
+        &mut self.session
+    }
+
+    async fn connect(&mut self) -> Result<(), ConnectError> {
+        self.session = self.opener.open_upload().await?;
+        Ok(())
     }
 }
 

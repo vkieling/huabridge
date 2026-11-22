@@ -23,6 +23,7 @@ use super::{
     RESULT_NO_DATA, be_int, be16, be32, container, error_reply, request_tlv, session_too_long,
 };
 use crate::dataset::SimDataset;
+use crate::engine::{UploadCutoff, UploadResume, UploadResumeMode};
 use crate::{Responder, SimContext};
 
 /// Installed watchfaces the observed Fit 4 reported (`docs/data/fit4-observed.md`).
@@ -101,6 +102,16 @@ pub const UPLOAD_CHUNK_SIZE: u32 = 4_096;
 pub const UPLOAD_SONG_INDEX: u16 = 1;
 /// Error code the synthetic watch reports for an invalid or mismatched upload.
 pub const UPLOAD_ERROR_GENERIC: u32 = 140_009;
+/// Error code Gadgetbridge names "file already exists" (`28/08`, `HuaweiSupportProvider`).
+pub const UPLOAD_ERROR_EXISTS: u32 = 140_008;
+/// `7f` code in the synthetic cut-off burst.
+///
+/// The live Fit 4 sent plaintext `28/06` frames carrying only a `7f` value, and the redacted trace
+/// prints tags, not values (`docs/data/music-upload.md`). The simulator reuses the documented
+/// session-too-long code rather than inventing a private one.
+pub const UPLOAD_CUTOFF_CODE: u32 = 0x0001_86a4;
+/// Frames in the cut-off burst; the live trace showed 15.
+pub const UPLOAD_CUTOFF_FRAMES: usize = 15;
 
 /// `28/06` sub-header: file id, packet index, 32-bit offset.
 const CHUNK_HEADER_LEN: usize = 6;
@@ -117,6 +128,10 @@ pub struct OtherResponder {
     dataset: Arc<SimDataset>,
     upload: Option<UploadState>,
     uploaded: Option<UploadedMusic>,
+    /// Where this connection's upload is cut, when the fault is armed.
+    cutoff: Option<UploadCutoff>,
+    /// What a second `28/02` for a cut upload does, and where the bytes are kept.
+    resume: Option<UploadResume>,
 }
 
 /// In-flight `28` upload state.
@@ -130,6 +145,10 @@ struct UploadState {
     title: Option<String>,
     artist: Option<String>,
     song_index: Option<u16>,
+    /// Set once this connection sent its cut-off burst; later `28` requests get no reply.
+    stalled: bool,
+    /// Bytes already stored when this connection announced the file.
+    connection_start: usize,
 }
 
 /// One music file the synthetic watch received, kept for the tests to compare.
@@ -159,7 +178,21 @@ impl OtherResponder {
             dataset,
             upload: None,
             uploaded: None,
+            cutoff: None,
+            resume: None,
         }
+    }
+
+    /// Arms the live cut-off and the resume behaviour this watch plays.
+    #[must_use]
+    pub fn with_upload(
+        mut self,
+        cutoff: Option<UploadCutoff>,
+        resume: Option<UploadResume>,
+    ) -> Self {
+        self.cutoff = cutoff;
+        self.resume = resume;
+        self
     }
 
     /// Pushes the engine appends to the `1a/05` reply's batch.
@@ -369,15 +402,39 @@ impl OtherResponder {
                 Tlv::encode(&[TlvField::new(0x7f, be32(RESULT_NO_DATA))]),
             )];
         }
+        // A second announcement for a file an earlier connection left behind: resume it, forget it
+        // or refuse it, depending on the armed behaviour. With no behaviour armed the watch has
+        // forgotten the partial file, which is what a plain watch does.
+        let mut stored = Vec::new();
+        if let Some(resume) = self.resume.as_ref()
+            && let Some(bytes) = resume.carry.matching(&file_name, declared_size)
+        {
+            match resume.mode {
+                UploadResumeMode::Continue => stored = bytes,
+                UploadResumeMode::Restart => resume.carry.clear(),
+                UploadResumeMode::Refuse => {
+                    return vec![Message::new(
+                        0x28,
+                        0x02,
+                        Tlv::encode(&[TlvField::new(0x7f, be32(UPLOAD_ERROR_EXISTS))]),
+                    )];
+                }
+            }
+        }
+        let mut bytes = stored;
+        bytes.truncate(declared_size as usize);
+        let bytes_len = bytes.len();
         self.upload = Some(UploadState {
             file_name: file_name.clone(),
             declared_size,
             file_id: UPLOAD_FILE_ID,
             expected_hash: None,
-            bytes: Vec::new(),
+            bytes,
             title: None,
             artist: None,
             song_index: None,
+            stalled: false,
+            connection_start: bytes_len,
         });
         vec![
             Message::new(
@@ -429,7 +486,10 @@ impl OtherResponder {
                     TlvField::new(0x05, be32(UPLOAD_UNIT_SIZE)),
                     TlvField::new(0x06, be32(UPLOAD_MAX_APPLY_DATA_SIZE)),
                     TlvField::new(0x07, be32(UPLOAD_INTERVAL)),
-                    TlvField::new(0x08, be32(0)),
+                    TlvField::new(
+                        0x08,
+                        be32(u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX)),
+                    ),
                 ]),
             ),
         ]
@@ -446,7 +506,31 @@ impl OtherResponder {
         let Some(upload) = self.upload.as_ref() else {
             return Vec::new();
         };
-        vec![next_chunk_request(0, upload.declared_size)]
+        let stored = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
+        if self.cutoff == Some(UploadCutoff::BeforeFirstChunk) {
+            return self.cut_off();
+        }
+        vec![next_chunk_request(
+            stored,
+            upload.declared_size.saturating_sub(stored),
+        )]
+    }
+
+    /// Ends this connection the way the live Fit 4 did: a burst of plaintext `28/06` `7f` frames,
+    /// then silence. The partial bytes are kept when a resume behaviour is armed.
+    fn cut_off(&mut self) -> Vec<Message> {
+        let Some(upload) = self.upload.as_mut() else {
+            return Vec::new();
+        };
+        upload.stalled = true;
+        if let Some(resume) = self.resume.as_ref() {
+            resume.carry.store(
+                &upload.file_name,
+                upload.declared_size,
+                upload.bytes.clone(),
+            );
+        }
+        cutoff_burst()
     }
 
     /// `28/06`: store one raw chunk and ask for the next, or finish when the size is reached.
@@ -454,6 +538,10 @@ impl OtherResponder {
         let Some(chunk) = decode_chunk(&request.payload) else {
             return vec![upload_error(UPLOAD_FILE_ID)];
         };
+        if self.upload.as_ref().is_some_and(|upload| upload.stalled) {
+            // The connection was cut: the watch says nothing more on it.
+            return Vec::new();
+        }
         let Some(upload) = self.upload.as_mut() else {
             return vec![upload_error(chunk.file_id)];
         };
@@ -473,11 +561,28 @@ impl OtherResponder {
             upload.bytes.truncate(offset);
         }
         upload.bytes.extend_from_slice(&chunk.data);
+        // A watch that remembers a partial upload has already stored these bytes, even if the host
+        // is the one that ends the connection (the connection-budget path).
+        if let Some(resume) = self.resume.as_ref() {
+            resume.carry.store(
+                &upload.file_name,
+                upload.declared_size,
+                upload.bytes.clone(),
+            );
+        }
         if upload.bytes.len() < upload.declared_size as usize {
-            let sent = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
+            let stored = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
+            let this_connection = upload.bytes.len().saturating_sub(upload.connection_start);
+            if matches!(
+                self.cutoff,
+                Some(UploadCutoff::AfterBytes(limit))
+                    if u32::try_from(this_connection).unwrap_or(u32::MAX) >= limit
+            ) {
+                return self.cut_off();
+            }
             return vec![next_chunk_request(
-                sent,
-                upload.declared_size.saturating_sub(sent),
+                stored,
+                upload.declared_size.saturating_sub(stored),
             )];
         }
         let Some(expected) = upload.expected_hash else {
@@ -495,6 +600,10 @@ impl OtherResponder {
         let Some(song_index) = upload.song_index else {
             return vec![upload_error(upload.file_id)];
         };
+        if let Some(resume) = self.resume.as_ref() {
+            // A finished file is no longer a partial upload.
+            resume.carry.clear();
+        }
         self.uploaded = Some(UploadedMusic {
             file_name: upload.file_name.clone(),
             title,
@@ -577,6 +686,19 @@ fn next_chunk_request(sent: u32, remaining: u32) -> Message {
 }
 
 /// `28/08`: the synthetic watch's error report.
+/// The plaintext cut-off burst: `UPLOAD_CUTOFF_FRAMES` `28/06` frames with only a `7f` code.
+fn cutoff_burst() -> Vec<Message> {
+    (0..UPLOAD_CUTOFF_FRAMES)
+        .map(|_| {
+            Message::new(
+                0x28,
+                0x06,
+                Tlv::encode(&[TlvField::new(0x7f, be32(UPLOAD_CUTOFF_CODE))]),
+            )
+        })
+        .collect()
+}
+
 fn upload_error(file_id: u8) -> Message {
     Message::new(
         0x28,
@@ -781,5 +903,141 @@ mod tests {
         assert_eq!(pushes.len(), 2);
         assert_eq!((pushes[0].service, pushes[0].command), (0x37, 0x04));
         assert_eq!((pushes[1].service, pushes[1].command), (0x0f, 0x04));
+    }
+
+    use crate::Scenario;
+    use crate::engine::{SimConfig, UploadCarry};
+    use chrono::DateTime;
+    use rand::SeedableRng as _;
+    use rand_chacha::ChaCha20Rng;
+
+    fn sim_context() -> SimContext {
+        SimContext {
+            now: DateTime::from_timestamp(1_700_000_000, 0).unwrap_or_default(),
+            encrypted: true,
+            rng: ChaCha20Rng::seed_from_u64(7),
+            commands_served: 0,
+            scenario: Scenario::Default,
+        }
+    }
+
+    fn request(service: u8, command: u8, fields: Vec<TlvField>) -> Message {
+        Message::new(service, command, Tlv::encode(&fields))
+    }
+
+    /// Drives the four upload steps that precede the first chunk.
+    ///
+    /// Returns the `28/03` reply batch (metadata request plus the `28/04` consult) and the`28/04`
+    /// acknowledgement's reply, which is the first `28/05` chunk request.
+    fn announce(
+        responder: &mut OtherResponder,
+        context: &mut SimContext,
+    ) -> (Vec<Message>, Vec<Message>) {
+        let info = request(
+            0x28,
+            0x02,
+            vec![
+                TlvField::new(0x01, b"track.mp3".to_vec()),
+                TlvField::new(0x02, 20_u32.to_be_bytes()),
+                TlvField::new(0x03, vec![0x02]),
+            ],
+        );
+        assert!(responder.handle(&info, context).is_some(), "file info");
+        let hash = request(
+            0x28,
+            0x03,
+            vec![
+                TlvField::new(0x01, vec![1]),
+                TlvField::new(0x03, vec![0x33; 32]),
+            ],
+        );
+        let consulted = responder.handle(&hash, context).expect("file hash");
+        let ack = request(
+            0x28,
+            0x04,
+            vec![
+                TlvField::new(0x7f, 0x0001_86a0_u32.to_be_bytes()),
+                TlvField::new(0x01, vec![1]),
+            ],
+        );
+        let first_chunk = responder.handle(&ack, context).expect("consult");
+        (consulted, first_chunk)
+    }
+
+    #[test]
+    fn a_cut_connection_ends_with_the_plaintext_burst_and_keeps_the_bytes() {
+        let config = SimConfig::default();
+        let dataset = Arc::new(SimDataset::generate(config.seed, config.now));
+        let carry = UploadCarry::new();
+        let resume = UploadResume {
+            mode: UploadResumeMode::Continue,
+            carry: carry.clone(),
+        };
+        let mut responder = OtherResponder::new(dataset)
+            .with_upload(Some(UploadCutoff::AfterBytes(4)), Some(resume));
+        let mut context = sim_context();
+        announce(&mut responder, &mut context);
+
+        // One four-byte chunk reaches the allowance, so the watch cuts the connection.
+        let chunk = Message::new(0x28, 0x06, vec![1, 0, 0, 0, 0, 0, b'a', b'b', b'c', b'd']);
+        let replies = responder.handle(&chunk, &mut context).expect("chunk");
+        assert_eq!(replies.len(), UPLOAD_CUTOFF_FRAMES);
+        for reply in &replies {
+            assert_eq!((reply.service, reply.command), (0x28, 0x06));
+            assert_eq!(reply.payload.len(), 6, "tag, length and four-byte code");
+            let tlv = Tlv::parse(&reply.payload).expect("plaintext TLV");
+            assert_eq!(tlv.fields().len(), 1, "a `7f` tag and nothing else");
+            assert_eq!(tlv.fields()[0].tag, 0x7f);
+        }
+        assert_eq!(
+            carry.stored_bytes(),
+            Some(4),
+            "the bytes are kept for resume"
+        );
+        assert_eq!(carry.stored_file_name().as_deref(), Some("track.mp3"));
+
+        // The connection is silent after the burst, like the live watch.
+        let more = responder.handle(&chunk, &mut context).expect("chunk again");
+        assert!(more.is_empty(), "a cut connection answers nothing more");
+    }
+
+    #[test]
+    fn a_resumed_announcement_reports_the_kept_bytes() {
+        let config = SimConfig::default();
+        let dataset = Arc::new(SimDataset::generate(config.seed, config.now));
+        let carry = UploadCarry::new();
+        let resume = UploadResume {
+            mode: UploadResumeMode::Continue,
+            carry: carry.clone(),
+        };
+        let mut responder = OtherResponder::new(dataset)
+            .with_upload(Some(UploadCutoff::AfterBytes(4)), Some(resume));
+        let mut context = sim_context();
+        announce(&mut responder, &mut context);
+        let chunk = Message::new(0x28, 0x06, vec![1, 0, 0, 0, 0, 0, b'a', b'b', b'c', b'd']);
+        responder.handle(&chunk, &mut context).expect("cut");
+
+        // A second watch, sharing the carry, announces the same file again.
+        let config = SimConfig::default();
+        let dataset = Arc::new(SimDataset::generate(config.seed, config.now));
+        let resume = UploadResume {
+            mode: UploadResumeMode::Continue,
+            carry: carry.clone(),
+        };
+        let mut second = OtherResponder::new(dataset)
+            .with_upload(Some(UploadCutoff::AfterBytes(4)), Some(resume));
+        let mut resumed = sim_context();
+        let (consulted, first_chunk) = announce(&mut second, &mut resumed);
+        // The consult's `28/04` tag `08` and the first `28/05` offset both carry the kept bytes.
+        let consult = consulted
+            .iter()
+            .find(|message| message.service == 0x28 && message.command == 0x04)
+            .expect("consult");
+        let consult = Tlv::parse(&consult.payload).expect("consult TLV");
+        assert_eq!(consult.first(0x08), Some(4_u32.to_be_bytes().as_slice()));
+        assert_eq!(first_chunk.len(), 1);
+        let tlv = Tlv::parse(&first_chunk[0].payload).expect("next chunk request");
+        assert_eq!(tlv.first(0x02), Some(4_u32.to_be_bytes().as_slice()));
+        assert_eq!(tlv.first(0x03), Some(16_u32.to_be_bytes().as_slice()));
     }
 }

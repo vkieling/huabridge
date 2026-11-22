@@ -281,6 +281,8 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
       sent: 0,
       total: track.bytes.length,
       elapsedMs: 0,
+      connection: 1,
+      maxConnections: 1,
       fraction: 0,
     });
     try {
@@ -414,7 +416,12 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
         {uploading || progress ? (
           <div className="stack-sm">
             <div className="spread small muted">
-              <span>{progress ? STAGE_LABEL[progress.stage] : "Starting"}</span>
+              <span>
+                {progress ? STAGE_LABEL[progress.stage] : "Starting"}
+                {progress && progress.connection > 1
+                  ? ` · connection ${progress.connection} of ${progress.maxConnections}`
+                  : ""}
+              </span>
               <span>
                 {formatInt(progress?.sent ?? 0)} /{" "}
                 {formatInt(progress?.total ?? chosen?.bytes.length ?? 0)}

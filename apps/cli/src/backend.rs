@@ -432,21 +432,21 @@ impl Backend {
         }
     }
 
-    /// Opens the one upload session `music upload` uses.
+    /// Opens one upload session for `music upload`, and one more for every reconnect.
     ///
     /// The session's intent is [`SessionIntent::UploadMusic`], so `huawei_proto::policy` allows only
     /// the `28`/`25/09` traffic of an upload even though the capabilities read ran on its own
-    /// session. On `--sim` the virtual watch is narrowed to `Intent::UploadMusic` as well; the
-    /// virtual watch keeps its own upload state, so it must be a fresh instance.
+    /// session. On `--sim` the virtual watch is narrowed to `Intent::UploadMusic` as well; each
+    /// call starts a fresh virtual watch, which is what a reconnect to a real watch is.
     ///
     /// # Errors
     ///
-    /// [`CliError::Failure`] when the helper cannot start or open the link, or the handshake fails.
+    /// [`ConnectError`] when the helper cannot start or open the link, or the handshake fails.
     pub async fn open_upload(
         &self,
         account: &Account,
         profile: &DeviceProfile,
-    ) -> Result<Connected, CliError> {
+    ) -> Result<Connected, ConnectError> {
         let options = ConnectOptions::new(SessionIntent::UploadMusic, &SystemClock)
             .with_device_address(&self.address)
             .with_timeout(self.timeout)
@@ -460,27 +460,21 @@ impl Backend {
             Kind::Sim { scenario, replay } => {
                 let config = sim_config(*scenario, replay.as_ref())
                     .with_intent(huawei_proto::policy::Intent::UploadMusic);
-                let (transport, _watch) = SimTransport::start(config)
-                    .map_err(|error| CliError::failure(error.to_string()))?;
-                let session = connect_with(transport, profile, &self.store, account, options)
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let (transport, _watch) = SimTransport::start(config)?;
+                let session =
+                    connect_with(transport, profile, &self.store, account, options).await?;
                 Ok(Connected {
                     session,
                     _helper: None,
                 })
             }
             Kind::Live => {
-                let helper = SwiftHelper::spawn_resolved()
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
+                let helper = SwiftHelper::spawn_resolved().await?;
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
-                let session = connect_with(transport, profile, &self.store, account, options)
-                    .await
-                    .map_err(|error| CliError::failure(error.to_string()))?;
+                    .await?;
+                let session =
+                    connect_with(transport, profile, &self.store, account, options).await?;
                 Ok(Connected {
                     session,
                     _helper: Some(helper),
