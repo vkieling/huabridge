@@ -105,7 +105,7 @@ pub enum AreaError {
     Channel(#[from] ChannelError),
     /// A `2C`/`0A` file transfer failed.
     #[error(transparent)]
-    Transfer(#[from] FileTransferError),
+    Transfer(FileTransferError),
     /// The P2P exchange failed.
     #[error(transparent)]
     P2p(#[from] P2pError),
@@ -228,6 +228,20 @@ impl From<ContactsError> for AreaError {
 impl From<SequenceError> for AreaError {
     fn from(error: SequenceError) -> Self {
         Self::Malformed(error.to_string())
+    }
+}
+
+impl From<FileTransferError> for AreaError {
+    /// Maps a `7f` refusal to the session signal and keeps every other file failure typed.
+    ///
+    /// The Fit 4 answers the first request after its connection limit with
+    /// `7f = 0x000186A4`, which arrives here as [`FileTransferError::WatchError`]. Classifying it
+    /// makes the files area resumable on a fresh connection instead of reporting a sub-read error.
+    fn from(error: FileTransferError) -> Self {
+        match error {
+            FileTransferError::WatchError { code, request } => classify(code, request),
+            other => Self::Transfer(other),
+        }
     }
 }
 
@@ -409,5 +423,35 @@ mod tests {
         assert!(matches!(rejected, Ok(None)));
         let value = ignoring_item_failure(Ok(7_u8));
         assert!(matches!(value, Ok(Some(7))));
+    }
+
+    #[test]
+    fn a_file_transfer_rejection_is_classified_like_the_other_codecs() {
+        // The Fit 4 answers the first request after its connection limit with `0x000186A4`.
+        let refused: AreaError = FileTransferError::WatchError {
+            code: 0x0001_86A4,
+            request: "2C/01".to_owned(),
+        }
+        .into();
+        assert!(matches!(refused, AreaError::SessionTooLong(0x0001_86A4)));
+        assert!(refused.is_resumable());
+
+        // Every other `7f` code stays a plain watch rejection.
+        let rejected: AreaError = FileTransferError::WatchError {
+            code: 0x0001_E079,
+            request: "2C/01".to_owned(),
+        }
+        .into();
+        assert!(matches!(rejected, AreaError::Watch { .. }));
+        assert!(!rejected.is_resumable());
+
+        // Codec and transfer failures stay typed, and only a link failure is resumable.
+        let incomplete: AreaError = FileTransferError::Incomplete {
+            expected: 10,
+            received: 2,
+        }
+        .into();
+        assert!(matches!(incomplete, AreaError::Transfer(_)));
+        assert!(!incomplete.is_resumable());
     }
 }

@@ -37,6 +37,13 @@ Notes:
   pushes; every push restarts the inactivity timeout from `2C/03`. The CLI drains pushes until
   `min(remaining, maxBlockSize)` bytes arrived, then asks for the next block.
 - A size of `0` means "no data"; a negative size (`0xFFFFFFFF`) is an error on the watch side.
+- Every `2C` and `0A` reply may carry the unified `7F` result tag. A code other than
+  `0x000186A0` (OK) rejects the request. `7F = 0x000186A4` means the watch ended the connection
+  (`docs/data/fit4-observed.md` quirk 8): the request was never answered, so `fetch` reconnects and
+  downloads the interrupted file again from the start. The CLI reports the rejection instead of a
+  missing file id, which is what the live 2026-11-22 run showed for the `2C/01` inits after 27 s.
+- A `0A/04` block request is acknowledged with `7F` OK (see below); the CLI accepts that reply and
+  treats a rejection as resumable.
 - `noEncrypt = 1` means the block request and the pushed body are plaintext. Otherwise the
   request uses the transaction envelope and the pushed body may itself be an envelope.
 - Gadgetbridge verifies a SHA-256 for watch-initiated files (`2C/02`, `2C/07`); the CLI does not
@@ -60,7 +67,9 @@ Notes:
 Exactly three kinds, all protocol replies:
 
 1. `2C/06` (or `0A/06`) `file complete` after a verified transfer;
-2. none for the queue itself — the CLI downloads files one after another in one connection;
+2. none for the queue itself — the CLI downloads files one after another; when the watch's
+   connection limit ends a connection the CLI reopens one and continues with the first file that
+   was not finished (an interrupted file restarts);
 3. nothing else (no time, settings, goals).
 
 Gadgetbridge does not say whether `file complete` marks the data as consumed on the watch. The

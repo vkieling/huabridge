@@ -539,6 +539,7 @@ fn error_kind(error: &FileTransferError) -> &'static str {
         FileTransferError::PacketNumberMismatch { .. } => "packetNumberMismatch",
         FileTransferError::UnsupportedLegacyFileType(_) => "unsupportedLegacyFileType",
         FileTransferError::AlreadyComplete => "alreadyComplete",
+        FileTransferError::WatchError { .. } => "watchError",
     }
 }
 

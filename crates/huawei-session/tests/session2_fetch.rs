@@ -361,6 +361,7 @@ struct SimOpener {
     poison: Option<(Area, Poison)>,
     limit: Option<(usize, LimitMode)>,
     timeout: Duration,
+    drop_first_files_link: bool,
 }
 
 impl SimOpener {
@@ -374,6 +375,7 @@ impl SimOpener {
             poison: None,
             limit: None,
             timeout: Duration::from_secs(5),
+            drop_first_files_link: false,
         }
     }
 
@@ -389,6 +391,17 @@ impl SimOpener {
         self
     }
 
+    /// Plays `DropMidFile` for the first files connection only, then `Default`.
+    ///
+    /// The simulator's drop fault is per engine and every `open()` starts a fresh one, so a plain
+    /// `Scenario::DropMidFile` run loses the first file on every connection and could never
+    /// finish. A one-shot drop models the live link that vanishes once and lets the retry prove
+    /// that the resumed run keeps the files it already has.
+    fn dropping_the_first_files_link(mut self) -> Self {
+        self.drop_first_files_link = true;
+        self
+    }
+
     /// Overrides the per-request timeout (the silent mode needs a short one).
     fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -398,10 +411,19 @@ impl SimOpener {
 
 impl SessionOpener for SimOpener {
     async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
-        let (transport, watch) = SimTransport::start(
-            SimConfig::for_scenario(self.scenario).with_intent(Intent::Fetch(area)),
-        )
-        .expect("start the virtual watch");
+        let first_open = !self.opened.contains(&area);
+        let scenario = if self.drop_first_files_link {
+            if area == Area::Files && first_open {
+                Scenario::DropMidFile
+            } else {
+                Scenario::Default
+            }
+        } else {
+            self.scenario
+        };
+        let (transport, watch) =
+            SimTransport::start(SimConfig::for_scenario(scenario).with_intent(Intent::Fetch(area)))
+                .expect("start the virtual watch");
         self.handles.push(watch);
         self.opened.push(area);
         let poison = if self.poison.is_some_and(|(target, _)| target == area) {
@@ -474,6 +496,20 @@ fn assert_no_violations(opener: &SimOpener) {
             handle.violations()
         );
     }
+}
+
+/// The raw files of a report as sorted `(name, bytes)` pairs.
+///
+/// A file that was stored twice appears twice, so comparing the vectors also proves that a resumed
+/// run did not duplicate a completed transfer.
+fn raw_files(report: &FetchReport) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = report
+        .raw_files
+        .iter()
+        .map(|file| (file.name.clone(), file.data.clone()))
+        .collect();
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    files
 }
 
 fn dataset() -> SimDataset {
@@ -770,31 +806,44 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
     )));
 }
 
+/// A link that drops once mid-file no longer fails the area.
+///
+/// The Swift/RR behaviour lost the whole files area when the link vanished inside a transfer. With
+/// the resume state the retry downloads the interrupted file again from the start and the files
+/// completed before the drop are neither lost nor duplicated.
 #[tokio::test]
-async fn drop_mid_file_errors_the_files_area_and_keeps_the_earlier_ones() {
-    let mut opener = SimOpener::new(Scenario::DropMidFile);
-    let report = fetch_areas(
-        &mut opener,
-        &[Area::Activity, Area::Files],
-        &options(window(30, 2_000)),
+async fn a_dropped_link_resumes_the_files_area_without_duplicates() {
+    let fetch_window = window(7, 2_000);
+    let opts = options(fetch_window);
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &[Area::Files],
+        &opts,
         &mut huawei_session::fetch::NullFetchProgress,
     )
     .await;
 
-    let activity = area_json(&report, Area::Activity);
+    // `DropMidFile` drops half of the first file on every connection, so the opener plays it once.
+    let mut opener = SimOpener::new(Scenario::Default).dropping_the_first_files_link();
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Files],
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
     assert_eq!(
-        activity["records"].as_array().map(Vec::len),
-        Some(dataset().activity.records.len())
+        area_json(&report, Area::Files),
+        area_json(&baseline, Area::Files)
     );
-    let message = area_error(&report, Area::Files);
-    // The dropped link is resumable for the fetcher (it reconnects once), and the files area has
-    // no resume state, so the second attempt is the last one and the area reports the fetcher's
-    // final retry text.
-    assert_eq!(
-        message,
-        "the watch refused further commands on a fresh session"
+    assert_eq!(raw_files(&report), raw_files(&baseline));
+    assert!(
+        opened_for(&opener, Area::Files) > 1,
+        "the dropped link must be retried on a fresh connection"
     );
-    assert!(report.raw_files.is_empty(), "no file was completed");
     assert_no_violations(&opener);
 }
 
@@ -920,7 +969,10 @@ async fn a_failed_stress_transfer_is_nested_and_keeps_the_completed_files() {
         files["sleep"]["sleeps"].as_array().map(Vec::len),
         Some(TRU_SLEEP_RECORD_COUNT)
     );
-    assert_eq!(files["stress"]["error"], "2C/01 response has no file id");
+    assert_eq!(
+        files["stress"]["error"],
+        "The watch rejected 2C/01 (0x0001e079)."
+    );
     assert!(files["stress"].get("entries").is_none());
     assert!(
         !files["workoutFiles"]
@@ -1219,4 +1271,182 @@ async fn an_area_that_never_finishes_reports_the_connection_cap() {
     );
     assert_eq!(opened_for(&opener, Area::Activity), 40);
     assert_no_violations(&opener);
+}
+
+/// Test 1: refusing later data requests must not change the files result or the raw bytes.
+#[tokio::test]
+async fn refused_data_requests_resume_the_files_area() {
+    let fetch_window = window(7, 2_000);
+    let opts = options(fetch_window);
+    let requested = [Area::Files];
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut limited = SimOpener::new(Scenario::Default).limiting(25, LimitMode::Refuse);
+    let resumed = fetch_areas(
+        &mut limited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_json(&resumed, Area::Files),
+        area_json(&baseline, Area::Files),
+        "the resumed files JSON differs"
+    );
+    assert_eq!(
+        raw_files(&resumed),
+        raw_files(&baseline),
+        "the resumed raw files differ or repeat"
+    );
+    assert!(
+        opened_for(&limited, Area::Files) > 1,
+        "the files area must span several connections"
+    );
+    assert_no_violations(&limited);
+}
+
+/// Test 2: a connection that stops answering inside a download must resume, not lose files.
+#[tokio::test]
+async fn a_silent_connection_resumes_the_files_area() {
+    // Three days keeps the scenario small: the dictionary and the two most recent workouts still
+    // span several `2C/04` blocks, so the silence lands inside a multi-block file.
+    let fetch_window = window(3, 2_000);
+    let opts = options(fetch_window);
+    let requested = [Area::Files];
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    // The limit falls inside a multi-block GPS file, so the block loop sees the silence.
+    let mut limited = SimOpener::new(Scenario::Default)
+        .limiting(30, LimitMode::Silent)
+        .with_timeout(Duration::from_millis(300));
+    let resumed = fetch_areas(
+        &mut limited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_json(&resumed, Area::Files),
+        area_json(&baseline, Area::Files),
+        "the resumed files JSON differs"
+    );
+    assert_eq!(
+        raw_files(&resumed),
+        raw_files(&baseline),
+        "the resumed raw files differ or repeat"
+    );
+    let workout_files = area_json(&resumed, Area::Files)["workoutFiles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        workout_files
+            .iter()
+            .all(|entry| entry.get("gpsError").is_none() && entry.get("pdrError").is_none()),
+        "a silent connection must not turn a download into a per-workout error"
+    );
+    assert!(
+        opened_for(&limited, Area::Files) > 1,
+        "the silent connection must be resumed"
+    );
+    assert_no_violations(&limited);
+}
+
+/// Test 3: `fetch all` under a per-connection limit matches an unlimited `fetch all`.
+#[tokio::test]
+async fn fetch_all_resumes_every_area_under_a_limit() {
+    let fetch_window = window(7, 2_000);
+    let opts = options(fetch_window);
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_all(
+        &mut unlimited,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut limited = SimOpener::new(Scenario::Default).limiting(25, LimitMode::Refuse);
+    let resumed = fetch_all(
+        &mut limited,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    for area in Area::ALL {
+        assert_eq!(
+            resumed.area(area),
+            baseline.area(area),
+            "{area:?} differs after resuming"
+        );
+    }
+    assert_eq!(raw_files(&resumed), raw_files(&baseline));
+    assert_no_violations(&limited);
+}
+
+/// Test 4: a zero budget downloads one file per connection and still matches a full run.
+#[tokio::test]
+async fn a_zero_budget_downloads_one_file_per_connection() {
+    let fetch_window = window(7, 2_000);
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &[Area::Files],
+        &options(fetch_window.clone()),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut budgeted = SimOpener::new(Scenario::Default);
+    let resumed = fetch_areas(
+        &mut budgeted,
+        &[Area::Files],
+        &options_with_budget(fetch_window, Duration::ZERO),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_json(&resumed, Area::Files),
+        area_json(&baseline, Area::Files),
+        "the zero-budget files JSON differs"
+    );
+    assert_eq!(raw_files(&resumed), raw_files(&baseline));
+
+    // Each connection completes at most one file, so the count cannot be below the file count;
+    // the settings and workout-number preambles add at most a couple of connections.
+    let files = baseline.raw_files.len();
+    assert!(files > 1, "the scenario must download several files");
+    let opened = opened_for(&budgeted, Area::Files);
+    assert!(
+        opened >= files,
+        "{opened} connections for {files} files: a connection completed more than one file"
+    );
+    assert!(
+        opened <= files + 3,
+        "{opened} connections for {files} files: the preamble cost too many connections"
+    );
+    assert_no_violations(&budgeted);
 }

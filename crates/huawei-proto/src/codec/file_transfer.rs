@@ -11,6 +11,7 @@
 
 use thiserror::Error;
 
+use crate::codec::encoding::{self, EncodingError};
 use crate::message::Message;
 use crate::tlv::{Tlv, TlvField};
 
@@ -113,6 +114,18 @@ impl FileType {
 /// Swift reports as `fileMismatch` split into its own variant.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum FileTransferError {
+    /// The watch rejected the request with a `0x7f` result code other than success.
+    ///
+    /// The Fit 4 answers the first request after its per-connection limit with
+    /// `7f = 0x000186A4` instead of the documented reply (`docs/data/fit4-observed.md`,
+    /// `docs/data/files.md`).
+    #[error("The watch rejected {request} (0x{code:08x}).")]
+    WatchError {
+        /// The raw `0x7f` value.
+        code: u32,
+        /// Request label used by the reference (`2C/01`, `0A/03`, …).
+        request: String,
+    },
     /// `2C/01` reply without tag `03` (Fit 4 quirk 7: an old workout's PDR).
     #[error("2C/01 response has no file id")]
     MissingFileId,
@@ -241,11 +254,13 @@ pub fn init_request(
 ///
 /// # Errors
 ///
-/// [`FileTransferError::MissingFileId`] when tag `03` is absent (Fit 4 quirk 7),
-/// [`FileTransferError::MissingFileSize`] when tag `04` is absent, and
-/// [`FileTransferError::Malformed`] when a value does not fit its type.
+/// [`FileTransferError::WatchError`] when the reply carries a non-OK `7f` code (the Fit 4's
+/// `0x000186A4` refusal of a `2C/01` after its connection limit), [`FileTransferError::MissingFileId`]
+/// when tag `03` is absent (Fit 4 quirk 7), [`FileTransferError::MissingFileSize`] when tag `04` is
+/// absent, and [`FileTransferError::Malformed`] when a value does not fit its type.
 pub fn parse_init_response(payload: &[u8]) -> Result<InitResponse, FileTransferError> {
     let tlv = parse_tlv(SERVICE_NEW_SYNC, COMMAND_INIT, payload)?;
+    check_error(&tlv, "2C/01")?;
     let file_id = tlv
         .first(0x03)
         .and_then(parse_int)
@@ -321,10 +336,12 @@ pub struct InfoResponse {
 ///
 /// # Errors
 ///
+/// [`FileTransferError::WatchError`] when the reply carries a non-OK `7f` code,
 /// [`FileTransferError::ZeroBlockSize`] when the watch announces no usable block size, and
 /// [`FileTransferError::Malformed`] when a value does not fit its type.
 pub fn parse_info_response(payload: &[u8]) -> Result<InfoResponse, FileTransferError> {
     let tlv = parse_tlv(SERVICE_NEW_SYNC, COMMAND_INFO, payload)?;
+    check_error(&tlv, "2C/03")?;
     let file_id = tlv
         .first(0x01)
         .and_then(parse_int)
@@ -412,8 +429,14 @@ impl DataBlock {
 ///
 /// # Errors
 ///
+/// [`FileTransferError::WatchError`] when a `7f` refusal arrives instead of a block, and
 /// [`FileTransferError::BlockTooShort`] when the body cannot hold the six-byte header.
 pub fn parse_data_block(payload: &[u8]) -> Result<DataBlock, FileTransferError> {
+    // A rejected block request can arrive in place of the pushed body; it starts with the `7f`
+    // result tag, while a genuine push starts with the (small) allocated file id.
+    if payload.first() == Some(&encoding::RESULT_TAG) {
+        check_reply_error(payload, "2C/05")?;
+    }
     if payload.len() < DataBlock::HEADER_LENGTH {
         return Err(FileTransferError::BlockTooShort);
     }
@@ -677,6 +700,7 @@ pub fn legacy_init_request(
 /// (`devices/huawei/packets/FileDownloadService0A.java`).
 pub fn parse_legacy_init_response(payload: &[u8]) -> Result<Vec<String>, FileTransferError> {
     let tlv = parse_tlv(SERVICE_OLD_SYNC, COMMAND_INIT, payload)?;
+    check_error(&tlv, "0A/01")?;
     let names = tlv.first(0x01).and_then(parse_string).unwrap_or_default();
     Ok(names
         .split(';')
@@ -718,6 +742,7 @@ pub struct LegacyParams {
 /// (`HuaweiFileDownloader.swift`).
 pub fn parse_legacy_params_response(payload: &[u8]) -> Result<LegacyParams, FileTransferError> {
     let tlv = parse_tlv(SERVICE_OLD_SYNC, COMMAND_PARAMS, payload)?;
+    check_error(&tlv, "0A/02")?;
     Ok(LegacyParams {
         max_block_size: tlv
             .first(0x04)
@@ -750,6 +775,7 @@ pub fn legacy_info_request(name: &str) -> Message {
 /// (`HuaweiFileDownloader.swift`).
 pub fn parse_legacy_info_response(payload: &[u8]) -> Result<u32, FileTransferError> {
     let tlv = parse_tlv(SERVICE_OLD_SYNC, COMMAND_INFO, payload)?;
+    check_error(&tlv, "0A/03")?;
     Ok(tlv
         .first(0x02)
         .and_then(parse_int)
@@ -891,6 +917,34 @@ impl LegacyReassembly {
     }
 }
 
+/// Checks the unified `0x7f` result tag in a parsed `2C`/`0A` reply.
+///
+/// Port of `HuaweiDataEncoding.checkError` (`HuaweiDataEncoding.swift`), shared through
+/// [`huawei_proto::codec::encoding::check_error`]; a reply without the tag is not a rejection.
+fn check_error(tlv: &Tlv, request: &str) -> Result<(), FileTransferError> {
+    encoding::check_error(tlv, request).map_err(|error| match error {
+        EncodingError::Watch { code, request } => FileTransferError::WatchError {
+            code: code.code(),
+            request,
+        },
+    })
+}
+
+/// Checks the unified `0x7f` result tag in a raw `2C`/`0A` reply payload.
+///
+/// A payload that is not TLV, or a TLV without tag `7f`, is not a rejection: a file block and a
+/// malformed reply both fall through to their own guards.
+///
+/// # Errors
+///
+/// [`FileTransferError::WatchError`] when tag `7f` carries a code other than `0x000186A0`.
+pub fn check_reply_error(payload: &[u8], request: &str) -> Result<(), FileTransferError> {
+    match Tlv::parse(payload) {
+        Ok(tlv) => check_error(&tlv, request),
+        Err(_) => Ok(()),
+    }
+}
+
 /// Parses a TLV payload, mapping the failure to the service/command that carried it.
 fn parse_tlv(service: u8, command: u8, payload: &[u8]) -> Result<Tlv, FileTransferError> {
     Tlv::parse(payload).map_err(|_| FileTransferError::Malformed {
@@ -925,4 +979,94 @@ fn big_endian(value: u64, width: usize) -> Vec<u8> {
         return bytes.to_vec();
     }
     bytes[bytes.len() - width..].to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::encoding::OK_CODE;
+
+    /// A reply carrying only the `7f` result tag, like the Fit 4's refusal.
+    fn rejection(code: u32) -> Vec<u8> {
+        Tlv::encode(&[TlvField::new(0x7f, code.to_be_bytes().to_vec())])
+    }
+
+    fn watch_error(code: u32, request: &str) -> FileTransferError {
+        FileTransferError::WatchError {
+            code,
+            request: request.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_refused_init_reports_the_watch_code_before_the_missing_file_id() {
+        assert_eq!(
+            parse_init_response(&rejection(0x0001_86A4)),
+            Err(watch_error(0x0001_86A4, "2C/01"))
+        );
+    }
+
+    #[test]
+    fn an_ok_result_tag_is_not_a_rejection() {
+        let reply = Tlv::encode(&[
+            TlvField::new(0x7f, OK_CODE.to_be_bytes().to_vec()),
+            TlvField::new(0x02, vec![0x10]),
+            TlvField::new(0x03, vec![0x05]),
+            TlvField::new(0x04, vec![0, 0, 0, 6]),
+        ]);
+        let init = parse_init_response(&reply).expect("the reply is valid");
+        assert_eq!(init.file_id, 5);
+        assert_eq!(init.size, 6);
+    }
+
+    #[test]
+    fn an_init_without_a_result_tag_or_a_file_id_is_still_quirk_7() {
+        let reply = Tlv::encode(&[
+            TlvField::new(0x02, vec![0x10]),
+            TlvField::new(0x04, vec![0, 0, 0, 6]),
+        ]);
+        assert_eq!(
+            parse_init_response(&reply),
+            Err(FileTransferError::MissingFileId)
+        );
+    }
+
+    #[test]
+    fn the_legacy_replies_check_the_result_tag_first() {
+        assert_eq!(
+            parse_legacy_init_response(&rejection(0x0001_86A4)),
+            Err(watch_error(0x0001_86A4, "0A/01"))
+        );
+        assert_eq!(
+            parse_legacy_params_response(&rejection(0x0001_86A4)),
+            Err(watch_error(0x0001_86A4, "0A/02"))
+        );
+        assert_eq!(
+            parse_legacy_info_response(&rejection(0x0001_86A4)),
+            Err(watch_error(0x0001_86A4, "0A/03"))
+        );
+
+        // An OK tag leaves the documented defaults and the name list alone.
+        let ok = Tlv::encode(&[TlvField::new(0x7f, OK_CODE.to_be_bytes().to_vec())]);
+        assert!(parse_legacy_init_response(&ok).expect("ok").is_empty());
+        assert_eq!(
+            parse_legacy_params_response(&ok).expect("ok"),
+            LegacyParams {
+                max_block_size: DEFAULT_MAX_BLOCK_SIZE,
+                timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+            }
+        );
+        assert_eq!(parse_legacy_info_response(&ok).expect("ok"), 0);
+    }
+
+    #[test]
+    fn a_rejected_block_is_not_parsed_as_file_data() {
+        assert_eq!(
+            parse_data_block(&rejection(0x0001_86A4)),
+            Err(watch_error(0x0001_86A4, "2C/05"))
+        );
+        // A raw push is not TLV and falls through to the documented layout.
+        let push = [0x10, 0, 0, 0, 0, 0, 0xaa];
+        assert_eq!(parse_data_block(&push).expect("push").file_id, 0x10);
+    }
 }
