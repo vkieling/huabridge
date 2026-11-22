@@ -1,0 +1,82 @@
+/**
+ * Today's vertical rhythm: the headline strip and the panel groups below it are sibling blocks of
+ * the page, and every block below the strip carries the class that owns the gap.
+ *
+ * Vitest does not process CSS and there is no DOM here, so this checks the structure the stylesheet
+ * keys on rather than measured pixels; the px result is verified in the browser.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import { MOCK_TODAY, mockSource } from "../data/mock";
+import { keys } from "../lib/keys";
+import Today from "./Today";
+
+const VOID_ELEMENTS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]);
+
+/** Class attributes of the elements directly inside the page container, in source order. */
+function pageBlocks(markup: string): string[] {
+  const classes: string[] = [];
+  let depth = 0;
+  for (const match of markup.matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*)>/g)) {
+    const [tag, closing, name, attributes] = match;
+    if (closing) {
+      depth -= 1;
+      continue;
+    }
+    if (depth === 0) classes.push(/class="([^"]*)"/.exec(attributes)?.[1] ?? "");
+    if (!tag.endsWith("/>") && !VOID_ELEMENTS.has(name.toLowerCase())) depth += 1;
+  }
+  return classes;
+}
+
+async function renderToday(): Promise<string> {
+  const [day, month] = await Promise.all([
+    mockSource.daySummary(MOCK_TODAY),
+    mockSource.metricSeries("steps", "month"),
+  ]);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.today(MOCK_TODAY), day);
+  client.setQueryData(keys.series("steps", "month"), month);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Today />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Today layout", () => {
+  it("puts the header, the headline strip and then spaced section blocks in the page", async () => {
+    const blocks = await renderToday().then(pageBlocks);
+
+    expect(blocks[0]).toBe("page-header");
+    expect(blocks[1]).toBe("kpi-strip");
+    // The strip has no gap of its own; everything below it must be a `.section`, the class whose
+    // top margin keeps one rhythm between sibling blocks. A plain wrapper would collapse the gap.
+    expect(blocks.slice(2).length).toBeGreaterThan(0);
+    for (const className of blocks.slice(2)) {
+      expect(className.split(" ")).toContain("section");
+    }
+  });
+});

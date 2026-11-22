@@ -68,6 +68,7 @@
 
   --sidebar-width: 232px;
   --gap: 24px;
+  --space-section: 24px;
   --card-pad: 20px;
   --pad: 28px;
   --nav-row: 34px;
@@ -540,7 +541,7 @@ button {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--gap);
-  margin-bottom: 18px;
+  margin-bottom: var(--space-section);
 }
 
 .page-title {
@@ -573,11 +574,15 @@ button {
   white-space: nowrap;
 }
 
+/* One rhythm for the blocks of a screen: the header's bottom margin separates it from the first
+   block, and every sibling block below carries the same gap. Keyed on the class, not on the tag:
+   a page whose first block is a KPI strip or a plain grid must not lose the gap of the sections
+   that follow it. */
 .section {
-  margin-top: var(--gap);
+  margin-top: var(--space-section);
 }
 
-.section:first-of-type {
+.page-header + .section {
   margin-top: 0;
 }
 
