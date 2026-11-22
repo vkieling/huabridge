@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos:
+    name: macOS gates
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - name: Install Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Run every offline gate
+        run: scripts/check.sh
+
+  linux:
+    name: Linux cargo gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy (desktop shell excluded: it is macOS-only for now)
+        run: cargo clippy --workspace --exclude huawei-desktop --all-targets -- -D warnings
+      - name: Tests (desktop shell excluded: it is macOS-only for now)
+        run: cargo test --workspace --exclude huawei-desktop
