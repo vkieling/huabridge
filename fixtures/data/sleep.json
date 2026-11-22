@@ -1,0 +1,113 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "periods" : [
+          {
+            "end" : 1700005400,
+            "endISO" : "2023-11-14T23:43:20Z",
+            "minutes" : 90,
+            "start" : 1700000000,
+            "startISO" : "2023-11-14T22:13:20Z",
+            "type" : "light",
+            "typeCode" : 6
+          }
+        ]
+      },
+      "input" : {
+        "payloadHex" : "02020001830b04010605066553f100005a"
+      },
+      "name" : "container-light-period",
+      "source" : "DataReaderTests.testSleepContainerDecodesPeriods"
+    },
+    {
+      "expected" : {
+        "periods" : [
+          {
+            "end" : 1700005400,
+            "endISO" : "2023-11-14T23:43:20Z",
+            "minutes" : 90,
+            "start" : 1700000000,
+            "startISO" : "2023-11-14T22:13:20Z",
+            "type" : "light",
+            "typeCode" : 6
+          },
+          {
+            "end" : 1700007200,
+            "endISO" : "2023-11-15T00:13:20Z",
+            "minutes" : 30,
+            "start" : 1700005400,
+            "startISO" : "2023-11-14T23:43:20Z",
+            "type" : "deep",
+            "typeCode" : 7
+          },
+          {
+            "end" : 1700007800,
+            "endISO" : "2023-11-15T00:23:20Z",
+            "minutes" : 10,
+            "start" : 1700007200,
+            "startISO" : "2023-11-15T00:13:20Z",
+            "type" : "unknown",
+            "typeCode" : 1
+          }
+        ]
+      },
+      "input" : {
+        "payloadHex" : "830b04010605066553f100005a830b040107050665540618001e830b040101050665540d20000a830704010605020102"
+      },
+      "name" : "container-multiple-and-unknown-types",
+      "source" : "HuaweiActivityReader.parseSleepContainer; docs\/data\/sleep.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "periods" : [
+            {
+              "end" : 1700005400,
+              "endISO" : "2023-11-14T23:43:20Z",
+              "minutes" : 90,
+              "start" : 1700000000,
+              "startISO" : "2023-11-14T22:13:20Z",
+              "type" : "light",
+              "typeCode" : 6
+            }
+          ],
+          "recordCount" : 1,
+          "records" : [
+            {
+              "index" : 0,
+              "periods" : [
+                {
+                  "end" : 1700005400,
+                  "endISO" : "2023-11-14T23:43:20Z",
+                  "minutes" : 90,
+                  "start" : 1700000000,
+                  "startISO" : "2023-11-14T22:13:20Z",
+                  "type" : "light",
+                  "typeCode" : 6
+                }
+              ]
+            }
+          ],
+          "recordsTruncated" : false,
+          "since" : "2023-11-14T22:13:20Z",
+          "until" : "2023-11-14T23:13:20Z"
+        }
+      },
+      "input" : {
+        "maxRecords" : 10,
+        "responses" : {
+          "7\/12" : "810402020001",
+          "7\/13" : "811102020000830b04010605066553f100005a"
+        },
+        "since" : 1700000000,
+        "until" : 1700003600
+      },
+      "name" : "read-sleep-basic",
+      "source" : "HuaweiActivityReader.readSleep; docs\/data\/sleep.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.sleep"
+}

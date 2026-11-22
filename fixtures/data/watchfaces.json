@@ -1,0 +1,145 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "fileType" : 1,
+          "height" : 450,
+          "maxVersion" : "2.0",
+          "otherVersions" : "1.0;1.1",
+          "sort" : 2,
+          "width" : 390
+        }
+      },
+      "input" : {
+        "responses" : {
+          "39\/1" : "0103322e3002020186030201c20401010501020607312e303b312e31"
+        }
+      },
+      "name" : "parameters",
+      "source" : "HuaweiWatchfaceReader.parameters; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : [
+          {
+            "expandedType" : 0,
+            "fileName" : "face001.hwt",
+            "flags" : [
+              "current",
+              "factory",
+              "editable",
+              "photo"
+            ],
+            "type" : 43,
+            "version" : "1.0"
+          },
+          {
+            "fileName" : "face002.hwt",
+            "flags" : [
+              "kaleidoscope"
+            ],
+            "type" : 128,
+            "version" : "1.1"
+          }
+        ]
+      },
+      "input" : {
+        "responses" : {
+          "39\/2" : "81318218030b666163653030312e6877740403312e3005012b0701008215030b666163653030322e6877740403312e31050180"
+        }
+      },
+      "name" : "installed-faces",
+      "source" : "HuaweiWatchfaceReader.installed; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "face001.hwt" : "Synthetic One",
+          "face002.hwt" : "Synthetic Two"
+        }
+      },
+      "input" : {
+        "faces" : [
+          {
+            "expandedType" : 0,
+            "fileName" : "face001.hwt",
+            "flags" : [
+              "current",
+              "factory",
+              "editable",
+              "photo"
+            ],
+            "type" : 43,
+            "version" : "1.0"
+          },
+          {
+            "fileName" : "face002.hwt",
+            "flags" : [
+              "kaleidoscope"
+            ],
+            "type" : 128,
+            "version" : "1.1"
+          }
+        ],
+        "responses" : {
+          "39\/6" : "823c831c040b666163653030312e687774050d53796e746865746963204f6e65831c040b666163653030322e687774050d53796e7468657469632054776f"
+        }
+      },
+      "name" : "display-names",
+      "source" : "HuaweiWatchfaceReader.names; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "faces" : [
+            {
+              "expandedType" : 0,
+              "fileName" : "face001.hwt",
+              "flags" : [
+                "current",
+                "factory",
+                "editable",
+                "photo"
+              ],
+              "type" : 43,
+              "version" : "1.0"
+            },
+            {
+              "fileName" : "face002.hwt",
+              "flags" : [
+                "kaleidoscope"
+              ],
+              "type" : 128,
+              "version" : "1.1"
+            }
+          ],
+          "names" : {
+            "face001.hwt" : "Synthetic One",
+            "face002.hwt" : "Synthetic Two"
+          },
+          "parameters" : {
+            "fileType" : 1,
+            "height" : 450,
+            "maxVersion" : "2.0",
+            "otherVersions" : "1.0;1.1",
+            "sort" : 2,
+            "width" : 390
+          }
+        }
+      },
+      "input" : {
+        "responses" : {
+          "39\/1" : "0103322e3002020186030201c20401010501020607312e303b312e31",
+          "39\/2" : "81318218030b666163653030312e6877740403312e3005012b0701008215030b666163653030322e6877740403312e31050180",
+          "39\/6" : "823c831c040b666163653030312e687774050d53796e746865746963204f6e65831c040b666163653030322e687774050d53796e7468657469632054776f"
+        }
+      },
+      "name" : "read-parameters-faces-and-names",
+      "source" : "HuaweiWatchfaceReader.read; docs\/data\/other.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.watchfaces"
+}

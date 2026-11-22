@@ -1,0 +1,109 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "packet" : {
+          "code" : 207,
+          "command" : 2,
+          "dataHex" : "0102",
+          "destination" : "hw.watch.health.filesync",
+          "sequence" : 7,
+          "source" : "hw.unitedevice.datadictionarysync"
+        }
+      },
+      "input" : {
+        "payloadHex" : "01010202020007032168772e756e6974656465766963652e6461746164696374696f6e61727973796e63041868772e77617463682e6865616c74682e66696c6573796e630515556e6974654465766963654d616e6167656d656e74060953797374656d417070070201020804000000cf"
+      },
+      "name" : "packet-parse",
+      "source" : "HuaweiP2PReader.P2PPacket; docs\/data\/p2p.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "available" : true,
+          "classes" : {
+            "emotion" : {
+              "skipped" : "expanded capability 206 is not set"
+            },
+            "hrv" : {
+              "class" : 500044,
+              "pages" : 2,
+              "valueCount" : 1,
+              "values" : [
+                {
+                  "end" : 1700000060000,
+                  "endISO" : "2023-11-14T22:14:20Z",
+                  "modify" : 1700000060000,
+                  "start" : 1700000000000,
+                  "startISO" : "2023-11-14T22:13:20Z",
+                  "values" : [
+                    {
+                      "id" : 500044831,
+                      "name" : "rmssdMilliseconds",
+                      "value" : 42.5
+                    }
+                  ]
+                }
+              ]
+            },
+            "skinTemperature" : {
+              "class" : 400012,
+              "pages" : 2,
+              "valueCount" : 1,
+              "values" : [
+                {
+                  "end" : 1700000060000,
+                  "endISO" : "2023-11-14T22:14:20Z",
+                  "modify" : 1700000060000,
+                  "start" : 1700000000000,
+                  "startISO" : "2023-11-14T22:13:20Z",
+                  "values" : [
+                    {
+                      "id" : 400012430,
+                      "name" : "temperatureCelsius",
+                      "value" : 33.700000000000003
+                    }
+                  ]
+                }
+              ]
+            },
+            "sleepApnea" : {
+              "skipped" : "expanded capability 107 is not set"
+            }
+          },
+          "pingCode" : "0xca"
+        }
+      },
+      "input" : {
+        "capabilities" : [
+          52
+        ],
+        "expandedIds" : [
+          29,
+          235
+        ],
+        "since" : 1700000000,
+        "until" : 1700003600
+      },
+      "name" : "read-temperature-and-hrv",
+      "source" : "HuaweiP2PReader.read; docs\/data\/p2p.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "available" : false,
+          "note" : "the watch did not answer the P2P ping with 0xca",
+          "pingCode" : "0x00"
+        }
+      },
+      "input" : {
+        "pingCode" : 0
+      },
+      "name" : "ping-without-ca-is-unavailable",
+      "source" : "HuaweiP2PReader.read ping gate; docs\/data\/p2p.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.p2p"
+}

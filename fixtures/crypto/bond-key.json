@@ -1,0 +1,79 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "keyHex" : "14df9feb9752983c711b5bbb63ed8bab"
+      },
+      "input" : {
+        "authVersion" : 1,
+        "bluetoothAddress" : "AA:BB:CC:DD:EE:FF"
+      },
+      "name" : "auth-v1-colon-address",
+      "source" : "AuthenticationExchangeTests.testBondEncryptionKeyMatchesIndependentReferenceVector"
+    },
+    {
+      "expected" : {
+        "keyHex" : "2d4105e1e5c1ba3502c89311ffa1e997"
+      },
+      "input" : {
+        "authVersion" : 3,
+        "bluetoothAddress" : "AABBCCDDEEFF"
+      },
+      "name" : "auth-v3-compact-address",
+      "source" : "AuthenticationExchangeTests.testBondEncryptionKeyMatchesIndependentReferenceVector"
+    },
+    {
+      "expected" : {
+        "keyHex" : "a297614826e956f7e2b56a94fe6c080e"
+      },
+      "input" : {
+        "authVersion" : 2,
+        "bluetoothAddress" : "aa:bb:cc:dd:ee:01"
+      },
+      "name" : "auth-v2-lowercase-address",
+      "source" : "AuthenticationExchangeTests.testBondEncryptionKeyMatchesIndependentReferenceVector"
+    },
+    {
+      "expected" : {
+        "keyHex" : "81b3bfa068b0efddfaf03993fd78c251"
+      },
+      "input" : {
+        "authVersion" : 4,
+        "bluetoothAddress" : "AA-BB-CC-DD-EE-02"
+      },
+      "name" : "auth-v4-hyphen-address",
+      "source" : "AuthenticationExchangeTests.testBondEncryptionKeyMatchesIndependentReferenceVector"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "A canonical 12-hex-digit Bluetooth address is required for this key derivation.",
+          "kind" : "invalidBluetoothAddress"
+        }
+      },
+      "input" : {
+        "authVersion" : 1,
+        "bluetoothAddress" : "not-an-address"
+      },
+      "name" : "rejects-invalid-address",
+      "source" : "HuaweiTransactionCrypto.deriveBondEncryptionKey address guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported Huawei authentication version 0x07.",
+          "kind" : "unsupportedAuthenticationVersion"
+        }
+      },
+      "input" : {
+        "authVersion" : 7,
+        "bluetoothAddress" : "AA:BB:CC:DD:EE:FF"
+      },
+      "name" : "rejects-unknown-auth-version",
+      "source" : "HuaweiTransactionCrypto.deriveBondEncryptionKey auth-version guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "schema" : 1,
+  "suite" : "crypto.bond-key"
+}

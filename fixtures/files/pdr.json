@@ -1,0 +1,44 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "points" : [
+            {
+              "distanceMeters" : 1,
+              "quality" : 3,
+              "t" : 1700000001,
+              "yawDegrees" : 90
+            },
+            {
+              "distanceMeters" : 0.5,
+              "quality" : 1,
+              "t" : 1700000003,
+              "yawDegrees" : 45
+            }
+          ]
+        }
+      },
+      "input" : {
+        "fileHex" : "000000000000000000000000000000000000000000000000000000000000000000f153650000010028230a03020094110501"
+      },
+      "name" : "two-points",
+      "source" : "HuaweiFileParsers.parsePDR; docs\/data\/files.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "error" : "PDR file is too short"
+        }
+      },
+      "input" : {
+        "fileHex" : "00000000000000000000"
+      },
+      "name" : "short-file",
+      "source" : "HuaweiFileParsers.parsePDR header guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/FileFixtures.swift",
+  "schema" : 1,
+  "suite" : "files.pdr"
+}

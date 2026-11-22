@@ -1,0 +1,151 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "deviceName" : "Synthetic Watch",
+          "hardwareVersion" : "HW-FIT4-A",
+          "otaSignatureLength" : 512,
+          "packageName" : "com.huawei.health",
+          "productModel" : "Watch Fit 4",
+          "regionCode" : 1,
+          "serialNumber" : "SYNTHETIC0001",
+          "softwareVersion" : "1.0.0.1"
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/7" : "030948572d464954342d410707312e302e302e31090d53594e544845544943303030310a0c5761746368204669742034200f11636f6d2e6875617765692e6865616c7468110f53796e7468657469632057617463681402000127020200"
+        }
+      },
+      "name" : "product-information",
+      "source" : "HuaweiDeviceReader.productInformation; docs\/data\/device.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "errorCode" : "0x000186aa"
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/7" : "7f04000186aa"
+        }
+      },
+      "name" : "product-information-error-186aa",
+      "source" : "docs\/data\/device.md Fit 4 error 0x000186AA"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "componentLevels" : [
+            87,
+            50
+          ],
+          "componentStatus" : [
+            0,
+            1
+          ],
+          "level" : 87
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/8" : "0101570202573203020001"
+        }
+      },
+      "name" : "battery",
+      "source" : "HuaweiDeviceReader.battery; docs\/data\/device.md"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Timed out waiting for a Huawei response.",
+          "kind" : "timeout"
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/31" : "02010e0307322e302e302e31"
+        }
+      },
+      "name" : "setting-related",
+      "source" : "HuaweiDeviceReader.settingRelated; docs\/data\/device.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "tlv" : [
+            {
+              "length" : 1,
+              "tag" : "0x01",
+              "value" : 0
+            },
+            {
+              "length" : 2,
+              "tag" : "0x02",
+              "value" : 258
+            }
+          ]
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/61" : "01010002020102"
+        }
+      },
+      "name" : "wear-status",
+      "source" : "HuaweiDeviceReader.wearStatus; docs\/data\/device.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "tlv" : [
+            {
+              "length" : 1,
+              "tag" : "0x01",
+              "value" : 1
+            }
+          ]
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/53" : "010101"
+        }
+      },
+      "name" : "connect-status",
+      "source" : "HuaweiDeviceReader.connectStatus; docs\/data\/device.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "battery" : {
+            "level" : 87
+          },
+          "connectStatusError" : "The Huawei transport is closed.",
+          "productInformation" : {
+            "productModel" : "Watch Fit 4",
+            "softwareVersion" : "1.0.0.1"
+          },
+          "settingRelatedError" : "Timed out waiting for a Huawei response.",
+          "wearStatusError" : "The Huawei transport is closed."
+        }
+      },
+      "input" : {
+        "responses" : {
+          "1\/7" : "0707312e302e302e310a0b5761746368204669742034",
+          "1\/8" : "010157",
+          "1\/31" : "02010e",
+          "1\/53" : "010100",
+          "1\/61" : "010101"
+        }
+      },
+      "name" : "read-all-supported-device-config",
+      "source" : "HuaweiDeviceReader.read; docs\/data\/device.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "schema" : 1,
+  "suite" : "codec.device-info"
+}

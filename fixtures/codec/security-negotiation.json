@@ -1,0 +1,309 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "fields" : [
+          {
+            "tag" : 1,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 5,
+            "valueHex" : "aabb"
+          },
+          {
+            "tag" : 3,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 4,
+            "valueHex" : "00"
+          }
+        ],
+        "payloadHex" : "0101010502aabb030101040100"
+      },
+      "input" : {
+        "authMode" : 1,
+        "deviceUUIDHex" : "aabb",
+        "encryptionMethod" : 0,
+        "phoneModel" : "Mac"
+      },
+      "name" : "request-auth-mode-1",
+      "source" : "HuaweiSecurityNegotiation.requestPayload authMode 0x01"
+    },
+    {
+      "expected" : {
+        "fields" : [
+          {
+            "tag" : 1,
+            "valueHex" : "02"
+          },
+          {
+            "tag" : 2,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 5,
+            "valueHex" : "aabb"
+          },
+          {
+            "tag" : 3,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 4,
+            "valueHex" : "00"
+          }
+        ],
+        "payloadHex" : "0101020201010502aabb030101040100"
+      },
+      "input" : {
+        "authMode" : 2,
+        "deviceUUIDHex" : "aabb",
+        "encryptionMethod" : 0,
+        "phoneModel" : "Mac"
+      },
+      "name" : "request-auth-mode-2",
+      "source" : "HuaweiSecurityNegotiation.requestPayload authMode 0x02"
+    },
+    {
+      "expected" : {
+        "fields" : [
+          {
+            "tag" : 1,
+            "valueHex" : "02"
+          },
+          {
+            "tag" : 2,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 5,
+            "valueHex" : "aabb"
+          },
+          {
+            "tag" : 3,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 4,
+            "valueHex" : "00"
+          },
+          {
+            "tag" : 13,
+            "valueHex" : "01"
+          }
+        ],
+        "payloadHex" : "0101020201010502aabb0301010401000d0101"
+      },
+      "input" : {
+        "authMode" : 2,
+        "deviceUUIDHex" : "aabb",
+        "encryptionMethod" : 1,
+        "phoneModel" : "Mac"
+      },
+      "name" : "request-auth-mode-2-encrypted",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "fields" : [
+          {
+            "tag" : 1,
+            "valueHex" : "04"
+          },
+          {
+            "tag" : 2,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 5,
+            "valueHex" : "aabb"
+          },
+          {
+            "tag" : 3,
+            "valueHex" : "01"
+          },
+          {
+            "tag" : 4,
+            "valueHex" : "00"
+          },
+          {
+            "tag" : 6,
+            "valueHex" : ""
+          },
+          {
+            "tag" : 7,
+            "valueHex" : "4d6163"
+          },
+          {
+            "tag" : 13,
+            "valueHex" : "01"
+          }
+        ],
+        "payloadHex" : "0101040201010502aabb030101040100060007034d61630d0101"
+      },
+      "input" : {
+        "authMode" : 4,
+        "deviceUUIDHex" : "aabb",
+        "encryptionMethod" : 1,
+        "phoneModel" : "Mac"
+      },
+      "name" : "request-auth-mode-4",
+      "source" : "HuaweiSecurityNegotiation.requestPayload authMode 0x04"
+    },
+    {
+      "expected" : {
+        "negotiatedAuthType" : 100000
+      },
+      "input" : {
+        "payloadHex" : "010101"
+      },
+      "name" : "response-tag-01-mode-1",
+      "source" : "HuaweiSecurityNegotiation.parseResponse auth type 0x0186a0"
+    },
+    {
+      "expected" : {
+        "negotiatedAuthType" : 1,
+        "responseNonceHex" : "1020"
+      },
+      "input" : {
+        "payloadHex" : "01010402010503021020"
+      },
+      "name" : "response-tag-01-mode-4-and-tag-02",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "negotiatedAuthType" : 2
+      },
+      "input" : {
+        "payloadHex" : "020102"
+      },
+      "name" : "response-tag-02-plain",
+      "source" : "HuaweiSecurityNegotiation.parseResponse tag 0x02"
+    },
+    {
+      "expected" : {
+        "negotiatedAuthType" : 0
+      },
+      "input" : {
+        "payloadHex" : "0201027f0100"
+      },
+      "name" : "response-tag-7f-override",
+      "source" : "HuaweiSecurityNegotiation.parseResponse tag 0x7f override"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei authentication response: tag 0x02 is duplicated",
+          "kind" : "malformedResponse"
+        }
+      },
+      "input" : {
+        "payloadHex" : "020101020102"
+      },
+      "name" : "response-duplicate-tag-02",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationRejectsDuplicateKnownFields"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei authentication response: tag 0x01 must be one byte",
+          "kind" : "malformedResponse"
+        }
+      },
+      "input" : {
+        "payloadHex" : "01020102"
+      },
+      "name" : "response-tag-01-wrong-width",
+      "source" : "HuaweiSecurityNegotiation.parseResponse width guard"
+    },
+    {
+      "expected" : {
+        "path" : "legacy"
+      },
+      "input" : {
+        "deviceSupportType" : 0,
+        "negotiatedAuthType" : -1
+      },
+      "name" : "select-legacy",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "path" : "hiChain"
+      },
+      "input" : {
+        "deviceSupportType" : 2,
+        "negotiatedAuthType" : 100000
+      },
+      "name" : "select-hichain-for-0186a0",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "path" : "hiChain"
+      },
+      "input" : {
+        "deviceSupportType" : 2,
+        "negotiatedAuthType" : 5
+      },
+      "name" : "select-hichain-for-xor-04",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "path" : "hiChainLite"
+      },
+      "input" : {
+        "deviceSupportType" : 2,
+        "negotiatedAuthType" : 1
+      },
+      "name" : "select-hichain-lite-1",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "path" : "hiChainLite"
+      },
+      "input" : {
+        "deviceSupportType" : 2,
+        "negotiatedAuthType" : 2
+      },
+      "name" : "select-hichain-lite-2",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported negotiated Huawei authentication type 0x7.",
+          "kind" : "unsupportedNegotiatedType"
+        }
+      },
+      "input" : {
+        "deviceSupportType" : 2,
+        "negotiatedAuthType" : 7
+      },
+      "name" : "select-rejects-unknown-negotiated-type",
+      "source" : "AuthenticationAndAccountTests.testSecurityNegotiationPacketAndResponseParsing"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported Huawei authentication support mode 0x05.",
+          "kind" : "unsupportedMode"
+        }
+      },
+      "input" : {
+        "deviceSupportType" : 5,
+        "negotiatedAuthType" : 1
+      },
+      "name" : "select-rejects-unknown-support-type",
+      "source" : "HuaweiAuthenticationPathSelector.select support-type guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "schema" : 1,
+  "suite" : "codec.security-negotiation"
+}

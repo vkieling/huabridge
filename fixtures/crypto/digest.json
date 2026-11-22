@@ -1,0 +1,112 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "secretHex" : "70fb6c24035fdb552f38898aeede3f69"
+      },
+      "input" : {
+        "authVersion" : 1
+      },
+      "name" : "digest-secret-auth-v1",
+      "source" : "HuaweiTransactionCrypto.digestSecret"
+    },
+    {
+      "expected" : {
+        "secretHex" : "93acdef76acb09857dbfe5261aabcd78"
+      },
+      "input" : {
+        "authVersion" : 2
+      },
+      "name" : "digest-secret-auth-v2",
+      "source" : "HuaweiTransactionCrypto.digestSecret"
+    },
+    {
+      "expected" : {
+        "secretHex" : "9c2763a9cce134766de3ff6118200553"
+      },
+      "input" : {
+        "authVersion" : 3
+      },
+      "name" : "digest-secret-auth-v3",
+      "source" : "HuaweiTransactionCrypto.digestSecret"
+    },
+    {
+      "expected" : {
+        "secretHex" : "70fb6c24035fdb552f38898aeede3f69"
+      },
+      "input" : {
+        "authVersion" : 4
+      },
+      "name" : "digest-secret-auth-v4",
+      "source" : "HuaweiTransactionCrypto.digestSecret"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported Huawei authentication version 0x05.",
+          "kind" : "unsupportedAuthenticationVersion"
+        }
+      },
+      "input" : {
+        "authVersion" : 5
+      },
+      "name" : "digest-secret-rejects-unknown-version",
+      "source" : "HuaweiTransactionCrypto.digestSecret"
+    },
+    {
+      "expected" : {
+        "challengeHex" : "1d9205858f993a450c15f861245daadad5d280f15cb4b9bbd9815f1cb11d2fea",
+        "firstKeyHex" : "ce6bc3b801b125d7f0c2d0c447ea7f50",
+        "nonceFieldHex" : "0001101112131415161718191a1b1c1d1e1f",
+        "requestPayloadHex" : "01201d9205858f993a450c15f861245daadad5d280f15cb4b9bbd9815f1cb11d2fea02120001101112131415161718191a1b1c1d1e1f"
+      },
+      "input" : {
+        "authAlgorithm" : 0,
+        "authMode" : 0,
+        "authVersion" : 1,
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "serverNonceHex" : "000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "legacy-challenge-auth-v1",
+      "source" : "AuthenticationAndAccountTests.testLegacyAuthenticationChallengeMatchesReferenceDigestAndVerifiesResponse"
+    },
+    {
+      "expected" : {
+        "challengeHex" : "dbd59fbbba218615c1e2ba12d792ec26070bb08ecdd587ceacb6e668abb459d3",
+        "firstKeyHex" : "cc39d290ebc1d520e3dfd0675d3b4e3e",
+        "nonceFieldHex" : "0004101112131415161718191a1b1c1d1e1f",
+        "requestPayloadHex" : "0120dbd59fbbba218615c1e2ba12d792ec26070bb08ecdd587ceacb6e668abb459d302120004101112131415161718191a1b1c1d1e1f"
+      },
+      "input" : {
+        "authAlgorithm" : 0,
+        "authMode" : 0,
+        "authVersion" : 4,
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "serverNonceHex" : "000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "legacy-challenge-auth-v4",
+      "source" : "HuaweiLegacyAuthentication.makeExchange authVersion 0x04"
+    },
+    {
+      "expected" : {
+        "challengeHex" : "7fe3ffcbddc52c793807548e45a1076bc234cb53dea72f03b65d405812b28ef4",
+        "firstKeyHex" : "000102030405060708090a0b0c0d0e0f",
+        "nonceFieldHex" : "0002101112131415161718191a1b1c1d1e1f",
+        "requestPayloadHex" : "01207fe3ffcbddc52c793807548e45a1076bc234cb53dea72f03b65d405812b28ef402120002101112131415161718191a1b1c1d1e1f030100"
+      },
+      "input" : {
+        "authAlgorithm" : 0,
+        "authMode" : 2,
+        "authVersion" : 2,
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "secretKeyHex" : "000102030405060708090a0b0c0d0e0f",
+        "serverNonceHex" : "000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "hichain-lite-challenge-auth-v2",
+      "source" : "AuthenticationAndAccountTests.testHiChainLiteVersionTwoRequiresAndUsesSixteenByteCredential"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "schema" : 1,
+  "suite" : "crypto.digest"
+}

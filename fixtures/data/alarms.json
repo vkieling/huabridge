@@ -1,0 +1,94 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : [
+          {
+            "enabled" : true,
+            "hour" : 7,
+            "index" : 0,
+            "minute" : 30,
+            "name" : "Wake",
+            "repeat" : 31
+          },
+          {
+            "enabled" : false,
+            "hour" : 22,
+            "index" : 1,
+            "minute" : 45,
+            "repeat" : 0
+          }
+        ]
+      },
+      "input" : {
+        "responses" : {
+          "8\/3" : "812482130301000401010502071e06011f070457616b65820d0301010401000502162d060100"
+        }
+      },
+      "name" : "event-alarms",
+      "source" : "HuaweiAlarmReader.eventAlarms; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "aheadMinutes" : 30,
+          "enabled" : true,
+          "hour" : 7,
+          "minute" : 0,
+          "repeat" : 127
+        }
+      },
+      "input" : {
+        "responses" : {
+          "8\/4" : "810f820d0401010502070006017f07011e"
+        }
+      },
+      "name" : "smart-alarm",
+      "source" : "HuaweiAlarmReader.smartAlarm; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "eventAlarms" : [
+            {
+              "enabled" : true,
+              "hour" : 7,
+              "index" : 0,
+              "minute" : 30,
+              "name" : "Wake",
+              "repeat" : 31
+            },
+            {
+              "enabled" : false,
+              "hour" : 22,
+              "index" : 1,
+              "minute" : 45,
+              "repeat" : 0
+            }
+          ],
+          "smartAlarm" : {
+            "aheadMinutes" : 30,
+            "enabled" : true,
+            "hour" : 7,
+            "minute" : 0,
+            "repeat" : 127
+          }
+        }
+      },
+      "input" : {
+        "capabilities" : [
+          8
+        ],
+        "responses" : {
+          "8\/3" : "812482130301000401010502071e06011f070457616b65820d0301010401000502162d060100",
+          "8\/4" : "810f820d0401010502070006017f07011e"
+        }
+      },
+      "name" : "read-event-and-smart-alarms",
+      "source" : "HuaweiAlarmReader.read; docs\/data\/other.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.alarms"
+}

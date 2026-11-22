@@ -1,0 +1,96 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "blockRequests" : [
+          [
+            {
+              "tag" : 1,
+              "valueHex" : "10"
+            },
+            {
+              "tag" : 2,
+              "valueHex" : "00000000"
+            },
+            {
+              "tag" : 3,
+              "valueHex" : "00000006"
+            }
+          ],
+          [
+            {
+              "tag" : 1,
+              "valueHex" : "10"
+            },
+            {
+              "tag" : 2,
+              "valueHex" : "00000003"
+            },
+            {
+              "tag" : 3,
+              "valueHex" : "00000003"
+            }
+          ]
+        ],
+        "completed" : true,
+        "dataHex" : "aabbccddeeff"
+      },
+      "input" : {
+        "blocks" : 2,
+        "infoPayloadHex" : "01011002010203020004040400000006050101",
+        "initPayloadHex" : "010f7272697371695f646174612e62696e020110030110040400000006",
+        "since" : 1700000000,
+        "until" : 1700003600
+      },
+      "name" : "new-sync-download-two-pushes",
+      "source" : "DataReaderTests.testFileDownloaderSendsBlocksAndCollectsPushes"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The watch reported an empty file.",
+          "kind" : "noData"
+        }
+      },
+      "input" : {
+        "infoPayloadHex" : "01011002010203020004040400000006050101",
+        "initPayloadHex" : "010f7272697371695f646174612e62696e020110030110040400000000"
+      },
+      "name" : "new-sync-rejects-empty-file",
+      "source" : "HuaweiFileDownloader.download size guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The watch sent data for a different file id.",
+          "kind" : "fileMismatch"
+        }
+      },
+      "input" : {
+        "infoPayloadHex" : "01011002010203020004040400000006050101",
+        "initPayloadHex" : "010f7272697371695f646174612e62696e020110030110040400000006",
+        "pushFileId" : 17
+      },
+      "name" : "new-sync-rejects-wrong-file-id",
+      "source" : "HuaweiFileDownloader.download file-id guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The file transfer stopped early (3 of 6 bytes).",
+          "kind" : "incomplete"
+        }
+      },
+      "input" : {
+        "infoPayloadHex" : "01011002010203020004040400000006050101",
+        "initPayloadHex" : "010f7272697371695f646174612e62696e020110030110040400000006",
+        "pushes" : 1
+      },
+      "name" : "new-sync-rejects-incomplete-transfer",
+      "source" : "HuaweiFileDownloader.download completeness guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.file-transfer"
+}

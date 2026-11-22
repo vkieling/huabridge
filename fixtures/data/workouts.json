@@ -1,0 +1,139 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "calories" : 300,
+          "end" : 1694502416,
+          "endISO" : "2023-09-12T07:06:56Z",
+          "maxHeartRate" : 180,
+          "maxMET" : 65536,
+          "minHeartRate" : 95,
+          "number" : 7,
+          "start" : 1694498816,
+          "startISO" : "2023-09-12T06:06:56Z",
+          "trainingEffectAerobic" : 3.5,
+          "type" : 1,
+          "typeName" : "running",
+          "vo2MaxMlKgMin" : 3.5
+        }
+      },
+      "input" : {
+        "containerPayloadHex" : "02020007040465000000050465000e1006040000012c0c025fb40e0400000023100400010000140101"
+      },
+      "name" : "summary-computes-vo2max-from-max-met",
+      "source" : "DataReaderTests.testWorkoutTotalsComputeVO2MaxFromMaxMET"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "calories" : 200,
+          "number" : 42,
+          "type" : 189,
+          "typeName" : "gateball"
+        }
+      },
+      "input" : {
+        "containerPayloadHex" : "0202002a0604000000c81401bd"
+      },
+      "name" : "summary-activity-type-table",
+      "source" : "HuaweiWorkoutReader.parseTotals activity type table; docs\/data\/workouts.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "type" : 200,
+          "typeName" : "unknown(200)"
+        }
+      },
+      "input" : {
+        "containerPayloadHex" : "1401c8"
+      },
+      "name" : "summary-unknown-activity-type",
+      "source" : "HuaweiWorkoutReader.parseTotals unknown type"
+    },
+    {
+      "expected" : {
+        "samples" : [
+          {
+            "altitudeMeters" : 50,
+            "heartRate" : 120,
+            "speedMetersPerSecond" : 2.7999999999999998,
+            "t" : 1000
+          },
+          {
+            "altitudeMeters" : 51,
+            "heartRate" : 121,
+            "speedMetersPerSecond" : 3,
+            "t" : 1001
+          }
+        ]
+      },
+      "input" : {
+        "base" : 1000,
+        "bitmap" : 35,
+        "count" : 2,
+        "innerBitmap" : 0,
+        "innerLength" : 0,
+        "interval" : 1,
+        "rawHex" : "78001c000001f479001e000001fe"
+      },
+      "name" : "samples-heart-rate-speed-altitude",
+      "source" : "HuaweiWorkoutReader.decodeWorkoutSamples; docs\/data\/workouts.md"
+    },
+    {
+      "expected" : {
+        "samples" : [
+          {
+            "ap" : 30,
+            "cadence" : 180,
+            "gtb" : 1,
+            "heartRate" : 122,
+            "stepLength" : 200,
+            "t" : 2000
+          }
+        ]
+      },
+      "input" : {
+        "base" : 2000,
+        "bitmap" : 65,
+        "count" : 1,
+        "innerBitmap" : 20483,
+        "innerLength" : 8,
+        "interval" : 2,
+        "rawHex" : "7a00b400c8012c0064"
+      },
+      "name" : "samples-inner-block",
+      "source" : "HuaweiWorkoutReader.decodeWorkoutSamples inner block; docs\/data\/workouts.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "calories" : 300,
+          "end" : 1694502416,
+          "endISO" : "2023-09-12T07:06:56Z",
+          "maxHeartRate" : 180,
+          "maxMET" : 65536,
+          "minHeartRate" : 95,
+          "number" : 7,
+          "start" : 1694498816,
+          "startISO" : "2023-09-12T06:06:56Z",
+          "trainingEffectAerobic" : 3.5,
+          "type" : 1,
+          "typeName" : "running",
+          "vo2MaxMlKgMin" : 3.5
+        }
+      },
+      "input" : {
+        "responses" : {
+          "23\/8" : "812902020007040465000000050465000e1006040000012c0c025fb40e0400000023100400010000140101"
+        }
+      },
+      "name" : "summary-via-17-08",
+      "source" : "HuaweiWorkoutReader.totals; docs\/data\/workouts.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.workouts"
+}

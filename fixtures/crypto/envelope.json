@@ -1,0 +1,194 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "ciphertextHex" : "7649abac8119b246cee98e9b12e9197d8964e0b149c10b7b682e6e39aaeb731c",
+        "envelopeHex" : "7c01017d10000102030405060708090a0b0c0d0e0f7e207649abac8119b246cee98e9b12e9197d8964e0b149c10b7b682e6e39aaeb731c"
+      },
+      "input" : {
+        "ivHex" : "000102030405060708090a0b0c0d0e0f",
+        "keyHex" : "2b7e151628aed2a6abf7158809cf4f3c",
+        "method" : 0,
+        "operation" : "encrypt",
+        "plaintextHex" : "6bc1bee22e409f96e93d7e117393172a"
+      },
+      "name" : "cbc-encrypt-nist-block",
+      "source" : "TransactionCryptoTests.testAESCBCAgainstNISTBlockAndPKCS7RoundTrip"
+    },
+    {
+      "expected" : {
+        "plaintextHex" : "6bc1bee22e409f96e93d7e117393172a"
+      },
+      "input" : {
+        "ciphertextHex" : "7649abac8119b246cee98e9b12e9197d8964e0b149c10b7b682e6e39aaeb731c",
+        "ivHex" : "000102030405060708090a0b0c0d0e0f",
+        "keyHex" : "2b7e151628aed2a6abf7158809cf4f3c",
+        "method" : 0,
+        "operation" : "decrypt"
+      },
+      "name" : "cbc-decrypt-nist-block",
+      "source" : "TransactionCryptoTests.testAESCBCAgainstNISTBlockAndPKCS7RoundTrip"
+    },
+    {
+      "expected" : {
+        "plaintextHex" : "6bc1bee22e409f96e93d7e117393172a"
+      },
+      "input" : {
+        "keyHex" : "2b7e151628aed2a6abf7158809cf4f3c",
+        "method" : 0,
+        "operation" : "decryptEnvelope",
+        "payloadHex" : "7c01017d10000102030405060708090a0b0c0d0e0f7e207649abac8119b246cee98e9b12e9197d8964e0b149c10b7b682e6e39aaeb731c"
+      },
+      "name" : "cbc-decrypt-envelope",
+      "source" : "HuaweiTransactionCrypto.decryptEnvelope"
+    },
+    {
+      "expected" : {
+        "ciphertextHex" : "58e2fccefa7e3061367f1d57a4e7455a",
+        "envelopeHex" : "7c01017d0c0000000000000000000000007e1058e2fccefa7e3061367f1d57a4e7455a"
+      },
+      "input" : {
+        "ivHex" : "000000000000000000000000",
+        "keyHex" : "00000000000000000000000000000000",
+        "method" : 1,
+        "operation" : "encrypt",
+        "plaintextHex" : ""
+      },
+      "name" : "gcm-encrypt-empty-nist-vector",
+      "source" : "TransactionCryptoTests.testAESGCMAgainstNISTEmptyMessageVectorAndRejectsTampering"
+    },
+    {
+      "expected" : {
+        "plaintextHex" : ""
+      },
+      "input" : {
+        "ciphertextHex" : "58e2fccefa7e3061367f1d57a4e7455a",
+        "ivHex" : "000000000000000000000000",
+        "keyHex" : "00000000000000000000000000000000",
+        "method" : 1,
+        "operation" : "decrypt"
+      },
+      "name" : "gcm-decrypt-empty-nist-vector",
+      "source" : "TransactionCryptoTests.testAESGCMAgainstNISTEmptyMessageVectorAndRejectsTampering"
+    },
+    {
+      "expected" : {
+        "envelopeHex" : "7c01017d10424242424242424242424242424242427e1de34e6e4206b14a9e594d6aaadf43f9ca3a823a81810300b5dd6569bbe0"
+      },
+      "input" : {
+        "ivHex" : "42424242424242424242424242424242",
+        "keyHex" : "31313131313131313131313131313131",
+        "method" : 1,
+        "operation" : "encryptEnvelope",
+        "plaintextHex" : "01027f0002076163636f756e74"
+      },
+      "name" : "gcm-encrypt-envelope-for-support-type-4",
+      "source" : "TransactionCryptoTests.testHuaweiEnvelopeRoundTripsAndRejectsDuplicateSecurityFields"
+    },
+    {
+      "expected" : {
+        "plaintextHex" : "01027f0002076163636f756e74"
+      },
+      "input" : {
+        "keyHex" : "31313131313131313131313131313131",
+        "method" : 1,
+        "operation" : "decryptEnvelope",
+        "payloadHex" : "7c01017d10424242424242424242424242424242427e1de34e6e4206b14a9e594d6aaadf43f9ca3a823a81810300b5dd6569bbe0"
+      },
+      "name" : "gcm-decrypt-envelope-for-support-type-4",
+      "source" : "TransactionCryptoTests.testHuaweiEnvelopeRoundTripsAndRejectsDuplicateSecurityFields"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Huawei transaction encryption or authentication failed.",
+          "kind" : "cryptographicOperationFailed"
+        }
+      },
+      "input" : {
+        "ciphertextHex" : "59e2fccefa7e3061367f1d57a4e7455a",
+        "ivHex" : "000000000000000000000000",
+        "keyHex" : "00000000000000000000000000000000",
+        "method" : 1,
+        "operation" : "decrypt"
+      },
+      "name" : "gcm-decrypt-rejects-tampered-tag",
+      "source" : "TransactionCryptoTests.testAESGCMAgainstNISTEmptyMessageVectorAndRejectsTampering"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei encrypted transaction: tag 0x7c is duplicated",
+          "kind" : "malformedEnvelope"
+        }
+      },
+      "input" : {
+        "keyHex" : "31313131313131313131313131313131",
+        "method" : 1,
+        "operation" : "decryptEnvelope",
+        "payloadHex" : "7c01017d10424242424242424242424242424242427e1de34e6e4206b14a9e594d6aaadf43f9ca3a823a81810300b5dd6569bbe07c0101"
+      },
+      "name" : "decrypt-envelope-rejects-duplicate-marker",
+      "source" : "TransactionCryptoTests.testHuaweiEnvelopeRoundTripsAndRejectsDuplicateSecurityFields"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported Huawei encryption method 0x05.",
+          "kind" : "unsupportedEncryptionMethod"
+        }
+      },
+      "input" : {
+        "ivHex" : "000102030405060708090a0b0c0d0e0f",
+        "keyHex" : "2b7e151628aed2a6abf7158809cf4f3c",
+        "method" : 5,
+        "operation" : "encrypt",
+        "plaintextHex" : "01"
+      },
+      "name" : "encrypt-rejects-unsupported-method",
+      "source" : "HuaweiTransactionCrypto.crypt method guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The Huawei encryption key has an invalid length.",
+          "kind" : "invalidKeyLength"
+        }
+      },
+      "input" : {
+        "ivHex" : "000102030405060708090a0b0c0d0e0f",
+        "keyHex" : "0102",
+        "method" : 0,
+        "operation" : "encrypt",
+        "plaintextHex" : "01"
+      },
+      "name" : "encrypt-rejects-invalid-key-length",
+      "source" : "HuaweiTransactionCrypto.crypt key-length guard"
+    },
+    {
+      "expected" : {
+        "isEncrypted" : false
+      },
+      "input" : {
+        "operation" : "inspect",
+        "payloadHex" : "01027f0002076163636f756e74"
+      },
+      "name" : "is-envelope-plaintext",
+      "source" : "HuaweiEnvelopeCipher.isEncryptedEnvelope"
+    },
+    {
+      "expected" : {
+        "isEncrypted" : true
+      },
+      "input" : {
+        "operation" : "inspect",
+        "payloadHex" : "7c01017d10424242424242424242424242424242427e1de34e6e4206b14a9e594d6aaadf43f9ca3a823a81810300b5dd6569bbe0"
+      },
+      "name" : "is-envelope-encrypted",
+      "source" : "HuaweiEnvelopeCipher.isEncryptedEnvelope"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "schema" : 1,
+  "suite" : "crypto.envelope"
+}

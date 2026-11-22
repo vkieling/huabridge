@@ -1,0 +1,60 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "altitudeSupported" : false,
+          "points" : [
+            {
+              "latitude" : 52.000008152712851,
+              "longitude" : 13.00000331055019,
+              "pause" : false,
+              "t" : 1001
+            }
+          ]
+        }
+      },
+      "input" : {
+        "fileHex" : "000000000000000000000000000000000000000000000000000000000000000000e80300000000000000002a400000000000004a40000000000000000000010000000000000000000000000000"
+      },
+      "name" : "no-altitude-first-point",
+      "source" : "DataReaderTests.testGPSParserFollowsGadgetbridgeDeltas"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "altitudeSupported" : true,
+          "points" : [
+            {
+              "altitude" : 105,
+              "latitude" : 52.000008152712851,
+              "longitude" : 13.00000331055019,
+              "pause" : true,
+              "t" : 2002
+            }
+          ]
+        }
+      },
+      "input" : {
+        "fileHex" : "000000000000000000000000000000000000000000000000000000000000000003d00700000000000000002a400000000000004a40000000000000594000000000000000000002000000000000000000000000000169000000"
+      },
+      "name" : "altitude-supported-paused-point",
+      "source" : "HuaweiFileParsers.parseGPS altitude branch; docs\/data\/files.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "error" : "GPS file is too short"
+        }
+      },
+      "input" : {
+        "fileHex" : "00000000000000000000"
+      },
+      "name" : "short-file",
+      "source" : "HuaweiFileParsers.parseGPS header guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/FileFixtures.swift",
+  "schema" : 1,
+  "suite" : "files.gps"
+}

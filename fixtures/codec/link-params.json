@@ -1,0 +1,188 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "payloadHex" : "5a000b0001010100020003000400f13b"
+      },
+      "input" : {
+        "command" : 1,
+        "service" : 1
+      },
+      "name" : "request",
+      "source" : "ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout"
+    },
+    {
+      "expected" : {
+        "parse" : {
+          "authenticationVersion" : 1,
+          "bondState" : 0,
+          "deviceSupportType" : 2,
+          "mtu" : 20,
+          "protocolVersion" : 2,
+          "serverNonceLength" : 16,
+          "sliceSize" : 244
+        },
+        "typed" : {
+          "authenticationAlgorithm" : 0,
+          "authVersion" : 1,
+          "bondState" : 0,
+          "deviceSupportType" : 2,
+          "encryptionMethod" : 0,
+          "mtu" : 20,
+          "protocolVersion" : 2,
+          "serverNonceHex" : "000102030405060708090a0b0c0d0e0f",
+          "sliceSize" : 244
+        }
+      },
+      "input" : {
+        "payloadHex" : "010102020200f40302001405120001000102030405060708090a0b0c0d0e0f070102090100"
+      },
+      "name" : "fit4-reply-omits-tags-08-and-0c",
+      "source" : "ProtocolTests.testLinkParameterDecoderDoesNotExposeServerNonce; HuaweiLinkParameters.parseTyped Fit 4 default"
+    },
+    {
+      "expected" : {
+        "parse" : {
+          "authenticationAlgorithm" : 1,
+          "authenticationVersion" : 3,
+          "bondState" : 0,
+          "deviceSupportType" : 4,
+          "encryptionMethod" : 1,
+          "interval" : 0,
+          "mtu" : 20,
+          "protocolVersion" : 2,
+          "serverNonceLength" : 16,
+          "sliceSize" : 4094
+        },
+        "typed" : {
+          "authenticationAlgorithm" : 1,
+          "authVersion" : 3,
+          "bondState" : 0,
+          "deviceSupportType" : 4,
+          "encryptionMethod" : 1,
+          "interval" : 0,
+          "mtu" : 20,
+          "protocolVersion" : 2,
+          "serverNonceHex" : "000102030405060708090a0b0c0d0e0f",
+          "sliceSize" : 4094
+        }
+      },
+      "input" : {
+        "payloadHex" : "01010202020ffe030200140402000005120003000102030405060708090a0b0c0d0e0f0701040801010901000c0101"
+      },
+      "name" : "reply-with-all-security-tags",
+      "source" : "HuaweiLinkParameters.parse and parseTyped"
+    },
+    {
+      "expected" : {
+        "parseError" : {
+          "description" : "Malformed Huawei packet: link-parameters response is missing the authentication version\/server nonce field",
+          "kind" : "malformed"
+        },
+        "typedError" : {
+          "description" : "Malformed Huawei packet: link-parameters authentication field must contain a version and exactly 16 nonce bytes",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "payloadHex" : "010102"
+      },
+      "name" : "missing-authentication-field",
+      "source" : "ProtocolTests.testLinkParameterDecoderRequiresAuthenticationNonceField"
+    },
+    {
+      "expected" : {
+        "parse" : {
+          "authenticationVersion" : 1,
+          "protocolVersion" : 2,
+          "serverNonceLength" : 16,
+          "sliceSize" : 244
+        },
+        "typed" : {
+          "authenticationAlgorithm" : 0,
+          "authVersion" : 1,
+          "encryptionMethod" : 0,
+          "protocolVersion" : 2,
+          "serverNonceHex" : "000102030405060708090a0b0c0d0e0f",
+          "sliceSize" : 244
+        }
+      },
+      "input" : {
+        "payloadHex" : "010102020200f405120001000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "missing-device-support-type",
+      "source" : "HuaweiLinkParameters.parseTyped optional support type"
+    },
+    {
+      "expected" : {
+        "parseError" : {
+          "description" : "Malformed Huawei packet: link-parameters tag 0x07 is duplicated",
+          "kind" : "malformed"
+        },
+        "typedError" : {
+          "description" : "Malformed Huawei packet: link-parameters tag 0x07 is duplicated",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "payloadHex" : "05120001000102030405060708090a0b0c0d0e0f070100070102"
+      },
+      "name" : "duplicate-device-support-type",
+      "source" : "ProtocolTests.testTypedLinkParametersRejectDuplicateSecurityFieldsAndUnexpectedNonceLength"
+    },
+    {
+      "expected" : {
+        "parse" : {
+          "authenticationVersion" : 1,
+          "serverNonceLength" : 17
+        },
+        "typedError" : {
+          "description" : "Malformed Huawei packet: link-parameters authentication field must contain a version and exactly 16 nonce bytes",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "payloadHex" : "051300015a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+      },
+      "name" : "oversized-server-nonce",
+      "source" : "ProtocolTests.testTypedLinkParametersRejectDuplicateSecurityFieldsAndUnexpectedNonceLength"
+    },
+    {
+      "expected" : {
+        "parseError" : {
+          "description" : "Malformed Huawei packet: slice size TLV must contain exactly two bytes",
+          "kind" : "malformed"
+        },
+        "typedError" : {
+          "description" : "Malformed Huawei packet: slice size TLV must contain exactly two bytes",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "payloadHex" : "02010105120001000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "slice-size-wrong-width",
+      "source" : "HuaweiLinkParameters.bigEndianUInt16 width guard"
+    },
+    {
+      "expected" : {
+        "parseError" : {
+          "description" : "Malformed Huawei packet: link-parameters tag 0x05 is duplicated",
+          "kind" : "malformed"
+        },
+        "typedError" : {
+          "description" : "Malformed Huawei packet: link-parameters tag 0x05 is duplicated",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "payloadHex" : "05120001000102030405060708090a0b0c0d0e0f05120001000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "duplicate-authentication-field",
+      "source" : "HuaweiLinkParameters.uniqueValue duplicate guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "schema" : 1,
+  "suite" : "codec.link-params"
+}

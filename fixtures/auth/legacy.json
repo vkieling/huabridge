@@ -1,0 +1,286 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "closed" : false,
+        "connection" : {
+          "authenticationMode" : 0,
+          "authenticationPath" : "legacy",
+          "authenticationVersion" : 1,
+          "encryptionCounter" : 8,
+          "encryptionMethod" : 0,
+          "supportType" : 0,
+          "transactionKeyHex" : "0102030405060708090a0b0c0d0e0f10"
+        },
+        "credentialEvents" : [
+          {
+            "accountFingerprint" : "6ed645ef0e1abea1bf1e4e935ff04f9e18d39812387f63cda3415b46240f0405",
+            "authenticationMode" : {
+              "authenticationMode" : 0,
+              "path" : "legacy",
+              "supportType" : 0
+            },
+            "credentialHex" : "0102030405060708090a0b0c0d0e0f10",
+            "deviceAddress" : "AA:BB:CC:DD:EE:FF",
+            "event" : "write",
+            "slot" : "pending-auth-credential"
+          }
+        ],
+        "history" : [
+          "connected",
+          "linkParameters",
+          "deviceStatus",
+          "authenticating",
+          "authenticated"
+        ],
+        "receivedCommands" : [
+          1,
+          22,
+          19,
+          15,
+          14
+        ],
+        "stage" : "authenticated",
+        "transcript" : [
+          {
+            "command" : 1,
+            "from" : "client",
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "from" : "watch",
+            "payloadHex" : "010102020200f4030200140402000005120001000102030405060708090a0b0c0d0e0f0701000801000901000c0100",
+            "service" : 1
+          },
+          {
+            "command" : 22,
+            "from" : "client",
+            "payloadHex" : "0100",
+            "service" : 1
+          },
+          {
+            "command" : 22,
+            "from" : "watch",
+            "payloadHex" : "010100",
+            "service" : 1
+          },
+          {
+            "command" : 19,
+            "from" : "client",
+            "payloadHex" : "01201d9205858f993a450c15f861245daadad5d280f15cb4b9bbd9815f1cb11d2fea02120001101112131415161718191a1b1c1d1e1f",
+            "service" : 1
+          },
+          {
+            "command" : 19,
+            "from" : "watch",
+            "payloadHex" : "0120412183c1f4476eec900632bbe47a635b5b53636239ae5eb3665b812613362c28",
+            "service" : 1
+          },
+          {
+            "command" : 15,
+            "from" : "client",
+            "payloadHex" : "010003063130323033300401020500071146463a46463a46463a31303a32303a33300900",
+            "service" : 1
+          },
+          {
+            "command" : 15,
+            "from" : "watch",
+            "payloadHex" : "010100090400000007",
+            "service" : 1
+          },
+          {
+            "command" : 14,
+            "from" : "client",
+            "payloadHex" : "0100030100050631303230333006200b1a2e82cd37add5ed53e199c2e4252aaecec9e4aa0c5e305b9dd226eaf0917e07101112131415161718191a1b1c00000008",
+            "service" : 1
+          },
+          {
+            "command" : 14,
+            "from" : "watch",
+            "payloadHex" : "",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "accountID" : "12345678901234567890",
+        "authVersion" : 1,
+        "bondPolicy" : "required",
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "deviceAddress" : "AA:BB:CC:DD:EE:FF",
+        "deviceStatusRequired" : true,
+        "intent" : "firstBind",
+        "randomCalls" : [
+          16,
+          12
+        ],
+        "supportType" : 0
+      },
+      "name" : "first-bind-status-auth-and-bond",
+      "source" : "AuthenticationCoordinatorTests.testLegacyCoordinatorPerformsStatusAuthAndBondWithPendingCredential"
+    },
+    {
+      "expected" : {
+        "closed" : true,
+        "credentialEvents" : [
+          {
+            "accountFingerprint" : "6ed645ef0e1abea1bf1e4e935ff04f9e18d39812387f63cda3415b46240f0405",
+            "authenticationMode" : {
+              "authenticationMode" : 0,
+              "path" : "legacy",
+              "supportType" : 0
+            },
+            "credentialHex" : "0102030405060708090a0b0c0d0e0f10",
+            "deviceAddress" : "AA:BB:CC:DD:EE:FF",
+            "event" : "write",
+            "slot" : "pending-auth-credential"
+          }
+        ],
+        "error" : {
+          "description" : "The watch's Huawei authentication proof did not match.",
+          "kind" : "rejectedResponse"
+        },
+        "history" : [
+          "connected",
+          "linkParameters",
+          "deviceStatus",
+          "authenticating",
+          "disconnected"
+        ],
+        "receivedCommands" : [
+          1,
+          19
+        ],
+        "stage" : "disconnected",
+        "transcript" : [
+          {
+            "command" : 1,
+            "from" : "client",
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "from" : "watch",
+            "payloadHex" : "010102020200f4030200140402000005120001000102030405060708090a0b0c0d0e0f0701000801000901000c0100",
+            "service" : 1
+          },
+          {
+            "command" : 19,
+            "from" : "client",
+            "payloadHex" : "01201d9205858f993a450c15f861245daadad5d280f15cb4b9bbd9815f1cb11d2fea02120001101112131415161718191a1b1c1d1e1f",
+            "service" : 1
+          },
+          {
+            "command" : 19,
+            "from" : "watch",
+            "payloadHex" : "0120be2183c1f4476eec900632bbe47a635b5b53636239ae5eb3665b812613362c28",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "accountID" : "12345678901234567890",
+        "authVersion" : 1,
+        "bondPolicy" : "notRequired",
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "deviceAddress" : "AA:BB:CC:DD:EE:FF",
+        "deviceStatusRequired" : false,
+        "intent" : "firstBind",
+        "randomCalls" : [
+          16
+        ],
+        "supportType" : 0
+      },
+      "name" : "invalid-peer-proof-closes-session",
+      "source" : "SessionAndMockTests.testInvalidPeerProofStopsAndClosesSession"
+    },
+    {
+      "expected" : {
+        "closed" : true,
+        "credentialEvents" : [
+
+        ],
+        "error" : {
+          "description" : "Unsupported Huawei authentication version 0x07.",
+          "kind" : "unsupportedAuthenticationVersion"
+        },
+        "history" : [
+          "connected",
+          "disconnected"
+        ],
+        "receivedCommands" : [
+          1
+        ],
+        "stage" : "disconnected",
+        "transcript" : [
+          {
+            "command" : 1,
+            "from" : "client",
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "from" : "watch",
+            "payloadHex" : "010102020200f4030200140402000005120007000102030405060708090a0b0c0d0e0f0701000801000901000c0100",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "accountID" : "12345678901234567890",
+        "authVersion" : 1,
+        "bondPolicy" : "notRequired",
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "deviceAddress" : "AA:BB:CC:DD:EE:FF",
+        "deviceStatusRequired" : false,
+        "intent" : "firstBind",
+        "randomCalls" : [
+
+        ],
+        "supportType" : 0
+      },
+      "name" : "unknown-auth-version-stops-before-authentication",
+      "source" : "SessionAndMockTests.testUnknownAuthenticationVersionDoesNotFallBackToDefaultCrypto"
+    },
+    {
+      "expected" : {
+        "closed" : true,
+        "error" : {
+          "description" : "Unsupported Huawei authentication support mode 0x02.",
+          "kind" : "unsupportedMode"
+        },
+        "receivedCommands" : [
+          1
+        ],
+        "transcript" : [
+          {
+            "command" : 1,
+            "from" : "client",
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "from" : "watch",
+            "payloadHex" : "010102020200f4030200140402000005120001000102030405060708090a0b0c0d0e0f0701020801000901000c0100",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "authVersion" : 1,
+        "intent" : "legacyFlow",
+        "supportType" : 2
+      },
+      "name" : "unsupported-support-type-stops-after-link-parameters",
+      "source" : "SessionAndMockTests.testUnsupportedPeerModeStopsBeforeAuthentication"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/AuthFixtures.swift",
+  "schema" : 1,
+  "suite" : "auth.legacy"
+}

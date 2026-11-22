@@ -1,0 +1,42 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "maxContacts" : 100
+        }
+      },
+      "input" : {
+        "capabilities" : [
+          3
+        ],
+        "responses" : {
+          "3\/2" : "01020064"
+        }
+      },
+      "name" : "max-contact-capacity",
+      "source" : "HuaweiContactsReader.read; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "This watch does not advertise 03\/02 contact capacity.",
+          "kind" : "unsupported"
+        }
+      },
+      "input" : {
+        "capabilities" : [
+
+        ],
+        "responses" : {
+          "3\/2" : "01020064"
+        }
+      },
+      "name" : "rejects-missing-command-capability",
+      "source" : "HuaweiContactsReader.read capability gate"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.contacts"
+}

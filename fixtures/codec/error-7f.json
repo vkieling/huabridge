@@ -1,0 +1,87 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "threw" : false
+      },
+      "input" : {
+        "payloadHex" : "7f04000186a0",
+        "request" : "07\/03"
+      },
+      "name" : "ok-100000",
+      "source" : "HuaweiDataEncoding.checkError; docs\/data\/capabilities.md unified result tag"
+    },
+    {
+      "expected" : {
+        "code" : 100010,
+        "error" : {
+          "description" : "The watch rejected 01\/07 (0x000186aa).",
+          "kind" : "watchError(100010)"
+        },
+        "request" : "01\/07",
+        "threw" : true
+      },
+      "input" : {
+        "payloadHex" : "7f04000186aa",
+        "request" : "01\/07"
+      },
+      "name" : "error-186aa-product-info",
+      "source" : "HuaweiDataEncoding.checkError; docs\/data\/capabilities.md unified result tag"
+    },
+    {
+      "expected" : {
+        "code" : 123001,
+        "error" : {
+          "description" : "The watch rejected 17\/07 (0x0001e079).",
+          "kind" : "watchError(123001)"
+        },
+        "request" : "17\/07",
+        "threw" : true
+      },
+      "input" : {
+        "payloadHex" : "7f040001e079",
+        "request" : "17\/07"
+      },
+      "name" : "error-1e079-no-workouts",
+      "source" : "HuaweiDataEncoding.checkError; docs\/data\/capabilities.md unified result tag"
+    },
+    {
+      "expected" : {
+        "threw" : false
+      },
+      "input" : {
+        "payloadHex" : "",
+        "request" : "07\/03"
+      },
+      "name" : "absent-tag-is-not-an-error",
+      "source" : "HuaweiDataEncoding.checkError; docs\/data\/capabilities.md unified result tag"
+    },
+    {
+      "expected" : {
+        "count" : 3
+      },
+      "input" : {
+        "responses" : {
+          "23\/7" : "810402020003"
+        }
+      },
+      "name" : "workout-count-ok",
+      "source" : "HuaweiWorkoutReader.count"
+    },
+    {
+      "expected" : {
+        "count" : 0
+      },
+      "input" : {
+        "responses" : {
+          "23\/7" : "7f040001e079"
+        }
+      },
+      "name" : "workout-count-1e079-is-empty",
+      "source" : "HuaweiWorkoutReader.count; docs\/data\/workouts.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "schema" : 1,
+  "suite" : "codec.error-7f"
+}

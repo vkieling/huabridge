@@ -1,0 +1,267 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "framesHex" : [
+          "5a000b0001010100020003000400f13b"
+        ]
+      },
+      "input" : {
+        "command" : 1,
+        "payloadHex" : "0100020003000400",
+        "service" : 1,
+        "sliceSize" : 244
+      },
+      "name" : "encode-link-parameters-request",
+      "source" : "ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout"
+    },
+    {
+      "expected" : {
+        "framesHex" : [
+          "5a0005001a050100b2d4"
+        ]
+      },
+      "input" : {
+        "command" : 5,
+        "payloadHex" : "0100",
+        "service" : 26,
+        "sliceSize" : 244
+      },
+      "name" : "encode-unfragmented",
+      "source" : "AuthenticationAndAccountTests.testGenericFrameEncoderRoundTripsUnfragmentedMessage"
+    },
+    {
+      "expected" : {
+        "framesHex" : [
+          "5a00060100011300017b9c",
+          "5a00060201020304054bd2",
+          "5a000403020607bf22"
+        ]
+      },
+      "input" : {
+        "command" : 19,
+        "payloadHex" : "0001020304050607",
+        "service" : 1,
+        "sliceSize" : 4
+      },
+      "name" : "encode-fragmented-slice-4",
+      "source" : "AuthenticationAndAccountTests.testGenericFrameEncoderFragmentsAndDecoderReassemblesMessage"
+    },
+    {
+      "expected" : {
+        "framesHex" : [
+          "5a0009002c05aabbccddeeff92d1"
+        ]
+      },
+      "input" : {
+        "command" : 5,
+        "payloadHex" : "aabbccddeeff",
+        "service" : 44,
+        "sliceSize" : 8
+      },
+      "name" : "encode-exact-slice-fit",
+      "source" : "HuaweiFrameEncoder.encode content.count == sliceSize"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported Huawei packet: message requires more than 256 fragments",
+          "kind" : "unsupported"
+        }
+      },
+      "input" : {
+        "command" : 1,
+        "payloadHex" : "555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555",
+        "service" : 1,
+        "sliceSize" : 1
+      },
+      "name" : "encode-more-than-256-fragments",
+      "source" : "HuaweiFrameEncoder.encode fragment-count limit"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei packet: slice size must be positive",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "command" : 1,
+        "payloadHex" : "",
+        "service" : 1,
+        "sliceSize" : 0
+      },
+      "name" : "encode-zero-slice-size",
+      "source" : "HuaweiFrameEncoder.encode slice-size guard"
+    },
+    {
+      "expected" : {
+        "messages" : [
+          {
+            "command" : 5,
+            "payloadHex" : "0100",
+            "service" : 26
+          }
+        ]
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a0005001a050100b2d4"
+        ]
+      },
+      "name" : "decode-unfragmented",
+      "source" : "AuthenticationAndAccountTests.testGenericFrameEncoderRoundTripsUnfragmentedMessage"
+    },
+    {
+      "expected" : {
+        "messages" : [
+          {
+            "command" : 1,
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000b",
+          "00010101",
+          "00020003000400f13b"
+        ]
+      },
+      "name" : "decode-partial-reads",
+      "source" : "ProtocolTests.testDecoderAcceptsPartialReadsAndValidatesCRC"
+    },
+    {
+      "expected" : {
+        "messages" : [
+          {
+            "command" : 1,
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000b0001010100020003000400f13b5a000b0001010100020003000400f13b"
+        ]
+      },
+      "name" : "decode-two-frames-in-one-read",
+      "source" : "ProtocolTests.testDecoderAcceptsMultipleFramesInOneRead"
+    },
+    {
+      "expected" : {
+        "messages" : [
+          {
+            "command" : 1,
+            "payloadHex" : "aabbcc",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000501000101aaa3e9",
+          "5a00040301bbcce604"
+        ]
+      },
+      "name" : "decode-reassembled-fragments",
+      "source" : "ProtocolTests.testDecoderReassemblesFragmentsInSequence"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "kind" : "checksum"
+        }
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000b0001010100020003000400f1c4"
+        ]
+      },
+      "name" : "decode-bad-crc",
+      "source" : "ProtocolTests.testDecoderRejectsBadCRC"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "chunksHex" : [
+          "5b000b0001010000"
+        ]
+      },
+      "name" : "decode-unexpected-magic",
+      "source" : "HuaweiFrameDecoder.append magic-byte guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000100000000"
+        ]
+      },
+      "name" : "decode-declared-length-too-small",
+      "source" : "HuaweiFrameDecoder.append declared-length guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000401000101c57b",
+          "5a00030302aa46d8"
+        ]
+      },
+      "name" : "decode-out-of-order-final-fragment",
+      "source" : "ProtocolTests.testDecoderRejectsOutOfOrderFragments"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "kind" : "unsupported"
+        }
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000404000101793e"
+        ]
+      },
+      "name" : "decode-unknown-fragment-marker",
+      "source" : "HuaweiFrameDecoder.decodeFrame marker guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "chunksHex" : [
+          "5a000401000101c57b",
+          "5a000500000101aa09b8"
+        ]
+      },
+      "name" : "decode-unfragmented-during-reassembly",
+      "source" : "HuaweiFrameDecoder.decodeFrame reassembly guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/ProtoFixtures.swift",
+  "schema" : 1,
+  "suite" : "proto.frame"
+}

@@ -1,0 +1,78 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "status" : "notReported"
+      },
+      "input" : {
+        "payloadHex" : ""
+      },
+      "name" : "empty-is-not-reported",
+      "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
+    },
+    {
+      "expected" : {
+        "status" : "reported",
+        "value" : 0
+      },
+      "input" : {
+        "payloadHex" : "010100"
+      },
+      "name" : "reported-zero",
+      "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
+    },
+    {
+      "expected" : {
+        "status" : "reported",
+        "value" : 1
+      },
+      "input" : {
+        "payloadHex" : "010101"
+      },
+      "name" : "reported-one",
+      "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Huawei DeviceStatus returned unrecognized value 0x02.",
+          "kind" : "ambiguousDeviceStatus"
+        }
+      },
+      "input" : {
+        "payloadHex" : "010102"
+      },
+      "name" : "ambiguous-two",
+      "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei authentication exchange: tag 0x01 is duplicated",
+          "kind" : "malformedPacket"
+        }
+      },
+      "input" : {
+        "payloadHex" : "010100010101"
+      },
+      "name" : "duplicate-status",
+      "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei authentication exchange: DeviceStatus tag 0x01 must be one byte",
+          "kind" : "malformedPacket"
+        }
+      },
+      "input" : {
+        "payloadHex" : "01020001"
+      },
+      "name" : "status-wrong-width",
+      "source" : "AuthenticationExchangeTests.testDeviceStatusTreatsKnownReferenceValuesAndRejectsAmbiguity"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "schema" : 1,
+  "suite" : "codec.device-status"
+}

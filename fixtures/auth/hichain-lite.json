@@ -1,0 +1,192 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "bondedCredentialHex" : "0102030405060708090a0b0c0d0e0f10",
+        "connection" : {
+          "authenticationMode" : 2,
+          "authenticationPath" : "hiChainLite",
+          "authenticationVersion" : 1,
+          "encryptionCounter" : 8,
+          "encryptionMethod" : 0,
+          "supportType" : 2,
+          "transactionKeyHex" : "0102030405060708090a0b0c0d0e0f10"
+        },
+        "credentialEvents" : [
+          {
+            "accountFingerprint" : "6ed645ef0e1abea1bf1e4e935ff04f9e18d39812387f63cda3415b46240f0405",
+            "authenticationMode" : {
+              "authenticationMode" : 2,
+              "path" : "hiChainLite",
+              "supportType" : 2
+            },
+            "credentialHex" : "0102030405060708090a0b0c0d0e0f10",
+            "deviceAddress" : "11:22:33:44:55:66",
+            "event" : "write",
+            "slot" : "pending-auth-credential"
+          }
+        ],
+        "history" : [
+          "connected",
+          "linkParameters",
+          "deviceStatus",
+          "negotiation",
+          "authenticating",
+          "authenticated"
+        ],
+        "receivedCommands" : [
+          1,
+          22,
+          51,
+          44,
+          19,
+          15,
+          14
+        ],
+        "stage" : "authenticated",
+        "transcript" : [
+          {
+            "command" : 1,
+            "from" : "client",
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "from" : "watch",
+            "payloadHex" : "010102020200f4030200140402000005120001000102030405060708090a0b0c0d0e0f0701020801000901000c0100",
+            "service" : 1
+          },
+          {
+            "command" : 22,
+            "from" : "client",
+            "payloadHex" : "0100",
+            "service" : 1
+          },
+          {
+            "command" : 22,
+            "from" : "watch",
+            "payloadHex" : "010100",
+            "service" : 1
+          },
+          {
+            "command" : 51,
+            "from" : "client",
+            "payloadHex" : "01010202010105204434443444344434443444344434443444344434443444344434443444344434030101040100",
+            "service" : 1
+          },
+          {
+            "command" : 51,
+            "from" : "watch",
+            "payloadHex" : "020101",
+            "service" : 1
+          },
+          {
+            "command" : 44,
+            "from" : "client",
+            "payloadHex" : "0100",
+            "service" : 1
+          },
+          {
+            "command" : 44,
+            "from" : "watch",
+            "payloadHex" : "011050d33532f9912ae98078ca9463cfdc6502105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "service" : 1
+          },
+          {
+            "command" : 19,
+            "from" : "client",
+            "payloadHex" : "01203f7c57696fcdc153407cf45bc4049550a6de802498e9e940a8c0b89d81b356e402120001202122232425262728292a2b2c2d2e2f030100",
+            "service" : 1
+          },
+          {
+            "command" : 19,
+            "from" : "watch",
+            "payloadHex" : "0120cb6121b87b57d69aa750e4d0b47cd11c7f14ea49671e485c91e2a9f1ebbe4b12",
+            "service" : 1
+          },
+          {
+            "command" : 15,
+            "from" : "client",
+            "payloadHex" : "010003064131423243330401020500071146463a46463a46463a41313a42323a43330900",
+            "service" : 1
+          },
+          {
+            "command" : 15,
+            "from" : "watch",
+            "payloadHex" : "010100090400000007",
+            "service" : 1
+          },
+          {
+            "command" : 14,
+            "from" : "client",
+            "payloadHex" : "010003010005064131423243330620685fc67d845dc1703c27ae91d9d248f5f5389b55bd5eb287793a9af55de9132307101112131415161718191a1b1c00000008",
+            "service" : 1
+          },
+          {
+            "command" : 14,
+            "from" : "watch",
+            "payloadHex" : "",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "accountID" : "12345678901234567890",
+        "authenticationMode" : {
+          "authenticationMode" : 2,
+          "path" : "hiChainLite",
+          "supportType" : 2
+        },
+        "authVersion" : 1,
+        "clientNonceHex" : "202122232425262728292a2b2c2d2e2f",
+        "deviceAddress" : "11:22:33:44:55:66",
+        "intent" : "firstBind",
+        "pinUtf8" : "123456",
+        "randomCalls" : [
+          16,
+          12
+        ],
+        "supportType" : 2
+      },
+      "name" : "lite-first-bind-pin-auth-and-bond",
+      "source" : "AuthenticationCoordinatorTests.testSyntheticHiChainLiteFlowFetchesPINAuthenticatesAndBonds"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Unsupported Huawei authentication support mode 0x05.",
+          "kind" : "unsupportedMode"
+        },
+        "receivedCommands" : [
+          1
+        ],
+        "stage" : "disconnected",
+        "transcript" : [
+          {
+            "command" : 1,
+            "from" : "client",
+            "payloadHex" : "0100020003000400",
+            "service" : 1
+          },
+          {
+            "command" : 1,
+            "from" : "watch",
+            "payloadHex" : "010102020200f4030200140402000005120001000102030405060708090a0b0c0d0e0f0701050801000901000c0100",
+            "service" : 1
+          }
+        ]
+      },
+      "input" : {
+        "authVersion" : 1,
+        "intent" : "firstBind",
+        "supportType" : 5
+      },
+      "name" : "unknown-support-type-stops-before-authentication",
+      "source" : "AuthenticationCoordinatorTests.testConsentAndUnknownSupportModeStopBeforeAuthenticationTraffic"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/AuthFixtures.swift",
+  "schema" : 1,
+  "suite" : "auth.hichain-lite"
+}

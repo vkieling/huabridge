@@ -1,0 +1,109 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "sample" : {
+          "hr" : 90,
+          "kcal" : 5,
+          "kcalRaw" : 5000,
+          "steps" : 100,
+          "t" : 1
+        }
+      },
+      "input" : {
+        "dataHex" : "46006413885a"
+      },
+      "name" : "step-sample-bitmap1-steps-calories-heart-rate",
+      "source" : "DataReaderTests.testStepSampleBitmapDecodesOnlyPresentFields"
+    },
+    {
+      "expected" : {
+        "sample" : {
+          "rhr" : 66,
+          "spo2" : 97,
+          "t" : 1
+        }
+      },
+      "input" : {
+        "dataHex" : "80036142"
+      },
+      "name" : "step-sample-second-bitmap-spo2-resting-heart-rate",
+      "source" : "DataReaderTests.testStepSampleSecondBitmapCarriesSpo2AndRestingHeartRate"
+    },
+    {
+      "expected" : {
+        "sample" : {
+          "t" : 1
+        }
+      },
+      "input" : {
+        "dataHex" : "0600"
+      },
+      "name" : "step-sample-truncated-emits-only-complete-fields",
+      "source" : "HuaweiActivityReader.decodeStepSample truncation guard"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "calories" : 42,
+          "distanceMeters" : 1000,
+          "steps" : 1500
+        }
+      },
+      "input" : {
+        "responses" : {
+          "7\/3" : "812483100504000004b00602001e070400000384831005040000012c0602000c070400000064"
+        }
+      },
+      "name" : "totals-sums-nested-containers",
+      "source" : "HuaweiActivityReader.totals; docs\/data\/activity.md"
+    },
+    {
+      "expected" : {
+        "output" : [
+          {
+            "baseTimestamp" : 1700000000,
+            "index" : 0,
+            "samples" : [
+              {
+                "hr" : 90,
+                "kcal" : 5,
+                "kcalRaw" : 5000,
+                "steps" : 100,
+                "t" : 1700000000
+              },
+              {
+                "rhr" : 0,
+                "t" : 1700000060
+              }
+            ]
+          }
+        ]
+      },
+      "input" : {
+        "responses" : {
+          "7\/11" : "81220202000003046553f100840b050100060646006413885a84090501010604800200c8"
+        }
+      },
+      "name" : "step-records-decode-per-minute-samples",
+      "source" : "HuaweiActivityReader.stepRecords; docs\/data\/activity.md"
+    },
+    {
+      "expected" : {
+        "count" : 42
+      },
+      "input" : {
+        "responses" : {
+          "7\/10" : "81040202002a"
+        },
+        "since" : 1700000000,
+        "until" : 1700003600
+      },
+      "name" : "step-record-count",
+      "source" : "HuaweiActivityReader.stepRecordCount; docs\/data\/activity.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.activity"
+}

@@ -1,0 +1,76 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "pinHex" : "313233343536",
+        "pinUtf8" : "123456"
+      },
+      "input" : {
+        "authVersion" : 1,
+        "encryptionMethod" : 0,
+        "payloadHex" : "011050d33532f9912ae98078ca9463cfdc6502105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+      },
+      "name" : "decrypt-pin-auth-v1",
+      "source" : "AuthenticationExchangeTests.testPINResponseIsDecryptedWithVersionSpecificDigestSecret"
+    },
+    {
+      "expected" : {
+        "pinHex" : "313233343536",
+        "pinUtf8" : "123456"
+      },
+      "input" : {
+        "authVersion" : 3,
+        "encryptionMethod" : 0,
+        "payloadHex" : "0110041f231a000a8740aa47a4b11be3b35f02105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+      },
+      "name" : "decrypt-pin-auth-v3",
+      "source" : "AuthenticationExchangeTests.testPINResponseIsDecryptedWithVersionSpecificDigestSecret"
+    },
+    {
+      "expected" : {
+        "pinHex" : "313233343536",
+        "pinUtf8" : "123456"
+      },
+      "input" : {
+        "authVersion" : 4,
+        "encryptionMethod" : 0,
+        "payloadHex" : "011050d33532f9912ae98078ca9463cfdc6502105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+      },
+      "name" : "decrypt-pin-auth-v4",
+      "source" : "AuthenticationExchangeTests.testPINResponseIsDecryptedWithVersionSpecificDigestSecret"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei authentication exchange: tag 0x02 is duplicated",
+          "kind" : "malformedPacket"
+        }
+      },
+      "input" : {
+        "authVersion" : 3,
+        "encryptionMethod" : 0,
+        "payloadHex" : "0110041f231a000a8740aa47a4b11be3b35f02105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c02105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+      },
+      "name" : "decrypt-pin-rejects-duplicate-iv",
+      "source" : "AuthenticationExchangeTests.testPINResponseIsDecryptedWithVersionSpecificDigestSecret"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei authentication exchange: PIN decryption failed",
+          "kind" : "malformedPacket"
+        }
+      },
+      "input" : {
+        "authVersion" : 7,
+        "encryptionMethod" : 0,
+        "payloadHex" : "0110041f231a000a8740aa47a4b11be3b35f02105c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c"
+      },
+      "name" : "decrypt-pin-rejects-unknown-auth-version",
+      "source" : "HuaweiTransactionCrypto.decryptPIN auth-version guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "schema" : 1,
+  "suite" : "crypto.pin"
+}

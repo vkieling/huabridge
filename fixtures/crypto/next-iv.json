@@ -1,0 +1,76 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "ivHex" : "000102030405060708090a0b01020305",
+        "nextCounter" : 16909061
+      },
+      "input" : {
+        "counter" : 16909060,
+        "randomHex" : "000102030405060708090a0b",
+        "supportType" : 0
+      },
+      "name" : "counter-layout",
+      "source" : "TransactionCryptoTests.testCounterIVMatchesReferenceLayoutAndWraps"
+    },
+    {
+      "expected" : {
+        "ivHex" : "000102030405060708090a0b00000001",
+        "nextCounter" : 1
+      },
+      "input" : {
+        "counter" : 4294967295,
+        "randomHex" : "000102030405060708090a0b",
+        "supportType" : 0
+      },
+      "name" : "counter-wraps-to-one",
+      "source" : "TransactionCryptoTests.testCounterIVMatchesReferenceLayoutAndWraps"
+    },
+    {
+      "expected" : {
+        "ivHex" : "42424242424242424242424242424242",
+        "nextCounter" : 7
+      },
+      "input" : {
+        "counter" : 7,
+        "randomHex" : "42424242424242424242424242424242",
+        "supportType" : 4
+      },
+      "name" : "support-type-4-uses-raw-iv",
+      "source" : "HuaweiTransactionCrypto.nextIV supportType 0x04 branch"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The Huawei encryption IV has an invalid length.",
+          "kind" : "invalidIVLength"
+        }
+      },
+      "input" : {
+        "counter" : 1,
+        "randomLength" : 11,
+        "supportType" : 0
+      },
+      "name" : "rejects-short-counter-random",
+      "source" : "HuaweiTransactionCrypto.nextIV random-length guard"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The Huawei encryption IV has an invalid length.",
+          "kind" : "invalidIVLength"
+        }
+      },
+      "input" : {
+        "counter" : 1,
+        "randomLength" : 15,
+        "supportType" : 4
+      },
+      "name" : "rejects-short-support-type-4-random",
+      "source" : "HuaweiTransactionCrypto.nextIV random-length guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "schema" : 1,
+  "suite" : "crypto.next-iv"
+}

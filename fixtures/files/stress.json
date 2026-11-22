@@ -1,0 +1,147 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "bitmap" : 0,
+          "entries" : [
+            {
+              "accFlag" : 1,
+              "algorithm" : 7,
+              "cFlag" : 0,
+              "end" : 1700000060,
+              "endISO" : "2023-11-14T22:14:20Z",
+              "features" : [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "level" : 2,
+              "ppgFlag" : 1,
+              "score" : 55,
+              "start" : 1700000000,
+              "startISO" : "2023-11-14T22:13:20Z",
+              "type" : 0
+            }
+          ],
+          "fileSize" : 0,
+          "version" : 3
+        }
+      },
+      "input" : {
+        "fileHex" : "0000000000000000000000000003000000000000000000000000000000000000000000000000000000000000000000006553f1006553f13c00000007370200000101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "name" : "version-3-entry",
+      "source" : "DataReaderTests.testStressParserReadsVersion3Entries"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "bitmap" : 0,
+          "entries" : [
+            {
+              "accFlag" : 1,
+              "algorithm" : 7,
+              "cFlag" : 0,
+              "end" : 1700000060,
+              "endISO" : "2023-11-14T22:14:20Z",
+              "features" : [
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5,
+                -0.5
+              ],
+              "level" : 2,
+              "ppgFlag" : 1,
+              "score" : 55,
+              "start" : 1700000000,
+              "startISO" : "2023-11-14T22:13:20Z",
+              "type" : 0
+            },
+            {
+              "accFlag" : 1,
+              "algorithm" : 7,
+              "cFlag" : 0,
+              "end" : 1700000120,
+              "endISO" : "2023-11-14T22:15:20Z",
+              "features" : [
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5
+              ],
+              "level" : 2,
+              "ppgFlag" : 1,
+              "score" : 56,
+              "start" : 1700000060,
+              "startISO" : "2023-11-14T22:14:20Z",
+              "type" : 0
+            }
+          ],
+          "fileSize" : 0,
+          "version" : 3
+        }
+      },
+      "input" : {
+        "fileHex" : "0000000000000000000000000003000000000000000000000000000000000000000000000000000000000000000000006553f1006553f13c00000007370200000101000000bf000000bf000000bf000000bf000000bf000000bf000000bf000000bf000000bf000000bf000000bf000000bf6553f13c6553f178000000073802000001010000003f0000003f0000003f0000003f0000003f0000003f0000003f0000003f0000003f0000003f0000003f0000003f"
+      },
+      "name" : "version-3-multiple-entries-with-negative-features",
+      "source" : "HuaweiFileParsers.parseStress entries"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "bitmap" : 0,
+          "fileSize" : 0,
+          "note" : "only version 3 is parsed by Gadgetbridge",
+          "version" : 2
+        }
+      },
+      "input" : {
+        "fileHex" : "000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "name" : "version-2-is-not-parsed",
+      "source" : "HuaweiFileParsers.parseStress version guard"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "error" : "stress file is shorter than its header"
+        }
+      },
+      "input" : {
+        "fileHex" : "0000000000000000000000000000000000000000"
+      },
+      "name" : "short-file",
+      "source" : "HuaweiFileParsers.parseStress header guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/FileFixtures.swift",
+  "schema" : 1,
+  "suite" : "files.stress"
+}

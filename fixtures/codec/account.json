@@ -1,0 +1,95 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "fields" : [
+          {
+            "tag" : 1,
+            "valueHex" : "3132333435363738393031323334353637"
+          }
+        ],
+        "payloadHex" : "01113132333435363738393031323334353637"
+      },
+      "input" : {
+        "accountID" : "12345678901234567",
+        "supportsDiffAccountPairingOptimization" : false
+      },
+      "name" : "request-20-digit-without-optimization",
+      "source" : "AuthenticationAndAccountTests.testExtendedAccountCommandPreservesTwentyDigitHuaweiID"
+    },
+    {
+      "expected" : {
+        "fields" : [
+          {
+            "tag" : 1,
+            "valueHex" : "3132333435363738393031323334353637"
+          },
+          {
+            "tag" : 3,
+            "valueHex" : "01"
+          }
+        ],
+        "payloadHex" : "01113132333435363738393031323334353637030101"
+      },
+      "input" : {
+        "accountID" : "12345678901234567",
+        "supportsDiffAccountPairingOptimization" : true
+      },
+      "name" : "request-with-diff-account-optimization",
+      "source" : "AuthenticationAndAccountTests.testExtendedAccountCommandUsesSameAccountAndCapabilityGatedOptimization"
+    },
+    {
+      "expected" : {
+        "accountIDHex" : "3132333435363738393031323334353637383930",
+        "payloadHex" : "01143132333435363738393031323334353637383930"
+      },
+      "input" : {
+        "accountID" : "12345678901234567890",
+        "supportsDiffAccountPairingOptimization" : false
+      },
+      "name" : "request-preserves-twenty-digit-id",
+      "source" : "AuthenticationAndAccountTests.testExtendedAccountCommandPreservesTwentyDigitHuaweiID"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Huawei account ID must contain 1–64 ASCII decimal digits.",
+          "kind" : "invalidAccountID"
+        }
+      },
+      "input" : {
+        "accountID" : "account-id",
+        "supportsDiffAccountPairingOptimization" : false
+      },
+      "name" : "request-rejects-invalid-account-id",
+      "source" : "AuthenticationAndAccountTests.testExtendedAccountCommandRequiresBothCommandsAndValidID"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "The watch has not advertised both required account-pairing commands.",
+          "kind" : "unsupportedCapabilities"
+        }
+      },
+      "input" : {
+        "accountID" : "12345678901234567",
+        "supportsDiffAccountPairingOptimization" : false
+      },
+      "name" : "request-rejects-missing-account-switch-command",
+      "source" : "AuthenticationAndAccountTests.testExtendedAccountCommandRequiresBothCommandsAndValidID"
+    },
+    {
+      "expected" : {
+        "assessment" : "receivedButUnclassified"
+      },
+      "input" : {
+        "payloadHex" : ""
+      },
+      "name" : "response-is-unclassified",
+      "source" : "AuthenticationAndAccountTests.testAccountResponseIsNotMistakenForPositiveAcceptance"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CodecFixtures.swift",
+  "schema" : 1,
+  "suite" : "codec.account"
+}

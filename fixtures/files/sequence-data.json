@@ -1,0 +1,131 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "header" : {
+          "dataSize" : 116,
+          "dictID" : 700013,
+          "extraHex" : "0000000000000000000000000000000000000000",
+          "fileType" : 1,
+          "fileVersion" : 1
+        },
+        "records" : [
+          {
+            "dataVersion" : 1,
+            "detailsHex" : "100e0000060000000807000007000000",
+            "end" : 1700003600,
+            "start" : 1700000000,
+            "summaryHex" : "8122820f030429b95c7604010105046553f100820f030429b95abd040101050400000058",
+            "summaryType" : 2
+          }
+        ],
+        "sleepStages" : [
+          {
+            "minutes" : 60,
+            "start" : 1700000000,
+            "startISO" : "2023-11-14T22:13:20Z",
+            "status" : 6
+          },
+          {
+            "minutes" : 30,
+            "start" : 1700003600,
+            "startISO" : "2023-11-14T23:13:20Z",
+            "status" : 7
+          }
+        ],
+        "sleepSummary" : {
+          "fallAsleepTime" : 1700000000,
+          "fallAsleepTimeISO" : "2023-11-14T22:13:20Z",
+          "sleepScore" : 88
+        }
+      },
+      "input" : {
+        "fileHex" : "00000074000aae6d0001000100000000000000000000000000000000000000006553f1006553ff100102002400000010000000000000000000000000000000008122820f030429b95c7604010105046553f100820f030429b95abd040101050400000058100e0000060000000807000007000000"
+      },
+      "name" : "full-file-summary-and-stages",
+      "source" : "DataReaderTests.testSequenceFileParsesSleepSummaryAndStages"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "unmapped" : {
+            "700013999" : 7
+          }
+        }
+      },
+      "input" : {
+        "summaryHex" : "8111820f030429b95daf040101050400000007"
+      },
+      "name" : "summary-unknown-dictionary-id",
+      "source" : "HuaweiFileParsers.sleepSummary unknown ids"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "hrvDayToBaseline" : 1.5
+        }
+      },
+      "input" : {
+        "summaryHex" : "81158213030429b95d0004010605083ff8000000000000"
+      },
+      "name" : "summary-double-value",
+      "source" : "HuaweiFileParsers.sequenceValue type 6"
+    },
+    {
+      "expected" : {
+        "stages" : [
+          {
+            "minutes" : 180,
+            "start" : 1700000000,
+            "startISO" : "2023-11-14T22:13:20Z",
+            "status" : 6
+          },
+          {
+            "minutes" : 30,
+            "start" : 1700010800,
+            "startISO" : "2023-11-15T01:13:20Z",
+            "status" : 7
+          },
+          {
+            "minutes" : 1,
+            "start" : 1700012600,
+            "startISO" : "2023-11-15T01:43:20Z",
+            "status" : 6
+          }
+        ]
+      },
+      "input" : {
+        "detailsHex" : "100e000006000000201c00000600000008070000070000003c00000006000000",
+        "start" : 1700000000
+      },
+      "name" : "stages-merge-consecutive-same-status",
+      "source" : "HuaweiFileParsers.sleepStages merge rule; docs\/data\/sleep.md"
+    },
+    {
+      "expected" : {
+        "error" : {
+          "description" : "Malformed Huawei data: sequence file is shorter than its header",
+          "kind" : "malformed"
+        }
+      },
+      "input" : {
+        "fileHex" : "00000000000000000000"
+      },
+      "name" : "rejects-file-shorter-than-header",
+      "source" : "HuaweiFileParsers.parseSequence header guard"
+    },
+    {
+      "expected" : {
+        "recordCount" : 0
+      },
+      "input" : {
+        "fileHex" : "00000074000aae6d0001000100000000000000000000000000000000000000006553f1006553ff100102002400000010000000000000000000000000000000008122820f030429b95c7604010105046553f100820f030429b95abd040101050400000058100e00000600000008070000"
+      },
+      "name" : "truncated-detail-block-stops-at-last-complete-record",
+      "source" : "HuaweiFileParsers.parseSequence truncation guard"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/FileFixtures.swift",
+  "schema" : 1,
+  "suite" : "files.sequence-data"
+}

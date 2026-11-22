@@ -1,0 +1,93 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "buildLevel" : 2,
+          "buildType" : "user",
+          "height" : 450,
+          "osApiLevel" : 10,
+          "osVersion" : "5.1",
+          "screenShape" : "round",
+          "type" : 1,
+          "width" : 390
+        }
+      },
+      "input" : {
+        "responses" : {
+          "42\/6" : "8125822303010104010a0503352e310605726f756e6407020186080201c20901020a0475736572"
+        }
+      },
+      "name" : "parameters",
+      "source" : "HuaweiAppReader.parameters; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : [
+          {
+            "installTime" : 1700000000,
+            "name" : "One",
+            "package" : "com.example.one",
+            "packageType" : 1,
+            "size" : 4096,
+            "version" : "1.0.0",
+            "versionCode" : 256
+          },
+          {
+            "package" : "com.example.two",
+            "version" : "2.0.0"
+          }
+        ]
+      },
+      "input" : {
+        "responses" : {
+          "42\/3" : "814c8230030f636f6d2e6578616d706c652e6f6e650405312e302e3005040000100006034f6e6507046553f100090201000d01018218030f636f6d2e6578616d706c652e74776f0405322e302e30"
+        }
+      },
+      "name" : "installed-apps",
+      "source" : "HuaweiAppReader.installed; docs\/data\/other.md"
+    },
+    {
+      "expected" : {
+        "output" : {
+          "apps" : [
+            {
+              "installTime" : 1700000000,
+              "name" : "One",
+              "package" : "com.example.one",
+              "packageType" : 1,
+              "size" : 4096,
+              "version" : "1.0.0",
+              "versionCode" : 256
+            },
+            {
+              "package" : "com.example.two",
+              "version" : "2.0.0"
+            }
+          ],
+          "parameters" : {
+            "buildLevel" : 2,
+            "buildType" : "user",
+            "height" : 450,
+            "osApiLevel" : 10,
+            "osVersion" : "5.1",
+            "screenShape" : "round",
+            "type" : 1,
+            "width" : 390
+          }
+        }
+      },
+      "input" : {
+        "responses" : {
+          "42\/3" : "814c8230030f636f6d2e6578616d706c652e6f6e650405312e302e3005040000100006034f6e6507046553f100090201000d01018218030f636f6d2e6578616d706c652e74776f0405322e302e30",
+          "42\/6" : "8125822303010104010a0503352e310605726f756e6407020186080201c20901020a0475736572"
+        }
+      },
+      "name" : "read-parameters-and-apps",
+      "source" : "HuaweiAppReader.read; docs\/data\/other.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.apps"
+}

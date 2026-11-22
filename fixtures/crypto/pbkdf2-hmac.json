@@ -1,0 +1,58 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "challengeHex" : "eee39d7feeffd42997e5d64a5c3e8283f63f8aa8325d692c44bfffcef2147ff6",
+        "firstKeyHex" : "9e227bb70bf080e7eed3882976229e53",
+        "requestPayloadHex" : "0120eee39d7feeffd42997e5d64a5c3e8283f63f8aa8325d692c44bfffcef2147ff602120001101112131415161718191a1b1c1d1e1f030100"
+      },
+      "input" : {
+        "authAlgorithm" : 0,
+        "authMode" : 2,
+        "authVersion" : 1,
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "secretKeyHex" : "000102030405060708090a0b0c0d0e0f",
+        "serverNonceHex" : "000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "hichain-lite-hmac-auth-v1",
+      "source" : "AuthenticationAndAccountTests.testLegacyAuthenticationChallengeMatchesReferenceDigestAndVerifiesResponse (HiChain Lite HMAC branch)"
+    },
+    {
+      "expected" : {
+        "challengeHex" : "b1dfbeed123b100c216f95400e49a7e0ebea448ea11aa523e928ff7814f05ed5",
+        "firstKeyHex" : "4f0ac2a4b55fcc2429c51045d5b8a84d",
+        "requestPayloadHex" : "0120b1dfbeed123b100c216f95400e49a7e0ebea448ea11aa523e928ff7814f05ed502120001101112131415161718191a1b1c1d1e1f030101"
+      },
+      "input" : {
+        "authAlgorithm" : 1,
+        "authMode" : 2,
+        "authVersion" : 1,
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "secretKeyHex" : "000102030405060708090a0b0c0d0e0f",
+        "serverNonceHex" : "000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "hichain-lite-pbkdf2-auth-v1",
+      "source" : "AuthenticationAndAccountTests.testHiChainLitePBKDFChallengeMatchesReferenceVector"
+    },
+    {
+      "expected" : {
+        "challengeHex" : "2c3b10ed7e7c3be24b39c5b0bd37141a0feb29e097c9e53d63ed7ccea8a03794",
+        "firstKeyHex" : "92de398ac2bb559b07fc4d5a971ec132",
+        "requestPayloadHex" : "01202c3b10ed7e7c3be24b39c5b0bd37141a0feb29e097c9e53d63ed7ccea8a0379402120003101112131415161718191a1b1c1d1e1f030101"
+      },
+      "input" : {
+        "authAlgorithm" : 1,
+        "authMode" : 2,
+        "authVersion" : 3,
+        "clientNonceHex" : "101112131415161718191a1b1c1d1e1f",
+        "secretKeyHex" : "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "serverNonceHex" : "000102030405060708090a0b0c0d0e0f"
+      },
+      "name" : "hichain-lite-pbkdf2-auth-v3",
+      "source" : "HuaweiLegacyAuthentication.hiChainLiteDigest PBKDF2 branch for auth version 3"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/CryptoFixtures.swift",
+  "schema" : 1,
+  "suite" : "crypto.pbkdf2-hmac"
+}

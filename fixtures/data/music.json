@@ -1,0 +1,52 @@
+{
+  "cases" : [
+    {
+      "expected" : {
+        "output" : {
+          "capabilities" : {
+            "availableSpace" : 1048576,
+            "currentMusicCount" : 2,
+            "formatBits" : [
+              15
+            ],
+            "formats" : [
+              "mp3",
+              "aac",
+              "wav",
+              "flac"
+            ],
+            "maxMusicCount" : 100
+          },
+          "frameCount" : 1,
+          "playlists" : [
+            {
+              "frameCount" : 2,
+              "id" : 1,
+              "name" : "Favourites"
+            }
+          ],
+          "tracks" : [
+            {
+              "artist" : "Synthetic Artist",
+              "file" : "song001.mp3",
+              "index" : 0,
+              "title" : "Synthetic Song"
+            }
+          ]
+        }
+      },
+      "input" : {
+        "responses" : {
+          "37\/4" : "01010102040010000003010f0402006405020002",
+          "37\/5" : "0402000182348332040100050e53796e74686574696320536f6e67061053796e74686574696320417274697374070b736f6e673030312e6d7033",
+          "37\/6" : "81148212030101040a4661766f757269746573050102"
+        }
+      },
+      "name" : "read-capabilities-track-and-playlist",
+      "source" : "HuaweiMusicReader.read; docs\/data\/other.md"
+    }
+  ],
+  "generatedBy" : "macos\/Tests\/HuaweiFitCLITests\/FixtureExport\/DataFixtures.swift",
+  "schema" : 1,
+  "suite" : "data.music"
+}
