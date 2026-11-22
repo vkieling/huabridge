@@ -26,7 +26,15 @@ use tokio::process::{ChildStdin, ChildStdout};
 const FAKE_HELPER: &str = env!("CARGO_BIN_EXE_fake-helper");
 const ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
 
+/// Generous so a loaded machine (parallel builds) never trips the handshake.
 fn options() -> SpawnOptions {
+    SpawnOptions {
+        hello_timeout: Duration::from_secs(10),
+    }
+}
+
+/// Short timeout for the test that expects the handshake to time out.
+fn short_options() -> SpawnOptions {
     SpawnOptions {
         hello_timeout: Duration::from_millis(500),
     }
@@ -238,7 +246,7 @@ async fn a_remote_close_ends_the_transport_reads() {
 #[tokio::test]
 async fn a_missing_hello_times_out() {
     let (_directory, path) = helper_script(&["--no-hello"]);
-    let result = SwiftHelper::spawn_with(&path, options()).await;
+    let result = SwiftHelper::spawn_with(&path, short_options()).await;
     assert!(matches!(result, Err(TransportError::Timeout)));
 }
 
