@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+
+import type { MusicLibrary } from "../data/types";
+import { MUSIC_NOT_READ, musicUploadProblem } from "./music";
+
+function library(): MusicLibrary {
+  return {
+    tracks: [],
+    playlists: [],
+    formats: ["mp3", "wav", "aac"],
+    maxTracks: 100,
+    availableSpaceKb: 4_096,
+    frameCount: 0,
+    synced: true,
+    readAt: "2026-11-22T16:38:00+01:00",
+  };
+}
+
+describe("musicUploadProblem", () => {
+  it("names the supported formats when the extension is not one of them", () => {
+    expect(musicUploadProblem("track.ogg", 1_000, library())).toBe(
+      "This watch does not accept ogg files (supported: mp3, wav, aac)",
+    );
+  });
+
+  it("rejects a name without an extension and accepts any case", () => {
+    expect(musicUploadProblem("track", 1_000, library())).toBe(
+      "This watch does not accept files without an extension (supported: mp3, wav, aac)",
+    );
+    expect(musicUploadProblem("track.MP3", 1_000, library())).toBeNull();
+  });
+
+  it("rejects a file larger than the reported free space", () => {
+    const small = { ...library(), availableSpaceKb: 1 };
+    expect(musicUploadProblem("track.mp3", 1_025, small)).toBe(
+      "This file is 2 KB, larger than the watch's 1 KB of free space.",
+    );
+  });
+
+  it("rejects a full track list", () => {
+    const full = {
+      ...library(),
+      maxTracks: 1,
+      tracks: [{ index: 0, title: "Track", artist: "Artist", file: "track.mp3" }],
+    };
+    expect(musicUploadProblem("track.mp3", 1_000, full)).toBe(
+      "This watch already stores its maximum of 1 tracks.",
+    );
+  });
+
+  it("asks for a music sync before the capabilities are known", () => {
+    expect(musicUploadProblem("track.mp3", 1_000, { ...library(), synced: false })).toBe(
+      MUSIC_NOT_READ,
+    );
+  });
+});
