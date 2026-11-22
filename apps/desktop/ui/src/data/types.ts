@@ -399,6 +399,8 @@ export interface MusicUploadProgress {
   stage: "announced" | "identified" | "transferring" | "metadata" | "complete";
   sent: number;
   total: number;
+  /** Milliseconds since the upload started; the screen derives the KB/s rate from this. */
+  elapsedMs: number;
   /** 0–1. */
   fraction: number;
 }
