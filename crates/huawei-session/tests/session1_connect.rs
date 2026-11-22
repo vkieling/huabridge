@@ -9,7 +9,8 @@
 //! `violations()` must stay empty.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -22,15 +23,18 @@ use huawei_proto::policy::{Area, Intent};
 use huawei_session::account::Account;
 use huawei_session::clock::Clock;
 use huawei_session::connect::{
-    AccountResponse, BindConsent, ConnectError, ConnectOptions, ConnectStage, ProgressEvent,
-    SessionIntent,
+    AccountResponse, BindConsent, ConnectError, ConnectOptions, ConnectStage, PairAttemptFuture,
+    PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt, connect_with,
+    pair_recovering,
 };
 use huawei_session::credentials::{
-    CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
+    ClientIdentity, CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore,
+    PromotionEvidence,
 };
 use huawei_sim::engine::{DEFAULT_STORED_TOKEN, SimConfig};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_sim::{PeerState, Scenario};
+use huawei_transport::{DynTransport, TransportError};
 
 const ACCOUNT: &str = "12345678901234567890";
 const OTHER_ACCOUNT: &str = "98765432109876543210";
@@ -47,13 +51,24 @@ fn fit4_mode() -> AuthenticationMode {
 type RecordKey = (String, Option<String>);
 
 /// In-memory credential store, the stand-in for `FileCredentialStore` (the session must not depend
-/// on `huawei-store`).
+/// on `huawei-store`). `backups` records the labels the recovery asked for.
 #[derive(Default)]
-struct MemoryStore(Mutex<HashMap<RecordKey, Vec<u8>>>);
+struct MemoryStore {
+    records: Mutex<HashMap<RecordKey, Vec<u8>>>,
+    backups: Mutex<Vec<String>>,
+}
 
 impl MemoryStore {
     fn new() -> Self {
         Self::default()
+    }
+
+    fn snapshot(&self) -> HashMap<RecordKey, Vec<u8>> {
+        self.records.lock().expect("store lock").clone()
+    }
+
+    fn backups(&self) -> Vec<String> {
+        self.backups.lock().expect("backup lock").clone()
     }
 }
 
@@ -65,7 +80,7 @@ impl CredentialStore for MemoryStore {
     ) -> Result<Option<Vec<u8>>, CredentialError> {
         let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
         let guard = self
-            .0
+            .records
             .lock()
             .map_err(|_| CredentialError::Storage("poisoned".into()))?;
         Ok(guard.get(&key).cloned())
@@ -79,7 +94,7 @@ impl CredentialStore for MemoryStore {
     ) -> Result<(), CredentialError> {
         let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
         let mut guard = self
-            .0
+            .records
             .lock()
             .map_err(|_| CredentialError::Storage("poisoned".into()))?;
         guard.insert(key, value.to_vec());
@@ -93,11 +108,19 @@ impl CredentialStore for MemoryStore {
     ) -> Result<(), CredentialError> {
         let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
         let mut guard = self
-            .0
+            .records
             .lock()
             .map_err(|_| CredentialError::Storage("poisoned".into()))?;
         guard.remove(&key);
         Ok(())
+    }
+
+    fn backup(&self, label: &str) -> Result<Option<String>, CredentialError> {
+        self.backups
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?
+            .push(label.to_owned());
+        Ok(Some(format!("credentials.{label}.json")))
     }
 }
 
@@ -137,6 +160,37 @@ fn store_with_pending() -> MemoryStore {
     store
 }
 
+/// The saved identity every stale-pairing test checks survives a recovery.
+fn client_identity() -> ClientIdentity {
+    ClientIdentity::make(&[0x11, 0x22, 0x33], &(0..16_u8).collect::<Vec<_>>())
+        .expect("valid identity")
+}
+
+/// A store whose verified token the sim's bound watch does not hold: the watch forgot this Mac.
+fn store_with_stale_verified_token() -> MemoryStore {
+    let store = MemoryStore::new();
+    let lifecycle = CredentialLifecycle::new(&store);
+    lifecycle
+        .save_client_identity(&client_identity(), Some(SIM_ADDRESS))
+        .expect("save identity");
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(vec![0x11; 32]),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&fit4_mode()),
+        )
+        .expect("register pending");
+    lifecycle
+        .promote_pending(
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+        )
+        .expect("promote");
+    store
+}
+
 fn account() -> Account {
     Account::new(ACCOUNT).expect("valid account id")
 }
@@ -167,6 +221,33 @@ fn options(intent: SessionIntent) -> ConnectOptions<'static> {
     ConnectOptions::new(intent, clock())
         .with_device_address(SIM_ADDRESS)
         .with_timeout(Duration::from_secs(5))
+}
+
+/// The test's confirmed pair attempt, shared by `pair_recovering`'s two opens.
+struct TestPairConnect<'a> {
+    profile: &'a DeviceProfile,
+    store: &'a MemoryStore,
+    account: &'a Account,
+}
+
+impl PairConnect for TestPairConnect<'_> {
+    fn connect<'b>(
+        &'b mut self,
+        transport: DynTransport,
+        progress: &'b mut dyn ProgressSink,
+    ) -> PairAttemptFuture<'b> {
+        let options = ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_secs(5))
+            .with_progress(progress);
+        boxed_pair_attempt(connect_with(
+            transport,
+            self.profile,
+            self.store,
+            self.account,
+            options,
+        ))
+    }
 }
 
 #[tokio::test]
@@ -628,4 +709,265 @@ async fn a_data_request_goes_through_the_encrypted_channel() {
     assert!(information.product_model.is_some());
     assert!(watch.violations().is_empty());
     session.close().await;
+}
+
+#[tokio::test]
+async fn a_stale_verified_token_is_a_typed_rejection_on_fetch() {
+    let (transport, watch) = simulator(Scenario::Default, Intent::Fetch(Area::Capabilities));
+    let store = store_with_stale_verified_token();
+    let before = store.snapshot();
+    let error = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::Fetch(Area::Capabilities)),
+    )
+    .await
+    .expect_err("the watch rejects the stale token");
+
+    assert_eq!(
+        error,
+        ConnectError::StoredCredentialRejected {
+            stage: ConnectStage::Authenticating
+        }
+    );
+    // A read never repairs the store: same bytes, no backup, credential still verified.
+    assert_eq!(store.snapshot(), before);
+    assert!(store.backups().is_empty());
+    assert_eq!(
+        CredentialLifecycle::new(&store)
+            .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("verified"),
+        Some(AuthToken::new(vec![0x11; 32]))
+    );
+    assert_eq!(watch.state(), PeerState::Bound);
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn pair_backs_up_and_rebinds_a_watch_that_forgot_the_token() {
+    let store = store_with_stale_verified_token();
+    let handles = Arc::new(Mutex::new(Vec::<SimWatchHandle>::new()));
+    let opens = Arc::new(AtomicU32::new(0));
+    let handles_for_open = Arc::clone(&handles);
+    let opens_for_open = Arc::clone(&opens);
+    let mut open = move || {
+        let attempt = opens_for_open.fetch_add(1, Ordering::SeqCst) + 1;
+        // The first link is the bound watch that rejects us; the watch a reset leaves behind is
+        // unbound, which the simulator models with `first-bind`.
+        let scenario = if attempt == 1 {
+            Scenario::Default
+        } else {
+            Scenario::FirstBind
+        };
+        let handles = Arc::clone(&handles_for_open);
+        async move {
+            let (transport, handle) =
+                SimTransport::start(SimConfig::for_scenario(scenario).with_intent(Intent::Pair))?;
+            handles.lock().expect("handles").push(handle);
+            Ok(huawei_transport::boxed(transport))
+        }
+    };
+    let profile = DeviceProfile::watch_fit_4();
+    let account = account();
+    let mut progress = Vec::new();
+    let mut notices = Vec::new();
+    let mut attempt = TestPairConnect {
+        profile: &profile,
+        store: &store,
+        account: &account,
+    };
+    let mut announce = |message: &str| notices.push(message.to_owned());
+
+    let mut session = pair_recovering(
+        &mut open,
+        &store,
+        &account,
+        Some(SIM_ADDRESS),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
+    )
+    .await
+    .expect("the one rebind succeeds");
+
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert_eq!(store.backups(), vec!["stale".to_owned()]);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("backing up the old record"));
+    assert_eq!(session.pairing_intent_name(), "firstBind");
+    assert!(watch_is_bound(&handles, 1));
+    assert!(watch_is_bound(&handles, 0));
+
+    let lifecycle = CredentialLifecycle::new(&store);
+    let verified = lifecycle
+        .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+        .expect("verified")
+        .expect("a new verified credential");
+    assert_ne!(verified, AuthToken::new(vec![0x11; 32]));
+    assert_eq!(verified.as_bytes().len(), 32);
+    assert!(
+        lifecycle
+            .pending_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("pending")
+            .is_none()
+    );
+    assert_eq!(
+        lifecycle
+            .client_identity(Some(SIM_ADDRESS))
+            .expect("identity"),
+        Some(client_identity())
+    );
+
+    // The new token is the one this watch accepts: a following read reconnects with it.
+    let mut token = [0_u8; 32];
+    token.copy_from_slice(verified.as_bytes());
+    let config = SimConfig {
+        stored_token: token,
+        ..SimConfig::for_scenario(Scenario::Default)
+    }
+    .with_intent(Intent::Fetch(Area::Capabilities));
+    let (transport, follow_watch) = SimTransport::start(config).expect("start follow-up watch");
+    let mut follow = connect_with(
+        transport,
+        &profile,
+        &store,
+        &account,
+        options(SessionIntent::Fetch(Area::Capabilities)),
+    )
+    .await
+    .expect("reconnect with the new credential");
+    assert_eq!(follow.pairing_intent_name(), "reconnect");
+    assert!(follow_watch.violations().is_empty());
+    follow.close().await;
+    session.close().await;
+}
+
+fn watch_is_bound(handles: &Mutex<Vec<SimWatchHandle>>, index: usize) -> bool {
+    handles
+        .lock()
+        .expect("handles")
+        .get(index)
+        .is_some_and(|handle| handle.state() == PeerState::Bound)
+}
+
+#[tokio::test]
+async fn a_failed_rebind_ends_after_the_second_attempt() {
+    let store = store_with_stale_verified_token();
+    let opens = Arc::new(AtomicU32::new(0));
+    let opens_for_open = Arc::clone(&opens);
+    let mut open = move || {
+        let attempt = opens_for_open.fetch_add(1, Ordering::SeqCst) + 1;
+        async move {
+            if attempt == 1 {
+                let (transport, _watch) = SimTransport::start(
+                    SimConfig::for_scenario(Scenario::Default).with_intent(Intent::Pair),
+                )?;
+                Ok(huawei_transport::boxed(transport))
+            } else {
+                Err(TransportError::Failed("no second link".to_owned()))
+            }
+        }
+    };
+    let profile = DeviceProfile::watch_fit_4();
+    let account = account();
+    let mut progress = Vec::new();
+    let mut attempt = TestPairConnect {
+        profile: &profile,
+        store: &store,
+        account: &account,
+    };
+    let mut announce = |_message: &str| {};
+
+    let error = pair_recovering(
+        &mut open,
+        &store,
+        &account,
+        Some(SIM_ADDRESS),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
+    )
+    .await
+    .expect_err("the second open fails");
+
+    assert_eq!(
+        error,
+        ConnectError::Transport(TransportError::Failed("no second link".to_owned()))
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 2, "never a third attempt");
+    assert_eq!(store.backups(), vec!["stale".to_owned()]);
+    let lifecycle = CredentialLifecycle::new(&store);
+    assert!(
+        lifecycle
+            .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("verified")
+            .is_none()
+    );
+    assert!(
+        lifecycle
+            .pending_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("pending")
+            .is_none()
+    );
+    // The backup stays and the identity is untouched, so the next `pair` starts a first bind.
+    assert_eq!(
+        lifecycle
+            .client_identity(Some(SIM_ADDRESS))
+            .expect("identity"),
+        Some(client_identity())
+    );
+}
+
+#[tokio::test]
+async fn a_reconnect_timeout_never_backs_up_or_deletes() {
+    let store = store_with_verified();
+    let opens = Arc::new(AtomicU32::new(0));
+    let opens_for_open = Arc::clone(&opens);
+    let mut open = move || {
+        opens_for_open.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let (transport, _watch) = SimTransport::start(
+                SimConfig::for_scenario(Scenario::PhoneBusy).with_intent(Intent::Pair),
+            )?;
+            Ok(huawei_transport::boxed(transport))
+        }
+    };
+    let profile = DeviceProfile::watch_fit_4();
+    let account = account();
+    let mut progress = Vec::new();
+    let mut attempt = TestPairConnect {
+        profile: &profile,
+        store: &store,
+        account: &account,
+    };
+    let mut announce = |_message: &str| {};
+
+    let error = pair_recovering(
+        &mut open,
+        &store,
+        &account,
+        Some(SIM_ADDRESS),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
+    )
+    .await
+    .expect_err("the watch never answers");
+
+    assert_eq!(
+        error,
+        ConnectError::Timeout {
+            stage: ConnectStage::LinkParameters
+        }
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    assert!(store.backups().is_empty());
+    assert_eq!(
+        CredentialLifecycle::new(&store)
+            .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("verified"),
+        Some(AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()))
+    );
 }
