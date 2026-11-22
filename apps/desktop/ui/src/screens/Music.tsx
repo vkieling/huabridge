@@ -28,11 +28,11 @@ import {
 } from "../components/ui";
 import { IconClose } from "../components/icons";
 
-/** Free space in KB as a short `4.2 MB` or `820 KB` label. */
-function formatSpace(kilobytes: number | null): string {
-  if (kilobytes === null) return "Not reported";
-  if (kilobytes < 1_024) return `${formatInt(kilobytes)} KB`;
-  return `${formatFixed(kilobytes / 1_024, 1)} MB`;
+/** Free space in MB (the `25/04` tag `02` unit) as a short `4.1 GB` or `820 MB` label. */
+export function formatSpace(megabytes: number | null): string {
+  if (megabytes === null) return "Not reported";
+  if (megabytes < 1_024) return `${formatInt(megabytes)} MB`;
+  return `${formatFixed(megabytes / 1_024, 1)} GB`;
 }
 
 export default function Music() {
@@ -128,7 +128,7 @@ export default function Music() {
                   }
                 />
                 <Stat label="Playlists" value={formatInt(library.playlists.length)} sub="Stored lists" />
-                <Stat label="Free space" value={formatSpace(library.availableSpaceKb)} sub="Reported by the watch" />
+                <Stat label="Free space" value={formatSpace(library.availableSpaceMb)} sub="Reported by the watch" />
                 <Stat label="Track pages" value={formatInt(library.frameCount)} sub="Announced frame count" />
               </div>
               <div className="inline">

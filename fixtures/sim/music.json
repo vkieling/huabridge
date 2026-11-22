@@ -2,7 +2,7 @@
   "cases": [
     {
       "expected": {
-        "availableSpace": 1048576,
+        "availableSpace": 4198,
         "currentCount": 0,
         "formatBits": 15,
         "frameCount": 0,
@@ -29,7 +29,7 @@
           4
         ],
         "payloadsHex": [
-          "0102000002040010000003010f0402006405020000"
+          "0102000002040000106603010f0402006405020000"
         ],
         "services": [
           37

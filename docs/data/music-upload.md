@@ -27,6 +27,12 @@ Sources, all under
   channel count against the per-format restriction before it opens the upload
   (`HuaweiInstallHandler.checkMediaCompatibility`). An unsupported extension never reaches the
   watch.
+- The desktop adds a size check Gadgetbridge does not have: it refuses a file larger than the
+  reported music free space (`25/04` tag `02`) or a watch already at `maxMusicCount`. Tag `02` is
+  **megabytes**: Gadgetbridge prints it with `music_huawei_device_info`, "Watch storage: %2$d MB"
+  (`app/src/main/res/values/strings.xml`), and stores it as an `int`
+  (`HuaweiMusicUtils.MusicCapabilities.availableSpace`). Compare against
+  `availableSpace * 1024 * 1024` bytes, never against the raw value as bytes.
 
 ## Sequence
 

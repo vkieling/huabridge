@@ -34,7 +34,7 @@ const DEVICE: DeviceInfo = {
   serviceCount: 27,
   watchfaces: [],
   apps: [{ name: "Calendar", version: "1.0.4", sizeKb: 212 }],
-  music: { tracks: 0, playlists: [], availableSpaceKb: 0 },
+  music: { tracks: 0, playlists: [], availableSpaceMb: 0 },
   contacts: { supported: false, capacity: null },
   alarms: [],
   smartAlarmSupported: false,

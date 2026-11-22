@@ -317,8 +317,8 @@ export interface MusicLibrary {
   formats: string[];
   /** Maximum number of tracks the watch accepts. */
   maxTracks: number | null;
-  /** Free space in kilobytes, when reported. */
-  availableSpaceKb: number | null;
+  /** Free space in megabytes, when reported. The `25/04` tag `02` value is already in MB. */
+  availableSpaceMb: number | null;
   /** Number of track pages the watch announced. */
   frameCount: number;
   /** False means the music area was never read, not that the watch is empty. */
@@ -362,7 +362,7 @@ export interface DeviceInfo {
   serviceCount: number;
   watchfaces: WatchfaceInfo[];
   apps: WatchAppInfo[];
-  music: { tracks: number; playlists: { name: string; tracks: number }[]; availableSpaceKb: number };
+  music: { tracks: number; playlists: { name: string; tracks: number }[]; availableSpaceMb: number };
   contacts: { supported: boolean; capacity: number | null };
   alarms: AlarmInfo[];
   smartAlarmSupported: boolean;

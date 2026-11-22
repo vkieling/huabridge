@@ -580,8 +580,8 @@ export type MusicLibrary = {
 	formats: string[],
 	/**  Maximum number of tracks the watch accepts. */
 	maxTracks: number | null,
-	/**  Free space in kilobytes, when reported. */
-	availableSpaceKb: number | null,
+	/**  Free space in megabytes, when reported. The `25/04` tag `02` value is already in MB. */
+	availableSpaceMb: number | null,
 	/**  Number of track pages the watch announced. */
 	frameCount: number,
 	/**  Whether the music area has been read. False means "not synced", not "empty". */
@@ -596,8 +596,8 @@ export type MusicStorage = {
 	tracks: number,
 	/**  Playlists and their track counts. */
 	playlists: PlaylistInfo[],
-	/**  Free space in kilobytes. */
-	availableSpaceKb: number,
+	/**  Free space in megabytes, the `25/04` tag `02` unit. */
+	availableSpaceMb: number,
 };
 
 /**  One track stored on the watch. */

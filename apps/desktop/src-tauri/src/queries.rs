@@ -1146,7 +1146,7 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
         return Ok(MusicStorage {
             tracks: 0,
             playlists: Vec::new(),
-            available_space_kb: 0,
+            available_space_mb: 0,
         });
     };
     let read: MusicRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
@@ -1163,10 +1163,10 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
                 tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
             })
             .collect(),
-        available_space_kb: i64::try_from(
-            read.capabilities.available_space.unwrap_or_default() / 1024,
-        )
-        .unwrap_or_default(),
+        // The `25/04` tag `02` value is already megabytes, as Gadgetbridge's
+        // `music_huawei_device_info` string reads it.
+        available_space_mb: i64::try_from(read.capabilities.available_space.unwrap_or_default())
+            .unwrap_or_default(),
     })
 }
 
@@ -1186,7 +1186,7 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
             playlists: Vec::new(),
             formats: Vec::new(),
             max_tracks: None,
-            available_space_kb: None,
+            available_space_mb: None,
             frame_count: 0,
             synced: false,
             read_at,
@@ -1223,9 +1223,9 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
         max_tracks: capabilities
             .max_music_count
             .and_then(|value| i64::try_from(value).ok()),
-        available_space_kb: capabilities
+        available_space_mb: capabilities
             .available_space
-            .and_then(|value| i64::try_from(value / 1024).ok()),
+            .and_then(|value| i64::try_from(value).ok()),
         frame_count: i64::try_from(frame_count).unwrap_or(i64::MAX),
         synced: true,
         read_at,

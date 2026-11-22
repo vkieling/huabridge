@@ -70,7 +70,13 @@ pub const FORMAT_NAMES_BYTE2: [&str; 2] = ["amr", "imy"];
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicCapabilities {
-    /// Tag `02`: free space in bytes.
+    /// Tag `02`: free space in **megabytes**, not bytes.
+    ///
+    /// Gadgetbridge prints the raw value as megabytes with the `music_huawei_device_info` string,
+    /// "Watch storage: %2$d MB" (`app/src/main/res/values/strings.xml`, used by
+    /// `HuaweiMusicManager.onMusicInfoResponse`), and stores it as an `int` on
+    /// `HuaweiMusicUtils.MusicCapabilities.availableSpace`. The field keeps the wire value as read;
+    /// the JSON key stays `availableSpace` for the frozen fixtures.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available_space: Option<u64>,
     /// Tag `03`: the raw format bitmap bytes, one integer per byte.
