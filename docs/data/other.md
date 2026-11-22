@@ -40,7 +40,11 @@ the active one; the `current` flag identifies it.
 This is the music stored **on the watch**, not the phone's library or playback state.
 
 - `25/04`: capabilities `{ frameCount, availableSpace, format bits, maxMusicCount,
-  currentMusicCount }`. Format bits follow Gadgetbridge `HuaweiMusicUtils.parseFormatBits`: byte 0
+  currentMusicCount }`. `availableSpace` is **megabytes, not bytes**: Gadgetbridge prints the raw
+  `02` value with the `music_huawei_device_info` string, "Watch storage: %2$d MB"
+  (`app/src/main/res/values/strings.xml`), and keeps it as an `int`
+  (`HuaweiMusicUtils.MusicCapabilities.availableSpace`). A realistic Fit 4 value is four digits.
+  Format bits follow Gadgetbridge `HuaweiMusicUtils.parseFormatBits`: byte 0
   is `mp3, wav, aac, sbc, msbc, hwa, cvsd`, byte 1 is `pcm, ape, m4a, flac, opus, ogg, butt`, and
   byte 2 is `amr, imy`; parsing stops after the first byte whose high bit is clear.
 - `25/05`: paged track list. Request `01 = startFrame u16`, `04 = endIndex u16` (initially
