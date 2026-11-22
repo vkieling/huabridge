@@ -1,0 +1,302 @@
+/**
+ * The shell: a stone-tinted frame holding the 232px sidebar and the 48px top bar, with the work on
+ * a white sheet inset 8px from the window's right and bottom edges. On a phone the frame
+ * disappears, the sheet becomes the screen and the nav moves into a full-screen sheet.
+ */
+
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+
+import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
+import type { AppActions } from "../app-context";
+import { dataSource, errorMessage } from "../data";
+import type { AreaId, SyncProgress, SyncRun } from "../data/types";
+import { formatRelative } from "../data/format";
+import { keys } from "../lib/keys";
+import { useTheme } from "../lib/theme";
+import {
+  BrandMark,
+  IconClose,
+  IconMenu,
+  IconMoon,
+  IconPlug,
+  IconRefresh,
+  IconSliders,
+  IconSleep,
+  IconSun,
+  IconTerminal,
+  IconToday,
+  IconTrends,
+  IconWatch,
+  IconWorkouts,
+} from "./icons";
+import { SyncDialog } from "./SyncDialog";
+
+const NAV: { group: string; items: { to: string; label: string; icon: typeof IconToday; end?: boolean }[] }[] = [
+  {
+    group: "Health",
+    items: [
+      { to: "/", label: "Today", icon: IconToday, end: true },
+      { to: "/trends", label: "Trends", icon: IconTrends },
+      { to: "/sleep", label: "Sleep", icon: IconSleep },
+      { to: "/workouts", label: "Workouts", icon: IconWorkouts },
+    ],
+  },
+  {
+    group: "Watch",
+    items: [
+      { to: "/device", label: "Device", icon: IconWatch },
+      { to: "/settings", label: "Watch settings", icon: IconSliders },
+      { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal },
+      { to: "/connect", label: "Connect a watch", icon: IconPlug },
+    ],
+  },
+];
+
+const TITLES: { match: RegExp; title: string }[] = [
+  { match: /^\/$/, title: "Today" },
+  { match: /^\/trends/, title: "Trends" },
+  { match: /^\/sleep/, title: "Sleep" },
+  { match: /^\/workouts/, title: "Workouts" },
+  { match: /^\/device/, title: "Device" },
+  { match: /^\/settings/, title: "Watch settings" },
+  { match: /^\/diagnostics/, title: "Diagnostics" },
+  { match: /^\/connect/, title: "Connect a watch" },
+];
+
+export default function AppShell() {
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const { resolved, setTheme } = useTheme();
+  const [navOpen, setNavOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [progress, setProgress] = useState<SyncProgress | null>(null);
+  const [run, setRun] = useState<SyncRun | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  const connection = useQuery({
+    queryKey: keys.connection,
+    queryFn: () => dataSource.connection(),
+  });
+
+  const screenTitle = useMemo(
+    () => TITLES.find((entry) => entry.match.test(location.pathname))?.title ?? "Fit Reader",
+    [location.pathname],
+  );
+
+  useEffect(() => {
+    const sheet = document.querySelector(".sheet-scroll");
+    if (sheet instanceof HTMLElement) sheet.scrollTop = 0;
+  }, [location.pathname, location.search]);
+
+  useEffect(() => dataSource.onSyncProgress((next) => setProgress(next)), []);
+
+  const link = connection.data;
+  const now = dataSource.now();
+
+  async function startSync(areas: AreaId[]) {
+    setProgress(null);
+    setRun(null);
+    setSyncError(null);
+    setSyncOpen(true);
+    setSyncing(true);
+    try {
+      const result = await dataSource.startSync({
+        deviceId: link?.deviceId ?? "dev-fit4-01",
+        areas,
+        sinceDays: 7,
+      });
+      setRun(result);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["day"] }),
+        queryClient.invalidateQueries({ queryKey: ["series"] }),
+        queryClient.invalidateQueries({ queryKey: ["sleep-nights"] }),
+        queryClient.invalidateQueries({ queryKey: ["sleep-night"] }),
+        queryClient.invalidateQueries({ queryKey: ["workouts"] }),
+        queryClient.invalidateQueries({ queryKey: ["device"] }),
+        queryClient.invalidateQueries({ queryKey: ["sync-log"] }),
+      ]);
+    } catch (error) {
+      setSyncError(errorMessage(error));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  const actions = useMemo<AppActions>(
+    () => ({
+      openSync: (areas?: AreaId[]) => {
+        void startSync(areas ?? DEFAULT_SYNC_AREAS);
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [link?.deviceId],
+  );
+
+  const nav = (
+    <nav className="nav" aria-label="Screens">
+      {NAV.map((group) => (
+        <div key={group.group}>
+          <div className="nav-group">{group.group}</div>
+          {group.items.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) => (isActive ? "nav-item active" : "nav-item")}
+              onClick={() => setNavOpen(false)}
+            >
+              <item.icon />
+              {item.label}
+            </NavLink>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+
+  return (
+    <AppActionsContext.Provider value={actions}>
+      <a className="skip-link" href="#main">
+        Skip to the screen
+      </a>
+      <div className="app-frame">
+        <aside className="sidebar" aria-label="Fit Reader">
+          <div className="brand">
+            <div className="brand-mark">
+              <BrandMark />
+            </div>
+            <div>
+              <div className="brand-name">Fit Reader</div>
+              <div className="brand-scope">Watch Fit 4</div>
+            </div>
+          </div>
+          {nav}
+          <div className="sidebar-foot">
+            <div className="device-row">
+              <span
+                className="device-dot"
+                data-phase={link?.phase ?? "disconnected"}
+                aria-hidden
+              />
+              <div>
+                <div className="device-name">{link?.deviceName ?? "No watch"}</div>
+                <div className="device-meta">
+                  {link && link.phase === "connected"
+                    ? `Connected · ${link.batteryPercent ?? "—"}% · ${formatRelative(link.since, now)}`
+                    : link
+                      ? `${link.phase.charAt(0).toUpperCase()}${link.phase.slice(1)} · connect a watch to read it`
+                      : "Connect a watch to read it"}
+                </div>
+              </div>
+            </div>
+            <p className="sidebar-note">
+              Synthetic data · no watch is contacted. Reads only; writes are not supported for this model.
+            </p>
+          </div>
+        </aside>
+
+        <div className="work">
+          <header className="topbar">
+            <button
+              type="button"
+              className="icon-button menu-button"
+              aria-label="Open the screens menu"
+              onClick={() => setNavOpen(true)}
+            >
+              <IconMenu />
+            </button>
+            <span className="topbar-title">{screenTitle}</span>
+            <span className="topbar-spacer" />
+            <div className="topbar-group">
+              <span className="connection-pill" title={link?.detail ?? "No link"}>
+                <span className="device-dot" data-phase={link?.phase ?? "disconnected"} aria-hidden />
+                <span className="connection-label">
+                  {link?.phase
+                    ? `${link.phase.charAt(0).toUpperCase()}${link.phase.slice(1)}`
+                    : "Disconnected"}
+                </span>
+                {link?.batteryPercent !== null && link?.batteryPercent !== undefined ? (
+                  <b className="num">{link.batteryPercent}%</b>
+                ) : null}
+              </span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={resolved === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
+                onClick={() => setTheme(resolved === "dark" ? "light" : "dark")}
+              >
+                {resolved === "dark" ? <IconSun /> : <IconMoon />}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void startSync(DEFAULT_SYNC_AREAS)}
+                disabled={syncing}
+                aria-label={syncing ? "Syncing the watch" : "Sync the watch now"}
+              >
+                <IconRefresh className={syncing ? "spin" : undefined} />
+                <span className="btn-label">{syncing ? "Syncing" : "Sync now"}</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="sheet" id="main" tabIndex={-1}>
+            <div className="sheet-scroll">
+              <div className="page">
+                <Outlet />
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+
+      <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay" />
+          <Dialog.Content className="nav-sheet" aria-label="Screens">
+            <Dialog.Title className="sr-only">Screens</Dialog.Title>
+            <div className="spread">
+              <div className="brand">
+                <div className="brand-mark">
+                  <BrandMark />
+                </div>
+                <div>
+                  <div className="brand-name">Fit Reader</div>
+                  <div className="brand-scope">Watch Fit 4</div>
+                </div>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" className="icon-button" aria-label="Close the menu">
+                  <IconClose />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="sheet">{nav}</div>
+            <div className="small muted">
+              {link ? `${link.deviceName} · ${link.batteryPercent ?? "—"}% battery` : "No watch connected"}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <SyncDialog
+        open={syncOpen}
+        onClose={() => setSyncOpen(false)}
+        progress={progress}
+        run={run}
+        error={syncError}
+        busy={syncing}
+        onCancel={() => {
+          void dataSource.cancelSync().finally(() => {
+            setSyncing(false);
+            setSyncOpen(false);
+          });
+        }}
+      />
+    </AppActionsContext.Provider>
+  );
+}
