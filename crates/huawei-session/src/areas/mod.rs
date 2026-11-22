@@ -24,6 +24,7 @@ pub mod workouts;
 
 use chrono::{DateTime, Utc};
 use thiserror::Error;
+use tokio::time::Instant;
 
 use huawei_proto::codec::activity::ActivityError;
 use huawei_proto::codec::alarms::AlarmsError;
@@ -79,9 +80,15 @@ pub enum AreaError {
     /// The watch refused further commands on this connection (`0x000186A4`).
     ///
     /// The Swift fetcher avoids this by re-opening a connection per area; a reader that still sees
-    /// it lets [`crate::fetch`] reconnect once and retry.
+    /// it lets [`crate::fetch`] reconnect and resume.
     #[error("the watch refused more commands on this session (0x{0:08x})")]
     SessionTooLong(u32),
+    /// The live connection reached its voluntary time budget before the watch's own limit.
+    ///
+    /// Readers only raise this between indexed items, so the item already read stays in the resume
+    /// state and [`crate::fetch`] reconnects to continue from there.
+    #[error("the connection budget is spent; reconnecting")]
+    BudgetSpent,
     /// The watch answered a `0x7f` code other than `0x000186A0`.
     #[error("The watch rejected {request} (0x{code:08x}).")]
     Watch {
@@ -111,15 +118,38 @@ impl AreaError {
         matches!(self, Self::SessionTooLong(_))
     }
 
+    /// True when the failure means the connection is gone and a fresh one may continue the read.
+    ///
+    /// Long readers keep their completed items in a resume state, so [`crate::fetch`] can reconnect
+    /// and continue after a spent budget, a refused session or a broken link. A watch rejection or
+    /// a malformed reply is not resumable: reconnecting cannot change the answer.
+    #[must_use]
+    pub const fn is_resumable(&self) -> bool {
+        matches!(
+            self,
+            Self::SessionTooLong(_)
+                | Self::BudgetSpent
+                | Self::Channel(
+                    ChannelError::Timeout
+                        | ChannelError::Closed
+                        | ChannelError::EmptyRead
+                        | ChannelError::Transport(_)
+                )
+        )
+    }
+
     /// True when the failure is at the transport level: a broken link, a deadline or a refused
     /// session.
     ///
     /// The files area nests codec and file-transfer failures inside the matching sub-read, but a
-    /// transport failure costs the whole area (the link is gone); `fetch` may reconnect once for a
+    /// transport failure costs the whole area (the link is gone); `fetch` may reconnect for a
     /// refused session.
     #[must_use]
     pub const fn is_transport(&self) -> bool {
-        matches!(self, Self::Channel(_) | Self::SessionTooLong(_))
+        matches!(
+            self,
+            Self::Channel(_) | Self::SessionTooLong(_) | Self::BudgetSpent
+        )
     }
 }
 
@@ -269,13 +299,115 @@ pub(crate) fn iso(seconds: i64) -> String {
 /// Removes the ISO keys a failed sub-read cannot fill.
 ///
 /// Swift's `try?` swallows a failing pace/SpO2/section page and keeps the empty list; the same
-/// applies to a workout summary (`summaryError`). This helper keeps one error path readable.
-pub(crate) fn ignoring_session_too_long<T>(
+/// applies to a workout summary (`summaryError`) and a device/app parameter read. A failure that a
+/// fresh connection could avoid (`is_resumable`) still aborts the area so the orchestrator can
+/// reconnect; only the other failures become `Ok(None)`.
+pub(crate) fn ignoring_item_failure<T>(
     result: Result<T, AreaError>,
 ) -> Result<Option<T>, AreaError> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error) if error.is_session_too_long() => Err(error),
+        Err(error) if error.is_resumable() => Err(error),
         Err(_) => Ok(None),
+    }
+}
+
+/// Per-connection time budget for long readers.
+///
+/// The live Fit 4 ends a connection on its own after 26–30 s, so a reader can stop between two
+/// indexed requests while there is still time to reconnect and resume. `None` deadline means
+/// unlimited, which is what the offline tests and the simulator use.
+#[derive(Debug)]
+pub struct ConnectionBudget {
+    deadline: Option<Instant>,
+    completed: u32,
+}
+
+impl ConnectionBudget {
+    /// No deadline; the connection is limited only by the watch.
+    #[must_use]
+    pub const fn unlimited() -> Self {
+        Self {
+            deadline: None,
+            completed: 0,
+        }
+    }
+
+    /// A deadline measured on the same clock as [`tokio::time::Instant::now`].
+    #[must_use]
+    pub const fn until(deadline: Instant) -> Self {
+        Self {
+            deadline: Some(deadline),
+            completed: 0,
+        }
+    }
+
+    /// Call before each indexed request.
+    ///
+    /// # Errors
+    ///
+    /// [`AreaError::BudgetSpent`] when the deadline has passed and at least one request already
+    /// completed on this connection. The "at least one" rule guarantees that every connection
+    /// makes progress, even when the budget is zero.
+    pub fn check(&self) -> Result<(), AreaError> {
+        if let Some(deadline) = self.deadline
+            && self.completed > 0
+            && Instant::now() >= deadline
+        {
+            return Err(AreaError::BudgetSpent);
+        }
+        Ok(())
+    }
+
+    /// Call after each indexed request that got a reply (a success or a tolerated failure).
+    pub fn completed_one(&mut self) {
+        self.completed = self.completed.saturating_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use huawei_transport::TransportError;
+
+    fn watch_error() -> AreaError {
+        AreaError::Watch {
+            code: 0x0001_E079,
+            request: "17/16".to_owned(),
+        }
+    }
+
+    #[test]
+    fn resumable_errors_are_the_ones_a_fresh_connection_can_fix() {
+        assert!(AreaError::SessionTooLong(0x0001_86A4).is_resumable());
+        assert!(AreaError::BudgetSpent.is_resumable());
+        assert!(AreaError::Channel(ChannelError::Timeout).is_resumable());
+        assert!(AreaError::Channel(ChannelError::Closed).is_resumable());
+        assert!(AreaError::Channel(ChannelError::EmptyRead).is_resumable());
+        assert!(AreaError::Channel(ChannelError::Transport(TransportError::Closed)).is_resumable());
+        assert!(!watch_error().is_resumable());
+        assert!(!AreaError::Malformed("bad reply".to_owned()).is_resumable());
+        assert!(!AreaError::Unsupported("service 0x07".to_owned()).is_resumable());
+        assert!(AreaError::BudgetSpent.is_transport());
+    }
+
+    #[test]
+    fn ignoring_item_failure_keeps_link_loss_and_swallows_a_rejection() {
+        let timeout = ignoring_item_failure::<u8>(Err(AreaError::Channel(ChannelError::Timeout)));
+        assert!(matches!(
+            timeout,
+            Err(AreaError::Channel(ChannelError::Timeout))
+        ));
+        let closed = ignoring_item_failure::<u8>(Err(AreaError::Channel(ChannelError::Closed)));
+        assert!(matches!(
+            closed,
+            Err(AreaError::Channel(ChannelError::Closed))
+        ));
+        let budget = ignoring_item_failure::<u8>(Err(AreaError::BudgetSpent));
+        assert!(matches!(budget, Err(AreaError::BudgetSpent)));
+        let rejected = ignoring_item_failure::<u8>(Err(watch_error()));
+        assert!(matches!(rejected, Ok(None)));
+        let value = ignoring_item_failure(Ok(7_u8));
+        assert!(matches!(value, Ok(Some(7))));
     }
 }

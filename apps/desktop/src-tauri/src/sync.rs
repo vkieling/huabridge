@@ -90,7 +90,9 @@ pub async fn start_sync(
     let options = if demo {
         FetchOptions::new(window).with_pause(std::time::Duration::ZERO)
     } else {
-        FetchOptions::new(window).with_pause(LIVE_AREA_PAUSE)
+        FetchOptions::new(window)
+            .with_pause(LIVE_AREA_PAUSE)
+            .with_session_budget(Some(huawei_session::LIVE_SESSION_BUDGET))
     };
     let trace = Arc::new(TraceEmitter {
         state: Arc::clone(&state),

@@ -443,9 +443,12 @@ pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Resul
     let store = SampleStore::new(&args.out)?;
     let run_directory = store.make_run_directory(now)?;
 
-    let options = FetchOptions::new(window)
+    let mut options = FetchOptions::new(window)
         .with_workout_samples(!args.no_workout_samples)
         .with_ecg_samples(args.ecg_samples);
+    if !backend.is_sim() {
+        options = options.with_session_budget(Some(huawei_session::LIVE_SESSION_BUDGET));
+    }
     let mut opener = backend.opener(resolved.account.clone(), profile)?;
     let mut progress = StderrFetchProgress;
     let report = fetch_areas(&mut opener, &areas, &options, &mut progress).await;

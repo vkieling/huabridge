@@ -47,3 +47,9 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    then sends `cmd 2` data only if it has any. An ack alone is reported as `empty`.
 7. **PDR for an old workout** returned a `2C/01` reply without a file id; that workout reports a
    `pdrError` while its GPS still downloads.
+8. **A connection ends after about 26–30 s.** The limit is wall-clock, not a request count: live
+   runs on 2026-11-22 ended regardless of how fast requests were sent. Sometimes the in-flight
+   request is answered with `7F = 0x000186A4`; sometimes the watch just stops answering and the
+   request times out. `fetch` therefore gives each live connection a 22 s budget and resumes
+   `activity`, `sleep` and `workouts` on a fresh connection, continuing at the first item that was
+   not read.

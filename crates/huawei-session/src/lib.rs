@@ -23,5 +23,5 @@ pub use connect::{
 pub use credentials::{CredentialError, CredentialSlot, CredentialStore};
 pub use fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchReport, FetchWindow,
-    SessionOpener, fetch_all, fetch_areas,
+    LIVE_SESSION_BUDGET, SessionOpener, fetch_all, fetch_areas,
 };

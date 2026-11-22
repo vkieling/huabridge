@@ -74,8 +74,12 @@ Options:
 | `all` | — | every area above | — |
 
 Each area reports `error` (or `skipped`) independently; one failing area does not stop the rest.
-The watch starts rejecting commands after a long single session (`0x000186A4`), so `fetch` opens
-one authenticated connection per area with a short pause between them.
+The watch refuses commands after a long single session (`0x000186A4`) and also ends every
+authenticated connection on a wall-clock limit (26–30 s on the development Fit 4, see
+[fit4-observed.md](fit4-observed.md)), so `fetch` gives each connection a 22 s budget and the long
+areas (`activity`, `sleep`, `workouts`) reconnect and resume where the previous connection
+stopped. `fetch` still opens one authenticated connection per area with a short pause between
+them.
 See [fit4-observed.md](fit4-observed.md) for what the development Fit 4 actually returned, and
 the firmware-specific deviations found while testing.
 
