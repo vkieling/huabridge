@@ -691,6 +691,31 @@ mod tests {
             ]
         );
 
+        // Writing another slot keeps the Swift-written entries byte-for-byte.
+        let before = store.load_entries().expect("entries before");
+        store
+            .write(CredentialSlot::PeerAuthIdentity, None, b"peer")
+            .expect("write global slot");
+        let after = store.load_entries().expect("entries after");
+        assert_eq!(
+            after.get(&entry_key(
+                CredentialSlot::PersistentAuthCredential,
+                Some(address)
+            )),
+            before.get(&entry_key(
+                CredentialSlot::PersistentAuthCredential,
+                Some(address)
+            ))
+        );
+        assert_eq!(
+            after.get(&entry_key(CredentialSlot::ClientIdentity, Some(address))),
+            before.get(&entry_key(CredentialSlot::ClientIdentity, Some(address)))
+        );
+        assert_eq!(
+            after.get("peer-auth-identity").map(String::as_str),
+            Some(BASE64.encode(b"peer").as_str())
+        );
+
         // A record without `authenticationMode` stays readable.
         let legacy = r#"{"version":1,"accountFingerprint":"00","credential":"AQID"}"#;
         let decoded =

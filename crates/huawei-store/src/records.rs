@@ -2075,6 +2075,12 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM raw_files", [], |row| row.get(0))
             .expect("count");
         assert_eq!(files, 2);
+        assert!(
+            database
+                .raw_file(DEVICE, Area::Files, "missing.bin")
+                .expect("missing raw file")
+                .is_none()
+        );
         assert!(directory.path().join("raw").exists());
     }
 
@@ -2123,6 +2129,13 @@ mod tests {
                 .expect("other class")
                 .is_empty()
         );
+        assert_eq!(
+            database
+                .p2p_records(DEVICE, None)
+                .expect("all classes")
+                .len(),
+            1
+        );
 
         let payload = serde_json::json!({
             "parameters": {"width": 480, "height": 480},
@@ -2139,6 +2152,18 @@ mod tests {
         assert_eq!(snapshot.kind, SnapshotKind::Watchfaces);
         assert_eq!(snapshot.captured_at, 1_700_000_000);
         assert_eq!(snapshot.payload, payload);
+
+        let updated = serde_json::json!({"faces": []});
+        database
+            .upsert_snapshot(DEVICE, SnapshotKind::Watchfaces, 1_700_000_100, &updated)
+            .expect("replace snapshot");
+        let snapshot = database
+            .snapshot(DEVICE, SnapshotKind::Watchfaces)
+            .expect("read snapshot")
+            .expect("snapshot");
+        assert_eq!(snapshot.captured_at, 1_700_000_100);
+        assert_eq!(snapshot.payload, updated);
+
         assert!(
             database
                 .snapshot(DEVICE, SnapshotKind::Apps)
