@@ -920,7 +920,10 @@ async fn a_failed_stress_transfer_is_nested_and_keeps_the_completed_files() {
         files["sleep"]["sleeps"].as_array().map(Vec::len),
         Some(TRU_SLEEP_RECORD_COUNT)
     );
-    assert_eq!(files["stress"]["error"], "2C/01 response has no file id");
+    assert_eq!(
+        files["stress"]["error"],
+        "The watch rejected 2C/01 (0x0001e079)."
+    );
     assert!(files["stress"].get("entries").is_none());
     assert!(
         !files["workoutFiles"]

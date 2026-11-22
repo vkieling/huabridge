@@ -23,6 +23,12 @@
 //! `settings decide new vs old sync`: `01/31` bits `0x02` (TruSleep) and `0x04` (RRI). A failed
 //! settings read falls back to new sync, like the Swift `?? true`.
 //!
+//! Long reads resume across connections (lane RR2): [`read_resuming`] keeps every finished
+//! sub-read, the workout list and each finished GPS/PDR entry in a [`FilesResume`], so a live
+//! connection can end after the watch's 26–30 s limit and the next one continues with the next
+//! file. A file interrupted mid-transfer is downloaded again from the start (block-level resume is
+//! out of scope); it is only pushed into `raw_files` once complete.
+//!
 //! Raw bytes are returned alongside the parsed results ([`RawFile`]) so the CLI can store them
 //! verbatim; they are skipped in the JSON serialization.
 
@@ -44,7 +50,7 @@ use huawei_proto::parsers::pdr::{self, PdrTrack};
 use huawei_proto::parsers::sequence::{self, SleepStage, SleepSummary};
 use huawei_proto::parsers::stress::{self, StressEntry, StressParse};
 
-use super::{AreaError, ReaderOptions, epoch_seconds, iso};
+use super::{AreaError, ConnectionBudget, ReaderOptions, epoch_seconds, iso};
 use crate::areas::device::setting_related;
 use crate::channel::{ChannelError, EncryptedRequest};
 use crate::connect::AuthenticatedSession;
@@ -277,6 +283,61 @@ pub struct WorkoutFiles {
     pub pdr_error: Option<String>,
 }
 
+/// One workout file entry that is not finished yet.
+#[derive(Debug)]
+struct PartialWorkoutFiles {
+    /// The result entry under construction; `gps`/`gps_error` is filled first.
+    entry: WorkoutFiles,
+    /// True once the GPS file is done (downloaded or recorded as failed).
+    gps_done: bool,
+}
+
+/// Everything one files read has completed so far.
+///
+/// Every gated sub-read is stored once it finishes (a `skipped` marker when the gate is off), so a
+/// connection that ends mid-area leaves the completed work here. `current` holds the workout entry
+/// whose GPS file is done and whose PDR file is still pending.
+#[derive(Debug, Default)]
+pub struct FilesResume {
+    settings_done: bool,
+    sync_settings: Option<SettingRelated>,
+    sleep: Option<SubRead<LegacyOrDictionarySleep>>,
+    sleep_legacy: Option<SubRead<LegacySleep>>,
+    needs_legacy_sleep: bool,
+    stress: Option<SubRead<StressResult>>,
+    ecg: Option<SubRead<EcgFile>>,
+    numbers: Option<Vec<WorkoutNumbers>>,
+    workout_files: Vec<WorkoutFiles>,
+    workout_files_error: Option<String>,
+    current: Option<PartialWorkoutFiles>,
+}
+
+impl FilesResume {
+    /// Finished items, used by [`crate::fetch`] to detect progress between connections.
+    ///
+    /// Counts each finished sub-read (the settings read, sleep and its legacy fallback, stress,
+    /// ECG, the listed workout numbers), each finished workout entry and one for the current
+    /// entry once its GPS file is done.
+    #[must_use]
+    pub fn completed(&self) -> usize {
+        let mut completed = usize::from(self.settings_done)
+            + usize::from(self.sleep.is_some())
+            + usize::from(self.sleep_legacy.is_some())
+            + usize::from(self.stress.is_some())
+            + usize::from(self.ecg.is_some())
+            + usize::from(self.numbers.is_some())
+            + self.workout_files.len();
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|partial| partial.gps_done)
+        {
+            completed += 1;
+        }
+        completed
+    }
+}
+
 /// Reads the files areas inside the window.
 ///
 /// Port of `HuaweiFileReader.read(using:capabilities:options:)`
@@ -288,6 +349,9 @@ pub struct WorkoutFiles {
 /// list becomes `{"error": …}` under its key and the area still succeeds. Only a transport failure
 /// (link closed, deadline, session refused) stops the area. Raw bytes are appended to `raw_files`
 /// as soon as a transfer completes, before parsing, so a later failure never loses an earlier file.
+///
+/// This wrapper is one connection with no budget and no resume state; `fetch` uses
+/// [`read_resuming`].
 ///
 /// # Errors
 ///
@@ -301,6 +365,43 @@ pub async fn read(
     progress: &mut dyn FetchProgressSink,
     raw_files: &mut Vec<RawFile>,
 ) -> Result<FilesRead, AreaError> {
+    let mut state = FilesResume::default();
+    let mut budget = ConnectionBudget::unlimited();
+    read_resuming(
+        session,
+        window,
+        options,
+        numbers,
+        progress,
+        raw_files,
+        &mut state,
+        &mut budget,
+    )
+    .await
+}
+
+/// Reads (or continues reading) the files area, keeping every completed file in `state`.
+///
+/// Each connection skips whatever `state` already holds and checks `budget` before each file
+/// download, never inside one: a live GPS file took 2.5–6 s, so the orchestrator gives the files
+/// area a starting margin ([`crate::fetch::FILE_START_MARGIN`]). A resumable error returns before
+/// the next download; a file that was interrupted is downloaded again from the start.
+///
+/// # Errors
+///
+/// The same errors as [`read`]. A resumable error leaves the completed sub-reads, the workout list
+/// and the finished workout entries in `state`.
+#[allow(clippy::too_many_arguments)]
+pub async fn read_resuming(
+    session: &mut AuthenticatedSession,
+    window: &FetchWindow,
+    options: ReaderOptions,
+    numbers: Option<&[WorkoutNumbers]>,
+    progress: &mut dyn FetchProgressSink,
+    raw_files: &mut Vec<RawFile>,
+    state: &mut FilesResume,
+    budget: &mut ConnectionBudget,
+) -> Result<FilesRead, AreaError> {
     let capabilities = &session.capabilities().capabilities;
     let tru_sleep_supported = capabilities.supports_command(0x07, 0x16);
     let stress_supported = capabilities.supports_command(0x20, 0x09);
@@ -308,24 +409,16 @@ pub async fn read(
     let has_ecg = capabilities.has_bit(ExpandedCapability::ECG);
     let has_bed_time = capabilities.has_bit(ExpandedCapability::BED_TIME);
 
-    let mut result = FilesRead {
-        since: iso(window.since.timestamp()),
-        until: iso(window.until.timestamp()),
-        sync_settings: None,
-        sleep: SubRead::skipped("07/16 TruSleep is not advertised"),
-        sleep_legacy: None,
-        stress: SubRead::skipped("20/09 auto stress is not advertised"),
-        ecg: SubRead::skipped("expanded capability 106 (ECG) is not set"),
-        workout_files: SubRead::Parsed(Vec::new()),
-    };
-
-    match setting_related(session).await {
-        Ok(settings) => result.sync_settings = Some(settings),
-        Err(error) if error.is_transport() => return Err(error),
-        // The Swift reader's `try?`: new sync is the fallback.
-        Err(_) => {}
+    if !state.settings_done {
+        match setting_related(session).await {
+            Ok(settings) => state.sync_settings = Some(settings),
+            Err(error) if error.is_transport() => return Err(error),
+            // The Swift reader's `try?`: new sync is the fallback.
+            Err(_) => {}
+        }
+        state.settings_done = true;
     }
-    let new_rri_sync = result
+    let new_rri_sync = state
         .sync_settings
         .as_ref()
         .and_then(|settings| settings.rri_new_sync)
@@ -339,88 +432,135 @@ pub async fn read(
         };
 
         if tru_sleep_supported {
-            if has_dictionary_sleep {
-                let (sleep, legacy) =
-                    read_dictionary_sleep(&mut transfer, has_bed_time, progress, raw_files).await?;
-                result.sleep = sleep;
-                result.sleep_legacy = legacy;
-            } else {
-                result.sleep = read_legacy_sleep(&mut transfer, progress, raw_files)
-                    .await?
-                    .map_legacy();
+            if state.sleep.is_none() {
+                budget.check()?;
+                if has_dictionary_sleep {
+                    let (sleep, needs_legacy) =
+                        read_dictionary_sleep(&mut transfer, has_bed_time, progress, raw_files)
+                            .await?;
+                    state.sleep = Some(sleep);
+                    state.needs_legacy_sleep = needs_legacy;
+                } else {
+                    state.sleep = Some(
+                        read_legacy_sleep(&mut transfer, progress, raw_files)
+                            .await?
+                            .map_legacy(),
+                    );
+                }
+                budget.completed_one();
             }
+            if state.needs_legacy_sleep && state.sleep_legacy.is_none() {
+                budget.check()?;
+                state.sleep_legacy =
+                    Some(read_legacy_sleep(&mut transfer, progress, raw_files).await?);
+                budget.completed_one();
+            }
+        } else if state.sleep.is_none() {
+            state.sleep = Some(SubRead::skipped("07/16 TruSleep is not advertised"));
         }
 
         if stress_supported {
-            result.stress = if new_rri_sync {
-                read_stress_new(&mut transfer, progress, raw_files).await?
-            } else {
-                read_stress_legacy(&mut transfer, progress, raw_files).await?
-            };
+            if state.stress.is_none() {
+                budget.check()?;
+                state.stress = Some(if new_rri_sync {
+                    read_stress_new(&mut transfer, progress, raw_files).await?
+                } else {
+                    read_stress_legacy(&mut transfer, progress, raw_files).await?
+                });
+                budget.completed_one();
+            }
+        } else if state.stress.is_none() {
+            state.stress = Some(SubRead::skipped("20/09 auto stress is not advertised"));
         }
 
         if has_ecg {
-            result.ecg = read_ecg(&mut transfer, options, progress, raw_files).await?;
+            if state.ecg.is_none() {
+                budget.check()?;
+                state.ecg = Some(read_ecg(&mut transfer, options, progress, raw_files).await?);
+                budget.completed_one();
+            }
+        } else if state.ecg.is_none() {
+            state.ecg = Some(SubRead::skipped("expanded capability 106 (ECG) is not set"));
         }
     }
 
     // The files intent may send `17/07` (policy row from the Swift reader), so a standalone
     // `fetch files` lists the workouts on this same read-only connection.
-    let owned_numbers: Vec<WorkoutNumbers>;
-    let numbers: &[WorkoutNumbers] = match numbers {
-        Some(numbers) => numbers,
-        None => match super::workouts::number_list(session, window).await {
-            Ok(list) => {
-                owned_numbers = list;
-                &owned_numbers
-            }
-            Err(error) if error.is_transport() => return Err(error),
-            Err(error) => {
-                result.workout_files = SubRead::error(error.to_string());
-                return Ok(result);
-            }
-        },
-    };
+    if state.numbers.is_none() {
+        let listed = match numbers {
+            Some(numbers) => numbers.to_vec(),
+            None => match super::workouts::number_list(session, window).await {
+                Ok(list) => list,
+                Err(error) if error.is_transport() => return Err(error),
+                Err(error) => {
+                    state.workout_files_error = Some(error.to_string());
+                    return Ok(assemble(window, state));
+                }
+            },
+        };
+        state.numbers = Some(listed);
+    }
 
-    let mut transfer = Transfer {
-        session,
-        since: epoch_seconds(window.since),
-        until: epoch_seconds(window.until),
-    };
-    result.workout_files = match read_workout_files(
-        &mut transfer,
-        window.max_records,
-        numbers,
-        progress,
-        raw_files,
-    )
-    .await
-    {
-        Ok(list) => SubRead::Parsed(list),
-        Err(error) if error.is_transport() => return Err(error),
-        Err(error) => SubRead::error(error.to_string()),
-    };
-    Ok(result)
+    if state.workout_files_error.is_none() {
+        let mut transfer = Transfer {
+            session,
+            since: epoch_seconds(window.since),
+            until: epoch_seconds(window.until),
+        };
+        let numbers = state.numbers.clone().unwrap_or_default();
+        read_workout_files(
+            &mut transfer,
+            window.max_records,
+            &numbers,
+            progress,
+            raw_files,
+            state,
+            budget,
+        )
+        .await?;
+    }
+    Ok(assemble(window, state))
 }
 
-/// The dictionary TruSleep read, plus the legacy fallback when the dictionary is empty.
+/// Builds the result from the resume state; every gate has written its sub-read by now.
+fn assemble(window: &FetchWindow, state: &FilesResume) -> FilesRead {
+    FilesRead {
+        since: iso(window.since.timestamp()),
+        until: iso(window.until.timestamp()),
+        sync_settings: state.sync_settings.clone(),
+        sleep: state
+            .sleep
+            .clone()
+            .unwrap_or_else(|| SubRead::skipped("07/16 TruSleep is not advertised")),
+        sleep_legacy: state.sleep_legacy.clone(),
+        stress: state
+            .stress
+            .clone()
+            .unwrap_or_else(|| SubRead::skipped("20/09 auto stress is not advertised")),
+        ecg: state
+            .ecg
+            .clone()
+            .unwrap_or_else(|| SubRead::skipped("expanded capability 106 (ECG) is not set")),
+        workout_files: match &state.workout_files_error {
+            Some(error) => SubRead::error(error.clone()),
+            None => SubRead::Parsed(state.workout_files.clone()),
+        },
+    }
+}
+
+/// The dictionary TruSleep read, plus whether the legacy fallback is still needed.
 ///
 /// Port of `HuaweiFileReader.readDictionarySleep` and the `sleepLegacy` branch of
 /// `HuaweiFileReader.read` (`HuaweiFileReader.swift`): an "empty file"/"0 of" dictionary transfer
-/// leaves the dictionary's error in `sleep` and adds the legacy file as `sleepLegacy`. Any other
-/// non-transport failure becomes `sleep: {"error": …}`; a transport failure stops the area.
+/// leaves the dictionary's error in `sleep` and asks the caller to add the legacy file as
+/// `sleepLegacy`. Any other non-transport failure is returned as the dictionary's `error` and
+/// needs no fallback; a transport failure stops the area.
 async fn read_dictionary_sleep(
     transfer: &mut Transfer<'_>,
     has_bed_time: bool,
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
-) -> Result<
-    (
-        SubRead<LegacyOrDictionarySleep>,
-        Option<SubRead<LegacySleep>>,
-    ),
-    AreaError,
-> {
+) -> Result<(SubRead<LegacyOrDictionarySleep>, bool), AreaError> {
     let data = match transfer
         .download(
             "sequence_data",
@@ -433,10 +573,9 @@ async fn read_dictionary_sleep(
         Ok(data) => data,
         Err(error) if error.is_transport() => return Err(error),
         Err(AreaError::Transfer(error)) if is_empty_dictionary(&error) => {
-            let legacy = read_legacy_sleep(transfer, progress, raw).await?;
-            return Ok((SubRead::error(error.to_string()), Some(legacy)));
+            return Ok((SubRead::error(error.to_string()), true));
         }
-        Err(error) => return Ok((SubRead::error(error.to_string()), None)),
+        Err(error) => return Ok((SubRead::error(error.to_string()), false)),
     };
     raw.push(RawFile {
         name: "sequence_data.bin".to_owned(),
@@ -446,7 +585,7 @@ async fn read_dictionary_sleep(
     let parsed = match sequence::parse_sequence(&data) {
         Ok(parsed) => parsed,
         Err(error) => {
-            return Ok((SubRead::error(AreaError::from(error).to_string()), None));
+            return Ok((SubRead::error(AreaError::from(error).to_string()), false));
         }
     };
     let nights = (|| -> Result<Vec<DictionarySleepNight>, AreaError> {
@@ -478,7 +617,7 @@ async fn read_dictionary_sleep(
     let sleeps = match nights {
         Ok(sleeps) => sleeps,
         Err(error) if error.is_transport() => return Err(error),
-        Err(error) => return Ok((SubRead::error(error.to_string()), None)),
+        Err(error) => return Ok((SubRead::error(error.to_string()), false)),
     };
 
     Ok((
@@ -492,7 +631,7 @@ async fn read_dictionary_sleep(
             },
             sleeps,
         })),
-        None,
+        false,
     ))
 }
 
@@ -651,43 +790,65 @@ async fn read_ecg(
 ///
 /// Port of `HuaweiFileReader.readWorkoutFiles`
 /// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`). A failed file is reported in its
-/// `gpsError`/`pdrError` entry so the other suffix still downloads (Fit 4 quirk 7).
+/// `gpsError`/`pdrError` entry so the other suffix still downloads (Fit 4 quirk 7). Finished
+/// entries stay in `state`; a resumable error leaves the current entry at the file that failed.
+#[allow(clippy::too_many_arguments)]
 async fn read_workout_files(
     transfer: &mut Transfer<'_>,
     max_records: usize,
     numbers: &[WorkoutNumbers],
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
-) -> Result<Vec<WorkoutFiles>, AreaError> {
-    let mut result = Vec::new();
-    for workout in numbers
+    state: &mut FilesResume,
+    budget: &mut ConnectionBudget,
+) -> Result<(), AreaError> {
+    let targets: Vec<i64> = numbers
         .iter()
         .take(max_records)
         .filter(|workout| workout.has_trajectories)
-    {
-        let mut entry = WorkoutFiles {
-            workout_number: workout.number,
-            gps: None,
-            gps_error: None,
-            pdr: None,
-            pdr_error: None,
-        };
-        let gps_name = format!("{}_gps.bin", workout.number);
-        match transfer
-            .download(&gps_name, FileType::Gps, 0, progress)
-            .await
-        {
-            Ok(data) => {
-                raw.push(RawFile {
-                    name: gps_name.clone(),
-                    data: data.clone(),
-                });
-                entry.gps = Some(gps::parse(&data));
-            }
-            Err(error) if error.is_transport() => return Err(error),
-            Err(error) => entry.gps_error = Some(error.to_string()),
+        .map(|workout| workout.number)
+        .collect();
+    while state.workout_files.len() + usize::from(state.current.is_some()) < targets.len() {
+        if state.current.is_none() {
+            let number = targets[state.workout_files.len()];
+            state.current = Some(PartialWorkoutFiles {
+                entry: WorkoutFiles {
+                    workout_number: number,
+                    gps: None,
+                    gps_error: None,
+                    pdr: None,
+                    pdr_error: None,
+                },
+                gps_done: false,
+            });
         }
-        let pdr_name = format!("{}_pdr.bin", workout.number);
+        let Some(partial) = state.current.as_mut() else {
+            return Err(AreaError::Malformed(
+                "files resume state disappeared".to_owned(),
+            ));
+        };
+        if !partial.gps_done {
+            budget.check()?;
+            let gps_name = format!("{}_gps.bin", partial.entry.workout_number);
+            match transfer
+                .download(&gps_name, FileType::Gps, 0, progress)
+                .await
+            {
+                Ok(data) => {
+                    raw.push(RawFile {
+                        name: gps_name.clone(),
+                        data: data.clone(),
+                    });
+                    partial.entry.gps = Some(gps::parse(&data));
+                }
+                Err(error) if error.is_resumable() => return Err(error),
+                Err(error) => partial.entry.gps_error = Some(error.to_string()),
+            }
+            partial.gps_done = true;
+            budget.completed_one();
+        }
+        budget.check()?;
+        let pdr_name = format!("{}_pdr.bin", partial.entry.workout_number);
         match transfer
             .download(&pdr_name, FileType::Pdr, 0, progress)
             .await
@@ -697,14 +858,17 @@ async fn read_workout_files(
                     name: pdr_name.clone(),
                     data: data.clone(),
                 });
-                entry.pdr = Some(pdr::parse(&data));
+                partial.entry.pdr = Some(pdr::parse(&data));
             }
-            Err(error) if error.is_transport() => return Err(error),
-            Err(error) => entry.pdr_error = Some(error.to_string()),
+            Err(error) if error.is_resumable() => return Err(error),
+            Err(error) => partial.entry.pdr_error = Some(error.to_string()),
         }
-        result.push(entry);
+        budget.completed_one();
+        if let Some(partial) = state.current.take() {
+            state.workout_files.push(partial.entry);
+        }
     }
-    Ok(result)
+    Ok(())
 }
 
 /// One connection's file transfers.
@@ -791,12 +955,24 @@ impl Transfer<'_> {
                 }
                 let message = match self.session.channel_mut().read_message(remaining).await {
                     Ok(message) => message,
-                    Err(ChannelError::Timeout) => break,
+                    Err(ChannelError::Timeout) => {
+                        // Nothing arrived for this block: the connection stopped answering (the
+                        // watch's per-connection limit), so the next connection retries the file.
+                        if reassembly.received() == before {
+                            return Err(AreaError::Channel(ChannelError::Timeout));
+                        }
+                        break;
+                    }
                     Err(error) => return Err(AreaError::Channel(error)),
                 };
                 if message.service != file_transfer::SERVICE_NEW_SYNC
                     || message.command != file_transfer::COMMAND_DATA
                 {
+                    // A rejected block request arrives as a TLV reply, not a `2C/05` push.
+                    file_transfer::check_reply_error(
+                        &message.payload,
+                        &format!("2C/{:02x}", message.command),
+                    )?;
                     continue;
                 }
                 // Every push restarts the inactivity timeout in Gadgetbridge.
@@ -903,12 +1079,23 @@ impl Transfer<'_> {
                     }
                     let message = match self.session.channel_mut().read_message(remaining).await {
                         Ok(message) => message,
-                        Err(ChannelError::Timeout) => break,
+                        Err(ChannelError::Timeout) => {
+                            // Nothing arrived for this block: the connection stopped answering.
+                            if reassembly.received() == before {
+                                return Err(AreaError::Channel(ChannelError::Timeout));
+                            }
+                            break;
+                        }
                         Err(error) => return Err(AreaError::Channel(error)),
                     };
                     if message.service != file_transfer::SERVICE_OLD_SYNC
                         || message.command != file_transfer::COMMAND_DATA
                     {
+                        // The `0A/04` acknowledgement is a TLV reply; a rejection is resumable.
+                        file_transfer::check_reply_error(
+                            &message.payload,
+                            &format!("0A/{:02x}", message.command),
+                        )?;
                         continue;
                     }
                     deadline = Instant::now() + timeout;

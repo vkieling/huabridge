@@ -105,7 +105,7 @@ pub enum AreaError {
     Channel(#[from] ChannelError),
     /// A `2C`/`0A` file transfer failed.
     #[error(transparent)]
-    Transfer(#[from] FileTransferError),
+    Transfer(FileTransferError),
     /// The P2P exchange failed.
     #[error(transparent)]
     P2p(#[from] P2pError),
@@ -228,6 +228,20 @@ impl From<ContactsError> for AreaError {
 impl From<SequenceError> for AreaError {
     fn from(error: SequenceError) -> Self {
         Self::Malformed(error.to_string())
+    }
+}
+
+impl From<FileTransferError> for AreaError {
+    /// Maps a `7f` refusal to the session signal and keeps every other file failure typed.
+    ///
+    /// The Fit 4 answers the first request after its connection limit with
+    /// `7f = 0x000186A4`, which arrives here as [`FileTransferError::WatchError`]. Classifying it
+    /// makes the files area resumable on a fresh connection instead of reporting a sub-read error.
+    fn from(error: FileTransferError) -> Self {
+        match error {
+            FileTransferError::WatchError { code, request } => classify(code, request),
+            other => Self::Transfer(other),
+        }
     }
 }
 
