@@ -72,7 +72,10 @@ impl DeviceProfile {
         DeviceProfile {
             id: "watch-fit-4".to_owned(),
             display_name: "HUAWEI WATCH FIT 4".to_owned(),
-            name_patterns: vec!["HUAWEI WATCH FIT 4-".to_owned(), "HUAWEI WATCH FIT 4 PRO-".to_owned()],
+            name_patterns: vec![
+                "HUAWEI WATCH FIT 4-".to_owned(),
+                "HUAWEI WATCH FIT 4 PRO-".to_owned(),
+            ],
             transport: TransportKind::Classic,
             auth_hint: AuthHint::HiChainClassic,
             quirks: Quirks::WATCH_FIT_4,
