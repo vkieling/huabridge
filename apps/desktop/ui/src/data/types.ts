@@ -387,6 +387,35 @@ export interface CapabilityReport {
   readAt: IsoInstant;
 }
 
+/** Progress of one music upload. */
+export interface MusicUploadProgress {
+  stage: "announced" | "identified" | "transferring" | "metadata" | "complete";
+  sent: number;
+  total: number;
+  /** 0–1. */
+  fraction: number;
+}
+
+/** What the file picker sends to the upload command. */
+export interface MusicUploadRequest {
+  fileName: string;
+  data: Uint8Array;
+  title: string;
+  artist: string;
+  /** True only after the confirmation dialog. */
+  confirmed: boolean;
+}
+
+/** What one finished music upload did. */
+export interface MusicUploadResult {
+  fileName: string;
+  title: string;
+  artist: string;
+  fileId: number;
+  songIndex: number | null;
+  bytesSent: number;
+}
+
 /* -------------------------------------------------------------------- sync */
 
 export type AreaState = "pending" | "running" | "done" | "failed" | "skipped";

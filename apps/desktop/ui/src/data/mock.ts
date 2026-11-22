@@ -35,6 +35,8 @@ import type {
   IsoInstant,
   MetricId,
   MusicLibrary,
+  MusicUploadProgress,
+  MusicUploadRequest,
   PairOutcome,
   PairProgress,
   RangeKey,
@@ -1279,6 +1281,31 @@ export const mockSource: DataSource = {
       };
     }
     return MUSIC;
+  },
+
+  async uploadMusic(request: MusicUploadRequest, onProgress: (progress: MusicUploadProgress) => void) {
+    failIfAsked("The music upload");
+    const total = request.data.length;
+    const stages: MusicUploadProgress[] = [
+      { stage: "announced", sent: 0, total, fraction: 0 },
+      { stage: "identified", sent: 0, total, fraction: 0.02 },
+      { stage: "metadata", sent: 0, total, fraction: 0.04 },
+      { stage: "transferring", sent: Math.round(total / 2), total, fraction: 0.52 },
+      { stage: "transferring", sent: total, total, fraction: 1 },
+      { stage: "complete", sent: total, total, fraction: 1 },
+    ];
+    for (const stage of stages) {
+      onProgress(stage);
+      await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 900 : 220));
+    }
+    return {
+      fileName: request.fileName,
+      title: request.title,
+      artist: request.artist,
+      fileId: 1,
+      songIndex: 1,
+      bytesSent: total,
+    };
   },
 
   async traceEvents(afterSeq) {

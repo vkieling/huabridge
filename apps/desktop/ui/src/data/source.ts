@@ -18,6 +18,9 @@ import type {
   MetricId,
   MetricSeries,
   MusicLibrary,
+  MusicUploadProgress,
+  MusicUploadRequest,
+  MusicUploadResult,
   PairOutcome,
   PairProgress,
   RangeKey,
@@ -72,6 +75,14 @@ export interface DataSource {
   capabilities(): Promise<CapabilityReport>;
   /** Stored music: capabilities, tracks and playlists. */
   music(): Promise<MusicLibrary>;
+  /**
+   * Uploads one music file. A real watch needs `request.confirmed`; the simulator does not.
+   * Progress arrives through `onProgress`, the result after the watch's completion step.
+   */
+  uploadMusic(
+    request: MusicUploadRequest,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ): Promise<MusicUploadResult>;
 
   /* diagnostics */
   traceEvents(afterSeq: number): Promise<TraceEvent[]>;

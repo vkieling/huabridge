@@ -1,16 +1,20 @@
 /**
  * Music: what the watch stores, not the phone's library.
  *
- * The screen is read-only: it prints the capabilities the watch advertises, the playlists with
- * their track counts, and the tracks themselves. When the music area has never been read, the empty
- * state offers the sync instead of pretending the watch is empty.
+ * The screen lists the capabilities, playlists and tracks, and offers one file for upload. Upload
+ * is the only write path in this build: it asks for confirmation, shows the watch-driven progress
+ * and is disabled while one transfer is running. The simulator needs no credential; a real watch
+ * is never contacted by the offline gate.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatFixed, formatInt, formatRelative } from "../data/format";
+import type { MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
 import {
   EmptyState,
@@ -22,6 +26,7 @@ import {
   Pill,
   Stat,
 } from "../components/ui";
+import { IconClose } from "../components/icons";
 
 /** Free space in KB as a short `4.2 MB` or `820 KB` label. */
 function formatSpace(kilobytes: number | null): string {
@@ -83,6 +88,9 @@ export default function Music() {
             playlists and track list; it changes nothing on the watch.
           </EmptyState>
         </Panel>
+        <div className="section">
+          <UploadPanel />
+        </div>
       </>
     );
   }
@@ -185,6 +193,261 @@ export default function Music() {
           </div>
         </Panel>
       </div>
+
+      <div className="section">
+        <UploadPanel />
+      </div>
     </>
+  );
+}
+
+/** One file chosen in the picker, with the metadata the watch will store. */
+interface ChosenTrack {
+  name: string;
+  bytes: Uint8Array;
+  title: string;
+  artist: string;
+}
+
+const STAGE_LABEL: Record<MusicUploadProgress["stage"], string> = {
+  announced: "File announced",
+  identified: "File id and hash accepted",
+  metadata: "Title and artist sent",
+  transferring: "Sending the audio",
+  complete: "Watch confirmed the upload",
+};
+
+function titleFromName(name: string): string {
+  const withoutExtension = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
+  return withoutExtension.replace(/[_-]+/g, " ").trim() || name;
+}
+
+/**
+ * The upload control: pick one audio file, confirm, then show the watch-driven progress.
+ *
+ * The picker passes bytes because this app has no Tauri dialog plugin; the file-name argument is
+ * the name the watch will store and ask back in `25/09`.
+ */
+function UploadPanel() {
+  const queryClient = useQueryClient();
+  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [chosen, setChosen] = useState<ChosenTrack | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<MusicUploadProgress | null>(null);
+  const [result, setResult] = useState<MusicUploadResult | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  async function choose(file: File | undefined) {
+    setResult(null);
+    setFailure(null);
+    setProgress(null);
+    if (!file) {
+      setChosen(null);
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    setChosen({
+      name: file.name,
+      bytes,
+      title: titleFromName(file.name),
+      artist: "Unknown artist",
+    });
+  }
+
+  async function upload(track: ChosenTrack) {
+    setConfirmOpen(false);
+    setUploading(true);
+    setFailure(null);
+    setResult(null);
+    setProgress({ stage: "announced", sent: 0, total: track.bytes.length, fraction: 0 });
+    try {
+      const outcome = await dataSource.uploadMusic(
+        {
+          fileName: track.name,
+          data: track.bytes,
+          title: track.title.trim(),
+          artist: track.artist.trim(),
+          confirmed: true,
+        },
+        setProgress,
+      );
+      setResult(outcome);
+      setChosen(null);
+      if (fileInput.current) fileInput.current.value = "";
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: keys.music }),
+        queryClient.invalidateQueries({ queryKey: keys.device }),
+      ]);
+    } catch (error) {
+      setFailure(errorMessage(error));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  const fraction = progress?.fraction ?? 0;
+  const demoOn = demo.data?.enabled === true;
+
+  return (
+    <Panel
+      title="Upload music"
+      note="One audio file at a time. The watch asks for the title, artist and chunks; it confirms the finish."
+    >
+      {chosen ? (
+        <div className="stack-sm">
+          <div className="spread">
+            <div>
+              <div className="list-title">{chosen.name}</div>
+              <div className="list-sub">
+                {formatInt(chosen.bytes.length)} bytes · {chosen.title}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setChosen(null);
+                setResult(null);
+                if (fileInput.current) fileInput.current.value = "";
+              }}
+              disabled={uploading}
+            >
+              Remove
+            </button>
+          </div>
+          <div className="row cols-1-1">
+            <label className="settings-field-label" htmlFor="music-title">
+              Title
+              <input
+                id="music-title"
+                className="input"
+                value={chosen.title}
+                onChange={(event) => setChosen({ ...chosen, title: event.target.value })}
+                disabled={uploading}
+              />
+            </label>
+            <label className="settings-field-label" htmlFor="music-artist">
+              Artist
+              <input
+                id="music-artist"
+                className="input"
+                value={chosen.artist}
+                onChange={(event) => setChosen({ ...chosen, artist: event.target.value })}
+                disabled={uploading}
+              />
+            </label>
+          </div>
+          <div className="inline">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setConfirmOpen(true)}
+              disabled={uploading || chosen.title.trim() === "" || chosen.artist.trim() === ""}
+            >
+              {uploading ? "Uploading" : "Upload to the watch"}
+            </button>
+            <span className="small muted">Nothing is sent until you confirm.</span>
+          </div>
+        </div>
+      ) : (
+        <div className="stack-sm">
+          <input
+            ref={fileInput}
+            className="input"
+            type="file"
+            accept="audio/*"
+            aria-label="Choose a music file"
+            onChange={(event) => void choose(event.target.files?.[0])}
+            disabled={uploading}
+          />
+          <p className="small muted">
+            The watch stores its own copy. The file never leaves this machine except over Bluetooth
+            to the watch (or to the simulator in demo mode).
+          </p>
+        </div>
+      )}
+
+      {uploading || progress ? (
+        <div style={{ marginTop: 14 }}>
+          <div className="spread small muted" style={{ marginBottom: 4 }}>
+            <span>{progress ? STAGE_LABEL[progress.stage] : "Starting"}</span>
+            <span>
+              {formatInt(progress?.sent ?? 0)} / {formatInt(progress?.total ?? chosen?.bytes.length ?? 0)}
+            </span>
+          </div>
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(fraction * 100)}
+            aria-label="Music upload progress"
+          >
+            <div className="progress-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
+          </div>
+        </div>
+      ) : null}
+
+      {failure ? (
+        <p className="settings-field-hint neg" role="alert" style={{ marginTop: 12 }}>
+          {failure}
+        </p>
+      ) : null}
+
+      {result ? (
+        <div className="notice notice-accent" style={{ marginTop: 14 }}>
+          <div>
+            <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
+            {result.artist}
+            {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
+            {formatInt(result.bytesSent)} bytes transferred.
+          </div>
+        </div>
+      ) : null}
+
+      <Dialog.Root open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay" />
+          <Dialog.Content className="dialog" aria-describedby="music-upload-confirm-sub">
+            <div className="dialog-head">
+              <div>
+                <Dialog.Title className="dialog-title">This writes to your watch.</Dialog.Title>
+                <Dialog.Description id="music-upload-confirm-sub" className="dialog-sub">
+                  {chosen ? `Upload ${chosen.name}?` : "Upload this file?"}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" className="icon-button" aria-label="Close">
+                  <IconClose />
+                </button>
+              </Dialog.Close>
+            </div>
+            <p className="note-text">
+              The file is sent to the watch's music storage. It is not added to a playlist and does
+              not replace anything already stored.
+              {demoOn
+                ? " Demo mode sends it to the simulator, not to a real watch."
+                : " The watch must be connected over Bluetooth."}
+            </p>
+            <div className="inline" style={{ marginTop: 16, justifyContent: "flex-end" }}>
+              <Dialog.Close asChild>
+                <button type="button" className="btn btn-sm">
+                  Cancel
+                </button>
+              </Dialog.Close>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => chosen && void upload(chosen)}
+              >
+                Upload {chosen?.name ?? "the file"}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </Panel>
   );
 }

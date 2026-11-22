@@ -35,10 +35,12 @@ use huawei_transport::Discovery as _;
 
 use dto::{
     CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus, DeviceInfo,
-    DeviceSummary, MusicLibrary, PairOutcome, PairProgress, SleepNight, SyncProgress, SyncRequest,
-    SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
+    DeviceSummary, MusicLibrary, MusicUploadProgress, MusicUploadResult, PairOutcome, PairProgress,
+    SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload,
+    WorkoutSummary,
 };
-use error::CommandResult;
+use error::{CommandError, CommandResult};
+use opener::WatchOpener;
 use pair::{PairObserver, pair as run_pair};
 use state::AppState;
 use sync::{SyncObserver, demo_store_is_empty, seed_demo, start_sync as run_sync};
@@ -336,6 +338,108 @@ fn music(state: State<'_, Arc<AppState>>) -> CommandResult<MusicLibrary> {
     queries::music_library(&cache)
 }
 
+/// Whether an upload may start: the simulator needs no confirmation, a real watch does.
+#[must_use]
+fn upload_allowed(demo: bool, confirmed: bool) -> bool {
+    demo || confirmed
+}
+
+/// Uploads one music file to the watch, or to the simulator in demo mode.
+///
+/// The webview has no native file-dialog plugin in this app, so the screen passes the selected
+/// file's bytes rather than a path. `title` and `artist` fall back to the file stem and
+/// "Unknown artist", which is what Gadgetbridge does when a file has no tags.
+///
+/// A real watch needs `confirmed` from the screen's "This writes to your watch" dialog. Demo mode
+/// targets the in-process simulator and needs no confirmation. This command is never run against a
+/// live watch by the offline gate.
+///
+/// # Errors
+///
+/// [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
+/// [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the upload's own
+/// failure.
+#[tauri::command]
+#[specta::specta]
+async fn upload_music(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    file_name: String,
+    data: Vec<u8>,
+    title: Option<String>,
+    artist: Option<String>,
+    confirmed: bool,
+) -> CommandResult<MusicUploadResult> {
+    let demo = state.is_demo();
+    if !upload_allowed(demo, confirmed) {
+        return Err(CommandError::UploadConfirmationRequired);
+    }
+    let file_name = file_name.trim().to_owned();
+    if file_name.is_empty() {
+        return Err(CommandError::Upload("the file name is empty".to_owned()));
+    }
+    let title = title
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            file_name
+                .rsplit_once('.')
+                .map_or_else(|| file_name.clone(), |(stem, _)| stem.to_owned())
+        });
+    let artist = artist
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "Unknown artist".to_owned());
+    let (address, name) = state.current_device();
+    if address.is_empty() {
+        return Err(CommandError::UnknownDevice);
+    }
+    let total = u32::try_from(data.len())
+        .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
+    let setup = state.session_setup(&address, &name)?;
+    let mut opener = WatchOpener::new(setup);
+    let mut session = opener.open_upload().await?;
+    let metadata = huawei_session::music_upload::MusicUploadMetadata {
+        file_name: file_name.clone(),
+        title: title.clone(),
+        artist: artist.clone(),
+    };
+    let mut progress = |event: huawei_session::music_upload::UploadProgress| {
+        let stage = match event.stage {
+            huawei_session::music_upload::UploadStage::Announced => "announced",
+            huawei_session::music_upload::UploadStage::Identified => "identified",
+            huawei_session::music_upload::UploadStage::Transferring => "transferring",
+            huawei_session::music_upload::UploadStage::Metadata => "metadata",
+            huawei_session::music_upload::UploadStage::Complete => "complete",
+        };
+        let sent = u32::try_from(event.sent).unwrap_or(u32::MAX);
+        let _ = MusicUploadProgress {
+            stage: stage.to_owned(),
+            sent,
+            total,
+            fraction: if total == 0 {
+                1.0
+            } else {
+                f64::from(sent) / f64::from(total)
+            },
+        }
+        .emit(&app);
+    };
+    let outcome =
+        huawei_session::music_upload::upload_music(&mut session, &data, &metadata, &mut progress)
+            .await
+            .map_err(|error| CommandError::Upload(error.description()))?;
+    session.close().await;
+    Ok(MusicUploadResult {
+        file_name: outcome.file_name,
+        title: outcome.title,
+        artist: outcome.artist,
+        file_id: u32::from(outcome.file_id),
+        song_index: outcome.song_index.map(u32::from),
+        bytes_sent: u32::try_from(outcome.bytes_sent).unwrap_or(u32::MAX),
+    })
+}
+
 /* --------------------------------------------------------------- diagnostics */
 
 /// Trace lines newer than `after_seq`.
@@ -431,6 +535,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             device_info,
             capabilities,
             music,
+            upload_music,
             trace_events,
             pair,
         ])
@@ -439,6 +544,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             SyncProgress,
             TraceEvent,
             PairProgress,
+            MusicUploadProgress,
         ])
 }
 
@@ -522,5 +628,22 @@ fn export_bindings(builder: &mut Builder<tauri::Wry>) {
         tracing::warn!(%error, "could not export the TypeScript bindings");
     } else if let Err(error) = trim_trailing_whitespace(path) {
         tracing::warn!(%error, "could not tidy the TypeScript bindings");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upload_allowed;
+
+    #[test]
+    fn a_live_upload_needs_the_confirmation_dialog() {
+        assert!(!upload_allowed(false, false));
+        assert!(upload_allowed(false, true));
+    }
+
+    #[test]
+    fn the_simulator_needs_no_confirmation() {
+        assert!(upload_allowed(true, false));
+        assert!(upload_allowed(true, true));
     }
 }

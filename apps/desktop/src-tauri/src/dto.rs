@@ -675,6 +675,43 @@ pub struct MusicLibrary {
     pub read_at: String,
 }
 
+/// Progress of one music upload, emitted as it advances.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicUploadProgress {
+    /// Short stage name: `announced`, `identified`, `transferring`, `metadata` or `complete`.
+    pub stage: String,
+    /// Bytes the watch has accepted.
+    #[specta(type = specta_typescript::Number)]
+    pub sent: u32,
+    /// File size in bytes.
+    #[specta(type = specta_typescript::Number)]
+    pub total: u32,
+    /// `sent / total`, between 0 and 1.
+    pub fraction: f64,
+}
+
+/// What one finished music upload did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicUploadResult {
+    /// File name announced to the watch.
+    pub file_name: String,
+    /// Title stored by the watch.
+    pub title: String,
+    /// Artist stored by the watch.
+    pub artist: String,
+    /// File id the watch assigned.
+    #[specta(type = specta_typescript::Number)]
+    pub file_id: u32,
+    /// Song index the watch assigned, when it asked for metadata.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub song_index: Option<u32>,
+    /// Bytes sent.
+    #[specta(type = specta_typescript::Number)]
+    pub bytes_sent: u32,
+}
+
 /// Contact capacity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
