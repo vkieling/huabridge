@@ -1,5 +1,4 @@
 import Foundation
-import HuaweiWatchCore
 import IOBluetooth
 import CoreBluetooth
 
@@ -110,33 +109,6 @@ public enum BluetoothClient {
         let session = HuaweiBluetoothSession(device: device, timeout: timeout)
         try session.connect()
         return session
-    }
-
-    public static func probe(address: String, timeout: TimeInterval, capturePath: String?) throws -> [String: Any] {
-        try requireBluetooth()
-        let device = try resolveDevice(address)
-        let session = HuaweiBluetoothSession(device: device, timeout: timeout)
-        do {
-            let response = try session.probe()
-            if let capturePath {
-                try response.wireData.write(to: URL(fileURLWithPath: capturePath), options: .withoutOverwriting)
-            }
-            var result: [String: Any] = [
-                "device": device.nameOrAddress ?? "Unknown device",
-                "address": canonicalAddress(device),
-                "serviceUUID": huaweiServiceUUID,
-                "responseBytes": response.wireData.count,
-                "crcValid": true,
-                "parameters": try HuaweiLinkParameters.parse(response.payload),
-                "authenticated": false,
-                "healthDataSynced": false,
-            ]
-            if let capturePath { result["capturePath"] = capturePath }
-            return result
-        } catch {
-            session.close()
-            throw error
-        }
     }
 
     /// Radio-free diagnostics: reads only state macOS already holds for this process.
@@ -262,7 +234,7 @@ private final class InquiryScanner: NSObject {
     @objc func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry, device: IOBluetoothDevice) {}
 }
 
-public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
+public final class HuaweiBluetoothSession: NSObject {
     private let device: IOBluetoothDevice
     private let timeout: TimeInterval
     private var connectionStarted = false
@@ -277,8 +249,6 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     private var receivedByteCount = 0
     private var receiveError: Error?
     private var channelWasClosed = false
-    private var negotiatedSliceSize: UInt16 = 244
-    private var commandSession: HuaweiCommandSession?
 
     public init(device: IOBluetoothDevice, timeout: TimeInterval) {
         self.device = device
@@ -356,12 +326,6 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         return channelID
     }
 
-    public func probe() throws -> HuaweiMessage {
-        try connect()
-        defer { close() }
-        return try request(serviceID: 0x01, commandID: 0x01, payload: HuaweiTLV.encodeEmptyTags([0x01, 0x02, 0x03, 0x04]))
-    }
-
     public func connect() throws {
         try connect(resolvingChannel: { try self.discoverHuaweiRFCOMMChannel() })
     }
@@ -397,37 +361,6 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
         }
     }
 
-    /// The single command session used by the authentication coordinator over this RFCOMM channel.
-    public func makeCommandSession() throws -> HuaweiCommandSession {
-        guard let channel, channel.isOpen(), !isClosed else { throw BluetoothClientError.channelClosed }
-        guard commandSession == nil else {
-            throw BluetoothClientError.operation("creating a second Huawei command session", kIOReturnBusy)
-        }
-        let session = HuaweiCommandSession(transport: self, timeout: timeout, sliceSize: Int(negotiatedSliceSize))
-        commandSession = session
-        return session
-    }
-
-    public func setNegotiatedSliceSize(_ size: UInt16) throws {
-        guard size > 0 else { throw HuaweiProtocolError.malformed("negotiated slice size must be positive") }
-        negotiatedSliceSize = size
-        try commandSession?.setSliceSize(size)
-    }
-
-    /// Sends one request and waits for the matching service/command response. The caller must
-    /// keep only one request outstanding, matching Gadgetbridge's serialized Huawei request queue.
-    public func request(serviceID: UInt8, commandID: UInt8, payload: Data) throws -> HuaweiMessage {
-        guard let channel, channel.isOpen() else { throw BluetoothClientError.channelClosed }
-        if commandSession == nil {
-            commandSession = HuaweiCommandSession(
-                transport: self,
-                timeout: timeout,
-                sliceSize: Int(negotiatedSliceSize)
-            )
-        }
-        return try commandSession!.request(serviceID: serviceID, commandID: commandID, payload: payload)
-    }
-
     public func write(_ bytes: Data) throws {
         try write(bytes, until: ProcessInfo.processInfo.systemUptime + timeout)
     }
@@ -435,7 +368,9 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     public func write(_ bytes: Data, until deadline: TimeInterval) throws {
         guard let channel, channel.isOpen(), !isClosed else { throw BluetoothClientError.channelClosed }
         let mtu = Int(channel.getMTU())
-        guard mtu > 0 else { throw HuaweiProtocolError.malformed("RFCOMM reported a zero-byte MTU") }
+        guard mtu > 0 else {
+            throw BluetoothClientError.operation("RFCOMM reported a zero-byte MTU", kIOReturnError)
+        }
 
         var offset = 0
         while offset < bytes.count {
@@ -491,7 +426,6 @@ public final class HuaweiBluetoothSession: NSObject, HuaweiByteTransport {
     public func close() {
         guard !isClosed else { return }
         isClosed = true
-        commandSession?.close()
         let openChannel = channel
         channel = nil
         receivedChunks.removeAll(keepingCapacity: false)

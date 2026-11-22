@@ -1,10 +1,10 @@
 import IOBluetooth
 import XCTest
-@testable import HuaweiFitCLI
-@testable import HuaweiWatchCore
-@testable import HuaweiWatchData
 @testable import HuaweiWatchMacBT
 
+// The Bluetooth-helper-side tests. They used to live in `HuaweiFitCLITests/BluetoothDiscoveryTests.swift`;
+// the SDP lifecycle and delegate cases moved here when the Swift CLI was retired. The cases that
+// only covered the removed Huawei protocol code (link-parameter parsing) were dropped with it.
 final class BluetoothDiscoveryTests: XCTestCase {
     func testSDPDelegateExposesAppleDocumentedObjectiveCSelector() throws {
         let lifecycle = BluetoothSDPQueryLifecycle()
@@ -15,26 +15,6 @@ final class BluetoothDiscoveryTests: XCTestCase {
         let device = try XCTUnwrap(IOBluetoothDevice(addressString: "00:00:00:00:00:00"))
         delegate.sdpQueryComplete(device, status: kIOReturnSuccess)
         XCTAssertEqual(lifecycle.snapshot, .completed(kIOReturnSuccess))
-    }
-
-    func testFit4LinkParametersWithoutAlgorithmAndEncryptionTagsUseGadgetbridgeDefaults() throws {
-        // Tag layout observed from a Watch Fit 4: 01 02 03 04 05 07 09 0d 0f 10 (no 08, no 0c).
-        let payload = HuaweiTLV.encode([
-            (0x01, Data([0x02])),
-            (0x02, Data([0x03, 0xfe])),
-            (0x03, Data([0x02, 0x9a])),
-            (0x04, Data([0x00, 0x00])),
-            (0x05, Data([0x00, 0x01]) + Data(repeating: 0x5a, count: 16)),
-            (0x07, Data([0x04])),
-            (0x09, Data([0x00])),
-            (0x0d, Data([0x00])),
-        ])
-        let parameters = try HuaweiLinkParameters.parseTyped(payload)
-        XCTAssertEqual(parameters.deviceSupportType, 0x04)
-        XCTAssertEqual(parameters.authVersion, 0x01)
-        XCTAssertEqual(parameters.sliceSize, 1022)
-        XCTAssertEqual(parameters.authenticationAlgorithm, 0x00)
-        XCTAssertEqual(parameters.encryptionMethod, 0x00)
     }
 
     func testSDPCompletionIsOneShot() {

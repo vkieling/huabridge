@@ -139,9 +139,9 @@ enum Command {
         #[arg(long = "ecg-samples")]
         ecg_samples: bool,
     },
-    /// Inspect or migrate stored watch credentials.
+    /// Inspect stored watch credentials.
     Credentials {
-        /// `status` or `migrate`.
+        /// Only `status` is supported.
         action: String,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
