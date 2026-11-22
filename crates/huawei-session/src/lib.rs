@@ -21,4 +21,7 @@ pub use connect::{
     SessionIntent, connect, connect_device, connect_with,
 };
 pub use credentials::{CredentialError, CredentialSlot, CredentialStore};
-pub use fetch::{AreaOutcome, FetchWindow};
+pub use fetch::{
+    AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchReport, FetchWindow,
+    SessionOpener, fetch_all, fetch_areas,
+};
