@@ -87,6 +87,30 @@ It answers `hello`, `diagnose`, `paired_devices`, `scan`, `services`, `open`, `w
 from the simulator. `open` returns MTU 244; `write` feeds the engine and returns its bytes as
 `data` events. stdin EOF closes the channel and exits 0.
 
+### Replay the user's own raw files
+
+`--sim-files <dir>` serves the raw files a real `fetch` stored instead of the generated ones, so a
+parser can be regression-tested against the user's own bytes without a watch:
+
+```sh
+cargo run -p huawei-sim --bin huawei-sim-helper -- --sim-files samples/20261121-234500
+```
+
+- `<dir>` is one run directory (`meta.json` plus `raw/`) or its `raw/` child. `meta.json` supplies
+  the `since`/`until` window (ISO 8601, or epoch seconds); that window also dates the generated
+  dataset, so the areas that are not replayed line up with the ones that are.
+- Only the names `docs/data/samples.md` lists are replayed: `sequence_data.bin`,
+  `rrisqi_data.bin`, `ecg_analysis_data.bin`, `sleep_state.bin`, `sleep_data.bin`,
+  `<number>_gps.bin` and `<number>_pdr.bin`. Every other request, and every name the run did not
+  capture, keeps the generated dataset; a request missing from both gets the normal no-data answer.
+- A directory inside the repository's `fixtures/` is refused, because fixtures are checked in.
+- The helper prints one line saying replay data is private. Nothing else is printed: no file name,
+  no device name from `meta.json`, no value. Diagnostics are counts and byte sizes only.
+- In process, load the same directory with `huawei_sim::replay::ReplayStore::load` and pass it to
+  `SimConfig::with_replay`.
+
+`--sim-files` is a helper-mode flag; `export` rejects it.
+
 ### Fixture export
 
 ```sh

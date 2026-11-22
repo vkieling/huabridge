@@ -10,7 +10,8 @@
 //! `huawei-sim-helper export --out <dir>` instead writes the conformance suites described in
 //! `docs/sim.md` (one per area, in the Phase 0b fixture format).
 //!
-//! Flags: `--scenario <name>`, `--seed <u64>`, `--now <epoch-seconds|RFC3339>`, `--help`.
+//! Flags: `--scenario <name>`, `--seed <u64>`, `--now <epoch-seconds|RFC3339>`,
+//! `--sim-files <dir>`, `--help`.
 #![forbid(unsafe_code)]
 // The helper writes NDJSON to stdout by contract; the workspace denies the print lints.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -19,11 +20,13 @@ use std::error::Error;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::thread::sleep;
 
 use chrono::{DateTime, Utc};
 
 use huawei_sim::engine::{DEFAULT_NOW_EPOCH, DEFAULT_SEED, SimConfig, SimWatch};
+use huawei_sim::replay::{PRIVACY_NOTICE, ReplayStore};
 use huawei_sim::scenario::SIM_ADDRESS;
 use huawei_sim::transport::SIM_MTU;
 use huawei_sim::{Scenario, export};
@@ -63,6 +66,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut flags = Flags::default();
     let mut out: Option<PathBuf> = None;
+    let mut replay_directory: Option<PathBuf> = None;
     let mut arguments = args.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -79,12 +83,18 @@ fn run() -> Result<(), Box<dyn Error>> {
                 let value = next_value(&mut arguments, "--now")?;
                 flags.now = parse_now(&value)?;
             }
+            "--sim-files" => {
+                replay_directory = Some(PathBuf::from(next_value(&mut arguments, "--sim-files")?));
+            }
             "--out" => out = Some(PathBuf::from(next_value(&mut arguments, "--out")?)),
             other => return Err(format!("unknown argument: {other}").into()),
         }
     }
 
     if export_mode {
+        if replay_directory.is_some() {
+            return Err("export does not take --sim-files".into());
+        }
         let out = out.ok_or("export needs --out <dir>")?;
         let config = flags.config();
         let report = export::write(&config, &out)?;
@@ -98,6 +108,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    if let Some(directory) = replay_directory {
+        flags.replay = Some(Arc::new(ReplayStore::load(directory)?));
+        // The user asked for their own data; say once that it must stay private, and nothing else.
+        let _ = writeln!(io::stderr(), "{PRIVACY_NOTICE}");
+    }
+
     run_helper(flags)
 }
 
@@ -105,7 +121,10 @@ fn usage() -> String {
     let mut text = String::from(
         "huawei-sim-helper: virtual Watch Fit 4 behind the NDJSON helper protocol\n\n\
          usage: huawei-sim-helper [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\
+         \x20      huawei-sim-helper [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>] --sim-files <dir>\n\
          \x20      huawei-sim-helper export --out <dir> [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\n\
+         --sim-files serves one fetch run's raw/ files (meta.json plus raw/*.bin, or raw/ itself)\n\
+         instead of the generated files. That data is private: never share or commit it.\n\n\
          scenarios:\n",
     );
     for scenario in huawei_sim::scenario::ALL {
@@ -143,6 +162,7 @@ struct Flags {
     scenario: Scenario,
     seed: u64,
     now: DateTime<Utc>,
+    replay: Option<Arc<ReplayStore>>,
 }
 
 impl Default for Flags {
@@ -151,15 +171,20 @@ impl Default for Flags {
             scenario: Scenario::Default,
             seed: DEFAULT_SEED,
             now: DateTime::from_timestamp(DEFAULT_NOW_EPOCH, 0).unwrap_or_default(),
+            replay: None,
         }
     }
 }
 
 impl Flags {
     fn config(&self) -> SimConfig {
-        SimConfig::for_scenario(self.scenario)
+        let config = SimConfig::for_scenario(self.scenario)
             .with_seed(self.seed)
-            .with_now(self.now)
+            .with_now(self.now);
+        match &self.replay {
+            Some(replay) => config.with_replay(Arc::clone(replay)),
+            None => config,
+        }
     }
 }
 

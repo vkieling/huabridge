@@ -29,6 +29,7 @@ use super::{
 };
 use crate::dataset::{SimDataset, TRU_SLEEP_DICT_ID, WorkoutTruth};
 use crate::generate::files as generate;
+use crate::replay::ReplayStore;
 use crate::{Responder, SimContext};
 
 /// Slice size the observed Fit 4 negotiates (`docs/fit4-connection-flow.md`, step 1).
@@ -106,6 +107,7 @@ enum Content {
 /// Serves new-sync (`0x2C`) and old-sync (`0x0A`) file transfers from the dataset.
 pub struct FilesResponder {
     dataset: Arc<SimDataset>,
+    replay: Option<Arc<ReplayStore>>,
     slice_size: u16,
     ecg_enabled: bool,
     next_file_id: u8,
@@ -123,6 +125,7 @@ impl FilesResponder {
     pub fn new(dataset: Arc<SimDataset>, slice_size: u16) -> Self {
         Self {
             dataset,
+            replay: None,
             slice_size: slice_size.max(u16::try_from(PUSH_HEADER_LEN).unwrap_or(6) + 1),
             ecg_enabled: false,
             next_file_id: 1,
@@ -139,6 +142,17 @@ impl FilesResponder {
     #[must_use]
     pub fn with_ecg(mut self, enabled: bool) -> Self {
         self.ecg_enabled = enabled;
+        self
+    }
+
+    /// Serves the user's raw files for the names replay holds, and the generated dataset for the
+    /// rest (lane R, [`ReplayStore`]).
+    ///
+    /// Replay matches by request name. A replayed `ecg_analysis_data.bin` is served even when the
+    /// capability map does not advertise ECG: the captured run proves the watch had the file.
+    #[must_use]
+    pub fn with_replay(mut self, replay: Arc<ReplayStore>) -> Self {
+        self.replay = Some(replay);
         self
     }
 
@@ -513,7 +527,13 @@ impl FilesResponder {
     }
 
     /// Bytes the dataset holds for a request, if any.
+    ///
+    /// A raw file from replay wins over the generated one; the replay store only answers names
+    /// the run captured, so every other request keeps the dataset.
     fn content(&self, name: &str, file_type: u16) -> Content {
+        if let Some(data) = self.replay.as_ref().and_then(|replay| replay.file(name)) {
+            return Content::Data(data.to_vec());
+        }
         match (file_type, name) {
             (SEQUENCE_DATA_TYPE, "sequence_data") => {
                 Content::Data(generate::sequence_data(&self.dataset))
