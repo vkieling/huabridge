@@ -37,7 +37,7 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<WatchfacesRead, 
             Ok(parameters) => result.parameters = Some(parameters),
             Err(error) => result.parameters_error = Some(AreaError::from(error).to_string()),
         },
-        Err(error) if error.is_session_too_long() => return Err(error),
+        Err(error) if error.is_resumable() => return Err(error),
         Err(error) => result.parameters_error = Some(error.to_string()),
     }
 

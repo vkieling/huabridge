@@ -83,32 +83,32 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<DeviceRead, Area
 
     match product_information(session).await {
         Ok(value) => result.product_information = Some(value),
-        Err(error) if error.is_session_too_long() => return Err(error),
+        Err(error) if error.is_resumable() => return Err(error),
         Err(error) => result.product_information_error = Some(error.to_string()),
     }
     match battery(session).await {
         Ok(value) => result.battery = Some(value),
-        Err(error) if error.is_session_too_long() => return Err(error),
+        Err(error) if error.is_resumable() => return Err(error),
         Err(error) => result.battery_error = Some(error.to_string()),
     }
     if has_setting_related {
         match setting_related(session).await {
             Ok(value) => result.setting_related = Some(value),
-            Err(error) if error.is_session_too_long() => return Err(error),
+            Err(error) if error.is_resumable() => return Err(error),
             Err(error) => result.setting_related_error = Some(error.to_string()),
         }
     }
     if has_wear_status {
         match wear_status(session).await {
             Ok(value) => result.wear_status = Some(value),
-            Err(error) if error.is_session_too_long() => return Err(error),
+            Err(error) if error.is_resumable() => return Err(error),
             Err(error) => result.wear_status_error = Some(error.to_string()),
         }
     }
     if has_connect_status {
         match connect_status(session).await {
             Ok(value) => result.connect_status = Some(value),
-            Err(error) if error.is_session_too_long() => return Err(error),
+            Err(error) if error.is_resumable() => return Err(error),
             Err(error) => result.connect_status_error = Some(error.to_string()),
         }
     }
