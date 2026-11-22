@@ -231,10 +231,11 @@ impl PeerCommon {
     /// Answers `01/33`.
     ///
     /// Port of the `case 0x33` branch of `MockHuaweiHiChainLitePeer.receive`
-    /// (`AuthenticationCoordinatorTests.swift`): tag `0x01` must be the HiChain auth mode `0x02`
-    /// and tag `0x05` a 32-byte client secret-negotiation value. The reply is tag `0x02` with
-    /// `0x01` before a verified bind and `0x02` afterwards (`docs/fit4-connection-flow.md`,
-    /// step 3).
+    /// (`AuthenticationCoordinatorTests.swift`): tag `0x01` is the one-byte auth mode and tag
+    /// `0x05` the 32-byte client secret-negotiation value. The Fit 4 sends auth mode `0x04`
+    /// (support type 4) and a HiChain Lite client sends `0x02`
+    /// (`HuaweiSecurityNegotiation.requestPayload`, `docs/fit4-connection-flow.md` step 3). The
+    /// reply is tag `0x02` with `0x01` before a verified bind and `0x02` afterwards.
     fn security_negotiation_reply(
         &self,
         request: &Message,
@@ -243,7 +244,7 @@ impl PeerCommon {
         let tlv = Tlv::parse(&request.payload).map_err(|_| SimError::MalformedRequest)?;
         let mode = tlv.first(0x01).ok_or(SimError::MalformedRequest)?;
         let secret = tlv.first(0x05).ok_or(SimError::MalformedRequest)?;
-        if mode != [0x02] || secret.len() != 32 {
+        if mode.len() != 1 || !matches!(mode[0], 0x02 | 0x04) || secret.len() != 32 {
             return Err(SimError::MalformedRequest);
         }
         let value = if bound {
@@ -526,6 +527,28 @@ mod tests {
                 .expect("bound reply")
                 .payload,
             vec![0x02, 0x01, 0x02]
+        );
+
+        // The Fit 4 sends auth mode 4; the reply shape is unchanged.
+        let fit4_request = Message::new(
+            SERVICE,
+            SECURITY_NEGOTIATION,
+            Tlv::encode(&[
+                TlvField::new(0x01, vec![0x04]),
+                TlvField::new(0x02, vec![0x01]),
+                TlvField::new(0x05, vec![0x44; 32]),
+                TlvField::new(0x03, vec![0x01]),
+                TlvField::new(0x04, vec![0x00]),
+                TlvField::new(0x06, Vec::new()),
+                TlvField::new(0x07, b"phone".to_vec()),
+            ]),
+        );
+        assert_eq!(
+            common
+                .security_negotiation_reply(&fit4_request, false)
+                .expect("fit4 reply")
+                .payload,
+            vec![0x02, 0x01, 0x01]
         );
     }
 

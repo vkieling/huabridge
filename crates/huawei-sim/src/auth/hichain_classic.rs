@@ -29,7 +29,8 @@ use serde_json::{Map, Value};
 use super::{
     BOND, BOND_PARAMETERS, HICHAIN, LEGACY_AUTH, LinkParametersReply, PIN_CODE, PeerCommon,
     SERVICE, WEAR_STATUS, WEAR_STATUS_PAYLOAD, handle_common, hex_array, hex_field,
-    json_result_response, json_step_response, parse_hichain_request, random_bytes,
+    is_empty_tag_request, json_result_response, json_step_response, parse_hichain_request,
+    random_bytes,
 };
 use crate::{AuthPeer, PeerState, SessionKey, SimError};
 
@@ -221,11 +222,12 @@ impl HiChainClassicPeer {
         }
     }
 
-    fn handle_pin_code(&mut self) -> Result<Vec<Message>, SimError> {
+    fn handle_pin_code(&mut self, request: &Message) -> Result<Vec<Message>, SimError> {
         if self.config.pin.is_none()
             || self.token_issued
             || self.config.stored_auth_token.is_some()
             || matches!(self.state, PeerState::Bound | PeerState::Rejected)
+            || !is_empty_tag_request(&request.payload, 0x01)
         {
             return Err(SimError::CommandOutOfOrder);
         }
@@ -540,7 +542,7 @@ impl AuthPeer for HiChainClassicPeer {
             return replies;
         }
         match request.command {
-            PIN_CODE => self.handle_pin_code(),
+            PIN_CODE => self.handle_pin_code(request),
             HICHAIN => self.handle_hichain(request),
             LEGACY_AUTH | BOND_PARAMETERS | BOND => Err(SimError::ForbiddenCommand {
                 service: request.service,
