@@ -237,13 +237,22 @@ mod tests {
             .collect();
         assert_eq!(
             flags,
-            vec![Some(true), Some(true), Some(false), Some(false), Some(false)]
+            vec![
+                Some(true),
+                Some(true),
+                Some(false),
+                Some(false),
+                Some(false)
+            ]
         );
         assert_eq!(read.periods.len(), 5);
-        assert!(read.periods.iter().zip(&read.records[0].periods).all(
-            |(flattened, record)| flattened.is_sleep == record.is_sleep
-                && flattened.type_code == record.type_code
-        ));
+        assert!(
+            read.periods
+                .iter()
+                .zip(&read.records[0].periods)
+                .all(|(flattened, record)| flattened.is_sleep == record.is_sleep
+                    && flattened.type_code == record.type_code)
+        );
         // Every raw code stays in the document.
         assert_eq!(
             read.periods
