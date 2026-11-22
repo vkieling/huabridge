@@ -1,0 +1,827 @@
+//! Command policy: which service/command pairs an intent may send or accept.
+//!
+//! The tables are allow-lists built from the real-watch flow in
+//! `docs/fit4-connection-flow.md`, the per-area byte layouts in `docs/data/*.md`, the Swift
+//! mocks' forbidden-command lists (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`)
+//! and Gadgetbridge's request classes. Anything not listed is refused, so time, settings,
+//! sync, reset, account switch, OTA, uploads and live measurements can never be sent by
+//! accident. Every row cites its source.
+
+use std::fmt;
+
+/// One allowed direction of one service/command pair, with the document that justifies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PolicyRow {
+    /// Service identifier.
+    pub service: u8,
+    /// Command identifier.
+    pub command: u8,
+    /// Direction the row permits.
+    pub direction: Direction,
+    /// Documentation section that justifies the row.
+    pub source: &'static str,
+}
+
+/// Direction of a message on the link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// Sent by this host to the watch.
+    HostToWatch,
+    /// Sent by the watch to this host.
+    WatchToHost,
+}
+
+/// Data area a `Fetch` intent reads. Mirrors `HuaweiDataArea` in
+/// `macos/Sources/HuaweiWatchData/HuaweiWatchData.swift`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Area {
+    /// `01/02`, `01/03`, `01/37` capability discovery.
+    Capabilities,
+    /// Product info, battery, sync flags, wear/connect status (`01`).
+    Device,
+    /// Daily totals and per-minute activity (`07`).
+    Activity,
+    /// Basic sleep periods (`07`).
+    Sleep,
+    /// Workout summaries, samples, pace, SpO₂, sections (`17`).
+    Workouts,
+    /// Event and smart alarms (`08`).
+    Alarms,
+    /// Watchface parameters, list and names (`27`).
+    Watchfaces,
+    /// App parameters and list (`2A`).
+    Apps,
+    /// Stored tracks and playlists (`25`).
+    Music,
+    /// Contact capacity (`03`).
+    Contacts,
+    /// File downloads over `2C` and `0A`.
+    Files,
+    /// P2P data dictionary (`34`).
+    P2p,
+}
+
+impl Area {
+    /// Every area, in the CLI's `fetch` order.
+    pub const ALL: [Area; 12] = [
+        Area::Capabilities,
+        Area::Device,
+        Area::Activity,
+        Area::Sleep,
+        Area::Workouts,
+        Area::Alarms,
+        Area::Watchfaces,
+        Area::Apps,
+        Area::Music,
+        Area::Contacts,
+        Area::Files,
+        Area::P2p,
+    ];
+
+    /// CLI name of the area, matching `HuaweiDataArea.rawValue`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Area::Capabilities => "capabilities",
+            Area::Device => "device",
+            Area::Activity => "activity",
+            Area::Sleep => "sleep",
+            Area::Workouts => "workouts",
+            Area::Alarms => "alarms",
+            Area::Watchfaces => "watchfaces",
+            Area::Apps => "apps",
+            Area::Music => "music",
+            Area::Contacts => "contacts",
+            Area::Files => "files",
+            Area::P2p => "p2p",
+        }
+    }
+
+    /// Parses a CLI area name.
+    pub fn from_name(name: &str) -> Option<Area> {
+        Area::ALL.into_iter().find(|area| area.name() == name)
+    }
+}
+
+/// What the caller is about to do with the watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Intent {
+    /// One plaintext link-parameters query, no authentication (`probe`).
+    Probe,
+    /// Local state only; never opens RFCOMM (`diagnose`).
+    Diagnose,
+    /// Authenticate, bind or reconnect, and submit the account id (`pair`).
+    Pair,
+    /// Authenticate with a stored credential and read one area (`fetch`).
+    Fetch(Area),
+}
+
+/// Watch-initiated pushes Gadgetbridge routes to `AsynchronousResponse` and which this host
+/// skips instead of failing the session.
+///
+/// Port of `HuaweiCommandSession.ignorableUnsolicited`
+/// (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`); observed in
+/// `docs/fit4-connection-flow.md` ("Unsolicited pushes arrive in the same read batch as replies").
+pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2] = [
+    // 0x01/0x3D WearStatus, pushed right after the HiChain bind completes.
+    [0x01, 0x3d],
+    // 0x37/0x04 DataSync DictDataCommand, pushed right after 0x1A/0x05.
+    [0x37, 0x04],
+];
+
+/// Const constructor for policy rows.
+const fn row(service: u8, command: u8, direction: Direction, source: &'static str) -> PolicyRow {
+    PolicyRow {
+        service,
+        command,
+        direction,
+        source,
+    }
+}
+
+const HOST: Direction = Direction::HostToWatch;
+const WATCH: Direction = Direction::WatchToHost;
+
+/// Link parameters and authentication, reconnect path.
+/// Source: `docs/fit4-connection-flow.md` steps 1–3 and 6.
+const AUTH_RECONNECT: &[PolicyRow] = &[
+    row(0x01, 0x01, HOST, "docs/fit4-connection-flow.md step 1"),
+    row(0x01, 0x16, HOST, "docs/fit4-connection-flow.md step 2"),
+    row(0x01, 0x33, HOST, "docs/fit4-connection-flow.md step 3"),
+    row(0x01, 0x28, HOST, "docs/fit4-connection-flow.md step 6"),
+    row(
+        0x01,
+        0x13,
+        HOST,
+        "macos/HuaweiWatchCore/HuaweiAuthentication.swift legacy auth",
+    ),
+    row(
+        0x01,
+        0x01,
+        WATCH,
+        "docs/fit4-connection-flow.md step 1 reply",
+    ),
+    row(
+        0x01,
+        0x16,
+        WATCH,
+        "docs/fit4-connection-flow.md step 2 reply",
+    ),
+    row(
+        0x01,
+        0x33,
+        WATCH,
+        "docs/fit4-connection-flow.md step 3 reply",
+    ),
+    row(
+        0x01,
+        0x28,
+        WATCH,
+        "docs/fit4-connection-flow.md steps 5–6 replies",
+    ),
+    row(
+        0x01,
+        0x13,
+        WATCH,
+        "macos/HuaweiWatchCore/HuaweiAuthentication.swift legacy reply",
+    ),
+];
+
+/// PIN code and legacy bond exchanges; first bind and resume bind only.
+/// Source: `docs/fit4-connection-flow.md` steps 4–5, 6.
+const AUTH_BIND: &[PolicyRow] = &[
+    row(0x01, 0x2c, HOST, "docs/fit4-connection-flow.md step 4"),
+    row(
+        0x01,
+        0x0e,
+        HOST,
+        "docs/fit4-connection-flow.md step 5/6 bond",
+    ),
+    row(
+        0x01,
+        0x0f,
+        HOST,
+        "docs/fit4-connection-flow.md step 5/6 bond parameters",
+    ),
+    row(0x01, 0x2c, WATCH, "docs/fit4-connection-flow.md step 4"),
+    row(
+        0x01,
+        0x0e,
+        WATCH,
+        "docs/fit4-connection-flow.md step 5/6 bond reply",
+    ),
+    row(
+        0x01,
+        0x0f,
+        WATCH,
+        "docs/fit4-connection-flow.md step 5/6 bond parameters reply",
+    ),
+];
+
+/// Capability discovery, sent before the account command and before every read.
+/// Source: `docs/data/capabilities.md`.
+const CAPABILITIES: &[PolicyRow] = &[
+    row(
+        0x01,
+        0x02,
+        HOST,
+        "docs/data/capabilities.md 1. Supported services",
+    ),
+    row(
+        0x01,
+        0x03,
+        HOST,
+        "docs/data/capabilities.md 2. Supported commands",
+    ),
+    row(
+        0x01,
+        0x37,
+        HOST,
+        "docs/data/capabilities.md 3. Expanded capabilities",
+    ),
+    row(0x01, 0x02, WATCH, "docs/data/capabilities.md 1. reply"),
+    row(0x01, 0x03, WATCH, "docs/data/capabilities.md 2. reply"),
+    row(0x01, 0x37, WATCH, "docs/data/capabilities.md 3. reply"),
+];
+
+/// Account submission.
+/// Source: `docs/fit4-connection-flow.md` step 8.
+const ACCOUNT: &[PolicyRow] = &[
+    row(0x1a, 0x05, HOST, "docs/fit4-connection-flow.md step 8"),
+    row(0x1a, 0x05, WATCH, "docs/fit4-connection-flow.md step 8"),
+];
+
+/// Pushes that are always skippable, in either intent.
+/// Source: `docs/fit4-connection-flow.md` "Unsolicited pushes".
+const PUSHES: &[PolicyRow] = &[
+    row(
+        0x01,
+        0x3d,
+        WATCH,
+        "docs/fit4-connection-flow.md unsolicited pushes",
+    ),
+    row(
+        0x37,
+        0x04,
+        WATCH,
+        "docs/fit4-connection-flow.md unsolicited pushes",
+    ),
+    row(
+        0x0f,
+        0x04,
+        WATCH,
+        "docs/fit4-connection-flow.md unsolicited pushes",
+    ),
+];
+
+/// Commands that are never sent, with the reason shown to callers.
+/// Sources: `docs/data/README.md` ("Not ported"), Gadgetbridge request classes, and
+/// `AGENTS.md` live-watch rules.
+pub const DENIED: &[(u8, u8, &str)] = &[
+    (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
+    (
+        0x01,
+        0x09,
+        "activate-on-lift setting (DeviceConfig.ActivateOnLiftRequest)",
+    ),
+    (
+        0x01,
+        0x0d,
+        "factory reset (DeviceConfig.FactoryResetRequest)",
+    ),
+    (
+        0x01,
+        0x1a,
+        "wear-location setting (DeviceConfig.WearLocationRequest)",
+    ),
+    (0x01, 0x32, "set time zone (DeviceConfig.TimeZoneIdRequest)"),
+    (
+        0x02,
+        0x04,
+        "notification state setting (Notifications.NotificationStateRequest)",
+    ),
+    (0x03, 0x01, "write contacts (Contacts.OutgoingRequest)"),
+    (0x09, 0x01, "OTA start query (OTA.StartQuery)"),
+    (0x09, 0x02, "OTA upload (OTA.DataUpload)"),
+    (0x09, 0x03, "OTA end (OTA.UploadDone)"),
+    (
+        0x19,
+        0x01,
+        "live RR-interval measurement (docs/data/README.md)",
+    ),
+    (
+        0x25,
+        0x01,
+        "music playback control (MusicControl.MusicStatusRequest)",
+    ),
+    (
+        0x27,
+        0x03,
+        "watchface install/upload (Watchface.InstallRequest)",
+    ),
+    (0x2a, 0x02, "app install/upload (App.InstallRequest)"),
+    (
+        0x2c,
+        0x02,
+        "watch-initiated file upload (docs/data/files.md)",
+    ),
+    (
+        0x2c,
+        0x07,
+        "watch-initiated file upload (docs/data/files.md)",
+    ),
+    (0x1a, 0x01, "account switch (AccountRelated)"),
+    (0x1a, 0x02, "account switch (AccountRelated)"),
+    (0x1a, 0x03, "account switch (AccountRelated)"),
+    (0x1a, 0x04, "account switch (AccountRelated)"),
+    (0x1a, 0x06, "account switch (AccountRelated)"),
+];
+
+/// Per-area host-to-watch requests and their watch-to-host replies.
+/// Sources are the matching page under `docs/data/`.
+fn area_rows(area: Area) -> &'static [PolicyRow] {
+    const DEVICE: &[PolicyRow] = &[
+        row(0x01, 0x07, HOST, "docs/data/device.md product info"),
+        row(0x01, 0x08, HOST, "docs/data/device.md battery"),
+        row(0x01, 0x31, HOST, "docs/data/device.md file-sync flags"),
+        row(0x01, 0x3d, HOST, "docs/data/device.md wear status"),
+        row(0x01, 0x35, HOST, "docs/data/device.md connect status"),
+        row(0x01, 0x07, WATCH, "docs/data/device.md product info reply"),
+        row(0x01, 0x08, WATCH, "docs/data/device.md battery reply"),
+        row(0x01, 0x27, WATCH, "docs/data/device.md battery push"),
+        row(
+            0x01,
+            0x31,
+            WATCH,
+            "docs/data/device.md file-sync flags reply",
+        ),
+        row(0x01, 0x3d, WATCH, "docs/data/device.md wear status reply"),
+        row(
+            0x01,
+            0x35,
+            WATCH,
+            "docs/data/device.md connect status reply",
+        ),
+    ];
+    const ACTIVITY: &[PolicyRow] = &[
+        row(0x07, 0x03, HOST, "docs/data/activity.md daily totals"),
+        row(0x07, 0x0a, HOST, "docs/data/activity.md count"),
+        row(0x07, 0x0b, HOST, "docs/data/activity.md data"),
+        row(
+            0x07,
+            0x03,
+            WATCH,
+            "docs/data/activity.md daily totals reply",
+        ),
+        row(0x07, 0x0a, WATCH, "docs/data/activity.md count reply"),
+        row(0x07, 0x0b, WATCH, "docs/data/activity.md data reply"),
+    ];
+    const SLEEP: &[PolicyRow] = &[
+        row(0x07, 0x0c, HOST, "docs/data/sleep.md basic periods count"),
+        row(0x07, 0x0d, HOST, "docs/data/sleep.md basic periods"),
+        row(
+            0x07,
+            0x0c,
+            WATCH,
+            "docs/data/sleep.md basic periods count reply",
+        ),
+        row(0x07, 0x0d, WATCH, "docs/data/sleep.md basic periods reply"),
+    ];
+    const WORKOUTS: &[PolicyRow] = &[
+        row(0x17, 0x15, HOST, "docs/data/workouts.md 1. capability"),
+        row(0x17, 0x07, HOST, "docs/data/workouts.md 2. count"),
+        row(0x17, 0x08, HOST, "docs/data/workouts.md 17/08 summary"),
+        row(
+            0x17,
+            0x0a,
+            HOST,
+            "docs/data/workouts.md 17/0A sample series",
+        ),
+        row(0x17, 0x0c, HOST, "docs/data/workouts.md pace"),
+        row(0x17, 0x14, HOST, "docs/data/workouts.md SpO2"),
+        row(0x17, 0x16, HOST, "docs/data/workouts.md sections"),
+        row(0x17, 0x15, WATCH, "docs/data/workouts.md 1. reply"),
+        row(0x17, 0x07, WATCH, "docs/data/workouts.md 2. reply"),
+        row(0x17, 0x08, WATCH, "docs/data/workouts.md summary reply"),
+        row(0x17, 0x0a, WATCH, "docs/data/workouts.md sample reply"),
+        row(0x17, 0x0c, WATCH, "docs/data/workouts.md pace reply"),
+        row(0x17, 0x14, WATCH, "docs/data/workouts.md SpO2 reply"),
+        row(0x17, 0x16, WATCH, "docs/data/workouts.md sections reply"),
+    ];
+    const ALARMS: &[PolicyRow] = &[
+        row(0x08, 0x03, HOST, "docs/data/other.md event alarms"),
+        row(0x08, 0x04, HOST, "docs/data/other.md smart alarm"),
+        row(0x08, 0x03, WATCH, "docs/data/other.md event alarms reply"),
+        row(0x08, 0x04, WATCH, "docs/data/other.md smart alarm reply"),
+    ];
+    const WATCHFACES: &[PolicyRow] = &[
+        row(0x27, 0x01, HOST, "docs/data/other.md watchface parameters"),
+        row(0x27, 0x02, HOST, "docs/data/other.md installed faces"),
+        row(0x27, 0x06, HOST, "docs/data/other.md display names"),
+        row(
+            0x27,
+            0x01,
+            WATCH,
+            "docs/data/other.md watchface parameters reply",
+        ),
+        row(
+            0x27,
+            0x02,
+            WATCH,
+            "docs/data/other.md installed faces reply",
+        ),
+        row(0x27, 0x06, WATCH, "docs/data/other.md display names reply"),
+    ];
+    const APPS: &[PolicyRow] = &[
+        row(0x2a, 0x06, HOST, "docs/data/other.md app parameters"),
+        row(0x2a, 0x03, HOST, "docs/data/other.md installed apps"),
+        row(0x2a, 0x06, WATCH, "docs/data/other.md app parameters reply"),
+        row(0x2a, 0x03, WATCH, "docs/data/other.md installed apps reply"),
+    ];
+    const MUSIC: &[PolicyRow] = &[
+        row(0x25, 0x04, HOST, "docs/data/other.md music capabilities"),
+        row(0x25, 0x05, HOST, "docs/data/other.md track list"),
+        row(0x25, 0x06, HOST, "docs/data/other.md playlists"),
+        row(
+            0x25,
+            0x04,
+            WATCH,
+            "docs/data/other.md music capabilities reply",
+        ),
+        row(0x25, 0x05, WATCH, "docs/data/other.md track list reply"),
+        row(0x25, 0x06, WATCH, "docs/data/other.md playlists reply"),
+    ];
+    const CONTACTS: &[PolicyRow] = &[
+        row(0x03, 0x02, HOST, "docs/data/other.md contact capacity"),
+        row(
+            0x03,
+            0x02,
+            WATCH,
+            "docs/data/other.md contact capacity reply",
+        ),
+    ];
+    const FILES: &[PolicyRow] = &[
+        row(0x01, 0x31, HOST, "docs/data/files.md settingRelated gate"),
+        row(0x01, 0x31, WATCH, "docs/data/files.md settingRelated reply"),
+        row(0x2c, 0x01, HOST, "docs/data/files.md init 2C/01"),
+        row(0x2c, 0x03, HOST, "docs/data/files.md info 2C/03"),
+        row(0x2c, 0x04, HOST, "docs/data/files.md block 2C/04"),
+        row(0x2c, 0x06, HOST, "docs/data/files.md complete 2C/06"),
+        row(0x2c, 0x01, WATCH, "docs/data/files.md init reply"),
+        row(0x2c, 0x03, WATCH, "docs/data/files.md info reply"),
+        row(0x2c, 0x05, WATCH, "docs/data/files.md data push 2C/05"),
+        row(0x0a, 0x01, HOST, "docs/data/files.md init 0A/01"),
+        row(0x0a, 0x02, HOST, "docs/data/files.md params 0A/02"),
+        row(0x0a, 0x03, HOST, "docs/data/files.md info 0A/03"),
+        row(0x0a, 0x04, HOST, "docs/data/files.md block 0A/04"),
+        row(0x0a, 0x06, HOST, "docs/data/files.md complete 0A/06"),
+        row(0x0a, 0x01, WATCH, "docs/data/files.md init 0A/01 reply"),
+        row(0x0a, 0x02, WATCH, "docs/data/files.md params reply"),
+        row(0x0a, 0x03, WATCH, "docs/data/files.md info reply"),
+        row(0x0a, 0x05, WATCH, "docs/data/files.md data push 0A/05"),
+    ];
+    const P2P: &[PolicyRow] = &[
+        row(0x34, 0x01, HOST, "docs/data/p2p.md exchange"),
+        row(0x34, 0x01, WATCH, "docs/data/p2p.md exchange"),
+    ];
+
+    match area {
+        Area::Capabilities => CAPABILITIES,
+        Area::Device => DEVICE,
+        Area::Activity => ACTIVITY,
+        Area::Sleep => SLEEP,
+        Area::Workouts => WORKOUTS,
+        Area::Alarms => ALARMS,
+        Area::Watchfaces => WATCHFACES,
+        Area::Apps => APPS,
+        Area::Music => MUSIC,
+        Area::Contacts => CONTACTS,
+        Area::Files => FILES,
+        Area::P2p => P2P,
+    }
+}
+
+/// Returns the reason a command is always refused, if it is on the deny-list.
+pub fn deny_reason(service: u8, command: u8) -> Option<&'static str> {
+    DENIED
+        .iter()
+        .find(|&&(denied_service, denied_command, _)| {
+            denied_service == service && denied_command == command
+        })
+        .map(|&(_, _, reason)| reason)
+}
+
+/// Whether `intent` may exchange `service`/`command` in `direction`.
+///
+/// Watch-initiated replies are part of each area's table; the pushes in
+/// [`IGNORABLE_UNSOLICITED`] are accepted in every intent that opens a session. `Diagnose`
+/// never opens one, so it allows nothing.
+pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool {
+    if direction == Direction::HostToWatch && deny_reason(service, command).is_some() {
+        return false;
+    }
+    allowed_commands(intent)
+        .any(|row| row.service == service && row.command == command && row.direction == direction)
+}
+
+/// Every row `intent` permits, deduplicated, in table order.
+pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
+    let mut rows: Vec<PolicyRow> = Vec::new();
+    let mut push = |candidates: &[PolicyRow]| {
+        for &candidate in candidates {
+            if !rows.contains(&candidate) {
+                rows.push(candidate);
+            }
+        }
+    };
+
+    match intent {
+        Intent::Diagnose => {}
+        Intent::Probe => {
+            push(&[row(
+                0x01,
+                0x01,
+                HOST,
+                "docs/fit4-connection-flow.md step 1 (probe sends only this)",
+            )]);
+            push(&[row(
+                0x01,
+                0x01,
+                WATCH,
+                "docs/fit4-connection-flow.md step 1 reply",
+            )]);
+            push(PUSHES);
+        }
+        Intent::Pair => {
+            push(AUTH_RECONNECT);
+            push(AUTH_BIND);
+            push(CAPABILITIES);
+            push(ACCOUNT);
+            push(PUSHES);
+        }
+        Intent::Fetch(area) => {
+            push(AUTH_RECONNECT);
+            push(CAPABILITIES);
+            push(area_rows(area));
+            push(PUSHES);
+        }
+    }
+
+    rows.into_iter()
+}
+
+impl fmt::Display for Direction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Direction::HostToWatch => "send",
+            Direction::WatchToHost => "recv",
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Commands that must never be sent, whatever the intent or area.
+    const FORBIDDEN: &[(u8, u8)] = &[
+        (0x01, 0x05), // SetTime
+        (0x01, 0x09), // activate on lift (setting)
+        (0x01, 0x0d), // factory reset
+        (0x01, 0x1a), // wear location (setting)
+        (0x01, 0x32), // time zone
+        (0x02, 0x04), // notification state
+        (0x09, 0x01), // OTA start
+        (0x09, 0x02), // OTA upload
+        (0x19, 0x01), // live measurement
+        (0x25, 0x01), // music playback
+        (0x27, 0x03), // watchface upload
+        (0x2a, 0x02), // app upload
+        (0x2c, 0x02), // file upload
+        (0x1a, 0x01), // account switch
+        (0x1a, 0x06), // account switch
+    ];
+
+    fn every_intent() -> Vec<Intent> {
+        let mut intents = vec![Intent::Probe, Intent::Diagnose, Intent::Pair];
+        intents.extend(Area::ALL.into_iter().map(Intent::Fetch));
+        intents
+    }
+
+    #[test]
+    fn time_settings_reset_ota_and_uploads_are_refused_for_every_intent() {
+        for intent in every_intent() {
+            for &(service, command) in FORBIDDEN {
+                assert!(
+                    !is_allowed(intent, service, command, Direction::HostToWatch),
+                    "intent {intent:?} allowed forbidden {service:02x}/{command:02x}"
+                );
+                assert!(
+                    !is_allowed(intent, service, command, Direction::WatchToHost),
+                    "intent {intent:?} accepted forbidden push {service:02x}/{command:02x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_deny_list_explains_every_forbidden_command() {
+        for &(service, command) in FORBIDDEN {
+            assert!(
+                deny_reason(service, command).is_some(),
+                "missing reason for {service:02x}/{command:02x}"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_sends_only_the_link_parameters_query() {
+        assert!(is_allowed(
+            Intent::Probe,
+            0x01,
+            0x01,
+            Direction::HostToWatch
+        ));
+        assert!(is_allowed(
+            Intent::Probe,
+            0x01,
+            0x01,
+            Direction::WatchToHost
+        ));
+        // Authentication and device status need a session probe never starts.
+        assert!(!is_allowed(
+            Intent::Probe,
+            0x01,
+            0x16,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::Probe,
+            0x01,
+            0x33,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::Probe,
+            0x1a,
+            0x05,
+            Direction::HostToWatch
+        ));
+    }
+
+    #[test]
+    fn diagnose_allows_nothing_because_it_never_connects() {
+        for service in 0x00..=0x3f {
+            for command in 0x00..=0x3f {
+                assert!(!is_allowed(
+                    Intent::Diagnose,
+                    service,
+                    command,
+                    Direction::HostToWatch
+                ));
+                assert!(!is_allowed(
+                    Intent::Diagnose,
+                    service,
+                    command,
+                    Direction::WatchToHost
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn pair_covers_the_documented_sequence() {
+        for (service, command) in [
+            (0x01, 0x01),
+            (0x01, 0x16),
+            (0x01, 0x33),
+            (0x01, 0x2c),
+            (0x01, 0x28),
+            (0x01, 0x0f),
+            (0x01, 0x0e),
+            (0x1a, 0x05),
+        ] {
+            assert!(
+                is_allowed(Intent::Pair, service, command, Direction::HostToWatch),
+                "pair should send {service:02x}/{command:02x}"
+            );
+        }
+        // Pair also discovers capabilities before submitting the account id.
+        for (service, command) in [(0x01, 0x02), (0x01, 0x03), (0x01, 0x37)] {
+            assert!(is_allowed(
+                Intent::Pair,
+                service,
+                command,
+                Direction::HostToWatch
+            ));
+        }
+    }
+
+    #[test]
+    fn fetch_never_binds_or_submits_the_account() {
+        for intent in Area::ALL.into_iter().map(Intent::Fetch) {
+            for (service, command) in [(0x01, 0x2c), (0x01, 0x0e), (0x01, 0x0f), (0x1a, 0x05)] {
+                assert!(
+                    !is_allowed(intent, service, command, Direction::HostToWatch),
+                    "fetch {intent:?} must not send {service:02x}/{command:02x}"
+                );
+            }
+            // Reconnect is allowed, so link parameters plus HiChain op 2 work.
+            assert!(is_allowed(intent, 0x01, 0x28, Direction::HostToWatch));
+        }
+    }
+
+    #[test]
+    fn areas_do_not_leak_into_each_other() {
+        assert!(is_allowed(
+            Intent::Fetch(Area::Activity),
+            0x07,
+            0x0b,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::Fetch(Area::Activity),
+            0x07,
+            0x0d,
+            Direction::HostToWatch
+        ));
+        assert!(is_allowed(
+            Intent::Fetch(Area::Sleep),
+            0x07,
+            0x0d,
+            Direction::HostToWatch
+        ));
+        assert!(is_allowed(
+            Intent::Fetch(Area::Workouts),
+            0x17,
+            0x0a,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::Fetch(Area::Workouts),
+            0x07,
+            0x03,
+            Direction::HostToWatch
+        ));
+        assert!(is_allowed(
+            Intent::Fetch(Area::Capabilities),
+            0x01,
+            0x37,
+            Direction::HostToWatch
+        ));
+        assert!(is_allowed(
+            Intent::Fetch(Area::Contacts),
+            0x03,
+            0x02,
+            Direction::HostToWatch
+        ));
+        assert!(is_allowed(
+            Intent::Fetch(Area::P2p),
+            0x34,
+            0x01,
+            Direction::HostToWatch
+        ));
+    }
+
+    #[test]
+    fn file_area_allows_the_protocol_replies_it_must_send() {
+        let files = Intent::Fetch(Area::Files);
+        for (service, command) in [
+            (0x2c, 0x01),
+            (0x2c, 0x03),
+            (0x2c, 0x04),
+            (0x2c, 0x06),
+            (0x0a, 0x01),
+            (0x0a, 0x04),
+            (0x0a, 0x06),
+        ] {
+            assert!(
+                is_allowed(files, service, command, Direction::HostToWatch),
+                "files should send {service:02x}/{command:02x}"
+            );
+        }
+        assert!(is_allowed(files, 0x2c, 0x05, Direction::WatchToHost));
+        assert!(is_allowed(files, 0x0a, 0x05, Direction::WatchToHost));
+    }
+
+    #[test]
+    fn ignorable_pushes_are_allowed_in_every_connecting_intent() {
+        for intent in [Intent::Probe, Intent::Pair]
+            .into_iter()
+            .chain(Area::ALL.into_iter().map(Intent::Fetch))
+        {
+            for [service, command] in IGNORABLE_UNSOLICITED {
+                assert!(is_allowed(intent, service, command, Direction::WatchToHost));
+            }
+        }
+        // The Swift session lists exactly these two pushes.
+        assert_eq!(IGNORABLE_UNSOLICITED, [[0x01, 0x3d], [0x37, 0x04]]);
+    }
+
+    #[test]
+    fn area_names_round_trip() {
+        for area in Area::ALL {
+            assert_eq!(Area::from_name(area.name()), Some(area));
+        }
+        assert_eq!(Area::from_name("all"), None);
+    }
+}

@@ -1,0 +1,89 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/cli", "apps/desktop/src-tauri"]
+exclude = ["macos"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+[workspace.lints.cargo]
+# Phase 0a pre-declares every lane's dependencies, so unused ones are expected.
+unused_dependencies = "allow"
+
+[workspace.dependencies]
+# Error handling and diagnostics.
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+# Serialization and transfer encodings.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+hex = "0.4.3"
+base64 = "0.23.1"
+bytes = "1.12.2"
+
+# Async runtime.
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-util", "process", "sync", "time"] }
+
+# Cryptography.
+aes = "0.9.4"
+cbc = "0.2.1"
+aes-gcm = "0.11.1"
+hmac = "0.13.0"
+sha2 = "0.11.1"
+pbkdf2 = "0.13.0"
+hkdf = "0.13.0"
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+getrandom = "0.4.3"
+rand = "0.10.4"
+rand_chacha = "0.10.0"
+
+# Time.
+chrono = { version = "0.4.45", features = ["serde"] }
+
+# Storage.
+# rusqlite_migration 2.7 depends on rusqlite 0.41, so the two must agree.
+rusqlite = { version = "0.41.0", features = ["bundled"] }
+rusqlite_migration = "2.7.0"
+directories = "6.0.0"
+
+# CLI, desktop and code generation.
+clap = { version = "4.6.9", features = ["derive"] }
+specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"] }
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tauri-specta = { version = "2.0.0-rc.29", features = ["derive", "typescript"] }
+specta-typescript = "0.0.15"
+
+# Testing.
+tempfile = "3.27.0"
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+proptest = "1.12.0"
+
+# Workspace-internal crates.
+huawei-proto = { path = "crates/huawei-proto" }
+huawei-devices = { path = "crates/huawei-devices" }
+huawei-transport = { path = "crates/huawei-transport" }
+huawei-session = { path = "crates/huawei-session" }
+huawei-store = { path = "crates/huawei-store" }
+huawei-sim = { path = "crates/huawei-sim" }
+test-fixtures = { path = "crates/test-fixtures" }

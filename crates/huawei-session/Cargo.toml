@@ -1,0 +1,26 @@
+[package]
+name = "huawei-session"
+description = "Async orchestration: connect, authenticate, discover capabilities and read areas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+huawei-proto.workspace = true
+huawei-devices.workspace = true
+huawei-transport.workspace = true
+
+[dev-dependencies]
+huawei-sim.workspace = true
+test-fixtures.workspace = true

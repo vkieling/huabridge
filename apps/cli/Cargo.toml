@@ -1,0 +1,33 @@
+[package]
+name = "huawei-fit"
+description = "Command-line interface for Huawei watches"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+default-run = "huawei-fit"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "huawei-fit"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+huawei-proto.workspace = true
+huawei-devices.workspace = true
+huawei-transport.workspace = true
+huawei-session.workspace = true
+huawei-store.workspace = true
+huawei-sim.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+predicates.workspace = true

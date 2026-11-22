@@ -1,7 +1,11 @@
 .build/
+target/
 .DS_Store
 .env
 # Raw protocol captures and Bluetooth traces may contain identifiers and key material.
 *.pklg
 *.bin
 samples/
+# Frontend build output and dependencies.
+apps/desktop/ui/node_modules/
+apps/desktop/ui/dist/
