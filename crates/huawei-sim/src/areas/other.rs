@@ -1,1 +1,462 @@
 //! Alarms, watchfaces, apps, music and contacts responders. Lane S2b.
+//!
+//! Port of `HuaweiAlarmReader`, `HuaweiWatchfaceReader`, `HuaweiSimpleReaders`
+//! (`macos/Sources/HuaweiWatchData/`); spec: `devices/huawei/packets/Alarm.java`,
+//! `Watchface.java`, `App.java`, `Music.java`, `Contacts.java` and `docs/data/other.md`.
+//!
+//! Values reproduce `docs/data/fit4-observed.md`: no event alarms and no smart alarm, 19 installed
+//! watchfaces with display names, 2 applications with platform parameters, no music stored
+//! (`frameCount = 0`, one empty playlist) and no contacts service (`0x03` is absent, so `03/02`
+//! is left for the engine to refuse).
+//!
+//! The account pushes the watch emits right after `1a/05` (`37/04` DataSync DictData and `0f/04`
+//! Weather) are exposed by [`account_pushes`] for the engine to append to that reply's batch
+//! (`docs/fit4-connection-flow.md`, "Unsolicited pushes arrive in the same read batch").
+
+use std::sync::Arc;
+
+use huawei_proto::message::Message;
+use huawei_proto::tlv::{Tlv, TlvField};
+
+use super::{RESULT_NO_DATA, be16, be32, container, error_reply, request_tlv, session_too_long};
+use crate::dataset::SimDataset;
+use crate::{Responder, SimContext};
+
+/// Installed watchfaces the observed Fit 4 reported (`docs/data/fit4-observed.md`).
+pub const WATCHFACE_COUNT: usize = 19;
+/// Watchface screen width reported by `27/01`.
+pub const WATCHFACE_WIDTH: u16 = 390;
+/// Watchface screen height reported by `27/01`.
+pub const WATCHFACE_HEIGHT: u16 = 450;
+/// Watchface `maxVersion` string.
+pub const WATCHFACE_MAX_VERSION: &str = "2.0";
+/// Watchface `otherVersions` string.
+pub const WATCHFACE_OTHER_VERSIONS: &str = "1.0;1.1";
+/// Watchface file type reported by `27/01`.
+pub const WATCHFACE_FILE_TYPE: u8 = 1;
+/// Watchface sort order reported by `27/01`.
+pub const WATCHFACE_SORT: u8 = 2;
+/// Face version every synthetic face reports.
+pub const WATCHFACE_FACE_VERSION: &str = "1.0";
+
+/// Applications the observed Fit 4 reported (`docs/data/fit4-observed.md`).
+pub const APP_COUNT: usize = 2;
+
+/// Platform parameters the observed watch reports through `2A/06`.
+pub const APP_PLATFORM_TYPE: u8 = 1;
+/// Android API level reported by `2A/06`.
+pub const APP_OS_API_LEVEL: u8 = 10;
+/// Platform version string.
+pub const APP_OS_VERSION: &str = "5.1";
+/// Screen shape.
+pub const APP_SCREEN_SHAPE: &str = "round";
+/// Screen width reported by `2A/06`.
+pub const APP_WIDTH: u16 = 390;
+/// Screen height reported by `2A/06`.
+pub const APP_HEIGHT: u16 = 450;
+/// Build level.
+pub const APP_BUILD_LEVEL: u8 = 2;
+/// Build type.
+pub const APP_BUILD_TYPE: &str = "user";
+
+/// Music frames the observed Fit 4 reports: nothing is stored (`docs/data/fit4-observed.md`).
+pub const MUSIC_FRAME_COUNT: u16 = 0;
+/// Free music space reported by `25/04`.
+pub const MUSIC_AVAILABLE_SPACE: u32 = 1_048_576;
+/// Format bits reported by `25/04`: mp3, aac, wav and flac.
+pub const MUSIC_FORMAT_BITS: u8 = 0x0f;
+/// Music slots reported by `25/04`.
+pub const MUSIC_MAX_COUNT: u16 = 100;
+/// Stored tracks, matching [`MUSIC_FRAME_COUNT`].
+pub const MUSIC_CURRENT_COUNT: u16 = 0;
+
+/// The single empty playlist the observed watch keeps (`docs/data/fit4-observed.md`).
+pub const PLAYLIST_ID: u16 = 1;
+/// Playlist display name.
+pub const PLAYLIST_NAME: &str = "Favourites";
+
+/// Contact capacity returned by `03/02` on a watch that advertises the service.
+///
+/// The observed Fit 4 does not (`0x03` is absent), so this branch is unreachable for the default
+/// dataset; 100 is the synthetic capacity the Phase 0b fixtures use.
+pub const MAX_CONTACTS: u16 = 100;
+
+/// Wide flag set of the first synthetic watchface: current, factory and editable.
+const FACE_FLAGS_CURRENT: u8 = 0x01 | 0x02 | 0x08;
+/// Factory-only flag set.
+const FACE_FLAGS_FACTORY: u8 = 0x02;
+/// Factory plus photo.
+const FACE_FLAGS_PHOTO: u8 = 0x02 | 0x20;
+
+/// Answers alarms, watchfaces, apps, music and (when advertised) contacts.
+pub struct OtherResponder {
+    dataset: Arc<SimDataset>,
+}
+
+impl OtherResponder {
+    /// Creates the responder over the shared dataset.
+    #[must_use]
+    pub fn new(dataset: Arc<SimDataset>) -> Self {
+        Self { dataset }
+    }
+
+    /// Pushes the engine appends to the `1a/05` reply's batch.
+    #[must_use]
+    pub fn account_pushes(&self) -> Vec<Message> {
+        account_pushes()
+    }
+}
+
+/// `37/04` DataSync DictData followed by `0f/04` Weather.
+///
+/// The two pushes arrive in the same read batch as the `1a/05` reply
+/// (`docs/fit4-connection-flow.md`); the CLI lists them as always-ignorable unsolicited messages,
+/// so their bodies are not decoded and are left empty here rather than guessed.
+#[must_use]
+pub fn account_pushes() -> Vec<Message> {
+    vec![
+        Message::new(0x37, 0x04, Vec::new()),
+        Message::new(0x0f, 0x04, Vec::new()),
+    ]
+}
+
+/// One installed watchface from `27/02`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watchface {
+    /// File name (`03`).
+    pub file_name: String,
+    /// Version string (`04`).
+    pub version: String,
+    /// Type bit set (`05`): 1 current, 2 factory, 8 editable, 16 video, 32 photo, 64 trial,
+    /// 128 kaleidoscope.
+    pub type_flags: u8,
+    /// Expanded type (`07`).
+    pub expanded_type: u8,
+    /// Display name returned by `27/06`.
+    pub display_name: String,
+}
+
+impl Watchface {
+    /// Builds the `index`-th synthetic face.
+    #[must_use]
+    pub fn synthetic(index: usize) -> Self {
+        let type_flags = match index {
+            0 => FACE_FLAGS_CURRENT,
+            2 => FACE_FLAGS_PHOTO,
+            _ => FACE_FLAGS_FACTORY,
+        };
+        Self {
+            file_name: format!("face{:03}.hwt", index + 1),
+            version: WATCHFACE_FACE_VERSION.to_owned(),
+            type_flags,
+            expanded_type: 0,
+            display_name: format!("Synthetic Face {:02}", index + 1),
+        }
+    }
+}
+
+/// The synthetic installed faces, in listing order.
+#[must_use]
+pub fn watchfaces() -> Vec<Watchface> {
+    (0..WATCHFACE_COUNT).map(Watchface::synthetic).collect()
+}
+
+/// One installed application from `2A/03`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    /// Package name (`03`).
+    pub package: String,
+    /// Version string (`04`).
+    pub version: String,
+    /// Size in bytes (`05`).
+    pub size: u32,
+    /// Display name (`06`).
+    pub name: String,
+    /// Install time as epoch seconds (`07`).
+    pub install_time: u32,
+    /// Numeric version code (`09`).
+    pub version_code: u16,
+    /// Package type (`0D`).
+    pub package_type: u8,
+}
+
+impl App {
+    /// The two applications the observed Fit 4 reported.
+    #[must_use]
+    pub fn observed(dataset: &SimDataset) -> Vec<Self> {
+        let installed = epoch_seconds(dataset).saturating_sub(30 * 24 * 60 * 60);
+        vec![
+            Self {
+                package: "com.example.one".to_owned(),
+                version: "1.0.0".to_owned(),
+                size: 4_096,
+                name: "Synthetic One".to_owned(),
+                install_time: installed,
+                version_code: 256,
+                package_type: 1,
+            },
+            Self {
+                package: "com.example.two".to_owned(),
+                version: "2.0.0".to_owned(),
+                size: 8_192,
+                name: "Synthetic Two".to_owned(),
+                install_time: installed.saturating_add(86_400),
+                version_code: 512,
+                package_type: 1,
+            },
+        ]
+    }
+}
+
+impl Responder for OtherResponder {
+    fn handle(&mut self, request: &Message, context: &mut SimContext) -> Option<Vec<Message>> {
+        let owned = match request.service {
+            0x08 => [0x03, 0x04].contains(&request.command),
+            0x27 => [0x01, 0x02, 0x06].contains(&request.command),
+            0x2a => [0x03, 0x06].contains(&request.command),
+            0x25 => [0x04, 0x05, 0x06].contains(&request.command),
+            // Contacts are only readable when the watch advertises the service at all; the
+            // observed Fit 4 does not (`docs/data/fit4-observed.md`).
+            0x03 => request.command == 0x02 && self.contacts_advertised(),
+            _ => false,
+        };
+        if !owned {
+            return None;
+        }
+        if let Some(replies) = session_too_long(request, context) {
+            return Some(replies);
+        }
+
+        let reply = match (request.service, request.command) {
+            (0x08, 0x03) => event_alarms(),
+            (0x08, 0x04) => self.smart_alarm(request),
+            (0x27, 0x01) => watchface_parameters(),
+            (0x27, 0x02) => installed_watchfaces(),
+            (0x27, 0x06) => self.watchface_names(request),
+            (0x2a, 0x06) => app_parameters(),
+            (0x2a, 0x03) => installed_apps(&self.dataset),
+            (0x25, 0x04) => music_parameters(),
+            (0x25, 0x05) => music_tracks(),
+            (0x25, 0x06) => playlists(),
+            (0x03, 0x02) => contact_capacity(),
+            _ => return None,
+        };
+        Some(vec![reply])
+    }
+}
+
+impl OtherResponder {
+    /// True when `01/02`/`01/03` would advertise `03/02`; never on the observed Fit 4.
+    fn contacts_advertised(&self) -> bool {
+        self.dataset.capabilities.supports_command(0x03, 0x02)
+    }
+
+    /// `08/04`: only served when the capability map advertises it; the Fit 4 does not.
+    fn smart_alarm(&self, request: &Message) -> Message {
+        if !self.dataset.capabilities.supports_command(0x08, 0x04) {
+            return error_reply(request, RESULT_NO_DATA);
+        }
+        // No smart alarm is configured. The reply shape is `81 { 82 { … } }` with no fields.
+        Message::new(
+            0x08,
+            0x04,
+            Tlv::encode(&[container(0x81, &[container(0x82, &[])])]),
+        )
+    }
+
+    /// `27/06`: display names for the requested file names, or every face when none parsed.
+    fn watchface_names(&self, request: &Message) -> Message {
+        let requested = request_watchface_names(request);
+        let faces = watchfaces();
+        let entries: Vec<TlvField> = faces
+            .iter()
+            .filter(|face| requested.is_empty() || requested.contains(&face.file_name))
+            .map(|face| {
+                container(
+                    0x83,
+                    &[
+                        TlvField::new(0x04, face.file_name.clone().into_bytes()),
+                        TlvField::new(0x05, face.display_name.clone().into_bytes()),
+                    ],
+                )
+            })
+            .collect();
+        Message::new(0x27, 0x06, Tlv::encode(&[container(0x82, &entries)]))
+    }
+}
+
+/// `08/03`: an empty `81` container; the observed watch has no event alarms.
+fn event_alarms() -> Message {
+    Message::new(0x08, 0x03, Tlv::encode(&[container(0x81, &[])]))
+}
+
+/// `27/01`: watchface parameters.
+fn watchface_parameters() -> Message {
+    Message::new(
+        0x27,
+        0x01,
+        Tlv::encode(&[
+            TlvField::new(0x01, WATCHFACE_MAX_VERSION.as_bytes().to_vec()),
+            TlvField::new(0x02, be16(WATCHFACE_WIDTH)),
+            TlvField::new(0x03, be16(WATCHFACE_HEIGHT)),
+            TlvField::new(0x04, [WATCHFACE_FILE_TYPE]),
+            TlvField::new(0x05, [WATCHFACE_SORT]),
+            TlvField::new(0x06, WATCHFACE_OTHER_VERSIONS.as_bytes().to_vec()),
+        ]),
+    )
+}
+
+/// `27/02`: the 19 installed faces.
+fn installed_watchfaces() -> Message {
+    let entries: Vec<TlvField> = watchfaces()
+        .iter()
+        .map(|face| {
+            container(
+                0x82,
+                &[
+                    TlvField::new(0x03, face.file_name.clone().into_bytes()),
+                    TlvField::new(0x04, face.version.clone().into_bytes()),
+                    TlvField::new(0x05, [face.type_flags]),
+                    TlvField::new(0x07, [face.expanded_type]),
+                ],
+            )
+        })
+        .collect();
+    Message::new(0x27, 0x02, Tlv::encode(&[container(0x81, &entries)]))
+}
+
+/// `2A/06`: the platform parameters, in the `81 { 82 { … } }` shape the reader expects.
+fn app_parameters() -> Message {
+    let item = container(
+        0x82,
+        &[
+            TlvField::new(0x03, [APP_PLATFORM_TYPE]),
+            TlvField::new(0x04, [APP_OS_API_LEVEL]),
+            TlvField::new(0x05, APP_OS_VERSION.as_bytes().to_vec()),
+            TlvField::new(0x06, APP_SCREEN_SHAPE.as_bytes().to_vec()),
+            TlvField::new(0x07, be16(APP_WIDTH)),
+            TlvField::new(0x08, be16(APP_HEIGHT)),
+            TlvField::new(0x09, [APP_BUILD_LEVEL]),
+            TlvField::new(0x0a, APP_BUILD_TYPE.as_bytes().to_vec()),
+        ],
+    );
+    Message::new(0x2a, 0x06, Tlv::encode(&[container(0x81, &[item])]))
+}
+
+/// `2A/03`: the two installed applications.
+fn installed_apps(dataset: &SimDataset) -> Message {
+    let entries: Vec<TlvField> = App::observed(dataset)
+        .iter()
+        .map(|app| {
+            container(
+                0x82,
+                &[
+                    TlvField::new(0x03, app.package.clone().into_bytes()),
+                    TlvField::new(0x04, app.version.clone().into_bytes()),
+                    TlvField::new(0x05, be32(app.size)),
+                    TlvField::new(0x06, app.name.clone().into_bytes()),
+                    TlvField::new(0x07, be32(app.install_time)),
+                    TlvField::new(0x09, be16(app.version_code)),
+                    TlvField::new(0x0d, [app.package_type]),
+                ],
+            )
+        })
+        .collect();
+    Message::new(0x2a, 0x03, Tlv::encode(&[container(0x81, &entries)]))
+}
+
+/// `25/04`: `frameCount = 0`, the format bits and the slot counts.
+fn music_parameters() -> Message {
+    Message::new(
+        0x25,
+        0x04,
+        Tlv::encode(&[
+            TlvField::new(0x01, be16(MUSIC_FRAME_COUNT)),
+            TlvField::new(0x02, be32(MUSIC_AVAILABLE_SPACE)),
+            TlvField::new(0x03, [MUSIC_FORMAT_BITS]),
+            TlvField::new(0x04, be16(MUSIC_MAX_COUNT)),
+            TlvField::new(0x05, be16(MUSIC_CURRENT_COUNT)),
+        ]),
+    )
+}
+
+/// `25/05`: no tracks, so the `82` list container is empty.
+fn music_tracks() -> Message {
+    Message::new(0x25, 0x05, Tlv::encode(&[container(0x82, &[])]))
+}
+
+/// `25/06`: one empty playlist.
+fn playlists() -> Message {
+    let item = container(
+        0x82,
+        &[
+            TlvField::new(0x03, be16(PLAYLIST_ID)),
+            TlvField::new(0x04, PLAYLIST_NAME.as_bytes().to_vec()),
+            TlvField::new(0x05, be16(MUSIC_FRAME_COUNT)),
+        ],
+    );
+    Message::new(0x25, 0x06, Tlv::encode(&[container(0x81, &[item])]))
+}
+
+/// `03/02`: the contact capacity. Only reachable when the watch advertises `0x03`.
+fn contact_capacity() -> Message {
+    Message::new(
+        0x03,
+        0x02,
+        Tlv::encode(&[TlvField::new(0x01, be16(MAX_CONTACTS))]),
+    )
+}
+
+/// Collects the file names a `27/06` request asks display names for.
+fn request_watchface_names(request: &Message) -> Vec<String> {
+    let Some(tlv) = request_tlv(request) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for value in tlv.all(0x82) {
+        let Ok(container) = Tlv::parse(value) else {
+            continue;
+        };
+        for entry in container.all(0x83) {
+            let Ok(entry) = Tlv::parse(entry) else {
+                continue;
+            };
+            if let Some(name) = entry
+                .first(0x04)
+                .and_then(|value| std::str::from_utf8(value).ok())
+            {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// Dataset clock in epoch seconds.
+fn epoch_seconds(dataset: &SimDataset) -> u32 {
+    u32::try_from(dataset.generated_at.timestamp()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_face_list_is_synthetic_and_deterministic() {
+        let faces = watchfaces();
+        assert_eq!(faces.len(), WATCHFACE_COUNT);
+        assert_eq!(faces[0].type_flags, FACE_FLAGS_CURRENT);
+        assert_eq!(faces[2].type_flags, FACE_FLAGS_PHOTO);
+        assert_eq!(faces[1].type_flags, FACE_FLAGS_FACTORY);
+        assert_eq!(faces[0].file_name, "face001.hwt");
+        assert_eq!(faces[18].display_name, "Synthetic Face 19");
+    }
+
+    #[test]
+    fn account_pushes_are_the_two_documented_ones() {
+        let pushes = account_pushes();
+        assert_eq!(pushes.len(), 2);
+        assert_eq!((pushes[0].service, pushes[0].command), (0x37, 0x04));
+        assert_eq!((pushes[1].service, pushes[1].command), (0x0f, 0x04));
+    }
+}
