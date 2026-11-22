@@ -1,0 +1,52 @@
+# Bluetooth helper protocol
+
+The macOS Bluetooth Classic path lives in a small Swift binary, `huawei-bt-helper`, because
+IOBluetooth has no Rust binding. The Rust transport starts it as a child process and speaks
+newline-delimited JSON (NDJSON) over its standard streams. The simulator ships the same protocol
+through `huawei-sim-helper`, so `huawei-session` and the CLI are identical against a watch and the
+simulator.
+
+## Transport and framing
+
+- One JSON object per line.
+- Requests arrive on the helper's stdin; events leave on its stdout.
+- The helper writes **nothing else** to stdout.
+- stderr carries only error codes, never addresses or bytes.
+- One open channel at a time. stdin EOF closes the channel and exits with status 0.
+
+## Handshake and results
+
+- First event: `{"event":"hello","version":1,"platform":"macos"}`.
+- Requests carry an `id`; each gets exactly one `result` event:
+  `{"event":"result","id":N,"ok":true|false,"error":{"code":"…","message":"…"}?}`.
+
+## Requests
+
+| Request | Fields | Result / events |
+|---|---|---|
+| `paired_devices` | — | `result` with `devices: [{address, name, kind}]` |
+| `scan` | `timeout_ms` | `result` with `devices` |
+| `services` | `address` | `result` with `services: [{uuid, name?, rfcomm_channel?}]` |
+| `open` | `address`, `uuid` (default Huawei UUID), `channel?`, `timeout_ms` | `result` with `mtu`; then `data` events |
+| `write` | `b64` | `result` |
+| `close` | — | `result`, then `closed` |
+
+`kind` is `classic` or `le`. `b64` is standard base64 without line breaks.
+
+## Unsolicited events
+
+- `{"event":"data","b64":"…"}`
+- `{"event":"closed","reason":"remote|local|error"}`
+- `{"event":"error","code":"…"}`
+
+## Error codes
+
+`permission_denied`, `not_found`, `timeout`, `sdp_failed`, `open_failed`, `not_open`, `busy`,
+`io`, `bad_request`.
+
+## Privacy
+
+The helper never logs addresses, payload bytes or key material. A `data` event is the only place
+bytes appear, and the Rust side feeds them straight into the frame decoder and the redacted trace
+layer (`huawei_proto::trace`). Helper stderr is captured for diagnostics but must stay free of
+identifiers.

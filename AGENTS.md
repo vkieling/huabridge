@@ -1,31 +1,87 @@
 # HuaweiFitCLI
 
-macOS Swift CLI that talks to a Huawei Watch Fit 4 over Bluetooth Classic RFCOMM using a port of Gadgetbridge's Huawei protocol. The package is split into `HuaweiWatchCore` (wire/auth/credentials), `HuaweiWatchData` (readers and parsers), `HuaweiWatchMacBT` (IOBluetooth transport) and the `HuaweiFitCLI` executable; keep new readers in `HuaweiWatchData` so other front ends can reuse them. The reference checkout lives at `~/code/Gadgetbridge` (`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/{devices,service/devices}/huawei/`); when Swift and Java disagree, Gadgetbridge is the spec until a real-watch trace says otherwise.
+Cross-platform desktop and command-line access to Huawei watches: a Rust workspace (`crates/`,
+`apps/`) with a Tauri 2 desktop app, plus the original macOS Swift CLI in `macos/` as a frozen
+reference and as the macOS Bluetooth Classic helper. The Watch Fit 4 is the first and only
+verified model. The reference implementation is Gadgetbridge at `~/code/Gadgetbridge`
+(`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/{devices,service/devices}/huawei/`);
+when Swift and Java disagree, Gadgetbridge is the spec until a real-watch trace says otherwise,
+and the documented Fit 4 quirks in `docs/fit4-connection-flow.md` and
+`docs/data/fit4-observed.md` win over both.
 
 ## Working loop
 
-- `swift test` is fully offline and must stay green.
-- Live commands must run from the app wrapper (`./scripts/build-app.sh`, then `.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit …`). The bundle carries the Bluetooth usage description macOS requires; `swift run` against the watch is not representative.
-- Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600); rebuilding never prompts. Keychain is read only by `credentials migrate`, to import records created by builds before the file store existed.
+- `scripts/check.sh` is the only gate: cargo fmt, clippy `-D warnings`, all Rust tests, `swift
+  test` in `macos/`, and the UI install/build/lint. It never connects to a watch.
+- Rust comes from Homebrew's rustup, which is not on the default PATH; every shell command starts
+  with `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.
+- `swift test` runs in `macos/` and must stay green; the Swift package is a frozen reference, so
+  change Rust (or the simulator) instead of editing Swift.
+- Live commands must run from the app wrapper in `macos/`:
+  `macos/scripts/build-app.sh`, then
+  `macos/.build/HuaweiFitCLI.app/Contents/MacOS/huawei-fit …`. The bundle carries the Bluetooth
+  usage description macOS requires; `swift run` against the watch is not representative.
+- Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600); rebuilding never
+  prompts. Keychain is read only by `credentials migrate`, to import records created by builds
+  before the file store existed.
+
+## Layout and contracts
+
+- `docs/architecture.md`: crate graph, contract types, lane ownership and global code rules.
+  Read it before adding a module or a dependency.
+- `docs/porting-map.md`: one row per Swift file and Swift test peer, with its Rust module and the
+  Gadgetbridge Java files that specify it.
+- `docs/helper-protocol.md`: the NDJSON protocol spoken by the macOS Bluetooth helper and by
+  `huawei-sim-helper`.
+- `crates/*/src/lib.rs` and every `mod.rs` declare all modules up front. Lanes fill files; they do
+  not edit `lib.rs`, `mod.rs`, shared `Cargo.toml`s or a contract type without asking the
+  coordinator.
+- New readers go in `huawei-proto` (parsing) and `huawei-session` (orchestration) so the CLI, the
+  desktop app and the simulator all reuse them.
+- `huawei-sim` must never depend on `huawei_proto::{auth, codec}`: the simulator is an
+  independent implementation of the watch side.
+- Use only dependencies already declared in the crate's `Cargo.toml`. Project-local
+  `npm install` is allowed only in `apps/desktop/ui`.
 
 ## Live watch rules
 
 The watch is the user's real device, bound to their Huawei account and phone.
 
-- Run a live command only when the user has authorized that class of operation in the current conversation (read-only `diagnose`/`services`/`probe` versus trust-changing `pair`).
-- One attempt per change; read the trace, fix offline, then try again. Automatic retries are out of scope.
-- Send only what the flow in `docs/fit4-connection-flow.md` lists. Time, settings, sync, reset and account-switch commands stay unsent.
-- Reads follow `docs/data/`: `fetch` never binds, never submits the account, and only sends the replies the watch requires (`2C/06`, P2P `cmd 3`). Fetch files last and ask the user to confirm Huawei Health still reconnects after the first file run.
-- Tell the user beforehand to accept an on-watch pairing confirmation and to decline any reset/restore prompt.
+- Run a live command only when the user has authorized that class of operation in the current
+  conversation (read-only `diagnose`/`services`/`probe` versus trust-changing `pair`).
+- One attempt per change; read the trace, fix offline, then try again. Automatic retries are out
+  of scope.
+- Send only what the flow in `docs/fit4-connection-flow.md` lists. Time, settings, sync, reset and
+  account-switch commands stay unsent; `huawei_proto::policy` enforces this for the Rust code.
+- Reads follow `docs/data/`: `fetch` never binds, never submits the account, and only sends the
+  replies the watch requires (`2C/06`, P2P `cmd 3`). Fetch files last and ask the user to confirm
+  Huawei Health still reconnects after the first file run.
+- Tell the user beforehand to accept an on-watch pairing confirmation and to decline any
+  reset/restore prompt.
 
 ## Privacy
 
-The Huawei account ID, Bluetooth addresses, PINs, nonces, tokens and session keys stay out of output, commits, docs and external requests. Use `AA:BB:CC:DD:EE:FF` and masked IDs in examples. The CLI reads the account ID from `HUAWEI_USER_ID` in `.env`; check it through `account status` (masked) and keep the file's contents out of your own output. `HUAWEI_FIT_TRACE=1` is the sanctioned way to see wire traffic: it prints tags, lengths and JSON key names only. Keep new trace output to that shape.
+The Huawei account ID, Bluetooth addresses, PINs, nonces, tokens, session keys and health values
+stay out of output, commits, docs and external requests. Use `AA:BB:CC:DD:EE:FF`,
+`FF:FF:FF:xx:xx:xx` and obviously fake IDs in examples. The CLI reads the account ID from
+`HUAWEI_USER_ID` in `.env`; check it through `account status` (masked) and keep the file's contents
+out of your own output. `HUAWEI_FIT_TRACE=1` is the sanctioned way to see wire traffic: it prints
+tags, lengths and JSON key names only. Keep new trace output to that shape. Never commit
+`samples/`, `.env`, PacketLogger captures or raw protocol dumps.
 
 ## Where things are explained
 
-- `docs/fit4-connection-flow.md`: the Fit 4's observed connect/auth sequence, its quirks versus Gadgetbridge, and the credential lifecycle. Read before touching `HuaweiPairingCoordinator`, `HuaweiHiChainClassic`, `HuaweiCommandSession` or credentials.
-- `docs/debugging.md`: diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and how each failure stage presents.
-- `docs/investigation-2026-11.md`: chronological record of how SDP and pairing were debugged; consult for why a guard or workaround exists.
-- `docs/data/README.md`: the data areas, capability gates and `fetch` options. `capabilities.md`, `activity.md`, `sleep.md`, `workouts.md`, `files.md`, `p2p.md` and `other.md` hold the byte layouts. Read the relevant page before changing a reader or parser.
-- `docs/data/samples.md`: where fetched samples are stored; `samples/` is git-ignored and must never be committed or pasted into issues.
+- `docs/architecture.md`: crate graph, contracts, lane ownership, code rules.
+- `docs/porting-map.md`: Swift → Rust → Gadgetbridge map.
+- `docs/fit4-connection-flow.md`: the Fit 4's observed connect/auth sequence, its quirks versus
+  Gadgetbridge, and the credential lifecycle. Read before touching pairing, HiChain, the command
+  session or credentials.
+- `docs/debugging.md`: diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and
+  how each failure stage presents.
+- `docs/investigation-2026-11.md`: chronological record of how SDP and pairing were debugged;
+  consult for why a guard or workaround exists.
+- `docs/data/README.md`: the data areas, capability gates and `fetch` options.
+  `capabilities.md`, `activity.md`, `sleep.md`, `workouts.md`, `files.md`, `p2p.md` and
+  `other.md` hold the byte layouts. Read the relevant page before changing a reader or parser.
+- `docs/data/samples.md`: where fetched samples are stored; `samples/` is git-ignored and must
+  never be committed or pasted into issues.

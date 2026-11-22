@@ -1,0 +1,291 @@
+# Architecture
+
+This repository holds one implementation of the Huawei watch protocol with several front ends:
+a Rust workspace (`crates/`, `apps/`), the frozen Swift reference package (`macos/`) and the
+shared documentation and fixtures. The watch is reached over Bluetooth Classic RFCOMM (Bluetooth
+Low Energy later); nothing in this document requires a watch to build or test.
+
+## Layout
+
+```
+Cargo.toml                 workspace: members, shared dependencies and lints
+rust-toolchain.toml        pinned stable toolchain with clippy and rustfmt
+clippy.toml                unwrap/expect/panic allowed in tests only
+crates/
+  huawei-proto/            sans-IO wire protocol: CRC, TLV, frames, policy, trace, crypto,
+                           auth state machines, codecs, file parsers
+  huawei-devices/          model registry: transport, auth hint, quirks
+  huawei-transport/        Transport/Discovery traits; memory link, mock, Swift helper client
+  huawei-session/          async orchestration: connect → auth → capabilities → readers
+  huawei-store/            SQLite store, Swift-compatible credential file, JSON export
+  huawei-sim/              virtual Fit 4: auth peers, area responders, dataset, engine
+  test-fixtures/           dev-only loader for fixtures/*.json
+apps/
+  cli/                     `huawei-fit` (Rust), parity with the Swift CLI plus `--sim`
+  desktop/src-tauri/       Tauri 2 commands and events over session + store
+  desktop/ui/              React + TypeScript + Vite + Tailwind
+macos/                     frozen Swift reference: HuaweiWatchCore, HuaweiWatchData,
+                           HuaweiWatchMacBT, HuaweiFitCLI, tests
+fixtures/                  synthetic test vectors (Phase 0b)
+docs/                      protocol and data documentation
+scripts/check.sh           every offline gate in one command
+```
+
+## Crate dependency graph
+
+An arrow means "depends on". There are no cycles and no crate depends on a front end.
+
+```
+huawei-proto
+├── huawei-devices
+├── huawei-transport
+├── huawei-session ── huawei-proto, huawei-devices, huawei-transport
+├── huawei-store   ── huawei-proto, huawei-session
+├── huawei-sim     ── huawei-proto, huawei-transport
+└── test-fixtures  (dev-dependency of every crate with fixture tests)
+
+apps/cli                ── every crate above
+apps/desktop/src-tauri  ── proto, devices, transport, session, store
+```
+
+Why the split:
+
+- `huawei-proto` is pure byte handling so it can run on any thread, in any order, and be replayed
+  from fixtures. It has no I/O, no clock and no Bluetooth.
+- `huawei-transport` owns the only asynchronous boundary to hardware. `huawei-session` never
+  names a concrete transport.
+- `huawei-store` depends on `huawei-session` only for the record and outcome types; the reverse
+  dependency does not exist, so the session can be used without a database.
+- `huawei-sim` is an independent implementation of the watch side. **It must not use
+  `huawei_proto::auth` or `huawei_proto::codec`.** If it shared the client's code, a symmetric
+  bug could make a test pass twice. It may use `huawei_proto::{crc, frame, message, tlv}`.
+
+## Global rules
+
+- Every crate has `#![forbid(unsafe_code)]`.
+- No `unwrap`, `expect`, `panic!`, `todo!` or `unimplemented!` outside `#[cfg(test)]`; clippy
+  enforces this (`clippy.toml` re-allows them in tests).
+- Errors are `thiserror` enums, one per module.
+- Library crates never print. Diagnostics go through `tracing`, redacted by
+  `huawei_proto::trace`: tags, lengths and JSON key names only.
+- Types holding secrets implement `Debug` by hand with redacted output and zeroize where the
+  dependency set provides `zeroize`.
+- Every ported function has a doc comment naming its Swift and Java sources.
+- JSON for the CLI and UI keeps the Swift key names (camelCase) so outputs can be diffed.
+- The Swift package in `macos/` is a **frozen reference**: read it, port it, do not change it.
+  It is retired once Rust parity has been verified against a real watch.
+
+## Protocol contracts
+
+These types and signatures are owned by the coordinator. Lanes implement behaviour behind them
+and ask for changes instead of editing them.
+
+### Messages, frames, TLV and CRC (`huawei-proto`)
+
+```rust
+// huawei_proto::message
+pub struct Message { pub service: u8, pub command: u8, pub payload: Vec<u8> }
+impl Message { pub fn tlv(&self) -> Result<Tlv, ProtoError>; }
+
+// huawei_proto::frame
+pub fn encode(message: &Message, slice_size: u16) -> Result<Vec<Vec<u8>>, ProtoError>;
+impl FrameDecoder {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Message>, ProtoError>;
+}
+
+// huawei_proto::tlv
+pub struct Tlv { /* ordered (tag, value) list */ }
+impl Tlv {
+    pub fn parse(data: &[u8]) -> Result<Tlv, ProtoError>;
+    pub fn parse_with_limit(data: &[u8], maximum_value_length: usize) -> Result<Tlv, ProtoError>;
+    pub fn first(&self, tag: u8) -> Option<&[u8]>;
+    pub fn all(&self, tag: u8) -> impl Iterator<Item = &[u8]>;
+    pub fn encode(fields: &[TlvField]) -> Vec<u8>;
+    pub fn encode_empty_tags(tags: &[u8]) -> Vec<u8>;
+}
+
+// huawei_proto::crc
+pub fn crc16(bytes: &[u8]) -> u16;
+```
+
+`encode` returns one frame when the body fits `slice_size` (244 by default, 1022 on the Fit 4)
+and otherwise a `0x01`, `0x02`…, `0x03` fragment sequence of at most 256 frames.
+`FrameDecoder` buffers partial reads, validates every CRC and reassembles fragments strictly in
+sequence. Both are ports of `HuaweiProtocol.swift`.
+
+### Command policy (`huawei-proto::policy`)
+
+```rust
+pub enum Intent { Probe, Diagnose, Pair, Fetch(Area) }
+pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
+                Apps, Music, Contacts, Files, P2p }
+pub enum Direction { HostToWatch, WatchToHost }
+pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool;
+pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2];
+```
+
+The policy is an allow-list. Each row cites the document that justifies it. Watch-to-host rows
+cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the two pushes the
+Swift session always skips (`01/3d`, `37/04`). Time, settings, sync, reset, account switch, OTA,
+upload and live-measurement commands are on a deny-list with reasons and are refused for every
+intent. `Diagnose` allows nothing because it never opens RFCOMM. Every outgoing command in the
+session and the CLI passes through `is_allowed` before it reaches the transport.
+
+### Trace (`huawei-proto::trace`)
+
+```rust
+pub struct TraceEvent {
+    pub direction: Direction,
+    pub service: u8,
+    pub command: u8,
+    pub payload_len: usize,
+    pub tags: Vec<u8>,
+    pub json_keys: Vec<String>,
+}
+pub fn summarize(direction: Direction, message: &Message) -> TraceEvent;
+pub fn enabled() -> bool;              // HUAWEI_FIT_TRACE=1
+```
+
+The direction is an argument because a `Message` does not know which way it travelled. Trace
+output never contains values, key material, nonces, PINs, tokens, addresses or health values.
+
+### Transport (`huawei-transport`)
+
+```rust
+pub trait Transport: Send {
+    fn write<'a>(&'a mut self, bytes: &'a [u8])
+        -> impl Future<Output = Result<(), TransportError>> + Send + 'a;
+    fn read<'a>(&'a mut self) -> impl Future<Output = Option<Vec<u8>>> + Send + 'a;
+    fn close<'a>(&'a mut self) -> impl Future<Output = ()> + Send + 'a;
+}
+pub trait ErasedTransport: Send { /* boxed equivalents */ }
+pub type DynTransport = Box<dyn ErasedTransport + Send>;
+
+pub trait Discovery: Send + Sync {
+    fn paired_devices(&self) -> impl Future<Output = Result<Vec<DeviceRef>, TransportError>> + Send;
+    fn scan(&self, timeout: Duration)
+        -> impl Future<Output = Result<Vec<DeviceRef>, TransportError>> + Send;
+    fn services<'a>(&'a self, address: &'a str)
+        -> impl Future<Output = Result<Vec<ServiceRecord>, TransportError>> + Send + 'a;
+}
+
+pub struct DeviceRef { pub address: String, pub name: Option<String>, pub kind: DeviceKind }
+pub enum DeviceKind { Classic, Le }
+pub struct ServiceRecord { pub uuid: String, pub name: Option<String>, pub rfcomm_channel: Option<u8> }
+pub enum TransportError { Closed, Timeout, NotFound, PermissionDenied, Busy, SdpFailed,
+                          Failed, Unsupported, Unimplemented }
+```
+
+`read` returns `None` when the link closed; a deadline is `TransportError::Timeout`. Native
+`async fn` in traits cannot be dispatched dynamically, so `ErasedTransport` boxes the futures
+and `DynTransport` is the object-safe handle.
+
+### Devices (`huawei-devices`)
+
+```rust
+pub struct DeviceProfile {
+    pub id: String,
+    pub display_name: String,
+    pub name_patterns: Vec<String>,
+    pub transport: TransportKind,   // Classic | Le
+    pub auth_hint: AuthHint,        // Unknown | Legacy | HiChainLite | HiChainClassic
+    pub quirks: Quirks,
+    pub verified: bool,
+}
+pub struct Quirks { /* 11 documented flags */ }
+```
+
+`Quirks` carries the seven Fit 4 quirks from `docs/data/fit4-observed.md` and the four from
+`docs/fit4-connection-flow.md`, each documented on the field. `Quirks::WATCH_FIT_4` is the
+verified combination; an unverified model uses `Quirks::NONE` until a trace says otherwise.
+
+### Session (`huawei-session`)
+
+```rust
+pub trait Clock: Send + Sync { fn now(&self) -> DateTime<Utc>; }
+pub trait CredentialStore: Send + Sync {
+    fn read(&self, slot: CredentialSlot, device_address: Option<&str>)
+        -> Result<Option<Vec<u8>>, CredentialError>;
+    fn write(&self, slot: CredentialSlot, device_address: Option<&str>, value: &[u8])
+        -> Result<(), CredentialError>;
+    fn delete(&self, slot: CredentialSlot, device_address: Option<&str>)
+        -> Result<(), CredentialError>;
+}
+pub enum CredentialSlot { ClientIdentity, PersistentAuthCredential,
+                          PendingAuthCredential, PeerAuthIdentity }
+pub struct FetchWindow { pub since: DateTime<Utc>, pub until: DateTime<Utc>, pub max_records: usize }
+pub enum AreaOutcome<T> { Ok(T), Skipped(String), Error(String) }
+```
+
+`CredentialSlot` string values (`client-identity`, …) are the on-disk names in
+`~/.config/huawei-fit/credentials.json` and must not change. `AreaOutcome` lets one failing area
+report an error without stopping the rest of a run.
+
+### Simulator (`huawei-sim`)
+
+```rust
+pub trait Responder {
+    fn handle(&mut self, request: &Message, context: &mut SimContext) -> Option<Vec<Message>>;
+}
+pub trait AuthPeer {
+    fn handle(&mut self, request: &Message) -> Result<Vec<Message>, SimError>;
+    fn session_key(&self) -> Option<SessionKey>;
+    fn state(&self) -> PeerState;
+}
+pub struct SimContext {
+    pub now: DateTime<Utc>,
+    pub encrypted: bool,
+    pub rng: ChaCha20Rng,
+    pub commands_served: u32,
+    pub scenario: Scenario,
+}
+pub enum Scenario { Default, FirstBind, ResumeBind, BadProof, PhoneBusy, DropMidFile,
+                    SlowLink, UnknownModel }
+pub struct SimDataset;   // filled by S2a
+```
+
+`Responder::handle` returns `None` when the request is not its own. `SessionKey` is a redacted,
+zeroing newtype. The simulator is independent of the client's auth and codec modules.
+
+## Lane ownership
+
+Phases and lanes run in the waves listed in the plan. After Phase 0a merges, the files below
+belong to the named lane; shared files are owned by the coordinator.
+
+| Lane | Owns |
+|---|---|
+| Phase 0a | the move to `macos/`, root `Cargo.toml`, `rust-toolchain.toml`, `clippy.toml`, every crate skeleton and `lib.rs`/`mod.rs`, contract types, `crc.rs`, `tlv.rs`, `frame.rs`, `message.rs`, `policy.rs`, `trace.rs`, `docs/architecture.md`, `docs/porting-map.md`, `docs/helper-protocol.md`, `scripts/check.sh`, CI, desktop and UI skeletons |
+| Phase 0b | `fixtures/**`, `crates/test-fixtures/src/lib.rs` |
+| A | `crates/huawei-proto/src/codec/{encoding,link,security,capabilities,device,account}.rs` |
+| B1 | `crates/huawei-proto/src/crypto/**` |
+| B2 | `crates/huawei-proto/src/auth/**` |
+| C1 | `crates/huawei-proto/src/codec/{activity,sleep}.rs`, `src/parsers/{sequence,stress}.rs` |
+| C2 | `crates/huawei-proto/src/codec/workout.rs`, `src/parsers/{gps,pdr,ecg}.rs` |
+| C3 | `crates/huawei-proto/src/codec/{file_transfer,p2p}.rs` |
+| C4 | `crates/huawei-proto/src/codec/{alarms,watchface,apps,music,contacts}.rs` |
+| D | `crates/huawei-devices/src/registry.rs` |
+| E | `macos/Sources/huawei-bt-helper/**` |
+| F | `crates/huawei-transport/src/{memory,mock,swift_helper}` |
+| G | `crates/huawei-store/src/{schema,records,credential_file,export}.rs` |
+| H | `apps/desktop/ui/**` (shell) |
+| S1 | `crates/huawei-sim/src/auth/**` |
+| S2a | `crates/huawei-sim/src/dataset.rs`, `src/areas/{capabilities,device,activity,sleep,workouts}.rs` |
+| S2b | `crates/huawei-sim/src/areas/{files,p2p,other}.rs`, `src/generate/**` |
+| S3 | `crates/huawei-sim/src/{scenario,engine,transport,export}.rs`, `src/bin/huawei-sim-helper.rs` |
+| R | `crates/huawei-sim/src/replay.rs` |
+| K | Swift/sim conformance fixes reported as contract requests |
+| Session-1 | `crates/huawei-session/src/{account,channel,connect,capabilities}.rs` |
+| Session-2 | `crates/huawei-session/src/{fetch,areas/mod}.rs`, `crates/huawei-proto` reader fixes via request |
+| P | `apps/cli/src/main.rs` |
+| W | `apps/desktop/src-tauri/**`, `apps/desktop/ui/**` (wiring) |
+| Live | `docs/live/**`, coordinator-run on the real watch |
+
+## Tests
+
+- `swift test` in `macos/` runs the frozen reference suite offline (81 tests before the move).
+- `cargo test --workspace` runs the Rust unit tests, including the ported `ProtocolTests`
+  cases and the policy refusal tests.
+- `scripts/check.sh` runs both, plus formatting, clippy with `-D warnings`, and the UI build and
+  lint. It never connects to a watch.
+- Fixtures in `fixtures/` are ground truth. A disagreement with a fixture means the code is
+  wrong unless the Swift and Java sources prove the fixture is.
