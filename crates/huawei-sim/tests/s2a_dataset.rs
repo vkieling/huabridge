@@ -271,6 +271,15 @@ fn workouts_cover_thirty_days_and_include_the_documented_long_run() {
     assert!((long_run.vo2_max_ml_kg_min() - 51.76).abs() < 0.01);
     assert_eq!(long_run.gps_track.len(), 7_542);
     assert_eq!(long_run.pdr_track.len(), 7_549);
+    assert!(
+        long_run.gps_track.last().expect("track").timestamp - long_run.gps_track[0].timestamp
+            <= long_run.duration_seconds,
+        "the track fits inside the workout"
+    );
+    assert!(
+        long_run.pdr_track.last().expect("track").timestamp - long_run.pdr_track[0].timestamp
+            <= long_run.duration_seconds
+    );
     assert!(!long_run.sections_pages.is_empty());
     assert!(!long_run.pace_pages.is_empty());
     assert!(!long_run.spo2_pages.is_empty());

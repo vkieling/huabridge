@@ -1186,7 +1186,7 @@ impl Builder {
         };
 
         let gps_track = if gps {
-            self.gps_track(start, data_pages.len())
+            self.gps_track(start, data_pages.len(), max_met == LONG_RUN_MAX_MET)
         } else {
             Vec::new()
         };
@@ -1342,13 +1342,15 @@ impl Builder {
             .collect()
     }
 
-    fn gps_track(&mut self, start: u32, pages: usize) -> Vec<GeoPointTruth> {
-        // The observed 21.3 km run produced 7 542 GPS points; other runs get a few hundred.
-        let count = if pages > 3 {
+    fn gps_track(&mut self, start: u32, pages: usize, long_run: bool) -> Vec<GeoPointTruth> {
+        // The observed 21.3 km run produced 7 542 GPS points: one point per second over its
+        // 128 minutes. Other runs get a few hundred points at 5-second spacing.
+        let count = if long_run {
             7_542
         } else {
             (240 + pages * 60 + usize::try_from(self.between(0, 120)).unwrap_or(0)).min(600)
         };
+        let interval = if long_run { 1 } else { 5 };
         let mut latitude = 52.5_f64;
         let mut longitude = 13.4_f64;
         let mut points = Vec::with_capacity(count);
@@ -1359,7 +1361,7 @@ impl Builder {
             longitude += longitude_delta / 1_000_000.0;
             let altitude = 40.0 + f64::from(self.between(0, 1_200)) / 10.0;
             points.push(GeoPointTruth {
-                timestamp: start + u32::try_from(index).unwrap_or(0) * 5,
+                timestamp: start + u32::try_from(index).unwrap_or(0) * interval,
                 latitude_degrees: latitude,
                 longitude_degrees: longitude,
                 altitude_meters: Some(altitude),
@@ -1375,10 +1377,11 @@ impl Builder {
         } else {
             gps_points.max(120)
         };
+        let interval = if gps_points > 1_000 { 1 } else { 5 };
         let mut points = Vec::with_capacity(count);
         for index in 0..count {
             points.push(PdrPointTruth {
-                timestamp: start + u32::try_from(index).unwrap_or(0) * 5,
+                timestamp: start + u32::try_from(index).unwrap_or(0) * interval,
                 yaw_degrees: f64::from(self.between(0, 35_999)) / 100.0,
                 distance_meters: f64::from(self.between(1, 30)) / 10.0,
                 quality: u8::try_from(self.between(1, 3)).unwrap_or(2),
