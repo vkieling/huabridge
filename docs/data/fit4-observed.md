@@ -66,3 +66,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    that was not read. The files area also stops starting a file six seconds before the budget ends
    (one GPS file took 2.5–6 s), and a file interrupted mid-transfer is downloaded again from the
    start.
+9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
+   both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
+   reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an
+   ignorable push. Its body is not recorded here.
