@@ -1,0 +1,433 @@
+//! Registry behaviour, checked against the names Gadgetbridge's coordinators accept.
+//!
+//! Every expectation here comes from `devices/huawei/HuaweiConstants.java`'s name constants and
+//! the matching rule in `devices/AbstractDeviceCoordinator.supports` (full-name,
+//! case-insensitive regex `<prefix>.*`), which is why each real name below is spelled
+//! `<prefix>-<serial>`.
+//!
+//! The tests return `Result` instead of unwrapping: this is an integration-test crate, so
+//! `cfg(test)` is not set and clippy's `unwrap_used`/`expect_used`/`panic` lints stay on.
+
+use std::collections::HashSet;
+use std::fs;
+
+use huawei_devices::registry::{
+    self, DeviceMatch, HONOR_SDP_SERVICE_UUID, HUAWEI_SDP_SERVICE_UUID, Registry, RegistryEntry,
+    SdpService, UNKNOWN_ID,
+};
+use huawei_devices::{AuthHint, DeviceProfile, Quirks, TransportKind};
+
+/// Real Bluetooth names, one per coordinator family, spelled the way the watches advertise them.
+const REAL_NAMES: &[(&str, &str)] = &[
+    ("HUAWEI WATCH FIT 4-1A2B", "watch-fit-4"),
+    ("huawei watch fit 4 pro-1A2B", "watch-fit-4"),
+    ("HUAWEI WATCH GT 6 PRO-0F11", "huawei-watch-gt-6"),
+    ("HUAWEI WATCH GT RUNNER 2-1B", "huawei-watch-gt-runner-2"),
+    ("WATCH ULTIMATE 2-2C", "huawei-watch-ultimate-2"),
+    ("HUAWEI WATCH D2-3D", "huawei-watch-d2"),
+    ("huawei b6-4E", "huawei-talk-band-b6"),
+    ("HUAWEI BAND 2 PRO-5F", "huawei-band-2"),
+    ("huawei band 3e-60", "huawei-band-aw70"),
+    ("HONOR BAND 9-61", "honor-band-9"),
+    ("honor Watch-62", "honor-magic-watch"),
+    ("HONOR MAGICWATCH 2-63", "honor-magic-watch-2"),
+    ("HONOR WATCH 4 PRO-64", "honor-watch-4"),
+    ("honor watch gs pro-65", "honor-watch-gs-pro"),
+    ("HUAWEI WATCH FIT 2-66", "huawei-watch-fit-2"),
+    ("HUAWEI WATCH FIT-67", "huawei-watch-fit"),
+    ("HUAWEI WATCH GT 3 SE-68", "huawei-watch-gt-3"),
+    ("HUAWEI WATCH GT-69", "huawei-watch-gt"),
+];
+
+fn entry<'a>(registry: &'a Registry, name: &str) -> Result<&'a RegistryEntry, String> {
+    match registry.resolve(name) {
+        DeviceMatch::Known(entry) => Ok(entry),
+        DeviceMatch::Unknown(unknown) => Err(format!("{name:?} resolved to unknown {unknown:?}")),
+    }
+}
+
+fn id_for<'a>(registry: &'a Registry, name: &str) -> Option<&'a str> {
+    registry.lookup(name).map(|profile| profile.id.as_str())
+}
+
+#[test]
+fn table_has_one_row_per_gadgetbridge_watch_or_band_coordinator() {
+    let registry = Registry::new();
+    // 53 watch and band coordinators under devices/huawei/ (headphones excluded).
+    assert_eq!(registry.entries().len(), 53);
+
+    let mut ids = HashSet::new();
+    let mut display_names = HashSet::new();
+    let mut patterns = HashSet::new();
+    for entry in registry.entries() {
+        assert!(
+            ids.insert(entry.profile.id.as_str()),
+            "duplicate id {}",
+            entry.profile.id
+        );
+        assert!(
+            display_names.insert(entry.profile.display_name.as_str()),
+            "duplicate display name {}",
+            entry.profile.display_name
+        );
+        assert!(
+            !entry.profile.name_patterns.is_empty(),
+            "{} has no name pattern",
+            entry.profile.id
+        );
+        for pattern in &entry.profile.name_patterns {
+            assert!(
+                patterns.insert(pattern.as_str()),
+                "pattern {pattern:?} is claimed by two entries"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_entry_has_gadgetbridge_provenance_and_a_usable_pattern() {
+    let registry = Registry::new();
+    for entry in registry.entries() {
+        let source = entry.source;
+        assert!(
+            source.starts_with("devices/huawei/"),
+            "{} has no source under devices/huawei/: {source:?}",
+            entry.profile.id
+        );
+        assert!(
+            source.ends_with("Coordinator.java"),
+            "{} source is not a coordinator: {source:?}",
+            entry.profile.id
+        );
+        assert!(!entry.profile.display_name.is_empty());
+        for pattern in &entry.profile.name_patterns {
+            assert_eq!(
+                *pattern,
+                pattern.to_lowercase(),
+                "{} pattern {pattern:?} must be a lowercase literal",
+                entry.profile.id
+            );
+            assert!(
+                pattern.ends_with('-'),
+                "{} pattern {pattern:?} must keep Gadgetbridge's trailing dash",
+                entry.profile.id
+            );
+            assert_eq!(
+                *pattern,
+                pattern.trim(),
+                "{} pattern {pattern:?} has stray whitespace",
+                entry.profile.id
+            );
+        }
+    }
+}
+
+#[test]
+fn lookup_recognises_real_model_names() -> Result<(), String> {
+    let registry = Registry::new();
+    for (name, expected_id) in REAL_NAMES {
+        let profile = registry
+            .lookup(name)
+            .ok_or_else(|| format!("{name:?} did not match any model"))?;
+        assert_eq!(&profile.id, expected_id, "{name:?} matched the wrong model");
+    }
+    // At least ten distinct models are covered, as the lane requires.
+    let ids: HashSet<&str> = REAL_NAMES.iter().map(|(_, id)| *id).collect();
+    assert!(ids.len() >= 10);
+    Ok(())
+}
+
+#[test]
+fn lookup_is_case_insensitive() {
+    let registry = Registry::new();
+    for name in [
+        "HUAWEI BAND 9-AB12",
+        "huawei band 9-ab12",
+        "HuAwEi BaNd 9-aB12",
+    ] {
+        assert_eq!(id_for(&registry, name), Some("huawei-band-9"), "{name}");
+    }
+}
+
+#[test]
+fn lookup_prefers_the_longest_pattern() {
+    let registry = Registry::new();
+    // Each real name contains a shorter model's prefix; the specific model must win.
+    for (name, expected_id) in [
+        ("HUAWEI WATCH FIT 2-1A2B", "huawei-watch-fit-2"),
+        ("HUAWEI WATCH FIT 5 PRO-1A2B", "huawei-watch-fit-5-pro"),
+        ("HUAWEI WATCH FIT 5-1A2B", "huawei-watch-fit-5"),
+        ("HUAWEI WATCH GT 7 PRO-1A2B", "huawei-watch-gt-7-pro"),
+        ("HUAWEI WATCH GT 7-1A2B", "huawei-watch-gt-7"),
+        ("honor watch 5 pro-1A2B", "honor-watch-5-pro"),
+        ("honor watch 5-1A2B", "honor-watch-5"),
+        ("huawei watch 4 pro-1A2B", "huawei-watch-4"),
+    ] {
+        assert_eq!(id_for(&registry, name), Some(expected_id), "{name:?}");
+    }
+}
+
+#[test]
+fn headphones_and_headset_names_do_not_match() -> Result<(), String> {
+    let registry = Registry::new();
+    for name in [
+        "HUAWEI FreeBuds Pro 3",
+        "HUAWEI FreeBuds 5i-1A2B",
+        "HUAWEI FreeBuds 6",
+        "HUAWEI FreeClip 2-1A2B",
+        "huawei freearc-1A2B",
+    ] {
+        assert_eq!(registry.lookup(name), None, "{name:?} must stay unknown");
+        match registry.resolve(name) {
+            DeviceMatch::Unknown(unknown) => {
+                assert_eq!(unknown.name, name);
+                assert_eq!(unknown.transport, None);
+            }
+            DeviceMatch::Known(known) => {
+                return Err(format!("{name:?} matched {}", known.profile.id));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_names_resolve_to_an_unknown_device() -> Result<(), String> {
+    let registry = Registry::new();
+    // Gadgetbridge needs the trailing dash: a watch advertised without a serial suffix is not
+    // recognised there either, and claiming it here would be a guess.
+    for name in ["HUAWEI WATCH FIT 3", "HUAWEI", "Speaker-1A2B", ""] {
+        assert_eq!(registry.lookup(name), None, "{name:?}");
+        match registry.resolve(name) {
+            DeviceMatch::Unknown(unknown) => {
+                assert_eq!(unknown.transport, None);
+                assert_eq!(unknown.name, name);
+                assert_eq!(UNKNOWN_ID, "unknown");
+                assert_eq!(DeviceMatch::Unknown(unknown).profile(), None);
+            }
+            DeviceMatch::Known(known) => {
+                return Err(format!("{name:?} matched {}", known.profile.id));
+            }
+        }
+    }
+    let unknown = Registry::unknown("Speaker-1A2B");
+    assert_eq!(unknown.transport, None);
+    assert_eq!(unknown.name, "Speaker-1A2B");
+    Ok(())
+}
+
+#[test]
+fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
+    let registry = Registry::new();
+    let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
+    assert_eq!(fit4.profile.id, "watch-fit-4");
+    assert_eq!(fit4.profile.display_name, "HUAWEI WATCH FIT 4");
+    assert_eq!(fit4.profile.transport, TransportKind::Classic);
+    assert_eq!(fit4.profile.auth_hint, AuthHint::HiChainClassic);
+    assert_eq!(fit4.profile.quirks, Quirks::WATCH_FIT_4);
+    assert_eq!(fit4.profile.quirks.enabled_count(), 11);
+    assert!(fit4.profile.verified);
+    assert_eq!(fit4.sdp, SdpService::Huawei);
+    assert_eq!(fit4.sdp_service_uuid(), Some(HUAWEI_SDP_SERVICE_UUID));
+    assert_eq!(
+        HUAWEI_SDP_SERVICE_UUID,
+        "82FF3820-8411-400C-B85A-55BDB32CF060"
+    );
+    assert_eq!(
+        fit4.profile.name_patterns,
+        vec![
+            "huawei watch fit 4-".to_owned(),
+            "huawei watch fit 4 pro-".to_owned()
+        ]
+    );
+    assert_eq!(
+        fit4.source,
+        "devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java"
+    );
+
+    for other in registry.entries() {
+        if other.profile.id == fit4.profile.id {
+            continue;
+        }
+        assert!(
+            !other.profile.verified,
+            "{} claims to be verified",
+            other.profile.id
+        );
+        assert_eq!(
+            other.profile.quirks,
+            Quirks::NONE,
+            "{} claims undocumented quirks",
+            other.profile.id
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn registry_profile_agrees_with_the_contract_helper() -> Result<(), String> {
+    let registry = Registry::new();
+    let contract = DeviceProfile::watch_fit_4();
+    let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
+    assert_eq!(fit4.profile.id, contract.id);
+    assert_eq!(fit4.profile.display_name, contract.display_name);
+    assert_eq!(fit4.profile.transport, contract.transport);
+    assert_eq!(fit4.profile.auth_hint, contract.auth_hint);
+    assert_eq!(fit4.profile.quirks, contract.quirks);
+    assert_eq!(fit4.profile.verified, contract.verified);
+    Ok(())
+}
+
+#[test]
+fn transport_and_sdp_follow_the_coordinator_superclass() -> Result<(), String> {
+    let registry = Registry::new();
+    // HuaweiLECoordinator: BLE, no SDP record.
+    for name in [
+        "HUAWEI BAND 9-1A2B",
+        "HUAWEI BAND 3E-1A2B",
+        "HUAWEI WATCH FIT-1A2B",
+        "huawei watch gt 2e-1A2B",
+        "HONOR BAND 7-1A2B",
+        "honor Watch-1A2B",
+    ] {
+        let model = entry(&registry, name)?;
+        assert_eq!(
+            model.profile.transport,
+            TransportKind::Le,
+            "{} ({name})",
+            model.profile.id
+        );
+        assert_eq!(model.sdp, SdpService::None, "{}", model.profile.id);
+        assert_eq!(model.sdp_service_uuid(), None);
+    }
+
+    // HonorBRCoordinator: Classic over the Honor SDP UUID.
+    for name in [
+        "HONOR WATCH 4-1A2B",
+        "honor watch 5-1A2B",
+        "honor watch 5 pro-1A2B",
+        "honor watch 6-1A2B",
+    ] {
+        let model = entry(&registry, name)?;
+        assert_eq!(model.profile.transport, TransportKind::Classic);
+        assert_eq!(model.sdp, SdpService::Honor, "{}", model.profile.id);
+        assert_eq!(model.sdp_service_uuid(), Some(HONOR_SDP_SERVICE_UUID));
+    }
+
+    // HuaweiBRCoordinator (including the Honor models that still extend it): Classic over the
+    // Huawei SDP UUID.
+    for name in [
+        "HUAWEI WATCH GT 5-1A2B",
+        "HUAWEI B6-1A2B",
+        "HONOR MAGICWATCH 2-1A2B",
+        "honor watch gs 3-1A2B",
+        "honor watch gs pro-1A2B",
+    ] {
+        let model = entry(&registry, name)?;
+        assert_eq!(model.profile.transport, TransportKind::Classic);
+        assert_eq!(model.sdp, SdpService::Huawei, "{}", model.profile.id);
+        assert_eq!(model.sdp_service_uuid(), Some(HUAWEI_SDP_SERVICE_UUID));
+    }
+    assert_eq!(
+        HONOR_SDP_SERVICE_UUID,
+        "C9770A18-4C3D-453A-8AAF-D7EC7BBD2785"
+    );
+    Ok(())
+}
+
+#[test]
+fn auth_hints_only_claim_what_a_source_states() {
+    let registry = Registry::new();
+    // The Fit 4 trace documents HiChain 3 (docs/fit4-connection-flow.md step 3).
+    assert_eq!(
+        registry
+            .lookup("HUAWEI WATCH FIT 4-1A2B")
+            .map(|profile| profile.auth_hint),
+        Some(AuthHint::HiChainClassic)
+    );
+    // Honor PAKE models: Gadgetbridge's supportsHiChainPake() has no AuthHint variant, so the
+    // table must not claim classic HiChain for them.
+    for name in [
+        "honor watch 5-1A2B",
+        "honor watch 5 pro-1A2B",
+        "honor watch 6-1A2B",
+    ] {
+        assert_eq!(
+            registry.lookup(name).map(|profile| profile.auth_hint),
+            Some(AuthHint::Unknown),
+            "{name}"
+        );
+    }
+    // Everything else negotiates its mode from LinkParams' device support type at runtime.
+    let unknown_auth = registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.profile.auth_hint == AuthHint::Unknown)
+        .count();
+    assert_eq!(unknown_auth, registry.entries().len() - 1);
+}
+
+#[test]
+fn global_table_and_free_functions_agree() -> Result<(), String> {
+    let global = Registry::global();
+    assert_eq!(global.entries().len(), Registry::new().entries().len());
+    let profile: &'static DeviceProfile = registry::lookup("HUAWEI WATCH GT 4-1A2B")
+        .ok_or_else(|| "global lookup must find a documented model".to_owned())?;
+    assert_eq!(profile.id, "huawei-watch-gt-4");
+    match registry::resolve("Not A Watch-1A2B") {
+        DeviceMatch::Unknown(unknown) => assert_eq!(unknown.transport, None),
+        DeviceMatch::Known(known) => {
+            return Err(format!("unexpected match {}", known.profile.id));
+        }
+    }
+    Ok(())
+}
+
+/// The documented table in `docs/devices/README.md` must list every row with its transport, SDP
+/// service, source file and status, so the page cannot drift from the code.
+#[test]
+fn docs_table_lists_every_entry() -> Result<(), String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/devices/README.md");
+    let docs = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    let registry = Registry::new();
+
+    for entry in registry.entries() {
+        let row = table_row(entry);
+        assert!(
+            docs.contains(&row),
+            "docs/devices/README.md is missing or has a stale row:\n{row}"
+        );
+    }
+
+    let documented_rows = docs
+        .lines()
+        .filter(|line| line.ends_with("| untested |") || line.ends_with("| verified |"))
+        .count();
+    assert_eq!(
+        documented_rows,
+        registry.entries().len(),
+        "docs/devices/README.md lists a different number of models than the registry"
+    );
+    Ok(())
+}
+
+fn table_row(entry: &RegistryEntry) -> String {
+    let transport = match entry.profile.transport {
+        TransportKind::Classic => "Classic",
+        TransportKind::Le => "LE",
+    };
+    let sdp = match entry.sdp {
+        SdpService::None => "—",
+        SdpService::Huawei => "Huawei",
+        SdpService::Honor => "Honor",
+    };
+    let status = if entry.profile.verified {
+        "verified"
+    } else {
+        "untested"
+    };
+    format!(
+        "| {} | `{}` | {} | {} | `{}` | {} |",
+        entry.profile.display_name, entry.profile.id, transport, sdp, entry.source, status
+    )
+}
