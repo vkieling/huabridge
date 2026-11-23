@@ -27,9 +27,9 @@ use huawei_session::credentials::{
     CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
 };
 use huawei_session::music_upload::{
-    MAX_SKIPPED_PUSHES, MAX_UPLOAD_CONNECTIONS, MusicUploadError, MusicUploadMetadata,
-    MusicUploadOutcome, UploadOptions, UploadProgress, UploadSessions, UploadStage, UploadStep,
-    upload_music,
+    CutoffCode, MAX_SKIPPED_PUSHES, MAX_UPLOAD_CONNECTIONS, MusicUploadError, MusicUploadMetadata,
+    MusicUploadOutcome, UploadCutStatus, UploadOptions, UploadProgress, UploadSessions,
+    UploadStage, UploadStep, upload_music,
 };
 use huawei_sim::engine::{
     SimConfig, UploadCarry, UploadCutoff, UploadPushPoint, UploadResume, UploadResumeMode,
@@ -251,9 +251,14 @@ async fn upload_with(
     (outcome, events, sessions.watches.len(), upload)
 }
 
-fn live_upload_options() -> UploadOptions {
+/// The options an upload that deliberately reconnects uses.
+///
+/// Live front ends no longer reconnect (`UploadOptions::new` is one connection, no budget), but
+/// the resume machinery stays tested: the simulator can model a watch that keeps partial uploads.
+fn resume_options() -> UploadOptions {
     UploadOptions::new()
         .with_session_budget(Some(Duration::from_secs(22)))
+        .with_max_connections(MAX_UPLOAD_CONNECTIONS)
         .with_pause(Duration::ZERO)
 }
 
@@ -291,6 +296,89 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
     assert_eq!(uploaded.artist, metadata.artist);
     assert_eq!(uploaded.declared_size, file.len() as u32);
     assert_eq!(uploaded.bytes, file);
+}
+
+#[tokio::test]
+async fn a_single_connection_cut_names_the_measured_rate_and_the_size_that_would_fit() {
+    let file = track();
+    let config = cut_config(UploadResumeMode::Continue, UploadCutoff::AfterBytes(16_384));
+    // The live default: one connection and no host-imposed budget.
+    let options = UploadOptions::new();
+    assert_eq!(options.max_connections, 1);
+    assert_eq!(options.session_budget, None);
+    let (outcome, _, connections, uploaded) =
+        upload_with(SimSessions::new(config), &options, &file, &metadata()).await;
+
+    assert_eq!(connections, 1, "the default must not reconnect");
+    assert!(uploaded.is_none(), "a cut upload stores no finished file");
+    let error = outcome.expect_err("a cut single connection fails");
+    let MusicUploadError::Cut(status) = &error else {
+        panic!("expected the honest cut error, got {error:?}");
+    };
+    assert_eq!(status.total, file.len() as u64);
+    assert_eq!(status.sent, 16_384);
+    assert_eq!(
+        status.code,
+        CutoffCode(Some(huawei_sim::areas::other::UPLOAD_CUTOFF_CODE))
+    );
+    // Both figures come from the measurement, not from a constant.
+    let measured = (status.kibibytes_per_second() * status.elapsed.as_secs_f64()).round();
+    assert_eq!(status.capacity_kibibytes() as f64, measured.max(1.0));
+
+    let text = error.to_string();
+    assert!(
+        text.starts_with("The watch ended the connection "),
+        "{text}"
+    );
+    assert!(
+        text.contains(" after 16,384 of 20,010 bytes (about "),
+        "{text}"
+    );
+    assert!(text.contains(" KB/s, 28/06 error 0x000186a4)"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "at this speed about {} KB",
+            status.capacity_kibibytes()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("The watch starts an upload over on every connection"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("Try a shorter or lower-bitrate file."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_successful_single_connection_upload_uses_the_live_default() {
+    let file = track();
+    let metadata = metadata();
+    let sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    );
+    let (outcome, events, connections, uploaded) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
+    let outcome = outcome.expect("the file fits in one connection");
+
+    assert_eq!(connections, 1);
+    assert_eq!(outcome.connections, 1);
+    assert!(!outcome.restarted);
+    assert_eq!(events.last().map(|event| event.connection), Some(1));
+    assert_eq!(uploaded.expect("stored track").bytes, file);
+}
+
+/// Builds the status the single-connection error carries, for text assertions.
+#[allow(dead_code)]
+fn cut_status() -> UploadCutStatus {
+    UploadCutStatus {
+        sent: 471_240,
+        total: 880_266,
+        elapsed: Duration::from_millis(26_100),
+        code: CutoffCode(Some(0x0001_86a4)),
+    }
 }
 
 #[tokio::test]
@@ -418,7 +506,7 @@ async fn a_cut_upload_resumes_at_the_offset_the_watch_reports() {
     let config = cut_config(UploadResumeMode::Continue, UploadCutoff::AfterBytes(16_384));
     let (outcome, events, connections, uploaded) = upload_with(
         SimSessions::new(config),
-        &live_upload_options(),
+        &resume_options(),
         &file,
         &metadata,
     )
@@ -459,7 +547,7 @@ async fn an_eight_hundred_kilobyte_file_finishes_in_two_connections() {
         UploadResumeMode::Continue,
         UploadCutoff::AfterBytes(471_240),
     );
-    let options = live_upload_options().with_max_connections(3);
+    let options = resume_options().with_max_connections(3);
     let (outcome, _, connections, uploaded) =
         upload_with(SimSessions::new(config), &options, &file, &metadata).await;
     let outcome = outcome.expect("the 880 KB file finishes within three connections");
@@ -480,7 +568,7 @@ async fn a_watch_that_restarts_the_upload_is_reported_and_then_stops() {
     let config = cut_config(UploadResumeMode::Restart, UploadCutoff::AfterBytes(4_096));
     let (outcome, events, _, _) = upload_with(
         SimSessions::new(config),
-        &live_upload_options(),
+        &resume_options(),
         &file,
         &metadata(),
     )
@@ -508,7 +596,7 @@ async fn a_connection_that_stores_nothing_stops_with_no_progress() {
     let config = cut_config(UploadResumeMode::Continue, UploadCutoff::BeforeFirstChunk);
     let (outcome, _, connections, _) = upload_with(
         SimSessions::new(config),
-        &live_upload_options(),
+        &resume_options(),
         &file,
         &metadata(),
     )
@@ -542,7 +630,7 @@ async fn a_connection_that_stores_nothing_stops_with_no_progress() {
 async fn the_connection_cap_stops_an_upload_the_watch_keeps_cutting() {
     let file = track();
     let config = cut_config(UploadResumeMode::Continue, UploadCutoff::AfterBytes(4_096));
-    let options = live_upload_options().with_max_connections(2);
+    let options = resume_options().with_max_connections(2);
     let (outcome, _, connections, _) =
         upload_with(SimSessions::new(config), &options, &file, &metadata()).await;
 
@@ -570,7 +658,7 @@ async fn a_refused_second_announcement_names_the_existing_file_code() {
     sessions.connect().await.expect("first connection");
     let error = upload_music(
         &mut sessions,
-        &live_upload_options(),
+        &resume_options(),
         &file,
         &metadata(),
         &mut |_| {},
@@ -675,7 +763,7 @@ async fn a_link_dropped_at_the_chunk_step_names_the_step_and_the_bytes_sent() {
         SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic);
     let (error, _, connections, _) = upload_with(
         SimSessions::stalling(config),
-        &live_upload_options(),
+        &resume_options(),
         &file,
         &metadata(),
     )
@@ -727,7 +815,7 @@ async fn the_upload_carry_keeps_the_partial_file_across_connections() {
         .with_upload_resume(resume);
     let (outcome, _, _, _) = upload_with(
         SimSessions::new(config),
-        &live_upload_options(),
+        &resume_options(),
         &file,
         &metadata(),
     )
