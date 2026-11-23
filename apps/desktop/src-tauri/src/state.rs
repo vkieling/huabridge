@@ -1,9 +1,9 @@
 //! Process state behind the Tauri commands.
 //!
 //! One watch is read at a time. The state owns the current mode (demo or live), the open store,
-//! the link snapshot the shell polls, the redacted trace ring buffer and the cancel channel of the
-//! running sync. The store sits behind a `Mutex<Database>`; every command takes it for the duration
-//! of one query and never holds it across an await.
+//! the link snapshot the shell polls, the redacted trace ring buffer and the ownership marker of
+//! the running sync. The store sits behind a `Mutex<Database>`; every command takes it for the
+//! duration of one query and never holds it across an await.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -66,6 +66,15 @@ pub struct TraceLine<'a> {
     pub keys: Vec<String>,
 }
 
+/// One run's ownership of the sync slot.
+///
+/// The marker outlives [`AppState::cancel_sync`]: cancelling only drops the sender, so a replacement
+/// run cannot start while the old one is still tearing down. [`AppState::finish_sync`] clears it.
+struct ActiveSync {
+    /// Present until the user cancels. A cancelled run keeps the marker without a sender.
+    cancel: Option<oneshot::Sender<()>>,
+}
+
 /// Shared app state.
 pub struct AppState {
     inner: Mutex<Inner>,
@@ -83,7 +92,7 @@ struct Inner {
     last_sync: Option<LastSyncStatus>,
     trace: VecDeque<TraceEvent>,
     trace_seq: u64,
-    cancel: Option<oneshot::Sender<()>>,
+    active_sync: Option<ActiveSync>,
     battery: Option<u32>,
     charging: bool,
 }
@@ -116,7 +125,7 @@ impl AppState {
                     last_sync: None,
                     trace: VecDeque::new(),
                     trace_seq: 0,
-                    cancel: None,
+                    active_sync: None,
                     battery: None,
                     charging: false,
                 }),
@@ -167,7 +176,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
-                cancel: None,
+                active_sync: None,
                 battery: None,
                 charging: false,
             }),
@@ -196,7 +205,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
-                cancel: None,
+                active_sync: None,
                 battery: None,
                 charging: false,
             }),
@@ -573,34 +582,37 @@ impl AppState {
     /// [`CommandError::SyncAlreadyRunning`] when another run owns the app.
     pub fn begin_sync(&self) -> CommandResult<oneshot::Receiver<()>> {
         let mut inner = self.lock();
-        if inner.cancel.is_some() {
+        if inner.active_sync.is_some() {
             return Err(CommandError::SyncAlreadyRunning);
         }
         let (sender, receiver) = oneshot::channel();
-        inner.cancel = Some(sender);
+        inner.active_sync = Some(ActiveSync {
+            cancel: Some(sender),
+        });
         Ok(receiver)
     }
 
-    /// Stops the running sync.
+    /// Signals the running sync to stop between areas.
+    ///
+    /// The ownership marker stays until [`Self::finish_sync`], so replacement work is still rejected
+    /// while the old run closes its link and writes its final state.
     ///
     /// # Errors
     ///
-    /// [`CommandError::SyncCancelled`] when no run is active; the UI treats it as already stopped.
+    /// Never in this build; an already-cancelled or absent run is a no-op.
     pub fn cancel_sync(&self) -> CommandResult<()> {
-        let sender = self.lock().cancel.take();
-        match sender {
-            Some(sender) => {
-                let _ = sender.send(());
-                Ok(())
-            }
-            None => Ok(()),
+        let mut inner = self.lock();
+        if let Some(active) = inner.active_sync.as_mut()
+            && let Some(sender) = active.cancel.take()
+        {
+            let _ = sender.send(());
         }
+        Ok(())
     }
 
-    /// Releases the cancel slot after a run.
+    /// Releases the sync ownership marker after a run.
     pub fn finish_sync(&self) {
-        let mut inner = self.lock();
-        inner.cancel = None;
+        self.lock().active_sync = None;
     }
 
     /// Builds the session setup for one watch.
@@ -966,6 +978,66 @@ mod tests {
         let last = state.connection().last_sync.expect("the stored run");
         assert_eq!(last.finished_at, history.finished_at);
         assert_eq!(last.outcome, LastSyncOutcome::Ok);
+    }
+
+    #[test]
+    fn a_cancelled_sync_keeps_ownership_until_it_finishes() {
+        let state = AppState::demo().expect("demo state");
+        let mut cancel = state.begin_sync().expect("first claim");
+
+        state.cancel_sync().expect("cancel the running sync");
+
+        assert!(cancel.try_recv().is_ok(), "the cancel signal was sent");
+        assert!(
+            matches!(state.begin_sync(), Err(CommandError::SyncAlreadyRunning)),
+            "a replacement run cannot start during teardown"
+        );
+        state.finish_sync();
+        let _next = state
+            .begin_sync()
+            .expect("the finished run releases the slot");
+        state.finish_sync();
+    }
+
+    #[test]
+    fn file_backed_verified_evidence_uses_the_persistent_slot_key() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let address = "AA:BB:CC:DD:EE:FF";
+        let store = FileCredentialStore::new(directory.path().join("credentials.json"));
+
+        let slots = |store: &FileCredentialStore| {
+            store
+                .present_slots(Some(address))
+                .expect("credential slots")
+        };
+
+        assert_eq!(pairing_from_slots(&slots(&store)), PairingStatus::Unpaired);
+        store
+            .write(
+                CredentialSlot::PendingAuthCredential,
+                Some(address),
+                b"pending",
+            )
+            .expect("pending record");
+        assert_eq!(pairing_from_slots(&slots(&store)), PairingStatus::Pending);
+        store
+            .write(
+                CredentialSlot::PersistentAuthCredential,
+                Some(address),
+                b"verified",
+            )
+            .expect("verified record");
+        assert_eq!(pairing_from_slots(&slots(&store)), PairingStatus::Paired);
+
+        let key = huawei_store::credential_file::entry_key(
+            CredentialSlot::PersistentAuthCredential,
+            Some(address),
+        );
+        assert_eq!(key, format!("persistent-auth-credential:{address}"));
+        assert!(
+            store.load_entries().expect("entries").contains_key(&key),
+            "the file store writes the address-scoped persistent slot"
+        );
     }
 
     #[test]
