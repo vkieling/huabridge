@@ -1446,6 +1446,36 @@ mod tests {
         assert_ne!(first, second);
     }
 
+    /// The wire shape of one `28/06` chunk, checked against the live trace of 2026-11-22.
+    ///
+    /// A 935-byte sub-packet (`28/04` tag `05` on the Fit 4) is 981 bytes once the 6-byte chunk
+    /// header and the inner GCM envelope are added, and one unfragmented 989-byte frame at the
+    /// negotiated slice size of 1022. Gadgetbridge produces the same bytes
+    /// (`HuaweiPacket.serializeFileChunk` → `serializeSliced` → `serializeUnsliced`), so a
+    /// slicing or fragment-sequence difference cannot explain the cut-off: no chunk of this size
+    /// is ever fragmented (`huawei_proto::frame::encode`).
+    #[test]
+    fn a_935_byte_chunk_is_a_981_byte_payload_in_one_989_byte_frame() {
+        let payload = music_upload::chunk_payload(7, 0, 471_240, &[0x5a; 935]);
+        let sealed = huawei_proto::crypto::envelope::encrypt_envelope(
+            &payload,
+            &[0x31; 16],
+            huawei_proto::crypto::primitives::METHOD_AES_GCM,
+            &[0x42; 16],
+        )
+        .expect("seal");
+        assert_eq!(sealed.len(), 981);
+
+        let message = huawei_proto::message::Message::new(
+            music_upload::SERVICE_UPLOAD,
+            music_upload::COMMAND_CHUNK,
+            sealed,
+        );
+        let frames = huawei_proto::frame::encode(&message, 1022).expect("encode");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].len(), 989);
+    }
+
     fn capabilities() -> UploadCapabilities {
         UploadCapabilities {
             synced: true,
