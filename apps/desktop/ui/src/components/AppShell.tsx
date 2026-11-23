@@ -59,8 +59,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
     items: [
       { to: "/device", label: "Device", icon: IconWatch },
       { to: "/music", label: "Music", icon: IconMusic },
-      { to: "/settings", label: "Watch settings", icon: IconSliders },
-      { to: "/connect", label: "Connect a watch", icon: IconPlug },
+      { to: "/settings", label: "Settings", icon: IconSliders },
     ],
   },
   {
@@ -68,6 +67,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
     items: [
       { to: "/app-settings", label: "App settings", icon: IconSliders },
       { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal },
+      { to: "/connect", label: "Connect a watch", icon: IconPlug },
     ],
   },
 ];

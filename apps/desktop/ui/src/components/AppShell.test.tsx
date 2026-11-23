@@ -64,19 +64,61 @@ describe("AppShell demo indicator", () => {
 });
 
 describe("AppShell navigation", () => {
-  it("keeps Watch settings in the Watch group and puts App settings with Diagnostics", () => {
-    const markup = render(LIVE);
+  /** Render the shell at a path without touching the shared helper lane 1 owns. */
+  function renderAt(path: string): string {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(keys.connection, CONNECTION);
+    client.setQueryData(keys.demo, LIVE);
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <AppShell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
 
-    expect(markup).toContain("Watch settings");
-    expect(markup).toContain('href="/settings"');
-    expect(markup).toContain("App settings");
-    expect(markup).toContain('href="/app-settings"');
-    expect(markup).toContain("Diagnostics");
-    expect(markup).toContain('href="/diagnostics"');
+  /** One sidebar group's markup, from its label up to the next group. */
+  function groupOf(markup: string, name: string): string {
+    const start = markup.indexOf(`class="nav-group">${name}<`);
+    expect(start).toBeGreaterThan(-1);
+    const next = markup.indexOf('class="nav-group"', start + 1);
+    return markup.slice(start, next === -1 ? undefined : next);
+  }
+
+  it("lists Settings in the Watch group and Connect a watch in the App group", () => {
+    const markup = renderAt("/");
+    const watch = groupOf(markup, "Watch");
+    const app = groupOf(markup, "App");
+
+    expect(watch).toContain('href="/device"');
+    expect(watch).toContain('href="/music"');
+    expect(watch).toContain('href="/settings"');
+    expect(watch).toContain("Settings</a>");
+    expect(watch).not.toContain('href="/connect"');
+
+    expect(app).toContain('href="/app-settings"');
+    expect(app).toContain('href="/diagnostics"');
+    expect(app).toContain('href="/connect"');
+    expect(app).not.toContain('href="/settings"');
   });
 
-  it("gives Watch settings a settings icon instead of repeating Device's watch icon", () => {
-    const markup = render(LIVE);
+  it("marks Settings active at /settings and Connect a watch active at /connect", () => {
+    const settings = renderAt("/settings");
+    const connect = renderAt("/connect");
+
+    expect(settings).toMatch(
+      /class="nav-item active"[^>]*href="\/settings"|href="\/settings"[^>]*class="nav-item active"/,
+    );
+    expect(connect).toMatch(
+      /class="nav-item active"[^>]*href="\/connect"|href="\/connect"[^>]*class="nav-item active"/,
+    );
+  });
+
+  it("gives Settings a settings icon instead of repeating Device's watch icon", () => {
+    const markup = renderAt("/");
     const device = markup.slice(markup.indexOf('href="/device"'), markup.indexOf('href="/device"') + 400);
     const watchSettings = markup.slice(markup.indexOf('href="/settings"'), markup.indexOf('href="/settings"') + 400);
 

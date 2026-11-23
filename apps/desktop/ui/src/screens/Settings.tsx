@@ -1,9 +1,10 @@
 /**
  * Watch settings: the values from the last sync, read-only.
  *
- * Every watch control is disabled and the notice points at Music for the one supported write.
- * This screen owns only the watch's reported values; the app's own preferences (theme, data
- * source, map tiles) live on App settings and do not depend on a device read.
+ * Every watch control is disabled. The screen says so once, at the top, and points at Music for the
+ * one supported write; groups and fields carry no repeated read-only markers. This screen owns
+ * only the watch's reported values; the app's own preferences (theme, data source, map tiles) live
+ * on App settings and do not depend on a device read.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -15,6 +16,9 @@ import type { AlarmInfo } from "../data/types";
 import { keys } from "../lib/keys";
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader, Panel, Switch } from "../components/ui";
 
+/** The one screen-level read-only note; groups point at it instead of repeating the marker. */
+const READ_ONLY_NOTE = "settings-note";
+
 export default function Settings() {
   const device = useQuery({ queryKey: keys.device, queryFn: () => dataSource.deviceInfo() });
 
@@ -22,7 +26,7 @@ export default function Settings() {
     <>
       <PageHeader title="Watch settings" subtitle="View the settings from your last sync." />
 
-      <div className="notice notice-warning" style={{ marginBottom: 20 }}>
+      <div className="notice notice-warning" id={READ_ONLY_NOTE} style={{ marginBottom: 20 }}>
         <div>
           <strong>These settings are read-only.</strong> To add an audio file to your watch, open{" "}
           <Link className="link" to="/music">
@@ -69,8 +73,12 @@ export default function Settings() {
                   ) : null}
                 </div>
 
-                <fieldset className="settings-panel" disabled aria-describedby={describedBy}>
-                  <legend className="sr-only">{group.title} (read-only)</legend>
+                <fieldset
+                  className="settings-panel"
+                  disabled
+                  aria-describedby={`${describedBy} ${READ_ONLY_NOTE}`}
+                >
+                  <legend className="sr-only">{group.title}</legend>
                   {group.rows.map((row) => {
                     const state = /(^|, )on\b/i.test(row.value)
                       ? true
@@ -89,7 +97,7 @@ export default function Settings() {
                             <Switch
                               checked={state}
                               onChange={() => {}}
-                              label={`${row.label} (read-only)`}
+                              label={row.label}
                               disabled
                               describedBy={describedBy}
                             />
@@ -98,7 +106,6 @@ export default function Settings() {
                       </div>
                     );
                   })}
-                  <p className="settings-write-note">Read-only.</p>
                 </fieldset>
               </section>
             );

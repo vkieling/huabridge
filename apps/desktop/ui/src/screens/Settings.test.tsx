@@ -71,7 +71,7 @@ function render(device?: DeviceInfo): string {
 }
 
 describe("Watch settings", () => {
-  it("describes the read-only scope and links to Music", () => {
+  it("explains the read-only scope once and links to Music", () => {
     const markup = render(DEVICE);
 
     expect(markup).toContain("View the settings from your last sync.");
@@ -79,12 +79,21 @@ describe("Watch settings", () => {
     expect(markup).toContain('href="/music"');
   });
 
-  it("keeps each watch control disabled and labels the entries read-only", () => {
+  it("states read-only once instead of on every group and field", () => {
+    const markup = render(DEVICE_WITH_SWITCH);
+
+    expect(markup.match(/read-only/gi)).toHaveLength(1);
+    expect(markup).not.toContain("(read-only)");
+    expect(markup).not.toContain("settings-write-note");
+  });
+
+  it("keeps each watch control disabled without a per-field read-only suffix", () => {
     const markup = render(DEVICE_WITH_SWITCH);
 
     expect(markup).toContain("Morning alarm");
-    expect(markup).toMatch(/aria-label="Morning alarm \(read-only\)"[^>]*disabled/);
+    expect(markup).toMatch(/aria-label="Morning alarm"[^>]*disabled/);
     expect(markup).toContain('aria-checked="true"');
+    expect(markup).toMatch(/<fieldset[^>]*disabled/);
   });
 
   it("shows an empty state when the last read returned no groups", () => {
