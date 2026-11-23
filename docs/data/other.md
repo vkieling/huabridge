@@ -100,6 +100,6 @@ goes unanswered (`fit4-observed.md` quirk 13). Layout (`DataSync.ConfigCommand.R
 - The Fit 4's repeated 214-byte request comes from **`com.tencent.wechatrtos`** (the wear-OS WeChat
   app); the live trace named it with the experiment off. Answering it with the generic success
   acknowledgement (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY=ack`) did not stop the retries and did
-  not move the 26 s cut (`fit4-observed.md` quirk 13), so it is not the cause of the cut and the
-  reply experiment stays off.
+  not change the cut (`fit4-observed.md` quirk 13), so it is not its cause: the missing `1a/05`
+  account submission was (quirk 8). The reply experiment stays off.
 

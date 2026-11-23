@@ -254,8 +254,14 @@ const CAPABILITIES: &[PolicyRow] = &[
     row(0x01, 0x37, WATCH, "docs/data/capabilities.md 3. reply"),
 ];
 
-/// Account submission.
-/// Source: `docs/fit4-connection-flow.md` step 8.
+/// Account submission, sent by every authenticated intent.
+/// Source: `docs/fit4-connection-flow.md` step 8 and "Account submission on every connection".
+///
+/// Gadgetbridge queues `SendExtendedAccountRequest` on **every** connection
+/// (`service/devices/huawei/HuaweiSupportProvider.java:1056`). The Fit 4 ended a connection about
+/// 26 s after it opened until this host sent it too (`docs/data/fit4-observed.md` quirk 8), so
+/// `pair`, `fetch` and `upload-music` all carry the row. It is the account **submission**, not the
+/// switch: `1a/01`–`1a/04` and `1a/06` stay on [`DENIED`].
 const ACCOUNT: &[PolicyRow] = &[
     row(0x1a, 0x05, HOST, "docs/fit4-connection-flow.md step 8"),
     row(0x1a, 0x05, WATCH, "docs/fit4-connection-flow.md step 8"),
@@ -357,9 +363,12 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 /// The one exception is [`EXPERIMENT_CONFIGURE`]: those rows (including `01/05` here) are allowed
 /// only when the caller passes [`Experiment::CONFIGURE`] to [`is_allowed_with`]. [`EXPERIMENT_MAIN_DEVICE`]
 /// is the second, for `01/3f` and `01/3e` and the phone-info exchange,
-/// [`EXPERIMENT_DATASYNC_REPLY`] the third, for the `37/01` DataSync reply,
-/// [`EXPERIMENT_ACCOUNT`] the fourth, for the `1a/05` account submission on a non-pair connection,
-/// and [`EXPERIMENT_GB_INIT`] the fifth, for the rest of Gadgetbridge's init queue.
+/// [`EXPERIMENT_DATASYNC_REPLY`] the third, for the `37/01` DataSync reply, and
+/// [`EXPERIMENT_GB_INIT`] the fourth, for the rest of Gadgetbridge's init queue.
+///
+/// `1a/05` is **not** on this list: it is the account-submission row every authenticated intent
+/// carries ([`ACCOUNT`]), the same one `pair` uses. The account *switch* (`1a/01`–`1a/04`,
+/// `1a/06`) stays here.
 pub const DENIED: &[(u8, u8, &str)] = &[
     (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
     (
@@ -737,38 +746,6 @@ pub const EXPERIMENT_DATASYNC_REPLY: &[PolicyRow] = &[row(
     "experiment 2026-11-23 (user-approved): the answer to the watch's DataSync config request",
 )];
 
-/// Rows only the user-approved account-submission experiment may send.
-///
-/// Gadgetbridge queues `SendExtendedAccountRequest` (`1a/05`) on **every** connection, second in
-/// the dynamic init queue after the dual-channel probe
-/// (`service/devices/huawei/HuaweiSupportProvider.java:1055-1056`), gated on the watch advertising
-/// both account commands. This host sends `1a/05` only in `pair`
-/// (`docs/fit4-connection-flow.md` step 8), so a `fetch` or upload connection never submits the
-/// account.
-///
-/// The user authorised one experiment on 2026-11-23 that overrides this build's read-only policy
-/// for exactly that command: after capability discovery and before the intent's first command, a
-/// non-pair connection submits the same account id `pair` already sends
-/// (`docs/fit4-connection-flow.md`, "Account submission experiment"). The id goes to the watch
-/// only; it is never logged.
-///
-/// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
-/// [`Experiment::ACCOUNT`] grants these rows.
-pub const EXPERIMENT_ACCOUNT: &[PolicyRow] = &[
-    row(
-        0x1a,
-        0x05,
-        HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendExtendedAccountRequest on every connection",
-    ),
-    row(
-        0x1a,
-        0x05,
-        WATCH,
-        "experiment 2026-11-23 (user-approved): the 1a/05 reply, never captured",
-    ),
-];
-
 /// Rows only the user-approved Gadgetbridge-init experiment may send or accept.
 ///
 /// Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the account
@@ -805,19 +782,8 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         WATCH,
         "experiment 2026-11-23 (user-approved): the 01/3c reply",
     ),
-    // 1A/05 SendExtendedAccountRequest, shared with EXPERIMENT_ACCOUNT.
-    row(
-        0x1a,
-        0x05,
-        HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendExtendedAccountRequest",
-    ),
-    row(
-        0x1a,
-        0x05,
-        WATCH,
-        "experiment 2026-11-23 (user-approved): the 1a/05 reply, never captured",
-    ),
+    // 1A/05 SendExtendedAccountRequest is not here: every authenticated intent carries it
+    // ([`ACCOUNT`]), so the init chain does not widen it for `probe` or `diagnose`.
     // 01/31 GetSettingRelated: read.
     row(
         0x01,
@@ -1152,10 +1118,10 @@ impl DataSyncReply {
 /// A flag set, because the experiments are independent and may be on together:
 /// [`Self::CONFIGURE`] is `HUAWEI_FIT_EXPERIMENT_CONFIGURE`, [`Self::MAIN_DEVICE`] is
 /// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE`, [`Self::DATASYNC_REPLY`] is
-/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`, [`Self::ACCOUNT`] is `HUAWEI_FIT_EXPERIMENT_ACCOUNT`
-/// and [`Self::GB_INIT`] is `HUAWEI_FIT_EXPERIMENT_GB_INIT`. [`Self::OFF`] is the default
-/// everywhere; changing it needs an explicit decision and is documented in
-/// `docs/fit4-connection-flow.md`.
+/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY` and [`Self::GB_INIT`] is `HUAWEI_FIT_EXPERIMENT_GB_INIT`.
+/// [`Self::OFF`] is the default everywhere; changing it needs an explicit decision and is
+/// documented in `docs/fit4-connection-flow.md`. The account submission is not an experiment: it
+/// is on for every authenticated connection (`HUAWEI_FIT_SUBMIT_ACCOUNT=0` only for diagnostics).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Experiment(u8);
 
@@ -1170,12 +1136,9 @@ impl Experiment {
     /// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`: answer the watch's repeated `37/01` DataSync config
     /// request, approved by the user on 2026-11-23.
     pub const DATASYNC_REPLY: Self = Self(1 << 2);
-    /// `HUAWEI_FIT_EXPERIMENT_ACCOUNT`: submit `1a/05` on every connection, as Gadgetbridge does,
-    /// approved by the user on 2026-11-23.
-    pub const ACCOUNT: Self = Self(1 << 3);
     /// `HUAWEI_FIT_EXPERIMENT_GB_INIT`: run the rest of Gadgetbridge's non-settings init queue,
     /// approved by the user on 2026-11-23.
-    pub const GB_INIT: Self = Self(1 << 4);
+    pub const GB_INIT: Self = Self(1 << 3);
 
     /// This set plus `other`.
     #[must_use]
@@ -1206,7 +1169,6 @@ impl Experiment {
         (self.contains(Self::CONFIGURE) && grants(EXPERIMENT_CONFIGURE))
             || (self.contains(Self::MAIN_DEVICE) && grants(EXPERIMENT_MAIN_DEVICE))
             || (self.contains(Self::DATASYNC_REPLY) && grants(EXPERIMENT_DATASYNC_REPLY))
-            || (self.contains(Self::ACCOUNT) && grants(EXPERIMENT_ACCOUNT))
             || (self.contains(Self::GB_INIT) && grants(EXPERIMENT_GB_INIT))
     }
 }
@@ -1265,12 +1227,14 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
         Intent::Fetch(area) => {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
+            push(ACCOUNT);
             push(area_rows(area));
             push(PUSHES);
         }
         Intent::UploadMusic => {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
+            push(ACCOUNT);
             push(UPLOAD_MUSIC);
             push(PUSHES);
         }
@@ -1650,17 +1614,59 @@ mod tests {
     }
 
     #[test]
-    fn fetch_never_binds_or_submits_the_account() {
-        for intent in Area::ALL.into_iter().map(Intent::Fetch) {
-            for (service, command) in [(0x01, 0x2c), (0x01, 0x0e), (0x01, 0x0f), (0x1a, 0x05)] {
+    fn fetch_and_upload_submit_the_account_but_never_bind_or_switch_it() {
+        for intent in Area::ALL
+            .into_iter()
+            .map(Intent::Fetch)
+            .chain([Intent::UploadMusic])
+        {
+            assert!(
+                is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
+                "{intent:?} must submit the account"
+            );
+            assert!(
+                is_allowed(intent, 0x1a, 0x05, Direction::WatchToHost),
+                "{intent:?} must accept the 1a/05 reply"
+            );
+            // The submission never carries the bind or the account switch.
+            for (service, command) in [
+                (0x1a, 0x01),
+                (0x1a, 0x02),
+                (0x1a, 0x03),
+                (0x1a, 0x04),
+                (0x1a, 0x06),
+                (0x01, 0x2c),
+                (0x01, 0x0e),
+                (0x01, 0x0f),
+            ] {
                 assert!(
                     !is_allowed(intent, service, command, Direction::HostToWatch),
-                    "fetch {intent:?} must not send {service:02x}/{command:02x}"
+                    "{intent:?} must not send {service:02x}/{command:02x}"
                 );
             }
             // Reconnect is allowed, so link parameters plus HiChain op 2 work.
             assert!(is_allowed(intent, 0x01, 0x28, Direction::HostToWatch));
         }
+        // `pair` submits the account itself (and may bind).
+        assert!(is_allowed(Intent::Pair, 0x1a, 0x05, Direction::HostToWatch));
+        assert!(is_allowed(Intent::Pair, 0x1a, 0x05, Direction::WatchToHost));
+    }
+
+    #[test]
+    fn the_probe_intent_still_never_submits_the_account() {
+        // `probe` stops after the link-parameters round trip and never authenticates.
+        assert!(!is_allowed(
+            Intent::Probe,
+            0x1a,
+            0x05,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::Probe,
+            0x1a,
+            0x05,
+            Direction::WatchToHost
+        ));
     }
 
     #[test]
@@ -1936,57 +1942,28 @@ mod tests {
         assert_eq!(Area::from_name("all"), None);
     }
 
-    /// Every row the account experiment may use, in table order.
+    /// The account submission is part of every authenticated intent, so turning any experiment on
+    /// never changes whether `1a/05` is reachable.
     #[test]
-    fn the_account_experiment_grants_only_the_account_command() {
-        let host: Vec<(u8, u8)> = EXPERIMENT_ACCOUNT
-            .iter()
-            .filter(|row| row.direction == Direction::HostToWatch)
-            .map(|row| (row.service, row.command))
-            .collect();
-        assert_eq!(host, vec![(0x1a, 0x05)]);
-        assert_eq!(EXPERIMENT_ACCOUNT.len(), 2);
-
+    fn the_account_submission_is_not_an_experiment() {
+        let every = Experiment::CONFIGURE
+            .with(Experiment::MAIN_DEVICE)
+            .with(Experiment::DATASYNC_REPLY)
+            .with(Experiment::GB_INIT);
         for intent in every_intent() {
-            assert_eq!(
-                is_allowed_with(intent, 0x1a, 0x05, Direction::HostToWatch, Experiment::OFF),
-                is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
-                "intent {intent:?} changed 1a/05 with the experiment off"
-            );
-            if intent != Intent::Pair {
-                assert!(
-                    !is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
-                    "only pair submits the account outside the experiment"
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert_eq!(
+                    is_allowed_with(intent, 0x1a, 0x05, direction, every),
+                    is_allowed(intent, 0x1a, 0x05, direction),
+                    "intent {intent:?} changed 1a/05 with every experiment on"
                 );
             }
-            assert!(
-                is_allowed_with(
-                    intent,
-                    0x1a,
-                    0x05,
-                    Direction::HostToWatch,
-                    Experiment::ACCOUNT
-                ),
-                "intent {intent:?} refused 1a/05 with the experiment on"
-            );
-            // Nothing else opens: no other account command, no bind, no switch.
-            for (service, command) in [
-                (0x1a, 0x01),
-                (0x1a, 0x02),
-                (0x1a, 0x03),
-                (0x1a, 0x04),
-                (0x1a, 0x06),
-                (0x01, 0x2c),
-                (0x01, 0x0e),
-                (0x01, 0x0f),
-                (0x01, 0x05),
-                (0x01, 0x30),
-            ] {
+            // 1a/05 is the submission, never the switch or the bind.
+            for command in [0x01_u8, 0x02, 0x03, 0x04, 0x06] {
                 for direction in [Direction::HostToWatch, Direction::WatchToHost] {
-                    assert_eq!(
-                        is_allowed_with(intent, service, command, direction, Experiment::ACCOUNT),
-                        is_allowed(intent, service, command, direction),
-                        "intent {intent:?} changed {service:02x}/{command:02x} with the account experiment"
+                    assert!(
+                        !is_allowed_with(intent, 0x1a, command, direction, every),
+                        "intent {intent:?} allowed account command {command:02x} with every experiment on"
                     );
                 }
             }
@@ -2005,7 +1982,6 @@ mod tests {
             host,
             vec![
                 (0x01, 0x3c),
-                (0x1a, 0x05),
                 (0x01, 0x31),
                 (0x01, 0x30),
                 (0x01, 0x3f),
@@ -2126,19 +2102,17 @@ mod tests {
         }
     }
 
-    /// All five switches are independent and combine.
+    /// All four switches are independent and combine.
     #[test]
     fn every_experiment_combines_with_every_other() {
         let all = Experiment::CONFIGURE
             .with(Experiment::MAIN_DEVICE)
             .with(Experiment::DATASYNC_REPLY)
-            .with(Experiment::ACCOUNT)
             .with(Experiment::GB_INIT);
         for flag in [
             Experiment::CONFIGURE,
             Experiment::MAIN_DEVICE,
             Experiment::DATASYNC_REPLY,
-            Experiment::ACCOUNT,
             Experiment::GB_INIT,
         ] {
             assert!(all.contains(flag));
@@ -2155,18 +2129,21 @@ mod tests {
             ));
             assert!(is_allowed_with(
                 intent,
-                0x1a,
-                0x05,
-                Direction::HostToWatch,
-                all
-            ));
-            assert!(is_allowed_with(
-                intent,
                 0x08,
                 0x03,
                 Direction::HostToWatch,
                 all
             ));
+            // The account submission belongs to the authenticated intents only; no experiment
+            // widens it to `probe` or `diagnose`.
+            assert_eq!(
+                is_allowed_with(intent, 0x1a, 0x05, Direction::HostToWatch, all),
+                matches!(
+                    intent,
+                    Intent::Pair | Intent::UploadMusic | Intent::Fetch(_)
+                ),
+                "intent {intent:?} changed the account submission with every experiment on"
+            );
         }
     }
 }

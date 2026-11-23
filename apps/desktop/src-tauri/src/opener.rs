@@ -203,9 +203,9 @@ impl WatchOpener {
 
 /// The upload's connections over a [`WatchOpener`]: one fresh session per connection.
 ///
-/// The upload reconnects when the Fit 4 ends a connection after about 26 s
-/// (`docs/data/music-upload.md`). `open_upload` is the same path the first connection used, so a
-/// reconnect never binds and never submits the account again.
+/// The live default is one connection; the resume path exists for a watch that keeps partial
+/// uploads (`docs/data/music-upload.md`). `open_upload` is the same path the first connection
+/// used, so a reconnect never binds and submits the account once, like every other connection.
 pub struct OpenerUpload<'a> {
     opener: &'a mut WatchOpener,
     session: AuthenticatedSession,

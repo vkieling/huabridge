@@ -40,6 +40,23 @@ How to read a failure:
 | Foundation "data couldn't be read…" | JSON parse failure; look for `json(INVALID…)` on the last `recv` |
 | `peerProofRejected` | crypto/PSK mismatch: wrong base key, salt order, or encoding |
 
+### A connection ends about 26 s after it opens (`7f=100004`)
+
+The watch treats a host that never submitted the account as an unverified peer and ends the session
+on a timer (`docs/data/fit4-observed.md` quirk 8). Every connection must send `1a/05` after
+capability discovery, as Gadgetbridge does. With `HUAWEI_FIT_TRACE=1` look for
+`gb-init step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
+
+- no `1a/05` line at all: `HUAWEI_FIT_SUBMIT_ACCOUNT=0` is set, or the watch does not advertise both
+  `1a/05` and `1a/06` (the step then logs `ok=false` with the codec's gate message). Release builds
+  submit by default.
+- `ok=false` with a timeout: the watch ignored the step; the connection continues but may still be
+  cut.
+- an upload shows the cut as a burst of plaintext `28/06` frames carrying only `7f` and then
+  silence; a `fetch` request is refused with `7f=100004` (or times out) and the fetcher reconnects
+  and resumes at the first unread item. Both are the same missing submission, not a size or rate
+  limit.
+
 ## 4. System logs and HCI traces
 
 - `bluetoothd` logs:

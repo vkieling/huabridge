@@ -456,12 +456,13 @@ pub async fn fetch(
     let store = SampleStore::new(&args.out)?;
     let run_directory = store.make_run_directory(now)?;
 
-    let mut options = FetchOptions::new(window)
+    // One authenticated connection per area with no host-imposed budget: every connection submits
+    // the account (`1a/05`), which is what kept the Fit 4 from cutting it at about 26 s
+    // (`docs/data/fit4-observed.md` quirk 8). The reconnect-and-resume path stays for a genuine
+    // link drop; a diagnostic bisect can pass `FetchOptions::with_session_budget` here.
+    let options = FetchOptions::new(window)
         .with_workout_samples(!args.no_workout_samples)
         .with_ecg_samples(args.ecg_samples);
-    if !backend.is_sim() {
-        options = options.with_session_budget(Some(huawei_session::LIVE_SESSION_BUDGET));
-    }
     let mut opener = backend.opener(resolved.account.clone(), profile)?;
     let mut progress = StderrFetchProgress;
     let report = fetch_areas(&mut opener, &areas, &options, &mut progress).await;
@@ -595,16 +596,14 @@ pub async fn music_upload(
         return Err(CliError::failure(problem));
     }
 
-    if let Some(warning) = huawei_session::music_upload::upload_size_warning(size) {
-        eprintln!("Warning: {warning}");
-    }
     eprintln!(
         "This writes to your watch: uploads {file_name} ({} KB).",
         size.saturating_add(1023) / 1024
     );
     let started = std::time::Instant::now();
-    // The Fit 4 starts an upload over on every reconnect, so one connection is the whole budget
-    // (`docs/data/music-upload.md`, "Cut-off and resume"). The watch decides when it ends.
+    // With the account submitted on every connection a full song fits one connection
+    // (`docs/data/fit4-observed.md` quirk 8). The watch still restarts an upload on a reconnect,
+    // so one connection stays the live default and the watch decides when it ends.
     let options = UploadOptions::new();
     let first = backend
         .open_upload(&resolved.account, &profile)

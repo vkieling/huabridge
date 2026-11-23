@@ -124,8 +124,9 @@ credential source; the Swift-only Keychain import (`credentials migrate`) was re
 Swift CLI.
 
 Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
-only). `fetch` authenticates with the stored credential, never binds and never submits the
-account; each area gets its own connection and a short pause. Its exit status is non-zero when
+only). `fetch` authenticates with the stored credential, never binds, and submits the account
+(`1a/05`) on every connection as Gadgetbridge does; each area gets its own connection and a short
+pause. Its exit status is non-zero when
 every requested area failed; when only some failed it exits 0 and prints `N of M areas failed` on
 stderr, so a script can still tell a full failure from a partial one.
 

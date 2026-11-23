@@ -18,13 +18,19 @@
 //! the channel and stops after [`MAX_SKIPPED_PUSHES`] so a flood still fails safely. Skipping is
 //! receive-only: nothing is sent in response.
 //!
-//! The Fit 4 also ends an upload connection after about 26 s: it sends a burst of plaintext `28/06`
-//! frames carrying only a `7f` code and goes silent (live trace 2026-11-22). A live upload therefore
-//! gets a [`LIVE_UPLOAD_BUDGET`] and stops answering `28/05` before the watch cuts in, closes the
-//! link, and reconnects through [`UploadSessions`] to re-announce the identical file. The watch's
-//! `28/05` offset is the only authority for the next chunk, so a watch that continues where it
-//! stopped is resumed and one that restarts from zero is followed (and reported as restarted).
-//! `docs/data/music-upload.md`, "Cut-off and resume", holds the trace and the design.
+//! Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge
+//! does; without it the Fit 4 ended an upload connection about 26 s after it opened with a burst of
+//! plaintext `28/06` frames carrying only a `7f` code (`HUAWEI_FIT_UPLOAD_STALL_MS` proved the
+//! limit was a timer). With the submission in place the 880,266-byte file of the 2026-11-23 live
+//! run uploaded completely in one 48.2 s connection (`docs/data/fit4-observed.md` quirk 8). There
+//! is therefore no single-connection size limit to warn about: the only limits are the watch's free
+//! space and the format check.
+//!
+//! A genuine cut, or a link drop, still ends the upload. A live upload runs on one connection
+//! ([`UploadOptions::new`]) because the watch starts an upload over from zero on a reconnect; the
+//! [`UploadSessions`] resume path stays for a watch that keeps partial uploads, and the watch's
+//! `28/05` offset is the only authority for the next chunk. `docs/data/music-upload.md`,
+//! "Cut-off and resume", holds the trace and the design.
 
 use std::fmt;
 use std::future::Future;
@@ -48,13 +54,12 @@ pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 /// Deadline for the whole upload, reconnects included.
 pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Per-connection time budget for an upload that deliberately reconnects.
+/// Per-connection time budget for a resume test or a diagnostic bisect.
 ///
-/// Not a live default: the Fit 4 was observed on 2026-11-23 to start an upload **over from zero**
-/// on every connection (`28/04` received `0`, first `28/05` offset `0`), so reconnecting cannot
-/// finish a file and stopping early only wastes the only useful connection
-/// (`docs/data/fit4-observed.md`). Resume tests and any future watch that keeps partial uploads
-/// pass this explicitly; it is the same budget `fetch` uses.
+/// Not a live setting: an upload that deliberately reconnects cannot finish a file on the Fit 4,
+/// which starts an upload **over from zero** on every connection (`28/04` received `0`, first
+/// `28/05` offset `0`; `docs/data/fit4-observed.md`). Resume tests, and any future watch that keeps
+/// partial uploads, pass it explicitly; it is the same budget `fetch` keeps for diagnostics.
 pub const LIVE_UPLOAD_BUDGET: Duration = crate::fetch::LIVE_SESSION_BUDGET;
 
 /// Pause between two upload connections.
@@ -68,13 +73,6 @@ pub const UPLOAD_RECONNECT_PAUSE: Duration = crate::fetch::DEFAULT_PAUSE_BETWEEN
 /// Generous enough for a multi-megabyte file on a watch that keeps partial uploads, and still
 /// bounded. The live Fit 4 uses a single connection ([`UploadOptions::new`]).
 pub const MAX_UPLOAD_CONNECTIONS: u32 = 40;
-
-/// Bytes one connection carried at the observed upload speed (live traces 2026-11-22/23).
-///
-/// The Fit 4 ended the connection 26.0 s after it opened and moved about 18 KB/s, so roughly
-/// 471 KB left the host; ~450 KB is the usable size once the last unacknowledged chunk batch is
-/// discounted. This is the warning threshold, never a refusal.
-pub const ONE_CONNECTION_ESTIMATE: u64 = 450 * 1024;
 
 /// Unsolicited messages one upload may skip before it stops.
 ///
@@ -139,8 +137,9 @@ impl UploadOptions {
     /// Live defaults: one connection, no host budget, no pause, no diagnostic stall.
     ///
     /// The Fit 4 does not keep a partial upload, so a second connection can only restart it. A
-    /// file that does not finish in one connection fails with the honest
-    /// [`MusicUploadError::Cut`] error instead of spending another 26 s to restart.
+    /// file the watch genuinely cuts fails with the honest [`MusicUploadError::Cut`] error. The
+    /// old ~26 s cut was the missing account submission, which every connection now sends
+    /// (`docs/data/fit4-observed.md` quirk 8), so a full song fits one connection.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -191,9 +190,9 @@ impl Default for UploadOptions {
 
 /// The authenticated upload session of the current connection, and the next one.
 ///
-/// An upload may need several connections (the Fit 4 ends every connection after 26–30 s). The
-/// front ends implement this over their own link code, so a reconnect uses exactly the same
-/// connect path as the first connection: no extra bind, no extra account submission.
+/// An upload may need several connections (a watch that keeps partial uploads). The front ends
+/// implement this over their own link code, so a reconnect uses exactly the same connect path as
+/// the first connection: no extra bind, and every connection submits the account once.
 pub trait UploadSessions: Send {
     /// The session the upload is using now.
     fn session(&mut self) -> &mut AuthenticatedSession;
@@ -416,9 +415,8 @@ impl fmt::Display for CutoffCode {
 
 /// How one connection ended before the file finished, in the user's terms.
 ///
-/// The rate and the capacity come from the measurement itself: bytes sent divided by the time the
-/// connection lasted, and how many bytes that rate would have carried in the same time. Nothing is
-/// hard-coded, because the watch's speed depends on the track and the link.
+/// The rate comes from the measurement itself: bytes sent divided by the time the connection
+/// lasted. Nothing is hard-coded, because the watch's speed depends on the track and the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UploadCutStatus {
     /// Bytes sent on the connection.
@@ -443,19 +441,6 @@ impl UploadCutStatus {
         let sent = self.sent as f64;
         sent / 1024.0 / seconds
     }
-
-    /// The file size this rate would have finished in the same time, to the nearest KiB.
-    ///
-    /// Rate times the measured connection time is the same figure as the bytes carried, so the
-    /// text never claims a capacity the trace does not support ("about 460 KB" for the 880 KB
-    /// file of the live trace).
-    #[must_use]
-    pub fn capacity_kibibytes(&self) -> u64 {
-        let carried = self.kibibytes_per_second() * self.elapsed.as_secs_f64();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let whole = carried.round().max(1.0) as u64;
-        whole
-    }
 }
 
 impl fmt::Display for UploadCutStatus {
@@ -468,12 +453,6 @@ impl fmt::Display for UploadCutStatus {
             grouped_bytes(self.total),
             self.kibibytes_per_second(),
             self.code
-        )?;
-        write!(
-            formatter,
-            ". The watch starts an upload over on every connection, so a file has to finish within \
-             one connection: at this speed about {} KB",
-            self.capacity_kibibytes()
         )
     }
 }
@@ -584,10 +563,13 @@ pub enum MusicUploadError {
     },
     /// The watch ended the only connection the upload may use.
     ///
-    /// This is the live Fit 4's behaviour: it starts an upload over on every reconnect, so a file
-    /// has to finish inside one connection. The text names the measured rate and the size that
-    /// would have fitted.
-    #[error("The watch ended {0}. Try a shorter or lower-bitrate file.")]
+    /// A genuine cut or a link drop. The text names the measured rate and the bytes the connection
+    /// carried; it makes no claim about a size limit, because the account submission removed the
+    /// old ~26 s cut (`docs/data/fit4-observed.md` quirk 8). The watch restarts an upload on a
+    /// reconnect, which is why the live default is one connection.
+    #[error(
+        "The watch ended {0}. If it keeps happening, check the link and the watch's free space."
+    )]
     Cut(UploadCutStatus),
     /// The watch ended the connection and the upload may not open another one.
     #[error(
@@ -1370,25 +1352,6 @@ pub async fn read_upload_capabilities(
     Ok(UploadCapabilities::from_read(&read))
 }
 
-/// The soft warning for a file that probably cannot finish in one connection.
-///
-/// Not a refusal: the upload still starts. The file is compared with
-/// [`ONE_CONNECTION_ESTIMATE`], the observed one-connection capacity, because the Fit 4 restarts an
-/// upload on every reconnect. Returns `None` when the file fits the estimate.
-#[must_use]
-pub fn upload_size_warning(file_size: u64) -> Option<String> {
-    if file_size <= ONE_CONNECTION_ESTIMATE {
-        return None;
-    }
-    let file_kb = file_size.saturating_add(1023) / 1024;
-    Some(format!(
-        "This file is {file_kb} KB. The watch carried about {} KB in one connection at the \
-         observed speed and starts an upload over on every reconnect, so this file will probably \
-         not finish. A shorter or lower-bitrate file is more likely to succeed.",
-        ONE_CONNECTION_ESTIMATE / 1024
-    ))
-}
-
 /// The local pre-upload check Gadgetbridge performs before it opens a transfer.
 ///
 /// Port of `HuaweiInstallHandler.checkMediaCompatibility` and the `valid` test in
@@ -1585,27 +1548,23 @@ mod tests {
     }
 
     #[test]
-    fn a_file_above_the_one_connection_estimate_is_warned_about_but_not_refused() {
-        assert_eq!(upload_size_warning(0), None);
-        assert_eq!(upload_size_warning(ONE_CONNECTION_ESTIMATE), None);
-        assert_eq!(ONE_CONNECTION_ESTIMATE, 450 * 1024);
-
-        let warning = upload_size_warning(451 * 1024).expect("a warning");
+    fn a_full_song_is_not_refused_by_size_alone() {
+        // The 880,266-byte live file uploaded completely in one 48.2 s connection once every
+        // connection submitted the account (`docs/data/fit4-observed.md` quirk 8).
         assert_eq!(
-            warning,
-            "This file is 451 KB. The watch carried about 450 KB in one connection at the \
-             observed speed and starts an upload over on every reconnect, so this file will \
-             probably not finish. A shorter or lower-bitrate file is more likely to succeed."
+            upload_problem("track.mp3", 880_266, &capabilities()),
+            None,
+            "there is no single-connection size limit"
         );
-        assert!(!warning.contains("Refused"));
-        // The refusal check is a different function and must stay quiet for the same file.
-        let mut capabilities = capabilities();
-        capabilities.available_space_mb = Some(4_096);
-        assert_eq!(upload_problem("track.mp3", 860 * 1024, &capabilities), None);
+        assert_eq!(
+            upload_problem("track.mp3", 3 * 1024 * 1024, &capabilities()),
+            None,
+            "a 3 MB file only has to fit the watch's free space"
+        );
     }
 
     #[test]
-    fn a_cut_status_reports_the_measured_rate_and_capacity() {
+    fn a_cut_status_reports_the_measured_rate_without_a_size_claim() {
         let status = UploadCutStatus {
             sent: 471_240,
             total: 880_266,
@@ -1613,21 +1572,21 @@ mod tests {
             code: CutoffCode(Some(0x0001_86a4)),
         };
         assert!((status.kibibytes_per_second() - 17.6).abs() < 0.1);
-        // Rate times the measured time is the bytes that were carried.
-        assert_eq!(status.capacity_kibibytes(), 460);
         assert_eq!(
             status.to_string(),
             "the connection 26.1 s in, after 471,240 of 880,266 bytes (about 18 KB/s, 28/06 \
-             error 0x000186a4). The watch starts an upload over on every connection, so a file \
-             has to finish within one connection: at this speed about 460 KB"
+             error 0x000186a4)"
         );
         let error = MusicUploadError::Cut(status);
         assert_eq!(
             error.to_string(),
             "The watch ended the connection 26.1 s in, after 471,240 of 880,266 bytes (about 18 \
-             KB/s, 28/06 error 0x000186a4). The watch starts an upload over on every connection, \
-             so a file has to finish within one connection: at this speed about 460 KB. Try a \
-             shorter or lower-bitrate file."
+             KB/s, 28/06 error 0x000186a4). If it keeps happening, check the link and the watch's \
+             free space."
+        );
+        assert!(
+            !error.to_string().contains("450"),
+            "the text no longer claims a one-connection size limit"
         );
     }
 

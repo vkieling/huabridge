@@ -58,47 +58,43 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    the session limit handled, all 18 PDR files downloaded on the first attempt. The earlier `2C/01`
    reply without a file id was most likely the `7F = 0x000186A4` refusal misread. The
    `MissingFileId` handling stays in code for replies that genuinely have no tag `03`.
-8. **A connection ends after about 26 s, and the limit is a timer.** Live runs on 2026-11-22/23
-   cut every connection 25.25–26.1 s after it opened, reads and uploads alike, whatever the request
+8. **A connection was cut after about 26 s until the account was submitted. Resolved 2026-11-23:
+   the cause was the missing `1a/05` account command.** Without it, live runs on 2026-11-22/23 cut
+   every connection 25.25–26.1 s after it opened, reads and uploads alike, whatever the request
    rate: `fetch` runs with 400 ms spacing simply fit fewer commands
    (`huawei_session::connect::LIVE_REQUEST_SPACING`), and an upload that idled 10 s before its first
    chunk (`HUAWEI_FIT_UPLOAD_STALL_MS`, still inside one connection) still cut at 25.25 s — after
    284,240 bytes and 304 chunks instead of 471,240 and 504. The identical upload byte counts seen on
    three runs (`63` `28/05` requests = `504` `28/06` sub-packets = 471,240 bytes, at 26.0 s, 25.3 s
    and 25.27 s) were the deterministic 9 → 18 KB/s rate ramp, not a count ceiling.
-   Sometimes the in-flight request is answered with `7F = 0x000186A4`; sometimes the watch just
-   stops answering and the request times out. `fetch` therefore gives each live connection a 22 s
-   budget and resumes `activity`, `sleep`, `workouts` and `files` on a fresh connection, continuing
-   at the first item that was not read. The files area also stops starting a file six seconds
-   before the budget ends (one GPS file took 2.5–6 s), and a file interrupted mid-transfer is
-   downloaded again from the start. **Uploads end differently:** at the cut the watch sends a burst
-   of 15 plaintext `28/06` frames (6-byte payloads carrying only a `7f` code, `0x000186A4` =
-   100004, not wrapped in the transaction envelope) and goes silent without closing the link; the
-   host's next read times out. A live upload runs on one connection with no host budget.
-   **Partial uploads are not kept:** a second connection for the same file reported `28/04`
-   received `0` and first `28/05` offset `0` on connections 2 and 3 (2026-11-23), so an upload must
-   finish inside one connection (about 450 KB at the observed ~18 KB/s).
-   **Open:** whether the missing post-auth configure step is why. Gadgetbridge sends `01/07`,
-   `01/05` and `01/08` on every connection and this host sends none; the user approved one
-   experiment on 2026-11-23 (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`, see
-   [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment").
-   **Second hypothesis (2026-11-23):** the watch is a multi-device model and treats a host that
-   never declares itself the main device as temporary. The live read-only `fetch` that day reported
-   expanded bit **109** (`HuaweiState.supportsMultiDevice`, the gate for Gadgetbridge's `01/3e`
-   set-up device status with relationship 1) and bit **182**
-   (`HuaweiState.supportsReverseCapabilities`, the gate for `01/3f` reverse capabilities) both set;
-   `dualSocket` (bit 56) is not set. Gadgetbridge queues both after capability discovery and this
-   host never sends them, so the user approved a second experiment on 2026-11-23
-   (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`, see
-   [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration
-   (experiment, user-approved 2026-11-23)"). Either experiment may be on alone; both together send
-   the configure step first. The one traced upload with the declaration (2026-11-23) is quirk 11.
-   **Third and fourth hypotheses (2026-11-23):** this host never submits the account outside
-   `pair` and never runs the rest of Gadgetbridge's init queue, so the user approved two more
-   experiments the same day (`HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` and
-   `HUAWEI_FIT_EXPERIMENT_GB_INIT=1`, see [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
-   "Account submission experiment" and "Gadgetbridge init queue experiment"). The `37/01` reply was
-   refuted as the cause on the same day (quirk 13).
+   Sometimes the in-flight request was answered with `7F = 0x000186A4`; sometimes the watch just
+   stopped answering and the request timed out. **Uploads ended differently:** at the cut the watch
+   sent a burst of 15 plaintext `28/06` frames (6-byte payloads carrying only a `7f` code,
+   `0x000186A4` = 100004, not wrapped in the transaction envelope) and went silent without closing
+   the link; the host's next read timed out. A second connection for the same file reported `28/04`
+   received `0` and first `28/05` offset `0` (2026-11-23), so a multi-connection upload restarted
+   from zero.
+   **The fix (2026-11-23, user-approved live run):** Gadgetbridge queues
+   `SendExtendedAccountRequest` (`1a/05`) on **every** connection
+   (`HuaweiSupportProvider.initializeDynamicServices`, `HuaweiSupportProvider.java:1056`); this host
+   sent it only in `pair`. With the then-experiment `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` (the account
+   submission is now the default; `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns it off) the 880,266-byte MP3
+   uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**, and the trace showed
+   `gb-init step=1a/05 ok=true`. The cut
+   is the watch's account judgment: without the submission it treats the host as an unverified
+   peer and ends the session on a timer. Since 2026-11-23 every authenticated connection submits
+   the account after capability discovery, and a live `fetch` no longer needs a host budget: it
+   reads an area in one connection and keeps the reconnect-and-resume path only for a genuine link
+   drop or a diagnostic budget.
+   The four hypotheses tested the same day and refuted as the cause are recorded here for the
+   record: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device
+   declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`, quirk 11), the `37/01` DataSync reply
+   (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`, quirk 13) and the rest of Gadgetbridge's init queue
+   (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). The **account submission was the cause**: the dedicated
+   account experiment isolated it (Gadgetbridge's init queue also sends `1a/05`, so the init-queue
+   run was not independent of that step). See
+   [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Account submission on every
+   connection".
 9. **`37/01` pushes arrive unsolicited, three times.** During long sessions, a `fetch` area and a
    music upload both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its
    own, not as a reply to the host's request. The full pattern — three identical copies, then a cut
@@ -131,8 +127,8 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     (its init chain moves on after `initTimeout` = 2000 ms), so `01/3E` is fire-and-forget here and a
     late reply, if any, is skipped like a push. The `01/10` request must be answered
     (`AsynchronousResponse.handlePhoneInfo`); an ack-only `01/10` (`7f = 0x000186A0`) is not.
-    **Open:** whether an answered declaration keeps the session alive past 26 s; that is the
-    remaining live question of the experiment.
+    **Resolved 2026-11-23 by quirk 8:** the declaration was never the cause of the 26 s cut; the
+    missing `1a/05` account submission was. The experiment stays available but off.
 
 12. **A DataSync event `37/02` follows the declaration.** The 110-byte `37/02` push arrived in the
     same burst as the phone-info request and is not a reply to anything. Gadgetbridge only routes it

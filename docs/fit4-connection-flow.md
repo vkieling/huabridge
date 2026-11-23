@@ -23,11 +23,14 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when one of the five user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`), the per-connection account submission (`HUAWEI_FIT_EXPERIMENT_ACCOUNT=1`) or the rest of Gadgetbridge's init queue (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on, and with all of them off nothing changes.
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`) or the rest of Gadgetbridge's init queue (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
 
 ## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
 
-**Experiment only, approved by the user on 2026-11-23 for one live run.** It is the one case in this build that sends a *write* outside pairing: `01/05` sets the watch's clock to the Mac's time.
+**Experiment only, approved by the user on 2026-11-23 for one live run. Tested that day: not the
+cause of the ~26 s cut** (the missing account submission was, quirk 8); the switch stays available
+and off. It is the one case in this build that sends a *write* outside pairing: `01/05` sets the
+watch's clock to the Mac's time.
 
 Why: the Fit 4 ends every connection with a **timer about 26 s after it opens**, reads and uploads alike (`docs/data/fit4-observed.md` quirk 8; an upload that idled 10 s inside the connection lost exactly 10 s of transfer). Gadgetbridge sends a configure step after authentication that this host never sends, so the experiment asks whether the missing step is what ends our sessions.
 
@@ -40,7 +43,7 @@ What it sends, right after authentication and before the intent's first command 
 | 3 | `01/08` battery | tag `01` |
 
 - Gadgetbridge's `SetTimeRequest(this, true)` re-sends `01/05` when the watch's reported time differs by even one second; the experiment sends it once, so the effect stays one variable.
-- **Policy:** `01/05` is on the deny-list (`huawei_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huawei_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huawei_proto::policy::Experiment::Configure`, which `ConnectOptions::with_experiment_configure` / the environment variable sets on the channel. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
+- **Policy:** `01/05` is on the deny-list (`huawei_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huawei_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huawei_proto::policy::Experiment::CONFIGURE`, which `ConnectOptions::with_experiment_configure` / the environment variable sets on the channel. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
 - Read once per connection: only the literal value `1` turns it on. A reply that carries a `7f` error is logged at debug level and the connection continues.
 - Run it with the CLI bundle and the trace on:
 
@@ -54,7 +57,7 @@ What it sends, right after authentication and before the intent's first command 
 
 ## Main-device declaration (experiment, user-approved 2026-11-23)
 
-**Experiment only, approved by the user on 2026-11-23 for one live run, extended on the same day after its first result.** The approval overrides this build's read-only policy for the declaration and the exchange it triggers: `01/3f` reverse capabilities, `01/3e` set-up device status, the `01/10` phone-info answer and the `01/10`/`37/02` messages that follow. None is on any intent's allow-list; they live in `huawei_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huawei_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` sets on the channel.
+**Experiment only, approved by the user on 2026-11-23 for one live run, extended on the same day after its first result. Tested that day: not the cause of the cut.** The approval overrides this build's read-only policy for the declaration and the exchange it triggers: `01/3f` reverse capabilities, `01/3e` set-up device status, the `01/10` phone-info answer and the `01/10`/`37/02` messages that follow. None is on any intent's allow-list; they live in `huawei_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huawei_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` sets on the channel.
 
 Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads alike (`docs/data/fit4-observed.md` quirk 8), while Huawei Health and Gadgetbridge upload whole songs. Gadgetbridge's `initializeDynamicServices` queues two requests after capability discovery that this host never sends (`HuaweiSupportProvider.java:1059-1060`):
 
@@ -86,7 +89,8 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
 
 ## DataSync config reply experiment (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`)
 
-**Experiment only, approved by the user on 2026-11-23 for one live upload.** The approval overrides
+**Experiment only, approved by the user on 2026-11-23 for one live upload. Tested that day: it is
+WeChat's config request, and answering it does not help** (quirk 13). The approval overrides
 this build's read-only policy for exactly one command and direction: the answer to the watch's
 `37/01` DataSync `ConfigCommand` (`huawei_proto::policy::EXPERIMENT_DATASYNC_REPLY`, reachable only
 through `huawei_proto::policy::Experiment::DATASYNC_REPLY`). The request is a config **query**; the
@@ -139,20 +143,13 @@ Two modes, read once per connection like the other experiments:
   a normal setting by accident.
 
 
-## Account submission experiment (`HUAWEI_FIT_EXPERIMENT_ACCOUNT=1`)
+## Account submission on every connection (required since 2026-11-23)
 
-**Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs.** The
-approval overrides this build's read-only policy for exactly one command and one direction: the
-`1a/05` account submission on a connection that is not `pair` (`huawei_proto::policy::
-EXPERIMENT_ACCOUNT`, reachable only through `huawei_proto::policy::Experiment::ACCOUNT`, which
-`ConnectOptions::with_experiment_account` / `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` sets on the channel).
-
-Why: Gadgetbridge queues `SendExtendedAccountRequest` on **every** connection, second in the
-dynamic queue (`HuaweiSupportProvider.java:1055-1056`), gated on the watch advertising `1a/05` and
-`1a/06`. This host sends `1a/05` only in `pair`. A watch that answers account judgment would treat
-an unverified peer differently, and the account command is what made the watch start phone-side
-traffic in the `pair` run (quirk 9). If the missing submission is what ends the session at about
-26 s, the cut disappears.
+**This is what fixed the ~26 s cut** (`docs/data/fit4-observed.md` quirk 8): every authenticated
+connection submits `1a/05` after capability discovery. Gadgetbridge queues `SendExtendedAccountRequest`
+on **every** connection, second in the dynamic queue (`HuaweiSupportProvider.java:1055-1056`),
+gated on the watch advertising `1a/05` and `1a/06`; this host used to send it only in `pair`, and an
+unverified peer was cut by the watch about 26 s after the connection opened.
 
 | # | Command | Content | Gate |
 |---|---|---|---|
@@ -160,33 +157,43 @@ traffic in the `pair` run (quirk 9). If the missing submission is what ends the 
 
 - Position: after capability discovery and before the intent's first command; with the main-device
   experiment also on, before the declaration, which is Gadgetbridge's own order.
-- `pair` is unchanged: it submits the account itself, and the switch adds nothing there.
-- The account id comes from `HUAWEI_USER_ID` (the same source `pair` and the desktop app use) and
-  is **never** logged.
+- **The live result (2026-11-23, user-approved):** with the submission on, the 880,266-byte MP3
+  uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**; every earlier connection
+  without it was cut at about 26 s with `7f=100004`. The trace line was
+  `gb-init step=1a/05 ok=true`.
+- **Now the default**, not an experiment: `1a/05` is on the `Fetch` and `UploadMusic` policy rows as
+  well as `Pair`, and every front end (CLI fetch, CLI upload, desktop sync, desktop upload) goes
+  through the same `connect_with`. `HUAWEI_FIT_SUBMIT_ACCOUNT=0` (or
+  `ConnectOptions::with_submit_account(false)`) turns it off for diagnostics only. The flag set
+  `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` and `Experiment::ACCOUNT` are gone.
+- `pair` is unchanged: it submits the account itself, after the init chain, and never twice.
+- The account id comes from `HUAWEI_USER_ID` (the same source `pair` and the desktop app use); a
+  missing id fails before connecting, as `pair` does. The id is **never** logged.
 - The reply is awaited with Gadgetbridge's 2 s `initTimeout` cap. A timeout or any other failure is
   logged and the connection continues; the channel is never closed by this step. The reply itself
-  was never captured, so a well-formed one is only reported as received.
-- Run it with the CLI bundle and the trace on:
+  was never captured, so a well-formed one is only reported as received
+  (`AuthenticatedSession::account_report`).
+- To see the step with the trace on:
 
   ```sh
-  HUAWEI_FIT_EXPERIMENT_ACCOUNT=1 HUAWEI_FIT_TRACE=1 \
+  HUAWEI_FIT_TRACE=1 \
     target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
   ```
 
-- Trace line to look for: `gb-init step=1a/05 ok=true code=None` (or `code=Some(…)` with the
-  watch's `7f` status, or `ok=false` with the step error). The step needs the trace filter to
-  include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app already set.
-- Read the result as: the upload either passes 26 s or finishes (the missing submission was the
-  cause), or the cut stays at about 26 s (it was not). Ask the user to confirm afterwards that
-  Huawei Health on the phone still reconnects: the watch competes for trust between hosts
-  (quirk 10), and a second account submission is a plausible trigger.
-- After the experiment, either remove the switch or make the submission the default; it must not
-  stay an experiment by accident.
+  The line is `gb-init step=1a/05 ok=true code=None` (or `code=Some(…)` with the watch's `7f`
+  status, or `ok=false` with the step error). The step needs the trace filter to include
+  `huawei_session::connect`, which `init_trace` in the CLI and the desktop app already set.
+- Because the submission keeps the connection alive, `fetch` no longer passes a per-connection
+  budget: it reads an area in one connection and reconnects/resumes only for a genuine link drop or
+  a diagnostic budget (`FetchOptions::with_session_budget`). The files area's six-second start
+  margin applies only when a budget is set.
 
 ## Gadgetbridge init queue experiment (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`)
 
-**Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs.** The
-approval overrides this build's read-only policy for the reads and the session steps below
+**Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs. Tested that
+day: not the cause of the ~26 s cut** (the account submission was, and the queue's own `1a/05` is
+now sent by every connection before it). The approval overrides this build's read-only policy for
+the reads and the session steps below
 (`huawei_proto::policy::EXPERIMENT_GB_INIT`, reachable only through
 `huawei_proto::policy::Experiment::GB_INIT`, which `ConnectOptions::with_experiment_gb_init` /
 `HUAWEI_FIT_EXPERIMENT_GB_INIT=1` sets on the channel).
@@ -200,7 +207,7 @@ queue is sent in Gadgetbridge's order, each step with Gadgetbridge's own gate, e
 | # | Command | Kind | Gate (Gadgetbridge) | Fit 4 |
 |---|---|---|---|---|
 | 1 | `01/3C` dual channel | session | expanded bit 56 + BR transport | skipped: bit 56 not set |
-| 2 | `1a/05` account | session | `1a/05` + `1a/06` | sent (skipped when the account switch already sent it, and for `pair`) |
+| 2 | `1a/05` account | session | `1a/05` + `1a/06` | skipped: the default submission already sent it (and `pair` submits its own) |
 | 3 | `01/31` setting related | read | `01/31` | sent: advertised |
 | 4 | `01/30` accept agreements | **write** | `01/30` | sent: advertised |
 | 5 | `01/3F` reverse capabilities | session | expanded bit 182 | sent |

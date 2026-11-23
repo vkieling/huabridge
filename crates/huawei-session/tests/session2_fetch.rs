@@ -301,12 +301,15 @@ impl LimitTransport {
     }
 
     /// Data requests in a written chunk (the payload is sealed, but the header is not).
+    ///
+    /// The account submission (`1a/05`) is session set-up, not an area read, so it does not count
+    /// against the limit.
     fn data_messages(bytes: &[u8]) -> Vec<Message> {
         messages_of(bytes)
             .map(|messages| {
                 messages
                     .into_iter()
-                    .filter(|message| message.service != 0x01)
+                    .filter(|message| message.service != 0x01 && message.service != 0x1a)
                     .collect()
             })
             .unwrap_or_default()
@@ -376,8 +379,11 @@ struct SimOpener {
     main_device: Option<MainDeviceModel>,
     experiment_datasync_reply: DataSyncReply,
     datasync_config: Option<DataSyncConfigModel>,
-    experiment_account: bool,
     experiment_gb_init: bool,
+    /// The per-connection account submission (`1a/05`); on unless a test turns it off.
+    submit_account: bool,
+    /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
+    session_limit: Option<u32>,
 }
 
 impl SimOpener {
@@ -397,8 +403,9 @@ impl SimOpener {
             main_device: None,
             experiment_datasync_reply: DataSyncReply::Off,
             datasync_config: None,
-            experiment_account: false,
             experiment_gb_init: false,
+            submit_account: true,
+            session_limit: None,
         }
     }
 
@@ -432,15 +439,21 @@ impl SimOpener {
         self
     }
 
-    /// Runs the approved account submission on every connection.
-    fn with_experiment_account(mut self, account: bool) -> Self {
-        self.experiment_account = account;
-        self
-    }
-
     /// Runs the approved Gadgetbridge init queue on every connection.
     fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
         self.experiment_gb_init = gb_init;
+        self
+    }
+
+    /// Turns the per-connection account submission on or off.
+    fn with_submit_account(mut self, submit_account: bool) -> Self {
+        self.submit_account = submit_account;
+        self
+    }
+
+    /// Arms the simulator's account-judgment session window on every virtual watch.
+    fn with_session_limit(mut self, commands: u32) -> Self {
+        self.session_limit = Some(commands);
         self
     }
 
@@ -495,11 +508,11 @@ impl SessionOpener for SimOpener {
         if let Some(model) = self.datasync_config {
             config = config.with_datasync_config(model);
         }
-        if self.experiment_account {
-            config = config.with_experiment_account(true);
-        }
         if self.experiment_gb_init {
             config = config.with_experiment_gb_init(true);
+        }
+        if let Some(limit) = self.session_limit {
+            config = config.with_session_limit(limit);
         }
         let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
         self.handles.push(watch);
@@ -522,8 +535,8 @@ impl SessionOpener for SimOpener {
                 .with_experiment_configure(self.experiment_configure)
                 .with_experiment_main_device(self.experiment_main_device)
                 .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                .with_experiment_account(self.experiment_account)
-                .with_experiment_gb_init(self.experiment_gb_init),
+                .with_experiment_gb_init(self.experiment_gb_init)
+                .with_submit_account(self.submit_account),
         )
         .await
     }
@@ -1860,9 +1873,7 @@ async fn a_fetch_with_the_gadgetbridge_init_experiment_still_completes() {
     )
     .await;
 
-    let mut opener = SimOpener::new(Scenario::Default)
-        .with_experiment_account(true)
-        .with_experiment_gb_init(true);
+    let mut opener = SimOpener::new(Scenario::Default).with_experiment_gb_init(true);
     let report = fetch_areas(
         &mut opener,
         &areas,
@@ -1880,4 +1891,103 @@ async fn a_fetch_with_the_gadgetbridge_init_experiment_still_completes() {
     }
     assert_no_violations(&plain);
     assert_no_violations(&opener);
+}
+
+/// Every fetch connection submits the account once, after capability discovery and before the
+/// area's first command.
+#[tokio::test]
+async fn a_fetch_connection_submits_the_account_once_after_discovery() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Device],
+        &options(window(7, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert!(report.area(Area::Device).is_some_and(AreaOutcome::is_ok));
+
+    let watch = opener.handles.last().expect("one connection");
+    let served = watch.served_commands();
+    assert_eq!(
+        served
+            .iter()
+            .filter(|command| **command == (0x1a, 0x05))
+            .count(),
+        1,
+        "one account submission per connection"
+    );
+    assert!(watch.account_submitted());
+    assert_eq!(
+        served.first(),
+        Some(&(0x01, 0x02)),
+        "capability discovery comes before the account"
+    );
+    let account = served
+        .iter()
+        .position(|command| *command == (0x1a, 0x05))
+        .expect("the account was sent");
+    assert_eq!(
+        served.get(account + 1),
+        Some(&(0x01, 0x07)),
+        "the account precedes the area's first command"
+    );
+    assert_no_violations(&opener);
+}
+
+/// With no budget, a long area read finishes in one connection because every connection submits
+/// the account; the same watch cuts it when the submission is off, and the fetcher reconnects and
+/// resumes (`docs/data/fit4-observed.md` quirk 8).
+#[tokio::test]
+async fn the_account_submission_keeps_a_long_fetch_alive() {
+    let fetch_window = window(30, 45);
+
+    let mut plain = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut plain,
+        &[Area::Activity],
+        &options(fetch_window.clone()),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut opener = SimOpener::new(Scenario::Default).with_session_limit(12);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(fetch_window.clone()),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert_eq!(
+        opened_for(&opener, Area::Activity),
+        1,
+        "the account keeps the read in one connection"
+    );
+    assert_eq!(
+        area_json(&report, Area::Activity),
+        area_json(&baseline, Area::Activity)
+    );
+    assert_no_violations(&opener);
+
+    let mut cut = SimOpener::new(Scenario::Default)
+        .with_session_limit(12)
+        .with_submit_account(false);
+    let report = fetch_areas(
+        &mut cut,
+        &[Area::Activity],
+        &options(fetch_window),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert!(
+        opened_for(&cut, Area::Activity) > 1,
+        "without the account the watch ends the connection"
+    );
+    assert_eq!(
+        area_json(&report, Area::Activity),
+        area_json(&baseline, Area::Activity),
+        "the resumed read still returns the same records"
+    );
+    assert_no_violations(&cut);
 }

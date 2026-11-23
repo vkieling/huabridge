@@ -194,29 +194,41 @@ This is for the coordinator's first run with the user present. It is not part of
 4. **Refusal:** a failed `28/02` result or a `28/08` code. `140004` = too many tracks/faces,
    `140008` = file already exists, `140009` = insufficient space. Any other `28/08` code is
    reported generically by the desktop; record it and stop.
-5. **If the transfer stalls:** the ~26 s connection timer from
-   [`../fit4-observed.md`](../fit4-observed.md) applies to upload sessions too, and the Fit 4 does
-   **not** keep a partial upload: a live trace on 2026-11-23 showed `28/04` received `0` and the
-   first `28/05` offset `0` on connections 2 and 3 (`fit4-observed.md`). A live upload therefore
-   runs on **one connection** and a file must finish inside it; see "Cut-off and resume".
+5. **If the transfer stalls:** a genuine cut or a link drop ends the upload, and the Fit 4 does
+   **not** keep a partial upload (`28/04` received `0` and the first `28/05` offset `0` on
+   connections 2 and 3, 2026-11-23). A live upload therefore runs on **one connection**. The
+   ~26 s cut that made files above ~450 KB fail was the missing `1a/05` account submission, fixed
+   on 2026-11-23 (see "Cut-off and resume"); a full song now fits one connection.
 
-### Does a ~3 MB MP3 fit in one connection?
+### How large a file fits?
 
-No, and it cannot be uploaded at all on the Fit 4.
+There is **no single-connection size limit** any more. The 880,266-byte live file uploaded
+completely in one 48.2 s connection at 17.8 KB/s once every connection submitted the account
+(2026-11-23). A 3 MB MP3 takes about 170 s at that rate and finishes in the same connection; the
+limitations are the watch's free space (`25/04` tag `02`) and the format list, both checked before
+the upload starts.
 
-The upload rate is about 18 KB/s (live traces 2026-11-22/23), and the watch ends the connection
-26.0 s after it opens. One connection therefore carries roughly **450 KB**, rounded down for the
-last unacknowledged chunk batch (`ONE_CONNECTION_ESTIMATE`). A 3 MB file is 3,072 KB, about seven
-times that: it would take ~170 s at the observed rate even without per-message overhead, and the
-watch **starts an upload over from zero** on every reconnect, so a second connection only repeats
-the first 450 KB. Nothing larger than about 450 KB can be uploaded to this watch until a future
-firmware keeps partial uploads. Use a short, low-bitrate file (4–6 seconds, mono, 48–64 kbps) for
-live tests.
-
-The CLI and the Music screen warn, without refusing, when a file is larger than
-`ONE_CONNECTION_ESTIMATE` (`upload_size_warning`).
+A lower-bitrate or shorter file still transfers faster, but it is no longer required for the file
+to fit.
 
 ## Cut-off and resume
+
+### Resolved 2026-11-23: the missing account submission was the cut
+
+The cut below was real, but it was the watch's **account judgment**, not a firmware limit. With
+`1a/05` submitted after capability discovery (now the default on every connection,
+`HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns it off), the same 880,266-byte file uploaded **completely in
+one 48.2 s connection at 17.8 KB/s**, and the trace showed `gb-init step=1a/05 ok=true`. Gadgetbridge
+sends that command on every connection (`HuaweiSupportProvider.initializeDynamicServices`); this
+host sent it only in `pair`, which is why the watch treated the upload connection as an unverified
+peer. `docs/fit4-observed.md` quirk 8 and
+[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Account submission on every
+connection", hold the evidence.
+
+The sections below keep the measurements from the runs **without** the submission. They still
+explain the plaintext burst, the timer and why the resume machinery exists; they are no longer a
+size limit for live uploads. A genuine cut or link drop still ends an upload this way, and the
+watch still restarts an upload from zero on a reconnect, so the live default stays one connection.
 
 ### Observed on 2026-11-22 (first live upload)
 
@@ -228,7 +240,7 @@ The CLI and the Music screen warn, without refusing, when a file is larger than
   **15 plaintext `28/06` frames, 6-byte payloads with a `7f` tag only**, and went silent. The link
   was not closed; the host's read timed out at 35.3 s, "after 471,240 of 880,266 bytes".
 
-### The cut is a timer, about 26 s from connection open
+### The cut was a timer, about 26 s from connection open
 
 Three upload runs of the same 880,266-byte file, each on a fresh connection (one with the phone's
 Bluetooth off, so the phone is not the cause), stopped at the same *byte count*:
@@ -257,9 +269,9 @@ The earlier candidates are settled:
   (`HuaweiEphemerisManager.UploadParameters`), as it ignores `28/04` tags `03`, `06` and `07`.
 - `bitmap_enable` = `0`: the Fit 4 offers no bitmap/ack mode, so there is no missing-chunk
   retransmission negotiation to use, and ours is the same path Gadgetbridge takes.
-- The timer is the same one `fetch` hits (`fit4-observed.md` quirk 8): reads and uploads both die
-  about 26 s after the connection opens. Because the watch restarts an upload from zero, a file has
-  to finish inside one connection (~450 KB at the observed rate).
+- The timer was the same one `fetch` hit (`fit4-observed.md` quirk 8): reads and uploads both died
+  about 26 s after the connection opened. The cause was the missing account submission (above), not
+  any 28/04 field or a size ceiling; with `1a/05` the connection stays up and the file finishes.
 
 ### Arm 2: the diagnostic stall (`HUAWEI_FIT_UPLOAD_STALL_MS`), and what it proved
 
@@ -276,92 +288,86 @@ after the `28/04` ack and before the first chunk. It is diagnostic only, never a
   limit is time. The knob stays for future timing experiments (for example, measuring whether the
   post-auth configure experiment below changes the deadline).
 
-### Pending: the post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
+### The post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`) — tested, not the cause
 
 Gadgetbridge sends `01/07` (product information), `01/05` (set time) and `01/08` (battery) right
 after authentication, before capability discovery
 (`HuaweiSupportProvider.initializeDeviceConfigure`); this host normally sends none of them. The user
-approved one experiment on 2026-11-23 to see whether that missing step is why the watch ends the
+approved one experiment on 2026-11-23 to see whether that missing step was why the watch ended the
 session: with `HUAWEI_FIT_EXPERIMENT_CONFIGURE=1` the connection sends exactly those three in that
 order, `01/05` built from the Mac's UTC time and zone offset exactly as `DeviceConfig.TimeRequest`
 does. It is a **write to the watch's clock**, allowed only through
-`huawei_proto::policy::Experiment::Configure`; with the switch off, `01/05` stays on the deny-list
+`huawei_proto::policy::Experiment::CONFIGURE`; with the switch off, `01/05` stays on the deny-list
 and no extra frame is sent.
 
-Run it with `HUAWEI_FIT_TRACE=1` and read, right after the authentication lines:
-
-```
-configure step=01/07 ok=true
-configure step=01/05 ok=true
-configure step=01/08 ok=true
-```
-
-then the upload's `28/02` and the usual rounds. Success is a cut **later than ~26 s** (or a
-completed upload); any other outcome means the step was not the reason. See
+The live run on 2026-11-23 kept the cut at about 26 s, so the step was not the cause; the missing
+account submission was (above). The switch stays available and off. To replay it, run with
+`HUAWEI_FIT_TRACE=1` and read, right after the authentication lines:
+`configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`,
+then the upload's `28/02` and the usual rounds. See
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment".
 
-### Pending: the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`)
+### The main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`) — tested, not the cause
 
 The second approved experiment (2026-11-23) sends Gadgetbridge's `01/3f` reverse capabilities and
 `01/3e` set-up device status with relationship `1` ("main device") after capability discovery and
-before `28/02`. It is the other candidate for the cut: the Fit 4 advertises the two gates (expanded
+before `28/02`. It was another candidate for the cut: the Fit 4 advertises the two gates (expanded
 bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. The
 declaration and the follow-up exchange it triggers are allowed only through
 `huawei_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent.
 
-The first traced run (2026-11-23) answered `01/3f` but **never answered `01/3e`**: the declaration
+The traced run (2026-11-23) answered `01/3f` but **never answered `01/3e`**: the declaration
 is fire-and-forget, and 60 ms later the watch started treating the Mac as its phone (`37/01`, a
 watch-initiated `01/10` phone-info request, `37/02`). That run was lost to the old step timeout, so
-`01/3e` is now sent without waiting and `01/10` is answered from inside the upload loop. Read
+`01/3e` is now sent without waiting and `01/10` is answered from inside the upload loop. The
+connection still ended at about 26 s, so the declaration was not the cause. Read
 `main-device step=01/3f ok=true`, `main-device step=01/3e sent (no reply expected)` and
 `phone-info answered tags=8` after the discovery lines, then `28/02`. See
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
 user-approved 2026-11-23)", and `docs/data/fit4-observed.md` quirk 11.
 
-### Pending: the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`)
+### The DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`) — tested, not the cause
 
 The third approved experiment (2026-11-23) answers the watch's repeated `37/01` DataSync config
 request instead of skipping it. The Fit 4 sends the same 214-byte copy three times about 5 s apart
-and ends the connection about 11.5 s after the third (`fit4-observed.md` quirk 13), so an
-unanswered request is the strongest remaining candidate for the 26 s cut. `=1` answers only
-Gadgetbridge's `featureManager` case; `=ack` also sends the generic success acknowledgement to an
-unknown package. The reply is allowed only through
-`huawei_proto::policy::Experiment::DATASYNC_REPLY`. Read
+and ended the connection about 11.5 s after the third (`fit4-observed.md` quirk 13). `=1` answers
+only Gadgetbridge's `featureManager` case; `=ack` also sends the generic success acknowledgement to
+an unknown package. The reply is allowed only through
+`huawei_proto::policy::Experiment::DATASYNC_REPLY`. The live `=ack` run sent the copies again and
+still cut at about 26 s, so it was not the cause. Read
 `datasync config src=… dst=… config_id=… action=… data_len=… copy=…` for each copy and
 `datasync config answered src=… action=… mode=…` when one goes out; a `copy` that stops at 1 means
 the watch accepted it.
 
-### Observed on 2026-11-23 (resume build, same file)
+### Observed on 2026-11-23 (resume build, same file, no account submission)
 
 - Connection 1: `28/04` received `0`, first `28/05` offset `0`, 403,920 bytes before the 22 s host
   budget stopped it.
 - Connection 2: `28/04` received **`0`** and first `28/05` offset **`0`**: the watch **restarted
   the upload from zero**. 344,080 bytes, then the budget stopped it. Connection 3: identical.
 - No `140008` refusal of the second `28/02`, and no `28/06` burst (the host stopped first).
-- **Conclusion: this watch never keeps a partial upload.** Resume cannot beat the connection limit;
-  a file has to finish inside one connection, and at ~18 KB/s with a 26 s cut-off that is about
-  450 KB.
+- **Conclusion: this watch never keeps a partial upload.** With the account submission the whole
+  file fits one connection; resume cannot beat the watch restarting from zero.
 
 ### Live policy: one connection
 
-Live uploads therefore use `UploadOptions::new()`: `session_budget: None`,
-`max_connections: 1`, no pause. The watch decides when the connection ends:
+Live uploads use `UploadOptions::new()`: `session_budget: None`, `max_connections: 1`, no pause.
+The default stays one connection because the watch restarts an upload from zero on a reconnect, not
+because of a size limit. The watch decides when the connection ends:
 
 - `28/07` completes the upload;
 - the plaintext `28/06` `7f` burst ends it immediately (the marker is recognised as soon as it
   arrives, not after the 10 s step timeout);
 - silence until the step timeout fails the upload with the step and byte count.
 
-When the single connection is cut, the error says what happened and what would have fitted, using
-the measured rate and the measured connection time (not a constant):
+When a genuine cut or link drop ends the single connection, the error says what happened, using the
+measured rate and the measured connection time (not a constant):
 
 > The watch ended the connection 26.1 s in, after 471,240 of 880,266 bytes (about 18 KB/s, 28/06
-> error 0x…). The watch starts an upload over on every connection, so a file has to finish within
-> one connection: at this speed about 460 KB. Try a shorter or lower-bitrate file.
+> error 0x…). If it keeps happening, check the link and the watch's free space.
 
-The desktop shows the same text; the CLI prints it as the failure message. A soft warning for a
-file above `ONE_CONNECTION_ESTIMATE` (450 KB) is printed by the CLI before the upload and shown
-under the Music screen's picker. It never blocks the upload; `upload_problem` is unchanged.
+The desktop shows the same text; the CLI prints it as the failure message. There is no size warning
+any more: the old 450 KB estimate described the cut that the account submission removed.
 
 ### The resume machinery (kept for other watches)
 
@@ -370,7 +376,7 @@ model both behaviours. It is opt-in through `UploadOptions`:
 
 1. Before answering a `28/05`, the upload checks the connection budget. When it is spent it stops
    answering, closes the link cleanly, waits and reconnects through the same connect path (same
-   intent, no bind, no account submission).
+   intent, no bind, and the one `1a/05` submission every connection sends).
 2. A watch-to-host `28/06` is read as the cut-off marker (it has no other meaning in the documented
    sequence). Its `7f` code is logged at debug level and is added to the error text when the upload
    cannot continue.
@@ -391,7 +397,8 @@ model both behaviours. It is opt-in through `UploadOptions`:
    `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 600 s.
 
 The command set is unchanged: `huawei_proto::policy` still allows exactly `28/02`–`28/08` and
-`25/09` for `Intent::UploadMusic`. A reconnect re-runs `28/02`, which was already allowed.
+`25/09` for `Intent::UploadMusic` (plus the `1a/05` account submission every authenticated intent
+carries). A reconnect re-runs `28/02`, which was already allowed.
 
 ### Trace lines to look for
 
@@ -443,16 +450,16 @@ already be continued correctly. `SendFileUploadHash` always hashes the whole fil
 
 These are gaps in the sources, not guessed behaviour:
 
-- **One upload trace, no successful one.** The 2026-11-22/23 traces cover the handshake, chunks
-  and the cut-off, but no upload has completed on this watch yet (the 880 KB file cannot). The Fit
-  4's `max_apply_data_size` = `7480`, `interval` = `0`, `app_wait_time` = `30`, `bitmap_enable` =
-  `0` and `protocol_version` = `1.0.0` are now observed, but the units and the meaning of
-  `app_wait_time` are not. Hash/size-mismatch codes are still unknown.
-- **The cut is a timer, about 26 s from connection open** (arm 2: a 10 s idle cost 10 s of
-  transfer; see "Cut-off and resume"). Three experiments were approved on 2026-11-23 to look for
-  the missing step: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the
-  main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`) and the DataSync config reply
-  (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`).
+- **One successful live upload (2026-11-23).** The 880,266-byte file completed in one 48.2 s
+  connection once every connection submitted the account. The handshake, chunks and the plaintext
+  cut-off are traced; the Fit 4's `max_apply_data_size` = `7480`, `interval` = `0`,
+  `app_wait_time` = `30`, `bitmap_enable` = `0` and `protocol_version` = `1.0.0` are observed, but
+  the units and the meaning of `app_wait_time` are not. Hash/size-mismatch codes are still unknown.
+- **The old cut was the missing account submission.** A 10 s idle inside a connection without
+  `1a/05` cost 10 s of transfer, so it looked like a timer (`28/04` fields were ruled out); the
+  fix is the submission every connection now sends (see "Cut-off and resume" and
+  `fit4-observed.md` quirk 8). The four experiments approved on 2026-11-23 were tested and none was
+  the cause.
 - **No alternative host→watch bulk path exists in the sources.** Every Gadgetbridge upload uses
   `28` on the main RFCOMM socket: watchfaces, apps and background images (`onInstallApp`,
   `HuaweiSupportProvider.java`), and P2P map files, which announce over P2P `34` and then transfer
@@ -481,10 +488,10 @@ These are gaps in the sources, not guessed behaviour:
 - `crates/huawei-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
 - `crates/huawei-session/src/music_upload.rs`: the watch-driven loop, the one-connection live
   default and the opt-in resume path (`UploadSessions`, `UploadOptions`), the shared pre-upload
-  check (`upload_problem` over `UploadCapabilities`), the soft `upload_size_warning`, the
-  cut-off diagnostics (`UploadStep`, `TransferProgress`, `UploadCutStatus`,
-  `UploadProgress.connection`/`elapsed`, the per-connection `ConnectionTally`) and the diagnostic
-  `HUAWEI_FIT_UPLOAD_STALL_MS` idle (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`).
+  check (`upload_problem` over `UploadCapabilities`), the cut-off diagnostics (`UploadStep`,
+  `TransferProgress`, `UploadCutStatus`, `UploadProgress.connection`/`elapsed`, the per-connection
+  `ConnectionTally`) and the diagnostic `HUAWEI_FIT_UPLOAD_STALL_MS` idle
+  (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`).
 - `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
   music capabilities live, applies the shared check and prints step, bytes and KB/s.
 - `crates/huawei-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in

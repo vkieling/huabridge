@@ -178,10 +178,12 @@ struct SimSessions {
     experiment_datasync_reply: DataSyncReply,
     /// Arms the simulator's repeated `37/01` config request on every virtual watch.
     datasync_config: Option<DataSyncConfigModel>,
-    /// Runs the approved account submission on every upload connection.
-    experiment_account: bool,
     /// Runs the approved Gadgetbridge init queue on every upload connection.
     experiment_gb_init: bool,
+    /// The per-connection account submission (`1a/05`); on unless a test turns it off.
+    submit_account: bool,
+    /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
+    session_limit: Option<u32>,
 }
 
 impl SimSessions {
@@ -198,8 +200,9 @@ impl SimSessions {
             main_device: None,
             experiment_datasync_reply: DataSyncReply::Off,
             datasync_config: None,
-            experiment_account: false,
             experiment_gb_init: false,
+            submit_account: true,
+            session_limit: None,
         }
     }
 
@@ -234,15 +237,21 @@ impl SimSessions {
         self
     }
 
-    /// Runs the approved account submission on every upload connection.
-    fn with_experiment_account(mut self, account: bool) -> Self {
-        self.experiment_account = account;
-        self
-    }
-
     /// Runs the approved Gadgetbridge init queue on every upload connection.
     fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
         self.experiment_gb_init = gb_init;
+        self
+    }
+
+    /// Turns the per-connection account submission on or off.
+    fn with_submit_account(mut self, submit_account: bool) -> Self {
+        self.submit_account = submit_account;
+        self
+    }
+
+    /// Arms the simulator's account-judgment session window on every virtual watch.
+    fn with_session_limit(mut self, commands: u32) -> Self {
+        self.session_limit = Some(commands);
         self
     }
 
@@ -274,11 +283,11 @@ impl UploadSessions for SimSessions {
         if let Some(model) = self.datasync_config {
             config = config.with_datasync_config(model);
         }
-        if self.experiment_account {
-            config = config.with_experiment_account(true);
-        }
         if self.experiment_gb_init {
             config = config.with_experiment_gb_init(true);
+        }
+        if let Some(limit) = self.session_limit {
+            config = config.with_session_limit(limit);
         }
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         let session = if self.stall_after_a_chunk {
@@ -291,8 +300,8 @@ impl UploadSessions for SimSessions {
                     .with_experiment_configure(self.experiment_configure)
                     .with_experiment_main_device(self.experiment_main_device)
                     .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                    .with_experiment_account(self.experiment_account)
-                    .with_experiment_gb_init(self.experiment_gb_init),
+                    .with_experiment_gb_init(self.experiment_gb_init)
+                    .with_submit_account(self.submit_account),
             )
             .await?
         } else {
@@ -305,8 +314,8 @@ impl UploadSessions for SimSessions {
                     .with_experiment_configure(self.experiment_configure)
                     .with_experiment_main_device(self.experiment_main_device)
                     .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                    .with_experiment_account(self.experiment_account)
-                    .with_experiment_gb_init(self.experiment_gb_init),
+                    .with_experiment_gb_init(self.experiment_gb_init)
+                    .with_submit_account(self.submit_account),
             )
             .await?
         };
@@ -441,9 +450,8 @@ async fn a_single_connection_cut_names_the_measured_rate_and_the_size_that_would
         status.code,
         CutoffCode(Some(huawei_sim::areas::other::UPLOAD_CUTOFF_CODE))
     );
-    // Both figures come from the measurement, not from a constant.
-    let measured = (status.kibibytes_per_second() * status.elapsed.as_secs_f64()).round();
-    assert_eq!(status.capacity_kibibytes() as f64, measured.max(1.0));
+    // The rate comes from the measurement, not from a constant.
+    assert!(status.kibibytes_per_second() > 0.0);
 
     let text = error.to_string();
     assert!(
@@ -456,18 +464,11 @@ async fn a_single_connection_cut_names_the_measured_rate_and_the_size_that_would
     );
     assert!(text.contains(" KB/s, 28/06 error 0x000186a4)"), "{text}");
     assert!(
-        text.contains(&format!(
-            "at this speed about {} KB",
-            status.capacity_kibibytes()
-        )),
-        "{text}"
+        !text.contains("at this speed about"),
+        "the cut text no longer claims a one-connection size limit: {text}"
     );
     assert!(
-        text.contains("The watch starts an upload over on every connection"),
-        "{text}"
-    );
-    assert!(
-        text.ends_with("Try a shorter or lower-bitrate file."),
+        text.ends_with("If it keeps happening, check the link and the watch's free space."),
         "{text}"
     );
 }
@@ -1309,7 +1310,6 @@ async fn an_upload_with_the_gadgetbridge_init_experiment_still_round_trips() {
     let sessions = SimSessions::new(
         SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
     )
-    .with_experiment_account(true)
     .with_experiment_gb_init(true);
     let (outcome, _events, connections, uploaded) =
         upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
@@ -1320,4 +1320,106 @@ async fn an_upload_with_the_gadgetbridge_init_experiment_still_round_trips() {
     assert_eq!(connections, 1);
     let uploaded = uploaded.expect("the watch stored the track");
     assert_eq!(uploaded.bytes, file);
+}
+
+/// The upload connection submits the account exactly once, after capability discovery.
+#[tokio::test]
+async fn an_upload_connection_submits_the_account_once_after_discovery() {
+    let file = track();
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    );
+    sessions.connect().await.expect("first connection");
+    let outcome = upload_music(
+        &mut sessions,
+        &UploadOptions::new(),
+        &file,
+        &metadata(),
+        &mut |_| {},
+    )
+    .await;
+    outcome.expect("the upload finishes");
+
+    let watch = sessions.last_watch();
+    let served = watch.served_commands();
+    assert_eq!(
+        served
+            .iter()
+            .filter(|command| **command == (0x1a, 0x05))
+            .count(),
+        1,
+        "one account submission per connection"
+    );
+    assert!(watch.account_submitted());
+    assert_eq!(
+        served.first(),
+        Some(&(0x01, 0x02)),
+        "capability discovery comes before the account"
+    );
+    let account = served
+        .iter()
+        .position(|command| *command == (0x1a, 0x05))
+        .expect("the account was sent");
+    assert_eq!(
+        served.get(account + 1),
+        Some(&(0x28, 0x02)),
+        "the account precedes the file announcement"
+    );
+    assert!(watch.violations().is_empty());
+}
+
+/// The diagnostic switch turns the submission off; the upload then sends no account command.
+#[tokio::test]
+async fn an_upload_without_the_account_submission_sends_no_account_command() {
+    let file = track();
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_submit_account(false);
+    sessions.connect().await.expect("first connection");
+    upload_music(
+        &mut sessions,
+        &UploadOptions::new(),
+        &file,
+        &metadata(),
+        &mut |_| {},
+    )
+    .await
+    .expect("the virtual watch serves the whole file");
+
+    let watch = sessions.last_watch();
+    assert!(!watch.account_submitted());
+    assert!(
+        !watch.served_commands().contains(&(0x1a, 0x05)),
+        "HUAWEI_FIT_SUBMIT_ACCOUNT=0 sends nothing"
+    );
+}
+
+/// A long upload finishes in one connection when the account was submitted; the same watch cuts
+/// it when the submission is off (`docs/data/fit4-observed.md` quirk 8).
+#[tokio::test]
+async fn the_account_submission_keeps_a_long_upload_alive() {
+    let file: Vec<u8> = (0..200_000_u32).map(|index| (index % 251) as u8).collect();
+    let config =
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic);
+
+    let sessions = SimSessions::new(config.clone()).with_session_limit(12);
+    let (outcome, _, connections, uploaded) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata()).await;
+    let outcome = outcome.expect("the account keeps the connection alive");
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(connections, 1);
+    assert_eq!(uploaded.expect("stored track").bytes.len(), file.len());
+
+    let cut = SimSessions::new(config)
+        .with_session_limit(12)
+        .with_submit_account(false);
+    let (outcome, _, connections, uploaded) =
+        upload_with(cut, &UploadOptions::new(), &file, &metadata()).await;
+    assert!(
+        outcome.is_err(),
+        "without the account the watch ends the connection"
+    );
+    assert_eq!(connections, 1, "the live default never reconnects");
+    assert!(uploaded.is_none());
 }

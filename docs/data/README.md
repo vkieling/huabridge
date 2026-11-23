@@ -38,7 +38,9 @@ huawei-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
 huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
-`fetch` uses the verified credential from `~/.config/huawei-fit/credentials.json` and never binds or submits the account. It
+`fetch` uses the verified credential from `~/.config/huawei-fit/credentials.json` and never binds.
+Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge does;
+that is what keeps the Fit 4 from ending it after about 26 s (`fit4-observed.md` quirk 8). It
 requires `pair` to have succeeded once. Live commands must run through the app bundle:
 
 ```sh
@@ -76,15 +78,16 @@ Options:
 | `all` | — | every area above | — |
 
 Each area reports `error` (or `skipped`) independently; one failing area does not stop the rest.
-The watch refuses commands after a long single session (`0x000186A4`), and an authenticated
-connection does not stay up long either (a timer ends it about 26 s after it opens on the
-development Fit 4, reads and uploads alike, see [fit4-observed.md](fit4-observed.md)), so `fetch`
-gives each connection a 22 s budget and the long
-areas (`activity`, `sleep`, `workouts`, `files`) reconnect and resume where the previous connection
-stopped. `files` stops starting a new file six seconds before the budget ends, because one GPS file
-took 2.5–6 s live; a file interrupted mid-transfer is downloaded again from the start on the next
-connection. `fetch` still opens one authenticated connection per area with a short pause between
-them.
+The watch refuses commands after a long single session (`0x000186A4`), so `fetch` still opens one
+authenticated connection per area with a short pause between them. Every connection submits the
+account (`1a/05`), which is what keeps it alive: before 2026-11-23 the watch ended it about 26 s
+after it opened, reads and uploads alike (`fit4-observed.md` quirk 8). A live fetch therefore
+passes no per-connection budget and reads each area in one connection. The long areas (`activity`,
+`sleep`, `workouts`, `files`) still keep a resume state: a genuine link drop reconnects and
+continues where the previous connection stopped, and a diagnostic `FetchOptions::with_session_budget`
+can force the same path. With a budget set, `files` stops starting a new file six seconds before it
+ends (one GPS file took 2.5–6 s live), and a file interrupted mid-transfer is downloaded again from
+the start on the next connection.
 See [fit4-observed.md](fit4-observed.md) for what the development Fit 4 actually returned, and
 the firmware-specific deviations found while testing.
 

@@ -2,23 +2,23 @@
 //!
 //! Port of `HuaweiWatchDataFetcher.fetch` and `HuaweiWatchDataFetcher.read`
 //! (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`), with the Rust-side rule from
-//! `docs/data/README.md`: "the watch starts rejecting commands after a long single session
-//! (`0x000186A4`), so `fetch` opens one authenticated connection per area with a short pause
-//! between them."
+//! `docs/data/README.md`: `fetch` opens one authenticated connection per area.
 //!
-//! The development Fit 4 also ends a connection on a wall-clock limit (26–30 s). Activity, sleep,
-//! workouts and files keep a resume state across connections: a live run gives each connection a
-//! [`LIVE_SESSION_BUDGET`] and, when the budget or the watch ends it, reconnects and continues at
-//! the first item that was not read. Files are heavier (one GPS file can take 2.5–6 s), so that
-//! area stops starting a file [`FILE_START_MARGIN`] before the budget ends. Progress is measured by
-//! the state's `completed()` count; a connection that makes no progress is retried once before the
-//! area fails.
+//! Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge
+//! does; that is what keeps the Fit 4 from ending the connection about 26 s after it opens
+//! (`docs/data/fit4-observed.md` quirk 8). A live run therefore opens one connection per area with
+//! no host-imposed time budget. Activity, sleep, workouts and files keep a resume state anyway: a
+//! genuine link drop — or a diagnostic budget passed through
+//! [`FetchOptions::with_session_budget`] — reconnects and continues at the first item that was not
+//! read. Files are heavier (one GPS file can take 2.5–6 s), so with a budget set that area stops
+//! starting a file [`FILE_START_MARGIN`] before it ends. Progress is measured by the state's
+//! `completed()` count; a connection that makes no progress is retried once before the area fails.
 //!
 //! Safety rules carried over from the Swift CLI:
 //!
-//! - `fetch` never binds and never submits the account: every session must be opened with
-//!   [`SessionIntent::Fetch`], and [`run_area`] rejects a session whose [`SessionIntent`] is not
-//!   the read-only intent for that area.
+//! - `fetch` never binds: every session must be opened with [`SessionIntent::Fetch`], and
+//!   [`run_area`] rejects a session whose [`SessionIntent`] is not the read-only intent for that
+//!   area.
 //! - One area's failure never stops the run; [`AreaOutcome`] carries `error` and `skipped` per area.
 //! - `files` runs last.
 //! - If an area still hits `0x000186A4`, a broken link or a spent budget, the fetcher closes the
@@ -45,18 +45,22 @@ use crate::connect::{AuthenticatedSession, ConnectError, SessionIntent};
 /// Default cap on indexed records (`--max-records`), from `HuaweiFetchOptions.maxRecords`.
 pub const DEFAULT_MAX_RECORDS: usize = 2_000;
 
-/// Per-connection time budget for live runs.
+/// Per-connection time budget kept for diagnostics; live runs no longer set it.
 ///
-/// The development Fit 4 was observed on 2026-11-22 to end every authenticated connection 26–30 s
-/// after it opened. The budget is measured from before `open()` (authentication takes about 2–3 s),
-/// so 22 s leaves time to finish the in-flight request and reconnect before the watch does it.
+/// It existed because the development Fit 4 ended every authenticated connection about 26 s after
+/// it opened. That cut was the missing `1a/05` account submission (`docs/data/fit4-observed.md`
+/// quirk 8), which every connection now sends, so a live run passes no budget and reads each area
+/// in one connection. The constant stays as the diagnostic budget: a test or a bisect can pass
+/// `Some(LIVE_SESSION_BUDGET)` through [`FetchOptions::with_session_budget`] to force the
+/// reconnect-and-resume path.
 pub const LIVE_SESSION_BUDGET: Duration = Duration::from_secs(22);
 
 /// Time the files area keeps free at the end of a connection before starting another file.
 ///
-/// Live, one GPS file took 2.5–6 s (2026-11-22), so starting a file in the last six seconds of
-/// the budget would only lose it to the watch's limit. The files area therefore stops starting
-/// files this much before the connection budget ends.
+/// Only applies when a budget is set ([`FetchOptions::with_session_budget`]). Live, one GPS file
+/// took 2.5–6 s (2026-11-22), so starting a file in the last six seconds of a diagnostic budget
+/// would only lose it. The files area therefore stops starting files this much before the budget
+/// ends; with no budget it starts every file.
 pub const FILE_START_MARGIN: Duration = Duration::from_secs(6);
 
 /// Hard cap on attempts for one area, so a watch that always ends the connection cannot loop
@@ -222,7 +226,8 @@ pub struct FetchOptions {
     pub pause_between_areas: Duration,
     /// Per-connection time budget for resumable areas; `None` is unlimited.
     ///
-    /// Live runs pass [`LIVE_SESSION_BUDGET`]; tests and the simulator leave it `None`.
+    /// A live run leaves it `None` and reads each area in one connection. Tests and a diagnostic
+    /// bisect may pass `Some(LIVE_SESSION_BUDGET)` to exercise the reconnect-and-resume path.
     pub session_budget: Option<Duration>,
 }
 
@@ -259,7 +264,7 @@ impl FetchOptions {
         self
     }
 
-    /// Sets the per-connection time budget (live runs pass `Some(LIVE_SESSION_BUDGET)`).
+    /// Sets the per-connection time budget (diagnostics pass `Some(LIVE_SESSION_BUDGET)`).
     #[must_use]
     pub fn with_session_budget(mut self, budget: Option<Duration>) -> Self {
         self.session_budget = budget;
@@ -306,10 +311,9 @@ impl FetchReport {
 
 /// Opens one authenticated, read-only session per area.
 ///
-/// `fetch` never binds and never submits the account, so [`open`](Self::open) must use
-/// [`SessionIntent::Fetch`]; [`run_area`] verifies it. The CLI implements this over
-/// [`crate::connect_device`] with the real transport, the tests over
-/// [`huawei_sim::SimTransport`].
+/// `fetch` never binds, so [`open`](Self::open) must use [`SessionIntent::Fetch`]; [`run_area`]
+/// verifies it. The CLI implements this over [`crate::connect_device`] with the real transport, the
+/// tests over [`huawei_sim::SimTransport`].
 pub trait SessionOpener {
     /// Opens a session for `area`.
     fn open(
@@ -560,9 +564,7 @@ async fn attempt_area<O: SessionOpener>(
     };
     if session.request_intent() != SessionIntent::Fetch(area) {
         session.close().await;
-        return Attempt::Failed(
-            "fetch requires a read-only session (it never binds or submits the account)".to_owned(),
-        );
+        return Attempt::Failed("fetch requires a read-only session (it never binds)".to_owned());
     }
     // Data sessions repeat `07/0B`, `2C/04`, …; the framing channel refuses a repeated key unless
     // the session allows it (`HuaweiCommandSession.allowsRepeatedRequests`).
