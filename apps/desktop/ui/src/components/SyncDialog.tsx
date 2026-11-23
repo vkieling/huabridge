@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 
 import type { SyncProgress, SyncRun } from "../data/types";
 import { formatDuration } from "../data/format";
+import { sanitizeWatchName } from "../lib/identity";
 import { isStalePairingMessage } from "../lib/stale-pairing";
 import { IconClose } from "./icons";
 import { StalePairingNotice } from "./StalePairingNotice";
@@ -73,7 +74,7 @@ export function SyncDialog({
               <Dialog.Title className="dialog-title">{title}</Dialog.Title>
               <Dialog.Description id="sync-dialog-sub" className="dialog-sub">
                 {run
-                  ? `${formatDuration(run.durationMs / 1000)} · ${run.records} records · ${run.deviceName}`
+                  ? `${formatDuration(run.durationMs / 1000)} · ${run.records} records · ${sanitizeWatchName(run.deviceName)}`
                   : progress
                     ? progress.stage
                     : "Opening a session and reading the selected areas."}

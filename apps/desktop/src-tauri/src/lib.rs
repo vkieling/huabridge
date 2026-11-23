@@ -112,6 +112,9 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             .ok()
             .flatten();
         let paired_name = device.name;
+        if let Some(advertised) = paired_name.as_deref() {
+            state.remember_discovered_name(&device.address, advertised);
+        }
         let stored_name = record.as_ref().and_then(|record| record.name.as_deref());
         let stored_model = record.as_ref().and_then(|record| record.model.as_deref());
         let name = queries::device_name(
@@ -452,7 +455,7 @@ async fn upload_music(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "Unknown artist".to_owned());
-    let (address, name) = state.current_device();
+    let (address, _) = state.current_device();
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
@@ -467,7 +470,8 @@ async fn upload_music(
     }
     let total = u32::try_from(data.len())
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
-    let setup = state.session_setup(&address, &name)?;
+    let profile_name = state.profile_name_for(&address);
+    let setup = state.session_setup(&address, &profile_name)?;
     // The upload reports into the Diagnostics trace ring like a sync does: one line for the
     // session, one per connect stage, one per progress event and one for the failure or finish.
     let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));

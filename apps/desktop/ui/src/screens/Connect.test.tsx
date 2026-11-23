@@ -155,9 +155,10 @@ describe("Connect watch picker", () => {
     expect(resolveDevice([], null)).toBeNull();
   });
 
-  it("falls back to the model only when the display name is empty", () => {
+  it("uses a model or neutral label when the display name is missing or an address", () => {
     expect(deviceDisplayName({ ...FIRST, name: "" })).toBe("HUAWEI WATCH FIT 4");
-    expect(deviceDisplayName({ ...FIRST, name: "  ", model: "" })).toBe("This watch");
+    expect(deviceDisplayName({ ...FIRST, name: "AA:BB:CC:xx:xx:xx" })).toBe("HUAWEI WATCH FIT 4");
+    expect(deviceDisplayName({ ...FIRST, name: "AA:BB:CC:DD:EE:FF", model: "Unknown" })).toBe("Huawei watch");
   });
 });
 

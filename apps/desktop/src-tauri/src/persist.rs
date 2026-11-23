@@ -498,12 +498,15 @@ fn persist_device(
     if let Some(product) = doc.product_information {
         // `deviceName` in the device document is the product model on the Fit 4 (`SYA-B19`), not
         // the Bluetooth name the user sees. Keep the model in `model` and leave `name` for the
-        // name the helper's paired-device list returns; only a value that is not the model can be
-        // a real name.
+        // name the helper's paired-device list returns; only a value that is not the model and is
+        // a real name can be stored. An address-like legacy value must not overwrite a known name
+        // (`upsert_device` keeps the old column when the new value is `None`).
         let model = product.product_model;
-        record.name = product
-            .device_name
-            .filter(|name| !name.is_empty() && model.as_deref() != Some(name.as_str()));
+        record.name = product.device_name.filter(|name| {
+            !name.is_empty()
+                && model.as_deref() != Some(name.as_str())
+                && crate::queries::is_usable_device_name(name)
+        });
         record.model = model;
         record.serial = product.serial_number;
         record.firmware = product.software_version.or(product.hardware_version);
@@ -573,6 +576,30 @@ mod tests {
         let record = database.device(DEVICE).expect("read").expect("device");
         assert_eq!(record.name.as_deref(), Some("HUAWEI WATCH FIT 4-EXAMPLE"));
         assert_eq!(record.model.as_deref(), Some("SYA-B19"));
+    }
+
+    #[test]
+    fn an_address_like_document_name_never_overwrites_a_known_name() {
+        let database = Database::open_in_memory().expect("database");
+        let mut named = DeviceRecord::new(DEVICE);
+        named.name = Some("HUAWEI WATCH FIT 4-EXAMPLE".to_owned());
+        database.upsert_device(&named).expect("name");
+
+        for legacy in ["AA:BB:CC:DD:EE:FF", "AA:BB:CC:xx:xx:xx", "Huawei watch", ""] {
+            persist_device(
+                &database,
+                DEVICE,
+                &device_document(legacy, "SYA-B19"),
+                1_700_000_100,
+            )
+            .expect("persist");
+            let record = database.device(DEVICE).expect("read").expect("device");
+            assert_eq!(
+                record.name.as_deref(),
+                Some("HUAWEI WATCH FIT 4-EXAMPLE"),
+                "{legacy:?} is not a name"
+            );
+        }
     }
 
     #[test]

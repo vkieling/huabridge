@@ -1579,12 +1579,109 @@ pub fn area_sync_status(database: &Database, device: &str) -> CommandResult<Vec<
     Ok(rows)
 }
 
-/// The name the shell shows for a live watch.
+/// Where a display name came from.
 ///
-/// Precedence, highest first: the Bluetooth name the helper's paired-device list returns, the name
-/// stored in the watch record, the masked address. A stored product model (for example `SYA-B19`,
-/// which the device document reports as `deviceName`) and a previously stored masked address are
-/// not names; `model` carries the product model instead.
+/// The shell only ever renders [`DisplayName::text`]; the source exists so callers can tell a real
+/// name from a cosmetic fallback. A cosmetic label must never be written back as the watch's name,
+/// and it must never drive a capability or transport decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameSource {
+    /// No watch is selected.
+    None,
+    /// A selected watch with no usable name and no recognized model.
+    Generic,
+    /// The registry label of a recognized model.
+    RegistryModel,
+    /// The last name resolved for this same watch.
+    LastKnown,
+    /// A name the Bluetooth layer reported for this watch.
+    Bluetooth,
+}
+
+impl NameSource {
+    /// True when this name is a real identity worth keeping for the next run.
+    #[must_use]
+    pub fn persistable(self) -> bool {
+        matches!(self, Self::Bluetooth | Self::LastKnown)
+    }
+}
+
+/// A display name plus the evidence it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayName {
+    /// The safe string the shell may show. Never an address, raw or masked.
+    pub text: String,
+    /// Which source the text came from.
+    pub source: NameSource,
+}
+
+impl DisplayName {
+    /// True when this name may be stored as the watch's last known name.
+    #[must_use]
+    pub fn persistable(&self) -> bool {
+        self.source.persistable()
+    }
+}
+
+/// The safe name the shell shows for one watch.
+///
+/// Precedence, highest first:
+///
+/// 1. a usable Bluetooth name the helper's paired-device list reports for this address;
+/// 2. the last known name stored for this same address;
+/// 3. the registry label of a recognized model (advertised name, registry display name/id, or a
+///    documented hardware model alias such as the Fit 4's `SYA-B19`);
+/// 4. `Huawei watch`.
+///
+/// With no selected address the result is `No watch`. Raw and masked Bluetooth addresses, empty
+/// strings, `No watch` and `Huawei watch` are placeholders, never names. A stored product model
+/// (`SYA-B19`) is not a name either, but it can resolve to a recognized model label.
+#[must_use]
+pub fn resolve_device_name(
+    paired: Option<&str>,
+    stored: Option<&str>,
+    model: Option<&str>,
+    address: &str,
+) -> DisplayName {
+    if address.trim().is_empty() {
+        return DisplayName {
+            text: "No watch".to_owned(),
+            source: NameSource::None,
+        };
+    }
+    let model = model.map(str::trim).filter(|model| !model.is_empty());
+    let is_model = |name: &str| model.is_some_and(|model| model.eq_ignore_ascii_case(name.trim()));
+    if let Some(name) = paired
+        .map(str::trim)
+        .filter(|name| is_usable_device_name(name) && !is_model(name))
+    {
+        return DisplayName {
+            text: name.to_owned(),
+            source: NameSource::Bluetooth,
+        };
+    }
+    if let Some(name) = stored
+        .map(str::trim)
+        .filter(|name| is_usable_device_name(name) && !is_model(name))
+    {
+        return DisplayName {
+            text: name.to_owned(),
+            source: NameSource::LastKnown,
+        };
+    }
+    if let Some(label) = model.and_then(model_label) {
+        return DisplayName {
+            text: label,
+            source: NameSource::RegistryModel,
+        };
+    }
+    DisplayName {
+        text: "Huawei watch".to_owned(),
+        source: NameSource::Generic,
+    }
+}
+
+/// [`resolve_device_name`]'s text, for callers that render but never persist an identity.
 #[must_use]
 pub fn device_name(
     paired: Option<&str>,
@@ -1592,30 +1689,117 @@ pub fn device_name(
     model: Option<&str>,
     address: &str,
 ) -> String {
-    if let Some(name) = paired.filter(|name| usable_name(name)) {
-        return name.to_owned();
-    }
-    if let Some(name) = stored.filter(|name| usable_name(name))
-        && model != Some(name)
-    {
-        return (*name).to_owned();
-    }
-    time::mask_address(address)
+    resolve_device_name(paired, stored, model, address).text
 }
 
 /// A value that can stand in for a watch name.
-fn usable_name(name: &str) -> bool {
+///
+/// Rejects empty strings, the two placeholder sentences the shell itself writes, and any raw or
+/// masked Bluetooth address (`AA:BB:CC:DD:EE:FF`, `AA:BB:CC:xx:xx:xx`). Older builds stored the
+/// masked address as a name, so records have to be filtered rather than trusted.
+#[must_use]
+pub fn is_usable_device_name(name: &str) -> bool {
     let trimmed = name.trim();
-    !trimmed.is_empty() && trimmed != "No watch" && !trimmed.contains(":xx:xx:xx")
+    !trimmed.is_empty()
+        && !trimmed.eq_ignore_ascii_case("No watch")
+        && !trimmed.eq_ignore_ascii_case("Huawei watch")
+        && !is_address_like(trimmed)
+}
+
+/// True when a string is the shell's neutral fallback or a registry display label rather than a
+/// learned name.
+///
+/// The registry label is a useful cosmetic fallback when nothing better exists, but it must not
+/// replace a name the sidebar already learned for the same watch.
+#[must_use]
+pub fn is_cosmetic_label(name: &str) -> bool {
+    let trimmed = name.trim();
+    trimmed.eq_ignore_ascii_case("Huawei watch")
+        || Registry::global()
+            .entries()
+            .iter()
+            .any(|entry| entry.profile.display_name.eq_ignore_ascii_case(trimmed))
+}
+
+/// True when a string is a raw or masked Bluetooth address rather than a name.
+///
+/// Accepts the colon and hyphen forms with six two-character groups, each a hex pair or a mask
+/// (`xx`, `**`), plus the unseparated twelve-digit form.
+#[must_use]
+pub fn is_address_like(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.len() == 12
+        && trimmed
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    {
+        return true;
+    }
+    [':', '-'].iter().any(|separator| {
+        let mut groups = trimmed.split(*separator);
+        let count = groups.clone().count();
+        count == 6
+            && groups.all(|group| {
+                group.len() == 2
+                    && group.chars().all(|character| {
+                        character.is_ascii_hexdigit() || matches!(character, 'x' | 'X' | '*')
+                    })
+            })
+    })
+}
+
+/// The registry label for a recognized model string.
+///
+/// The inputs the store holds are not always advertised names: a pair records the profile's
+/// display name (`HUAWEI WATCH FIT 4`) and the device document records the hardware product model
+/// (`SYA-B19`). Both must map back to the registry row without treating the value as a name.
+fn model_label(model: &str) -> Option<String> {
+    let registry = Registry::global();
+    if let Some(profile) = registry.lookup(model) {
+        return Some(profile.display_name.clone());
+    }
+    let model = model.trim();
+    let exact = registry.entries().iter().find(|entry| {
+        entry.profile.id.eq_ignore_ascii_case(model)
+            || entry.profile.display_name.eq_ignore_ascii_case(model)
+    });
+    if let Some(entry) = exact {
+        return Some(entry.profile.display_name.clone());
+    }
+    // Only documented hardware aliases belong here. `SYA-B19` is the Fit 4's product model in
+    // `persist.rs`; it is the one real-watch product code this build has seen.
+    const PRODUCT_MODEL_ALIASES: &[(&str, &str)] = &[("SYA-B19", "watch-fit-4")];
+    PRODUCT_MODEL_ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(model))
+        .and_then(|(_, id)| {
+            registry
+                .entries()
+                .iter()
+                .find(|entry| entry.profile.id == *id)
+        })
+        .map(|entry| entry.profile.display_name.clone())
 }
 
 /// The watch name a live session shows: the registry label, or the advertised name.
 #[must_use]
 pub fn model_name(device_name: &str) -> String {
-    Registry::global().lookup(device_name).map_or_else(
-        || "Unknown".to_owned(),
-        |profile| profile.display_name.clone(),
-    )
+    model_label(device_name).unwrap_or_else(|| "Unknown".to_owned())
+}
+
+/// The advertised name to pass to the model registry, kept apart from the cosmetic display name.
+///
+/// Only an address, `No watch`, `Huawei watch` and an empty string are rejected. A genuine
+/// Bluetooth name is evidence even when it is identical to a registry label, so callers pass it
+/// through; whether it selects a wire profile is decided by the registry's original matching rules.
+#[must_use]
+pub fn profile_input_name(advertised: Option<&str>, stored: Option<&str>) -> Option<String> {
+    [advertised, stored]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| is_usable_device_name(name))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -1659,24 +1843,157 @@ mod tests {
             device_name(None, Some("My Fit 4"), Some("SYA-B19"), DEVICE),
             "My Fit 4"
         );
+        assert_eq!(
+            device_name(
+                Some("HUAWEI WATCH FIT 4-EXAMPLE"),
+                Some("My Fit 4"),
+                Some("SYA-B19"),
+                DEVICE
+            ),
+            "HUAWEI WATCH FIT 4-EXAMPLE",
+            "the live Bluetooth name is fresher than the last stored one"
+        );
+    }
+
+    #[test]
+    fn a_product_model_resolves_to_its_registry_label_instead_of_an_address() {
         // The device document's `deviceName` is the product model; it must not become the name.
         assert_eq!(
             device_name(None, Some("SYA-B19"), Some("SYA-B19"), DEVICE),
-            "AA:BB:CC:xx:xx:xx"
+            "HUAWEI WATCH FIT 4"
         );
-        // A masked address stored by an older build is not a name either.
+        assert_eq!(
+            device_name(None, None, Some("SYA-B19"), DEVICE),
+            "HUAWEI WATCH FIT 4"
+        );
+        // The registry's own display name and id are safe model labels too.
+        assert_eq!(
+            device_name(None, None, Some("HUAWEI WATCH FIT 4"), DEVICE),
+            "HUAWEI WATCH FIT 4"
+        );
+        assert_eq!(
+            device_name(None, None, Some("huawei-watch-fit-3"), DEVICE),
+            "Huawei Watch Fit 3"
+        );
+        assert_eq!(model_name("SYA-B19"), "HUAWEI WATCH FIT 4");
+        assert_eq!(
+            model_name("HUAWEI WATCH FIT 4-EXAMPLE"),
+            "HUAWEI WATCH FIT 4"
+        );
+        assert_eq!(model_name("AA:BB:CC:xx:xx:xx"), "Unknown");
+    }
+
+    #[test]
+    fn raw_and_masked_addresses_are_never_names() {
+        assert!(is_address_like("AA:BB:CC:DD:EE:FF"));
+        assert!(is_address_like("AA:BB:CC:xx:xx:xx"));
+        assert!(is_address_like("AA-BB-CC-DD-EE-FF"));
+        assert!(is_address_like("AABBCCDDEEFF"));
+        assert!(!is_address_like("HUAWEI WATCH FIT 4-EXAMPLE"));
+        assert!(!is_address_like("My Fit 4"));
+
+        assert!(!is_usable_device_name("AA:BB:CC:DD:EE:FF"));
+        assert!(!is_usable_device_name("AA:BB:CC:xx:xx:xx"));
+        assert!(!is_usable_device_name("No watch"));
+        assert!(!is_usable_device_name("Huawei watch"));
+        assert!(!is_usable_device_name(""));
+        assert!(is_usable_device_name("HUAWEI WATCH FIT 4-EXAMPLE"));
+
+        // Both legacy address-like names fall through to the recognized model label.
+        assert_eq!(
+            device_name(None, Some("AA:BB:CC:DD:EE:FF"), Some("SYA-B19"), DEVICE),
+            "HUAWEI WATCH FIT 4"
+        );
         assert_eq!(
             device_name(None, Some("AA:BB:CC:xx:xx:xx"), Some("SYA-B19"), DEVICE),
-            "AA:BB:CC:xx:xx:xx"
+            "HUAWEI WATCH FIT 4"
         );
+        assert_eq!(
+            device_name(Some("FF:FF:FF:xx:xx:xx"), None, Some("SYA-B19"), DEVICE),
+            "HUAWEI WATCH FIT 4"
+        );
+    }
+
+    #[test]
+    fn an_unknown_watch_falls_back_to_a_neutral_name_not_an_address() {
         assert_eq!(
             device_name(None, Some("No watch"), None, DEVICE),
-            "AA:BB:CC:xx:xx:xx"
+            "Huawei watch"
+        );
+        assert_eq!(device_name(Some(""), None, None, DEVICE), "Huawei watch");
+        assert_eq!(
+            device_name(None, Some("AA:BB:CC:xx:xx:xx"), None, DEVICE),
+            "Huawei watch"
         );
         assert_eq!(
-            device_name(Some(""), None, None, DEVICE),
-            "AA:BB:CC:xx:xx:xx"
+            device_name(None, None, Some("SYA-UNKNOWN"), DEVICE),
+            "Huawei watch"
         );
+    }
+
+    #[test]
+    fn no_selected_watch_is_the_only_no_watch_answer() {
+        assert_eq!(device_name(None, None, None, ""), "No watch");
+        assert_eq!(device_name(None, None, None, "   "), "No watch");
+        assert_eq!(
+            device_name(None, None, Some("SYA-B19"), ""),
+            "No watch",
+            "a model cannot invent a selection"
+        );
+    }
+
+    #[test]
+    fn profile_input_keeps_a_genuine_name_even_when_it_matches_a_label() {
+        assert_eq!(
+            profile_input_name(Some("HUAWEI WATCH FIT 3-EXAMPLE"), None).as_deref(),
+            Some("HUAWEI WATCH FIT 3-EXAMPLE")
+        );
+        assert_eq!(
+            profile_input_name(Some("AA:BB:CC:xx:xx:xx"), Some("Saved Fit 4")).as_deref(),
+            Some("Saved Fit 4")
+        );
+        // A Bluetooth name that happens to equal a registry label is still evidence; the registry's
+        // original matching rules decide whether it names a wire profile.
+        assert_eq!(
+            profile_input_name(Some("Huawei Watch Fit 3"), None).as_deref(),
+            Some("Huawei Watch Fit 3")
+        );
+        assert_eq!(
+            profile_input_name(Some("HUAWEI WATCH FIT 4"), None).as_deref(),
+            Some("HUAWEI WATCH FIT 4")
+        );
+        assert_eq!(profile_input_name(Some("Huawei watch"), None), None);
+        assert_eq!(profile_input_name(None, Some("No watch")), None);
+        assert_eq!(profile_input_name(Some(""), None), None);
+    }
+
+    #[test]
+    fn only_real_names_are_persistable() {
+        assert_eq!(
+            resolve_device_name(Some("HUAWEI WATCH FIT 4-EXAMPLE"), None, None, DEVICE).source,
+            NameSource::Bluetooth
+        );
+        assert_eq!(
+            resolve_device_name(None, Some("My Fit 4"), None, DEVICE).source,
+            NameSource::LastKnown
+        );
+        assert_eq!(
+            resolve_device_name(None, None, Some("SYA-B19"), DEVICE).source,
+            NameSource::RegistryModel
+        );
+        assert_eq!(
+            resolve_device_name(None, None, None, DEVICE).source,
+            NameSource::Generic
+        );
+        assert_eq!(
+            resolve_device_name(None, None, None, "").source,
+            NameSource::None
+        );
+        assert!(
+            resolve_device_name(Some("HUAWEI WATCH FIT 4-X"), None, None, DEVICE).persistable()
+        );
+        assert!(!resolve_device_name(None, None, Some("SYA-B19"), DEVICE).persistable());
+        assert!(!resolve_device_name(None, Some("AA:BB:CC:xx:xx:xx"), None, DEVICE).persistable());
     }
 
     /// A store whose only sleep rows are the Fit 4's short daytime watch states.

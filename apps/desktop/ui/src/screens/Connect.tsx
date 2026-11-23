@@ -16,6 +16,7 @@ import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, DeviceSummary, PairOutcome, PairProgress } from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
+import { GENERIC_WATCH_NAME, sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
 import {
@@ -39,9 +40,9 @@ export const FIRST_SYNC_AREAS: AreaId[] = DEFAULT_SYNC_AREAS;
 
 /** The name to show for a watch, ignoring anything the backend reports as an identifier. */
 export function deviceDisplayName(device: DeviceSummary): string {
-  const name = device.name.trim();
-  if (name) return name;
-  return device.model.trim() || "This watch";
+  const name = sanitizeWatchName(device.name);
+  if (name !== GENERIC_WATCH_NAME) return name;
+  return sanitizeWatchName(device.model.trim().toLowerCase() === "unknown" ? null : device.model);
 }
 
 /**
@@ -253,7 +254,8 @@ export default function Connect() {
   );
 
   const watchName = chosen ? deviceDisplayName(chosen) : "the watch";
-  const successName = view.success?.deviceName ?? watchName;
+  const outcomeName = sanitizeWatchName(view.success?.deviceName);
+  const successName = outcomeName === GENERIC_WATCH_NAME ? watchName : outcomeName;
 
   return (
     <>
