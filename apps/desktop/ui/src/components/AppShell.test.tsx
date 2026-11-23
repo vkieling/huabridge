@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { ConnectionSnapshot, DemoStatus, SyncRequest, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
 import type { WatchReadSession } from "../lib/refresh";
-import AppShell, { startSyncWithRefresh, syncRequestFor } from "./AppShell";
+import AppShell, { hashTargetId, startSyncWithRefresh, syncRequestFor } from "./AppShell";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
@@ -43,11 +43,12 @@ function render(status: DemoStatus, connection: ConnectionSnapshot = CONNECTION)
 }
 
 describe("AppShell demo indicator", () => {
-  it("shows the demo pill and links it to Settings while demo is on", () => {
+  it("shows the demo pill and links it to App settings while demo is on", () => {
     const markup = render(DEMO);
 
     expect(markup).toContain("Demo data");
-    expect(markup).toContain('href="/settings"');
+    expect(markup).toContain('href="/app-settings"');
+    expect(markup).toContain("open App settings to switch back");
     expect(markup).toContain("Synthetic data from the simulator");
   });
 
@@ -59,6 +60,35 @@ describe("AppShell demo indicator", () => {
     expect(markup).toContain(
       "Live watch · reads data; music upload is the only write, and it always asks first.",
     );
+  });
+});
+
+describe("AppShell navigation", () => {
+  it("keeps Watch settings in the Watch group and puts App settings with Diagnostics", () => {
+    const markup = render(LIVE);
+
+    expect(markup).toContain("Watch settings");
+    expect(markup).toContain('href="/settings"');
+    expect(markup).toContain("App settings");
+    expect(markup).toContain('href="/app-settings"');
+    expect(markup).toContain("Diagnostics");
+    expect(markup).toContain('href="/diagnostics"');
+  });
+
+  it("gives Watch settings a settings icon instead of repeating Device's watch icon", () => {
+    const markup = render(LIVE);
+    const device = markup.slice(markup.indexOf('href="/device"'), markup.indexOf('href="/device"') + 400);
+    const watchSettings = markup.slice(markup.indexOf('href="/settings"'), markup.indexOf('href="/settings"') + 400);
+
+    expect(device).toContain('<rect x="7" y="6"');
+    expect(watchSettings).toContain("M5 6h14M5 12h14M5 18h14");
+    expect(watchSettings).not.toContain('<rect x="7" y="6"');
+  });
+
+  it("translates a router hash into the element id to reveal", () => {
+    expect(hashTargetId("#maps")).toBe("maps");
+    expect(hashTargetId("")).toBeNull();
+    expect(hashTargetId("#")).toBeNull();
   });
 });
 
