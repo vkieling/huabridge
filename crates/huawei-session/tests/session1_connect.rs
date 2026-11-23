@@ -957,6 +957,30 @@ async fn connect_main_device(
     (result, watch)
 }
 
+/// Waits until the virtual watch has processed the fire-and-forget `01/3e`.
+///
+/// The declaration is sent without a reply, so `connect_with` returns before the engine has
+/// necessarily read those bytes; the watch's own record is the fence the ordering assertions need.
+async fn await_phone_info(watch: &SimWatchHandle) {
+    for _ in 0..200 {
+        if watch.phone_info_answer().is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the phone-info answer never reached the virtual watch");
+}
+
+async fn await_declaration(watch: &SimWatchHandle) {
+    for _ in 0..200 {
+        if watch.main_device_declaration().is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the main-device declaration never reached the virtual watch");
+}
+
 /// With the switch off, a watch that advertises bits 109/182 still receives no declaration: the
 /// experiment changes nothing by accident.
 #[tokio::test]
@@ -1000,6 +1024,7 @@ async fn the_main_device_declaration_follows_capability_discovery() {
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
+    await_declaration(&watch).await;
     assert_eq!(
         watch.served_commands(),
         &[
@@ -1042,6 +1067,7 @@ async fn a_watch_without_the_reverse_capabilities_bit_gets_no_reverse_capabiliti
     let (result, watch) =
         connect_main_device(config, SessionIntent::Fetch(Area::Capabilities), true).await;
     let mut session = result.expect("reconnect succeeds");
+    await_declaration(&watch).await;
     assert_eq!(
         watch.served_commands(),
         &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x01, 0x3e),],
@@ -1067,6 +1093,7 @@ async fn the_declaration_carries_the_caller_supplied_watch_name() {
     )
     .await
     .expect("reconnect succeeds");
+    await_declaration(&watch).await;
     let declaration = watch
         .main_device_declaration()
         .expect("the declaration reached the watch");
@@ -1090,12 +1117,84 @@ async fn the_declaration_falls_back_to_the_profile_name() {
     )
     .await
     .expect("reconnect succeeds");
+    await_declaration(&watch).await;
     assert_eq!(
         watch
             .main_device_declaration()
             .map(|declaration| declaration.name),
         Some(DeviceProfile::watch_fit_4().display_name)
     );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// The `01/10` answer Gadgetbridge sends for [`huawei_sim::engine::PHONE_INFO_TAGS`].
+///
+/// Hand-computed from `DeviceConfig.PhoneInfo.Request`: `02`/`04` empty, `08` = "14", `11` = the
+/// int 1600103320, `15` empty, `16` = `00`; `00` and `0f` are skipped.
+const PHONE_INFO_REPLY: [u8; 19] = [
+    0x02, 0x00, 0x04, 0x00, 0x08, 0x02, 0x31, 0x34, 0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98, 0x15, 0x00,
+    0x16, 0x01, 0x00,
+];
+
+/// The watch asks for phone information after the declaration; the host answers with Gadgetbridge's
+/// forced values while its own device request is still outstanding.
+#[tokio::test]
+async fn the_phone_info_request_is_answered_while_a_request_waits() {
+    let (result, watch) = connect_main_device(
+        main_device_config(Intent::Fetch(Area::Device)),
+        SessionIntent::Fetch(Area::Device),
+        true,
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+
+    // Reading the watch's messages is what lets the answer happen: the push batch follows the
+    // declaration, and the channel answers `01/10` inside this wait.
+    let payload = huawei_proto::codec::device::product_information_request_payload();
+    let reply = session
+        .request(huawei_session::channel::EncryptedRequest::new(
+            huawei_proto::codec::device::SERVICE,
+            huawei_proto::codec::device::PRODUCT_INFORMATION_COMMAND,
+            &payload,
+        ))
+        .await
+        .expect("the device read still answers");
+    assert!(reply.payload.len() > 3);
+
+    await_phone_info(&watch).await;
+    let answer = watch
+        .phone_info_answer()
+        .expect("the host answered the watch's phone-info request");
+    assert_eq!(answer.payload, PHONE_INFO_REPLY);
+    assert!(watch.served_commands().contains(&(0x01, 0x10)));
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// An ack-only `01/10` needs no answer: the host stays silent and the session continues.
+#[tokio::test]
+async fn an_ack_only_phone_info_gets_no_reply() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_intent(Intent::Fetch(Area::Device))
+        .with_main_device(MainDeviceModel::FIT4.with_phone_info_ack());
+    let (result, watch) =
+        connect_main_device(config, SessionIntent::Fetch(Area::Device), true).await;
+    let mut session = result.expect("reconnect succeeds");
+    let payload = huawei_proto::codec::device::product_information_request_payload();
+    session
+        .request(huawei_session::channel::EncryptedRequest::new(
+            huawei_proto::codec::device::SERVICE,
+            huawei_proto::codec::device::PRODUCT_INFORMATION_COMMAND,
+            &payload,
+        ))
+        .await
+        .expect("the device read still answers");
+    assert!(
+        watch.phone_info_answer().is_none(),
+        "an ack is not a request"
+    );
+    assert!(!watch.served_commands().contains(&(0x01, 0x10)));
     assert!(watch.violations().is_empty());
     session.close().await;
 }

@@ -1598,6 +1598,19 @@ async fn the_main_device_declaration_runs_before_the_area_commands() {
         );
         assert!(reverse < declare, "reverse capabilities come first");
         assert!(declare < area, "the declaration precedes the area read");
+        // The watch asks for phone information right after the declaration; the host answers
+        // Gadgetbridge's forced values while the area request is outstanding.
+        let answer = handle
+            .phone_info_answer()
+            .expect("the phone-info request was answered");
+        assert_eq!(
+            answer.payload,
+            [
+                0x02, 0x00, 0x04, 0x00, 0x08, 0x02, 0x31, 0x34, 0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98,
+                0x15, 0x00, 0x16, 0x01, 0x00,
+            ]
+        );
+        assert!(served.contains(&(0x01, 0x10)));
     }
 
     // Switch off: the same watch receives neither declaration.

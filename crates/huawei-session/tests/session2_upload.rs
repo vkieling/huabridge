@@ -999,6 +999,24 @@ async fn the_main_device_declaration_keeps_an_upload_inside_one_connection() {
             .map(|d| d.relationship),
         Some(1)
     );
+    // The watch asked for phone information right after the declaration; the upload read path
+    // answered it while the file transfer was running.
+    assert_eq!(
+        declared
+            .last_watch()
+            .phone_info_answer()
+            .map(|answer| answer.payload),
+        Some(vec![
+            0x02, 0x00, 0x04, 0x00, 0x08, 0x02, 0x31, 0x34, 0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98,
+            0x15, 0x00, 0x16, 0x01, 0x00,
+        ])
+    );
+    assert!(
+        declared
+            .last_watch()
+            .served_commands()
+            .contains(&(0x01, 0x10))
+    );
     assert!(declared.last_watch().violations().is_empty());
 
     let mut undeclared = SimSessions::new(
