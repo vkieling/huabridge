@@ -67,24 +67,32 @@ export function connectionStatusLabel(link: ConnectionSnapshot | null | undefine
   return "Disconnected";
 }
 
-/** The tooltip sentence for the same state, with the last sync when there is one. */
-export function connectionStatusDetail(
-  link: ConnectionSnapshot | null | undefined,
-  now: string,
-): string {
+/** The tooltip sentence for the link alone, without the last sync's time or outcome. */
+export function connectionLinkDetail(link: ConnectionSnapshot | null | undefined): string {
   if (!link?.deviceId) return "No watch selected";
   if (hasActiveSession(link)) return link.detail;
   if (link.pairing === "attention") {
     return "The watch rejected this Mac's saved pairing. Pair again to continue.";
   }
+  if (link.phase === "failed") return "Session failed";
+  if (link.pairing === "paired") return "Paired · idle";
+  if (link.pairing === "pending") return "Pairing incomplete · pair again";
+  return "Not paired · pair to read the watch";
+}
+
+/** The tooltip sentence for the same state, with the last sync when there is one. */
+export function connectionStatusDetail(
+  link: ConnectionSnapshot | null | undefined,
+  now: string,
+): string {
+  const linkDetail = connectionLinkDetail(link);
+  if (!link?.deviceId || hasActiveSession(link)) return linkDetail;
+  if (link.pairing === "attention" || link.pairing === "pending") return linkDetail;
   if (link.phase === "failed") {
-    return `Session failed · ${lastSyncText(link.lastSync, now)}`;
+    return `${linkDetail} · ${lastSyncText(link.lastSync, now)}`;
   }
   if (link.pairing === "paired") {
-    return `Paired · idle · ${lastSyncText(link.lastSync, now)}`;
+    return `${linkDetail} · ${lastSyncText(link.lastSync, now)}`;
   }
-  if (link.pairing === "pending") {
-    return "Pairing incomplete · pair again";
-  }
-  return "Not paired · pair to read the watch";
+  return linkDetail;
 }

@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
+import { AppActionsContext } from "../app-context";
 import type { AreaSyncStatus, WorkoutKind, WorkoutSummary } from "../data/types";
 import { keys } from "../lib/keys";
 import Workouts from "./Workouts";
@@ -25,7 +26,7 @@ function status(area: AreaSyncStatus["area"], outcome: AreaSyncStatus["outcome"]
   };
 }
 
-function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = []): string {
+function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], busy = false): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -34,7 +35,9 @@ function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = []): st
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/workouts"]}>
-        <Workouts />
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy }}>
+          <Workouts />
+        </AppActionsContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -62,6 +65,14 @@ describe("Workouts empty state", () => {
 
     expect(markup).toContain("Workouts have not been synced yet");
     expect(markup).toContain("Sync workouts");
+  });
+
+  it("disables its sync controls while the shell's sync is running", () => {
+    const unsynced = render([status("workouts", null)], [], true);
+    const empty = render([status("workouts", "ok")], [], true);
+
+    expect(unsynced).toMatch(/<button[^>]*disabled[^>]*>Sync workouts<\/button>/);
+    expect(empty).toMatch(/<button[^>]*disabled[^>]*>Sync the watch<\/button>/);
   });
 });
 

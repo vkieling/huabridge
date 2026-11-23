@@ -41,7 +41,7 @@ import {
 } from "../components/ui";
 
 export default function Today() {
-  const { openSync } = useAppActions();
+  const { openSync, syncBusy } = useAppActions();
   const today = isoDateOf(dataSource.now());
   const now = dataSource.now();
 
@@ -150,7 +150,7 @@ export default function Today() {
               : " · no sleep record"}
           </>
         }
-        freshness={<Freshness label={freshness} onRefresh={() => openSync()} />}
+        freshness={<Freshness label={freshness} onRefresh={() => openSync()} disabled={syncBusy} />}
         actions={
           <Link className="btn" to="/trends">
             Open trends
@@ -246,7 +246,12 @@ export default function Today() {
             <EmptyState
               title="Nothing recorded for today yet"
               action={
-                <button type="button" className="btn btn-sm" onClick={() => openSync()}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => openSync()}
+                  disabled={syncBusy}
+                >
                   Sync the watch
                 </button>
               }

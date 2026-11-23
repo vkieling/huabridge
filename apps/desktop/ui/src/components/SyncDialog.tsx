@@ -10,6 +10,8 @@ import type { SyncProgress, SyncRun } from "../data/types";
 import { formatDuration } from "../data/format";
 import { sanitizeWatchName } from "../lib/identity";
 import { isStalePairingMessage } from "../lib/stale-pairing";
+import type { CancelControl } from "../lib/sync-cancel";
+import { CANCELLED_SYNC_NOTE } from "../lib/sync-status";
 import { IconClose } from "./icons";
 import { StalePairingNotice } from "./StalePairingNotice";
 import { Pill } from "./ui";
@@ -38,6 +40,9 @@ export function SyncDialog({
   error,
   onCancel,
   busy,
+  cancelling = false,
+  cancel,
+  cancelError = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -46,6 +51,12 @@ export function SyncDialog({
   error: string | null;
   onCancel: () => void;
   busy: boolean;
+  /** The user asked to stop; the run stays busy until it closes its session. */
+  cancelling?: boolean;
+  /** Whether Cancel can still change the run, and what to call it. */
+  cancel: CancelControl;
+  /** A cancel command rejection; the run itself may still be reading. */
+  cancelError?: string | null;
 }) {
   const areas = run?.areas ?? progress?.areas ?? [];
   const fraction = run ? 1 : progress?.fraction ?? 0;
@@ -54,13 +65,18 @@ export function SyncDialog({
   // partial sync. The RFCOMM link is closed after either, so only the first is a failed session.
   const noAreaAnswered =
     run !== null && run.areas.length > 0 && failedAreas.length === run.areas.length;
+  const cancelled = run?.note === CANCELLED_SYNC_NOTE;
   const title = run
-    ? run.ok
-      ? "Sync finished"
-      : noAreaAnswered
-        ? "Sync failed; no area answered"
-        : "Sync finished with failed areas"
-    : "Syncing the watch";
+    ? cancelled
+      ? "Sync cancelled"
+      : run.ok
+        ? "Sync finished"
+        : noAreaAnswered
+          ? "Sync failed; no area answered"
+          : "Sync finished with failed areas"
+    : cancelling
+      ? "Cancelling the sync"
+      : "Syncing the watch";
   // A stale pairing has one repair (pair again), so it replaces the session's technical sentence.
   const stalePairing = isStalePairingMessage(error) || isStalePairingMessage(run?.note);
 
@@ -74,7 +90,9 @@ export function SyncDialog({
               <Dialog.Title className="dialog-title">{title}</Dialog.Title>
               <Dialog.Description id="sync-dialog-sub" className="dialog-sub">
                 {run
-                  ? `${formatDuration(run.durationMs / 1000)} · ${run.records} records · ${sanitizeWatchName(run.deviceName)}`
+                  ? cancelled
+                    ? `${formatDuration(run.durationMs / 1000)} · not saved · ${sanitizeWatchName(run.deviceName)}`
+                    : `${formatDuration(run.durationMs / 1000)} · ${run.records} records · ${sanitizeWatchName(run.deviceName)}`
                   : progress
                     ? progress.stage
                     : "Opening a session and reading the selected areas."}
@@ -114,25 +132,39 @@ export function SyncDialog({
 
           {run ? (
             <div className="inline" style={{ marginTop: 16 }}>
-              <Pill tone={run.ok ? "positive" : "warning"}>
-                {run.records} records
+              <Pill tone={cancelled ? "warning" : run.ok ? "positive" : "warning"}>
+                {cancelled ? "Not saved" : `${run.records} records`}
               </Pill>
               <span className="small muted">
-                {stalePairing
-                  ? "The saved pairing is no longer accepted; pair again to read the watch."
-                  : run.ok
-                    ? "Every area answered."
-                    : noAreaAnswered
-                      ? "No area answered; the session or transport failed."
-                      : `${failedAreas.length} ${failedAreas.length === 1 ? "area" : "areas"} failed; the rest were read.`}
+                {cancelled
+                  ? "The sync was cancelled before the areas were saved; previously saved data is unchanged."
+                  : stalePairing
+                    ? "The saved pairing is no longer accepted; pair again to read the watch."
+                    : run.ok
+                      ? "Every area answered."
+                      : noAreaAnswered
+                        ? "No area answered; the session or transport failed."
+                        : `${failedAreas.length} ${failedAreas.length === 1 ? "area" : "areas"} failed; the rest were read.`}
               </span>
             </div>
           ) : null}
 
+          {cancelError ? (
+            <p className="small" role="alert" style={{ marginTop: 12, color: "var(--negative)" }}>
+              Cancel failed: {cancelError}
+            </p>
+          ) : null}
+
           <div className="inline" style={{ marginTop: 18, justifyContent: "flex-end" }}>
             {busy ? (
-              <button type="button" className="btn" onClick={onCancel}>
-                Cancel sync
+              <button
+                type="button"
+                className="btn"
+                onClick={onCancel}
+                disabled={!cancel.enabled}
+                title={cancel.hint ?? undefined}
+              >
+                {cancel.label}
               </button>
             ) : null}
             {run ? (

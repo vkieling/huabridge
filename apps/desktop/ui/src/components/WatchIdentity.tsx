@@ -9,9 +9,17 @@
 
 import { formatRelative } from "../data/format";
 import type { ConnectionSnapshot } from "../data/types";
-import { connectionStatusDetail, connectionStatusLabel, hasActiveSession } from "../lib/connection";
+import {
+  connectionLinkDetail,
+  connectionStatusDetail,
+  connectionStatusLabel,
+  hasActiveSession,
+} from "../lib/connection";
 import { watchDisplayName } from "../lib/identity";
+import { syncStatusView } from "../lib/sync-status";
+import type { SyncStatusView } from "../lib/sync-status";
 import { watchArtwork } from "../lib/watch-art";
+import { IconRefresh } from "./icons";
 import { WatchArt } from "./WatchArt";
 
 interface WatchIdentityProps {
@@ -19,14 +27,37 @@ interface WatchIdentityProps {
   link: ConnectionSnapshot | null | undefined;
   /** The shell's one clock reading, so relative text is stable between renders. */
   now: string;
+  /**
+   * The shell's sync status. The identity block stands alone in tests and the mobile menu, so it
+   * falls back to the saved last-sync history when the shell does not pass a live one.
+   */
+  sync?: SyncStatusView;
 }
 
-/** The sidebar identity row. */
-export function WatchIdentity({ link, now }: WatchIdentityProps) {
+/** The sidebar identity row: who the watch is, its link, and the last or current read. */
+export function WatchIdentity({ link, now, sync }: WatchIdentityProps) {
   const name = watchDisplayName(link);
   const artwork = watchArtwork(link);
   const statusLabel = connectionStatusLabel(link);
-  const statusDetail = connectionStatusDetail(link, now);
+  const syncView =
+    sync ??
+    syncStatusView({
+      busy: false,
+      cancelling: false,
+      progress: null,
+      run: null,
+      error: null,
+      last: link?.lastSync,
+      now,
+    });
+  // The link line already carries the saved last sync. A second line only says something new
+  // while a run is live or has a terminal result for this selection.
+  const showSync = Boolean(link?.deviceId) && (syncView.source === "live" || syncView.source === "result");
+  // While the sync line is present, keep saved history out of the link line as well: the live or
+  // terminal run is the one status that matters, not the previous run's relative time.
+  const statusDetail = showSync
+    ? connectionLinkDetail(link)
+    : connectionStatusDetail(link, now);
 
   return (
     <div className="device-row" data-model={artwork.key}>
@@ -42,6 +73,15 @@ export function WatchIdentity({ link, now }: WatchIdentityProps) {
             ? `${statusLabel} · ${link?.batteryPercent ?? "—"}% · ${formatRelative(link?.since ?? now, now)}`
             : statusDetail}
         </div>
+        {showSync ? (
+          <div className="device-sync" data-sync-state={syncView.tone} title={syncView.detail}>
+            {syncView.busy ? <IconRefresh className="spin device-sync-icon" /> : null}
+            <span className="device-sync-label">{syncView.label}</span>
+            {syncView.context ? (
+              <span className="device-sync-context"> · {syncView.context}</span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <span className="device-dot" data-phase={link?.phase ?? "disconnected"} aria-hidden />
     </div>

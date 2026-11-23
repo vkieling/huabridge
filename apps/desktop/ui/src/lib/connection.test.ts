@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConnectionSnapshot } from "../data/types";
 import {
+  connectionLinkDetail,
   connectionStatusDetail,
   connectionStatusLabel,
   lastSyncText,
@@ -28,6 +29,8 @@ describe("connection status words", () => {
   it("calls a closed RFCOMM link Paired · idle", () => {
     expect(connectionStatusLabel(link())).toBe("Paired · idle");
     expect(connectionStatusDetail(link(), NOW)).toContain("synced");
+    expect(connectionLinkDetail(link())).toBe("Paired · idle");
+    expect(connectionLinkDetail(link())).not.toContain("synced");
   });
 
   it("keeps never paired apart from idle", () => {

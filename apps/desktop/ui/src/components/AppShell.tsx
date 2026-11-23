@@ -7,20 +7,26 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
 import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
-import {
-  connectionStatusDetail,
-  connectionStatusLabel,
-} from "../lib/connection";
-import { watchDisplayName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { refreshAfterWatchRead } from "../lib/refresh";
+import { allAreasSettled, cancelControl, canCancelSync, syncAccepted } from "../lib/sync-cancel";
+import {
+  beginSyncRun,
+  claimSyncStart,
+  endSyncRun,
+  isSyncRunCurrent,
+  releaseSyncStart,
+} from "../lib/sync-guard";
+import { syncScope, valueForScope } from "../lib/sync-scope";
+import type { ScopedValue } from "../lib/sync-scope";
+import { syncStatusView } from "../lib/sync-status";
 import { useTheme } from "../lib/theme";
 import {
   BrandMark,
@@ -39,6 +45,7 @@ import {
   IconWatch,
   IconWorkouts,
 } from "./icons";
+import { ConnectionPill } from "./ConnectionPill";
 import { SyncDialog } from "./SyncDialog";
 import { Pill } from "./ui";
 import { WatchIdentity } from "./WatchIdentity";
@@ -138,9 +145,29 @@ export default function AppShell() {
   const [navOpen, setNavOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [progress, setProgress] = useState<SyncProgress | null>(null);
-  const [run, setRun] = useState<SyncRun | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
+  // Terminal results are kept with the device and source that produced them; a selection change
+  // falls back to that selection's saved lastSync instead of showing another watch's run.
+  const [runResult, setRunResult] = useState<ScopedValue<SyncRun> | null>(null);
+  const [syncFailure, setSyncFailure] = useState<ScopedValue<string> | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  // The one authoritative busy state: set synchronously with the guard below and cleared only
+  // after the run settled and its final refresh finished. It is deliberately not derived from the
+  // link snapshot (a sync may run with the link idle) or from the dialog being open (a run can
+  // continue in the background).
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  // Cancel is only offered once the backend has claimed its one-run slot (first progress event)
+  // and only until the command settles or every area is terminal.
+  const [backendAccepted, setBackendAccepted] = useState(false);
+  const [commandSettled, setCommandSettled] = useState(false);
+  // State updates land on the next render; the refs make double clicks in one tick harmless,
+  // keep the async cancel gate from reading stale state, and fence late cancel callbacks by run.
+  const syncRef = useRef(false);
+  const cancelRequestedRef = useRef(false);
+  const cancellingRef = useRef(false);
+  const backendAcceptedRef = useRef(false);
+  const commandSettledRef = useRef(false);
+  const runFenceRef = useRef({ current: 0 });
 
   const connection = useQuery({
     queryKey: keys.connection,
@@ -169,49 +196,158 @@ export default function AppShell() {
     }
   }, [location.pathname, location.search, location.hash]);
 
-  useEffect(() => dataSource.onSyncProgress(setProgress), []);
+  useEffect(
+    () =>
+      dataSource.onSyncProgress((next) => {
+        setProgress(next);
+        // A progress line is the first evidence that this run owns the backend's one-sync slot;
+        // an earlier Cancel would return Ok without finding a run to stop.
+        if (syncRef.current && syncAccepted(next)) {
+          backendAcceptedRef.current = true;
+          setBackendAccepted(true);
+        }
+      }),
+    [],
+  );
 
   const link = connection.data;
   const now = dataSource.now();
-  const statusLabel = connectionStatusLabel(link);
-  const statusDetail = connectionStatusDetail(link, now);
+  const currentScope = syncScope(link?.deviceId, demoOn);
+  const currentScopeKey = currentScope
+    ? `${currentScope.demo ? "demo" : "live"}:${currentScope.deviceId}`
+    : "";
+  const run = valueForScope(runResult, currentScope);
+  const syncError = valueForScope(syncFailure, currentScope);
+  const resultScope = runResult?.scope ?? syncFailure?.scope ?? null;
+  const resultScopeKey = resultScope
+    ? `${resultScope.demo ? "demo" : "live"}:${resultScope.deviceId}`
+    : null;
+  // A finished result from another watch or the other data source must not keep its dialog open.
+  const dialogOpen =
+    syncOpen &&
+    (syncBusy || resultScopeKey === null || resultScopeKey === currentScopeKey);
+  const cancel = cancelControl({
+    busy: syncBusy,
+    accepted: backendAccepted,
+    commandSettled,
+    cancelling,
+    allAreasSettled: allAreasSettled(progress),
+  });
+  const syncStatus = syncStatusView({
+    busy: syncBusy,
+    cancelling,
+    progress,
+    run,
+    error: syncError,
+    cancelError,
+    last: link?.lastSync,
+    now,
+  });
 
   async function startSync(areas: AreaId[]) {
-    const request = syncRequestFor(link, areas);
-    if (!request) {
-      // No watch has been chosen yet; the Connect screen lists the paired devices and explains the
-      // first read. Never fall back to a fixture id here.
-      setSyncOpen(false);
-      setSyncError(null);
-      navigate("/connect");
+    // Claimed before the first `await`, so a second click in the same tick cannot also start.
+    if (!claimSyncStart(syncRef)) return;
+    try {
+      const request = syncRequestFor(link, areas);
+      if (!request) {
+        // No watch has been chosen yet; the Connect screen lists the paired devices and explains
+        // the first read. Never fall back to a fixture id here.
+        setSyncOpen(false);
+        setSyncFailure(null);
+        navigate("/connect");
+        return;
+      }
+      const activeScope = syncScope(request.deviceId, demoOn);
+      beginSyncRun(runFenceRef.current);
+      cancelRequestedRef.current = false;
+      cancellingRef.current = false;
+      backendAcceptedRef.current = false;
+      commandSettledRef.current = false;
+      setCancelling(false);
+      setBackendAccepted(false);
+      setCommandSettled(false);
+      setCancelError(null);
+      setProgress(null);
+      setRunResult(null);
+      setSyncFailure(null);
+      setSyncOpen(true);
+      setSyncBusy(true);
+      try {
+        const result = await startSyncWithRefresh(request, {
+          queryClient,
+          // Mark the command's own settle time: the helper may still be refreshing every screen
+          // afterwards, and Cancel must already be disabled by then.
+          start: async (next) => {
+            try {
+              return await dataSource.startSync(next);
+            } finally {
+              commandSettledRef.current = true;
+              setCommandSettled(true);
+            }
+          },
+        });
+        if (activeScope) setRunResult({ scope: activeScope, value: result });
+      } catch (error) {
+        if (activeScope) {
+          setSyncFailure({ scope: activeScope, value: errorMessage(error) });
+        }
+      }
+    } finally {
+      // `startSyncWithRefresh` has already awaited the final refresh in its own `finally`.
+      const closeAfterCancel = cancelRequestedRef.current;
+      cancelRequestedRef.current = false;
+      cancellingRef.current = false;
+      backendAcceptedRef.current = false;
+      endSyncRun(runFenceRef.current);
+      releaseSyncStart(syncRef);
+      setSyncBusy(false);
+      setCancelling(false);
+      setBackendAccepted(false);
+      if (closeAfterCancel) setSyncOpen(false);
+    }
+  }
+
+  function cancelSync() {
+    if (
+      !canCancelSync({
+        busy: syncRef.current,
+        accepted: backendAcceptedRef.current,
+        commandSettled: commandSettledRef.current,
+        cancelling: cancellingRef.current,
+        allAreasSettled: allAreasSettled(progress),
+      })
+    ) {
       return;
     }
-    setProgress(null);
-    setRun(null);
-    setSyncError(null);
-    setSyncOpen(true);
-    setSyncing(true);
-    try {
-      const result = await startSyncWithRefresh(request, {
-        queryClient,
-        start: (next) => dataSource.startSync(next),
-      });
-      setRun(result);
-    } catch (error) {
-      setSyncError(errorMessage(error));
-    } finally {
-      setSyncing(false);
-    }
+    // A cancel is a request, not the end of the run: the link and the final refresh still have to
+    // close, so busy stays set until `startSync`'s `finally` above. The token keeps a late
+    // rejection from run A from touching run B's state.
+    const runToken = runFenceRef.current.current;
+    setCancelError(null);
+    cancelRequestedRef.current = true;
+    cancellingRef.current = true;
+    setCancelling(true);
+    void dataSource.cancelSync().catch((error) => {
+      if (!isSyncRunCurrent(runFenceRef.current, runToken) || !syncRef.current) return;
+      // The cancel did not take; let the user try once more in this run, and say why. Never
+      // retry on their behalf.
+      cancellingRef.current = false;
+      cancelRequestedRef.current = false;
+      setCancelling(false);
+      setCancelError(errorMessage(error));
+    });
   }
 
   const actions = useMemo<AppActions>(
     () => ({
+      syncBusy,
       openSync: (areas?: AreaId[]) => {
+        if (syncRef.current) return;
         void startSync(areas ?? DEFAULT_SYNC_AREAS);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [link?.deviceId, navigate],
+    [syncBusy, link?.deviceId, demoOn, navigate],
   );
 
   const nav = (
@@ -259,7 +395,7 @@ export default function AppShell() {
                 <Pill tone="accent">Demo data</Pill>
               </Link>
             ) : null}
-            <WatchIdentity link={link} now={now} />
+            <WatchIdentity link={link} now={now} sync={syncStatus} />
             <p className="sidebar-note">
               {demoOn
                 ? "Synthetic data from the simulator · no watch is contacted."
@@ -281,13 +417,7 @@ export default function AppShell() {
             <span className="topbar-title">{screenTitle}</span>
             <span className="topbar-spacer" />
             <div className="topbar-group">
-              <span className="connection-pill" title={statusDetail}>
-                <span className="device-dot" data-phase={link?.phase ?? "disconnected"} aria-hidden />
-                <span className="connection-label">{statusLabel}</span>
-                {link?.batteryPercent !== null && link?.batteryPercent !== undefined ? (
-                  <b className="num">{link.batteryPercent}%</b>
-                ) : null}
-              </span>
+              <ConnectionPill link={link} now={now} sync={syncStatus} />
               <button
                 type="button"
                 className="icon-button"
@@ -300,11 +430,11 @@ export default function AppShell() {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => void startSync(DEFAULT_SYNC_AREAS)}
-                disabled={syncing}
-                aria-label={syncing ? "Syncing the watch" : "Sync the watch now"}
+                disabled={syncBusy}
+                aria-label={syncBusy ? "Syncing the watch" : "Sync the watch now"}
               >
-                <IconRefresh className={syncing ? "spin" : undefined} />
-                <span className="btn-label">{syncing ? "Syncing" : "Sync now"}</span>
+                <IconRefresh className={syncBusy ? "spin" : undefined} />
+                <span className="btn-label">{syncBusy ? "Syncing" : "Sync now"}</span>
               </button>
             </div>
           </header>
@@ -341,28 +471,22 @@ export default function AppShell() {
               </Dialog.Close>
             </div>
             <div className="sheet">{nav}</div>
-            <div className="small muted">
-              {link?.deviceId
-                ? `${watchDisplayName(link)} · ${link.batteryPercent ?? "—"}% battery`
-                : "No watch connected"}
-            </div>
+            <WatchIdentity link={link} now={now} sync={syncStatus} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
 
       <SyncDialog
-        open={syncOpen}
+        open={dialogOpen}
         onClose={() => setSyncOpen(false)}
         progress={progress}
         run={run}
         error={syncError}
-        busy={syncing}
-        onCancel={() => {
-          void dataSource.cancelSync().finally(() => {
-            setSyncing(false);
-            setSyncOpen(false);
-          });
-        }}
+        busy={syncBusy}
+        cancelling={cancelling}
+        cancel={cancel}
+        cancelError={cancelError}
+        onCancel={cancelSync}
       />
     </AppActionsContext.Provider>
   );
