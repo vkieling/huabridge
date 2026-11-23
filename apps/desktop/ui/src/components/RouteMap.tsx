@@ -3,9 +3,10 @@
  * style is a flat ground with the route drawn from the watch's GPS track, so a workout opens
  * without telling anyone where it happened. The route screen asks before it passes a URL here.
  *
- * The screen, not this component, owns failure and readiness state: a decoded raster tile is
- * reported through `onTilesReady`, any map failure through `onFailure`, and only then does the
- * panel call the tiles loaded. A retry mounts a fresh instance only when the person asks for one.
+ * The screen, not this component, owns failure and readiness state: a loaded raster tile texture
+ * is reported through `onTilesReady`, any map failure through `onFailure`, and only then does the
+ * panel say the tiles are on. A retry mounts a fresh instance only when the person asks for one.
+ * The frame stays mounted across a failure so an expanded map does not collapse under the user.
  * Provider policy, readiness and CSP notes: docs/desktop-map-tiles.md.
  */
 
@@ -32,6 +33,8 @@ export function RouteMap({
   height = 340,
   ariaLabel,
   tilesReady = false,
+  failure,
+  onTilesLoading,
   onTilesReady,
   onFailure,
 }: {
@@ -40,8 +43,12 @@ export function RouteMap({
   tileUrl?: string;
   height?: number;
   ariaLabel: string;
-  /** A decoded raster tile is on the canvas; the screen may name the provider. */
+  /** A raster tile texture is on the canvas; the screen may name the provider. */
   tilesReady?: boolean;
+  /** The map was replaced by the sketch; the frame and its expansion stay mounted. */
+  failure?: MapFailure | null;
+  /** A new instance is starting, so any previous readiness no longer applies. */
+  onTilesLoading?: () => void;
   onTilesReady?: () => void;
   /** The map canvas cannot be kept; the screen replaces it with the sketch. */
   onFailure: (kind: MapFailure) => void;
@@ -50,6 +57,7 @@ export function RouteMap({
   const mounted = useRef<RouteMapInstance | null>(null);
   const failureCallback = useRef(onFailure);
   const readyCallback = useRef(onTilesReady);
+  const loadingCallback = useRef(onTilesLoading);
   const { resolved } = useTheme();
   const requested = tileUrl && tileUrl.length > 0 ? tileUrl : null;
   const provider = useMemo(() => (requested ? describeTileProvider(requested) : null), [requested]);
@@ -64,9 +72,14 @@ export function RouteMap({
   }, [onTilesReady]);
 
   useEffect(() => {
-    const element = container.current;
-    if (!element || route.length < 2) return;
+    loadingCallback.current = onTilesLoading;
+  }, [onTilesLoading]);
 
+  useEffect(() => {
+    const element = container.current;
+    if (!element || failure || route.length < 2) return;
+
+    loadingCallback.current?.();
     const map = mountRouteMap({
       container: element,
       route,
@@ -82,9 +95,16 @@ export function RouteMap({
       mounted.current = null;
       map?.destroy();
     };
-    // A theme change rebuilds the style's ground colour; tiles changes rebuild the source.
+    // A route or tile-source change needs a new instance; theme changes recolour in place below.
     // The callbacks are read through refs so inline parent callbacks cannot rebuild the map.
-  }, [route, tiles, resolved]);
+  }, [route, tiles, failure]);
+
+  useEffect(() => {
+    mounted.current?.setTheme(
+      readCssVar("--map-ground", "#e9ece6"),
+      readCssVar("--route", "#1b6c80"),
+    );
+  }, [resolved]);
 
   useEffect(() => {
     const element = container.current;
@@ -95,7 +115,11 @@ export function RouteMap({
   }, []);
 
   let legend = "Route · drawn from the track, no tiles loaded";
-  if (route.length >= 2 && tiles) {
+  if (failure === "tiles") {
+    legend = "Route · tiles did not load, drawn from the track";
+  } else if (failure === "canvas") {
+    legend = "Route · no map canvas, drawn from the track";
+  } else if (route.length >= 2 && tiles) {
     if (!tilesReady) {
       legend = `Route · loading tiles from ${provider?.host ?? "the tile server"}`;
     } else {
@@ -112,31 +136,33 @@ export function RouteMap({
       height={height}
       ariaLabel={ariaLabel}
       legend={legend}
-      canvas={<div className="map-canvas" ref={container} />}
+      canvas={failure ? undefined : <div className="map-canvas" ref={container} />}
       mapControls={
-        <>
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label="Zoom in"
-            title="Zoom in"
-            onClick={() => mounted.current?.zoomIn()}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label="Zoom out"
-            title="Zoom out"
-            onClick={() => mounted.current?.zoomOut()}
-          >
-            −
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => mounted.current?.fitRoute()}>
-            Fit route
-          </button>
-        </>
+        failure ? undefined : (
+          <>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Zoom in"
+              title="Zoom in"
+              onClick={() => mounted.current?.zoomIn()}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Zoom out"
+              title="Zoom out"
+              onClick={() => mounted.current?.zoomOut()}
+            >
+              −
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => mounted.current?.fitRoute()}>
+              Fit route
+            </button>
+          </>
+        )
       }
     />
   );

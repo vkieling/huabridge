@@ -27,6 +27,7 @@ export type RouteMapUiAction =
   | { type: "cancel" }
   | { type: "enable" }
   | { type: "disable" }
+  | { type: "loading" }
   | { type: "ready" }
   | { type: "fail"; kind: MapFailure }
   | { type: "retry" };
@@ -48,6 +49,9 @@ export function routeMapUiReducer(state: RouteMapUiState, action: RouteMapUiActi
     case "disable":
       // A new tile preference is a new view: no old warning or failure belongs to it.
       return { ...initialRouteMapUiState };
+    case "loading":
+      // A new map instance has not produced a raster texture yet.
+      return state.failure ? state : { ...state, tilesReady: false };
     case "ready":
       // Only a decoded tile moves the panel from requesting to on.
       return state.failure ? state : { ...state, tilesReady: true };

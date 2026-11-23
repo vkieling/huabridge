@@ -25,7 +25,9 @@ describe("RouteMapFrame", () => {
     expect(markup).toContain('class="map"');
     expect(markup).toContain('style="height:320px"');
     expect(markup).toContain("Expand map");
-    expect(markup).toContain('role="img"');
+    // A labelled region, not an image, so the button inside keeps its semantics.
+    expect(markup).toContain('role="region"');
+    expect(markup).not.toContain('role="img"');
     expect(markup).toContain("data-route-sketch");
     expect(markup).toContain("Route · drawn from the track");
     expect(markup).not.toContain('aria-modal');

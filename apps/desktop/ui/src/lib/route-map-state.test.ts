@@ -52,6 +52,12 @@ describe("route map readiness", () => {
     expect(routeMapUiReducer(routeMapUiReducer(ready, { type: "fail", kind: "tiles" }), { type: "retry" }).tilesReady).toBe(false);
   });
 
+  it("returns to requesting when a new instance starts", () => {
+    const ready = run({ type: "ready" });
+
+    expect(routeMapUiReducer(ready, { type: "loading" }).tilesReady).toBe(false);
+  });
+
   it("does not mark ready once the canvas has already failed", () => {
     const failed = run({ type: "fail", kind: "canvas" });
 
