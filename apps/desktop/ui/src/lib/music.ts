@@ -8,6 +8,22 @@ export function uploadRateKbPerSecond(sent: number, elapsedMs: number): number {
   return sent / 1024 / (elapsedMs / 1000);
 }
 
+/** Bytes one connection carried at the observed upload speed (live traces 2026-11-22/23). */
+export const ONE_CONNECTION_ESTIMATE_KB = 450;
+
+/**
+ * The soft warning for a file that probably cannot finish in one connection.
+ *
+ * The Fit 4 starts an upload over on every reconnect, so the file has to finish inside one
+ * connection. This is not a refusal; the upload still starts. Keep the wording identical to
+ * `upload_size_warning` in `huawei-session` so the screen and the CLI agree.
+ */
+export function uploadSizeWarning(fileSize: number): string | null {
+  if (fileSize <= ONE_CONNECTION_ESTIMATE_KB * 1024) return null;
+  const fileKb = Math.ceil(fileSize / 1024);
+  return `This file is ${fileKb} KB. The watch carried about ${ONE_CONNECTION_ESTIMATE_KB} KB in one connection at the observed speed and starts an upload over on every reconnect, so this file will probably not finish. A shorter or lower-bitrate file is more likely to succeed.`;
+}
+
 /**
  * The Music screen's copy of the pre-upload check.
  *

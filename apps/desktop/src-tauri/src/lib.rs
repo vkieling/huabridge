@@ -485,15 +485,9 @@ async fn upload_music(
         title: title.clone(),
         artist: artist.clone(),
     };
-    // The Fit 4 ends an upload connection about 26 s after it opens, so a live upload gets the same
-    // 22 s budget `fetch` uses and reconnects; the simulator needs neither.
-    let options = if demo {
-        huawei_session::music_upload::UploadOptions::new()
-    } else {
-        huawei_session::music_upload::UploadOptions::new()
-            .with_session_budget(Some(huawei_session::music_upload::LIVE_UPLOAD_BUDGET))
-            .with_pause(huawei_session::music_upload::UPLOAD_RECONNECT_PAUSE)
-    };
+    // The Fit 4 starts an upload over on every reconnect, so an upload is one connection with no
+    // host-imposed budget; the watch decides when it ends (`docs/data/music-upload.md`).
+    let options = huawei_session::music_upload::UploadOptions::new();
     let max_connections = options.max_connections;
     let mut progress = |event: huawei_session::music_upload::UploadProgress| {
         let transfer = event.transfer();
