@@ -23,7 +23,7 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when one of the three user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`) or the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`).
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when one of the five user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`), the per-connection account submission (`HUAWEI_FIT_EXPERIMENT_ACCOUNT=1`) or the rest of Gadgetbridge's init queue (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on, and with all of them off nothing changes.
 
 ## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
 
@@ -139,8 +139,163 @@ Two modes, read once per connection like the other experiments:
   a normal setting by accident.
 
 
-## Fit 4 quirks versus a naive port
+## Account submission experiment (`HUAWEI_FIT_EXPERIMENT_ACCOUNT=1`)
 
+**Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs.** The
+approval overrides this build's read-only policy for exactly one command and one direction: the
+`1a/05` account submission on a connection that is not `pair` (`huawei_proto::policy::
+EXPERIMENT_ACCOUNT`, reachable only through `huawei_proto::policy::Experiment::ACCOUNT`, which
+`ConnectOptions::with_experiment_account` / `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` sets on the channel).
+
+Why: Gadgetbridge queues `SendExtendedAccountRequest` on **every** connection, second in the
+dynamic queue (`HuaweiSupportProvider.java:1055-1056`), gated on the watch advertising `1a/05` and
+`1a/06`. This host sends `1a/05` only in `pair`. A watch that answers account judgment would treat
+an unverified peer differently, and the account command is what made the watch start phone-side
+traffic in the `pair` run (quirk 9). If the missing submission is what ends the session at about
+26 s, the cut disappears.
+
+| # | Command | Content | Gate |
+|---|---|---|---|
+| 1 | `1a/05` | the same payload `pair` sends: tag `01` = the account id, tag `03` = `01` only when expanded bit `0xAC` is set (`codec::account::request_payload`) | `1a/05` **and** `1a/06` advertised (`HuaweiState.supportsAccountJudgment`, `supportsAccountSwitch`) |
+
+- Position: after capability discovery and before the intent's first command; with the main-device
+  experiment also on, before the declaration, which is Gadgetbridge's own order.
+- `pair` is unchanged: it submits the account itself, and the switch adds nothing there.
+- The account id comes from `HUAWEI_USER_ID` (the same source `pair` and the desktop app use) and
+  is **never** logged.
+- The reply is awaited with Gadgetbridge's 2 s `initTimeout` cap. A timeout or any other failure is
+  logged and the connection continues; the channel is never closed by this step. The reply itself
+  was never captured, so a well-formed one is only reported as received.
+- Run it with the CLI bundle and the trace on:
+
+  ```sh
+  HUAWEI_FIT_EXPERIMENT_ACCOUNT=1 HUAWEI_FIT_TRACE=1 \
+    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  ```
+
+- Trace line to look for: `gb-init step=1a/05 ok=true code=None` (or `code=Some(…)` with the
+  watch's `7f` status, or `ok=false` with the step error). The step needs the trace filter to
+  include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app already set.
+- Read the result as: the upload either passes 26 s or finishes (the missing submission was the
+  cause), or the cut stays at about 26 s (it was not). Ask the user to confirm afterwards that
+  Huawei Health on the phone still reconnects: the watch competes for trust between hosts
+  (quirk 10), and a second account submission is a plausible trigger.
+- After the experiment, either remove the switch or make the submission the default; it must not
+  stay an experiment by accident.
+
+## Gadgetbridge init queue experiment (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`)
+
+**Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs.** The
+approval overrides this build's read-only policy for the reads and the session steps below
+(`huawei_proto::policy::EXPERIMENT_GB_INIT`, reachable only through
+`huawei_proto::policy::Experiment::GB_INIT`, which `ConnectOptions::with_experiment_gb_init` /
+`HUAWEI_FIT_EXPERIMENT_GB_INIT=1` sets on the channel).
+
+Why: Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the
+account command (`HuaweiSupportProvider.java:1055-1102`). This host sends none of it, so if the
+watch needs one of those steps to consider the host "set up", the session ends at about 26 s. The
+queue is sent in Gadgetbridge's order, each step with Gadgetbridge's own gate, each capped at the
+2 s `initTimeout`, and a step that times out never closes the channel.
+
+| # | Command | Kind | Gate (Gadgetbridge) | Fit 4 |
+|---|---|---|---|---|
+| 1 | `01/3C` dual channel | session | expanded bit 56 + BR transport | skipped: bit 56 not set |
+| 2 | `1a/05` account | session | `1a/05` + `1a/06` | sent (skipped when the account switch already sent it, and for `pair`) |
+| 3 | `01/31` setting related | read | `01/31` | sent |
+| 4 | `01/30` accept agreements | **write** | `01/30` | sent |
+| 5 | `01/3F` reverse capabilities | session | expanded bit 182 | sent |
+| 6 | `01/3E` set-up device status (`relationship = 1`) | session, fire-and-forget | expanded bit 109 | sent, no wait |
+| 7 | `01/12` activity type | read | `01/12` | sent |
+| 8 | `01/3D` wear status | read | expanded bit 109 | sent |
+| 9 | `01/35` connect status (`01 = 01`) | session | `01/35` | sent |
+| 10 | `01/1D` DND/lift wrist type | read | `01/1D` | sent |
+| 11 | `02/05` notification capabilities | read | stored notification-capabilities byte | skipped: see below |
+| 12 | `02/02` notification constraints | read | `02/01` + protocol version 2 | sent |
+| 13 | `27/01` watchface parameters | read | `27/01` | sent |
+| 14 | `2A/06` app parameters | read | `2A/06` | sent |
+| 15 | `01/21` default switch | read | `01/21` | sent |
+| 16 | `25/04` music parameters | read | `25/04` | sent |
+| 17 | `25/0D` extended music parameters | read | `25/04` | sent |
+| 18 | `03/02` contacts count | read | `03/01` | skipped: service `0x03` absent |
+| 19 | `09/15` OTA changelog | read | expanded bit 52 + OTA version | skipped: bit 52 not set, version never read |
+| 20 | `17/15` workout capability | read | `17/15` | sent |
+| 21 | `08/03` event alarms | read | `08/03` | sent |
+| 22 | `08/04` smart alarm | read | `08/03` + `08/02` | sent |
+
+- **Settings writes skipped on purpose** (they change the user's watch configuration and are not
+  part of the experiment): DND delete/add, activate-on-lift, wear location, navigate-on-rotate,
+  notification state, wear-message push, time zone, language, date format, activity reminder,
+  TruSleep, sleep breath, fitness user info, run-pace config, device report threshold, heart-rate
+  zones (and the extended zones), medium/strength threshold, fitness goal, menstrual capability,
+  OTA auto-update, country code, ECG open and camera-remote setup. All of them stay outside every
+  intent and outside `EXPERIMENT_GB_INIT`, so the switch cannot reach them.
+- `01/30` is the one **write** in the chain: `DeviceConfig.AcceptAgreement.Request` records the
+  three statements and their version/timestamp on the watch (tag `06` is the millisecond value as
+  decimal ASCII, exactly as `String.valueOf(System.currentTimeMillis())` writes it). It is on the
+  list because Gadgetbridge sends it on every connection; if the coordinator wants it out, that is
+  a policy row change, not a code change.
+- `02/05` is implemented but gated off, as Gadgetbridge's own gate does: `supportsPromptPushMessage()`
+  reads the byte that the `02/05` reply itself stores and defaults to `0xFF`
+  (`HuaweiState.java:54`, `:879-887`), whose bit 1 is set. A first Gadgetbridge run therefore never
+  queues it; this host has no such store either and logs
+  `gb-init step=02/05 skipped=no stored notification-capabilities byte …`.
+- `01/3F`/`01/3E`, `01/10` and `37/02` reuse the main-device code. With
+  `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` also on, the declaration is sent once, by that experiment,
+  and this one logs the two as skipped; `01/10` is answered and `37/02` skipped in both cases.
+- Run it with the CLI bundle and the trace on:
+
+  ```sh
+  HUAWEI_FIT_EXPERIMENT_GB_INIT=1 HUAWEI_FIT_TRACE=1 \
+    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  ```
+
+- Trace lines to look for, in this order:
+  `gb-init step=1a/05 ok=true …`, `gb-init step=01/31 …`, `gb-init step=01/30 …`,
+  `gb-init step=01/3f …`, `gb-init step=01/3e sent (no reply expected)`, `gb-init step=01/12 …`,
+  `gb-init step=01/3d …`, `gb-init step=01/35 …`, `gb-init step=01/1d …`,
+  `gb-init step=02/05 skipped=…`, `gb-init step=02/02 …`, `gb-init step=27/01 …`,
+  `gb-init step=2a/06 …`, `gb-init step=01/21 …`, `gb-init step=25/04 …`,
+  `gb-init step=25/0d …`, `gb-init step=17/15 …`, `gb-init step=08/03 …`,
+  `gb-init step=08/04 …`, with `01/3c`, `03/02` and `09/15` as `skipped=<gate>`. A `code=Some(…)`
+  is the watch's `7f` status; `ok=false` without a code is the step's error (a timeout logs
+  `ok=false` and the step error).
+- Read the result as: an upload that passes 26 s (or finishes) means a step in this queue was the
+  missing signal; a cut at about 26 s with every step logged means the queue was not the cause.
+  If it works, bisect by commenting rows out in `run_gb_init_experiment`, keeping `01/30` and
+  `01/35` for last: they change watch state.
+- After the experiment, either remove the switch, make the useful part the default, or document
+  the outcome here; it must not stay an experiment by accident.
+
+## Active listening (research, 2026-11-23: no gap)
+
+Gadgetbridge runs a dedicated BR read thread that blocks on `getInputStream().read(buffer)` and
+dispatches every message immediately (`service/btbr/BtBRQueue.java:74-130`), so it answers a
+watch-initiated request even while idle. This host's path is equivalent:
+
+- macOS delivers every RFCOMM chunk to `rfcommChannelData`
+  (`macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift:442-451`), which queues it (bounded at 256
+  chunks / 2 MiB). The socket is always drained.
+- `huawei-bt-helper` calls `pump()` every loop and emits each chunk as a `data` NDJSON event with a
+  50 ms read window (`macos/Sources/HuaweiBTHelper/HelperEngine.swift:52-67`).
+- `huawei-transport`'s `read_events` task decodes those events continuously and forwards them to an
+  unbounded channel; `SwiftHelperTransport::read` only awaits that queue
+  (`crates/huawei-transport/src/swift_helper/process.rs:305-355`, `:605`).
+- `huawei_session::channel` decodes the queue only inside a request wait or `read_message`, and
+  both call `answer_watch_request` for every message they decode
+  (`crates/huawei-session/src/channel.rs`). During an upload the loop reads again for every chunk
+  request and during a fetch for every command, so a watch request is dispatched within
+  milliseconds; between two commands it waits in the queue and is dispatched on the next read.
+
+No data can pile up unread on the RFCOMM credits, and no watch-initiated message that Gadgetbridge
+answers is dropped mid-session. A message arriving after the host's last read is never answered,
+but the session is over by then. The one real difference found is a message this host skips and
+Gadgetbridge answers: the weather request `0f/04`, which `HuaweiWeatherManager.handleAsyncMessage`
+answers with a weather-device reply or a "weather disabled" error. It was seen only right after
+`1a/05` in the `pair` run, is a data exchange rather than a session signal, and needs a weather
+payload this host does not have; it is recorded here instead of behind an active-read switch.
+Because there is no gap, `HUAWEI_FIT_EXPERIMENT_ACTIVE_READ` was not built.
+
+## Fit 4 quirks versus a naive port
 - **Missing LinkParams tags `08`/`0c`** → default `0x00` (`HuaweiLinkParameters.parseTyped`).
 - **HiChain JSON is NUL-terminated.** Android's `org.json` ignores trailing bytes; `JSONSerialization` rejects them. Trailing `0x00` bytes are stripped before parsing.
 - **Op-2 result frame echoes request ID `0000000000000000`.** Gadgetbridge never checks request IDs. JSON steps still require an exact echo; the non-JSON result frame (framing tag `04` ≠ 0) is matched by its tag-`02` operation code instead. Op-1's result frame echoed correctly.

@@ -93,6 +93,12 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration
    (experiment, user-approved 2026-11-23)"). Either experiment may be on alone; both together send
    the configure step first. The one traced upload with the declaration (2026-11-23) is quirk 11.
+   **Third and fourth hypotheses (2026-11-23):** this host never submits the account outside
+   `pair` and never runs the rest of Gadgetbridge's init queue, so the user approved two more
+   experiments the same day (`HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` and
+   `HUAWEI_FIT_EXPERIMENT_GB_INIT=1`, see [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
+   "Account submission experiment" and "Gadgetbridge init queue experiment"). The `37/01` reply was
+   refuted as the cause on the same day (quirk 13).
 9. **`37/01` pushes arrive unsolicited, three times.** During long sessions, a `fetch` area and a
    music upload both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its
    own, not as a reply to the host's request. The full pattern — three identical copies, then a cut
@@ -167,4 +173,14 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     request names and whether the three copies are identical, which decides between Gadgetbridge's
     `featureManager` answer and the generic acknowledgement (see the experiment section in
     [`../fit4-connection-flow.md`](../fit4-connection-flow.md)).
+
+    **Result (2026-11-23): it is WeChat's config request, and answering it does not help.** The
+    trace named the source package `com.tencent.wechatrtos` (the on-watch WeChat app) in all six
+    copies of the six runs; the config id and action identify a WeChat config query, not
+    Gadgetbridge's `featureManager` exchange. One upload ran with
+    `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY=ack`, which answers every package with the DataSync
+    success acknowledgement: the watch sent the three copies again (`copy=1`, `2`, `3`) and the
+    connection still ended about 26 s after it opened. The unanswered request is therefore **not**
+    the cause of the cut; the experiment stays off, the pushes stay skipped, and the hypothesis is
+    recorded as refuted.
 

@@ -30,15 +30,19 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
   `17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and
   alarms, watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
+
+  The init-queue experiment's reads (`01/12`, `01/1D`, `01/21`, `01/30`, `02/02`, `02/05` and
+  `25/0D`) are answered minimally, as described under "Account and init-queue experiments".
 - **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
-  `huawei_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`
-  and `SimConfig::main_device`, off by default). A refused command is recorded in
+  `huawei_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
+  `SimConfig::main_device`, `SimConfig::datasync_config`, `SimConfig::experiment_account` and
+  `SimConfig::experiment_gb_init`, all off by default). A refused command is recorded in
   `SimWatch::violations()` and closes the link, so
   tests in other crates can assert `violations()` stays empty on healthy paths. `SimWatch::served_commands()`
-  lists the post-authentication commands in arrival order, which is how the configure experiment's
-  ordering test runs.
+  lists the post-authentication commands in arrival order, which is how the configure, main-device,
+  account and init-queue ordering tests run.
   By default the virtual watch accepts whatever any documented intent may send (`probe`, `pair` or
   any `fetch` area); `SimConfig::with_intent` narrows it to one intent, which is how the engine
   tests prove that one area's lease cannot send another area's commands.
@@ -124,6 +128,21 @@ keep describing the observed watch.
 
 Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
+### Account and init-queue experiments (`SimConfig::with_experiment_account`, `with_experiment_gb_init`)
+
+Both are off by default and only widen the policy check, so the fixture export is unchanged.
+`with_experiment_account(true)` accepts the account experiment's `1a/05` outside `pair`;
+`with_experiment_gb_init(true)` accepts the init queue's reads and session steps. The virtual watch
+answers the new commands minimally and records them in `served_commands()`: `01/12`, `01/21` and
+`01/30` with the generic OK, `01/1D` with a two-byte tag `01`, `02/05` with the capabilities byte
+`0x00` (bit 1 clear), and `02/02` and `25/0D` with the generic OK. `with_main_device` arms the
+declaration bits those tests need.
+
+`without_answer(service, command)` makes the virtual watch ignore one command, so a client step
+times out while the link stays usable; it models the Fit 4 ignoring a request it does not
+implement and is how the init-queue step-timeout test proves the chain continues.
+
+Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
 Seed and clock are configurable (`--seed`, `--now`); the defaults (`0x5eedf17a`,
 `2023-11-14T22:13:20Z`) make every test repeatable. Randomness comes from

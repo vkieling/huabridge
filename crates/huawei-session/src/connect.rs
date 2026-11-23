@@ -1888,6 +1888,10 @@ async fn run_gb_init_experiment(
 /// Same rule as the configure and main-device steps: a watch error is a protocol status, not key
 /// material, and a failed step never stops the connection. The reply is not parsed: the experiment
 /// asks whether the step changes the session, not what the watch answered.
+///
+/// Every unsolicited push is skipped while the step waits. The account command and the agreement
+/// write make the watch start phone-side traffic (`37/04` DictData, `0f/04` Weather, `37/01`
+/// DataSync); a step must log and continue, not fail the session because the watch chose to talk.
 async fn gb_init_request(
     channel: &mut EncryptedChannel,
     step: &'static str,
@@ -1897,6 +1901,7 @@ async fn gb_init_request(
     deadline: Instant,
 ) {
     let request = EncryptedRequest::new(service, command, payload)
+        .ignore_unsolicited()
         .with_deadline(deadline)
         .with_timeout(GB_INIT_STEP_TIMEOUT);
     match channel.try_request(request).await {
