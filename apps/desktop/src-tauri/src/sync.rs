@@ -147,12 +147,13 @@ pub async fn start_sync(
     let started = Utc::now();
     let started_at = time::local_iso(started.timestamp());
     let window = window_for(state.demo_now(), started, request.since_days)?;
+    // One connection per area with no host-imposed budget: every connection submits the account,
+    // which is what keeps the Fit 4 from cutting it at about 26 s (`docs/data/fit4-observed.md`
+    // quirk 8). The resume path stays for a genuine link drop.
     let options = if demo {
         FetchOptions::new(window).with_pause(std::time::Duration::ZERO)
     } else {
-        FetchOptions::new(window)
-            .with_pause(LIVE_AREA_PAUSE)
-            .with_session_budget(Some(huawei_session::LIVE_SESSION_BUDGET))
+        FetchOptions::new(window).with_pause(LIVE_AREA_PAUSE)
     };
     let trace = Arc::new(TraceEmitter::new(Arc::clone(&state), Arc::clone(&observer)));
 
