@@ -82,6 +82,11 @@ pub fn summarize(capabilities: &SessionCapabilities) -> CapabilitiesSummary {
         ("bedTime", ExpandedCapability::BED_TIME),
         ("emotion", ExpandedCapability::EMOTION),
         ("hrv", ExpandedCapability::HRV),
+        ("multiDevice", ExpandedCapability::MULTI_DEVICE),
+        (
+            "reverseCapabilities",
+            ExpandedCapability::REVERSE_CAPABILITIES,
+        ),
     ] {
         expanded.insert(name.to_owned(), map.has_bit(bit));
     }
