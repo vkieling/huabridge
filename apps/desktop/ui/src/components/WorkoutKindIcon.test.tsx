@@ -41,6 +41,16 @@ describe("WorkoutKindIcon", () => {
     expect(sportSymbolFor("paragliding")).toBe("generic");
   });
 
+  it("treats inherited object keys as unexpected values", () => {
+    for (const key of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(sportSymbolFor(key), key).toBe("generic");
+    }
+
+    const markup = renderToStaticMarkup(<WorkoutKindIcon kind="constructor" />);
+    expect(markup).toContain('data-sport="generic"');
+    expect(markup).toContain("<path");
+  });
+
   it("draws each sport as a different shape", () => {
     const shapes = EXPECTED.map(([kind]) => renderToStaticMarkup(<WorkoutKindIcon kind={kind} />));
     expect(new Set(shapes).size).toBe(EXPECTED.length);

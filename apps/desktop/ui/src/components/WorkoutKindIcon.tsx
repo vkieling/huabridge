@@ -7,6 +7,8 @@
 
 import type { ReactNode } from "react";
 
+import type { WorkoutKind } from "../data/types";
+
 export type SportSymbol =
   | "run"
   | "trail"
@@ -24,7 +26,7 @@ export type SportSymbol =
   | "elliptical"
   | "generic";
 
-const SYMBOL_BY_KIND: Record<string, SportSymbol> = {
+const SYMBOL_BY_KIND: Record<WorkoutKind, SportSymbol> = {
   running: "run",
   trailRun: "trail",
   indoorRun: "treadmill",
@@ -39,11 +41,16 @@ const SYMBOL_BY_KIND: Record<string, SportSymbol> = {
   hiit: "hiit",
   rowingMachine: "row",
   elliptical: "elliptical",
+  unknown: "generic",
 };
 
+function isWorkoutKind(kind: string): kind is WorkoutKind {
+  return Object.prototype.hasOwnProperty.call(SYMBOL_BY_KIND, kind);
+}
+
 export function sportSymbolFor(kind: string | null | undefined): SportSymbol {
-  if (kind === null || kind === undefined) return "generic";
-  return SYMBOL_BY_KIND[kind] ?? "generic";
+  if (kind === null || kind === undefined || !isWorkoutKind(kind)) return "generic";
+  return SYMBOL_BY_KIND[kind];
 }
 
 const SHAPES: Record<SportSymbol, ReactNode> = {
