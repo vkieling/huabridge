@@ -9,6 +9,8 @@ export const keys = {
   today: (date: IsoDate) => ["day", date] as const,
   series: (metric: MetricId, range: RangeKey) => ["series", metric, range] as const,
   allSeries: (range: RangeKey) => ["series", "all", range] as const,
+  /** Raw per-day rows for a window; Trends derives every measure from one of these reads. */
+  dailyMetrics: (from: IsoDate, to: IsoDate) => ["daily-metrics", from, to] as const,
   consistency: (limit: number) => ["sleep-consistency", limit] as const,
   nights: (limit: number) => ["sleep-nights", limit] as const,
   night: (date: IsoDate) => ["sleep-night", date] as const,

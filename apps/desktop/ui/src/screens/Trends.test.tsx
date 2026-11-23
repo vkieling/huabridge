@@ -1,26 +1,38 @@
 /**
- * Trends reads eight independent month series for the rail.
+ * Trends reads one raw daily window and derives every measure from it.
  *
- * The selected metric's month series is the same query the chart asks for, so a month visit costs
- * eight reads rather than nine, and one slow measure can neither hide the other rail rows nor hold
- * back the chart. The request count is observed through a counting source; the failure and partial
- * states are rendered from a seeded cache.
+ * The command count is observed through a mocked Tauri `invoke`, so the test follows the real
+ * `tauriSource.dailyMetrics` path rather than a hand-written data double. The rendered states are
+ * seeded through the same React Query keys the screen uses.
  */
 
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { METRIC_CONFIG } from "../data/derive";
-import { mockSource } from "../data/mock";
-import type { DataSource } from "../data/source";
-import type { MetricId, MetricSeries, RangeKey } from "../data/types";
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: mocks.listen,
+  once: vi.fn(),
+  emit: vi.fn(),
+  emitTo: vi.fn(),
+}));
+
+import type { DayMetric } from "../data/derive";
+import { MOCK_TODAY, mockSource } from "../data/mock";
+import { tauriSource } from "../data/tauri";
 import { keys } from "../lib/keys";
 import { refreshAfterWatchRead } from "../lib/refresh";
-import Trends, { TREND_METRICS, trendSeriesQuery } from "./Trends";
-
-type Source = Pick<DataSource, "metricSeries">;
+import Trends, {
+  RANGE_DAYS,
+  TREND_METRICS,
+  rangeFrom,
+  trendDailyQuery,
+  trendSeriesFromDays,
+} from "./Trends";
 
 function newClient(): QueryClient {
   return new QueryClient({
@@ -28,145 +40,167 @@ function newClient(): QueryClient {
   });
 }
 
-/** A source that records every metric and range it is asked for, and can change its payload. */
-function countingSource(): { source: Source; calls: [MetricId, RangeKey][]; setVersion: (value: number) => void } {
-  const calls: [MetricId, RangeKey][] = [];
-  let version = 0;
+function dailyRow(date: string, steps: number): DayMetric {
   return {
-    calls,
-    setVersion: (value) => {
-      version = value;
-    },
-    source: {
-      async metricSeries(metric, range) {
-        calls.push([metric, range]);
-        const series = await mockSource.metricSeries(metric, range);
-        return { ...series, average: version };
-      },
-    },
+    date,
+    steps,
+    kcal: 200,
+    distanceMeters: 3_000,
+    heartRateAvg: 70,
+    restingHeartRate: 55,
+    stressAvg: 20,
+    spo2Avg: 97,
+    sleepScore: 80,
   };
 }
 
-/** A small month series, enough for the chart to draw one point. */
-function monthSeries(metric: MetricId): MetricSeries {
-  const config = METRIC_CONFIG[metric];
-  return {
-    metric,
-    label: config.label,
-    unit: config.unit,
-    range: "month",
-    bucket: "day",
-    points: [{ date: "2026-11-22", value: 8_100, bucketLabel: undefined }],
-    average: 8_100,
-    aggregate: config.aggregate,
-    total: 8_100,
-    best: { date: "2026-11-22", value: 8_100 },
-    baseline: null,
-    goal: config.goal,
-  };
-}
+beforeEach(() => {
+  mocks.invoke.mockReset();
+  mocks.listen.mockReset();
+});
 
-async function seedMonth(client: QueryClient, source: Source, failed?: MetricId): Promise<void> {
-  for (const entry of TREND_METRICS) {
-    const query = trendSeriesQuery(entry.id, "month", source);
-    if (entry.id === failed) {
-      await expect(client.fetchQuery(query)).rejects.toThrow();
-    } else {
-      await client.fetchQuery(query);
+describe("Trends daily reads", () => {
+  it("asks Tauri for the month window once, then only for the wider year window", async () => {
+    const version = { value: 0 };
+    mocks.invoke.mockImplementation(async (command: string, args: { from: string; to: string }) => {
+      expect(command).toBe("daily_metrics");
+      return [dailyRow(args.to, 1_000 + version.value)];
+    });
+    const client = newClient();
+    const monthFrom = rangeFrom(MOCK_TODAY, "month");
+    const yearFrom = rangeFrom(MOCK_TODAY, "year");
+
+    const monthDays = await client.fetchQuery(trendDailyQuery(monthFrom, MOCK_TODAY, tauriSource));
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "daily_metrics",
+      { from: monthFrom, to: MOCK_TODAY },
+      undefined,
+    );
+
+    // Every rail measure and the week chart reuse the month rows.
+    for (const entry of TREND_METRICS) trendSeriesFromDays(monthDays, entry.id, "month", MOCK_TODAY);
+    const week = trendSeriesFromDays(monthDays, "steps", "week", MOCK_TODAY);
+    expect(week.points).toHaveLength(7);
+    expect(week.points.at(-1)?.value).toBe(1_000);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+    // Year is the one range the month window cannot cover.
+    version.value = 9;
+    const yearDays = await client.fetchQuery(trendDailyQuery(yearFrom, MOCK_TODAY, tauriSource));
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      "daily_metrics",
+      { from: yearFrom, to: MOCK_TODAY },
+      undefined,
+    );
+    expect(trendSeriesFromDays(yearDays, "steps", "year", MOCK_TODAY).points).toHaveLength(12);
+    expect(RANGE_DAYS.month).toBe(30);
+  });
+
+  it("is free on a warm navigation and reads fresh rows after a watch read", async () => {
+    const version = { value: 0 };
+    mocks.invoke.mockImplementation(async (_command: string, args: { to: string }) => [
+      dailyRow(args.to, 1_000 + version.value),
+    ]);
+    const client = newClient();
+    const query = trendDailyQuery(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY, tauriSource);
+    await client.fetchQuery(query);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+    await client.fetchQuery(query);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+    const observer = new QueryObserver(client, query);
+    const unsubscribe = observer.subscribe(() => {});
+    version.value = 7;
+    await refreshAfterWatchRead(client);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    expect(observer.getCurrentResult().data?.[0].steps).toBe(1_007);
+    unsubscribe();
+  });
+
+  it("discards a first load that a watch refresh overtook", async () => {
+    const pending: ((steps: number) => void)[] = [];
+    mocks.invoke.mockImplementation(
+      (_command: string, args: { to: string }) =>
+        new Promise((resolve) => {
+          pending.push((steps) => resolve([dailyRow(args.to, steps)]));
+        }),
+    );
+    const client = newClient();
+    const query = trendDailyQuery(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY, tauriSource);
+    const observer = new QueryObserver(client, query);
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+
+    // The refresh joins the running first load; it cannot cancel a query that has no data yet.
+    const refreshed = refreshAfterWatchRead(client);
+    expect(pending).toHaveLength(1);
+
+    pending[0](1_000);
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1](2_000);
+    await refreshed;
+
+    expect(observer.getCurrentResult().data?.[0].steps).toBe(2_000);
+    unsubscribe();
+  });
+
+  it("derives the same series as the one-metric path for every range", async () => {
+    const monthDays = await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    const yearDays = await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "year"), MOCK_TODAY);
+    for (const range of ["week", "month", "year"] as const) {
+      const days = range === "year" ? yearDays : monthDays;
+      // One sum, one mean and one measure whose unparsed source is null.
+      for (const metric of ["steps", "heartRate", "stress"] as const) {
+        expect(trendSeriesFromDays(days, metric, range, MOCK_TODAY)).toEqual(
+          await mockSource.metricSeries(metric, range),
+        );
+      }
     }
-  }
-  client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
-}
+  });
 
-function render(client: QueryClient): string {
+  it("renders the rail and chart from the shared month rows", async () => {
+    const client = newClient();
+    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    client.setQueryData(monthKey, await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY));
+    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
+
+    const markup = render(client);
+
+    expect(markup).toContain("10,366");
+    expect(markup).toContain("Steps, per day");
+    expect(markup).toContain("Resting heart rate for the last 30 days");
+    expect(markup).not.toContain("This read failed");
+  });
+
+  it("keeps a failed month read to the month panels and still draws a year chart", async () => {
+    const client = newClient();
+    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    const yearKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "year"), MOCK_TODAY);
+    client.setQueryDefaults(monthKey, { retryOnMount: false });
+    await expect(
+      client.fetchQuery({ queryKey: monthKey, queryFn: () => Promise.reject(new Error("The store did not answer.")) }),
+    ).rejects.toThrow("The store did not answer.");
+    client.setQueryData(yearKey, await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "year"), MOCK_TODAY));
+    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
+
+    const markup = render(client, "year");
+
+    // The rail and resting-HR panels report the failed month read; the year chart is independent.
+    expect(markup.match(/This read failed/g)?.length ?? 0).toBe(2);
+    expect(markup).toContain("Steps, per month");
+  });
+});
+
+function render(client: QueryClient, range: "week" | "month" | "year" = "month"): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/trends"]}>
+      <MemoryRouter initialEntries={[`/trends?range=${range}`]}>
         <Trends />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
-
-describe("Trends month series", () => {
-  it("asks for eight month series and lets the chart reuse the selected one", async () => {
-    const client = newClient();
-    const { source, calls } = countingSource();
-
-    await Promise.all(TREND_METRICS.map((entry) => client.fetchQuery(trendSeriesQuery(entry.id, "month", source))));
-    expect(calls).toHaveLength(8);
-    expect(calls.every(([, range]) => range === "month")).toBe(true);
-
-    // The chart's query for the default month is the rail's steps query, not a ninth read.
-    const chart = trendSeriesQuery("steps", "month", source);
-    expect(chart.queryKey).toEqual(keys.series("steps", "month"));
-    await client.fetchQuery(chart);
-    expect(calls).toHaveLength(8);
-  });
-
-  it("keeps a warm navigation free and refetches all eight after a watch read", async () => {
-    const client = newClient();
-    const { source, calls, setVersion } = countingSource();
-    const queries = TREND_METRICS.map((entry) => trendSeriesQuery(entry.id, "month", source));
-    await Promise.all(queries.map((query) => client.fetchQuery(query)));
-    expect(calls).toHaveLength(8);
-
-    // A second visit inside the 20 s stale window reads nothing.
-    await Promise.all(queries.map((query) => client.fetchQuery(query)));
-    expect(calls).toHaveLength(8);
-
-    // Active observers are what a mounted rail and resting-HR panel own.
-    const observers = queries.map((query) => new QueryObserver(client, query));
-    const unsubscribe = observers.map((observer) => observer.subscribe(() => {}));
-    setVersion(7);
-
-    await refreshAfterWatchRead(client);
-    expect(calls).toHaveLength(16);
-    expect(observers.every((observer) => observer.getCurrentResult().data?.average === 7)).toBe(true);
-    unsubscribe.forEach((stop) => stop());
-  });
-
-  it("shows the answered rail row and the chart without waiting for the slower measures", () => {
-    const client = newClient();
-    client.setQueryData(keys.series("steps", "month"), monthSeries("steps"));
-    client.setQueryData(keys.consistency(14), {
-      nights: [],
-      medianBedMinutes: 0,
-      medianWakeMinutes: 0,
-      withinHalfHour: 0,
-      windowNights: 0,
-    });
-
-    const markup = render(client);
-
-    // Steps is answered; the other seven rows keep their loading placeholders.
-    expect(markup).toContain("Steps");
-    expect(markup).toContain("8,100");
-    expect(markup).toContain("Steps, per day");
-    expect(markup).not.toContain("Loading the metric means");
-    expect(markup).not.toContain("This read failed");
-  });
-
-  it("keeps one failed measure to its row instead of blanking the rail and chart", async () => {
-    const client = newClient();
-    const failing: Source = {
-      async metricSeries(metric, range) {
-        if (metric === "stress") throw new Error("Stress could not be read.");
-        return mockSource.metricSeries(metric, range);
-      },
-    };
-    await seedMonth(client, failing, "stress");
-    // The render-only probe cannot let the failed observer retry on mount; a real screen does.
-    client.setQueryDefaults(["series", "stress", "month"], { retryOnMount: false });
-
-    const markup = render(client);
-
-    expect(markup).toContain('title="Stress could not be read."');
-    expect(markup).toContain("Steps");
-    expect(markup).toContain("Steps, per day");
-    expect(markup).toContain("Resting heart rate for the last 30 days");
-    // One failed row must not turn the whole rail into its error block.
-    expect(markup).not.toContain("Loading the metric means");
-    expect(markup.match(/This read failed/g)?.length ?? 0).toBe(0);
-  });
-});

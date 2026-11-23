@@ -6,6 +6,7 @@
  * interface here is the seam: it names only what the screens need, in display units.
  */
 
+import type { DayMetric } from "./derive";
 import type {
   AreaSyncStatus,
   CapabilityReport,
@@ -65,6 +66,14 @@ export interface DataSource {
   daySummary(date: IsoDate): Promise<DaySummary>;
   /** Daily or monthly buckets for one metric, aggregated by `derive.aggregateMetric`. */
   metricSeries(metric: MetricId, range: RangeKey): Promise<MetricSeries>;
+  /**
+   * The raw per-day rows for a date window, so several metrics can share one read.
+   *
+   * Trends asks for its 30-day window once and runs `derive.aggregateMetric` over the same rows for
+   * every measure and for the week chart. A screen that only needs one series keeps using
+   * `metricSeries`; both paths read the same store command.
+   */
+  dailyMetrics(from: IsoDate, to: IsoDate): Promise<DayMetric[]>;
   sleepConsistency(limit: number): Promise<SleepConsistency>;
   sleepNights(limit: number): Promise<SleepNight[]>;
   /** Rejects when the dictionary file did not cover that night. */
