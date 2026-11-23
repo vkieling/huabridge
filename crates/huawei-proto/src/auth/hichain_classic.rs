@@ -10,6 +10,11 @@
 //! - JSON steps require an exact request-ID echo.
 //! - A non-JSON result frame (framing tag `04` ≠ `0`) is matched by its tag-`02` operation code,
 //!   because the Fit 4 echoes `0000000000000000` in op 2.
+//! - A step can be **refused**: the watch answers with `errorCode` ≠ 0 instead of the step's
+//!   fields. The Fit 4 sends `-1` at the first op-2 step once Huawei Health on the phone took the
+//!   watch back (`docs/fit4-connection-flow.md`, credential lifecycle). That reply carries no
+//!   request-id echo, so it answers whichever HiChain step is outstanding and surfaces as
+//!   [`ClassicError::PeerRefused`].
 //!
 //! The flow is sans-IO: [`ClassicExchange`] mirrors the Swift exchange (`start`/`receive`) and
 //! [`ClassicFlow`] runs op 1 and op 2 in sequence and reports credential events. Session-1 feeds
@@ -58,6 +63,23 @@ pub enum ClassicError {
     /// A JSON step or result frame has an unexpected shape.
     #[error("Malformed classic Huawei HiChain response: {0}")]
     MalformedResponse(String),
+    /// The watch refused a HiChain step with a nonzero `errorCode`.
+    ///
+    /// The Fit 4 answers the first op-2 step this way (`errorCode` `-1`) when it no longer holds
+    /// this Mac's token, for example after Huawei Health on the phone reconnected
+    /// (`docs/fit4-connection-flow.md`, credential lifecycle).
+    #[error(
+        "The watch refused the authentication step {step} (code {code}){}",
+        refusal_suffix(reason)
+    )]
+    PeerRefused {
+        /// HiChain protocol step (1–4) the refusal answered.
+        step: u8,
+        /// The watch's `errorCode`; a protocol status, never a secret.
+        code: i64,
+        /// Redacted `groupErrorMsg`, when the watch sent a non-empty string.
+        reason: Option<String>,
+    },
     /// The reply belongs to a different step or operation.
     #[error("Huawei HiChain returned a response for a different protocol step.")]
     UnexpectedResponseStep,
@@ -93,6 +115,7 @@ impl ClassicError {
             Self::InvalidIdentity => "invalidIdentity",
             Self::InvalidPinCode => "invalidPinCode",
             Self::MalformedResponse(_) => "malformedResponse",
+            Self::PeerRefused { .. } => "peerRefused",
             Self::UnexpectedResponseStep => "unexpectedResponseStep",
             Self::PeerProofRejected => "peerProofRejected",
             Self::UnsupportedResponseType(_) => "unsupportedResponseType",
@@ -112,6 +135,22 @@ enum ResponseStep {
     Two,
     Three,
     Four,
+}
+
+/// A parsed `01/28` watch reply.
+enum ParsedKind {
+    /// The step's own fields, ready for verification.
+    Step(ParsedResponse),
+    /// The watch refused the step with a nonzero `errorCode`.
+    ///
+    /// The protocol step is not in the reply; the exchange fills it from the step it was
+    /// waiting for.
+    Refused {
+        /// The watch's `errorCode`.
+        code: i64,
+        /// Redacted free text, when the watch sent a non-empty string.
+        reason: Option<String>,
+    },
 }
 
 /// The parsed form of a watch reply, before the exchange verifies anything.
@@ -149,7 +188,7 @@ impl ParsedResponse {
 ///
 /// Port of `HuaweiHiChainClassicExchange.parseResponse(_:)` (`HuaweiHiChainClassic.swift`); spec:
 /// `DeviceConfig.HiChain.Response.parseTlv` and Gadgetbridge's `GetHiChainRequest.processResponse`.
-fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
+fn parse_response(payload: &[u8]) -> Result<ParsedKind, ClassicError> {
     let tlv =
         Tlv::parse(payload).map_err(|error| ClassicError::MalformedResponse(error.to_string()))?;
     let type_value = unique_value(&tlv, 0x04)?.ok_or_else(|| {
@@ -177,7 +216,7 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
             Some(value) if value.len() == 1 => Some(value[0]),
             _ => None,
         };
-        return Ok(ParsedResponse {
+        return Ok(ParsedKind::Step(ParsedResponse {
             step: ResponseStep::Four,
             request_id,
             is_result_frame: true,
@@ -188,29 +227,31 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
             return_code_mac: None,
             nonce: None,
             encrypted_auth_token: None,
-        });
+        }));
     }
 
     // The Watch Fit 4 NUL-terminates the JSON string (observed). Android's org.json, used by
     // Gadgetbridge, ignores trailing bytes; Foundation's JSONSerialization does not.
     let raw_json = unique_value(&tlv, 0x01)?
         .ok_or_else(|| ClassicError::MalformedResponse("missing JSON payload".to_owned()))?;
-    let body = json_payload(raw_json)?;
+    let json = json_payload(raw_json)?;
+    let envelope = json.envelope;
+    let body = json.payload;
     if let Some(error_code) = body.get("errorCode").and_then(Value::as_i64)
         && error_code != 0
     {
         // The code is a protocol status, not a secret; it is the only clue to why the watch
         // refused the step, so keep it in the error.
+        log_non_string_refusal_fields(&body, &envelope);
         let reason = body
             .get("groupErrorMsg")
             .and_then(Value::as_str)
             .map(redact_peer_text)
-            .filter(|text| !text.is_empty())
-            .map(|text| format!(": {text}"))
-            .unwrap_or_default();
-        return Err(ClassicError::MalformedResponse(format!(
-            "peer returned a nonzero error code ({error_code}, {error_code:#x}){reason}"
-        )));
+            .filter(|text| !text.is_empty());
+        return Ok(ParsedKind::Refused {
+            code: error_code,
+            reason,
+        });
     }
 
     if body.contains_key("isoSalt") {
@@ -226,7 +267,7 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
                 "invalid step-one fields".to_owned(),
             ));
         }
-        return Ok(ParsedResponse {
+        return Ok(ParsedKind::Step(ParsedResponse {
             step: ResponseStep::One,
             request_id,
             is_result_frame: false,
@@ -237,7 +278,7 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
             return_code_mac: None,
             nonce: None,
             encrypted_auth_token: None,
-        });
+        }));
     }
     if body.contains_key("returnCodeMac") {
         let mac = hex_field(&body, "returnCodeMac")?;
@@ -246,7 +287,7 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
                 "invalid step-two proof".to_owned(),
             ));
         }
-        return Ok(ParsedResponse {
+        return Ok(ParsedKind::Step(ParsedResponse {
             step: ResponseStep::Two,
             request_id,
             is_result_frame: false,
@@ -257,7 +298,7 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
             return_code_mac: Some(fixed::<32>(&mac, "invalid step-two proof")?),
             nonce: None,
             encrypted_auth_token: None,
-        });
+        }));
     }
     if body.contains_key("encAuthToken") {
         let nonce = hex_field(&body, "nonce")?;
@@ -267,7 +308,7 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
                 "invalid step-three fields".to_owned(),
             ));
         }
-        return Ok(ParsedResponse {
+        return Ok(ParsedKind::Step(ParsedResponse {
             step: ResponseStep::Three,
             request_id,
             is_result_frame: false,
@@ -278,15 +319,21 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
             return_code_mac: None,
             nonce: Some(fixed::<12>(&nonce, "invalid step-three fields")?),
             encrypted_auth_token: Some(token),
-        });
+        }));
     }
     Err(ClassicError::MalformedResponse(
         "unrecognized JSON step".to_owned(),
     ))
 }
 
-/// Strips trailing NUL bytes and returns the JSON `payload` object.
-fn json_payload(raw: &[u8]) -> Result<Map<String, Value>, ClassicError> {
+/// The decoded HiChain JSON envelope and its `payload` object.
+struct HiChainJson {
+    envelope: Map<String, Value>,
+    payload: Map<String, Value>,
+}
+
+/// Strips trailing NUL bytes and returns the JSON envelope and its `payload` object.
+fn json_payload(raw: &[u8]) -> Result<HiChainJson, ClassicError> {
     let mut json = raw.to_vec();
     while json.last() == Some(&0x00) {
         json.pop();
@@ -295,12 +342,53 @@ fn json_payload(raw: &[u8]) -> Result<Map<String, Value>, ClassicError> {
         .map_err(|_| ClassicError::MalformedResponse("missing JSON payload".to_owned()))?;
     let envelope = value
         .as_object()
+        .cloned()
         .ok_or_else(|| ClassicError::MalformedResponse("missing JSON payload".to_owned()))?;
-    envelope
+    let payload = envelope
         .get("payload")
         .and_then(Value::as_object)
         .cloned()
-        .ok_or_else(|| ClassicError::MalformedResponse("missing JSON payload".to_owned()))
+        .ok_or_else(|| ClassicError::MalformedResponse("missing JSON payload".to_owned()))?;
+    Ok(HiChainJson { envelope, payload })
+}
+
+/// Logs the JSON type of a refusal's free-text fields when they are not strings.
+///
+/// The live 2026-11-23 refusal carried `groupErrorMsg` and `message` but neither came out as a
+/// non-empty string, so the text stays `None`; the type is the one clue. Never logs the value:
+/// a real refusal could quote an identifier (`docs/fit4-connection-flow.md`, credential lifecycle).
+fn log_non_string_refusal_fields(payload: &Map<String, Value>, envelope: &Map<String, Value>) {
+    for key in ["groupErrorMsg", "message"] {
+        let value = payload.get(key).or_else(|| envelope.get(key));
+        let Some(value) = value else { continue };
+        if !value.is_string() {
+            tracing::debug!(
+                field = key,
+                json_type = json_type_name(value),
+                "HiChain refusal field is not a string"
+            );
+        }
+    }
+}
+
+/// The JSON type name of a value, for the refusal trace.
+fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Appends a redacted refusal reason to the [`ClassicError::PeerRefused`] description.
+fn refusal_suffix(reason: &Option<String>) -> String {
+    reason
+        .as_deref()
+        .map(|text| format!(": {text}"))
+        .unwrap_or_default()
 }
 
 /// Reads one hexadecimal JSON field, reproducing Swift's `hexField`/`decodeHex` errors.
@@ -423,7 +511,13 @@ impl OutboundRequest {
         if message.service != SERVICE || message.command != COMMAND {
             return Ok(false);
         }
-        let response = parse_response(&message.payload)?;
+        let response = match parse_response(&message.payload)? {
+            // A refusal carries no request-id echo and no step fields, so it necessarily answers
+            // the one HiChain request that is outstanding. `receive` turns it into `PeerRefused`;
+            // treating it as "no match" here would hide the typed error behind a timeout.
+            ParsedKind::Refused { .. } => return Ok(true),
+            ParsedKind::Step(response) => response,
+        };
         if response.step != self.expected_response {
             return Ok(false);
         }
@@ -600,7 +694,16 @@ impl<'a> ClassicExchange<'a> {
         if !self.started || self.finished {
             return Err(ClassicError::UnexpectedResponseStep);
         }
-        let response = parse_response(payload)?;
+        let response = match parse_response(payload)? {
+            ParsedKind::Step(response) => response,
+            ParsedKind::Refused { code, reason } => {
+                return Err(ClassicError::PeerRefused {
+                    step: self.step,
+                    code,
+                    reason,
+                });
+            }
+        };
         if !response.correlates(self.request_id, self.operation_code) {
             return Err(ClassicError::UnexpectedResponseStep);
         }
