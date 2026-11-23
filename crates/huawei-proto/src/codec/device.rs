@@ -187,6 +187,41 @@ pub fn setting_related_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&SETTING_RELATED_TAGS)
 }
 
+/// Command id of the set-time write (`DeviceConfig.TimeRequest.id`).
+///
+/// Experiment-only: the write is on [`crate::policy::DENIED`] and reachable only through
+/// [`crate::policy::Experiment::Configure`] (`docs/fit4-connection-flow.md`, "Post-auth configure
+/// experiment").
+pub const SET_TIME_COMMAND: u8 = 0x05;
+
+/// Builds the `01/05` set-time payload for one instant and zone offset.
+///
+/// Port of `DeviceConfig.TimeRequest` (`devices/huawei/packets/DeviceConfig.java:384-400`) over
+/// `HuaweiUtil.getTimeAndZoneId` (`devices/huawei/HuaweiUtil.java:97-106`), as queued by
+/// `SetTimeRequest`. Gadgetbridge builds a 6-byte buffer, then sends:
+///
+/// - tag `01`: the buffer's first four bytes, the Unix time in **seconds**, big-endian;
+/// - tag `02`: the remaining two bytes as a short, the zone hour byte then the minute byte.
+///
+/// The hour byte is `offset_hours` for east-of-UTC zones and `128 + |offset_hours|` for west-of-UTC
+/// ones, truncated to whole hours. The minute byte is `offset_seconds / 60 % 60` with Java's
+/// signed remainder, so a zone at -3:30 sends `0x83 0xe2`. The zone *name* is never sent.
+#[must_use]
+pub fn set_time_payload(unix_seconds: i64, zone_offset_seconds: i32) -> Vec<u8> {
+    let seconds = i32::try_from(unix_seconds).unwrap_or(0);
+    // Java casts to `byte`, so a negative east/west value truncates the same way here.
+    let hour = if zone_offset_seconds < 0 {
+        (-zone_offset_seconds / 3600 + 128) as u8
+    } else {
+        (zone_offset_seconds / 3600) as u8
+    };
+    let minute = (zone_offset_seconds / 60 % 60) as u8;
+    Tlv::encode(&[
+        TlvField::new(0x01, seconds.to_be_bytes().to_vec()),
+        TlvField::new(0x02, vec![hour, minute]),
+    ])
+}
+
 /// Builds the `01/3d` wear-status request payload.
 ///
 /// Port of `HuaweiDeviceReader.wearStatus(using:)` request (`HuaweiDeviceReader.swift`); spec:
@@ -324,6 +359,38 @@ pub fn describe(tlv: &Tlv) -> Vec<TlvEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_time_matches_the_gadgetbridge_bytes_for_fixed_synthetic_instants() {
+        // `DeviceConfig.TimeRequest`: tag 01 = (int)(millis / 1000) big-endian, tag 02 = the two
+        // zone bytes `HuaweiUtil.getTimeAndZoneId` writes (hour, then minutes). The instant is
+        // synthetic: 1_700_000_000 = 0x6553f100 = 2023-11-14T22:13:20Z.
+        assert_eq!(
+            set_time_payload(1_700_000_000, 0),
+            vec![0x01, 0x04, 0x65, 0x53, 0xf1, 0x00, 0x02, 0x02, 0x00, 0x00]
+        );
+        // East of UTC: whole hours, then the minutes.
+        assert_eq!(
+            set_time_payload(1_700_000_000, 3_600),
+            vec![0x01, 0x04, 0x65, 0x53, 0xf1, 0x00, 0x02, 0x02, 0x01, 0x00]
+        );
+        assert_eq!(
+            set_time_payload(1_700_000_000, 19_800),
+            vec![0x01, 0x04, 0x65, 0x53, 0xf1, 0x00, 0x02, 0x02, 0x05, 0x1e]
+        );
+        // West of UTC sets bit 7 of the hour byte (`128 + |hours|`).
+        assert_eq!(
+            set_time_payload(1_700_000_000, -18_000),
+            vec![0x01, 0x04, 0x65, 0x53, 0xf1, 0x00, 0x02, 0x02, 0x85, 0x00]
+        );
+        // A half-hour zone keeps Java's signed remainder, so -3:30 sends 0xe2 and not 0x1e.
+        assert_eq!(
+            set_time_payload(1_700_000_000, -12_600),
+            vec![0x01, 0x04, 0x65, 0x53, 0xf1, 0x00, 0x02, 0x02, 0x83, 0xe2]
+        );
+        // Out-of-range seconds never panic; the field is an int on the wire.
+        assert_eq!(set_time_payload(i64::MAX, 0)[..6], [0x01, 0x04, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn requests_match_the_gadgetbridge_tag_lists() {

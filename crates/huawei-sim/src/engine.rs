@@ -304,6 +304,12 @@ pub struct SimConfig {
     /// How a second `28/02` for a cut upload is answered; `None` behaves like a watch that
     /// forgot the partial file.
     pub upload_resume: Option<UploadResume>,
+    /// Accepts the post-auth configure experiment's `01/07`, `01/05` and `01/08`.
+    ///
+    /// Off by default, like the client switch: a virtual watch that is not part of the experiment
+    /// records those commands as policy violations and closes the link.
+    /// `docs/fit4-connection-flow.md`, "Post-auth configure experiment".
+    pub experiment_configure: bool,
 }
 
 impl Default for SimConfig {
@@ -320,6 +326,7 @@ impl Default for SimConfig {
             upload_pushes: None,
             upload_cutoff: None,
             upload_resume: None,
+            experiment_configure: false,
         }
     }
 }
@@ -339,6 +346,7 @@ impl std::fmt::Debug for SimConfig {
             .field("upload_pushes", &self.upload_pushes)
             .field("upload_cutoff", &self.upload_cutoff)
             .field("upload_resume", &self.upload_resume)
+            .field("experiment_configure", &self.experiment_configure)
             .finish()
     }
 }
@@ -371,6 +379,14 @@ impl SimConfig {
     #[must_use]
     pub fn with_intent(mut self, intent: Intent) -> Self {
         self.intent = Some(intent);
+        self
+    }
+
+    /// Accepts the post-auth configure experiment's three commands (see
+    /// [`SimConfig::experiment_configure`]).
+    #[must_use]
+    pub fn with_experiment_configure(mut self, configure: bool) -> Self {
+        self.experiment_configure = configure;
         self
     }
 
@@ -507,6 +523,7 @@ pub struct SimWatch {
     decoder: FrameDecoder,
     slice_size: u16,
     violations: Vec<Violation>,
+    served: Vec<(u8, u8)>,
     closed: bool,
     reply_random: SeededRandom,
     drop_state: Option<DropState>,
@@ -576,6 +593,7 @@ impl SimWatch {
             decoder: FrameDecoder::new(),
             slice_size,
             violations: Vec::new(),
+            served: Vec::new(),
             closed: false,
             reply_random,
             drop_state: None,
@@ -655,6 +673,16 @@ impl SimWatch {
     #[must_use]
     pub fn commands_served(&self) -> u32 {
         self.context.commands_served
+    }
+
+    /// Post-authentication commands the engine answered, in arrival order.
+    ///
+    /// Handshake commands are not listed. This is what a test needs to prove an ordering, for
+    /// example that the experiment's `01/07`, `01/05` and `01/08` arrive before capability
+    /// discovery.
+    #[must_use]
+    pub fn served_commands(&self) -> &[(u8, u8)] {
+        &self.served
     }
 
     /// File transfers the client acknowledged with `2C/06` or `0A/06`, in order.
@@ -782,14 +810,39 @@ impl SimWatch {
     /// Policy check for one host-to-watch command.
     fn permitted(&self, service: u8, command: u8) -> bool {
         let direction = Direction::HostToWatch;
+        let experiment = if self.config.experiment_configure {
+            policy::Experiment::Configure
+        } else {
+            policy::Experiment::Off
+        };
         match self.config.intent {
-            Some(intent) => policy::is_allowed(intent, service, command, direction),
+            Some(intent) => {
+                policy::is_allowed_with(intent, service, command, direction, experiment)
+            }
             None => {
-                policy::is_allowed(Intent::Probe, service, command, direction)
-                    || policy::is_allowed(Intent::Pair, service, command, direction)
-                    || policy::is_allowed(Intent::UploadMusic, service, command, direction)
+                policy::is_allowed_with(Intent::Probe, service, command, direction, experiment)
+                    || policy::is_allowed_with(
+                        Intent::Pair,
+                        service,
+                        command,
+                        direction,
+                        experiment,
+                    )
+                    || policy::is_allowed_with(
+                        Intent::UploadMusic,
+                        service,
+                        command,
+                        direction,
+                        experiment,
+                    )
                     || Area::ALL.into_iter().any(|area| {
-                        policy::is_allowed(Intent::Fetch(area), service, command, direction)
+                        policy::is_allowed_with(
+                            Intent::Fetch(area),
+                            service,
+                            command,
+                            direction,
+                            experiment,
+                        )
                     })
             }
         }
@@ -843,6 +896,7 @@ impl SimWatch {
         let close = self.apply_drop_mid_file(&message, &mut replies);
         self.inject_upload_pushes(&message, &mut replies);
         self.context.commands_served = self.context.commands_served.saturating_add(1);
+        self.served.push((message.service, message.command));
 
         // The Fit 4's upload cut-off burst goes out clear even on an encrypted session (live trace
         // 2026-11-22: plaintext `28/06` frames with a `7f` tag). Only the armed fault produces

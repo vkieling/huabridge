@@ -13,7 +13,9 @@
 //!   refused unless [`Channel::set_allows_repeated_requests`] was turned on, because the wire has
 //!   no request correlation of its own.
 //! - [`huawei_proto::policy::is_allowed`] is checked before the first byte of every outgoing
-//!   command. A refused command never reaches the transport.
+//!   command. A refused command never reaches the transport. [`Channel::set_experiment`] adds the
+//!   rows of a user-approved experiment on top of the allow-list (currently only the post-auth
+//!   configure experiment described in `docs/fit4-connection-flow.md`).
 //! - [`huawei_proto::policy::IGNORABLE_UNSOLICITED`] is always skipped, per-request
 //!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
 
@@ -229,6 +231,7 @@ pub struct Channel {
     slice_size: u16,
     timeout: Duration,
     policy_intent: Intent,
+    experiment: policy::Experiment,
     attempted: Vec<Vec<u8>>,
     allows_repeated_requests: bool,
     ignores_unhandled_pushes: bool,
@@ -249,6 +252,7 @@ impl Channel {
             slice_size: DEFAULT_SLICE_SIZE,
             timeout,
             policy_intent: intent,
+            experiment: policy::Experiment::Off,
             attempted: Vec::new(),
             allows_repeated_requests: false,
             ignores_unhandled_pushes: false,
@@ -257,6 +261,20 @@ impl Channel {
             min_request_interval: Duration::ZERO,
             last_send: None,
         }
+    }
+
+    /// Grants (or revokes) the rows of a user-approved experiment.
+    ///
+    /// [`policy::Experiment::Off`] is the default and leaves the intent's allow-list and the
+    /// deny-list in charge. See `docs/fit4-connection-flow.md`, "Post-auth configure experiment".
+    pub fn set_experiment(&mut self, experiment: policy::Experiment) {
+        self.experiment = experiment;
+    }
+
+    /// The experiment this channel was opened with.
+    #[must_use]
+    pub fn experiment(&self) -> policy::Experiment {
+        self.experiment
     }
 
     /// Spaces consecutive commands at least `interval` apart (start to start).
@@ -531,7 +549,13 @@ impl Channel {
 
     /// Refuses a command the intent may not send, before any byte is written.
     fn check_allowed(&self, service: u8, command: u8) -> Result<(), ChannelError> {
-        if policy::is_allowed(self.policy_intent, service, command, Direction::HostToWatch) {
+        if policy::is_allowed_with(
+            self.policy_intent,
+            service,
+            command,
+            Direction::HostToWatch,
+            self.experiment,
+        ) {
             return Ok(());
         }
         let reason = policy::deny_reason(service, command).map_or_else(
@@ -893,6 +917,58 @@ mod tests {
         ));
         assert!(channel.is_closed());
         drop(watch);
+    }
+
+    #[tokio::test]
+    async fn the_configure_experiment_lets_set_time_reach_the_transport() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Probe);
+        assert_eq!(channel.experiment(), policy::Experiment::Off);
+        channel.set_experiment(policy::Experiment::Configure);
+        assert_eq!(channel.experiment(), policy::Experiment::Configure);
+
+        let responder = async move {
+            let bytes = watch.read().await.expect("set-time reaches the wire");
+            let mut decoder = FrameDecoder::new();
+            let messages = decoder.push(&bytes).expect("frame");
+            assert_eq!((messages[0].service, messages[0].command), (0x01, 0x05));
+            let reply = Message::new(
+                0x01,
+                0x05,
+                Tlv::encode(&[TlvField::new(0x01, 1_700_000_000_i32.to_be_bytes())]),
+            );
+            for frame in encode_frames(&reply, 244).expect("encode") {
+                watch.write(&frame).await.expect("reply");
+            }
+        };
+        let (response, ()) =
+            tokio::join!(channel.request(Request::new(0x01, 0x05, &[])), responder);
+        assert_eq!(response.expect("reply").command, 0x05);
+    }
+
+    #[tokio::test]
+    async fn without_the_experiment_the_same_command_is_still_denied() {
+        for intent in [Intent::Probe, Intent::Pair, Intent::UploadMusic] {
+            let (transport, watch) = MemoryLink::pair();
+            let mut channel = Channel::new(transport, Duration::from_secs(1), intent);
+            channel.set_experiment(policy::Experiment::Off);
+            let error = channel
+                .request(Request::new(0x01, 0x05, &[]))
+                .await
+                .expect_err("set-time stays denied");
+            assert!(
+                matches!(
+                    error,
+                    ChannelError::Refused {
+                        service: 0x01,
+                        command: 0x05,
+                        ..
+                    }
+                ),
+                "intent {intent:?} allowed set-time with the experiment off"
+            );
+            drop(watch);
+        }
     }
 
     #[tokio::test]

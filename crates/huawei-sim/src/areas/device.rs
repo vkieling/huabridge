@@ -18,12 +18,19 @@ use crate::dataset::SimDataset;
 use crate::{Responder, SimContext};
 
 /// Commands the device responder owns inside service `0x01`.
-const COMMANDS: [u8; 5] = [0x07, 0x08, 0x31, 0x35, 0x3d];
+///
+/// `0x05` is the experiment-only set-time write
+/// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"); the engine's policy gate
+/// decides whether it may arrive at all.
+const COMMANDS: [u8; 6] = [0x05, 0x07, 0x08, 0x31, 0x35, 0x3d];
 
 /// `01/31` settings bitmap: new TruSleep sync, new RRI sync and new GPS sync.
 const SETTING_FLAGS: u8 = 0x02 | 0x04 | 0x08;
 
 /// Answers product information, battery, file-sync flags, wear status and connect status.
+///
+/// It also answers the experiment-only `01/05` set-time with the instant it stored, which is what
+/// `DeviceConfig.TimeRequest.Response` parses (tag `01`, seconds).
 pub struct DeviceResponder {
     dataset: Arc<SimDataset>,
 }
@@ -46,6 +53,7 @@ impl Responder for DeviceResponder {
         }
 
         let reply = match request.command {
+            0x05 => set_time(request, context),
             0x07 => self.product_information(request, context.encrypted),
             0x08 => self.battery(request, context.encrypted),
             0x31 => self.setting_related(),
@@ -102,6 +110,28 @@ impl DeviceResponder {
         ]);
         Message::new(0x01, 0x31, payload)
     }
+}
+
+/// `01/05`: the experiment-only set-time write.
+///
+/// `DeviceConfig.TimeRequest.Request` carries tag `01` (Unix seconds) and tag `02` (zone bytes).
+/// The reply is the instant the virtual watch now holds, tag `01`, which is all
+/// `DeviceConfig.TimeRequest.Response` reads. A malformed body is accepted as-is: the experiment
+/// asks whether the step changes the session limit, not what the watch does with a bad clock.
+fn set_time(request: &Message, context: &SimContext) -> Message {
+    let stored = Tlv::parse(&request.payload)
+        .ok()
+        .and_then(|tlv| {
+            tlv.first(0x01)
+                .and_then(|value| <[u8; 4]>::try_from(value).ok())
+        })
+        .map(u32::from_be_bytes)
+        .unwrap_or_else(|| u32::try_from(context.now.timestamp()).unwrap_or(0));
+    Message::new(
+        0x01,
+        0x05,
+        Tlv::encode(&[TlvField::new(0x01, stored.to_be_bytes())]),
+    )
 }
 
 /// `01/3D`: Gadgetbridge does not decode this reply; the CLI reports the raw TLV.

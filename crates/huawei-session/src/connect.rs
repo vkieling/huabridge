@@ -34,12 +34,13 @@ use huawei_proto::auth::path::{
     AuthEvent, AuthPath, AuthenticationMode, PairingIntent, PathError, select,
 };
 use huawei_proto::codec::account::{self, AccountCommandError};
+use huawei_proto::codec::device as device_codec;
 use huawei_proto::codec::link::{self as link_codec, LinkParameters};
 use huawei_proto::codec::security::{self as security, SecurityError};
 use huawei_proto::crypto::primitives::{AuthToken, SessionKey};
 use huawei_proto::crypto::random::{OsRandom, SecureRandom};
 use huawei_proto::message::Message;
-use huawei_proto::policy::{Area, Intent};
+use huawei_proto::policy::{self, Area, Intent};
 use huawei_proto::tlv::Tlv;
 use huawei_transport::{DynTransport, Transport, TransportError};
 
@@ -409,7 +410,23 @@ pub struct ConnectOptions<'a> {
     /// Minimum start-to-start spacing between commands; zero by default (simulator, tests).
     /// Live connections use [`LIVE_REQUEST_SPACING`].
     pub request_spacing: Duration,
+    /// Experiment override for the post-auth configure step.
+    ///
+    /// `None` reads [`EXPERIMENT_CONFIGURE_ENV`] once. `Some(true)` is the approved experiment:
+    /// right after authentication the connection sends Gadgetbridge's `01/07`, `01/05` and `01/08`
+    /// before the intent's first command, and the channel is granted the matching policy rows
+    /// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"). Never set it outside
+    /// that experiment.
+    pub experiment_configure: Option<bool>,
 }
+
+/// Environment variable that turns on the approved post-auth configure experiment.
+///
+/// `HUAWEI_FIT_EXPERIMENT_CONFIGURE=1` sends Gadgetbridge's `01/07`, `01/05` and `01/08` right
+/// after authentication (see [`ConnectOptions::experiment_configure`]). Read once per connection;
+/// any other value, or no value, leaves it off. `01/05` is a **write** to the watch's clock and the
+/// user approved it for this experiment only (2026-11-23).
+pub const EXPERIMENT_CONFIGURE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_CONFIGURE";
 
 /// Command spacing for a real watch: none.
 ///
@@ -444,7 +461,16 @@ impl<'a> ConnectOptions<'a> {
             legacy_bond_policy: LegacyBondPolicy::NotRequired,
             progress: None,
             request_spacing: Duration::ZERO,
+            experiment_configure: None,
         }
+    }
+
+    /// Turns the approved post-auth configure experiment on or off (see
+    /// [`Self::experiment_configure`] and [`EXPERIMENT_CONFIGURE_ENV`]).
+    #[must_use]
+    pub fn with_experiment_configure(mut self, configure: bool) -> Self {
+        self.experiment_configure = Some(configure);
+        self
     }
 
     /// Spaces consecutive commands at least `spacing` apart (see [`LIVE_REQUEST_SPACING`]).
@@ -516,6 +542,17 @@ struct Run<'a> {
     request_id_start: u64,
     bond_policy: LegacyBondPolicy,
     request_spacing: Duration,
+    clock: &'a dyn Clock,
+    experiment_configure: bool,
+}
+
+/// The experiment switch: the option when a caller set it, else [`EXPERIMENT_CONFIGURE_ENV`].
+///
+/// Only the literal value `1` enables the experiment; anything else keeps it off.
+fn experiment_configure_enabled(option: Option<bool>) -> bool {
+    option.unwrap_or_else(|| {
+        std::env::var(EXPERIMENT_CONFIGURE_ENV).is_ok_and(|value| value.trim() == "1")
+    })
 }
 
 /// Connects, authenticates and discovers capabilities.
@@ -704,6 +741,7 @@ pub async fn connect_with<T: Transport + 'static>(
         legacy_bond_policy,
         mut progress,
         request_spacing,
+        experiment_configure,
     } = options;
     let request_id_start = request_id_start
         .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
@@ -718,6 +756,8 @@ pub async fn connect_with<T: Transport + 'static>(
         request_id_start,
         bond_policy: legacy_bond_policy,
         request_spacing,
+        clock,
+        experiment_configure: experiment_configure_enabled(experiment_configure),
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
         .await
@@ -782,6 +822,11 @@ async fn connect_inner<T: Transport + 'static>(
     let mut channel = Channel::new(transport, run.timeout, run.intent.policy_intent());
     channel.set_ignores_unhandled_pushes(run.intent.is_read_only());
     channel.set_min_request_interval(run.request_spacing);
+    if run.experiment_configure {
+        // The approved experiment: `01/07`, `01/05` and `01/08` are otherwise refused by the
+        // intent tables and the deny-list (`huawei_proto::policy::EXPERIMENT_CONFIGURE`).
+        channel.set_experiment(policy::Experiment::Configure);
+    }
 
     // 1. Link parameters.
     emit(
@@ -938,6 +983,9 @@ async fn connect_inner<T: Transport + 'static>(
         run.timeout.max(Duration::from_secs(10)),
     )
     .map_err(|error| stage_channel(ConnectStage::Capabilities, error))?;
+    if run.experiment_configure {
+        run_configure_experiment(&mut channel, run.clock, deadline).await;
+    }
     let capabilities = capabilities::discover_all(&mut channel, profile).await?;
     emit(
         progress,
@@ -974,6 +1022,94 @@ async fn connect_inner<T: Transport + 'static>(
         channel,
         account_report,
     })
+}
+
+/// Runs Gadgetbridge's post-auth configure step once, for the approved experiment.
+///
+/// Port of the `initRequestQueue` in `HuaweiSupportProvider.initializeDeviceConfigure`
+/// (`service/devices/huawei/HuaweiSupportProvider.java:830-834`): `GetProductInformationRequest`
+/// (`01/07`), `SetTimeRequest(this, true)` (`01/05`) and `GetBatteryLevelRequest` (`01/08`), in that
+/// order, then the supported-services discovery the caller already runs. Gadgetbridge re-sends
+/// `01/05` when the watch's reported time differs by even one second
+/// (`SetTimeRequest.processResponse`); this experiment sends it once, so the effect of the step
+/// stays one variable.
+///
+/// The time comes from the run's [`Clock`] and the machine's zone offset, encoded exactly as
+/// `DeviceConfig.TimeRequest` over `HuaweiUtil.getTimeAndZoneId`
+/// ([`huawei_proto::codec::device::set_time_payload`]). Nothing on the wire is logged: one debug
+/// line per step carries the command and whether the watch answered.
+async fn run_configure_experiment(
+    channel: &mut EncryptedChannel,
+    clock: &dyn Clock,
+    deadline: Instant,
+) {
+    let product = device_codec::product_information_request_payload();
+    configure_step(
+        channel,
+        "01/07",
+        device_codec::PRODUCT_INFORMATION_COMMAND,
+        &product,
+        deadline,
+    )
+    .await;
+
+    let now = clock.now();
+    let zone_offset = chrono::TimeZone::offset_from_utc_datetime(&chrono::Local, &now.naive_utc())
+        .local_minus_utc();
+    let time = device_codec::set_time_payload(now.timestamp(), zone_offset);
+    configure_step(
+        channel,
+        "01/05",
+        device_codec::SET_TIME_COMMAND,
+        &time,
+        deadline,
+    )
+    .await;
+
+    let battery = device_codec::battery_request_payload();
+    configure_step(
+        channel,
+        "01/08",
+        device_codec::BATTERY_COMMAND,
+        &battery,
+        deadline,
+    )
+    .await;
+}
+
+/// Sends one configure command and logs only the step name and whether it was answered.
+///
+/// A watch error reply is a protocol status (`7f`), not key material, so it is logged by code. A
+/// failed request does not stop the connection: the experiment asks whether the *step* changes the
+/// session limit, and the caller's own stage reports any real failure.
+async fn configure_step(
+    channel: &mut EncryptedChannel,
+    step: &'static str,
+    command: u8,
+    payload: &[u8],
+    deadline: Instant,
+) {
+    let request =
+        EncryptedRequest::new(device_codec::SERVICE, command, payload).with_deadline(deadline);
+    match channel.request(request).await {
+        Ok(reply) => {
+            let code = status_code(&reply.payload);
+            tracing::debug!(step, ok = code.is_none(), code = ?code, "configure step");
+        }
+        Err(error) => {
+            tracing::debug!(step, ok = false, %error, "configure step");
+        }
+    }
+}
+
+/// The `7f` status of a configure reply, when it carries one that is not `100000` (OK).
+fn status_code(payload: &[u8]) -> Option<u32> {
+    let tlv = Tlv::parse(payload).ok()?;
+    let value = tlv.first(0x7f)?;
+    let code = value.get(value.len().saturating_sub(4)..)?;
+    let bytes: [u8; 4] = code.try_into().ok()?;
+    let code = u32::from_be_bytes(bytes);
+    (code != 0x0001_86a0).then_some(code)
 }
 
 /// Validates the link-parameters fields the authentication needs.

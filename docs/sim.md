@@ -24,14 +24,18 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   AES-GCM) and answers every encrypted request with an encrypted reply. 01/07 and 01/08 refuse a
   plaintext request with `0x7F = 0x000186AA`, like the real watch.
 - **Areas.** Capabilities (`01/02`, `01/03`, `01/37`), device (`01/07`, `01/08`, `01/31`, `01/35`,
-  `01/3D`), activity (`07/03`, `07/0A`, `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
+  `01/3D`, plus the experiment-only `01/05`, which is answered with the instant it was given),
+  activity (`07/03`, `07/0A`, `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
   `17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and
   alarms, watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
 - **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
-  `huawei_proto::policy::is_allowed`. A refused command is recorded in `SimWatch::violations()` and
-  closes the link, so tests in other crates can assert `violations()` stays empty on healthy paths.
+  `huawei_proto::policy::is_allowed_with` (the caller's experiment is `SimConfig::experiment_configure`,
+  off by default). A refused command is recorded in `SimWatch::violations()` and closes the link, so
+  tests in other crates can assert `violations()` stays empty on healthy paths. `SimWatch::served_commands()`
+  lists the post-authentication commands in arrival order, which is how the configure experiment's
+  ordering test runs.
   By default the virtual watch accepts whatever any documented intent may send (`probe`, `pair` or
   any `fetch` area); `SimConfig::with_intent` narrows it to one intent, which is how the engine
   tests prove that one area's lease cannot send another area's commands.

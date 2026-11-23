@@ -352,6 +352,9 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 /// Commands that are never sent, with the reason shown to callers.
 /// Sources: `docs/data/README.md` ("Not ported"), Gadgetbridge request classes, and
 /// `AGENTS.md` live-watch rules.
+///
+/// The one exception is [`EXPERIMENT_CONFIGURE`]: those rows (including `01/05` here) are allowed
+/// only when the caller passes [`Experiment::Configure`] to [`is_allowed_with`].
 pub const DENIED: &[(u8, u8, &str)] = &[
     (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
     (
@@ -606,6 +609,82 @@ pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction
         .any(|row| row.service == service && row.command == command && row.direction == direction)
 }
 
+/// Rows only the user-approved post-auth configure experiment may send.
+///
+/// Gadgetbridge queues `GetProductInformationRequest` (`01/07`), `SetTimeRequest` (`01/05`,
+/// built from `DeviceConfig.TimeRequest` and `HuaweiUtil.getTimeAndZoneId`) and
+/// `GetBatteryLevelRequest` (`01/08`) right after authentication and before capability discovery
+/// (`service/devices/huawei/HuaweiSupportProvider.java:830-834`, the `initRequestQueue` of
+/// `initializeDeviceConfigure`). This host normally sends none of them; `01/05` is on [`DENIED`]. The Fit 4
+/// ends a data connection after about 26 s (timer) and the user approved one experiment on
+/// 2026-11-23 to test whether the missing step is the reason
+/// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment").
+///
+/// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
+/// [`Experiment::Configure`] grants these rows, and only host-to-watch.
+pub const EXPERIMENT_CONFIGURE: &[PolicyRow] = &[
+    row(
+        0x01,
+        0x07,
+        HOST,
+        "experiment 2026-11-23: Gadgetbridge initializeDeviceConfigure product information",
+    ),
+    row(
+        0x01,
+        0x05,
+        HOST,
+        "experiment 2026-11-23: Gadgetbridge initializeDeviceConfigure set time (user-approved once)",
+    ),
+    row(
+        0x01,
+        0x08,
+        HOST,
+        "experiment 2026-11-23: Gadgetbridge initializeDeviceConfigure battery level",
+    ),
+];
+
+/// Which user-approved experiment, if any, a caller is running.
+///
+/// [`Experiment::Off`] is the default everywhere; changing it needs an explicit decision and is
+/// documented in `docs/fit4-connection-flow.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Experiment {
+    /// No experiment: the intent tables and the deny-list decide.
+    #[default]
+    Off,
+    /// `HUAWEI_FIT_EXPERIMENT_CONFIGURE`: send Gadgetbridge's post-auth configure step.
+    Configure,
+}
+
+impl Experiment {
+    /// True when this experiment permits the command in that direction.
+    #[must_use]
+    pub fn allows(self, service: u8, command: u8, direction: Direction) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Configure => EXPERIMENT_CONFIGURE.iter().any(|row| {
+                row.service == service && row.command == command && row.direction == direction
+            }),
+        }
+    }
+}
+
+/// [`is_allowed`] plus the rows of an approved experiment.
+///
+/// The experiment is checked first, so [`EXPERIMENT_CONFIGURE`] rows work even when the deny-list
+/// or the intent table would refuse them; every other command behaves exactly as [`is_allowed`].
+#[must_use]
+pub fn is_allowed_with(
+    intent: Intent,
+    service: u8,
+    command: u8,
+    direction: Direction,
+    experiment: Experiment,
+) -> bool {
+    experiment.allows(service, command, direction)
+        || is_allowed(intent, service, command, direction)
+}
+
 /// Every row `intent` permits, deduplicated, in table order.
 pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
     let mut rows: Vec<PolicyRow> = Vec::new();
@@ -723,6 +802,94 @@ mod tests {
             assert!(
                 deny_reason(service, command).is_some(),
                 "missing reason for {service:02x}/{command:02x}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_configure_experiment_grants_only_its_three_host_commands() {
+        let rows: Vec<(u8, u8)> = EXPERIMENT_CONFIGURE
+            .iter()
+            .map(|row| (row.service, row.command))
+            .collect();
+        assert_eq!(rows, vec![(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)]);
+        assert!(
+            EXPERIMENT_CONFIGURE
+                .iter()
+                .all(|row| row.direction == Direction::HostToWatch),
+            "the experiment never accepts a reply or a push"
+        );
+
+        for intent in every_intent() {
+            // Off: exactly the old answer. Set-time is on the deny-list everywhere; 01/07 and
+            // 01/08 stay allowed only where the intent's own table already had them.
+            assert!(
+                !is_allowed_with(intent, 0x01, 0x05, Direction::HostToWatch, Experiment::Off),
+                "intent {intent:?} allowed set-time with the experiment off"
+            );
+            assert!(
+                !is_allowed(intent, 0x01, 0x05, Direction::HostToWatch),
+                "set-time must stay denied by default"
+            );
+            assert_eq!(
+                deny_reason(0x01, 0x05),
+                Some("set time (DeviceConfig.TimeRequest)")
+            );
+            for command in [0x07_u8, 0x08] {
+                assert_eq!(
+                    is_allowed_with(
+                        intent,
+                        0x01,
+                        command,
+                        Direction::HostToWatch,
+                        Experiment::Off
+                    ),
+                    is_allowed(intent, 0x01, command, Direction::HostToWatch),
+                    "intent {intent:?} changed 01/{command:02x} with the experiment off"
+                );
+            }
+
+            // On: the three configure commands, in any intent, and nothing else new.
+            for &(service, command) in &rows {
+                assert!(
+                    is_allowed_with(
+                        intent,
+                        service,
+                        command,
+                        Direction::HostToWatch,
+                        Experiment::Configure
+                    ),
+                    "intent {intent:?} refused {service:02x}/{command:02x} with the experiment on"
+                );
+                assert!(
+                    !Experiment::Configure.allows(service, command, Direction::WatchToHost),
+                    "the experiment must not accept a {service:02x}/{command:02x} reply"
+                );
+            }
+            for &(service, command) in FORBIDDEN {
+                if rows.contains(&(service, command)) {
+                    continue;
+                }
+                assert!(
+                    !is_allowed_with(
+                        intent,
+                        service,
+                        command,
+                        Direction::HostToWatch,
+                        Experiment::Configure
+                    ),
+                    "intent {intent:?} allowed {service:02x}/{command:02x} beyond the experiment"
+                );
+            }
+            assert!(
+                !is_allowed_with(
+                    intent,
+                    0x01,
+                    0x09,
+                    Direction::HostToWatch,
+                    Experiment::Configure
+                ),
+                "the experiment opens three commands, not the whole device-config family"
             );
         }
     }

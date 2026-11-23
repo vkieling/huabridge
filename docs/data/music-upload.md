@@ -194,7 +194,7 @@ This is for the coordinator's first run with the user present. It is not part of
 4. **Refusal:** a failed `28/02` result or a `28/08` code. `140004` = too many tracks/faces,
    `140008` = file already exists, `140009` = insufficient space. Any other `28/08` code is
    reported generically by the desktop; record it and stop.
-5. **If the transfer stalls:** the 26–30 s connection limit from
+5. **If the transfer stalls:** the ~26 s connection timer from
    [`../fit4-observed.md`](../fit4-observed.md) applies to upload sessions too, and the Fit 4 does
    **not** keep a partial upload: a live trace on 2026-11-23 showed `28/04` received `0` and the
    first `28/05` offset `0` on connections 2 and 3 (`fit4-observed.md`). A live upload therefore
@@ -228,66 +228,77 @@ The CLI and the Music screen warn, without refusing, when a file is larger than
   **15 plaintext `28/06` frames, 6-byte payloads with a `7f` tag only**, and went silent. The link
   was not closed; the host's read timed out at 35.3 s, "after 471,240 of 880,266 bytes".
 
-### The cut is a fixed amount of transfer, not a fixed time
+### The cut is a timer, about 26 s from connection open
 
 Three upload runs of the same 880,266-byte file, each on a fresh connection (one with the phone's
-Bluetooth off, so the phone is not the cause), stopped at the **same place**:
+Bluetooth off, so the phone is not the cause), stopped at the same *byte count*:
 
 | Run | Cut at | Notes |
 |---|---|---|
 | 2026-11-22, phone Bluetooth on | 26.0 s, 471,240 B, 504 `28/06`, 510 encrypted host frames, 79 watch messages | not traced in detail |
 | 2026-11-23, phone Bluetooth **off** | 25.3 s, same send mix | the phone is not the cause |
 | 2026-11-23, diagnostics build | 25.27 s, `host_messages=507 watch_messages=70 chunk_messages=504 chunk_bytes=471240 code=Some(100004)` | consult: `unit_size=935 max_apply_data_size=7480 app_wait_time=30 bitmap_enable=0 interval=0 protocol_version=1.0.0` |
+| 2026-11-23, arm 2 (10 s diagnostic idle) | **25.25 s**, 284,240 B, **304** `28/06`, `code=Some(100004)` | the idle ate 10 s, so 10 × 0.4 s rounds fewer |
 
-63 requests × 8 sub-packets × 935 bytes = 471,240 bytes exactly, every time. The three cuts landed
-0.7 s and 0.03 s apart, so the earlier note that this limit was "wall-clock, not a request count"
-(`fit4-observed.md` quirk 8) does **not** hold for uploads: a fixed timer would have to land on the
-same request despite a 9 → 18 KB/s ramp and different total times.
+63 requests × 8 sub-packets × 935 bytes = 471,240 bytes on the first three runs, and 304 chunks on
+the run that idled 10 s. **Ten seconds of idle inside the same connection cost exactly ten seconds
+of transfer**, so the limit is a **timer of about 26 s from connection open**, not a count of
+requests, chunks or bytes. The identical counts of the first three runs came from the deterministic
+9 → 18 KB/s rate ramp: same pace, same number of rounds before the same deadline.
 
-What is still open is **what the limit counts**:
+The earlier candidates are settled:
 
-- **A count** of 63 `28/05` requests, 504 `28/06` messages, or 510 encrypted host messages per
-  connection. No such counter exists in the protocol and neither 504 nor 510 is a natural firmware
-  constant, so it would be an opaque per-connection budget.
-- **A timer** of about 25–26 s from a start point we cannot see (the host's t = 0 is the RFCOMM
-  open, not the watch's upload app). `fetch` command sessions really are time-limited
-  (`LIVE_REQUEST_SPACING`), so a timer of the same family is possible.
-- `28/04` tag `03` `app_wait_time` = `30` is new. In the sibling upload protocol (`0x1C`
-  EphemerisFileUpload) the same position is called `timeOut` (`EphemerisFileUpload.FileConsult`,
-  `devices/huawei/packets/EphemerisFileUpload.java`), which suggests seconds. 30 s is *longer* than
-  the 25.27–26.0 s cuts, so it is probably not the limit itself; Gadgetbridge stores and never uses
-  it (`HuaweiEphemerisManager.UploadParameters`), exactly as it ignores `28/04` tags `03`, `06` and
-  `07`.
-- `28/04` tag `06` `max_apply_data_size` = `7480` = 8 × 935: it is the **per-request** size, not a
-  whole-upload budget, so it cannot explain the cut (this was the earlier candidate).
+- `28/04` tag `06` `max_apply_data_size` = `7480` = 8 × 935 is the **per-request** size, not a
+  whole-upload budget; it cannot explain the cut.
+- `28/04` tag `03` `app_wait_time` = `30`: in the sibling upload protocol (`0x1C`
+  EphemerisFileUpload) the same position is called `timeOut`
+  (`devices/huawei/packets/EphemerisFileUpload.java`), which suggests seconds and would be *longer*
+  than the cut, so it is not the limit. Gadgetbridge stores and never uses it
+  (`HuaweiEphemerisManager.UploadParameters`), as it ignores `28/04` tags `03`, `06` and `07`.
 - `bitmap_enable` = `0`: the Fit 4 offers no bitmap/ack mode, so there is no missing-chunk
   retransmission negotiation to use, and ours is the same path Gadgetbridge takes.
+- The timer is the same one `fetch` hits (`fit4-observed.md` quirk 8): reads and uploads both die
+  about 26 s after the connection opens. Because the watch restarts an upload from zero, a file has
+  to finish inside one connection (~450 KB at the observed rate).
 
-### Arm 2: the diagnostic stall (`HUAWEI_FIT_UPLOAD_STALL_MS`)
+### Arm 2: the diagnostic stall (`HUAWEI_FIT_UPLOAD_STALL_MS`), and what it proved
 
-The one host-side knob that separates a count limit from a timer idles the connection after the
-`28/04` ack and before the first chunk. It is diagnostic only, never a normal setting:
+`HUAWEI_FIT_UPLOAD_STALL_MS=<milliseconds>` (or `UploadOptions::with_stall`) idles the connection
+after the `28/04` ack and before the first chunk. It is diagnostic only, never a normal setting:
 
-- `HUAWEI_FIT_UPLOAD_STALL_MS=<milliseconds>` (or `UploadOptions::with_stall`) is read **once per
-  upload**, capped at **20,000 ms**; unset, empty, non-numeric or `0` means off. The library reads
-  it, so the CLI and the desktop get it without a flag. Nothing extra is sent while it waits, the
-  overall upload deadline still bounds it, and every connection of a multi-connection upload stalls
-  the same way.
-- The consult line prints `stall_ms`; a second debug line `idling before the first chunk` prints
-  `connection`, `offset` and `stall_ms`.
-- Recommended live value: **`10000`**. It is ~40 % of the observed window, so the outcomes are far
-  apart, and 10 s of idle plus ~16 s of transfer still ends under 30 s if `app_wait_time` is
-  seconds. If the watch aborts during the idle (a cut with zero or few chunks), the field is a
-  *gap* timeout rather than a session budget; retry with `3000`.
+- read **once per upload**, capped at **20,000 ms**; unset, empty, non-numeric or `0` means off. The
+  library reads it, so the CLI and the desktop get it without a flag. Nothing extra is sent while it
+  waits, the overall upload deadline still bounds it, and every connection of a multi-connection
+  upload stalls the same way;
+- the consult line prints `stall_ms`, and a second debug line `idling before the first chunk` prints
+  `connection`, `offset` and `stall_ms`;
+- the 2026-11-23 run used `10000` and settled the question: the cut moved with the idle, so the
+  limit is time. The knob stays for future timing experiments (for example, measuring whether the
+  post-auth configure experiment below changes the deadline).
 
-Decision table for one run with `HUAWEI_FIT_UPLOAD_STALL_MS=10000` (read the cut-off line):
+### Pending: the post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
 
-| `chunk_messages` / `chunk_bytes` | `elapsed_s` | Conclusion |
-|---|---|---|
-| 504 / 471,240, as in arm 1 | ~36 s | **Count** limit (63 requests / 504 messages). Time does not matter; no host change can carry more per connection. |
-| ~39 requests / ~292,000 B | ~26 s | **Timer** from connection open (~26 s); the field is not `app_wait_time`. |
-| ~45 requests / ~336,600 B | ~30 s | A **30 s** session timer: `app_wait_time` in seconds is the real limit, and it must be obeyed. |
-| 0 or a handful of chunks, `code=Some(100004)` | ~10 s | `app_wait_time` is a **gap** timeout (or an idle upload is refused): it is a per-step wait, not a session budget. |
+Gadgetbridge sends `01/07` (product information), `01/05` (set time) and `01/08` (battery) right
+after authentication, before capability discovery
+(`HuaweiSupportProvider.initializeDeviceConfigure`); this host normally sends none of them. The user
+approved one experiment on 2026-11-23 to see whether that missing step is why the watch ends the
+session: with `HUAWEI_FIT_EXPERIMENT_CONFIGURE=1` the connection sends exactly those three in that
+order, `01/05` built from the Mac's UTC time and zone offset exactly as `DeviceConfig.TimeRequest`
+does. It is a **write to the watch's clock**, allowed only through
+`huawei_proto::policy::Experiment::Configure`; with the switch off, `01/05` stays on the deny-list
+and no extra frame is sent.
+
+Run it with `HUAWEI_FIT_TRACE=1` and read, right after the authentication lines:
+
+```
+configure step=01/07 ok=true
+configure step=01/05 ok=true
+configure step=01/08 ok=true
+```
+
+then the upload's `28/02` and the usual rounds. Success is a cut **later than ~26 s** (or a
+completed upload); any other outcome means the step was not the reason. See
+[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment".
 
 ### Observed on 2026-11-23 (resume build, same file)
 
@@ -406,8 +417,9 @@ These are gaps in the sources, not guessed behaviour:
   4's `max_apply_data_size` = `7480`, `interval` = `0`, `app_wait_time` = `30`, `bitmap_enable` =
   `0` and `protocol_version` = `1.0.0` are now observed, but the units and the meaning of
   `app_wait_time` are not. Hash/size-mismatch codes are still unknown.
-- **Is the upload cut a count or a timer?** 63 requests / 504 `28/06` / 471,240 B, three times;
-  see "Cut-off and resume" for the evidence and the `HUAWEI_FIT_UPLOAD_STALL_MS` experiment.
+- **The cut is a timer, about 26 s from connection open** (arm 2: a 10 s idle cost 10 s of
+  transfer; see "Cut-off and resume"). Whether the missing post-auth configure step changes it is
+  the pending experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`).
 - **No alternative host→watch bulk path exists in the sources.** Every Gadgetbridge upload uses
   `28` on the main RFCOMM socket: watchfaces, apps and background images (`onInstallApp`,
   `HuaweiSupportProvider.java`), and P2P map files, which announce over P2P `34` and then transfer
