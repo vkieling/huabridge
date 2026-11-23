@@ -324,6 +324,11 @@ export interface MusicLibrary {
   /** False means the music area was never read, not that the watch is empty. */
   synced: boolean;
   readAt: IsoInstant;
+  /**
+   * True when the watch announced more track pages than the reader's cap allows, so `tracks` is a
+   * prefix. Optional until the generated bindings are regenerated.
+   */
+  incomplete?: boolean;
 }
 
 export interface AlarmInfo {

@@ -579,4 +579,6 @@ These are gaps in the sources, not guessed behaviour:
   kept when none arrived.
 - `apps/desktop/src-tauri`: the `upload_music` command, its progress event (bytes, total, elapsed),
   the `metadataSent`/`watchFileName` fields of its result and the Diagnostics trace lines it pushes
-  to the same ring a sync uses.
+  to the same ring a sync uses. The upload never opens a second connection afterwards; the Music
+  screen reports that the list predates the file and offers the same explicit, read-only
+  `Sync music` action described in [`other.md`](other.md).

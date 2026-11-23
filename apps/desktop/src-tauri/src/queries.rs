@@ -1173,13 +1173,14 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
 /// The Music screen's data: capabilities, tracks and playlists.
 ///
 /// `synced` distinguishes "the music area was never read" from "the watch stores nothing", because
-/// the Fit 4 legitimately reports zero tracks.
+/// the Fit 4 legitimately reports zero tracks. `read_at` is the area document's write time (the
+/// last successful read), never the time of this query; empty means the filesystem did not report
+/// one. `incomplete` means the codec stopped at its page cap, so `tracks` is a prefix.
 ///
 /// # Errors
 ///
 /// A cache read or parse failure.
 pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
-    let read_at = time::now_iso();
     let Some(value) = cached(cache, "music")? else {
         return Ok(MusicLibrary {
             tracks: Vec::new(),
@@ -1189,9 +1190,14 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
             available_space_mb: None,
             frame_count: 0,
             synced: false,
-            read_at,
+            read_at: String::new(),
+            incomplete: false,
         });
     };
+    let read_at = cache
+        .modified("music")
+        .map(time::local_iso)
+        .unwrap_or_default();
     let read: MusicRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
         area: "music".to_owned(),
         detail: error.to_string(),
@@ -1201,6 +1207,7 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
         frame_count,
         tracks,
         playlists,
+        pages_truncated,
     } = read;
     Ok(MusicLibrary {
         tracks: tracks
@@ -1229,6 +1236,7 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
         frame_count: i64::try_from(frame_count).unwrap_or(i64::MAX),
         synced: true,
         read_at,
+        incomplete: pages_truncated,
     })
 }
 
@@ -1611,6 +1619,8 @@ pub fn model_name(device_name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime};
+
     use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
     use huawei_store::records::{DeviceRecord, SyncOutcome};
     use huawei_store::schema::Database;
@@ -1878,5 +1888,91 @@ mod tests {
         assert_eq!(measured.spo2.avg, Some(97));
         assert_eq!(measured.spo2.min, Some(97));
         assert_eq!(measured.spo2.latest, Some(97));
+    }
+
+    /// Writes a music document and gives it a known modification time.
+    fn write_music_snapshot(cache: &AreaCache, read: &MusicRead, modified: SystemTime) {
+        cache.write("music", read).expect("music cache");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(cache.document_path("music"))
+            .expect("open music document");
+        file.set_modified(modified).expect("set mtime");
+    }
+
+    fn music_snapshot() -> MusicRead {
+        use huawei_proto::codec::music::{MusicCapabilities, Playlist, Track};
+        MusicRead {
+            capabilities: MusicCapabilities {
+                available_space: Some(4_198),
+                format_bits: Some(vec![0x0f]),
+                formats: Some(vec!["mp3".to_owned(), "wav".to_owned()]),
+                max_music_count: Some(100),
+                current_music_count: Some(1),
+            },
+            frame_count: 1,
+            tracks: vec![Track {
+                index: Some(0),
+                title: Some("Glass Harbour".to_owned()),
+                artist: Some("Neon Ferry".to_owned()),
+                file: Some("glass_harbour.mp3".to_owned()),
+            }],
+            playlists: vec![Playlist {
+                id: Some(1),
+                name: Some("Morning".to_owned()),
+                frame_count: Some(2),
+            }],
+            pages_truncated: false,
+        }
+    }
+
+    #[test]
+    fn a_music_snapshot_keeps_its_playlist_tracks_and_real_read_time() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        write_music_snapshot(&cache, &music_snapshot(), modified);
+
+        let library = music_library(&cache).expect("library");
+        assert!(library.synced);
+        assert_eq!(library.tracks.len(), 1);
+        assert_eq!(library.tracks[0].title, "Glass Harbour");
+        assert_eq!(library.tracks[0].file, "glass_harbour.mp3");
+        assert_eq!(library.playlists.len(), 1);
+        assert_eq!(library.playlists[0].name, "Morning");
+        assert_eq!(library.playlists[0].tracks, 2);
+        assert_eq!(library.formats, vec!["mp3", "wav"]);
+        assert_eq!(library.max_tracks, Some(100));
+        assert_eq!(library.available_space_mb, Some(4_198));
+        assert_eq!(library.frame_count, 1);
+        assert!(!library.incomplete);
+        // The snapshot's own write time, not the time this query ran.
+        assert_eq!(library.read_at, time::local_iso(1_700_000_000));
+        assert_ne!(library.read_at, time::now_iso());
+    }
+
+    #[test]
+    fn a_missing_music_document_is_not_an_empty_watch() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let library = music_library(&cache).expect("library");
+        assert!(!library.synced);
+        assert!(library.tracks.is_empty());
+        assert!(library.playlists.is_empty());
+        assert_eq!(library.read_at, "", "no snapshot, no read time");
+        assert!(!library.incomplete);
+    }
+
+    #[test]
+    fn a_capped_music_read_is_reported_as_incomplete() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let mut read = music_snapshot();
+        read.pages_truncated = true;
+        write_music_snapshot(&cache, &read, SystemTime::UNIX_EPOCH);
+
+        let library = music_library(&cache).expect("library");
+        assert!(library.synced);
+        assert!(library.incomplete, "a prefix must not look authoritative");
     }
 }

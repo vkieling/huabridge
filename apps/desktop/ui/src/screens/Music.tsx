@@ -25,6 +25,7 @@ import {
 import {
   EmptyState,
   ErrorBlock,
+  Freshness,
   LoadingBlock,
   LoadingRows,
   PageHeader,
@@ -45,6 +46,14 @@ export function formatSpace(megabytes: number | null): string {
 export default function Music() {
   const { openSync } = useAppActions();
   const music = useQuery({ queryKey: keys.music, queryFn: () => dataSource.music() });
+  const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
+  // The snapshot the last upload followed. It only stops matching when a later music read writes
+  // the cache (a new read time or a different track count), which is what keeps the post-upload
+  // notice honest without opening a second connection.
+  const [uploadedSnapshot, setUploadedSnapshot] = useState<{
+    readAt: string;
+    tracks: number;
+  } | null>(null);
   const now = dataSource.now();
 
   if (music.isPending) {
@@ -77,6 +86,23 @@ export default function Music() {
   }
 
   const library = music.data;
+  const musicStatus = syncStatus.data?.find((row) => row.area === "music");
+  // A failed refresh never replaces the cache, so the snapshot above can be older than it. The
+  // status row is the only place that records the failure; the cache itself only proves a success.
+  const lastReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
+  const lastReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
+  const lastReadMessage =
+    musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
+  const readLabel = library.readAt
+    ? `Read ${formatRelative(library.readAt, now)}`
+    : "Read time unknown";
+  const uploadUnreflected =
+    uploadedSnapshot !== null &&
+    uploadedSnapshot.readAt === library.readAt &&
+    uploadedSnapshot.tracks === library.tracks.length;
+  const incomplete = library.incomplete === true;
+  const rememberUpload = () =>
+    setUploadedSnapshot({ readAt: library.readAt, tracks: library.tracks.length });
 
   if (!library.synced) {
     return (
@@ -84,25 +110,45 @@ export default function Music() {
         <PageHeader
           title="Music"
           subtitle="The music stored on the watch, not the phone's library."
-          freshness={<span className="freshness">Not read yet</span>}
+          freshness={
+            <span className="freshness">{lastReadFailed ? "Last read failed" : "Not read yet"}</span>
+          }
         />
         <div className="section">
           <Panel title="Stored music">
-            <EmptyState
-              title="Music has not been read"
-              action={
-                <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                  Sync music
-                </button>
-              }
-            >
-              The watch's music area has not been synced in this store. Syncing reads the capabilities,
-              playlists and track list; it changes nothing on the watch.
-            </EmptyState>
+            {lastReadFailed ? (
+              <EmptyState
+                title="The music read failed"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                    Try again
+                  </button>
+                }
+              >
+                {lastReadMessage ?? "The watch's music area did not answer."} Nothing was stored, so
+                the list is unknown rather than empty. Reading it changes nothing on the watch.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="Music has not been read"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                    Sync music
+                  </button>
+                }
+              >
+                The watch's music area has not been synced in this store. Syncing reads the
+                capabilities, playlists and track list; it changes nothing on the watch.
+              </EmptyState>
+            )}
           </Panel>
         </div>
         <div className="section">
-          <UploadPanel library={library} />
+          <UploadPanel
+            library={library}
+            staleAfterUpload={false}
+            onUploaded={rememberUpload}
+          />
         </div>
       </>
     );
@@ -116,9 +162,38 @@ export default function Music() {
         title="Music"
         subtitle={`${formatInt(trackCount)} ${trackCount === 1 ? "track" : "tracks"} · ${formatInt(
           library.playlists.length,
-        )} ${library.playlists.length === 1 ? "playlist" : "playlists"} on the watch.`}
-        freshness={<span className="freshness">Read {formatRelative(library.readAt, now)}</span>}
+        )} ${library.playlists.length === 1 ? "playlist" : "playlists"} in this snapshot.`}
+        freshness={<Freshness label={readLabel} onRefresh={() => openSync(["music"])} />}
       />
+
+      {lastReadFailed ? (
+        <div className="section">
+          <div className="notice notice-warning" role="status">
+            <div>
+              <strong>The last music refresh failed.</strong>{" "}
+              {lastReadMessage ? `${lastReadMessage} ` : ""}
+              Showing the snapshot from{" "}
+              {library.readAt ? formatRelative(library.readAt, now) : "an unknown time"}; it can be
+              older than the watch.{" "}
+              <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                Sync music
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {incomplete ? (
+        <div className="section">
+          <div className="notice notice-warning" role="status">
+            <div>
+              <strong>This list may be incomplete.</strong> The watch announced more track pages
+              than this build reads (250 with its expanded music bit, 2000 otherwise), so the tracks
+              below are the first part of its library. A refresh does not raise that cap.
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="section">
         <div className="row cols-2-1">
@@ -174,11 +249,64 @@ export default function Music() {
 
       <div className="section">
         <Panel title="Tracks" note="Titles and file names exactly as the watch reports them.">
+          {uploadUnreflected && trackCount > 0 ? (
+            <div className="notice notice-warning" role="status" style={{ marginBottom: 12 }}>
+              <div>
+                This list predates the last upload, so the new track is not in it yet.{" "}
+                <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                  Sync music
+                </button>
+              </div>
+            </div>
+          ) : null}
           {trackCount === 0 ? (
-            <EmptyState title="No tracks on the watch">
-              The watch's music area answered, and it stores nothing. A playlist can still exist
-              without tracks.
-            </EmptyState>
+            uploadUnreflected ? (
+              <EmptyState
+                title="No tracks in this snapshot yet"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                    Sync music
+                  </button>
+                }
+              >
+                The snapshot above was read before your upload, so it cannot list the new track. Sync
+                the watch's music to read the track list again.
+              </EmptyState>
+            ) : incomplete ? (
+              <EmptyState title="The track list is incomplete">
+                The watch announced more pages than this build reads, so it cannot say the watch is
+                empty. The pages that were read held no tracks.
+              </EmptyState>
+            ) : lastReadFailed ? (
+              <EmptyState
+                title="No tracks in the saved snapshot"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                    Sync music
+                  </button>
+                }
+              >
+                The last music refresh failed, so this saved list is not evidence that the watch is
+                empty. Sync music to read the watch again.
+              </EmptyState>
+            ) : lastReadOk ? (
+              <EmptyState title="No tracks on the watch">
+                The watch's music area answered, and it stores nothing. A playlist can still exist
+                without tracks.
+              </EmptyState>
+            ) : (
+              <EmptyState
+                title="No tracks in this snapshot yet"
+                action={
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                    Sync music
+                  </button>
+                }
+              >
+                The saved snapshot has no tracks, but no successful music read is recorded for it,
+                so it cannot call the watch empty. Sync music to check.
+              </EmptyState>
+            )
           ) : (
             <div className="table-wrap">
               <table className="table">
@@ -216,7 +344,11 @@ export default function Music() {
       </div>
 
       <div className="section">
-        <UploadPanel library={library} />
+        <UploadPanel
+          library={library}
+          staleAfterUpload={uploadUnreflected}
+          onUploaded={rememberUpload}
+        />
       </div>
     </>
   );
@@ -249,7 +381,16 @@ function titleFromName(name: string): string {
  * The picker passes bytes because this app has no Tauri dialog plugin; the file-name argument is
  * the name the watch will store and ask back in `25/09`.
  */
-function UploadPanel({ library }: { library: MusicLibrary }) {
+function UploadPanel({
+  library,
+  staleAfterUpload,
+  onUploaded,
+}: {
+  library: MusicLibrary;
+  staleAfterUpload: boolean;
+  onUploaded: () => void;
+}) {
+  const { openSync } = useAppActions();
   const queryClient = useQueryClient();
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const fileInput = useRef<HTMLInputElement>(null);
@@ -305,6 +446,9 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
         ),
       );
       setResult(outcome);
+      // The upload closed its own connection; do not open another one behind the user's back.
+      // Record the snapshot the list came from so the screen can say it predates this file.
+      onUploaded();
       setChosen(null);
       if (fileInput.current) fileInput.current.value = "";
     } catch (error) {
@@ -454,23 +598,35 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
 
         {result ? (
           <div className="notice notice-accent">
-            {result.metadataSent ? (
-              <div>
-                <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
-                {result.artist}
-                {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
-                {formatInt(result.bytesSent)} bytes transferred.
-                {result.watchFileName !== null && result.watchFileName !== result.fileName ? (
-                  <> The watch lists the file under its own name {result.watchFileName}.</>
-                ) : null}
-              </div>
-            ) : (
-              <div>
-                <strong>Uploaded {result.fileName}.</strong> The watch did not ask for the title
-                and artist, so it keeps its own name for the track.{" "}
-                {formatInt(result.bytesSent)} bytes transferred.
-              </div>
-            )}
+            <div>
+              {result.metadataSent ? (
+                <div>
+                  <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
+                  {result.artist}
+                  {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
+                  {formatInt(result.bytesSent)} bytes transferred.
+                  {result.watchFileName !== null && result.watchFileName !== result.fileName ? (
+                    <> The watch lists the file under its own name {result.watchFileName}.</>
+                  ) : null}
+                </div>
+              ) : (
+                <div>
+                  <strong>Uploaded {result.fileName}.</strong> The watch did not ask for the title
+                  and artist, so it keeps its own name for the track.{" "}
+                  {formatInt(result.bytesSent)} bytes transferred.
+                </div>
+              )}
+              {staleAfterUpload ? (
+                <p className="note-text" style={{ margin: "8px 0 0" }}>
+                  The track list above was read before this upload, so the new track is not in it
+                  yet.{" "}
+                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
+                    Sync music
+                  </button>{" "}
+                  to read the watch again; the upload itself already finished.
+                </p>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

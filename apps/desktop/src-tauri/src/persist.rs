@@ -574,4 +574,45 @@ mod tests {
         assert_eq!(record.name.as_deref(), Some("HUAWEI WATCH FIT 4-EXAMPLE"));
         assert_eq!(record.model.as_deref(), Some("SYA-B19"));
     }
+
+    #[test]
+    fn a_failed_music_read_keeps_the_previous_snapshot() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open_in_memory().expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let previous = serde_json::json!({
+            "capabilities": { "currentMusicCount": 1, "maxMusicCount": 100 },
+            "frameCount": 1,
+            "tracks": [{
+                "index": 0,
+                "title": "Glass Harbour",
+                "artist": "Neon Ferry",
+                "file": "glass_harbour.mp3"
+            }],
+            "playlists": [{ "id": 1, "name": "Morning", "frameCount": 1 }]
+        });
+        cache.write("music", &previous).expect("previous snapshot");
+        let reported_time = cache.modified("music");
+
+        let window = huawei_session::fetch::FetchWindow::new(
+            chrono::Utc::now() - chrono::Duration::days(7),
+            chrono::Utc::now(),
+            2_000,
+        )
+        .expect("window");
+        let mut report = FetchReport::new(&window);
+        report.results.insert(
+            Area::Music.name().to_owned(),
+            AreaOutcome::Error("the watch closed the connection".to_owned()),
+        );
+
+        persist_report(&database, &cache, DEVICE, 1_700_000_100, &report).expect("persist");
+
+        assert_eq!(
+            cache.read("music").expect("read"),
+            Some(previous),
+            "a failed refresh must not overwrite a good snapshot"
+        );
+        assert_eq!(cache.modified("music"), reported_time);
+    }
 }

@@ -54,6 +54,15 @@ This is the music stored **on the watch**, not the phone's library or playback s
 - `25/06`: playlists `81 { 82 { 03 id, 04 name, 05 frameCount } }`. Playlist membership
   (`25/07`) is not fetched: Gadgetbridge syncs it for transfer, not for reading.
 
+In the desktop app, music is not one of the default sync areas: the Music screen offers an explicit
+read-only `Sync music` action (the normal sync ownership, nothing written to the watch). The
+snapshot's `readAt` is the cache document's write time, so a stale list cannot claim it was read
+"just now"; a failed read leaves the previous snapshot in place and the screen reports it as stale
+instead of empty. When `frameCount` exceeds the page cap (250 with expanded bit 122, otherwise
+2000), the list is a prefix and the view-model marks it `incomplete` rather than authoritative. An
+upload does not open a second connection to re-read the list: the screen says the list predates the
+file and offers the same explicit refresh.
+
 The write path (one uploaded file, `28/02`–`28/08` and `25/09`) is in
 [music-upload.md](music-upload.md).
 
