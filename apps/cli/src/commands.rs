@@ -25,7 +25,7 @@ use huawei_session::fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
     fetch_areas,
 };
-use huawei_session::music_upload::{UploadOptions, UploadSessions};
+use huawei_session::music_upload::{UPLOAD_METADATA_WAIT, UploadOptions, UploadSessions};
 use huawei_store::credential_file::FileCredentialStore;
 
 use crate::backend::{Backend, HUAWEI_SERVICE_UUID, find_device, normalize_address};
@@ -663,6 +663,17 @@ pub async fn music_upload(
     );
     result.insert("connections".to_owned(), Value::from(outcome.connections));
     result.insert("restarted".to_owned(), Value::Bool(outcome.restarted));
+    result.insert(
+        "metadataSent".to_owned(),
+        Value::Bool(outcome.metadata_sent),
+    );
+    result.insert(
+        "watchFileName".to_owned(),
+        outcome
+            .watch_file_name
+            .clone()
+            .map_or(Value::Null, Value::String),
+    );
     let transfer = huawei_session::music_upload::TransferProgress {
         sent: outcome.bytes_sent,
         total: size,
@@ -670,15 +681,30 @@ pub async fn music_upload(
     };
     emit(&result, json, || {
         println!("Uploaded {file_name}.");
-        println!(
-            "The watch stored \"{}\" by {}{}.",
-            title,
-            artist,
-            outcome
-                .song_index
-                .map(|index| format!(" as track {index}"))
-                .unwrap_or_default()
-        );
+        if outcome.metadata_sent {
+            println!(
+                "The watch stored \"{}\" by {}{}.",
+                title,
+                artist,
+                outcome
+                    .song_index
+                    .map(|index| format!(" as track {index}"))
+                    .unwrap_or_default()
+            );
+            if let Some(watch_name) = outcome
+                .watch_file_name
+                .as_deref()
+                .filter(|name| *name != file_name)
+            {
+                println!("The watch lists the file under its own name {watch_name}.");
+            }
+        } else {
+            println!(
+                "The watch did not ask for the title and artist within {} s, so it keeps its own \
+                 name for the track.",
+                UPLOAD_METADATA_WAIT.as_secs()
+            );
+        }
         println!(
             "{} bytes in {:.1} s ({:.1} KB/s, {:.1} s wall clock).",
             outcome.bytes_sent,

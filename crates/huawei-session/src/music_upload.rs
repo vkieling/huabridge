@@ -26,6 +26,16 @@
 //! is therefore no single-connection size limit to warn about: the only limits are the watch's free
 //! space and the format check.
 //!
+//! The first live upload (880,266 B, 2026-11-23) completed its transfer and the host closed the
+//! connection as soon as it acknowledged `28/07`; **no `25/09` was received at any point**, and the
+//! watch then stored the track under its own UUID name with that name as title and no artist. The
+//! request is expected after the completion: Gadgetbridge can answer it there because its
+//! connection stays open and `HuaweiMusicManager.currentMusicInfo` outlives the file upload state
+//! (`AsynchronousResponse.handleMusicControls` runs on its own). This loop therefore keeps the
+//! connection open for [`UPLOAD_METADATA_WAIT`] after the `28/07` ack, answers a `25/09` for the
+//! file it announced whatever name the watch reports, and finishes successfully with
+//! `metadata_sent: false` when none arrives. `docs/data/music-upload.md`, "Track metadata".
+//!
 //! A genuine cut, or a link drop, still ends the upload. A live upload runs on one connection
 //! ([`UploadOptions::new`]) because the watch starts an upload over from zero on a reconnect; the
 //! [`UploadSessions`] resume path stays for a watch that keeps partial uploads, and the watch's
@@ -50,6 +60,21 @@ use crate::connect::{AuthenticatedSession, ConnectError};
 
 /// Deadline for one watch-initiated upload step.
 pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the connection stays open after the `28/07` ack, waiting for the `25/09` metadata.
+///
+/// The first live upload (2026-11-23) completed its transfer without any `25/09` and the host closed
+/// at once, so the watch stored the file under its own UUID name with no title or artist. The
+/// request is expected after the completion, where Gadgetbridge can answer it because its
+/// connection stays open; this loop waits this long before it gives up and reports
+/// `metadata_sent: false` (`docs/data/music-upload.md`, "Track metadata").
+pub const UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(10);
+
+/// Hard cap on the metadata wait, so a caller cannot hold the link open indefinitely.
+///
+/// The overall upload deadline ([`UPLOAD_OVERALL_TIMEOUT`]) bounds the wait as well; this cap only
+/// keeps a mistyped option from idling for minutes.
+pub const MAX_UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(30);
 
 /// Deadline for the whole upload, reconnects included.
 pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(600);
@@ -108,6 +133,13 @@ fn parse_stall_ms(raw: Option<&str>) -> Option<Duration> {
     (millis > 0).then(|| Duration::from_millis(millis).min(MAX_UPLOAD_STALL))
 }
 
+/// The metadata wait one upload uses: the option, else the live default, capped.
+fn effective_metadata_wait(option: Option<Duration>) -> Duration {
+    option
+        .unwrap_or(UPLOAD_METADATA_WAIT)
+        .min(MAX_UPLOAD_METADATA_WAIT)
+}
+
 /// How one upload spends its connections.
 ///
 /// The default is the live behaviour: **one** connection with no host-imposed budget, because the
@@ -131,6 +163,13 @@ pub struct UploadOptions {
     /// `28/05`. `None` reads `HUAWEI_FIT_UPLOAD_STALL_MS` once; zero or unset means off, values
     /// above [`MAX_UPLOAD_STALL`] are capped. Never set it for a normal upload.
     pub stall_before_first_chunk: Option<Duration>,
+    /// How long to keep the connection open after the `28/07` ack for the `25/09` metadata.
+    ///
+    /// `None` uses [`UPLOAD_METADATA_WAIT`], which is the live default; zero disables the wait.
+    /// Values above [`MAX_UPLOAD_METADATA_WAIT`] are capped, and the overall upload deadline bounds
+    /// it too. Tests set a short value so the offline gate does not idle; a normal upload never
+    /// sets it.
+    pub metadata_wait: Option<Duration>,
 }
 
 impl UploadOptions {
@@ -147,6 +186,7 @@ impl UploadOptions {
             pause_between_connections: Duration::ZERO,
             max_connections: 1,
             stall_before_first_chunk: None,
+            metadata_wait: None,
         }
     }
 
@@ -178,6 +218,16 @@ impl UploadOptions {
     #[must_use]
     pub const fn with_stall(mut self, stall: Option<Duration>) -> Self {
         self.stall_before_first_chunk = stall;
+        self
+    }
+
+    /// Sets how long the connection stays open after the `28/07` ack for the `25/09` metadata.
+    ///
+    /// `None` uses [`UPLOAD_METADATA_WAIT`]; zero disables the wait, which is only useful in a test
+    /// that must not idle. Values above [`MAX_UPLOAD_METADATA_WAIT`] are capped.
+    #[must_use]
+    pub const fn with_metadata_wait(mut self, wait: Option<Duration>) -> Self {
+        self.metadata_wait = wait;
         self
     }
 }
@@ -384,6 +434,18 @@ pub struct MusicUploadOutcome {
     pub file_id: u8,
     /// Song index the watch assigned, when it asked for metadata.
     pub song_index: Option<u16>,
+    /// True when the host answered the watch's `25/09` with the title and artist.
+    ///
+    /// False means the watch never asked within [`UPLOAD_METADATA_WAIT`], so it stored the track
+    /// with its own defaults: the 2026-11-23 live read listed the file under its own UUID name with
+    /// that name as title and no artist.
+    pub metadata_sent: bool,
+    /// File name in the watch's `25/09` request, when it asked for metadata.
+    ///
+    /// The Fit 4 stores the file under its own UUID name, which can differ from the name the host
+    /// announced in `28/02`; the upload answers either because it has exactly one file in flight
+    /// (`docs/data/music-upload.md`, "Track metadata").
+    pub watch_file_name: Option<String>,
     /// Bytes sent in `28/06` payloads on the last connection.
     pub bytes_sent: u64,
     /// Time the upload took, from the first `28/02` byte to the watch's `28/07`.
@@ -530,14 +592,6 @@ pub enum MusicUploadError {
         file_id: u8,
         /// The watch's error code.
         code: u32,
-    },
-    /// The watch asked for a file name other than the one announced.
-    #[error("The watch asked for metadata for {watch}, not {expected}.")]
-    FileNameMismatch {
-        /// Name in the watch's `25/09` request.
-        watch: String,
-        /// Name the host announced in `28/02`.
-        expected: String,
     },
     /// The watch asked for bytes outside the file, or sent impossible parameters.
     #[error("The watch's upload request is out of range: {0}")]
@@ -771,6 +825,7 @@ pub async fn upload_music<S: UploadSessions>(
     let deadline = Instant::now() + UPLOAD_OVERALL_TIMEOUT;
     // Read the diagnostic stall once for the whole upload, never per connection.
     let stall = effective_stall(options.stall_before_first_chunk);
+    let metadata_wait = effective_metadata_wait(options.metadata_wait);
 
     loop {
         run.connection = run.connection.saturating_add(1);
@@ -807,6 +862,7 @@ pub async fn upload_music<S: UploadSessions>(
             metadata,
             deadline,
             stall,
+            metadata_wait,
             progress,
         )
         .await;
@@ -881,6 +937,7 @@ async fn attempt_connection(
     metadata: &MusicUploadMetadata,
     deadline: Instant,
     stall: Duration,
+    metadata_wait: Duration,
     progress: &mut (dyn FnMut(UploadProgress) + Send),
 ) -> Result<MusicUploadOutcome, ConnectionEnd> {
     let mut budget = match conn_deadline {
@@ -903,6 +960,7 @@ async fn attempt_connection(
     let mut file_id: Option<u8> = None;
     let mut params: Option<UploadParams> = None;
     let mut song_index: Option<u16> = None;
+    let mut watch_file_name: Option<String> = None;
     let mut skipped = 0_usize;
     let mut saw_first_chunk = false;
 
@@ -1107,24 +1165,11 @@ async fn attempt_connection(
             (music_upload::SERVICE_MUSIC, music_upload::COMMAND_MUSIC_FILE_INFO) => {
                 let request = music_upload::parse_music_file_info_request(&message.payload)
                     .map_err(|error| state.stopped(error.to_string(), run))?;
-                if request.file_name != metadata.file_name {
-                    return Err(MusicUploadError::FileNameMismatch {
-                        watch: request.file_name,
-                        expected: metadata.file_name.clone(),
-                    }
-                    .into());
-                }
-                song_index = Some(request.song_index);
-                let response = music_upload::music_metadata_response(
-                    request.song_index,
-                    &metadata.title,
-                    &metadata.artist,
-                );
-                session
-                    .send(response.service, response.command, &response.payload)
+                answer_metadata(session, run, &mut tally, metadata, &request)
                     .await
                     .map_err(|error| state.failure(error, run))?;
-                tally.sent();
+                song_index = Some(request.song_index);
+                watch_file_name = Some(request.file_name.clone());
                 progress(state.event(run, UploadStage::Metadata));
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_RESULT) => {
@@ -1140,6 +1185,36 @@ async fn attempt_connection(
                     .await
                     .map_err(|error| state.failure(error, run))?;
                 tally.sent();
+                // The Fit 4 asks for the track's title and artist after it acknowledged the
+                // completed file, not before it: the 2026-11-23 live run closed the connection
+                // right after this ack and never received a `25/09`, so the watch stored the file
+                // under its own UUID name with no artist. Gadgetbridge keeps its connection open
+                // and answers whenever the request comes, so wait a bounded time for it.
+                if song_index.is_none() {
+                    state.step = UploadStep::Metadata;
+                    let wait =
+                        metadata_wait.min(deadline.saturating_duration_since(Instant::now()));
+                    if !wait.is_zero() {
+                        let seen = await_metadata(
+                            session,
+                            run,
+                            &mut tally,
+                            &mut skipped,
+                            metadata,
+                            wait,
+                            &mut song_index,
+                            &mut watch_file_name,
+                            progress,
+                        )
+                        .await;
+                        tracing::debug!(
+                            connection = run.connection,
+                            wait_ms = wait.as_millis(),
+                            answered = seen,
+                            "waiting for the track metadata request after completion"
+                        );
+                    }
+                }
                 progress(UploadProgress {
                     sent: run.total,
                     total: run.total,
@@ -1154,6 +1229,8 @@ async fn attempt_connection(
                     artist: metadata.artist.clone(),
                     file_id: id,
                     song_index,
+                    metadata_sent: song_index.is_some(),
+                    watch_file_name,
                     bytes_sent: state.sent,
                     elapsed: run.elapsed(),
                     connections: run.connection,
@@ -1199,6 +1276,126 @@ async fn attempt_connection(
                         limit: MAX_SKIPPED_PUSHES,
                     }
                     .into());
+                }
+                session.channel_mut().record_ignored_push(service, command);
+            }
+        }
+    }
+}
+
+/// Sends the watch the title and artist for the track it asked about (`25/09`).
+///
+/// Port of `HuaweiMusicManager.uploadMusicInfo` and
+/// `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoResponse`; Gadgetbridge replies only when
+/// the request's file name equals `currentMusicInfo.getFileName()`, the name it announced in
+/// `28/02` (`HuaweiMusicManager.java:61-74`). The Fit 4 stored the uploaded file under its own UUID
+/// name (`fetch music`, 2026-11-23), and a strict match would then leave the upload without
+/// metadata; this host always has exactly one upload in flight (one file per session, announced
+/// once per connection), so a `25/09` can only be about that file. The name is therefore recorded
+/// and logged, not enforced — see `docs/data/music-upload.md`, "Track metadata".
+async fn answer_metadata(
+    session: &mut AuthenticatedSession,
+    run: &UploadRun,
+    tally: &mut ConnectionTally,
+    metadata: &MusicUploadMetadata,
+    request: &music_upload::MusicFileInfoRequest,
+) -> Result<(), ChannelError> {
+    if request.file_name != metadata.file_name {
+        tracing::debug!(
+            connection = run.connection,
+            announced_len = metadata.file_name.len(),
+            watch_len = request.file_name.len(),
+            "the watch reports another name for the uploaded file; answering the only upload in flight"
+        );
+    }
+    let response = music_upload::music_metadata_response(
+        request.song_index,
+        &metadata.title,
+        &metadata.artist,
+    );
+    session
+        .send(response.service, response.command, &response.payload)
+        .await?;
+    tally.sent();
+    Ok(())
+}
+
+/// Waits up to `wait` for the watch's `25/09` after the `28/07` ack, and answers it.
+///
+/// Answers the metadata for the one file this connection announced, skips unsolicited pushes the
+/// same way the main loop does (the Fit 4 keeps pushing `37/01`), and returns `true` once the
+/// request was answered. Nothing here fails the upload: the watch has already acknowledged the
+/// completed file, so a link that ends, a malformed request or a flood only means the title and
+/// artist were not sent, which the outcome reports as `metadata_sent: false`.
+#[allow(clippy::too_many_arguments)]
+async fn await_metadata(
+    session: &mut AuthenticatedSession,
+    run: &UploadRun,
+    tally: &mut ConnectionTally,
+    skipped: &mut usize,
+    metadata: &MusicUploadMetadata,
+    wait: Duration,
+    song_index: &mut Option<u16>,
+    watch_file_name: &mut Option<String>,
+    progress: &mut (dyn FnMut(UploadProgress) + Send),
+) -> bool {
+    let until = Instant::now() + wait;
+    loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        let message = match session.channel_mut().read_message(remaining).await {
+            Ok(message) => message,
+            Err(error) => {
+                tracing::debug!(
+                    connection = run.connection,
+                    reason = %error,
+                    "the link ended before the watch asked for the track metadata"
+                );
+                return false;
+            }
+        };
+        tally.received();
+        match (message.service, message.command) {
+            (music_upload::SERVICE_MUSIC, music_upload::COMMAND_MUSIC_FILE_INFO) => {
+                let Ok(request) = music_upload::parse_music_file_info_request(&message.payload)
+                else {
+                    tracing::debug!(
+                        connection = run.connection,
+                        "the track metadata request could not be read"
+                    );
+                    return false;
+                };
+                if let Err(error) = answer_metadata(session, run, tally, metadata, &request).await {
+                    tracing::debug!(
+                        connection = run.connection,
+                        reason = %error,
+                        "the track metadata answer could not be sent"
+                    );
+                    return false;
+                }
+                *song_index = Some(request.song_index);
+                *watch_file_name = Some(request.file_name);
+                progress(UploadProgress {
+                    sent: run.total,
+                    total: run.total,
+                    stage: UploadStage::Metadata,
+                    elapsed: run.elapsed(),
+                    connection: run.connection,
+                    restarted: run.restarted,
+                });
+                return true;
+            }
+            (service, command) => {
+                *skipped += 1;
+                if *skipped > MAX_SKIPPED_PUSHES {
+                    tracing::debug!(
+                        connection = run.connection,
+                        limit = MAX_SKIPPED_PUSHES,
+                        "stopped waiting for the track metadata after too many unsolicited messages"
+                    );
+                    return false;
                 }
                 session.channel_mut().record_ignored_push(service, command);
             }
@@ -1521,12 +1718,40 @@ mod tests {
         assert_eq!(options.session_budget, None);
         assert_eq!(options.pause_between_connections, Duration::ZERO);
         assert_eq!(options.stall_before_first_chunk, None);
+        assert_eq!(
+            options.metadata_wait, None,
+            "None means the live metadata wait"
+        );
+        // The live wait is bounded, so a watch that never asks cannot hold the link open.
+        assert_eq!(
+            effective_metadata_wait(options.metadata_wait),
+            UPLOAD_METADATA_WAIT
+        );
+        assert_eq!(UPLOAD_METADATA_WAIT, Duration::from_secs(10));
         // Resume stays possible, but only when a caller asks for it.
         let resume = options
             .with_max_connections(MAX_UPLOAD_CONNECTIONS)
             .with_session_budget(Some(LIVE_UPLOAD_BUDGET));
         assert_eq!(resume.max_connections, MAX_UPLOAD_CONNECTIONS);
         assert_eq!(resume.session_budget, Some(LIVE_UPLOAD_BUDGET));
+    }
+
+    #[test]
+    fn the_metadata_wait_is_bounded_and_tests_can_shorten_it() {
+        let short = Duration::from_millis(150);
+        let options = UploadOptions::new().with_metadata_wait(Some(short));
+        assert_eq!(effective_metadata_wait(options.metadata_wait), short);
+        // Zero disables the wait, which is how a test proves only the recorded events.
+        assert_eq!(
+            effective_metadata_wait(Some(Duration::ZERO)),
+            Duration::ZERO
+        );
+        // A mistyped value cannot hold the link open for minutes.
+        assert_eq!(
+            effective_metadata_wait(Some(Duration::from_secs(600))),
+            MAX_UPLOAD_METADATA_WAIT
+        );
+        assert_eq!(MAX_UPLOAD_METADATA_WAIT, Duration::from_secs(30));
     }
 
     #[test]

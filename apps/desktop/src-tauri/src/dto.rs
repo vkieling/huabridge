@@ -721,6 +721,10 @@ pub struct MusicUploadResult {
     /// Song index the watch assigned, when it asked for metadata.
     #[specta(type = Option<specta_typescript::Number>)]
     pub song_index: Option<u32>,
+    /// True when the watch asked for the title and artist and the host answered.
+    pub metadata_sent: bool,
+    /// File name in the watch's `25/09` request, when it asked; the Fit 4 uses its own UUID name.
+    pub watch_file_name: Option<String>,
     /// Bytes sent.
     #[specta(type = specta_typescript::Number)]
     pub bytes_sent: u32,

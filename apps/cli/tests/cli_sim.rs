@@ -775,9 +775,11 @@ fn music_upload_sends_a_track_to_the_virtual_watch() {
             "elapsedMs",
             "fileId",
             "fileName",
+            "metadataSent",
             "restarted",
             "songIndex",
-            "title"
+            "title",
+            "watchFileName"
         ]
     );
     assert_eq!(value["connections"], 1);
@@ -787,6 +789,14 @@ fn music_upload_sends_a_track_to_the_virtual_watch() {
     assert_eq!(value["artist"], "Neon Ferry");
     assert_eq!(value["bytesSent"], 4_096);
     assert_eq!(value["songIndex"], 1);
+    assert_eq!(
+        value["metadataSent"], true,
+        "the watch asked for the title and artist after the completion"
+    );
+    assert_eq!(
+        value["watchFileName"], "3f6c1f9e-0000-4000-8000-000000000001.mp3",
+        "the simulated watch reports the UUID name it stored the file under"
+    );
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

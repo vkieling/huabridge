@@ -126,6 +126,8 @@ describe("withWatchWrite", () => {
         artist: "Neon Ferry",
         fileId: 1,
         songIndex: 1,
+        metadataSent: true,
+        watchFileName: "glass_harbour.mp3",
         bytesSent: 4_096,
       }),
     );

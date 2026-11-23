@@ -25,7 +25,8 @@ use super::{
 };
 use crate::dataset::SimDataset;
 use crate::engine::{
-    DataSyncConfigModel, MainDeviceModel, UploadCutoff, UploadResume, UploadResumeMode,
+    DataSyncConfigModel, MainDeviceModel, MusicMetadataTiming, MusicStoredName, UploadCutoff,
+    UploadResume, UploadResumeMode,
 };
 use crate::{Responder, SimContext};
 
@@ -116,6 +117,18 @@ pub const UPLOAD_CUTOFF_CODE: u32 = 0x0001_86a4;
 /// Frames in the cut-off burst; the live trace showed 15.
 pub const UPLOAD_CUTOFF_FRAMES: usize = 15;
 
+/// UUID name the virtual watch stores an uploaded file under, and reports in `25/09` tag `02`.
+///
+/// The 2026-11-23 live read listed the uploaded track as `file = <uuid>.mp3` although the host had
+/// announced `sample-55s.mp3`, so a watch may report a name the host never sent. Obviously fake and
+/// deterministic so tests can compare it.
+pub const UPLOAD_STORED_NAME: &str = "3f6c1f9e-0000-4000-8000-000000000001.mp3";
+/// Artist the virtual watch keeps for a track it stored without metadata.
+///
+/// Matches the live read's "unknown" artist; the watch fills its own default when the host never
+/// sent `25/09` (`docs/data/music-upload.md`, "Track metadata").
+pub const UPLOAD_UNKNOWN_ARTIST: &str = "unknown";
+
 /// `28/06` sub-header: file id, packet index, 32-bit offset.
 const CHUNK_HEADER_LEN: usize = 6;
 
@@ -135,6 +148,10 @@ pub struct OtherResponder {
     cutoff: Option<UploadCutoff>,
     /// What a second `28/02` for a cut upload does, and where the bytes are kept.
     resume: Option<UploadResume>,
+    /// When this watch asks for the track metadata (`25/09`).
+    metadata_timing: MusicMetadataTiming,
+    /// What this watch calls the file it stored.
+    stored_name: MusicStoredName,
     /// Main-device model: an upload window that closes unless the declaration arrived.
     main_device_window: Option<u32>,
     /// Set once the host sent `01/3e` with relationship `1` on this connection.
@@ -149,6 +166,8 @@ pub struct OtherResponder {
 #[derive(Debug, Clone)]
 struct UploadState {
     file_name: String,
+    /// What the watch calls the stored file, and reports in `25/09` tag `02`.
+    stored_name: String,
     declared_size: u32,
     file_id: u8,
     expected_hash: Option<[u8; 32]>,
@@ -156,6 +175,10 @@ struct UploadState {
     title: Option<String>,
     artist: Option<String>,
     song_index: Option<u16>,
+    /// When this watch asks for the metadata, and whether it already did.
+    timing: MusicMetadataTiming,
+    /// Set once the `25/09` request went out after the completion, so the answer records the track.
+    awaiting_metadata: bool,
     /// Set once this connection sent its cut-off burst; later `28` requests get no reply.
     stalled: bool,
     /// Bytes already stored when this connection announced the file.
@@ -167,9 +190,11 @@ struct UploadState {
 pub struct UploadedMusic {
     /// File name from `28/02`.
     pub file_name: String,
-    /// Title from `25/09`.
+    /// File name the watch stored it under, from `25/09` tag `02`.
+    pub stored_name: String,
+    /// Title from `25/09`, or the watch's own default (the stored name's stem).
     pub title: String,
-    /// Artist from `25/09`.
+    /// Artist from `25/09`, or [`UPLOAD_UNKNOWN_ARTIST`].
     pub artist: String,
     /// Size from `28/02`.
     pub declared_size: u32,
@@ -177,8 +202,8 @@ pub struct UploadedMusic {
     pub expected_hash: [u8; 32],
     /// Bytes received in `28/06` payloads.
     pub bytes: Vec<u8>,
-    /// Song index from `25/09`.
-    pub song_index: u16,
+    /// Song index from `25/09`, `None` when the watch never asked for metadata.
+    pub song_index: Option<u16>,
 }
 
 impl OtherResponder {
@@ -191,6 +216,8 @@ impl OtherResponder {
             uploaded: None,
             cutoff: None,
             resume: None,
+            metadata_timing: MusicMetadataTiming::default(),
+            stored_name: MusicStoredName::default(),
             main_device_window: None,
             main_device_declared: false,
             datasync_window: None,
@@ -207,6 +234,19 @@ impl OtherResponder {
     ) -> Self {
         self.cutoff = cutoff;
         self.resume = resume;
+        self
+    }
+
+    /// Sets when this watch asks for the track metadata and what it calls the stored file
+    /// ([`MusicMetadataTiming`], [`MusicStoredName`]).
+    #[must_use]
+    pub const fn with_music_metadata(
+        mut self,
+        timing: MusicMetadataTiming,
+        stored_name: MusicStoredName,
+    ) -> Self {
+        self.metadata_timing = timing;
+        self.stored_name = stored_name;
         self
     }
 
@@ -415,19 +455,18 @@ impl OtherResponder {
     /// Answers one `28` message from the watch's side, with every follow-up the request triggers.
     ///
     /// The order follows Gadgetbridge's asynchronous handlers: a file info creates the upload and
-    /// asks for the hash, the hash reply triggers the metadata request and the consult, the
-    /// consult ack triggers the first chunk request, each chunk triggers the next request until the
-    /// file is complete, and completion is followed by the watch's `28/07`.
+    /// asks for the hash, the hash reply triggers the consult (and the metadata request when the
+    /// armed timing asks for it early), the consult ack triggers the first chunk request, each
+    /// chunk triggers the next request until the file is complete, and the completion is followed
+    /// by the watch's `28/07`. The metadata request (`25/09`) comes after the host's `28/07` ack by
+    /// default, which is what the 2026-11-23 live run showed it needed.
     fn upload_step(&mut self, request: &Message) -> Vec<Message> {
         match request.command {
             0x02 => self.upload_file_info(request),
             0x03 => self.upload_hash(request),
             0x04 => self.upload_consult_ack(request),
             0x06 => self.upload_chunk(request),
-            0x07 => {
-                self.upload = None;
-                Vec::new()
-            }
+            0x07 => self.upload_result(),
             _ => vec![upload_error(0)],
         }
     }
@@ -476,8 +515,13 @@ impl OtherResponder {
         let mut bytes = stored;
         bytes.truncate(declared_size as usize);
         let bytes_len = bytes.len();
+        let stored_name = match self.stored_name {
+            MusicStoredName::Announced => file_name.clone(),
+            MusicStoredName::Uuid => UPLOAD_STORED_NAME.to_owned(),
+        };
         self.upload = Some(UploadState {
             file_name: file_name.clone(),
+            stored_name,
             declared_size,
             file_id: UPLOAD_FILE_ID,
             expected_hash: None,
@@ -485,6 +529,8 @@ impl OtherResponder {
             title: None,
             artist: None,
             song_index: None,
+            timing: self.metadata_timing,
+            awaiting_metadata: false,
             stalled: false,
             connection_start: bytes_len,
         });
@@ -502,7 +548,8 @@ impl OtherResponder {
         ]
     }
 
-    /// `28/03`: store the hash, ask for the metadata and send the consult parameters.
+    /// `28/03`: store the hash, send the consult parameters and, when the armed timing asks before
+    /// the completion, the metadata request.
     fn upload_hash(&mut self, request: &Message) -> Vec<Message> {
         let Some(tlv) = request_tlv(request) else {
             return vec![upload_error(0)];
@@ -517,34 +564,28 @@ impl OtherResponder {
             return vec![upload_error(0)];
         };
         upload.expected_hash = Some(hash);
-        let file_name = upload.file_name.clone();
-        vec![
-            Message::new(
-                0x25,
-                0x09,
-                Tlv::encode(&[
-                    TlvField::new(0x01, be16(UPLOAD_SONG_INDEX)),
-                    TlvField::new(0x02, file_name.into_bytes()),
-                ]),
-            ),
-            Message::new(
-                0x28,
-                0x04,
-                Tlv::encode(&[
-                    TlvField::new(0x01, vec![UPLOAD_FILE_ID]),
-                    TlvField::new(0x02, UPLOAD_PROTOCOL_VERSION.as_bytes().to_vec()),
-                    TlvField::new(0x03, be32(0)),
-                    TlvField::new(0x04, be32(0)),
-                    TlvField::new(0x05, be32(UPLOAD_UNIT_SIZE)),
-                    TlvField::new(0x06, be32(UPLOAD_MAX_APPLY_DATA_SIZE)),
-                    TlvField::new(0x07, be32(UPLOAD_INTERVAL)),
-                    TlvField::new(
-                        0x08,
-                        be32(u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX)),
-                    ),
-                ]),
-            ),
-        ]
+        let mut replies = Vec::new();
+        if upload.timing == MusicMetadataTiming::BeforeCompletion {
+            replies.push(music_metadata_request(&upload.stored_name));
+        }
+        replies.push(Message::new(
+            0x28,
+            0x04,
+            Tlv::encode(&[
+                TlvField::new(0x01, vec![UPLOAD_FILE_ID]),
+                TlvField::new(0x02, UPLOAD_PROTOCOL_VERSION.as_bytes().to_vec()),
+                TlvField::new(0x03, be32(0)),
+                TlvField::new(0x04, be32(0)),
+                TlvField::new(0x05, be32(UPLOAD_UNIT_SIZE)),
+                TlvField::new(0x06, be32(UPLOAD_MAX_APPLY_DATA_SIZE)),
+                TlvField::new(0x07, be32(UPLOAD_INTERVAL)),
+                TlvField::new(
+                    0x08,
+                    be32(u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX)),
+                ),
+            ]),
+        ));
+        replies
     }
 
     /// `28/04`: the host's consult ack; ask for the first chunk.
@@ -665,29 +706,54 @@ impl OtherResponder {
         if sha256(&upload.bytes) != expected {
             return vec![upload_error(upload.file_id)];
         }
-        let Some(title) = upload.title.clone() else {
-            return vec![upload_error(upload.file_id)];
-        };
-        let Some(artist) = upload.artist.clone() else {
-            return vec![upload_error(upload.file_id)];
-        };
-        let Some(song_index) = upload.song_index else {
-            return vec![upload_error(upload.file_id)];
-        };
         if let Some(resume) = self.resume.as_ref() {
             // A finished file is no longer a partial upload.
             resume.carry.clear();
         }
+        vec![Message::new(0x28, 0x07, Tlv::encode(&[]))]
+    }
+
+    /// `28/07`: the host acknowledged the completed file.
+    ///
+    /// A watch that asks after completion sends its `25/09` here and keeps the upload state until
+    /// the answer arrives; one that asked earlier (or never asks) records the track now.
+    fn upload_result(&mut self) -> Vec<Message> {
+        let Some(upload) = self.upload.as_mut() else {
+            return Vec::new();
+        };
+        if upload.timing == MusicMetadataTiming::AfterCompletion {
+            upload.awaiting_metadata = true;
+            return vec![music_metadata_request(&upload.stored_name)];
+        }
+        self.finish_upload();
+        Vec::new()
+    }
+
+    /// Records the uploaded track and forgets the in-flight upload.
+    ///
+    /// A track the host never sent metadata for keeps the watch's own defaults: the stored name
+    /// without its extension as title and [`UPLOAD_UNKNOWN_ARTIST`] as artist, which is what the
+    /// 2026-11-23 live read showed (`title = <uuid>`, `artist = <unknown>`).
+    fn finish_upload(&mut self) {
+        let Some(upload) = self.upload.take() else {
+            return;
+        };
+        let title = upload
+            .title
+            .unwrap_or_else(|| name_without_extension(&upload.stored_name));
+        let artist = upload
+            .artist
+            .unwrap_or_else(|| UPLOAD_UNKNOWN_ARTIST.to_owned());
         self.uploaded = Some(UploadedMusic {
-            file_name: upload.file_name.clone(),
+            file_name: upload.file_name,
+            stored_name: upload.stored_name,
             title,
             artist,
             declared_size: upload.declared_size,
-            expected_hash: expected,
-            bytes: upload.bytes.clone(),
-            song_index,
+            expected_hash: upload.expected_hash.unwrap_or_default(),
+            bytes: upload.bytes,
+            song_index: upload.song_index,
         });
-        vec![Message::new(0x28, 0x07, Tlv::encode(&[]))]
     }
 
     /// `25/09`: store the title and artist the host sends.
@@ -710,6 +776,9 @@ impl OtherResponder {
             .first(0x04)
             .and_then(|value| std::str::from_utf8(value).ok())
             .map(str::to_owned);
+        if upload.awaiting_metadata {
+            self.finish_upload();
+        }
         Vec::new()
     }
 
@@ -757,6 +826,29 @@ fn next_chunk_request(sent: u32, remaining: u32) -> Message {
             TlvField::new(0x03, be32(remaining.min(UPLOAD_CHUNK_SIZE))),
         ]),
     )
+}
+
+/// `25/09`: the watch asks for the title and artist of the file it stored.
+///
+/// Port of `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoRequest`: tag `01` is the song
+/// index, tag `02` the name the watch stored the file under.
+fn music_metadata_request(stored_name: &str) -> Message {
+    Message::new(
+        0x25,
+        0x09,
+        Tlv::encode(&[
+            TlvField::new(0x01, be16(UPLOAD_SONG_INDEX)),
+            TlvField::new(0x02, stored_name.as_bytes().to_vec()),
+        ]),
+    )
+}
+
+/// The part of a file name before its last dot, or the whole name.
+fn name_without_extension(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => stem.to_owned(),
+        _ => name.to_owned(),
+    }
 }
 
 /// `28/08`: the synthetic watch's error report.
@@ -1001,8 +1093,9 @@ mod tests {
 
     /// Drives the four upload steps that precede the first chunk.
     ///
-    /// Returns the `28/03` reply batch (metadata request plus the `28/04` consult) and the`28/04`
-    /// acknowledgement's reply, which is the first `28/05` chunk request.
+    /// Returns the `28/03` reply batch (the `28/04` consult, or the `25/09` metadata request plus
+    /// the consult when the watch asks early) and the `28/04` acknowledgement's reply, which is the
+    /// first `28/05` chunk request.
     fn announce(
         responder: &mut OtherResponder,
         context: &mut SimContext,
