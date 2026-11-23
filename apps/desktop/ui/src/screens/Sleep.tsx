@@ -38,7 +38,7 @@ import {
 
 export default function Sleep() {
   const params = useParams();
-  const { openSync } = useAppActions();
+  const { openSync, syncBusy } = useAppActions();
   const nights = useQuery({ queryKey: keys.nights(30), queryFn: () => dataSource.sleepNights(30) });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const filesStatus = syncStatus.data?.find((row) => row.area === "files");
@@ -84,7 +84,12 @@ export default function Sleep() {
             recordedNights > 0 && filesNeverSynced ? (
               <span>
                 Detailed nights come from the watch&rsquo;s files area, which has not been synced.{" "}
-                <button type="button" className="btn btn-sm" onClick={() => openSync(["files"])}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => openSync(["files"])}
+                  disabled={syncBusy}
+                >
                   Sync files
                 </button>
               </span>
@@ -100,7 +105,12 @@ export default function Sleep() {
               <EmptyState
                 title="No sleep records yet"
                 action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["files"])}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openSync(["files"])}
+                    disabled={syncBusy}
+                  >
                     Sync files
                   </button>
                 }
@@ -112,7 +122,12 @@ export default function Sleep() {
               <EmptyState
                 title="No nights recorded"
                 action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync()}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openSync()}
+                    disabled={syncBusy}
+                  >
                     Sync the watch
                   </button>
                 }

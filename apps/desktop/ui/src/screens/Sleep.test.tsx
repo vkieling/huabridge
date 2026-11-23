@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
+import { AppActionsContext } from "../app-context";
 import type { AreaSyncStatus, SleepNight } from "../data/types";
 import { keys } from "../lib/keys";
 import Sleep from "./Sleep";
@@ -47,7 +48,7 @@ function night(date: string): SleepNight {
   };
 }
 
-function render(status: AreaSyncStatus, nights: SleepNight[]): string {
+function render(status: AreaSyncStatus, nights: SleepNight[], busy = false): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -56,7 +57,9 @@ function render(status: AreaSyncStatus, nights: SleepNight[]): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/sleep"]}>
-        <Sleep />
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy }}>
+          <Sleep />
+        </AppActionsContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -83,5 +86,13 @@ describe("Sleep empty state", () => {
 
     expect(markup).toContain("the latest is 12 Jun 2026");
     expect(markup).toContain("1 night on record");
+  });
+
+  it("disables its sync controls while the shell's sync is running", () => {
+    const files = render(filesStatus(null), [], true);
+    const nights = render(filesStatus("ok"), [], true);
+
+    expect(files).toMatch(/<button[^>]*disabled[^>]*>Sync files<\/button>/);
+    expect(nights).toMatch(/<button[^>]*disabled[^>]*>Sync the watch<\/button>/);
   });
 });

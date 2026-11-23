@@ -246,12 +246,15 @@ export function Freshness({
   onRefresh,
   refreshLabel = "Refresh this screen",
   refreshText,
+  disabled = false,
 }: {
   label: string;
   onRefresh?: () => void;
   refreshLabel?: string;
   /** Opt-in visible button text; when absent the control stays the icon-only button. */
   refreshText?: string;
+  /** Disabled while the shell's one sync runs, so a screen cannot start a second read. */
+  disabled?: boolean;
 }) {
   return (
     <div className="freshness">
@@ -263,11 +266,18 @@ export function Freshness({
             className="btn btn-sm"
             aria-label={refreshLabel}
             onClick={onRefresh}
+            disabled={disabled}
           >
             {refreshText}
           </button>
         ) : (
-          <button type="button" className="icon-button" aria-label={refreshLabel} onClick={onRefresh}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={refreshLabel}
+            onClick={onRefresh}
+            disabled={disabled}
+          >
             <IconRefresh />
           </button>
         )

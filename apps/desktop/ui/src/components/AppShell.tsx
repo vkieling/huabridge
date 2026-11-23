@@ -7,21 +7,18 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
 import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
-import {
-  connectionStatusDetail,
-  connectionStatusLabel,
-} from "../lib/connection";
-import { watchDisplayName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { startWatchReadSession } from "../lib/refresh";
 import type { WatchReadSession } from "../lib/refresh";
+import { claimSyncStart, releaseSyncStart } from "../lib/sync-guard";
+import { syncStatusView } from "../lib/sync-status";
 import { useTheme } from "../lib/theme";
 import {
   BrandMark,
@@ -40,6 +37,7 @@ import {
   IconWatch,
   IconWorkouts,
 } from "./icons";
+import { ConnectionPill } from "./ConnectionPill";
 import { SyncDialog } from "./SyncDialog";
 import { Pill } from "./ui";
 import { WatchIdentity } from "./WatchIdentity";
@@ -144,8 +142,17 @@ export default function AppShell() {
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [run, setRun] = useState<SyncRun | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [session, setSession] = useState<WatchReadSession | null>(null);
+  // The one authoritative busy state: set synchronously with the guard below and cleared only
+  // after the run settled and its final refresh finished. It is deliberately not derived from the
+  // link snapshot (a sync may run with the link idle) or from the dialog being open (a run can
+  // continue in the background).
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  // State updates land on the next render; the refs make double clicks in one tick harmless and
+  // keep a second cancel from stacking while the first is already closing the session.
+  const syncRef = useRef(false);
+  const cancelRequestedRef = useRef(false);
+  const cancellingRef = useRef(false);
 
   const connection = useQuery({
     queryKey: keys.connection,
@@ -174,57 +181,82 @@ export default function AppShell() {
     }
   }, [location.pathname, location.search, location.hash]);
 
-  useEffect(
-    () =>
-      dataSource.onSyncProgress((next) => {
-        setProgress(next);
-        session?.observe(next);
-      }),
-    [session],
-  );
+  useEffect(() => dataSource.onSyncProgress((next) => setProgress(next)), []);
 
   const link = connection.data;
   const now = dataSource.now();
-  const statusLabel = connectionStatusLabel(link);
-  const statusDetail = connectionStatusDetail(link, now);
+  const syncStatus = syncStatusView({
+    busy: syncBusy,
+    cancelling,
+    progress,
+    run,
+    error: syncError,
+    last: link?.lastSync,
+    now,
+  });
 
   async function startSync(areas: AreaId[]) {
-    const request = syncRequestFor(link, areas);
-    if (!request) {
-      // No watch has been chosen yet; the Connect screen lists the paired devices and explains the
-      // first read. Never fall back to a fixture id here.
-      setSyncOpen(false);
-      setSyncError(null);
-      navigate("/connect");
-      return;
-    }
-    setProgress(null);
-    setRun(null);
-    setSyncError(null);
-    setSyncOpen(true);
-    setSyncing(true);
+    // Claimed before the first `await`, so a second click in the same tick cannot also start.
+    if (!claimSyncStart(syncRef)) return;
     try {
-      const result = await startSyncWithRefresh(request, {
-        queryClient,
-        start: (next) => dataSource.startSync(next),
-        onSession: (next) => setSession(next),
-      });
-      setRun(result);
-    } catch (error) {
-      setSyncError(errorMessage(error));
+      const request = syncRequestFor(link, areas);
+      if (!request) {
+        // No watch has been chosen yet; the Connect screen lists the paired devices and explains
+        // the first read. Never fall back to a fixture id here.
+        setSyncOpen(false);
+        setSyncError(null);
+        navigate("/connect");
+        return;
+      }
+      cancelRequestedRef.current = false;
+      cancellingRef.current = false;
+      setCancelling(false);
+      setProgress(null);
+      setRun(null);
+      setSyncError(null);
+      setSyncOpen(true);
+      setSyncBusy(true);
+      try {
+        const result = await startSyncWithRefresh(request, {
+          queryClient,
+          start: (next) => dataSource.startSync(next),
+        });
+        setRun(result);
+      } catch (error) {
+        setSyncError(errorMessage(error));
+      }
     } finally {
-      setSyncing(false);
+      // `startSyncWithRefresh` has already awaited the final refresh in its own `finally`.
+      const closeAfterCancel = cancelRequestedRef.current;
+      cancelRequestedRef.current = false;
+      cancellingRef.current = false;
+      releaseSyncStart(syncRef);
+      setSyncBusy(false);
+      setCancelling(false);
+      if (closeAfterCancel) setSyncOpen(false);
     }
+  }
+
+  function cancelSync() {
+    // A cancel is a request, not the end of the run: the link and the final refresh still have to
+    // close, so busy stays set until `startSync`'s `finally` above.
+    if (!syncRef.current || cancellingRef.current) return;
+    cancelRequestedRef.current = true;
+    cancellingRef.current = true;
+    setCancelling(true);
+    void dataSource.cancelSync().catch(() => undefined);
   }
 
   const actions = useMemo<AppActions>(
     () => ({
+      syncBusy,
       openSync: (areas?: AreaId[]) => {
+        if (syncRef.current) return;
         void startSync(areas ?? DEFAULT_SYNC_AREAS);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [link?.deviceId, navigate],
+    [syncBusy, link?.deviceId, navigate],
   );
 
   const nav = (
@@ -272,7 +304,7 @@ export default function AppShell() {
                 <Pill tone="accent">Demo data</Pill>
               </Link>
             ) : null}
-            <WatchIdentity link={link} now={now} />
+            <WatchIdentity link={link} now={now} sync={syncStatus} />
             <p className="sidebar-note">
               {demoOn
                 ? "Synthetic data from the simulator · no watch is contacted."
@@ -294,13 +326,7 @@ export default function AppShell() {
             <span className="topbar-title">{screenTitle}</span>
             <span className="topbar-spacer" />
             <div className="topbar-group">
-              <span className="connection-pill" title={statusDetail}>
-                <span className="device-dot" data-phase={link?.phase ?? "disconnected"} aria-hidden />
-                <span className="connection-label">{statusLabel}</span>
-                {link?.batteryPercent !== null && link?.batteryPercent !== undefined ? (
-                  <b className="num">{link.batteryPercent}%</b>
-                ) : null}
-              </span>
+              <ConnectionPill link={link} now={now} sync={syncStatus} />
               <button
                 type="button"
                 className="icon-button"
@@ -313,11 +339,11 @@ export default function AppShell() {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => void startSync(DEFAULT_SYNC_AREAS)}
-                disabled={syncing}
-                aria-label={syncing ? "Syncing the watch" : "Sync the watch now"}
+                disabled={syncBusy}
+                aria-label={syncBusy ? "Syncing the watch" : "Sync the watch now"}
               >
-                <IconRefresh className={syncing ? "spin" : undefined} />
-                <span className="btn-label">{syncing ? "Syncing" : "Sync now"}</span>
+                <IconRefresh className={syncBusy ? "spin" : undefined} />
+                <span className="btn-label">{syncBusy ? "Syncing" : "Sync now"}</span>
               </button>
             </div>
           </header>
@@ -354,11 +380,7 @@ export default function AppShell() {
               </Dialog.Close>
             </div>
             <div className="sheet">{nav}</div>
-            <div className="small muted">
-              {link?.deviceId
-                ? `${watchDisplayName(link)} · ${link.batteryPercent ?? "—"}% battery`
-                : "No watch connected"}
-            </div>
+            <WatchIdentity link={link} now={now} sync={syncStatus} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
@@ -369,13 +391,9 @@ export default function AppShell() {
         progress={progress}
         run={run}
         error={syncError}
-        busy={syncing}
-        onCancel={() => {
-          void dataSource.cancelSync().finally(() => {
-            setSyncing(false);
-            setSyncOpen(false);
-          });
-        }}
+        busy={syncBusy}
+        cancelling={cancelling}
+        onCancel={cancelSync}
       />
     </AppActionsContext.Provider>
   );

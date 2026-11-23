@@ -1,0 +1,212 @@
+/**
+ * The shell's sync status: a live read, a finished read and the saved history are one vocabulary,
+ * separate from the Bluetooth link. These are the states the pill and the identity block render.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import type { AreaProgress, LastSyncStatus, SyncProgress, SyncRun } from "../data/types";
+import {
+  CANCELLED_SYNC_NOTE,
+  syncProgressSummary,
+  syncRunOutcome,
+  syncStatusView,
+} from "./sync-status";
+
+const NOW = "2026-11-23T12:00:00+01:00";
+
+function area(state: AreaProgress["state"], label = "Activity"): AreaProgress {
+  return {
+    area: "activity",
+    label,
+    state,
+    records: state === "done" ? 12 : null,
+    message: null,
+  };
+}
+
+function progress(states: AreaProgress["state"][]): SyncProgress {
+  return {
+    id: "sync-progress",
+    startedAt: "2026-11-23T11:58:00+01:00",
+    stage: "Reading activity",
+    areas: states.map((state, index) => area(state, `Area ${index + 1}`)),
+    fraction: 0.4,
+  };
+}
+
+function run(overrides: Partial<SyncRun> = {}): SyncRun {
+  return {
+    id: "sync-run",
+    startedAt: "2026-11-23T11:58:00+01:00",
+    finishedAt: "2026-11-23T11:59:45+01:00",
+    ok: true,
+    trigger: "manual",
+    deviceName: "Watch Fit 4",
+    areas: [area("done")],
+    records: 12,
+    durationMs: 90_000,
+    note: null,
+    ...overrides,
+  };
+}
+
+function last(overrides: Partial<LastSyncStatus> = {}): LastSyncStatus {
+  return {
+    finishedAt: "2026-11-23T11:58:00+01:00",
+    outcome: "ok",
+    failedAreas: 0,
+    ...overrides,
+  };
+}
+
+function view(overrides: Partial<Parameters<typeof syncStatusView>[0]> = {}) {
+  return syncStatusView({
+    busy: false,
+    cancelling: false,
+    progress: null,
+    run: null,
+    error: null,
+    last: null,
+    now: NOW,
+    ...overrides,
+  });
+}
+
+describe("syncProgressSummary", () => {
+  it("counts the areas that will not change again and keeps the listed total", () => {
+    expect(syncProgressSummary(progress(["done", "failed", "running", "pending", "skipped"]))).toEqual({
+      done: 3,
+      total: 5,
+      text: "3 of 5 areas",
+    });
+  });
+
+  it("is absent before the session lists any area", () => {
+    expect(syncProgressSummary(null)).toBeNull();
+    expect(syncProgressSummary(progress([]))).toBeNull();
+  });
+
+  it("uses the singular for one area", () => {
+    expect(syncProgressSummary(progress(["done"]))?.text).toBe("1 of 1 area");
+  });
+});
+
+describe("syncStatusView", () => {
+  it("describes a running read with the stable area count, not the link phase", () => {
+    const status = view({ busy: true, progress: progress(["done", "running", "pending"]) });
+
+    expect(status).toMatchObject({
+      label: "Syncing",
+      tone: "busy",
+      busy: true,
+      context: "1 of 3 areas",
+    });
+    expect(status.progress?.done).toBe(1);
+    expect(status.detail).toContain("Reading activity");
+    expect(status.detail).toContain("1 of 3 areas");
+  });
+
+  it("says cancelling while the session is still closing", () => {
+    const status = view({
+      busy: true,
+      cancelling: true,
+      progress: progress(["done", "running"]),
+    });
+
+    expect(status.label).toBe("Cancelling");
+    expect(status.tone).toBe("busy");
+    expect(status.busy).toBe(true);
+    expect(status.context).toBe("1 of 2 areas");
+    expect(status.detail).toContain("Stopping the read");
+  });
+
+  it("keeps the final success after the dialog closes", () => {
+    const status = view({ run: run() });
+
+    expect(status.label).toBe("Synced");
+    expect(status.tone).toBe("ok");
+    expect(status.busy).toBe(false);
+    expect(status.context).toBe("just now");
+    expect(status.detail).toContain("12 records");
+  });
+
+  it("names a partial run and a run in which nothing answered differently", () => {
+    const partial = view({
+      run: run({
+        ok: false,
+        areas: [area("done"), area("failed")],
+        records: 4,
+      }),
+    });
+    const failed = view({
+      run: run({
+        ok: false,
+        areas: [area("failed"), area("failed")],
+        records: 0,
+      }),
+    });
+
+    expect(partial.label).toBe("Partly synced");
+    expect(partial.tone).toBe("warning");
+    expect(partial.detail).toContain("1 area failed");
+    expect(failed.label).toBe("Sync failed");
+    expect(failed.tone).toBe("error");
+  });
+
+  it("recognises the Rust app's cancellation note instead of calling it a failure", () => {
+    const cancelled = run({
+      ok: false,
+      note: CANCELLED_SYNC_NOTE,
+      areas: [area("done"), area("failed")],
+      records: 4,
+    });
+
+    expect(syncRunOutcome(cancelled)).toBe("cancelled");
+    expect(view({ run: cancelled })).toMatchObject({
+      label: "Sync cancelled",
+      tone: "warning",
+    });
+  });
+
+  it("shows a thrown session error when no run came back", () => {
+    const status = view({ error: "The watch stopped answering after 3 blocks" });
+
+    expect(status.label).toBe("Sync failed");
+    expect(status.tone).toBe("error");
+    expect(status.detail).toBe("The watch stopped answering after 3 blocks");
+  });
+
+  it("prefers the run that came back over a later history refresh", () => {
+    const status = view({ run: run({ records: 12 }), last: last({ outcome: "failed" }) });
+
+    expect(status.label).toBe("Synced");
+    expect(status.detail).toContain("12 records");
+  });
+
+  it("falls back to the saved last sync before the first run of this session", () => {
+    expect(view({ last: last() })).toMatchObject({ label: "Synced", context: "2 min ago" });
+    expect(view({ last: last({ outcome: "partial", failedAreas: 2 }) })).toMatchObject({
+      label: "Partly synced",
+      tone: "warning",
+    });
+    expect(view({ last: last({ outcome: "failed", failedAreas: 5 }) })).toMatchObject({
+      label: "Sync failed",
+      tone: "error",
+    });
+    expect(view({ last: last({ outcome: "cancelled" }) })).toMatchObject({
+      label: "Sync cancelled",
+      tone: "warning",
+    });
+    expect(view({ last: last({ outcome: "storeFailed" }) })).toMatchObject({
+      label: "Sync not saved",
+      tone: "warning",
+    });
+  });
+
+  it("says no history without inventing a failed sync", () => {
+    const status = view();
+
+    expect(status).toMatchObject({ label: "Not synced", tone: "idle", detail: "No sync history on this Mac yet." });
+  });
+});

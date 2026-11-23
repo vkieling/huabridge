@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
+import { AppActionsContext } from "../app-context";
 import { MOCK_TODAY, mockSource } from "../data/mock";
 import { keys } from "../lib/keys";
 import Today from "./Today";
@@ -47,7 +48,7 @@ function pageBlocks(markup: string): string[] {
   return classes;
 }
 
-async function renderToday(): Promise<string> {
+async function renderToday(busy = false): Promise<string> {
   const [day, month] = await Promise.all([
     mockSource.daySummary(MOCK_TODAY),
     mockSource.metricSeries("steps", "month"),
@@ -60,7 +61,9 @@ async function renderToday(): Promise<string> {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <Today />
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy }}>
+          <Today />
+        </AppActionsContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -78,5 +81,11 @@ describe("Today layout", () => {
     for (const className of blocks.slice(2)) {
       expect(className.split(" ")).toContain("section");
     }
+  });
+
+  it("disables the header refresh while the shell's sync is running", async () => {
+    const markup = await renderToday(true);
+
+    expect(markup).toMatch(/<button[^>]*aria-label="Refresh this screen"[^>]*disabled/);
   });
 });

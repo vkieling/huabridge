@@ -153,7 +153,7 @@ export function WatchPicker({
 
 export default function Connect() {
   const queryClient = useQueryClient();
-  const { openSync } = useAppActions();
+  const { openSync, syncBusy } = useAppActions();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [selected, setSelected] = useState<string | null>(null);
@@ -340,7 +340,12 @@ export default function Connect() {
           <div className="inline">
             {view.success ? (
               <>
-                <button type="button" className="btn btn-primary" onClick={() => openSync(FIRST_SYNC_AREAS)}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => openSync(FIRST_SYNC_AREAS)}
+                  disabled={syncBusy}
+                >
                   Sync now
                 </button>
                 <Link className="btn" to="/device">
