@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -46,6 +46,13 @@ const REQUEST_TIMEOUT_MARGIN: Duration = Duration::from_secs(5);
 /// Time `close()` waits for the helper's `closed` event after the `result`.
 const CLOSE_EVENT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Time a terminated helper gets to exit before the transport stops waiting for it.
+///
+/// A helper that ignores `SIGKILL` cannot happen on macOS; the timeout only keeps a wedged child
+/// from blocking a `fetch` run. The child is killed again by `kill_on_drop` if it ever outlives this
+/// wait.
+const TERMINATE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// How much helper stderr is kept for diagnostics.
 const STDERR_TAIL_LIMIT: usize = 4096;
 
@@ -73,8 +80,13 @@ pub struct OpenOptions {
     pub uuid: String,
     /// Explicit channel, skipping SDP channel discovery.
     pub channel: Option<u8>,
-    /// Deadline for SDP and RFCOMM opening.
+    /// Deadline for SDP and RFCOMM opening, passed to the helper.
     pub timeout: Duration,
+    /// Extra time the host waits beyond [`OpenOptions::timeout`] before it gives up.
+    ///
+    /// [`REQUEST_TIMEOUT_MARGIN`] covers a helper that reports its own deadline late. Tests shorten
+    /// it so a timed-out open does not cost five seconds.
+    pub host_margin: Duration,
 }
 
 impl OpenOptions {
@@ -85,7 +97,15 @@ impl OpenOptions {
             uuid: HUAWEI_SERVICE_UUID.to_owned(),
             channel: None,
             timeout,
+            host_margin: REQUEST_TIMEOUT_MARGIN,
         }
+    }
+
+    /// Overrides the extra time the host waits after the helper's own deadline.
+    #[must_use]
+    pub fn with_host_margin(mut self, margin: Duration) -> Self {
+        self.host_margin = margin;
+        self
     }
 }
 
@@ -386,13 +406,129 @@ async fn drain_stderr(client: Arc<Client>, stderr: ChildStderr) {
     }
 }
 
+/// The child process behind one helper, shared by the handle and its transport.
+///
+/// The process exists exactly as long as one session does. [`Self::terminate`] kills it and waits
+/// for the exit; the `kill_on_drop` flag on the [`Command`] is the last-resort fallback for a value
+/// dropped without an async shutdown.
+struct HelperProcess {
+    child: tokio::sync::Mutex<Option<Child>>,
+    pid: Option<u32>,
+    terminated: AtomicBool,
+}
+
+impl HelperProcess {
+    fn new(child: Child) -> Self {
+        Self {
+            pid: child.id(),
+            child: tokio::sync::Mutex::new(Some(child)),
+            terminated: AtomicBool::new(false),
+        }
+    }
+
+    /// Kills the child without waiting; idempotent.
+    fn start_kill(&self) {
+        if self.terminated.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(mut child) = self.child.try_lock()
+            && let Some(child) = child.as_mut()
+        {
+            let _ = child.start_kill();
+        }
+    }
+
+    /// Kills the child and waits for it to exit; idempotent.
+    async fn terminate(&self) {
+        let mut slot = self.child.lock().await;
+        let Some(mut child) = slot.take() else {
+            return;
+        };
+        if !self.terminated.swap(true, Ordering::SeqCst) {
+            let _ = child.start_kill();
+        }
+        let _ = tokio::time::timeout(TERMINATE_TIMEOUT, child.wait()).await;
+    }
+}
+
+impl Drop for HelperProcess {
+    fn drop(&mut self) {
+        // `kill_on_drop` also kills the child when the `Child` value drops; this makes the intent
+        // explicit and covers a lingering handle whose transport was already gone.
+        if !self.terminated.load(Ordering::SeqCst)
+            && let Ok(mut child) = self.child.try_lock()
+            && let Some(child) = child.as_mut()
+        {
+            let _ = child.start_kill();
+        }
+    }
+}
+
+/// One live helper per device address, held weakly so the registry never keeps a process alive.
+///
+/// A helper the host gave up on can still complete its `open` in IOBluetooth and hold the RFCOMM
+/// channel, which makes every later open fail with `0x38f`. `LiveOpener` used to keep one helper per
+/// area alive until the CLI exited, so an earlier area's stray could grab the channel from a later
+/// area's helper (2026-11-23 `bluetoothd` log). The guard below closes such a stray before a new
+/// open for the same device, and every transport now terminates its own child when the session
+/// closes.
+static LIVE_HELPERS: OnceLock<Mutex<Vec<LiveHelper>>> = OnceLock::new();
+
+struct LiveHelper {
+    address: String,
+    process: Weak<HelperProcess>,
+}
+
+fn live_helpers() -> &'static Mutex<Vec<LiveHelper>> {
+    LIVE_HELPERS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn register_helper(address: &str, process: &Arc<HelperProcess>) {
+    let mut live = lock(live_helpers());
+    live.retain(|entry| entry.process.upgrade().is_some());
+    live.push(LiveHelper {
+        address: address_digits(address),
+        process: Arc::downgrade(process),
+    });
+}
+
+/// Closes every other live helper this process holds for `address`.
+///
+/// Port rule from the 2026-11-23 live run: one helper per device at a time. A helper whose `open`
+/// was abandoned by an earlier area must not outlive it, because IOBluetooth may still complete that
+/// open and keep the RFCOMM channel busy for the next area.
+async fn close_stray_helpers(address: &str, current: &Arc<HelperProcess>) {
+    let wanted = address_digits(address);
+    let strays: Vec<Arc<HelperProcess>> = {
+        let mut live = lock(live_helpers());
+        let mut strays = Vec::new();
+        live.retain(|entry| {
+            let Some(process) = entry.process.upgrade() else {
+                return false;
+            };
+            if entry.address != wanted || Arc::ptr_eq(&process, current) {
+                return true;
+            }
+            strays.push(process);
+            false
+        });
+        strays
+    };
+    for stray in strays {
+        debug!("closing a stray helper for the same device");
+        stray.terminate().await;
+    }
+}
+
 /// One running `huawei-bt-helper` child process.
 ///
-/// The child is killed when this value drops. Transports and discovery handles keep the pipes
-/// alive as long as they are used, but they stop working once the helper is gone.
+/// The child is killed when this value and every transport opened on it are gone. Transports and
+/// discovery handles keep the pipes alive as long as they are used, but they stop working once the
+/// helper is gone. A helper that opened a channel is owned by that channel's transport: closing or
+/// dropping the transport closes the channel, terminates the child and waits for it to exit.
 pub struct SwiftHelper {
     client: Arc<Client>,
-    child: Child,
+    process: Arc<HelperProcess>,
 }
 
 impl SwiftHelper {
@@ -427,6 +563,7 @@ impl SwiftHelper {
         })?;
 
         let client = Arc::new(Client::new(stdin));
+        let process = Arc::new(HelperProcess::new(child));
         let (hello_sender, hello_receiver) = oneshot::channel();
         *lock(&client.hello) = Some(hello_sender);
         tokio::spawn(read_events(Arc::clone(&client), stdout));
@@ -435,13 +572,16 @@ impl SwiftHelper {
         let hello = match tokio::time::timeout(options.hello_timeout, hello_receiver).await {
             Ok(Ok(hello)) => hello,
             Ok(Err(_)) => {
-                return Err(client
+                let error = client
                     .current_fault()
-                    .unwrap_or_else(|| TransportError::Failed("helper exited".to_owned())));
+                    .unwrap_or_else(|| TransportError::Failed("helper exited".to_owned()));
+                process.terminate().await;
+                return Err(error);
             }
             Err(_) => {
                 let error = TransportError::Timeout;
                 client.fail(error.clone());
+                process.terminate().await;
                 return Err(error);
             }
         };
@@ -452,6 +592,7 @@ impl SwiftHelper {
                 hello.version
             ));
             client.fail(error.clone());
+            process.terminate().await;
             return Err(error);
         }
 
@@ -460,7 +601,7 @@ impl SwiftHelper {
             platform = hello.platform.as_str(),
             "helper ready"
         );
-        Ok(Self { client, child })
+        Ok(Self { client, process })
     }
 
     /// Resolves the helper path and spawns it.
@@ -470,7 +611,7 @@ impl SwiftHelper {
 
     /// Process id of the child, for diagnostics and tests.
     pub fn pid(&self) -> Option<u32> {
-        self.child.id()
+        self.process.pid
     }
 
     /// Last [`STDERR_TAIL_LIMIT`] bytes the helper wrote to stderr, lossily decoded.
@@ -486,20 +627,54 @@ impl SwiftHelper {
     }
 
     /// Opens the RFCOMM channel and returns the byte transport.
+    ///
+    /// Any other live helper this process still holds for the same device is terminated first, and
+    /// a failed or timed-out open terminates this helper instead of leaving a pending
+    /// `openRFCOMMChannelAsync` that could complete later and hold the channel.
+    ///
+    /// # Errors
+    ///
+    /// Every [`TransportError`] the helper reports for `open`.
     pub async fn open(&self, options: OpenOptions) -> Result<SwiftHelperTransport, TransportError> {
-        SwiftHelperTransport::open_with(&self.client, options).await
+        if self.process.terminated.load(Ordering::SeqCst) {
+            return Err(TransportError::Closed);
+        }
+        close_stray_helpers(&options.address, &self.process).await;
+        let address = options.address.clone();
+        match SwiftHelperTransport::open_with(&self.client, &self.process, options).await {
+            Ok(transport) => {
+                register_helper(&address, &self.process);
+                Ok(transport)
+            }
+            Err(error) => {
+                // The host has given up on this open: no helper may complete it afterwards. A
+                // `Busy` helper is the exception, because the channel it already holds is the one
+                // the caller is still using.
+                if error != TransportError::Busy {
+                    self.process.terminate().await;
+                }
+                Err(error)
+            }
+        }
     }
-}
 
-impl Drop for SwiftHelper {
-    fn drop(&mut self) {
-        let _ = self.child.start_kill();
+    /// Terminates the child and waits for it to exit.
+    ///
+    /// Idempotent. Use it after a discovery request, when no transport holds the process; a live
+    /// transport's channel is taken down with the kill, so its own `close` is the graceful path.
+    pub async fn shutdown(self) {
+        self.process.terminate().await;
     }
 }
 
 /// Byte transport over an open helper channel.
+///
+/// The transport owns its child process: the process exists for exactly the lifetime of the channel.
+/// [`Transport::close`] closes the channel, terminates the child and waits for its exit; dropping the
+/// transport kills the child as a fallback.
 pub struct SwiftHelperTransport {
     client: Arc<Client>,
+    process: Arc<HelperProcess>,
     data: mpsc::UnboundedReceiver<Vec<u8>>,
     closed: Option<oneshot::Receiver<()>>,
     mtu: u16,
@@ -508,11 +683,18 @@ pub struct SwiftHelperTransport {
 
 impl SwiftHelperTransport {
     /// Opens the channel on an existing helper.
+    ///
+    /// Uses [`SwiftHelper::open`], so the stray-helper guard and the terminate-on-failure rule
+    /// apply here too.
     pub async fn open(helper: &SwiftHelper, options: OpenOptions) -> Result<Self, TransportError> {
-        Self::open_with(&helper.client, options).await
+        helper.open(options).await
     }
 
-    async fn open_with(client: &Arc<Client>, options: OpenOptions) -> Result<Self, TransportError> {
+    async fn open_with(
+        client: &Arc<Client>,
+        process: &Arc<HelperProcess>,
+        options: OpenOptions,
+    ) -> Result<Self, TransportError> {
         let (data_sender, data_receiver) = mpsc::unbounded_channel();
         let (closed_sender, closed_receiver) = oneshot::channel();
         {
@@ -524,7 +706,7 @@ impl SwiftHelperTransport {
         }
         *lock(&client.closed) = Some(closed_sender);
 
-        let timeout = options.timeout.saturating_add(REQUEST_TIMEOUT_MARGIN);
+        let timeout = options.timeout.saturating_add(options.host_margin);
         let result = client
             .request(
                 RequestKind::Open {
@@ -567,6 +749,7 @@ impl SwiftHelperTransport {
 
         Ok(Self {
             client: Arc::clone(client),
+            process: Arc::clone(process),
             data: data_receiver,
             closed: Some(closed_receiver),
             mtu,
@@ -617,6 +800,18 @@ impl Transport for SwiftHelperTransport {
         if let Some(closed) = self.closed.take() {
             let _ = tokio::time::timeout(CLOSE_EVENT_TIMEOUT, closed).await;
         }
+        // One helper serves one area. The child must not outlive its channel: a helper left running
+        // can complete an abandoned open later and hold the RFCOMM channel for the next area
+        // (2026-11-23 live run).
+        self.process.terminate().await;
+    }
+}
+
+impl Drop for SwiftHelperTransport {
+    fn drop(&mut self) {
+        // Fallback for a transport dropped without `close`: kill the child so nothing keeps the
+        // RFCOMM channel after the session is gone.
+        self.process.start_kill();
     }
 }
 

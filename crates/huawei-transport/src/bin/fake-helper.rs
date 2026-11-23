@@ -5,8 +5,12 @@
 //! offline. It never touches Bluetooth and returns only obviously fake devices and addresses.
 //!
 //! Flags: `--no-hello`, `--version <n>`, `--malformed-line`, `--fail-open`, `--crash-after-open`,
-//! `--close-after-open`, `--slow-data <ms>`, `--no-echo`, `--no-close-event`, `--permission-denied`
-//! and `--not-found`.
+//! `--close-after-open`, `--hang-open <ms>`, `--slow-data <ms>`, `--no-echo`, `--no-close-event`,
+//! `--permission-denied` and `--not-found`.
+//!
+//! `--hang-open` models an IOBluetooth open that completes late: the helper holds the `open` request
+//! while its channel is already connected, so a host that gave up on it must terminate the process
+//! before that open can be reported and hold the RFCOMM channel.
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -49,6 +53,7 @@ struct Flags {
     fail_open: bool,
     crash_after_open: bool,
     close_after_open: bool,
+    hang_open: Option<Duration>,
     slow_data: Option<Duration>,
     echo: bool,
     close_event: bool,
@@ -65,6 +70,7 @@ impl Default for Flags {
             fail_open: false,
             crash_after_open: false,
             close_after_open: false,
+            hang_open: None,
             slow_data: None,
             echo: true,
             close_event: true,
@@ -92,6 +98,15 @@ impl Flags {
                 "--fail-open" => flags.fail_open = true,
                 "--crash-after-open" => flags.crash_after_open = true,
                 "--close-after-open" => flags.close_after_open = true,
+                "--hang-open" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| "--hang-open needs milliseconds".to_owned())?;
+                    let millis: u64 = value
+                        .parse()
+                        .map_err(|_| "--hang-open needs milliseconds".to_owned())?;
+                    flags.hang_open = Some(Duration::from_millis(millis));
+                }
                 "--slow-data" => {
                     let value = args
                         .next()
@@ -188,6 +203,12 @@ impl FakeHelper {
             } => {
                 if self.flags.fail_open {
                     return self.fail(id, ErrorCode::OpenFailed, "fake open failure");
+                }
+                if let Some(delay) = self.flags.hang_open {
+                    // The channel is connected but the result is held back, like an IOBluetooth
+                    // callback that arrives after the host's deadline.
+                    self.open = true;
+                    sleep(delay);
                 }
                 let mut result = ok_result(id);
                 result.mtu = Some(FAKE_MTU);

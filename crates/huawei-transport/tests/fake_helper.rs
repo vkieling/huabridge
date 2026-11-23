@@ -26,6 +26,26 @@ use tokio::process::{ChildStdin, ChildStdout};
 const FAKE_HELPER: &str = env!("CARGO_BIN_EXE_fake-helper");
 const ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
 
+/// Address for one test's open.
+///
+/// The client's stray-helper guard is process-wide (`SwiftHelper::open`), so two tests that open on
+/// the same address in parallel would terminate each other's helpers. Each open test therefore uses
+/// its own obviously fake address; the fake helper ignores the value.
+fn open_address(last: u8) -> String {
+    format!("AA:BB:CC:DD:EE:{last:02X}")
+}
+
+/// Waits for a child to disappear, failing the test when it does not.
+async fn await_exit(pid: u32) {
+    for _ in 0..150 {
+        if !is_running(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the fake helper ({pid}) is still running");
+}
+
 /// Generous so a loaded machine (parallel builds) never trips the handshake.
 fn options() -> SpawnOptions {
     SpawnOptions {
@@ -198,9 +218,10 @@ async fn diagnose_returns_the_local_state_map() {
 
 #[tokio::test]
 async fn open_write_data_and_close_round_trip() {
+    let address = open_address(1);
     let (_directory, helper) = spawn(&[]).await;
     let mut transport = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await
         .expect("channel opens");
     assert_eq!(transport.mtu(), 244);
@@ -219,9 +240,10 @@ async fn open_write_data_and_close_round_trip() {
 
 #[tokio::test]
 async fn slow_data_still_reaches_the_reader() {
+    let address = open_address(2);
     let (_directory, helper) = spawn(&["--slow-data", "50"]).await;
     let mut transport = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await
         .expect("channel opens");
 
@@ -231,9 +253,10 @@ async fn slow_data_still_reaches_the_reader() {
 
 #[tokio::test]
 async fn a_remote_close_ends_the_transport_reads() {
+    let address = open_address(3);
     let (_directory, helper) = spawn(&["--close-after-open"]).await;
     let mut transport = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await
         .expect("channel opens");
 
@@ -273,9 +296,10 @@ async fn a_malformed_line_stops_the_helper() {
 
 #[tokio::test]
 async fn a_failed_open_result_is_reported() {
+    let address = open_address(4);
     let (_directory, helper) = spawn(&["--fail-open"]).await;
     let result = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await;
     assert!(
         matches!(result, Err(TransportError::Failed(_))),
@@ -304,9 +328,10 @@ async fn permission_denials_and_not_found_map_to_transport_errors() {
 
 #[tokio::test]
 async fn a_helper_crash_mid_stream_fails_requests_and_reads() {
+    let address = open_address(5);
     let (_directory, helper) = spawn(&["--crash-after-open"]).await;
     let mut transport = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await
         .expect("open result arrives before the crash");
 
@@ -337,13 +362,132 @@ async fn dropping_the_helper_kills_the_child() {
 
     drop(helper);
 
-    for _ in 0..100 {
-        if !is_running(pid) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("the fake helper ({pid}) survived the drop");
+    await_exit(pid).await;
+}
+
+/// One area's transport must take its helper process with it: no helper outlives its area.
+#[tokio::test]
+async fn closing_a_transport_terminates_the_helper_and_awaits_its_exit() {
+    let address = open_address(11);
+    let (_directory, helper) = spawn(&[]).await;
+    let pid = helper.pid().expect("helper has a pid");
+    let mut transport = helper
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await
+        .expect("channel opens");
+    assert!(is_running(pid), "the helper served the open");
+
+    transport.close().await;
+
+    // `close` waits for the exit, so no polling is needed: a live process here is the bug.
+    assert!(!is_running(pid), "close left the helper ({pid}) running");
+}
+
+#[tokio::test]
+async fn dropping_a_transport_kills_its_helper() {
+    let address = open_address(12);
+    let (_directory, helper) = spawn(&[]).await;
+    let pid = helper.pid().expect("helper has a pid");
+    let transport = helper
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await
+        .expect("channel opens");
+
+    drop(transport);
+
+    await_exit(pid).await;
+}
+
+/// The 2026-11-23 bug: an open the host gave up on completed later in a helper that stayed alive and
+/// held the RFCOMM channel, so every later area's open failed with `0x38f`. A timed-out open must
+/// terminate the helper instead.
+#[tokio::test]
+async fn a_timed_out_open_terminates_the_helper_that_could_have_completed_it_late() {
+    let address = open_address(13);
+    // The result is held back well past the host's deadline: without the fix the helper would still
+    // be alive when it reports the open, and would then hold the channel.
+    let (_directory, helper) = spawn(&["--hang-open", "600"]).await;
+    let pid = helper.pid().expect("helper has a pid");
+    let options = OpenOptions::new(&address, Duration::from_millis(20))
+        .with_host_margin(Duration::from_millis(80));
+
+    let result = helper.open(options).await;
+
+    assert_eq!(result.err(), Some(TransportError::Timeout));
+    assert!(
+        !is_running(pid),
+        "the abandoned open's helper ({pid}) survived the timeout"
+    );
+}
+
+/// A failed area leaves no process behind, so the next area's open succeeds on a fresh helper.
+#[tokio::test]
+async fn after_a_failed_open_the_next_helper_opens_normally() {
+    let address = open_address(14);
+    let (_failed_directory, failing) = spawn(&["--fail-open"]).await;
+    let failed_pid = failing.pid().expect("helper has a pid");
+    let result = failing
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await;
+    assert!(matches!(result, Err(TransportError::Failed(_))));
+    await_exit(failed_pid).await;
+
+    let (_next_directory, next) = spawn(&[]).await;
+    let next_pid = next.pid().expect("helper has a pid");
+    let mut transport = next
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await
+        .expect("the next area's open succeeds");
+    assert!(is_running(next_pid));
+
+    transport.close().await;
+    assert!(!is_running(next_pid));
+}
+
+/// Before opening, a process that still holds a live helper for the same device closes it first, so
+/// a stray from an earlier area cannot grab the channel.
+#[tokio::test]
+async fn opening_a_second_helper_terminates_the_stray_one_for_the_same_device() {
+    let address = open_address(15);
+    let (_first_directory, first) = spawn(&[]).await;
+    let first_pid = first.pid().expect("first helper has a pid");
+    let first_transport = first
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await
+        .expect("first channel opens");
+    assert!(is_running(first_pid));
+
+    let (_second_directory, second) = spawn(&[]).await;
+    let second_pid = second.pid().expect("second helper has a pid");
+    assert_ne!(first_pid, second_pid);
+    let mut second_transport = second
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await
+        .expect("second channel opens");
+
+    // The guard closed the stray before the second open was sent, and awaited its exit.
+    assert!(
+        !is_running(first_pid),
+        "the stray helper ({first_pid}) outlived the new open"
+    );
+    assert!(is_running(second_pid), "the new helper owns the channel");
+
+    // A helper on another device stays untouched.
+    let other_address = open_address(16);
+    let (_third_directory, third) = spawn(&[]).await;
+    let third_pid = third.pid().expect("third helper has a pid");
+    let mut third_transport = third
+        .open(OpenOptions::new(&other_address, Duration::from_secs(1)))
+        .await
+        .expect("another device's channel opens");
+    assert!(is_running(second_pid), "another address is left alone");
+    assert!(is_running(third_pid));
+
+    second_transport.close().await;
+    third_transport.close().await;
+    assert!(!is_running(second_pid));
+    assert!(!is_running(third_pid));
+    drop(first_transport);
 }
 
 #[tokio::test]
@@ -458,22 +602,28 @@ async fn write_before_open_reports_not_open() {
     helper.finish().await;
 }
 
+/// A helper serves one area: a second open is busy, and after `close` the process is gone, so the
+/// next area starts a fresh one.
 #[tokio::test]
-async fn a_second_open_is_busy_until_the_first_closes() {
+async fn a_second_open_is_busy_and_close_ends_the_helper() {
+    let address = open_address(6);
     let (_directory, helper) = spawn(&[]).await;
+    let pid = helper.pid().expect("helper has a pid");
     let mut first = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await
         .expect("first channel opens");
 
     let second = helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await;
     assert!(matches!(second, Err(TransportError::Busy)));
 
     first.close().await;
-    helper
-        .open(OpenOptions::new(ADDRESS, Duration::from_secs(1)))
+    assert!(!is_running(pid), "close terminates the helper");
+
+    let (_next_directory, next) = spawn(&[]).await;
+    next.open(OpenOptions::new(&address, Duration::from_secs(1)))
         .await
-        .expect("a channel can open again after close");
+        .expect("a fresh helper opens the same device after close");
 }
