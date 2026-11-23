@@ -16,6 +16,7 @@ import { formatFixed, formatInt, formatRelative } from "../data/format";
 import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
 import { withWatchWrite } from "../lib/refresh";
+import { isStalePairingMessage } from "../lib/stale-pairing";
 import {
   MUSIC_NOT_READ,
   musicUploadProblem,
@@ -33,6 +34,7 @@ import {
   Stat,
 } from "../components/ui";
 import { IconClose } from "../components/icons";
+import { StalePairingNotice } from "../components/StalePairingNotice";
 
 /** Free space in MB (the `25/04` tag `02` unit) as a short `4.1 GB` or `820 MB` label. */
 export function formatSpace(megabytes: number | null): string {
@@ -454,7 +456,10 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
           </div>
         ) : null}
 
-        {failure ? <ErrorBlock title="Upload failed" message={failure} /> : null}
+        {failure && isStalePairingMessage(failure) ? <StalePairingNotice /> : null}
+        {failure && !isStalePairingMessage(failure) ? (
+          <ErrorBlock title="Upload failed" message={failure} />
+        ) : null}
 
         {result ? (
           <div className="notice notice-accent">

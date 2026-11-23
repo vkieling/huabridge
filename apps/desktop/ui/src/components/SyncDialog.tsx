@@ -8,7 +8,9 @@ import { Link } from "react-router-dom";
 
 import type { SyncProgress, SyncRun } from "../data/types";
 import { formatDuration } from "../data/format";
+import { isStalePairingMessage } from "../lib/stale-pairing";
 import { IconClose } from "./icons";
+import { StalePairingNotice } from "./StalePairingNotice";
 import { Pill } from "./ui";
 
 const STATE_TONE = {
@@ -46,6 +48,8 @@ export function SyncDialog({
 }) {
   const areas = run?.areas ?? progress?.areas ?? [];
   const fraction = run ? 1 : progress?.fraction ?? 0;
+  // A stale pairing has one repair (pair again), so it replaces the session's technical sentence.
+  const stalePairing = isStalePairingMessage(error) || isStalePairingMessage(run?.note);
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
@@ -92,7 +96,10 @@ export function SyncDialog({
             ) : null}
           </div>
 
-          {error ? <p className="small neg" style={{ marginTop: 12, color: "var(--negative)" }}>{error}</p> : null}
+          {stalePairing ? <StalePairingNotice onClose={onClose} /> : null}
+          {error && !stalePairing ? (
+            <p className="small neg" style={{ marginTop: 12, color: "var(--negative)" }}>{error}</p>
+          ) : null}
 
           {run ? (
             <div className="inline" style={{ marginTop: 16 }}>
@@ -100,7 +107,11 @@ export function SyncDialog({
                 {run.records} records
               </Pill>
               <span className="small muted">
-                {run.ok ? "Every area answered." : "One area failed; the rest were read."}
+                {stalePairing
+                  ? "The stored credential is stale; pair again to read the watch."
+                  : run.ok
+                    ? "Every area answered."
+                    : "One area failed; the rest were read."}
               </span>
             </div>
           ) : null}
