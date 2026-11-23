@@ -201,8 +201,15 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
     {
         // The code is a protocol status, not a secret; it is the only clue to why the watch
         // refused the step, so keep it in the error.
+        let reason = body
+            .get("groupErrorMsg")
+            .and_then(Value::as_str)
+            .map(redact_peer_text)
+            .filter(|text| !text.is_empty())
+            .map(|text| format!(": {text}"))
+            .unwrap_or_default();
         return Err(ClassicError::MalformedResponse(format!(
-            "peer returned a nonzero error code ({error_code}, {error_code:#x})"
+            "peer returned a nonzero error code ({error_code}, {error_code:#x}){reason}"
         )));
     }
 
@@ -1183,5 +1190,49 @@ mod tests {
             exchange.start().map(|_| ()),
             Err(ClassicError::UnexpectedResponseStep)
         );
+    }
+}
+
+/// Makes the watch's free-text HiChain error safe to show: printable ASCII only, at most 120
+/// characters, and every run of 6 or more hex digits (a possible identifier) masked as `<id>`.
+fn redact_peer_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        if run.len() >= 6 {
+            out.push_str("<id>");
+        } else {
+            out.push_str(run);
+        }
+        run.clear();
+    };
+    for ch in text
+        .chars()
+        .filter(|ch| ch.is_ascii() && !ch.is_ascii_control())
+    {
+        if ch.is_ascii_hexdigit() {
+            run.push(ch);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut run, &mut out);
+    out.trim().chars().take(120).collect()
+}
+
+#[cfg(test)]
+mod redact_tests {
+    use super::redact_peer_text;
+
+    #[test]
+    fn peer_text_masks_long_hex_runs_and_keeps_words() {
+        assert_eq!(redact_peer_text("Group not exist"), "Group not exist");
+        assert_eq!(
+            redact_peer_text("group 0123456789ABCDEF busy, err 42"),
+            "group <id> busy, err 42"
+        );
+        assert_eq!(redact_peer_text("\u{7}x\u{e9}y"), "xy");
+        assert_eq!(redact_peer_text(&"a ".repeat(200)).len(), 120);
     }
 }
