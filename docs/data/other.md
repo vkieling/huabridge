@@ -60,12 +60,15 @@ a scoped sync still reads only the areas named (for example `music` alone); the 
 has no refresh action and points to the global `Sync now`. Reading changes nothing on the watch.
 The snapshot's `readAt` is the cache document's write time with milliseconds, so a stale list
 cannot claim it was read "just now" and two reads in one second stay distinguishable; a failed read
-leaves the previous snapshot in place and the screen reports it as stale instead of empty. Only a
-successful music run may call the watch empty; a cache with no recorded successful run is "no tracks
-in this snapshot". When `frameCount` exceeds the page cap (250 with expanded bit 122, otherwise
-2000), the list is a prefix and the view-model marks it `incomplete`, which the screen calls
-"showing part of the library". An upload does not open a second connection to re-read the list: the
-screen says the list predates the file and offers the same explicit refresh. That upload marker is
+leaves the previous snapshot in place and the screen reports it as stale instead of empty. A
+`skipped` music status is shown as unsupported (the watch does not advertise `0x25`) rather than
+asking for another sync, and a local query reload failure is kept distinct from a failed watch read.
+Only a successful music run may call the watch empty; a cache with no recorded successful run is
+"no tracks in this snapshot". When `frameCount` exceeds the page cap (250 with expanded bit 122,
+otherwise 2000), the list is a prefix and the view-model marks it `incomplete`, which the screen
+calls "showing part of the library". An upload does not open a second connection to re-read the
+list: the screen says the list predates the file until a later successful music read and points to
+the global `Sync now`. That upload marker is
 kept in the webview module's memory for this app session, keyed by the mode and watch (the demo
 workspace in demo mode): it survives ordinary screen navigation but not a reload, and nothing about
 the watch is written to persistent browser storage. It is cleared only by a later successful music

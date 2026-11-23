@@ -44,6 +44,13 @@ const FAILED: AreaSyncStatus = {
   message: "the watch closed the connection",
 };
 
+const SKIPPED: AreaSyncStatus = {
+  ...OK,
+  outcome: "skipped",
+  records: 0,
+  message: "service 0x25/0x10",
+};
+
 const LINK: ConnectionSnapshot = {
   phase: "connected",
   deviceId: "AA:BB:CC:DD:EE:FF",
@@ -191,11 +198,46 @@ describe("Music screen", () => {
       });
     });
 
-    expect(markup).toContain("The last music read failed");
+    expect(markup).toContain("The saved music list could not be reloaded");
     expect(markup).toContain("the watch closed the connection");
+    expect(markup).toContain("last read succeeded and only reloading");
     expect(markup).toContain("Glass Harbour");
     expect(markup).toContain("Read ");
+    expect(markup).not.toContain("The last music read failed");
     expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("calls skipped music unsupported instead of asking for another sync", () => {
+    const unsupported = {
+      ...LIBRARY,
+      tracks: [],
+      playlists: [],
+      formats: [],
+      maxTracks: null,
+      availableSpaceMb: null,
+      frameCount: 0,
+      synced: false,
+      readAt: "",
+    };
+    const markup = render(unsupported, [SKIPPED]);
+
+    expect(markup).toContain("Music is not supported on this watch");
+    expect(markup).toContain("does not advertise music storage");
+    expect(markup).toContain("Repeating Sync now will not change that");
+    expect(markup).toContain("cannot accept music uploads");
+    expect(markup).not.toContain("Music has not been read");
+    expect(markup).not.toContain("Sync now reads the capabilities");
+    expect(markup).not.toContain('aria-label="Refresh music"');
+  });
+
+  it("keeps a saved snapshot when the last sync skipped music", () => {
+    const markup = render(LIBRARY, [SKIPPED]);
+
+    expect(markup).toContain("Music is not supported on this watch");
+    expect(markup).toContain("Showing the saved snapshot from");
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).not.toContain("The last music read failed");
+    expect(markup).not.toContain("Use Sync now in the top bar to try again");
   });
 
   it("does not call a failed first read an empty watch", () => {

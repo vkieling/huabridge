@@ -43,6 +43,9 @@ import {
 import { IconClose } from "../components/icons";
 import { StalePairingNotice } from "../components/StalePairingNotice";
 
+const MUSIC_UNSUPPORTED =
+  "This watch does not advertise music storage, so it cannot accept music uploads.";
+
 /** Free space in MB (the `25/04` tag `02` unit) as a short `4.1 GB` or `820 MB` label. */
 export function formatSpace(megabytes: number | null): string {
   if (megabytes === null) return "Not reported";
@@ -61,17 +64,24 @@ export default function Music() {
   const now = dataSource.now();
 
   const musicStatus = syncStatus.data?.find((row) => row.area === "music");
-  // A failed read never replaces the cache, so a snapshot can be older than the failure. Both a
-  // failed sync-status row and a failed background refetch of the music query count; the snapshot
-  // itself only proves a success.
+  // A failed read never replaces the cache, so a snapshot can be older than the failure. Keep the
+  // watch's own outcome separate from a local query failure: the latter says nothing about the
+  // watch. A skipped area means the watch does not advertise music storage, so asking for another
+  // sync cannot help.
   const musicReadError = music.isError ? errorMessage(music.error) : null;
-  const lastReadFailed =
-    musicReadError !== null || (syncStatus.isSuccess && musicStatus?.outcome === "error");
-  const lastReadOk =
-    musicReadError === null && syncStatus.isSuccess && musicStatus?.outcome === "ok";
+  const watchReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
+  const watchReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
+  const watchReadSkipped = syncStatus.isSuccess && musicStatus?.outcome === "skipped";
+  const localReadError = musicReadError !== null && !watchReadFailed;
+  const lastReadFailed = !watchReadSkipped && (watchReadFailed || localReadError);
+  const lastReadOk = musicReadError === null && watchReadOk;
   const statusMessage =
     musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
-  const lastReadMessage = statusMessage ?? musicReadError;
+  const lastReadMessage = watchReadFailed
+    ? statusMessage ?? musicReadError
+    : localReadError
+      ? musicReadError
+      : statusMessage;
 
   // The marker is device- and mode-scoped and outlives screen navigation (this module's memory,
   // not persistent storage). It is cleared only once a successful music read is strictly after the
@@ -146,12 +156,35 @@ export default function Music() {
           title="Music"
           subtitle="Music stored on your watch"
           freshness={
-            <Freshness label={lastReadFailed ? "Last read failed" : "Not read yet"} />
+            <Freshness
+              label={
+                watchReadSkipped
+                  ? "Not supported"
+                  : localReadError
+                    ? "Reload failed"
+                    : lastReadFailed
+                      ? "Last read failed"
+                      : "Not read yet"
+              }
+            />
           }
         />
         <div className="section">
           <Panel title="Stored music">
-            {lastReadFailed ? (
+            {watchReadSkipped ? (
+              <EmptyState title="Music is not supported on this watch">
+                This watch does not advertise music storage, so the last sync skipped the music area
+                and there is no list to read. Repeating Sync now will not change that.
+              </EmptyState>
+            ) : localReadError ? (
+              <EmptyState title="The saved music list could not be reloaded">
+                {lastReadMessage ?? "This Mac could not load the saved music list."}{" "}
+                {watchReadOk
+                  ? "The watch's last music read succeeded; only reloading the local snapshot failed."
+                  : "This Mac could not reload the list after the last sync."}{" "}
+                Nothing was stored, so the list is unknown rather than empty.
+              </EmptyState>
+            ) : lastReadFailed ? (
               <EmptyState title="The music read failed">
                 {lastReadMessage ?? "The watch's music area did not answer."} Nothing was stored, so
                 the list is unknown rather than empty. Use Sync now in the top bar to try again;
@@ -170,6 +203,7 @@ export default function Music() {
           <UploadPanel
             library={library}
             staleAfterUpload={false}
+            unsupported={watchReadSkipped}
             onUploaded={rememberUpload}
           />
         </div>
@@ -187,15 +221,32 @@ export default function Music() {
         freshness={<Freshness label={readLabel} />}
       />
 
-      {lastReadFailed && trackCount > 0 ? (
+      {watchReadSkipped ? (
         <div className="section">
           <div className="notice notice-warning" role="status">
             <div>
-              <strong>The last music read failed.</strong>{" "}
+              <strong>Music is not supported on this watch.</strong> The last sync skipped the music
+              area, so it did not read the list. Showing the saved snapshot from{" "}
+              {library.readAt ? formatRelative(library.readAt, now) : "an unknown time"}; repeating
+              Sync now will not change that.
+            </div>
+          </div>
+        </div>
+      ) : lastReadFailed && trackCount > 0 ? (
+        <div className="section">
+          <div className="notice notice-warning" role="status">
+            <div>
+              <strong>
+                {localReadError
+                  ? "The saved music list could not be reloaded."
+                  : "The last music read failed."}
+              </strong>{" "}
               {lastReadMessage ? `${lastReadMessage} ` : ""}
               Showing the snapshot from{" "}
-              {library.readAt ? formatRelative(library.readAt, now) : "an unknown time"}; it can be
-              older than the watch. Use Sync now in the top bar to try again.
+              {library.readAt ? formatRelative(library.readAt, now) : "an unknown time"};{" "}
+              {localReadError
+                ? "the watch's last read succeeded and only reloading the local snapshot failed."
+                : "it can be older than the watch. Use Sync now in the top bar to try again."}
             </div>
           </div>
         </div>
@@ -284,10 +335,16 @@ export default function Music() {
                 The watch listed more track pages than this build reads, so it cannot say the watch
                 is empty. The pages that were read held no tracks.
               </EmptyState>
+            ) : watchReadSkipped ? (
+              <EmptyState title="No tracks in the saved snapshot">
+                This watch does not advertise music storage, so the last sync skipped the music
+                area. Repeating Sync now will not change the saved snapshot.
+              </EmptyState>
             ) : lastReadFailed ? (
               <EmptyState title="No tracks in the saved snapshot">
-                The last music read failed, so this saved list cannot call the watch empty. Use
-                Sync now in the top bar to read the watch again.
+                {localReadError
+                  ? "The watch's last music read succeeded, but this Mac could not reload the saved list. It cannot call the watch empty."
+                  : "The last music read failed, so this saved list cannot call the watch empty. Use Sync now in the top bar to read the watch again."}
               </EmptyState>
             ) : lastReadOk ? (
               <EmptyState title="No tracks on the watch">
@@ -335,6 +392,7 @@ export default function Music() {
         <UploadPanel
           library={library}
           staleAfterUpload={uploadUnreflected}
+          unsupported={watchReadSkipped}
           onUploaded={rememberUpload}
         />
       </div>
@@ -372,10 +430,12 @@ function titleFromName(name: string): string {
 function UploadPanel({
   library,
   staleAfterUpload,
+  unsupported,
   onUploaded,
 }: {
   library: MusicLibrary;
   staleAfterUpload: boolean;
+  unsupported: boolean;
   onUploaded: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -448,11 +508,13 @@ function UploadPanel({
   const fraction = progress?.fraction ?? 0;
   const rate = progress ? uploadRateKbPerSecond(progress.sent, progress.elapsedMs) : 0;
   const demoOn = demo.data?.enabled === true;
-  const problem = chosen
-    ? musicUploadProblem(chosen.name, chosen.bytes.length, library)
-    : library.synced
-      ? null
-      : MUSIC_NOT_READ;
+  const problem = unsupported
+    ? MUSIC_UNSUPPORTED
+    : chosen
+      ? musicUploadProblem(chosen.name, chosen.bytes.length, library)
+      : library.synced
+        ? null
+        : MUSIC_NOT_READ;
 
   return (
     <Panel

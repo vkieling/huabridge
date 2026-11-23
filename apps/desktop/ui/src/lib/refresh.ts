@@ -74,4 +74,3 @@ export async function withWatchWrite<T>(
   if (changed(result)) await refreshAfterWatchRead(queryClient);
   return result;
 }
-
