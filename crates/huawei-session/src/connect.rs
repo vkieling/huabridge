@@ -34,10 +34,16 @@ use huawei_proto::auth::path::{
     AuthEvent, AuthPath, AuthenticationMode, PairingIntent, PathError, select,
 };
 use huawei_proto::codec::account::{self, AccountCommandError};
+use huawei_proto::codec::alarms as alarms_codec;
+use huawei_proto::codec::apps as apps_codec;
 use huawei_proto::codec::capabilities::ExpandedCapability;
+use huawei_proto::codec::contacts as contacts_codec;
 use huawei_proto::codec::device as device_codec;
 use huawei_proto::codec::link::{self as link_codec, LinkParameters};
+use huawei_proto::codec::music as music_codec;
 use huawei_proto::codec::security::{self as security, SecurityError};
+use huawei_proto::codec::watchface as watchface_codec;
+use huawei_proto::codec::workout as workout_codec;
 use huawei_proto::crypto::primitives::{AuthToken, SessionKey};
 use huawei_proto::crypto::random::{OsRandom, SecureRandom};
 use huawei_proto::message::Message;
@@ -441,6 +447,26 @@ pub struct ConnectOptions<'a> {
     /// `Experiment::DATASYNC_REPLY` row (`docs/fit4-connection-flow.md`, "DataSync config reply
     /// experiment"). Never set it outside that experiment.
     pub experiment_datasync_reply: Option<DataSyncReply>,
+    /// Experiment override for the per-connection account submission.
+    ///
+    /// `None` reads [`EXPERIMENT_ACCOUNT_ENV`] once. `Some(true)` is the approved experiment: after
+    /// capability discovery and before the intent's first command, a non-`pair` connection sends
+    /// the same `1a/05` the `pair` flow sends, gated on the same capabilities and capped at
+    /// [`GB_INIT_STEP_TIMEOUT`]; a timeout or error is logged and the connection continues
+    /// (`docs/fit4-connection-flow.md`, "Account submission experiment"). Never set it outside
+    /// that experiment.
+    pub experiment_account: Option<bool>,
+    /// Experiment override for the rest of Gadgetbridge's init queue.
+    ///
+    /// `None` reads [`EXPERIMENT_GB_INIT_ENV`] once. `Some(true)` is the approved experiment: after
+    /// capability discovery the connection runs Gadgetbridge's `initializeDynamicServices` queue in
+    /// order — `01/3c`, `1a/05`, `01/31`, `01/30`, `01/3f`/`01/3e`, `01/12`, `01/3d`, `01/35`,
+    /// `01/1d`, `02/05`, `02/02`, `27/01`, `2a/06`, `01/21`, `25/04`, `25/0d`, `03/02`, `09/15`,
+    /// `17/15`, `08/03`, `08/04` — each gated exactly as Gadgetbridge gates it and capped at
+    /// [`GB_INIT_STEP_TIMEOUT`]. Settings writes stay out. The channel gets
+    /// `Experiment::GB_INIT` (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue
+    /// experiment"). Never set it outside that experiment.
+    pub experiment_gb_init: Option<bool>,
     /// The watch's advertised name, for the `01/3e` tag `02`.
     ///
     /// Gadgetbridge sends `supportProvider.getDevice().getName()`
@@ -480,6 +506,36 @@ pub const EXPERIMENT_MAIN_DEVICE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE"
 /// for exactly this command (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
 pub const EXPERIMENT_DATASYNC_REPLY_ENV: &str = "HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY";
 
+/// Environment variable that turns on the approved per-connection account submission.
+///
+/// `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` sends the `1a/05` account command on fetch and upload
+/// connections too, after capability discovery and before the intent's first command, exactly as
+/// Gadgetbridge's `SendExtendedAccountRequest` does (see
+/// [`ConnectOptions::experiment_account`]). Read once per connection; any other value, or no
+/// value, leaves it off. The account id goes to the watch only and is never logged.
+pub const EXPERIMENT_ACCOUNT_ENV: &str = "HUAWEI_FIT_EXPERIMENT_ACCOUNT";
+
+/// Environment variable that turns on the approved Gadgetbridge init queue.
+///
+/// `HUAWEI_FIT_EXPERIMENT_GB_INIT=1` runs the rest of Gadgetbridge's `initializeDynamicServices`
+/// queue, in order and with its gates (see [`ConnectOptions::experiment_gb_init`]). Read once per
+/// connection; any other value, or no value, leaves it off. Settings writes are never part of it.
+pub const EXPERIMENT_GB_INIT_ENV: &str = "HUAWEI_FIT_EXPERIMENT_GB_INIT";
+
+/// The command `HuaweiState.supportsSmartAlarm` gates the `08/04` read on.
+///
+/// Not the request's own command id (`SMART_ALARM`, `0x04`): Gadgetbridge checks `0x08/0x02`
+/// (`HuaweiState.java:405-406`) before `GetSmartAlarmList` sends `08/04`.
+pub const SMART_ALARM_GATE: u8 = 0x02;
+
+/// Longest wait for one init-queue or account step.
+///
+/// Gadgetbridge chains its requests with `setupTimeoutUntilNext(initTimeout)` and moves on when
+/// the reply does not come; `initTimeout` is 2000 ms (`HuaweiSupportProvider.java:256`). The
+/// experiments keep exactly that budget and never close the link on a step timeout, so a step the
+/// watch ignores costs two seconds instead of the whole connection.
+pub const GB_INIT_STEP_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Command spacing for a real watch: none.
 ///
 /// Live test 2026-11-22 on the Fit 4: the watch refuses commands (`0x000186A4`) about 28–30 s
@@ -516,6 +572,8 @@ impl<'a> ConnectOptions<'a> {
             experiment_configure: None,
             experiment_main_device: None,
             experiment_datasync_reply: None,
+            experiment_account: None,
+            experiment_gb_init: None,
             watch_name: None,
         }
     }
@@ -541,6 +599,22 @@ impl<'a> ConnectOptions<'a> {
     #[must_use]
     pub fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
         self.experiment_datasync_reply = Some(reply);
+        self
+    }
+
+    /// Turns the approved per-connection account submission on or off (see
+    /// [`Self::experiment_account`] and [`EXPERIMENT_ACCOUNT_ENV`]).
+    #[must_use]
+    pub fn with_experiment_account(mut self, account: bool) -> Self {
+        self.experiment_account = Some(account);
+        self
+    }
+
+    /// Turns the approved Gadgetbridge init queue on or off (see
+    /// [`Self::experiment_gb_init`] and [`EXPERIMENT_GB_INIT_ENV`]).
+    #[must_use]
+    pub fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
+        self.experiment_gb_init = Some(gb_init);
         self
     }
 
@@ -624,6 +698,8 @@ struct Run<'a> {
     experiment_configure: bool,
     experiment_main_device: bool,
     experiment_datasync_reply: DataSyncReply,
+    experiment_account: bool,
+    experiment_gb_init: bool,
     watch_name: Option<&'a str>,
 }
 
@@ -659,6 +735,27 @@ fn effective_datasync_reply(option: Option<DataSyncReply>) -> DataSyncReply {
         std::env::var(EXPERIMENT_DATASYNC_REPLY_ENV).map_or(DataSyncReply::Off, |value| {
             DataSyncReply::from_env_value(&value)
         })
+    })
+}
+
+/// The per-connection account switch: the option when a caller set it, else
+/// [`EXPERIMENT_ACCOUNT_ENV`].
+///
+/// Only the literal value `1` enables the experiment; anything else keeps it off. Independent of
+/// every other switch.
+fn experiment_account_enabled(option: Option<bool>) -> bool {
+    option.unwrap_or_else(|| {
+        std::env::var(EXPERIMENT_ACCOUNT_ENV).is_ok_and(|value| value.trim() == "1")
+    })
+}
+
+/// The Gadgetbridge-init switch: the option when a caller set it, else [`EXPERIMENT_GB_INIT_ENV`].
+///
+/// Only the literal value `1` enables the experiment; anything else keeps it off. Independent of
+/// every other switch.
+fn experiment_gb_init_enabled(option: Option<bool>) -> bool {
+    option.unwrap_or_else(|| {
+        std::env::var(EXPERIMENT_GB_INIT_ENV).is_ok_and(|value| value.trim() == "1")
     })
 }
 
@@ -866,6 +963,8 @@ pub async fn connect_with<T: Transport + 'static>(
         experiment_configure,
         experiment_main_device,
         experiment_datasync_reply,
+        experiment_account,
+        experiment_gb_init,
         watch_name,
     } = options;
     let request_id_start = request_id_start
@@ -885,6 +984,8 @@ pub async fn connect_with<T: Transport + 'static>(
         experiment_configure: experiment_configure_enabled(experiment_configure),
         experiment_main_device: experiment_main_device_enabled(experiment_main_device),
         experiment_datasync_reply: effective_datasync_reply(experiment_datasync_reply),
+        experiment_account: experiment_account_enabled(experiment_account),
+        experiment_gb_init: experiment_gb_init_enabled(experiment_gb_init),
         watch_name,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
@@ -965,6 +1066,16 @@ async fn connect_inner<T: Transport + 'static>(
             policy::Experiment::OFF
         } else {
             policy::Experiment::DATASYNC_REPLY
+        })
+        .with(if run.experiment_account {
+            policy::Experiment::ACCOUNT
+        } else {
+            policy::Experiment::OFF
+        })
+        .with(if run.experiment_gb_init {
+            policy::Experiment::GB_INIT
+        } else {
+            policy::Experiment::OFF
         });
     if !experiments.is_off() {
         channel.set_experiment(experiments);
@@ -1138,13 +1249,39 @@ async fn connect_inner<T: Transport + 'static>(
     // Gadgetbridge's main-device declaration comes after capability discovery and before the
     // intent's first command. Approved experiment only; either reply failing leaves the session
     // usable.
-    if run.experiment_main_device {
-        let watch_name = run.watch_name.unwrap_or(&profile.display_name);
+    //
+    // The account experiment goes first: Gadgetbridge queues `1a/05` before the declaration
+    // (`HuaweiSupportProvider.java:1056-1060`), and the account command is what makes the watch
+    // start treating the host as the phone.
+    let is_pair = matches!(run.intent, SessionIntent::Pair(_));
+    let mut account_sent = false;
+    if run.experiment_account && !is_pair {
+        send_account_step(&mut channel, account, &capabilities, deadline).await;
+        account_sent = true;
+    }
+    let watch_name = run.watch_name.unwrap_or(&profile.display_name);
+    let declaration_sent = if run.experiment_main_device {
         run_main_device_experiment(&mut channel, &capabilities, watch_name, deadline).await;
+        true
+    } else {
+        false
+    };
+    if run.experiment_gb_init {
+        let init = GbInitContext {
+            capabilities: &capabilities,
+            account,
+            watch_name,
+            protocol_version: parameters.protocol_version,
+            timestamp_millis: run.clock.now().timestamp_millis(),
+            account_sent,
+            declaration_sent,
+            pair_intent: is_pair,
+        };
+        run_gb_init_experiment(&mut channel, &init, deadline).await;
     }
 
     // 7. Account submission, `pair` only.
-    let account_report = if matches!(run.intent, SessionIntent::Pair(_)) {
+    let account_report = if is_pair {
         emit(
             progress,
             ProgressEvent::Started(ConnectStage::AccountSubmission),
@@ -1234,22 +1371,10 @@ async fn run_main_device_experiment(
         .capabilities
         .has_bit(ExpandedCapability::MULTI_DEVICE)
     {
-        let payload = device_codec::set_up_device_status_payload(
-            device_codec::MAIN_DEVICE_RELATIONSHIP,
-            watch_name,
-        );
         // Fire-and-forget: the watch answers by acting as if this host were its phone, not with a
         // `01/3e` reply. A late reply, if any, is skipped like a push. Sending cannot time out, so
         // nothing here can close the channel.
-        match channel
-            .send(
-                device_codec::SERVICE,
-                device_codec::SET_UP_DEVICE_STATUS_COMMAND,
-                &payload,
-                true,
-            )
-            .await
-        {
+        match send_set_up_device_status(channel, watch_name).await {
             Ok(()) => tracing::debug!("main-device step=01/3e sent (no reply expected)"),
             Err(error) => {
                 tracing::debug!(step = %"01/3e", ok = false, %error, "main-device");
@@ -1262,6 +1387,32 @@ async fn run_main_device_experiment(
             "main-device"
         );
     }
+}
+
+/// Sends the `01/3e` main-device declaration without waiting for a reply.
+///
+/// Port of `DeviceConfig.SetUpDeviceStatusRequest` as `SendSetUpDeviceStatusRequest` builds it
+/// (`devices/huawei/packets/DeviceConfig.java:2150-2164`,
+/// `service/devices/huawei/requests/SendSetUpDeviceStatusRequest.java:45-46`): relationship `1`
+/// ("mainDevice"), the watch's name, and a single `00`. Both approved experiments that queue it
+/// (the main-device declaration and the Gadgetbridge init chain) call this one function, so the
+/// wire bytes cannot drift between them.
+async fn send_set_up_device_status(
+    channel: &mut EncryptedChannel,
+    watch_name: &str,
+) -> Result<(), ChannelError> {
+    let payload = device_codec::set_up_device_status_payload(
+        device_codec::MAIN_DEVICE_RELATIONSHIP,
+        watch_name,
+    );
+    channel
+        .send(
+            device_codec::SERVICE,
+            device_codec::SET_UP_DEVICE_STATUS_COMMAND,
+            &payload,
+            true,
+        )
+        .await
 }
 
 /// Sends the `01/3f` request and logs only the step name and whether it was answered.
@@ -1288,6 +1439,487 @@ async fn main_device_step(
             tracing::debug!(step = %step, ok = false, %error, "main-device");
         }
     }
+}
+
+/// Sends Gadgetbridge's `1a/05` account command on a non-pair connection, for the approved
+/// experiment.
+///
+/// Port of `SendExtendedAccountRequest` as Gadgetbridge queues it on every connection
+/// (`service/devices/huawei/HuaweiSupportProvider.java:1056`,
+/// `service/devices/huawei/requests/SendExtendedAccountRequest.java`): the same payload the
+/// `pair` flow sends ([`account::request_payload`], gated on the watch advertising `1a/05` and
+/// `1a/06`), with Gadgetbridge's 2 s `initTimeout` as the cap. A timeout or any other failure is
+/// logged and the connection continues; the reply itself was never captured, so it is only
+/// reported as received or missing. Nothing here logs the id.
+async fn send_account_step(
+    channel: &mut EncryptedChannel,
+    account: &Account,
+    capabilities: &SessionCapabilities,
+    deadline: Instant,
+) {
+    let payload = match account::request_payload(account.id(), &capabilities.capabilities) {
+        Ok(payload) => payload,
+        Err(error) => {
+            tracing::debug!(step = %"1a/05", ok = false, %error, "gb-init");
+            return;
+        }
+    };
+    let request = EncryptedRequest::new(account::SERVICE, account::COMMAND, &payload)
+        .ignore_unsolicited()
+        .with_deadline(deadline)
+        .with_timeout(GB_INIT_STEP_TIMEOUT);
+    match channel.try_request(request).await {
+        Ok(reply) => {
+            let code = status_code(&reply.payload);
+            tracing::debug!(step = %"1a/05", ok = code.is_none(), code = ?code, "gb-init");
+        }
+        Err(error) => {
+            tracing::debug!(step = %"1a/05", ok = false, %error, "gb-init");
+        }
+    }
+}
+
+/// Everything Gadgetbridge's init queue gates on, plus what this connection already sent.
+struct GbInitContext<'a> {
+    /// The watch's advertised services, commands and expanded bits.
+    capabilities: &'a SessionCapabilities,
+    /// The account the `1a/05` step submits, when no other step already did.
+    account: &'a Account,
+    /// The watch name `01/3e` carries.
+    watch_name: &'a str,
+    /// Protocol version from `01/01`; Gadgetbridge's notification gates need version 2.
+    protocol_version: Option<u8>,
+    /// The run clock, for the `01/30` timestamp Gadgetbridge writes as milliseconds.
+    timestamp_millis: i64,
+    /// True when the account experiment already sent `1a/05` on this connection.
+    account_sent: bool,
+    /// True when the main-device experiment already sent `01/3f` and `01/3e`.
+    declaration_sent: bool,
+    /// True for `pair`, which submits the account itself after this chain.
+    pair_intent: bool,
+}
+
+impl GbInitContext<'_> {
+    /// Port of `HuaweiState.supportsCommandForService`.
+    fn command(&self, service: u8, command: u8) -> bool {
+        self.capabilities
+            .capabilities
+            .supports_command(service, command)
+    }
+
+    /// Port of `HuaweiState.supportsExpandCapability`.
+    fn bit(&self, bit: u16) -> bool {
+        self.capabilities.capabilities.has_bit(bit)
+    }
+
+    /// Gadgetbridge's `getProtocolVersion() == 2`.
+    fn protocol_version_two(&self) -> bool {
+        self.protocol_version == Some(2)
+    }
+}
+
+/// Runs Gadgetbridge's dynamic init queue once, for the approved experiment.
+///
+/// Port of `HuaweiSupportProvider.initializeDynamicServices`
+/// (`service/devices/huawei/HuaweiSupportProvider.java:1055-1102`), in the queue's order and with
+/// each step's own gate (`HuaweiState`). Only the reads and the session/handshake steps are here;
+/// every settings write in the same queue stays unsent
+/// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment" lists them).
+///
+/// Every step waits at most [`GB_INIT_STEP_TIMEOUT`], like Gadgetbridge's `initTimeout`, and a
+/// timeout never closes the channel: the chain moves on to the next step. `01/3e` is
+/// fire-and-forget, exactly as in the main-device experiment, because the watch never answers it.
+async fn run_gb_init_experiment(
+    channel: &mut EncryptedChannel,
+    context: &GbInitContext<'_>,
+    deadline: Instant,
+) {
+    // 01/3C GetDualChannel: BR only (this host is BR only) and expanded bit 56.
+    if context.bit(ExpandedCapability::DUAL_SOCKET) {
+        let payload = device_codec::dual_channel_request_payload(
+            context.bit(ExpandedCapability::EXTEND_SOCKET),
+        );
+        gb_init_request(
+            channel,
+            "01/3c",
+            device_codec::SERVICE,
+            device_codec::DUAL_CHANNEL_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/3c", "expanded bit 56 is not set");
+    }
+
+    // 1A/05 SendExtendedAccountRequest.
+    if context.pair_intent {
+        gb_init_skip("1a/05", "pair submits the account after this chain");
+    } else if context.account_sent {
+        gb_init_skip("1a/05", "the account experiment already sent it");
+    } else if !context
+        .capabilities
+        .capabilities
+        .supports_same_account_pairing()
+    {
+        gb_init_skip("1a/05", "1a/05 and 1a/06 are not both advertised");
+    } else {
+        send_account_step(channel, context.account, context.capabilities, deadline).await;
+    }
+
+    // 01/31 GetSettingRelated.
+    if context.command(device_codec::SERVICE, device_codec::SETTING_RELATED_COMMAND) {
+        let payload = device_codec::setting_related_request_payload();
+        gb_init_request(
+            channel,
+            "01/31",
+            device_codec::SERVICE,
+            device_codec::SETTING_RELATED_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/31", "01/31 is not advertised");
+    }
+
+    // 01/30 AcceptAgreements: the one write in this chain, and the reason it needs approval.
+    if context.command(
+        device_codec::SERVICE,
+        device_codec::ACCEPT_AGREEMENT_COMMAND,
+    ) {
+        let payload = device_codec::accept_agreement_request_payload(context.timestamp_millis);
+        gb_init_request(
+            channel,
+            "01/30",
+            device_codec::SERVICE,
+            device_codec::ACCEPT_AGREEMENT_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/30", "01/30 is not advertised");
+    }
+
+    // 01/3F and 01/3E, the main-device declaration (shared code with the other experiment).
+    if context.declaration_sent {
+        gb_init_skip("01/3f", "the main-device experiment already sent it");
+        gb_init_skip("01/3e", "the main-device experiment already sent it");
+    } else {
+        if context.bit(ExpandedCapability::REVERSE_CAPABILITIES) {
+            let payload = device_codec::reverse_capabilities_payload();
+            gb_init_request(
+                channel,
+                "01/3f",
+                device_codec::SERVICE,
+                device_codec::REVERSE_CAPABILITIES_COMMAND,
+                &payload,
+                deadline,
+            )
+            .await;
+        } else {
+            gb_init_skip("01/3f", "expanded bit 182 is not set");
+        }
+        if context.bit(ExpandedCapability::MULTI_DEVICE) {
+            // Fire-and-forget, like the main-device experiment: the watch reacts by asking for
+            // phone information instead of answering `01/3e`.
+            match send_set_up_device_status(channel, context.watch_name).await {
+                Ok(()) => tracing::debug!("gb-init step=01/3e sent (no reply expected)"),
+                Err(error) => {
+                    tracing::debug!(step = %"01/3e", ok = false, %error, "gb-init");
+                }
+            }
+        } else {
+            gb_init_skip("01/3e", "expanded bit 109 is not set");
+        }
+    }
+
+    // 01/12 GetActivityType.
+    if context.command(device_codec::SERVICE, device_codec::ACTIVITY_TYPE_COMMAND) {
+        let payload = device_codec::activity_type_request_payload();
+        gb_init_request(
+            channel,
+            "01/12",
+            device_codec::SERVICE,
+            device_codec::ACTIVITY_TYPE_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/12", "01/12 is not advertised");
+    }
+
+    // 01/3D GetWearStatus.
+    if context.bit(ExpandedCapability::MULTI_DEVICE) {
+        let payload = device_codec::wear_status_request_payload();
+        gb_init_request(
+            channel,
+            "01/3d",
+            device_codec::SERVICE,
+            device_codec::WEAR_STATUS_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/3d", "expanded bit 109 is not set");
+    }
+
+    // 01/35 GetConnectStatus (`connected = 1`).
+    if context.command(device_codec::SERVICE, device_codec::CONNECT_STATUS_COMMAND) {
+        let payload = device_codec::connect_status_request_payload();
+        gb_init_request(
+            channel,
+            "01/35",
+            device_codec::SERVICE,
+            device_codec::CONNECT_STATUS_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/35", "01/35 is not advertised");
+    }
+
+    // 01/1D GetDndLiftWristType: a read of the watch's DND/lift type.
+    if context.command(
+        device_codec::SERVICE,
+        device_codec::DND_LIFT_WRIST_TYPE_COMMAND,
+    ) {
+        let payload = device_codec::dnd_lift_wrist_type_request_payload();
+        gb_init_request(
+            channel,
+            "01/1d",
+            device_codec::SERVICE,
+            device_codec::DND_LIFT_WRIST_TYPE_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/1d", "01/1d is not advertised");
+    }
+
+    // Notification capabilities and constraints. `GetNotificationConstraintsRequest` needs
+    // `02/01` and protocol version 2 (`HuaweiState.supportsNotificationAlert`). The capabilities
+    // read is gated on `supportsPromptPushMessage()`, which reads the byte the `02/05` reply
+    // itself stores and defaults to `0xFF` (`HuaweiState.java:54`, `:879-887`); bit 1 of `0xFF`
+    // is set, so Gadgetbridge never queues the read on a first run and this host, which has no
+    // such store either, mirrors that.
+    gb_init_skip(
+        "02/05",
+        "no stored notification-capabilities byte (Gadgetbridge defaults to 0xFF)",
+    );
+    if context.protocol_version_two()
+        && context.command(
+            device_codec::NOTIFICATIONS_SERVICE,
+            device_codec::NOTIFICATION_ALERT_COMMAND,
+        )
+    {
+        let payload = device_codec::notification_constraints_request_payload();
+        gb_init_request(
+            channel,
+            "02/02",
+            device_codec::NOTIFICATIONS_SERVICE,
+            device_codec::NOTIFICATION_CONSTRAINTS_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip(
+            "02/02",
+            "02/01 is not advertised, or protocol version is not 2",
+        );
+    }
+
+    // 27/01 WatchfaceParams.
+    if context.command(watchface_codec::SERVICE, watchface_codec::PARAMETERS) {
+        let payload = watchface_codec::parameters_request().payload;
+        gb_init_request(
+            channel,
+            "27/01",
+            watchface_codec::SERVICE,
+            watchface_codec::PARAMETERS,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("27/01", "27/01 is not advertised");
+    }
+
+    // 2A/06 AppInfoParams.
+    if context.command(apps_codec::SERVICE, apps_codec::PARAMETERS) {
+        let payload = apps_codec::parameters_request().payload;
+        gb_init_request(
+            channel,
+            "2a/06",
+            apps_codec::SERVICE,
+            apps_codec::PARAMETERS,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("2a/06", "2a/06 is not advertised");
+    }
+
+    // 01/21 GetDefaultSwitch.
+    if context.command(device_codec::SERVICE, device_codec::DEFAULT_SWITCH_COMMAND) {
+        let payload = device_codec::default_switch_request_payload();
+        gb_init_request(
+            channel,
+            "01/21",
+            device_codec::SERVICE,
+            device_codec::DEFAULT_SWITCH_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("01/21", "01/21 is not advertised");
+    }
+
+    // 25/04 MusicInfoParams and 25/0D ExtendedMusicInfoParams: both gated on
+    // `supportsMusicUploading()` (`25/04`), which is also what makes 25/0d reachable.
+    let music = context.command(music_codec::SERVICE, music_codec::INFO);
+    if music {
+        let payload = music_codec::info_request().payload;
+        gb_init_request(
+            channel,
+            "25/04",
+            music_codec::SERVICE,
+            music_codec::INFO,
+            &payload,
+            deadline,
+        )
+        .await;
+        let payload = music_codec::extended_info_request().payload;
+        gb_init_request(
+            channel,
+            "25/0d",
+            music_codec::SERVICE,
+            music_codec::EXTENDED_INFO,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("25/04", "25/04 is not advertised");
+        gb_init_skip("25/0d", "25/04 is not advertised");
+    }
+
+    // 03/02 GetContactsCount: `supportsContacts()` gates on `03/01`.
+    if context.command(contacts_codec::SERVICE, 0x01) {
+        let payload = contacts_codec::request().payload;
+        gb_init_request(
+            channel,
+            "03/02",
+            contacts_codec::SERVICE,
+            contacts_codec::CAPACITY,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("03/02", "service 0x03 is not advertised");
+    }
+
+    // 09/15 GetOTAChangeLog: expanded bit 52 and a known OTA software version. This host never
+    // reads an OTA version, so the second half of Gadgetbridge's gate can never hold.
+    if context.bit(ExpandedCapability::OTA_CHANGELOG) {
+        gb_init_skip("09/15", "the watch's OTA software version was never read");
+    } else {
+        gb_init_skip("09/15", "expanded bit 52 is not set");
+    }
+
+    // 17/15 GetWorkoutCapability.
+    if context.command(workout_codec::SERVICE, workout_codec::COMMAND_CAPABILITY) {
+        let payload = workout_codec::supports_new_steps_request();
+        gb_init_request(
+            channel,
+            "17/15",
+            workout_codec::SERVICE,
+            workout_codec::COMMAND_CAPABILITY,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("17/15", "17/15 is not advertised");
+    }
+
+    // 08/03 GetEventAlarmList and 08/04 GetSmartAlarmList.
+    if context.command(alarms_codec::SERVICE, alarms_codec::EVENT_ALARMS) {
+        let payload = alarms_codec::event_alarms_request().payload;
+        gb_init_request(
+            channel,
+            "08/03",
+            alarms_codec::SERVICE,
+            alarms_codec::EVENT_ALARMS,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("08/03", "08/03 is not advertised");
+    }
+    if context.command(alarms_codec::SERVICE, alarms_codec::EVENT_ALARMS)
+        && context.command(alarms_codec::SERVICE, SMART_ALARM_GATE)
+    {
+        let payload = alarms_codec::smart_alarm_request().payload;
+        gb_init_request(
+            channel,
+            "08/04",
+            alarms_codec::SERVICE,
+            alarms_codec::SMART_ALARM,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        gb_init_skip("08/04", "08/03 and 08/02 are not both advertised");
+    }
+}
+
+/// Sends one init-queue step and logs only its name, whether it was answered and the `7f` code.
+///
+/// Same rule as the configure and main-device steps: a watch error is a protocol status, not key
+/// material, and a failed step never stops the connection. The reply is not parsed: the experiment
+/// asks whether the step changes the session, not what the watch answered.
+///
+/// Every unsolicited push is skipped while the step waits. The account command and the agreement
+/// write make the watch start phone-side traffic (`37/04` DictData, `0f/04` Weather, `37/01`
+/// DataSync); a step must log and continue, not fail the session because the watch chose to talk.
+async fn gb_init_request(
+    channel: &mut EncryptedChannel,
+    step: &'static str,
+    service: u8,
+    command: u8,
+    payload: &[u8],
+    deadline: Instant,
+) {
+    let request = EncryptedRequest::new(service, command, payload)
+        .ignore_unsolicited()
+        .with_deadline(deadline)
+        .with_timeout(GB_INIT_STEP_TIMEOUT);
+    match channel.try_request(request).await {
+        Ok(reply) => {
+            let code = status_code(&reply.payload);
+            tracing::debug!(step = %step, ok = code.is_none(), code = ?code, "gb-init");
+        }
+        Err(error) => {
+            tracing::debug!(step = %step, ok = false, %error, "gb-init");
+        }
+    }
+}
+
+/// Logs an init-queue step Gadgetbridge's own gate would have skipped.
+fn gb_init_skip(step: &'static str, gate: &'static str) {
+    tracing::debug!(step = %step, skipped = %gate, "gb-init");
 }
 
 /// Runs Gadgetbridge's post-auth configure step once, for the approved experiment.

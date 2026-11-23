@@ -20,7 +20,8 @@ use huawei_proto::message::Message;
 use huawei_proto::tlv::{Tlv, TlvField};
 
 use super::{
-    RESULT_NO_DATA, be_int, be16, be32, container, error_reply, request_tlv, session_too_long,
+    RESULT_NO_DATA, RESULT_OK, be_int, be16, be32, container, error_reply, request_tlv,
+    session_too_long,
 };
 use crate::dataset::SimDataset;
 use crate::engine::{
@@ -352,10 +353,11 @@ impl App {
 impl Responder for OtherResponder {
     fn handle(&mut self, request: &Message, context: &mut SimContext) -> Option<Vec<Message>> {
         let owned = match request.service {
+            0x02 => [0x02, 0x05].contains(&request.command),
             0x08 => [0x03, 0x04].contains(&request.command),
             0x27 => [0x01, 0x02, 0x06].contains(&request.command),
             0x2a => [0x03, 0x06].contains(&request.command),
-            0x25 => [0x04, 0x05, 0x06, 0x09].contains(&request.command),
+            0x25 => [0x04, 0x05, 0x06, 0x09, 0x0d].contains(&request.command),
             0x28 => [0x02, 0x03, 0x04, 0x06, 0x07].contains(&request.command),
             // Contacts are only readable when the watch advertises the service at all; the
             // observed Fit 4 does not (`docs/data/fit4-observed.md`).
@@ -387,6 +389,16 @@ impl Responder for OtherResponder {
             (0x25, 0x04) => music_parameters(),
             (0x25, 0x05) => music_tracks(),
             (0x25, 0x06) => playlists(),
+            // The extended music parameters are a read; the observed watch answers with its
+            // capabilities and this host only logs whether it answered, so the virtual watch
+            // sends the generic OK (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue
+            // experiment").
+            (0x25, 0x0d) => error_reply(request, RESULT_OK),
+            // Notification capabilities and constraints: reads whose contents this host does not
+            // parse yet. The capabilities reply's tag `01` is a bitmap whose bit 1 stays clear,
+            // which is the state Gadgetbridge's `supportsPromptPushMessage()` expects.
+            (0x02, 0x05) => Message::new(0x02, 0x05, Tlv::encode(&[TlvField::new(0x01, [0x00])])),
+            (0x02, 0x02) => error_reply(request, RESULT_OK),
             (0x03, 0x02) => contact_capacity(),
             _ => return None,
         };

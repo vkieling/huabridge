@@ -356,8 +356,10 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 ///
 /// The one exception is [`EXPERIMENT_CONFIGURE`]: those rows (including `01/05` here) are allowed
 /// only when the caller passes [`Experiment::CONFIGURE`] to [`is_allowed_with`]. [`EXPERIMENT_MAIN_DEVICE`]
-/// is the second, for `01/3f` and `01/3e` and the phone-info exchange, and
-/// [`EXPERIMENT_DATASYNC_REPLY`] the third, for the `37/01` DataSync reply.
+/// is the second, for `01/3f` and `01/3e` and the phone-info exchange,
+/// [`EXPERIMENT_DATASYNC_REPLY`] the third, for the `37/01` DataSync reply,
+/// [`EXPERIMENT_ACCOUNT`] the fourth, for the `1a/05` account submission on a non-pair connection,
+/// and [`EXPERIMENT_GB_INIT`] the fifth, for the rest of Gadgetbridge's init queue.
 pub const DENIED: &[(u8, u8, &str)] = &[
     (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
     (
@@ -735,6 +737,363 @@ pub const EXPERIMENT_DATASYNC_REPLY: &[PolicyRow] = &[row(
     "experiment 2026-11-23 (user-approved): the answer to the watch's DataSync config request",
 )];
 
+/// Rows only the user-approved account-submission experiment may send.
+///
+/// Gadgetbridge queues `SendExtendedAccountRequest` (`1a/05`) on **every** connection, second in
+/// the dynamic init queue after the dual-channel probe
+/// (`service/devices/huawei/HuaweiSupportProvider.java:1055-1056`), gated on the watch advertising
+/// both account commands. This host sends `1a/05` only in `pair`
+/// (`docs/fit4-connection-flow.md` step 8), so a `fetch` or upload connection never submits the
+/// account.
+///
+/// The user authorised one experiment on 2026-11-23 that overrides this build's read-only policy
+/// for exactly that command: after capability discovery and before the intent's first command, a
+/// non-pair connection submits the same account id `pair` already sends
+/// (`docs/fit4-connection-flow.md`, "Account submission experiment"). The id goes to the watch
+/// only; it is never logged.
+///
+/// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
+/// [`Experiment::ACCOUNT`] grants these rows.
+pub const EXPERIMENT_ACCOUNT: &[PolicyRow] = &[
+    row(
+        0x1a,
+        0x05,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendExtendedAccountRequest on every connection",
+    ),
+    row(
+        0x1a,
+        0x05,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 1a/05 reply, never captured",
+    ),
+];
+
+/// Rows only the user-approved Gadgetbridge-init experiment may send or accept.
+///
+/// Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the account
+/// command (`service/devices/huawei/HuaweiSupportProvider.java:1055-1102`); this host normally
+/// sends none of it. The user authorised one experiment on 2026-11-23 that sends the queue in
+/// Gadgetbridge's order, gated exactly as Gadgetbridge gates each step
+/// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment").
+///
+/// Only the **reads** and the session/handshake steps are listed. Every settings write in that
+/// queue (DND delete/add, lift-to-wake, wrist, rotate, notification state, wear-message push,
+/// time zone, language, date format, activity reminder, TruSleep, sleep breath, fitness user info,
+/// run pace, report thresholds, heart-rate zones, medium/strength threshold, fitness goal, OTA
+/// auto-update, country code, ECG open, camera-remote setup, menstrual capability) is still
+/// refused by [`DENIED`] or simply absent here, so the experiment cannot reach it.
+///
+/// `01/3f`, `01/3e`, `01/10` and `37/02` are the main-device declaration the experiment shares
+/// with [`EXPERIMENT_MAIN_DEVICE`]: Gadgetbridge queues them in the middle of this chain, and a
+/// watch that treats this host as its phone asks for phone information (`01/10`)
+/// (`docs/data/fit4-observed.md` quirk 11).
+///
+/// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
+/// [`Experiment::GB_INIT`] grants these rows.
+pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
+    // 01/3C GetDualChannel: gated on expanded bit 56, which the Fit 4 does not set.
+    row(
+        0x01,
+        0x3c,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetDualChannelRequest",
+    ),
+    row(
+        0x01,
+        0x3c,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/3c reply",
+    ),
+    // 1A/05 SendExtendedAccountRequest, shared with EXPERIMENT_ACCOUNT.
+    row(
+        0x1a,
+        0x05,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendExtendedAccountRequest",
+    ),
+    row(
+        0x1a,
+        0x05,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 1a/05 reply, never captured",
+    ),
+    // 01/31 GetSettingRelated: read.
+    row(
+        0x01,
+        0x31,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetSettingRelatedRequest",
+    ),
+    row(
+        0x01,
+        0x31,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/31 reply",
+    ),
+    // 01/30 AcceptAgreements: records the three statements and their timestamp on the watch.
+    row(
+        0x01,
+        0x30,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge AcceptAgreement.Request",
+    ),
+    row(
+        0x01,
+        0x30,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/30 reply",
+    ),
+    // 01/3F and 01/3E, the main-device declaration.
+    row(
+        0x01,
+        0x3f,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendReverseCapabilitiesRequest",
+    ),
+    row(
+        0x01,
+        0x3e,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendSetUpDeviceStatusRequest relationship 1",
+    ),
+    row(
+        0x01,
+        0x3f,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/3f reply",
+    ),
+    row(
+        0x01,
+        0x3e,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): a late 01/3e reply, skipped like a push",
+    ),
+    // 01/10, the phone-info answer the declaration triggers, and its watch-initiated request.
+    row(
+        0x01,
+        0x10,
+        HOST,
+        "experiment 2026-11-23 (user-approved): the reply GetPhoneInfoRequest sends",
+    ),
+    row(
+        0x01,
+        0x10,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): watch-initiated DeviceConfig.PhoneInfo request",
+    ),
+    row(
+        0x37,
+        0x02,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): DataSync event pushed after the declaration",
+    ),
+    // 01/12 GetActivityType: read.
+    row(
+        0x01,
+        0x12,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetActivityTypeRequest",
+    ),
+    row(
+        0x01,
+        0x12,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/12 reply",
+    ),
+    // 01/3D GetWearStatus: read.
+    row(
+        0x01,
+        0x3d,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetWearStatusRequest",
+    ),
+    row(
+        0x01,
+        0x3d,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/3d reply",
+    ),
+    // 01/35 GetConnectStatus: tells the watch this host is connected.
+    row(
+        0x01,
+        0x35,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetConnectStatusRequest (connected = 1)",
+    ),
+    row(
+        0x01,
+        0x35,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/35 reply",
+    ),
+    // 01/1D GetDndLiftWristType: a read of the DND/lift type, never a write.
+    row(
+        0x01,
+        0x1d,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetDndLiftWristTypeRequest (read)",
+    ),
+    row(
+        0x01,
+        0x1d,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/1d reply",
+    ),
+    // 02/05 GetNotificationCapabilities and 02/02 GetNotificationConstraints: reads.
+    row(
+        0x02,
+        0x05,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetNotificationCapabilitiesRequest",
+    ),
+    row(
+        0x02,
+        0x05,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 02/05 reply",
+    ),
+    row(
+        0x02,
+        0x02,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetNotificationConstraintsRequest",
+    ),
+    row(
+        0x02,
+        0x02,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 02/02 reply",
+    ),
+    // 27/01 watchface parameters, 2A/06 app parameters: reads.
+    row(
+        0x27,
+        0x01,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetWatchfaceParams",
+    ),
+    row(
+        0x27,
+        0x01,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 27/01 reply",
+    ),
+    row(
+        0x2a,
+        0x06,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetAppInfoParams",
+    ),
+    row(
+        0x2a,
+        0x06,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 2a/06 reply",
+    ),
+    // 01/21 GetDefaultSwitch: read.
+    row(
+        0x01,
+        0x21,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendGetDefaultSwitch (read)",
+    ),
+    row(
+        0x01,
+        0x21,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 01/21 reply",
+    ),
+    // 25/04 music parameters and 25/0D extended music parameters: reads.
+    row(
+        0x25,
+        0x04,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetMusicInfoParams",
+    ),
+    row(
+        0x25,
+        0x04,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 25/04 reply",
+    ),
+    row(
+        0x25,
+        0x0d,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetExtendedMusicInfoParams",
+    ),
+    row(
+        0x25,
+        0x0d,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 25/0d reply",
+    ),
+    // 03/02 contact capacity: read.
+    row(
+        0x03,
+        0x02,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetContactsCount",
+    ),
+    row(
+        0x03,
+        0x02,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 03/02 reply",
+    ),
+    // 09/15 OTA changelog: read.
+    row(
+        0x09,
+        0x15,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetOTAChangeLog",
+    ),
+    row(
+        0x09,
+        0x15,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 09/15 reply",
+    ),
+    // 17/15 workout capability: read.
+    row(
+        0x17,
+        0x15,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetWorkoutCapability",
+    ),
+    row(
+        0x17,
+        0x15,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 17/15 reply",
+    ),
+    // 08/03 event alarm list and 08/04 smart alarm list: reads.
+    row(
+        0x08,
+        0x03,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetEventAlarmList",
+    ),
+    row(
+        0x08,
+        0x03,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 08/03 reply",
+    ),
+    row(
+        0x08,
+        0x04,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge GetSmartAlarmList",
+    ),
+    row(
+        0x08,
+        0x04,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): the 08/04 reply",
+    ),
+];
+
 /// Which reply the user-approved DataSync experiment sends to a watch `37/01`.
 ///
 /// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY` selects it once per connection
@@ -792,9 +1151,11 @@ impl DataSyncReply {
 ///
 /// A flag set, because the experiments are independent and may be on together:
 /// [`Self::CONFIGURE`] is `HUAWEI_FIT_EXPERIMENT_CONFIGURE`, [`Self::MAIN_DEVICE`] is
-/// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE` and [`Self::DATASYNC_REPLY`] is
-/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`. [`Self::OFF`] is the default everywhere; changing it
-/// needs an explicit decision and is documented in `docs/fit4-connection-flow.md`.
+/// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE`, [`Self::DATASYNC_REPLY`] is
+/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`, [`Self::ACCOUNT`] is `HUAWEI_FIT_EXPERIMENT_ACCOUNT`
+/// and [`Self::GB_INIT`] is `HUAWEI_FIT_EXPERIMENT_GB_INIT`. [`Self::OFF`] is the default
+/// everywhere; changing it needs an explicit decision and is documented in
+/// `docs/fit4-connection-flow.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Experiment(u8);
 
@@ -809,6 +1170,12 @@ impl Experiment {
     /// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`: answer the watch's repeated `37/01` DataSync config
     /// request, approved by the user on 2026-11-23.
     pub const DATASYNC_REPLY: Self = Self(1 << 2);
+    /// `HUAWEI_FIT_EXPERIMENT_ACCOUNT`: submit `1a/05` on every connection, as Gadgetbridge does,
+    /// approved by the user on 2026-11-23.
+    pub const ACCOUNT: Self = Self(1 << 3);
+    /// `HUAWEI_FIT_EXPERIMENT_GB_INIT`: run the rest of Gadgetbridge's non-settings init queue,
+    /// approved by the user on 2026-11-23.
+    pub const GB_INIT: Self = Self(1 << 4);
 
     /// This set plus `other`.
     #[must_use]
@@ -839,6 +1206,8 @@ impl Experiment {
         (self.contains(Self::CONFIGURE) && grants(EXPERIMENT_CONFIGURE))
             || (self.contains(Self::MAIN_DEVICE) && grants(EXPERIMENT_MAIN_DEVICE))
             || (self.contains(Self::DATASYNC_REPLY) && grants(EXPERIMENT_DATASYNC_REPLY))
+            || (self.contains(Self::ACCOUNT) && grants(EXPERIMENT_ACCOUNT))
+            || (self.contains(Self::GB_INIT) && grants(EXPERIMENT_GB_INIT))
     }
 }
 
@@ -1565,5 +1934,239 @@ mod tests {
             assert_eq!(Area::from_name(area.name()), Some(area));
         }
         assert_eq!(Area::from_name("all"), None);
+    }
+
+    /// Every row the account experiment may use, in table order.
+    #[test]
+    fn the_account_experiment_grants_only_the_account_command() {
+        let host: Vec<(u8, u8)> = EXPERIMENT_ACCOUNT
+            .iter()
+            .filter(|row| row.direction == Direction::HostToWatch)
+            .map(|row| (row.service, row.command))
+            .collect();
+        assert_eq!(host, vec![(0x1a, 0x05)]);
+        assert_eq!(EXPERIMENT_ACCOUNT.len(), 2);
+
+        for intent in every_intent() {
+            assert_eq!(
+                is_allowed_with(intent, 0x1a, 0x05, Direction::HostToWatch, Experiment::OFF),
+                is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
+                "intent {intent:?} changed 1a/05 with the experiment off"
+            );
+            if intent != Intent::Pair {
+                assert!(
+                    !is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
+                    "only pair submits the account outside the experiment"
+                );
+            }
+            assert!(
+                is_allowed_with(
+                    intent,
+                    0x1a,
+                    0x05,
+                    Direction::HostToWatch,
+                    Experiment::ACCOUNT
+                ),
+                "intent {intent:?} refused 1a/05 with the experiment on"
+            );
+            // Nothing else opens: no other account command, no bind, no switch.
+            for (service, command) in [
+                (0x1a, 0x01),
+                (0x1a, 0x02),
+                (0x1a, 0x03),
+                (0x1a, 0x04),
+                (0x1a, 0x06),
+                (0x01, 0x2c),
+                (0x01, 0x0e),
+                (0x01, 0x0f),
+                (0x01, 0x05),
+                (0x01, 0x30),
+            ] {
+                for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                    assert_eq!(
+                        is_allowed_with(intent, service, command, direction, Experiment::ACCOUNT),
+                        is_allowed(intent, service, command, direction),
+                        "intent {intent:?} changed {service:02x}/{command:02x} with the account experiment"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The init-queue experiment: only reads and session steps, never a settings write.
+    #[test]
+    fn the_gb_init_experiment_grants_reads_and_the_declaration_only() {
+        let host: Vec<(u8, u8)> = EXPERIMENT_GB_INIT
+            .iter()
+            .filter(|row| row.direction == Direction::HostToWatch)
+            .map(|row| (row.service, row.command))
+            .collect();
+        assert_eq!(
+            host,
+            vec![
+                (0x01, 0x3c),
+                (0x1a, 0x05),
+                (0x01, 0x31),
+                (0x01, 0x30),
+                (0x01, 0x3f),
+                (0x01, 0x3e),
+                (0x01, 0x10),
+                (0x01, 0x12),
+                (0x01, 0x3d),
+                (0x01, 0x35),
+                (0x01, 0x1d),
+                (0x02, 0x05),
+                (0x02, 0x02),
+                (0x27, 0x01),
+                (0x2a, 0x06),
+                (0x01, 0x21),
+                (0x25, 0x04),
+                (0x25, 0x0d),
+                (0x03, 0x02),
+                (0x09, 0x15),
+                (0x17, 0x15),
+                (0x08, 0x03),
+                (0x08, 0x04),
+            ],
+            "the queue keeps Gadgetbridge's order"
+        );
+
+        for intent in every_intent() {
+            for &(service, command) in &host {
+                assert_eq!(
+                    is_allowed_with(
+                        intent,
+                        service,
+                        command,
+                        Direction::HostToWatch,
+                        Experiment::OFF
+                    ),
+                    is_allowed(intent, service, command, Direction::HostToWatch),
+                    "intent {intent:?} changed {service:02x}/{command:02x} with the experiment off"
+                );
+                assert!(
+                    is_allowed_with(
+                        intent,
+                        service,
+                        command,
+                        Direction::HostToWatch,
+                        Experiment::GB_INIT
+                    ),
+                    "intent {intent:?} refused {service:02x}/{command:02x} with the experiment on"
+                );
+            }
+            // The settings writes Gadgetbridge's queue also contains stay refused.
+            for (service, command) in [
+                (0x01, 0x04), // date format
+                (0x01, 0x05), // set time (the configure experiment's, not this one)
+                (0x01, 0x09), // activate on lift
+                (0x01, 0x0a), // DND state query
+                (0x01, 0x0b), // DND delete
+                (0x01, 0x0c), // DND add
+                (0x01, 0x0d), // factory reset
+                (0x01, 0x1a), // wear location
+                (0x01, 0x1b), // navigate on rotate
+                (0x01, 0x2a), // camera-remote setup
+                (0x01, 0x32), // time zone
+                (0x02, 0x04), // notification state
+                (0x02, 0x08), // wear-message push
+                (0x07, 0x01), // fitness goal
+                (0x07, 0x02), // fitness user info
+                (0x07, 0x07), // activity reminder
+                (0x07, 0x0e), // device report threshold
+                (0x07, 0x13), // heart-rate zones
+                (0x07, 0x16), // TruSleep
+                (0x07, 0x21), // extended heart-rate zones
+                (0x07, 0x28), // run-pace config
+                (0x07, 0x29), // medium-to-strength threshold
+                (0x09, 0x0c), // OTA auto update
+                (0x0c, 0x01), // language
+                (0x17, 0x17), // workout heart-rate capability
+                (0x1a, 0x0a), // country code
+                (0x23, 0x10), // ECG open
+                (0x2d, 0x01), // sleep breath
+                (0x32, 0x05), // menstrual capability
+            ] {
+                for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                    assert_eq!(
+                        is_allowed_with(intent, service, command, direction, Experiment::GB_INIT),
+                        is_allowed(intent, service, command, direction),
+                        "intent {intent:?} changed settings command {service:02x}/{command:02x} with the init experiment"
+                    );
+                }
+            }
+            // 01/05 stays on the deny-list even with every experiment but CONFIGURE.
+            assert!(!is_allowed_with(
+                intent,
+                0x01,
+                0x05,
+                Direction::HostToWatch,
+                Experiment::GB_INIT
+            ));
+        }
+    }
+
+    /// The init experiment carries the declaration, so a main-device session and a GB-init session
+    /// agree on the rows they need.
+    #[test]
+    fn the_gb_init_experiment_includes_the_main_device_declaration() {
+        for (service, command) in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x10), (0x37, 0x02)] {
+            assert!(
+                EXPERIMENT_MAIN_DEVICE
+                    .iter()
+                    .any(|row| { row.service == service && row.command == command }),
+                "the declaration table lost {service:02x}/{command:02x}"
+            );
+            assert!(
+                EXPERIMENT_GB_INIT
+                    .iter()
+                    .any(|row| { row.service == service && row.command == command }),
+                "the init table is missing {service:02x}/{command:02x}"
+            );
+        }
+    }
+
+    /// All five switches are independent and combine.
+    #[test]
+    fn every_experiment_combines_with_every_other() {
+        let all = Experiment::CONFIGURE
+            .with(Experiment::MAIN_DEVICE)
+            .with(Experiment::DATASYNC_REPLY)
+            .with(Experiment::ACCOUNT)
+            .with(Experiment::GB_INIT);
+        for flag in [
+            Experiment::CONFIGURE,
+            Experiment::MAIN_DEVICE,
+            Experiment::DATASYNC_REPLY,
+            Experiment::ACCOUNT,
+            Experiment::GB_INIT,
+        ] {
+            assert!(all.contains(flag));
+            assert!(!flag.is_off());
+            assert_ne!(flag, Experiment::OFF);
+        }
+        for intent in every_intent() {
+            assert!(is_allowed_with(
+                intent,
+                0x37,
+                0x01,
+                Direction::HostToWatch,
+                all
+            ));
+            assert!(is_allowed_with(
+                intent,
+                0x1a,
+                0x05,
+                Direction::HostToWatch,
+                all
+            ));
+            assert!(is_allowed_with(
+                intent,
+                0x08,
+                0x03,
+                Direction::HostToWatch,
+                all
+            ));
+        }
     }
 }

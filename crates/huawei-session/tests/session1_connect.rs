@@ -1498,3 +1498,300 @@ async fn a_rejected_pending_credential_is_never_retired() {
             .is_none()
     );
 }
+
+/// The observed Fit 4 map plus the main-device bits, so the init queue's gates can be exercised.
+fn gb_init_config(intent: Intent) -> SimConfig {
+    SimConfig::for_scenario(Scenario::Default)
+        .with_intent(intent)
+        .with_main_device(MainDeviceModel::FIT4.without_phone_info())
+}
+
+/// Runs one connect with the experiment switches the closure sets.
+async fn connect_experiment<F>(
+    config: SimConfig,
+    intent: SessionIntent,
+    configure: F,
+) -> (Result<AuthenticatedSession, ConnectError>, SimWatchHandle)
+where
+    F: FnOnce(ConnectOptions<'static>) -> ConnectOptions<'static>,
+{
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let result = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        configure(options(intent)),
+    )
+    .await;
+    (result, watch)
+}
+
+/// With both switches off, the same watch gets capability discovery only: nothing changes by
+/// accident.
+#[tokio::test]
+async fn the_account_and_init_switches_off_send_no_new_frames() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Fetch(Area::Capabilities)),
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| options,
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    assert_eq!(
+        watch.served_commands(),
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37)],
+        "capability discovery only"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// The account switch submits `1a/05` after capability discovery and before the intent's first
+/// command, on a read connection that would otherwise never send it.
+#[tokio::test]
+async fn the_account_experiment_submits_the_account_after_discovery() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_account(true),
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| options.with_experiment_account(true),
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    assert_eq!(
+        watch.served_commands(),
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x1a, 0x05),],
+        "discovery, then the account command"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// The account switch is off unless asked: a read connection still never sends `1a/05`.
+#[tokio::test]
+async fn the_account_experiment_is_off_by_default() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_account(true),
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| options.with_experiment_account(false),
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    assert!(
+        !watch.served_commands().contains(&(0x1a, 0x05)),
+        "the switch must be off when it is not set"
+    );
+    session.close().await;
+}
+
+/// The init queue keeps Gadgetbridge's order and its gates on the observed map (no bit 56, no
+/// service `0x03`, no bit 52).
+#[tokio::test]
+async fn the_init_experiment_runs_gadgetbridges_queue_in_order() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_gb_init(true),
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| options.with_experiment_gb_init(true),
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    await_declaration(&watch).await;
+    assert_eq!(
+        watch.served_commands(),
+        &[
+            (0x01, 0x02),
+            (0x01, 0x03),
+            (0x01, 0x37),
+            (0x1a, 0x05),
+            (0x01, 0x31),
+            (0x01, 0x30),
+            (0x01, 0x3f),
+            (0x01, 0x3e),
+            (0x01, 0x12),
+            (0x01, 0x3d),
+            (0x01, 0x35),
+            (0x01, 0x1d),
+            (0x02, 0x02),
+            (0x27, 0x01),
+            (0x2a, 0x06),
+            (0x01, 0x21),
+            (0x25, 0x04),
+            (0x25, 0x0d),
+            (0x17, 0x15),
+            (0x08, 0x03),
+            (0x08, 0x04),
+        ],
+        "Gadgetbridge's initializeDynamicServices order, gated"
+    );
+    assert!(
+        !watch.served_commands().contains(&(0x01, 0x3c)),
+        "bit 56 is not set, so the dual-channel probe is skipped"
+    );
+    assert!(
+        !watch.served_commands().contains(&(0x02, 0x05)),
+        "Gadgetbridge's prompt-push gate reads a byte only that reply stores, so a first run skips it"
+    );
+    assert!(
+        !watch.served_commands().contains(&(0x03, 0x02)),
+        "the observed watch does not advertise service 0x03"
+    );
+    assert!(
+        !watch.served_commands().contains(&(0x09, 0x15)),
+        "bit 52 and an OTA software version are both required"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// A watch without the account commands or the declaration bits gets neither, and the reads that
+/// pass their gates still run.
+#[tokio::test]
+async fn the_init_experiment_skips_the_steps_whose_gates_fail() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_intent(Intent::Fetch(Area::Capabilities))
+        .with_experiment_gb_init(true);
+    let (result, watch) = connect_experiment(
+        config,
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| options.with_experiment_gb_init(true),
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    for command in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x3d), (0x01, 0x3c)] {
+        assert!(
+            !watch.served_commands().contains(&command),
+            "{:02x}/{:02x} needs an expanded bit this watch does not set",
+            command.0,
+            command.1
+        );
+    }
+    for command in [(0x01, 0x31), (0x01, 0x30), (0x01, 0x12), (0x01, 0x35)] {
+        assert!(
+            watch.served_commands().contains(&command),
+            "{:02x}/{:02x} is advertised and must be sent",
+            command.0,
+            command.1
+        );
+    }
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// With the account switch on too, the init queue does not submit the account twice.
+#[tokio::test]
+async fn the_init_experiment_uses_the_account_switchs_submission() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Fetch(Area::Capabilities))
+            .with_experiment_account(true)
+            .with_experiment_gb_init(true),
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| {
+            options
+                .with_experiment_account(true)
+                .with_experiment_gb_init(true)
+        },
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    await_declaration(&watch).await;
+    assert_eq!(
+        watch
+            .served_commands()
+            .iter()
+            .filter(|command| **command == (0x1a, 0x05))
+            .count(),
+        1,
+        "exactly one account submission"
+    );
+    session.close().await;
+}
+
+/// With the main-device switch on too, the declaration is sent once, by that experiment.
+#[tokio::test]
+async fn the_init_experiment_does_not_repeat_the_declaration() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_gb_init(true),
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| {
+            options
+                .with_experiment_main_device(true)
+                .with_experiment_gb_init(true)
+        },
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    await_declaration(&watch).await;
+    for command in [(0x01, 0x3f), (0x01, 0x3e)] {
+        assert_eq!(
+            watch
+                .served_commands()
+                .iter()
+                .filter(|served| **served == command)
+                .count(),
+            1,
+            "{:02x}/{:02x} must be sent once",
+            command.0,
+            command.1
+        );
+    }
+    session.close().await;
+}
+
+/// `pair` submits the account itself, so neither switch adds a second copy.
+#[tokio::test]
+async fn the_init_experiment_leaves_the_pairs_account_submission_alone() {
+    let (result, watch) = connect_experiment(
+        gb_init_config(Intent::Pair)
+            .with_experiment_account(true)
+            .with_experiment_gb_init(true),
+        SessionIntent::Pair(BindConsent::Confirmed),
+        |options| {
+            options
+                .with_experiment_account(true)
+                .with_experiment_gb_init(true)
+        },
+    )
+    .await;
+    let mut session = result.expect("pair succeeds");
+    await_declaration(&watch).await;
+    assert_eq!(
+        watch
+            .served_commands()
+            .iter()
+            .filter(|command| **command == (0x1a, 0x05))
+            .count(),
+        1,
+        "pair's own account submission stays the only one"
+    );
+    session.close().await;
+}
+
+/// A step the watch never answers costs the 2 s init timeout and nothing else: the channel stays
+/// open and the chain continues.
+#[tokio::test]
+async fn a_timed_out_init_step_keeps_the_connection_and_the_chain() {
+    let config = gb_init_config(Intent::Fetch(Area::Capabilities))
+        .with_experiment_gb_init(true)
+        .without_answer(0x01, 0x30);
+    let (result, watch) = connect_experiment(
+        config,
+        SessionIntent::Fetch(Area::Capabilities),
+        |options| options.with_experiment_gb_init(true),
+    )
+    .await;
+    let mut session = result.expect("the connection survives the unanswered step");
+    await_declaration(&watch).await;
+    let served = watch.served_commands();
+    let position = served
+        .iter()
+        .position(|command| *command == (0x01, 0x30))
+        .expect("01/30 was sent");
+    assert_eq!(
+        served.get(position + 1),
+        Some(&(0x01, 0x3f)),
+        "the chain moves on after the timeout"
+    );
+    assert!(served.contains(&(0x08, 0x04)), "the last step still runs");
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}

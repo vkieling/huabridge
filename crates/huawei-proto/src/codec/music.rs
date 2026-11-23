@@ -203,6 +203,27 @@ pub fn info_request() -> Message {
     Message::new(SERVICE, INFO, Tlv::encode_empty_tags(&[0x01, 0x02, 0x03]))
 }
 
+/// Command id of the extended music parameters (`MusicControl.ExtendedMusicInfoParams.id`).
+///
+/// Gadgetbridge queues it in its init chain (`GetExtendedMusicInfoParams`) right after
+/// `MusicInfoParams`, gated on the same `25/04` advertisement
+/// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment").
+pub const EXTENDED_INFO: u8 = 0x0d;
+
+/// Builds the `25/0D` extended music parameters request: empty tags `01`–`05`.
+///
+/// Port of `MusicControl.ExtendedMusicInfoParams.Request`
+/// (`devices/huawei/packets/MusicControl.java:487-507`), queued by
+/// `GetExtendedMusicInfoParams`.
+#[must_use]
+pub fn extended_info_request() -> Message {
+    Message::new(
+        SERVICE,
+        EXTENDED_INFO,
+        Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04, 0x05]),
+    )
+}
+
 /// Builds a `25/05` request for one track page.
 ///
 /// Port of `MusicList.Request` (`devices/huawei/packets/MusicControl.java`) as used by
@@ -471,6 +492,13 @@ mod tests {
             info_request().payload,
             vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00]
         );
+        // `MusicControl.ExtendedMusicInfoParams.Request`: empty 01–05, as GetExtendedMusicInfoParams
+        // queues it in Gadgetbridge's init chain.
+        assert_eq!(
+            extended_info_request().payload,
+            vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00]
+        );
+        assert_eq!(extended_info_request().command, EXTENDED_INFO);
         // MusicList.Request: 01 = startFrame, 04 = endIndex, both big-endian shorts.
         assert_eq!(
             track_page_request(0, 65_535).payload,
