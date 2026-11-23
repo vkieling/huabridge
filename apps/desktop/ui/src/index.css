@@ -1096,11 +1096,42 @@ select.input {
   opacity: 0.6;
 }
 
+/* Connect's watch picker: one native radio per label, with the whole row as the hit target.
+   Keep the input focusable but visually hidden so arrow keys and Space stay native. */
+.connect-pair {
+  max-width: 760px;
+}
+
+.watch-picker {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.watch-picker-legend {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.watch-picker-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
 .radio-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
+  min-width: 0;
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
@@ -1109,15 +1140,43 @@ select.input {
   cursor: pointer;
   color: inherit;
   font: inherit;
+  touch-action: manipulation;
 }
 
-.radio-card:hover {
+.radio-card:hover:not(.is-disabled) {
   background: var(--raised);
 }
 
-.radio-card[aria-checked="true"] {
+.radio-card.is-selected {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.radio-card:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.radio-card.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.radio-card input[type="radio"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.radio-card-title {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .radio-mark {
@@ -1130,11 +1189,11 @@ select.input {
   place-items: center;
 }
 
-.radio-card[aria-checked="true"] .radio-mark {
+.radio-card.is-selected .radio-mark {
   border-color: var(--accent);
 }
 
-.radio-card[aria-checked="true"] .radio-mark::after {
+.radio-card.is-selected .radio-mark::after {
   content: "";
   width: 8px;
   height: 8px;
