@@ -371,6 +371,7 @@ struct SimOpener {
     limit: Option<(usize, LimitMode)>,
     timeout: Duration,
     drop_first_files_link: bool,
+    experiment_configure: bool,
 }
 
 impl SimOpener {
@@ -385,7 +386,14 @@ impl SimOpener {
             limit: None,
             timeout: Duration::from_secs(5),
             drop_first_files_link: false,
+            experiment_configure: false,
         }
+    }
+
+    /// Runs the approved post-auth configure experiment on every connection.
+    fn with_experiment_configure(mut self, configure: bool) -> Self {
+        self.experiment_configure = configure;
+        self
     }
 
     /// Answers one request on `area`'s connection with a scripted reply instead of forwarding it.
@@ -430,9 +438,12 @@ impl SessionOpener for SimOpener {
         } else {
             self.scenario
         };
-        let (transport, watch) =
-            SimTransport::start(SimConfig::for_scenario(scenario).with_intent(Intent::Fetch(area)))
-                .expect("start the virtual watch");
+        let (transport, watch) = SimTransport::start(
+            SimConfig::for_scenario(scenario)
+                .with_intent(Intent::Fetch(area))
+                .with_experiment_configure(self.experiment_configure),
+        )
+        .expect("start the virtual watch");
         self.handles.push(watch);
         self.opened.push(area);
         let poison = if self.poison.is_some_and(|(target, _)| target == area) {
@@ -449,7 +460,8 @@ impl SessionOpener for SimOpener {
             &self.account,
             ConnectOptions::new(SessionIntent::Fetch(area), clock())
                 .with_device_address(SIM_ADDRESS)
-                .with_timeout(self.timeout),
+                .with_timeout(self.timeout)
+                .with_experiment_configure(self.experiment_configure),
         )
         .await
     }
@@ -1522,4 +1534,74 @@ async fn a_session_refusal_on_the_dictionary_init_stays_resumable() {
         "the refusal must be retried on a fresh connection"
     );
     assert_no_violations(&opener);
+}
+
+/// The approved post-auth configure experiment, from `docs/fit4-connection-flow.md`.
+///
+/// Gadgetbridge queues `01/07`, `01/05` and `01/08` right after authentication
+/// (`HuaweiSupportProvider.initializeDeviceConfigure`) and this host normally sends none of them.
+/// With the switch on they must arrive first, in that order, before capability discovery, and the
+/// area must still be read.
+#[tokio::test]
+async fn the_configure_experiment_sends_three_commands_before_capability_discovery() {
+    let experiment = SimOpener::new(Scenario::Default).with_experiment_configure(true);
+    let mut experiment = experiment;
+    let report = fetch_areas(
+        &mut experiment,
+        &[Area::Activity],
+        &options(window(30, 200)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert!(
+        report.area(Area::Activity).is_some_and(AreaOutcome::is_ok),
+        "the area must still be read with the experiment on"
+    );
+    assert_no_violations(&experiment);
+
+    for handle in &experiment.handles {
+        let served = handle.served_commands();
+        assert_eq!(
+            served.get(..3),
+            Some(&[(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)][..]),
+            "the configure step must come first, in Gadgetbridge's order: {served:?}"
+        );
+        assert_eq!(
+            served.get(3).copied(),
+            Some((0x01, 0x02)),
+            "capability discovery follows the configure step: {served:?}"
+        );
+        assert!(
+            !served.contains(&(0x01, 0x05))
+                || served.iter().filter(|c| **c == (0x01, 0x05)).count() == 1,
+            "set-time is sent once per connection: {served:?}"
+        );
+    }
+
+    // The same area with the switch off sends none of the three.
+    let mut plain = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut plain,
+        &[Area::Activity],
+        &options(window(30, 200)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert!(
+        baseline
+            .area(Area::Activity)
+            .is_some_and(AreaOutcome::is_ok)
+    );
+    assert_no_violations(&plain);
+    for handle in &plain.handles {
+        let served = handle.served_commands();
+        assert_eq!(served.first().copied(), Some((0x01, 0x02)), "{served:?}");
+        for step in [(0x01, 0x05), (0x01, 0x07), (0x01, 0x08)] {
+            assert!(
+                !served.contains(&step),
+                "switch off sent {step:?}: {served:?}"
+            );
+        }
+    }
 }

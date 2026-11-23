@@ -9,6 +9,7 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 | File-sync flags | `01/31` | yes | empty `01–06` | `02` bitmap: `0x02` new TruSleep, `0x04` new RRI, `0x08` new GPS; `03` smartwatch version |
 | Wear status | `01/3D` | yes | `01` | not decoded by Gadgetbridge; TLV tags are reported |
 | Connect status | `01/35` | yes | `01 = 0x01` | not decoded; TLV tags are reported |
+| Set time | `01/05` | yes | `01` Unix seconds (int), `02` zone hour/minute bytes | `01` device time (int) |
 
 Gadgetbridge sends ProductInfo and Battery **unencrypted** (`DeviceConfig.java` sets
 `isEncrypted = false`). The Fit 4 refuses that with `7F = 0x000186AA` (100010); both requests are
@@ -17,6 +18,12 @@ marker (Gadgetbridge's `attemptDecrypt` behaviour).
 
 The battery push `01/27` (same layout, watch-initiated) is not requested by `fetch`; the reply to
 `01/08` is used instead.
+
+`01/05` set time is **never** part of a normal read: it is a write to the watch's clock, it is on
+`huawei_proto::policy::DENIED`, and only the user-approved post-auth configure experiment reaches it
+(`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`;
+[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment"). The
+encoding is `DeviceConfig.TimeRequest` over `HuaweiUtil.getTimeAndZoneId`; the zone name is not sent.
 
 ## Output
 

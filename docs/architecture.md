@@ -128,7 +128,10 @@ pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic }
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
+pub enum Experiment { Off, Configure }
 pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool;
+pub fn is_allowed_with(intent: Intent, service: u8, command: u8, direction: Direction,
+                       experiment: Experiment) -> bool;
 pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2];
 ```
 
@@ -141,6 +144,11 @@ are refused for every intent. `UploadMusic` is the only writing intent: it allow
 (`docs/data/music-upload.md`), never binds (no stored credential means `CredentialRequired`), and
 no `Fetch` intent can send those commands. `Diagnose` allows nothing because it never opens RFCOMM. Every outgoing command in the
 session and the CLI passes through `is_allowed` before it reaches the transport.
+
+`Experiment::Configure` is the single approved exception: it adds `01/07`, `01/05` and `01/08`
+(`EXPERIMENT_CONFIGURE`) on top of any intent, for the post-auth configure experiment
+(`docs/fit4-connection-flow.md`). It is `Off` everywhere unless a caller passes it, and the deny-list
+reason for `01/05` still stands with it off.
 
 ### Trace (`huawei-proto::trace`)
 

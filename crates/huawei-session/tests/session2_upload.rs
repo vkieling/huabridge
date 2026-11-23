@@ -166,6 +166,8 @@ struct SimSessions {
     session: Option<AuthenticatedSession>,
     /// When set, the next watch connection is wrapped so its reads stop after a chunk batch.
     stall_after_a_chunk: bool,
+    /// Runs the approved post-auth configure experiment on every connection.
+    experiment_configure: bool,
 }
 
 impl SimSessions {
@@ -177,7 +179,14 @@ impl SimSessions {
             watches: Vec::new(),
             session: None,
             stall_after_a_chunk: false,
+            experiment_configure: false,
         }
+    }
+
+    /// Runs the post-auth configure experiment on every upload connection.
+    fn with_experiment_configure(mut self, configure: bool) -> Self {
+        self.experiment_configure = configure;
+        self
     }
 
     fn stalling(config: SimConfig) -> Self {
@@ -198,15 +207,19 @@ impl UploadSessions for SimSessions {
     }
 
     async fn connect(&mut self) -> Result<(), ConnectError> {
-        let (transport, watch) =
-            SimTransport::start(self.config.clone()).map_err(ConnectError::Transport)?;
+        let config = if self.experiment_configure {
+            self.config.clone().with_experiment_configure(true)
+        } else {
+            self.config.clone()
+        };
+        let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         let session = if self.stall_after_a_chunk {
             connect_with(
                 StallAfterFirstChunk::new(transport),
                 &DeviceProfile::watch_fit_4(),
                 &self.store,
                 &self.account,
-                upload_connect_options(),
+                upload_connect_options().with_experiment_configure(self.experiment_configure),
             )
             .await?
         } else {
@@ -215,7 +228,7 @@ impl UploadSessions for SimSessions {
                 &DeviceProfile::watch_fit_4(),
                 &self.store,
                 &self.account,
-                upload_connect_options(),
+                upload_connect_options().with_experiment_configure(self.experiment_configure),
             )
             .await?
         };
@@ -854,5 +867,62 @@ async fn the_upload_carry_keeps_the_partial_file_across_connections() {
         carry.stored_bytes(),
         None,
         "a finished upload clears the kept bytes"
+    );
+}
+
+/// The approved post-auth configure experiment runs on an upload connection too.
+///
+/// The upload connection authenticates like any other, so the experiment's `01/07`, `01/05` and
+/// `01/08` must come first and the upload must still complete, byte for byte.
+#[tokio::test]
+async fn the_configure_experiment_precedes_the_upload_commands() {
+    let file = track();
+    let metadata = metadata();
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_experiment_configure(true);
+    sessions.connect().await.expect("first connection");
+    let mut events = Vec::new();
+    let outcome = upload_music(
+        &mut sessions,
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+        &mut |progress| events.push(progress),
+    )
+    .await;
+    let outcome = outcome.expect("the upload still finishes with the experiment on");
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(outcome.connections, 1);
+    assert_eq!(
+        events.last().map(|event| event.stage),
+        Some(UploadStage::Complete)
+    );
+
+    let watch = sessions.last_watch();
+    assert!(
+        watch.violations().is_empty(),
+        "the experiment must not trip the policy: {:?}",
+        watch.violations()
+    );
+    assert_eq!(
+        watch.uploaded_music().map(|upload| upload.bytes.clone()),
+        Some(file.clone())
+    );
+
+    let served = watch.served_commands();
+    assert_eq!(
+        served.get(..3),
+        Some(&[(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)][..]),
+        "the configure step must come first, in Gadgetbridge's order: {served:?}"
+    );
+    let file_info = served
+        .iter()
+        .position(|command| *command == (0x28, 0x02))
+        .expect("the upload announces the file");
+    assert!(
+        file_info > 2,
+        "28/02 must follow the configure step: {served:?}"
     );
 }

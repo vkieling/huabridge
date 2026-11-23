@@ -23,7 +23,34 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed.
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when the user-approved configure experiment below is switched on.
+
+## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
+
+**Experiment only, approved by the user on 2026-11-23 for one live run.** It is the one case in this build that sends a *write* outside pairing: `01/05` sets the watch's clock to the Mac's time.
+
+Why: the Fit 4 ends every connection with a **timer about 26 s after it opens**, reads and uploads alike (`docs/data/fit4-observed.md` quirk 8; an upload that idled 10 s inside the connection lost exactly 10 s of transfer). Gadgetbridge sends a configure step after authentication that this host never sends, so the experiment asks whether the missing step is what ends our sessions.
+
+What it sends, right after authentication and before the intent's first command (`HuaweiSupportProvider.initializeDeviceConfigure`, the `initRequestQueue`; our capability discovery follows as usual):
+
+| # | Command | Content |
+|---|---|---|
+| 1 | `01/07` product information | the tags Gadgetbridge asks for |
+| 2 | `01/05` **set time** | `DeviceConfig.TimeRequest`: tag `01` = Unix seconds, tag `02` = zone hour/minute bytes (`HuaweiUtil.getTimeAndZoneId`). The zone *name* is never sent |
+| 3 | `01/08` battery | tag `01` |
+
+- Gadgetbridge's `SetTimeRequest(this, true)` re-sends `01/05` when the watch's reported time differs by even one second; the experiment sends it once, so the effect stays one variable.
+- **Policy:** `01/05` is on the deny-list (`huawei_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huawei_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huawei_proto::policy::Experiment::Configure`, which `ConnectOptions::with_experiment_configure` / the environment variable sets on the channel. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
+- Read once per connection: only the literal value `1` turns it on. A reply that carries a `7f` error is logged at debug level and the connection continues.
+- Run it with the CLI bundle and the trace on:
+
+  ```sh
+  HUAWEI_FIT_EXPERIMENT_CONFIGURE=1 HUAWEI_FIT_TRACE=1 \
+    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  ```
+
+- Trace lines to look for, in order: `configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`, then the intent's own commands. The upload's cut-off line must then be compared with the ~26 s baseline: a cut **later than 26 s** (or an upload that finishes) is the result; anything else means the configure step was not the cause.
+- After the experiment, either remove the switch or document its outcome here; it must not become a normal setting by accident.
 
 ## Fit 4 quirks versus a naive port
 

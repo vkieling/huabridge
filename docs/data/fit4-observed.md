@@ -58,27 +58,30 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    the session limit handled, all 18 PDR files downloaded on the first attempt. The earlier `2C/01`
    reply without a file id was most likely the `7F = 0x000186A4` refusal misread. The
    `MissingFileId` handling stays in code for replies that genuinely have no tag `03`.
-8. **A connection ends after about 26–30 s.** For command sessions (`fetch`) the evidence is
-   time-like, not a request count: live runs on 2026-11-22 ended regardless of how fast requests
-   were sent, and 400 ms spacing between requests lowered the number of commands that fit
-   (`huawei_session::connect::LIVE_REQUEST_SPACING`). Sometimes the in-flight request is answered
-   with `7F = 0x000186A4`; sometimes the watch just stops answering and the request times out.
-   `fetch` therefore gives each live connection a 22 s budget and resumes `activity`, `sleep`,
-   `workouts` and `files` on a fresh connection, continuing at the first item that was not read.
-   The files area also stops starting a file six seconds before the budget ends (one GPS file took
-   2.5–6 s), and a file interrupted mid-transfer is downloaded again from the start.
-   **Uploads end differently, and at a fixed amount of transfer, not a fixed time:** three runs of
-   the same 880,266-byte file (`2026-11-22`/`23`, one of them with the phone's Bluetooth off) each
-   stopped after exactly **63 `28/05` requests = 504 `28/06` sub-packets = 471,240 file bytes**
-   (516 host messages, 510 of them encrypted; 79 watch messages), at 26.0 s, 25.3 s and 25.27 s.
-   Whether that is a **count** limit (63 requests / 504 chunks / 510 encrypted messages) or a
-   **timer** is still open; see [`music-upload.md`](music-upload.md), "Cut-off and resume". At the
-   cut the watch sends a burst of 15 plaintext `28/06` frames (6-byte payloads carrying only a
-   `7f` code, `0x000186A4` = 100004, not wrapped in the transaction envelope) and goes silent
-   without closing the link; the host's next read times out. A live upload runs on one connection
-   with no host budget. **Partial uploads are not kept:** a second connection for the same file
-   reported `28/04` received `0` and first `28/05` offset `0` on connections 2 and 3 (2026-11-23),
-   so an upload must finish inside one connection (about 450 KB at the observed ~18 KB/s).
+8. **A connection ends after about 26 s, and the limit is a timer.** Live runs on 2026-11-22/23
+   cut every connection 25.25–26.1 s after it opened, reads and uploads alike, whatever the request
+   rate: `fetch` runs with 400 ms spacing simply fit fewer commands
+   (`huawei_session::connect::LIVE_REQUEST_SPACING`), and an upload that idled 10 s before its first
+   chunk (`HUAWEI_FIT_UPLOAD_STALL_MS`, still inside one connection) still cut at 25.25 s — after
+   284,240 bytes and 304 chunks instead of 471,240 and 504. The identical upload byte counts seen on
+   three runs (`63` `28/05` requests = `504` `28/06` sub-packets = 471,240 bytes, at 26.0 s, 25.3 s
+   and 25.27 s) were the deterministic 9 → 18 KB/s rate ramp, not a count ceiling.
+   Sometimes the in-flight request is answered with `7F = 0x000186A4`; sometimes the watch just
+   stops answering and the request times out. `fetch` therefore gives each live connection a 22 s
+   budget and resumes `activity`, `sleep`, `workouts` and `files` on a fresh connection, continuing
+   at the first item that was not read. The files area also stops starting a file six seconds
+   before the budget ends (one GPS file took 2.5–6 s), and a file interrupted mid-transfer is
+   downloaded again from the start. **Uploads end differently:** at the cut the watch sends a burst
+   of 15 plaintext `28/06` frames (6-byte payloads carrying only a `7f` code, `0x000186A4` =
+   100004, not wrapped in the transaction envelope) and goes silent without closing the link; the
+   host's next read times out. A live upload runs on one connection with no host budget.
+   **Partial uploads are not kept:** a second connection for the same file reported `28/04`
+   received `0` and first `28/05` offset `0` on connections 2 and 3 (2026-11-23), so an upload must
+   finish inside one connection (about 450 KB at the observed ~18 KB/s).
+   **Open:** whether the missing post-auth configure step is why. Gadgetbridge sends `01/07`,
+   `01/05` and `01/08` on every connection and this host sends none; the user approved one
+   experiment on 2026-11-23 (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`, see
+   [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment").
 9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
    both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
    reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an
