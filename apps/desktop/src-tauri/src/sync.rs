@@ -108,23 +108,28 @@ pub async fn start_sync(
         .ok()
         .flatten();
     // The helper's paired-device name is what the user sees in macOS, the stored name is the last
-    // one a run resolved, and the masked address is the last resort. The product model stays in the
-    // record's `model` field and never stands in for the name.
+    // one a run resolved, the registry label names a recognized model and only then does the shell
+    // use its neutral fallback. The product model stays in the record's `model` field and never
+    // stands in for the name; neither does the address.
     let paired = if demo {
         None
     } else {
         paired_device_name(&address).await
     };
-    let device_name = if demo {
-        crate::demo::DEMO_DEVICE_NAME.to_owned()
+    let identity = if demo {
+        None
     } else {
-        queries::device_name(
+        Some(queries::resolve_device_name(
             paired.as_deref(),
             stored.as_ref().and_then(|record| record.name.as_deref()),
             stored.as_ref().and_then(|record| record.model.as_deref()),
             &address,
-        )
+        ))
     };
+    let device_name = identity.as_ref().map_or_else(
+        || crate::demo::DEMO_DEVICE_NAME.to_owned(),
+        |identity| identity.text.clone(),
+    );
     // Complete every fallible preflight before taking the one-run slot: a rejected busy request
     // must not touch the selected watch, and a preflight failure must not leave the slot claimed.
     let started = Utc::now();
@@ -136,8 +141,13 @@ pub async fn start_sync(
 
     // Only the run that owns the slot changes the shared selected watch and its record.
     state.select_device(&address, &device_name);
-    if !demo && device_name != time::mask_address(&address) {
-        // Keep the record's name in step with what the shell shows, and record a first sighting.
+    if !demo
+        && identity
+            .as_ref()
+            .is_some_and(queries::DisplayName::persistable)
+    {
+        // Keep the record's name in step with what the shell shows, and record a first sighting. A
+        // registry label or the neutral fallback is not a learned name and is never stored.
         let mut record = huawei_store::records::DeviceRecord::new(address.clone());
         record.name = Some(device_name.clone());
         record.last_seen = Some(Utc::now().timestamp());
@@ -437,7 +447,8 @@ pub fn demo_store_is_empty(state: &AppState) -> bool {
 ///
 /// The system list is where macOS keeps the name the user sees (`HUAWEI WATCH FIT 4-…`), which the
 /// device document does not carry. A helper failure is not a sync failure: the caller falls back to
-/// the stored name and then the masked address.
+/// the stored name, then the recognized model label, then a neutral `Huawei watch` — never the
+/// address.
 async fn paired_device_name(address: &str) -> Option<String> {
     let helper = huawei_transport::swift_helper::process::SwiftHelper::spawn_resolved()
         .await

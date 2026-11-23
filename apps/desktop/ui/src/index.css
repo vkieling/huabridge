@@ -400,12 +400,42 @@ button {
   border-top: 1px solid var(--border);
 }
 
+.device-thumb {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  flex: none;
+  color: var(--muted);
+}
+
+.device-thumb svg {
+  display: block;
+  overflow: visible;
+}
+
+.device-row[data-model="watch-fit-4"] .device-thumb {
+  color: var(--ink);
+}
+
+.device-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.device-copy .device-name,
+.device-copy .device-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .device-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--positive);
   flex: none;
+  margin-left: auto;
 }
 
 .device-dot[data-phase="disconnected"],

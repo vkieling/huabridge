@@ -58,12 +58,9 @@ pub async fn pair(
         return Err(CommandError::ConfirmationRequired);
     }
 
-    let (_, current_name) = state.current_device();
-    let name = if current_name == "No watch" || current_name.is_empty() {
-        time::mask_address(&device_id)
-    } else {
-        current_name
-    };
+    let identity = state.identity_for(&device_id);
+    let persistable = identity.persistable();
+    let name = identity.text;
     let setup = state.session_setup(&device_id, &name)?;
     let profile = setup.profile.clone();
     state.select_device(&device_id, &name);
@@ -152,7 +149,9 @@ pub async fn pair(
             session.close().await;
             let record = {
                 let mut record = DeviceRecord::new(device_id.clone());
-                record.name = Some(name.clone());
+                if persistable {
+                    record.name = Some(name.clone());
+                }
                 record.model = Some(profile.display_name.clone());
                 record.last_seen = Some(chrono::Utc::now().timestamp());
                 record

@@ -16,6 +16,7 @@ import { dataSource, errorMessage } from "../data";
 import { formatRelative, isoDateOf } from "../data/format";
 import type { AreaId, PairOutcome, PairProgress, PairStage } from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
+import { sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
 import {
@@ -173,7 +174,7 @@ export default function Connect() {
                     <span className="radio-mark" aria-hidden />
                     <span className="grow">
                       <span className="list-title" style={{ display: "block" }}>
-                        {device.name}
+                        {sanitizeWatchName(device.name)}
                       </span>
                       <span className="list-sub" style={{ display: "block" }}>
                         {device.addressMasked} · {device.model} · firmware {device.firmware} ·{" "}
@@ -297,7 +298,7 @@ export default function Connect() {
               {outcome?.ok ? (
                 <div className="notice notice-accent">
                   <div>
-                    <strong>{outcome.deviceName ?? "The watch"} is paired.</strong> The credential is stored on this
+                    <strong>{sanitizeWatchName(outcome.deviceName)} is paired.</strong> The credential is stored on this
                     Mac. Sync to read the first day, or open the device screen for the feature list.
                   </div>
                 </div>
@@ -310,7 +311,7 @@ export default function Connect() {
                   onClick={() => void pair()}
                   disabled={!selectedId || !confirmed || pairing || outcome?.ok === true}
                 >
-                  {pairing ? "Pairing…" : `Pair ${chosen?.name ?? "the watch"}`}
+                  {pairing ? "Pairing…" : `Pair ${chosen ? sanitizeWatchName(chosen.name) : "the watch"}`}
                 </button>
                 {outcome?.ok ? (
                   <>

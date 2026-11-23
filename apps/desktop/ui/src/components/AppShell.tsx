@@ -14,12 +14,11 @@ import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
 import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
-import { formatRelative } from "../data/format";
 import {
   connectionStatusDetail,
   connectionStatusLabel,
-  hasActiveSession,
 } from "../lib/connection";
+import { watchDisplayName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { startWatchReadSession } from "../lib/refresh";
 import type { WatchReadSession } from "../lib/refresh";
@@ -43,6 +42,7 @@ import {
 } from "./icons";
 import { SyncDialog } from "./SyncDialog";
 import { Pill } from "./ui";
+import { WatchIdentity } from "./WatchIdentity";
 
 const NAV: { group: string; items: { to: string; label: string; icon: typeof IconToday; end?: boolean }[] }[] = [
   {
@@ -251,21 +251,7 @@ export default function AppShell() {
                 <Pill tone="accent">Demo data</Pill>
               </Link>
             ) : null}
-            <div className="device-row">
-              <span
-                className="device-dot"
-                data-phase={link?.phase ?? "disconnected"}
-                aria-hidden
-              />
-              <div>
-                <div className="device-name">{link?.deviceName ?? "No watch"}</div>
-                <div className="device-meta" title={statusDetail}>
-                  {hasActiveSession(link)
-                    ? `${statusLabel} · ${link?.batteryPercent ?? "—"}% · ${formatRelative(link?.since ?? now, now)}`
-                    : statusDetail}
-                </div>
-              </div>
-            </div>
+            <WatchIdentity link={link} now={now} />
             <p className="sidebar-note">
               {demoOn
                 ? "Synthetic data from the simulator · no watch is contacted."
@@ -348,7 +334,9 @@ export default function AppShell() {
             </div>
             <div className="sheet">{nav}</div>
             <div className="small muted">
-              {link ? `${link.deviceName} · ${link.batteryPercent ?? "—"}% battery` : "No watch connected"}
+              {link?.deviceId
+                ? `${watchDisplayName(link)} · ${link.batteryPercent ?? "—"}% battery`
+                : "No watch connected"}
             </div>
           </Dialog.Content>
         </Dialog.Portal>
