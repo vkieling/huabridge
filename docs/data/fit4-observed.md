@@ -86,3 +86,17 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
    reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an
    ignorable push. Its body is not recorded here.
+10. **A refused first op-2 step after the phone reconnected (2026-11-23).** At 07:10 an upload
+    authenticated normally. The user then switched the phone's Bluetooth back on, Huawei Health
+    reconnected to the watch, and from 08:35 on every connection (upload, `pair`, `fetch
+    capabilities`; five runs) failed at the first classic HiChain step: the watch answered the
+    host's unchanged 539-byte `01/28` op-2 message 17 with 160 bytes whose JSON keys were
+    `authForm, currentVersion, errorCode, groupErrorMsg, message, minVersion, payload, version`
+    and `errorCode` `-1` (a good run answers 477 bytes with `isoSalt, peerAuthId, token, …`).
+    `groupErrorMsg` was present but not a non-empty string. This is the same "watch forgot this
+    Mac" state as the 2026-11-22 peer-proof rejection, with an earlier signature: `fetch` reports
+    `StoredCredentialRejected`, `pair` backs up and rebinds. The simulator scenario is
+    `forgotten-step1`. **Open:** whether Huawei Health rechecking the watch is what drops the
+    Mac's token, or whether the phone's reconnect evicts the Mac on its own; the account-level
+    coexistence question is unresolved (see the lane-SP report and `docs/fit4-connection-flow.md`,
+    "Open points").

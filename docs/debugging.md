@@ -71,8 +71,11 @@ overrides the location. The Swift-only Keychain import (`credentials migrate`) w
 the Swift CLI; older Keychain records are no longer read.
 
 `The watch no longer accepts this computer's stored pairing …` is `StoredCredentialRejected`: the
-stored op-1 authToken is stale, usually because the watch was reset or re-paired with the phone.
-A read leaves the file untouched. `pair` writes the whole file to
-`credentials.stale-YYYYMMDD-HHMMSS.json` (mode 0600), removes only that watch's auth slots and runs
-one first bind. If that bind also fails, run `pair` again: the next run starts at a first bind
-because the old record is already retired and the backup is still beside the file.
+stored op-1 authToken is stale, usually because the watch was reset or re-paired with the phone, or
+because Huawei Health on the phone reconnected and the watch dropped this Mac's token (from
+2026-11-23 the watch then answers the first op-2 step with `errorCode` `-1`; the trace shows
+`The watch refused the authentication step 1 (code -1)`). A read leaves the file untouched. `pair`
+writes the whole file to `credentials.stale-YYYYMMDD-HHMMSS.json` (mode 0600), removes only that
+watch's auth slots and runs one first bind. If that bind also fails, run `pair` again: the next run
+starts at a first bind because the old record is already retired and the backup is still beside the
+file. The desktop app shows a "Pair again" notice instead of this sentence.
