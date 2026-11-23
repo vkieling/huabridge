@@ -3,9 +3,9 @@
 This is the write path for one audio file to the watch's own music storage. It is not phone
 playback control and it does not add the track to a playlist. Everything below is taken from
 Gadgetbridge; one upload has been observed live (2026-11-23: an 880,266-byte file completed in one
-48.2 s connection, and the watch asked for the metadata only after the transfer, see "Track
-metadata"). The read side reports `frameCount = 0`, 0 tracks and 1 playlist on a fresh watch
-(`fit4-observed.md`).
+48.2 s connection, but the track got no title or artist because the host closed before the watch
+asked for them, see "Track metadata"). The read side reports `frameCount = 0`, 0 tracks and 1
+playlist on a fresh watch (`fit4-observed.md`).
 
 Sources, all under
 `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
@@ -39,7 +39,7 @@ Sources, all under
 ## Sequence
 
 The watch drives every step after the file announcement. Steps 2–8 are asynchronous: the host
-answers whatever request arrives next. `25/09` normally follows the completion in practice (see
+answers whatever request arrives next. `25/09` is expected after the completion in practice (see
 "Track metadata"), and the sources allow it at any point.
 
 | # | Direction | Message | Tags / payload |
@@ -151,12 +151,15 @@ There is no format, size or hash tag in `25/09`: format is the file extension ch
 
 Observed live on 2026-11-23, the first complete upload (880,266 B, one 48.2 s connection):
 `28/02` → `28/03` → `28/04` → chunk rounds → `28/07` in → `28/07` ack out → **the host closed the
-connection right away**. No `25/09` was received at any point (`service=37 command=9`, decimal 37 =
-`0x25`, never appears). The following `fetch music` listed one track: `file = <uuid>.mp3`,
-`title = <uuid>`, `artist = <unknown>`. The host had sent `sample-55s.mp3` in `28/02`, so the watch
-renamed the file to its own UUID and filled the title with that name because it never got ours.
+connection right away**. No `25/09` was received at any point of that connection (`service=37
+command=9`, decimal 37 = `0x25`, never appears). The following `fetch music` listed one track:
+`file = <uuid>.mp3`, `title = <uuid>`, `artist = <unknown>`. The host had sent `sample-55s.mp3` in
+`28/02`, so the watch renamed the file to its own UUID and filled the title with that name because
+it never got ours.
 
-The sources agree that a late request is answerable:
+That is consistent with the request coming **after** the completion, once the host had already
+gone; it does not prove that the window is exactly there. The sources agree that a late request is
+answerable:
 
 - `AsynchronousResponse.handleFileUpload` (`AsynchronousResponse.java:466-596`) clears the **file
   upload** state on `28/07` (`setFileUploadInfo(null)`), but
@@ -238,8 +241,8 @@ This is for the coordinator's first run with the user present. It is not part of
    `28/02` out → `28/02` result → `28/03` file-id request in → `28/03` hash out → `28/04` consult
    in → `28/04` ack out → one or more `28/05` in / `28/06` out pairs → `28/07` in → `28/07` ack
    out → `25/09` metadata request in → `25/09` metadata out. A `28/08` at any point is a refusal.
-   The metadata request comes **after** the completion (2026-11-23); the host keeps the connection
-   open for it for up to 10 s and closes afterwards.
+   The metadata request is expected **after** the completion (2026-11-23: none arrived before the
+   host closed); the host keeps the connection open for it for up to 10 s and closes afterwards.
 3. **Success on the watch:** the Music app lists the track with the title and artist sent in
    `25/09`, the track count increases, and the uploaded file appears in the watch's storage list.
    The desktop shows "Uploaded … The watch stored …", and, when the watch asked, the name it stored
@@ -570,8 +573,8 @@ These are gaps in the sources, not guessed behaviour:
   bytes it receives and exposes them through `SimWatch::uploaded_music`. `UploadCutoff` ends a
   connection with the plaintext `28/06` `7f` burst, and `UploadResume` (`Continue`/`Restart`/
   `Refuse`) over an `UploadCarry` decides what the next connection reports for `28/04` tag `08`.
-  `MusicMetadataTiming` puts the `25/09` request after the completion (the live default), before the
-  consult, or never, and `MusicStoredName` makes it report the announced name or the watch's own
+  `MusicMetadataTiming` puts the `25/09` request after the completion (the observed default), before
+  the consult, or never, and `MusicStoredName` makes it report the announced name or the watch's own
   UUID; `UploadedMusic` records the name it asked about and the metadata it got, or the defaults it
   kept when none arrived.
 - `apps/desktop/src-tauri`: the `upload_music` command, its progress event (bytes, total, elapsed),

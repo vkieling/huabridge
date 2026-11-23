@@ -26,11 +26,11 @@
 //! is therefore no single-connection size limit to warn about: the only limits are the watch's free
 //! space and the format check.
 //!
-//! The track's title and artist (`25/09`) arrive **after** the completion (`28/07`), not before it.
-//! The 2026-11-23 live run never received a `25/09` because the host closed the connection as soon
-//! as it acknowledged `28/07`, and the watch then stored the track under its own UUID name with the
-//! name as title and no artist. Gadgetbridge answers a late `25/09` because its connection stays
-//! open and `HuaweiMusicManager.currentMusicInfo` outlives the file upload state
+//! The first live upload (880,266 B, 2026-11-23) completed its transfer and the host closed the
+//! connection as soon as it acknowledged `28/07`; **no `25/09` was received at any point**, and the
+//! watch then stored the track under its own UUID name with that name as title and no artist. The
+//! request is expected after the completion: Gadgetbridge can answer it there because its
+//! connection stays open and `HuaweiMusicManager.currentMusicInfo` outlives the file upload state
 //! (`AsynchronousResponse.handleMusicControls` runs on its own). This loop therefore keeps the
 //! connection open for [`UPLOAD_METADATA_WAIT`] after the `28/07` ack, answers a `25/09` for the
 //! file it announced whatever name the watch reports, and finishes successfully with
@@ -63,11 +63,11 @@ pub const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the connection stays open after the `28/07` ack, waiting for the `25/09` metadata.
 ///
-/// The Fit 4 asks for the track's title and artist **after** it has acknowledged the completed
-/// file (2026-11-23: the upload finished and the host closed at once, so no `25/09` ever arrived and
-/// the watch stored the file under its own UUID name with no artist). Gadgetbridge keeps its
-/// connection open and answers whenever the request comes, so this loop waits this long before it
-/// gives up and reports `metadata_sent: false` (`docs/data/music-upload.md`).
+/// The first live upload (2026-11-23) completed its transfer without any `25/09` and the host closed
+/// at once, so the watch stored the file under its own UUID name with no title or artist. The
+/// request is expected after the completion, where Gadgetbridge can answer it because its
+/// connection stays open; this loop waits this long before it gives up and reports
+/// `metadata_sent: false` (`docs/data/music-upload.md`, "Track metadata").
 pub const UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(10);
 
 /// Hard cap on the metadata wait, so a caller cannot hold the link open indefinitely.
@@ -437,8 +437,8 @@ pub struct MusicUploadOutcome {
     /// True when the host answered the watch's `25/09` with the title and artist.
     ///
     /// False means the watch never asked within [`UPLOAD_METADATA_WAIT`], so it stored the track
-    /// with its own default title and artist (2026-11-23 live evidence: the file is listed under its
-    /// own UUID name, with that name as title).
+    /// with its own defaults: the 2026-11-23 live read listed the file under its own UUID name with
+    /// that name as title and no artist.
     pub metadata_sent: bool,
     /// File name in the watch's `25/09` request, when it asked for metadata.
     ///
@@ -1288,11 +1288,11 @@ async fn attempt_connection(
 /// Port of `HuaweiMusicManager.uploadMusicInfo` and
 /// `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoResponse`; Gadgetbridge replies only when
 /// the request's file name equals `currentMusicInfo.getFileName()`, the name it announced in
-/// `28/02` (`HuaweiMusicManager.java:61-74`). The Fit 4 stores the uploaded file under its own UUID
-/// name and reports that name, so a strict match would leave every upload without metadata; this
-/// host always has exactly one upload in flight (one file per session, announced once per
-/// connection), so a `25/09` can only be about that file. The name is therefore recorded and
-/// logged, not enforced — see `docs/data/music-upload.md`, "Track metadata".
+/// `28/02` (`HuaweiMusicManager.java:61-74`). The Fit 4 stored the uploaded file under its own UUID
+/// name (`fetch music`, 2026-11-23), and a strict match would then leave the upload without
+/// metadata; this host always has exactly one upload in flight (one file per session, announced
+/// once per connection), so a `25/09` can only be about that file. The name is therefore recorded
+/// and logged, not enforced — see `docs/data/music-upload.md`, "Track metadata".
 async fn answer_metadata(
     session: &mut AuthenticatedSession,
     run: &UploadRun,
