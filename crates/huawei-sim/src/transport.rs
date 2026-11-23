@@ -76,6 +76,12 @@ impl SimWatchHandle {
         self.lock().commands_served()
     }
 
+    /// Post-authentication commands the watch answered, in arrival order.
+    #[must_use]
+    pub fn served_commands(&self) -> Vec<(u8, u8)> {
+        self.lock().served_commands().to_vec()
+    }
+
     /// Commands the policy refused; expected to stay empty.
     #[must_use]
     pub fn violations(&self) -> Vec<Violation> {
