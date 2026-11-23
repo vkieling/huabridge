@@ -5,6 +5,11 @@
  * The instance never retries on its own. A tile or style error hides the canvas, drops the raster
  * source and reports the failure once; the screen replaces the map with the route sketch and only
  * a person's retry mounts a new instance.
+ *
+ * Readiness is native MapLibre evidence: the map's `data` event names a raster tile only after the
+ * tile reached `state: "loaded"` and its GPU texture exists. Merely preferring tiles, requesting
+ * them, or loading the style is not enough. One missing tile is tolerated while others have
+ * textures; several failures with no texture, or no texture within the bounded wait, fall back.
  */
 
 import { Map as MapLibreMap, type StyleSpecification } from "maplibre-gl";
@@ -16,6 +21,10 @@ import type { MapFailure } from "../lib/route-map-state";
 
 const TILE_SOURCE = "tiles";
 const TILE_LAYER = "raster-tiles";
+/** A map that never uploads a tile texture must stop claiming the provider is in use. */
+const TILE_READY_TIMEOUT_MS = 10_000;
+/** More than one missing tile is normal at an edge; this many with nothing rendered is not. */
+const MAX_TILE_FAILURES_BEFORE_READY = 3;
 
 export interface RouteMapInstanceOptions {
   container: HTMLElement;
@@ -25,10 +34,18 @@ export interface RouteMapInstanceOptions {
   ground: string;
   routeColor: string;
   onFailure: (kind: MapFailure) => void;
+  /** At least one configured raster tile has a loaded GPU texture. Fired at most once. */
+  onTilesReady?: () => void;
 }
 
 export interface RouteMapInstance {
   destroy: () => void;
+  resize: () => void;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  fitRoute: () => void;
+  /** Recolour the existing style in place so a theme change does not remount the map. */
+  setTheme: (ground: string, routeColor: string) => void;
 }
 
 export function mountRouteMap({
@@ -38,11 +55,33 @@ export function mountRouteMap({
   ground,
   routeColor,
   onFailure,
+  onTilesReady,
 }: RouteMapInstanceOptions): RouteMapInstance | null {
   const requested = tileUrl && tileUrl.length > 0 ? tileUrl : null;
   const provider = requested ? describeTileProvider(requested) : null;
   const tiles = requested && provider?.kind !== "invalid" ? requested : null;
   const attribution = provider?.kind === "osm" || provider?.kind === "custom" ? provider.attribution : "";
+
+  let destroyed = false;
+  let failureReported = false;
+  let readyReported = false;
+  let texturedTiles = 0;
+  let tileFailures = 0;
+  let readyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearReadyTimer = (): void => {
+    if (readyTimer !== null) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    }
+  };
+
+  function reportReady(): void {
+    if (destroyed || readyReported || failureReported) return;
+    readyReported = true;
+    clearReadyTimer();
+    onTilesReady?.();
+  }
 
   const style: StyleSpecification = {
     version: 8,
@@ -89,10 +128,10 @@ export function mountRouteMap({
     return null;
   }
 
-  let failureReported = false;
   const dropCanvas = (kind: MapFailure): void => {
-    if (failureReported) return;
+    if (failureReported || destroyed) return;
     failureReported = true;
+    clearReadyTimer();
     // Hide the canvas immediately so a half-initialised map cannot cover the SVG sketch while
     // React replaces this component.
     container.style.display = "none";
@@ -107,10 +146,53 @@ export function mountRouteMap({
     onFailure(kind);
   };
 
-  const handleError = (): void => dropCanvas(tiles ? "tiles" : "canvas");
+  const handleData = (event: unknown): void => {
+    if (destroyed || !tiles || !isSourceEvent(event, TILE_SOURCE)) return;
+    const tile = (event as { tile?: { state?: string; texture?: unknown } }).tile;
+    // MapLibre marks a raster tile loaded only after its image became a texture the painter can
+    // draw. This is the readiness evidence; a request or a style load is not.
+    if (tile?.state === "loaded" && tile.texture) {
+      texturedTiles += 1;
+      reportReady();
+    }
+  };
+
+  const handleError = (event: unknown): void => {
+    if (destroyed) return;
+    if (tiles && isTileError(event)) {
+      if (failureReported) return;
+      tileFailures += 1;
+      // Missing tiles at the edge are normal. Only an unanswered basemap is a failure.
+      if (texturedTiles === 0 && tileFailures >= MAX_TILE_FAILURES_BEFORE_READY) dropCanvas("tiles");
+      return;
+    }
+    dropCanvas(tiles ? "tiles" : "canvas");
+  };
+  instance.on("data", handleData);
   instance.on("error", handleError);
 
+  if (tiles) {
+    readyTimer = setTimeout(() => {
+      readyTimer = null;
+      if (texturedTiles === 0 && !failureReported) dropCanvas("tiles");
+    }, TILE_READY_TIMEOUT_MS);
+    // Node's test runner should not stay alive only for this bound; browsers return a number.
+    (readyTimer as unknown as { unref?: () => void }).unref?.();
+  }
+
+  const fitRoute = (): void => {
+    if (failureReported || destroyed) return;
+    const bounds = routeBounds(route);
+    if (bounds) instance.fitBounds(bounds, { padding: 28, duration: 0 });
+  };
+
   instance.on("load", () => {
+    // A zero-sized frame cannot request or draw visible tiles; say so instead of showing a
+    // provider name over the sketch. Tests drive a stand-in element without layout values.
+    if (container.clientWidth === 0 || container.clientHeight === 0) {
+      dropCanvas("canvas");
+      return;
+    }
     instance.addSource("route", {
       type: "geojson",
       data: {
@@ -155,14 +237,58 @@ export function mountRouteMap({
         "circle-stroke-width": 1.5,
       },
     });
-    const bounds = routeBounds(route);
-    if (bounds) instance.fitBounds(bounds, { padding: 28, duration: 0 });
+    fitRoute();
   });
 
   return {
     destroy: () => {
+      destroyed = true;
+      clearReadyTimer();
+      instance.off("data", handleData);
       instance.off("error", handleError);
       instance.remove();
     },
+    resize: () => {
+      if (!failureReported && !destroyed) instance.resize();
+    },
+    zoomIn: () => {
+      if (!failureReported && !destroyed) instance.zoomIn();
+    },
+    zoomOut: () => {
+      if (!failureReported && !destroyed) instance.zoomOut();
+    },
+    fitRoute,
+    setTheme: (nextGround, nextRouteColor) => {
+      if (failureReported || destroyed) return;
+      try {
+        instance.setPaintProperty("ground", "background-color", nextGround);
+        if (instance.getLayer("route-line")) instance.setPaintProperty("route-line", "line-color", nextRouteColor);
+        if (instance.getLayer("route-ends")) {
+          instance.setPaintProperty("route-ends", "circle-stroke-color", nextRouteColor);
+          instance.setPaintProperty("route-ends", "circle-color", [
+            "match",
+            ["get", "kind"],
+            "start",
+            nextRouteColor,
+            "#ffffff",
+          ]);
+        }
+      } catch {
+        // A map between style chunks can reject a paint update; the next theme change retries.
+      }
+    },
   };
+}
+
+/** A MapLibre error that names a specific tile came from the raster basemap, not the style. */
+function isTileError(event: unknown): boolean {
+  if (typeof event !== "object" || event === null) return false;
+  const tile = (event as { tile?: unknown }).tile;
+  return tile !== undefined && tile !== null;
+}
+
+function isSourceEvent(event: unknown, sourceId: string): boolean {
+  if (typeof event !== "object" || event === null) return false;
+  const candidate = event as { sourceId?: unknown; dataType?: unknown };
+  return candidate.sourceId === sourceId && candidate.dataType === "source";
 }

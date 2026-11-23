@@ -1,10 +1,11 @@
 /**
  * The route panel on one workout.
  *
- * Its confirmation and failure state is local and the screen keys this component by workout,
- * provider and tile preference, so navigating between workouts cannot carry a warning or a failed
- * tile layer into the next route. Any MapLibre failure swaps the canvas for the route sketch; only
- * Try again mounts another map, and only an explicit opt-in ever gives it a tile URL.
+ * Its confirmation, readiness and failure state is local and the screen keys this component by
+ * workout, provider and tile preference, so navigating between workouts cannot carry a warning or
+ * a failed tile layer into the next route. Any MapLibre failure swaps the canvas for the route
+ * sketch; only Try again mounts another map, and only an explicit opt-in ever gives it a tile URL.
+ * The panel says tiles are on only after a decoded raster tile is reported by the map.
  */
 
 import { lazy, Suspense, useReducer, type ReactNode } from "react";
@@ -13,13 +14,8 @@ import { formatDay, isoDateOf } from "../data/format";
 import type { WorkoutDetail as WorkoutDetailModel } from "../data/types";
 import { OSM_TILE_URL, describeTileProvider } from "../lib/map-tiles";
 import type { Prefs } from "../lib/prefs";
-import {
-  initialRouteMapUiState,
-  routeMapUiReducer,
-  type MapFailure,
-} from "../lib/route-map-state";
+import { initialRouteMapUiState, routeMapUiReducer } from "../lib/route-map-state";
 import { MapTilesWarning, TileAttribution } from "./MapTiles";
-import { RouteSketch } from "./RouteSketch";
 import { EmptyState, Panel, PanelLink } from "./ui";
 
 // The map library is only needed when a route is on screen.
@@ -65,11 +61,18 @@ export function WorkoutRoutePanel({
     routeNote = prefs.mapTiles
       ? `Tiles are switched on, but the tile URL is not usable: ${tileProvider.reason} Resetting turns tiles off until you opt in again.`
       : `No tiles loaded. The saved tile URL is not usable: ${tileProvider.reason} Reset it or choose a provider in Settings.`;
-  } else if (prefs.mapTiles) {
+  } else if (prefs.mapTiles && state.tilesReady) {
     routeNote = (
       <>
         Map tiles on: <TileAttribution provider={tileProvider} />. The provider sees the map area
         you view.
+      </>
+    );
+  } else if (prefs.mapTiles) {
+    routeNote = (
+      <>
+        Requesting map tiles from <span className="mono">{tileProvider.host}</span>. The provider
+        sees the map area you view; the map names it only after a tile has actually loaded.
       </>
     );
   } else {
@@ -115,7 +118,9 @@ export function WorkoutRoutePanel({
       title="Route"
       note={routeNote}
       actions={actions}
-      footer={detail.hasRoute ? <PanelLink to="/settings">Tile provider and map settings</PanelLink> : undefined}
+      footer={
+        detail.hasRoute ? <PanelLink to="/app-settings#maps">Tile provider and map settings</PanelLink> : undefined
+      }
     >
       {state.confirming && !prefs.mapTiles && tileProvider.kind !== "invalid" ? (
         <div style={{ marginBottom: 12 }}>
@@ -142,53 +147,27 @@ export function WorkoutRoutePanel({
       ) : null}
 
       {detail.route.length >= 2 ? (
-        failure ? (
-          <RouteMapFallback route={detail.route} ariaLabel={mapAriaLabel} failure={failure} />
-        ) : (
-          <Suspense fallback={<div className="skeleton" style={{ height: MAP_HEIGHT }} />}>
-            <RouteMap
-              key={state.retry}
-              route={detail.route}
-              tileUrl={tilesOn ? prefs.tileUrl : undefined}
-              height={MAP_HEIGHT}
-              ariaLabel={mapAriaLabel}
-              onFailure={(kind) => dispatch({ type: "fail", kind })}
-            />
-          </Suspense>
-        )
+        // The frame stays mounted across a failure, so an expanded map does not close when the
+        // canvas falls back to the sketch.
+        <Suspense fallback={<div className="skeleton" style={{ height: MAP_HEIGHT }} />}>
+          <RouteMap
+            key={state.retry}
+            route={detail.route}
+            tileUrl={tilesOn ? prefs.tileUrl : undefined}
+            height={MAP_HEIGHT}
+            ariaLabel={mapAriaLabel}
+            tilesReady={state.tilesReady}
+            failure={failure}
+            onTilesLoading={() => dispatch({ type: "loading" })}
+            onTilesReady={() => dispatch({ type: "ready" })}
+            onFailure={(kind) => dispatch({ type: "fail", kind })}
+          />
+        </Suspense>
       ) : (
         <EmptyState title="No route for this workout">
           The watch stores a route only for sessions that recorded one.
         </EmptyState>
       )}
     </Panel>
-  );
-}
-
-/**
- * The same frame as the live map, with only the SVG track: used after a canvas or tile failure so
- * no stale canvas can cover the sketch while the person decides whether to retry.
- */
-function RouteMapFallback({
-  route,
-  ariaLabel,
-  failure,
-}: {
-  route: WorkoutDetailModel["route"];
-  ariaLabel: string;
-  failure: MapFailure;
-}) {
-  return (
-    <div className="map" style={{ height: MAP_HEIGHT }} role="img" aria-label={ariaLabel}>
-      <RouteSketch route={route} />
-      <div className="map-legend">
-        <span className="swatch" aria-hidden />
-        <span>
-          {failure === "tiles"
-            ? "Route · tiles did not load, drawn from the track"
-            : "Route · no map canvas, drawn from the track"}
-        </span>
-      </div>
-    </div>
   );
 }
