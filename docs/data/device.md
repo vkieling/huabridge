@@ -18,7 +18,7 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 | DND/lift wrist type | `01/1D` | yes | empty `01` | `01` (short); read, never a write |
 | Default switch | `01/21` | yes | empty `01` | not decoded; init-queue experiment only |
 | Accept agreements | `01/30` | yes | `81 { 82 { 03 statement, 04 = 01, 05 version, 06 timestamp } × 3 }` | not captured; the three statements are `software_update_service_statement`, `device_information_management`, `user_license_agreement`, version `20230508-20230508-0-0`, timestamp the millisecond value as decimal ASCII |
-| OTA changelog | `09/15` | no (Gadgetbridge) | `01` OTA version, `02` language | `03` result, `04` uri; init-queue experiment only, gated on expanded bit 52 and a known version |
+| OTA changelog | `09/15` | no (Gadgetbridge) | `01` OTA version, `02` language | `03` result, `04` uri; init-queue experiment only, gated on expanded bit 52 and a known version. This host never reads an OTA version, so the step is always skipped |
 
 `01/3C`, `01/12`, `01/1D`, `01/21`, `01/30` and `09/15` come from Gadgetbridge's
 `initializeDynamicServices` queue, not from the read path (`HuaweiDeviceReader.swift` does not send

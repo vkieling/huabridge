@@ -2058,23 +2058,34 @@ mod tests {
             // The settings writes Gadgetbridge's queue also contains stay refused.
             for (service, command) in [
                 (0x01, 0x04), // date format
+                (0x01, 0x05), // set time (the configure experiment's, not this one)
                 (0x01, 0x09), // activate on lift
-                (0x01, 0x0a), // DND
+                (0x01, 0x0a), // DND state query
+                (0x01, 0x0b), // DND delete
+                (0x01, 0x0c), // DND add
                 (0x01, 0x0d), // factory reset
                 (0x01, 0x1a), // wear location
                 (0x01, 0x1b), // navigate on rotate
+                (0x01, 0x2a), // camera-remote setup
                 (0x01, 0x32), // time zone
                 (0x02, 0x04), // notification state
                 (0x02, 0x08), // wear-message push
-                (0x07, 0x0e), // device report threshold
-                (0x07, 0x0a), // fitness user info
+                (0x07, 0x01), // fitness goal
+                (0x07, 0x02), // fitness user info
                 (0x07, 0x07), // activity reminder
+                (0x07, 0x0e), // device report threshold
+                (0x07, 0x13), // heart-rate zones
+                (0x07, 0x16), // TruSleep
+                (0x07, 0x21), // extended heart-rate zones
+                (0x07, 0x28), // run-pace config
+                (0x07, 0x29), // medium-to-strength threshold
                 (0x09, 0x0c), // OTA auto update
                 (0x0c, 0x01), // language
+                (0x17, 0x17), // workout heart-rate capability
+                (0x1a, 0x0a), // country code
+                (0x23, 0x10), // ECG open
                 (0x2d, 0x01), // sleep breath
-                (0x32, 0x01), // menstrual capability
-                (0x01, 0x29), // camera-remote setup
-                (0x01, 0x05), // set time (the configure experiment's, not this one)
+                (0x32, 0x05), // menstrual capability
             ] {
                 for direction in [Direction::HostToWatch, Direction::WatchToHost] {
                     assert_eq!(
