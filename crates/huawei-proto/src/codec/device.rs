@@ -475,6 +475,312 @@ pub fn describe(tlv: &Tlv) -> Vec<TlvEntry> {
         .collect()
 }
 
+// -------------------------------------------------------------------------------------------
+// DataSync (`37`) config commands.
+//
+// `DataSync.ConfigCommand` (`devices/huawei/packets/DataSync.java`) is the message the Fit 4
+// sends on its own during fetch and upload sessions and repeats three times before it ends the
+// connection (`docs/data/fit4-observed.md` quirk 13). It lives in this file because
+// `codec/mod.rs`'s module list is frozen for this lane; the lane report asks for a
+// `codec/datasync.rs` when the list may change.
+// -------------------------------------------------------------------------------------------
+
+/// Service id of the DataSync family (`DataSync.id`).
+pub const DATASYNC_SERVICE: u8 = 0x37;
+
+/// Command id of `DataSync.ConfigCommand`.
+pub const DATASYNC_CONFIG_COMMAND: u8 = 0x01;
+
+/// Result code that means "OK" in a DataSync reply (`HuaweiDataSyncCommon.REPLY_OK`).
+///
+/// Gadgetbridge's `DataSync.getError` returns it when the reply has no `0x7f` tag, so both an
+/// omitted and an explicit `0x000186A0` are success.
+pub const DATASYNC_REPLY_OK: u32 = encoding::OK_CODE;
+
+/// Tag holding the source package name (`DataSync.ConfigCommand.Request` tag `01`).
+pub const DATASYNC_SOURCE_TAG: u8 = 0x01;
+
+/// Tag holding the destination package name (tag `02`).
+pub const DATASYNC_DESTINATION_TAG: u8 = 0x02;
+
+/// Tag holding the config item list (tag `83`).
+pub const DATASYNC_LIST_TAG: u8 = 0x83;
+
+/// Tag holding one config item inside the list (tag `84`).
+pub const DATASYNC_ITEM_TAG: u8 = 0x84;
+
+/// Tag holding one item's config id (tag `05`, a four-byte big-endian int).
+pub const DATASYNC_CONFIG_ID_TAG: u8 = 0x05;
+
+/// Tag holding one item's action (tag `06`, one byte).
+pub const DATASYNC_ACTION_TAG: u8 = 0x06;
+
+/// Tag holding one item's config data (tag `07`). The codec keeps only its length.
+pub const DATASYNC_DATA_TAG: u8 = 0x07;
+
+/// Tag holding one item's undocumented trailing value (tag `08`).
+pub const DATASYNC_UNKNOWN_TAG: u8 = 0x08;
+
+/// Package Gadgetbridge registers a DataSync callback for and answers (`HuaweiDataSyncFeatureManager.PKG_NAME`).
+pub const DATASYNC_FEATURE_MANAGER_PACKAGE: &str = "featureManager";
+
+/// Package Gadgetbridge's feature answer comes from (`HuaweiDataSyncFeatureManager.SRC_PKG_NAME`).
+pub const DATASYNC_CONFIG_MANAGER_PACKAGE: &str = "hw.unitedevice.configManager";
+
+/// Config id of the feature list (`HuaweiDataSyncFeatureManager`, `featuresConfigData.configId`).
+pub const DATASYNC_FEATURES_CONFIG_ID: i32 = 900_100_007;
+
+/// Action Gadgetbridge answers with the feature list (`sendCommonFeaturesData((byte) 2, …)`).
+pub const DATASYNC_FEATURES_ACTION: u8 = 0x02;
+
+/// Config data of that answer (`new byte[]{0x30, 0x31}`).
+pub const DATASYNC_FEATURES_DATA: [u8; 2] = [0x30, 0x31];
+
+/// The config request or reply was not the documented shape.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum DataSyncError {
+    /// The payload was not valid TLV.
+    #[error(transparent)]
+    Protocol(#[from] ProtoError),
+    /// Tag `01` was missing, so no package could be named.
+    #[error("the DataSync message has no source package (tag 01)")]
+    MissingSource,
+    /// Tag `02` was missing.
+    #[error("the DataSync message has no destination package (tag 02)")]
+    MissingDestination,
+    /// The `83` config list was not itself a TLV.
+    #[error("the DataSync config list (tag 83) is not TLV")]
+    MalformedList,
+    /// One `84` config item was not itself a TLV.
+    #[error("a DataSync config item (tag 84) is not TLV")]
+    MalformedItem,
+}
+
+/// One item of a DataSync config command.
+///
+/// Port of `HuaweiDataSyncCommon.ConfigData` as filled by `DataSync.ConfigCommand.Response.parseTlv`.
+/// The data bytes are deliberately not kept: only the length is, so no trace or debug output can
+/// ever print them (`docs/data/fit4-observed.md` quirk 13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataSyncConfigItem {
+    /// Tag `05`, `configId`; `-1` in Gadgetbridge means absent.
+    pub config_id: Option<i32>,
+    /// Tag `06`, `configAction`.
+    pub action: Option<u8>,
+    /// Length of tag `07`, `configData`. Never the bytes.
+    pub data_len: usize,
+    /// Tag `08`, `configUnknown`, whose meaning the protocol does not document.
+    pub unknown: Option<i64>,
+}
+
+/// A decoded `37/01` DataSync config command.
+///
+/// Port of `DataSync.ConfigCommand.Response.parseTlv` and the dispatch in
+/// `AsynchronousResponse.handleDataSyncCommands` /
+/// `HuaweiDataSyncManager.handleConfigCommandResponse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataSyncConfig {
+    /// Tag `01`: the package that sent the command.
+    pub source: String,
+    /// Tag `02`: the package the command is addressed to.
+    pub destination: String,
+    /// Tag `7f` when present. Gadgetbridge treats both absent and `100000` as success.
+    pub code: Option<u32>,
+    /// The `83`/`84` items, in wire order.
+    pub items: Vec<DataSyncConfigItem>,
+}
+
+impl DataSyncConfig {
+    /// True for the one request Gadgetbridge's feature manager answers: a `featureManager` source
+    /// with a first item whose action is `2` (`HuaweiDataSyncFeatureManager.onConfigCommand`).
+    #[must_use]
+    pub fn is_feature_request(&self) -> bool {
+        self.source == DATASYNC_FEATURE_MANAGER_PACKAGE
+            && self.first_action() == Some(DATASYNC_FEATURES_ACTION)
+    }
+
+    /// The first item's action, which the answer trace line reports.
+    #[must_use]
+    pub fn first_action(&self) -> Option<u8> {
+        self.items.first().and_then(|item| item.action)
+    }
+
+    /// The source package with possible identifiers masked, for debug lines.
+    #[must_use]
+    pub fn masked_source(&self) -> String {
+        mask_package(&self.source)
+    }
+
+    /// One redacted debug line per item, in the shape lane DC asks for.
+    ///
+    /// The lines carry the package names, the config id, the action and the data length only;
+    /// `copy` is the per-connection count of identical requests. A request with no items still
+    /// produces one line so the arrival is visible.
+    #[must_use]
+    pub fn trace_lines(&self, copy: u32) -> Vec<String> {
+        let src = self.masked_source();
+        let dst = mask_package(&self.destination);
+        let line = |item: Option<&DataSyncConfigItem>| {
+            let config_id = item
+                .and_then(|item| item.config_id)
+                .map_or_else(|| "-".to_owned(), |id| id.to_string());
+            let action = item
+                .and_then(|item| item.action)
+                .map_or_else(|| "-".to_owned(), |action| action.to_string());
+            let data_len = item.map_or(0, |item| item.data_len);
+            format!(
+                "datasync config src={src} dst={dst} config_id={config_id} action={action} \
+                 data_len={data_len} copy={copy}"
+            )
+        };
+        if self.items.is_empty() {
+            return vec![line(None)];
+        }
+        self.items.iter().map(|item| line(Some(item))).collect()
+    }
+}
+
+/// Masks every run of 6 or more hex digits in a package name.
+///
+/// The same rule as `redact_peer_text` in `auth/hichain_classic.rs`: package names are protocol
+/// identifiers, but a long hex run in one could be an account id, so it becomes `<id>`.
+fn mask_package(text: &str) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        if run.len() >= 6 {
+            out.push_str("<id>");
+        } else {
+            out.push_str(run);
+        }
+        run.clear();
+    };
+    for ch in text
+        .chars()
+        .filter(|ch| ch.is_ascii() && !ch.is_ascii_control())
+    {
+        if ch.is_ascii_hexdigit() {
+            run.push(ch);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(ch);
+        }
+    }
+    flush(&mut run, &mut out);
+    out.trim().chars().take(120).collect()
+}
+
+/// Parses a `37/01` DataSync config command.
+///
+/// Port of `DataSync.ConfigCommand.Response.parseTlv`: tags `01`/`02` are the packages, tag `83`
+/// holds `84` items with `05` config id, `06` action, `07` data and `08` an unknown, and a `7f`
+/// code other than `100000` ends the parse (`DataSync.getError`,
+/// `HuaweiDataSyncCommon.REPLY_OK`).
+///
+/// # Errors
+///
+/// [`DataSyncError`] when the payload is not TLV, a package tag is missing, or the `83`/`84`
+/// containers are malformed.
+pub fn parse_datasync_config(payload: &[u8]) -> Result<DataSyncConfig, DataSyncError> {
+    let tlv = Tlv::parse(payload)?;
+    let source = utf8_field(tlv.first(DATASYNC_SOURCE_TAG)).ok_or(DataSyncError::MissingSource)?;
+    let destination =
+        utf8_field(tlv.first(DATASYNC_DESTINATION_TAG)).ok_or(DataSyncError::MissingDestination)?;
+    let code = tlv
+        .first(RESULT_TAG)
+        .and_then(encoding::int)
+        .map(|code| u32::try_from(code).unwrap_or(u32::MAX));
+    if code.is_some_and(|code| code != DATASYNC_REPLY_OK) {
+        return Ok(DataSyncConfig {
+            source,
+            destination,
+            code,
+            items: Vec::new(),
+        });
+    }
+    let mut items = Vec::new();
+    if let Some(list) = tlv.first(DATASYNC_LIST_TAG) {
+        let list = Tlv::parse(list).map_err(|_| DataSyncError::MalformedList)?;
+        for item in list.all(DATASYNC_ITEM_TAG) {
+            let item = Tlv::parse(item).map_err(|_| DataSyncError::MalformedItem)?;
+            items.push(DataSyncConfigItem {
+                config_id: item
+                    .first(DATASYNC_CONFIG_ID_TAG)
+                    .and_then(encoding::int)
+                    .and_then(|id| i32::try_from(id).ok()),
+                action: item
+                    .first(DATASYNC_ACTION_TAG)
+                    .and_then(|value| value.first().copied()),
+                data_len: item.first(DATASYNC_DATA_TAG).map_or(0, |data| data.len()),
+                unknown: item
+                    .first(DATASYNC_UNKNOWN_TAG)
+                    .and_then(encoding::int)
+                    .and_then(|value| i64::try_from(value).ok()),
+            });
+        }
+    }
+    Ok(DataSyncConfig {
+        source,
+        destination,
+        code,
+        items,
+    })
+}
+
+/// Builds the answer Gadgetbridge's feature manager sends to a `featureManager` action-2 request.
+///
+/// Port of `HuaweiDataSyncFeatureManager.sendCommonFeaturesData((byte) 2, {0x30, 0x31})` through
+/// `SendDataSyncConfigCommand` and `DataSync.ConfigCommand.Request`: source
+/// `hw.unitedevice.configManager`, destination `featureManager`, one `83`/`84` item with config id
+/// `900100007`, action `2` and the two bytes. Gadgetbridge then uploads a features file over
+/// `28/02`, which this host does not do.
+#[must_use]
+pub fn datasync_feature_reply_payload() -> Vec<u8> {
+    let item = Tlv::encode(&[
+        TlvField::new(
+            DATASYNC_CONFIG_ID_TAG,
+            DATASYNC_FEATURES_CONFIG_ID.to_be_bytes().to_vec(),
+        ),
+        TlvField::new(DATASYNC_ACTION_TAG, vec![DATASYNC_FEATURES_ACTION]),
+        TlvField::new(DATASYNC_DATA_TAG, DATASYNC_FEATURES_DATA.to_vec()),
+    ]);
+    let list = Tlv::encode(&[TlvField::new(DATASYNC_ITEM_TAG, item)]);
+    Tlv::encode(&[
+        TlvField::new(
+            DATASYNC_SOURCE_TAG,
+            DATASYNC_CONFIG_MANAGER_PACKAGE.as_bytes().to_vec(),
+        ),
+        TlvField::new(
+            DATASYNC_DESTINATION_TAG,
+            DATASYNC_FEATURE_MANAGER_PACKAGE.as_bytes().to_vec(),
+        ),
+        TlvField::new(DATASYNC_LIST_TAG, list),
+    ])
+}
+
+/// Builds the generic DataSync success acknowledgement.
+///
+/// Gadgetbridge sends nothing for a package it has no callback for
+/// (`HuaweiDataSyncManager.handleConfigCommandResponse` returns silently), so this reply has no
+/// reference implementation. It swaps the two package tags, as a reply to a request does, and adds
+/// the DataSync success code `7f = 100000` (`DataSync.getError`,
+/// `HuaweiDataSyncCommon.REPLY_OK`). It carries no `83` items on purpose: echoing an item without
+/// its `07` data could look like "this config value is now empty". Used only by the separately
+/// named `ack` mode (see `docs/fit4-connection-flow.md`, "DataSync config reply experiment").
+#[must_use]
+pub fn datasync_config_ack_payload(config: &DataSyncConfig) -> Vec<u8> {
+    Tlv::encode(&[
+        TlvField::new(DATASYNC_SOURCE_TAG, config.destination.clone().into_bytes()),
+        TlvField::new(DATASYNC_DESTINATION_TAG, config.source.clone().into_bytes()),
+        TlvField::new(RESULT_TAG, DATASYNC_REPLY_OK.to_be_bytes().to_vec()),
+    ])
+}
+
+/// Reads a UTF-8 TLV value, lossily as Gadgetbridge's `new String(bytes, UTF_8)` does.
+fn utf8_field(value: Option<&[u8]>) -> Option<String> {
+    value.map(|value| String::from_utf8_lossy(value).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,5 +1005,240 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// The bytes Gadgetbridge's `DataSync.ConfigCommand.Request` serialises for one item.
+    ///
+    /// Built from the Java builder rather than from [`super::datasync_config_ack_payload`]:
+    /// `01`/`02` are UTF-8 strings, `83` holds `84` items, `05` is a four-byte big-endian int,
+    /// `06` one byte and `07` the raw config data (`HuaweiTLV.put(int, int)` uses
+    /// `ByteBuffer.allocate(4)`).
+    fn gadgetbridge_config_request(config_id: i32, action: u8, data: &[u8]) -> Vec<u8> {
+        let item = Tlv::encode(&[
+            TlvField::new(0x05, config_id.to_be_bytes().to_vec()),
+            TlvField::new(0x06, vec![action]),
+            TlvField::new(0x07, data.to_vec()),
+        ]);
+        let list = Tlv::encode(&[TlvField::new(0x84, item)]);
+        Tlv::encode(&[
+            TlvField::new(0x01, b"example.source".to_vec()),
+            TlvField::new(0x02, b"example.sink".to_vec()),
+            TlvField::new(0x83, list),
+        ])
+    }
+
+    #[test]
+    fn datasync_config_parses_the_gadgetbridge_layout() {
+        let payload = gadgetbridge_config_request(900_300_007, 2, &[0x01, 0x01, 0x01]);
+        let config = parse_datasync_config(&payload).expect("valid config command");
+        assert_eq!(
+            config,
+            DataSyncConfig {
+                source: "example.source".to_owned(),
+                destination: "example.sink".to_owned(),
+                code: None,
+                items: vec![DataSyncConfigItem {
+                    config_id: Some(900_300_007),
+                    action: Some(2),
+                    data_len: 3,
+                    unknown: None,
+                }],
+            }
+        );
+        // The data bytes are never part of the decoded value.
+        assert!(!format!("{config:?}").contains("1, 1, 1"));
+    }
+
+    #[test]
+    fn datasync_config_keeps_items_in_order_and_reports_an_error_code() {
+        let first = Tlv::encode(&[
+            TlvField::new(0x05, 7_i32.to_be_bytes().to_vec()),
+            TlvField::new(0x06, vec![1]),
+        ]);
+        let second = Tlv::encode(&[
+            TlvField::new(0x05, 8_i32.to_be_bytes().to_vec()),
+            TlvField::new(0x06, vec![4]),
+            TlvField::new(0x08, 42_i64.to_be_bytes().to_vec()),
+        ]);
+        let list = Tlv::encode(&[
+            TlvField::new(0x84, first.clone()),
+            TlvField::new(0x84, second),
+        ]);
+        let payload = Tlv::encode(&[
+            TlvField::new(0x01, b"a".to_vec()),
+            TlvField::new(0x02, b"b".to_vec()),
+            TlvField::new(0x83, list),
+        ]);
+        let config = parse_datasync_config(&payload).expect("two items");
+        assert_eq!(
+            config
+                .items
+                .iter()
+                .map(|item| (item.config_id, item.action, item.unknown))
+                .collect::<Vec<_>>(),
+            vec![(Some(7), Some(1), None), (Some(8), Some(4), Some(42))]
+        );
+
+        let rejected = Tlv::encode(&[
+            TlvField::new(0x01, b"a".to_vec()),
+            TlvField::new(0x02, b"b".to_vec()),
+            TlvField::new(0x7f, 100_004_u32.to_be_bytes().to_vec()),
+            TlvField::new(0x83, Tlv::encode(&[TlvField::new(0x84, first)])),
+        ]);
+        let config = parse_datasync_config(&rejected).expect("a rejection is still a config");
+        assert_eq!(config.code, Some(100_004));
+        assert!(config.items.is_empty(), "a rejection carries no items");
+    }
+
+    #[test]
+    fn datasync_config_rejects_missing_packages_and_bad_containers() {
+        assert_eq!(
+            parse_datasync_config(&Tlv::encode(&[TlvField::new(0x02, b"b".to_vec())])),
+            Err(DataSyncError::MissingSource)
+        );
+        assert_eq!(
+            parse_datasync_config(&Tlv::encode(&[TlvField::new(0x01, b"a".to_vec())])),
+            Err(DataSyncError::MissingDestination)
+        );
+        let bad_list = Tlv::encode(&[
+            TlvField::new(0x01, b"a".to_vec()),
+            TlvField::new(0x02, b"b".to_vec()),
+            TlvField::new(0x83, vec![0x84, 0x05]),
+        ]);
+        assert_eq!(
+            parse_datasync_config(&bad_list),
+            Err(DataSyncError::MalformedList)
+        );
+        let bad_item = Tlv::encode(&[
+            TlvField::new(0x01, b"a".to_vec()),
+            TlvField::new(0x02, b"b".to_vec()),
+            TlvField::new(0x83, Tlv::encode(&[TlvField::new(0x84, vec![0x05, 0x04])])),
+        ]);
+        assert_eq!(
+            parse_datasync_config(&bad_item),
+            Err(DataSyncError::MalformedItem)
+        );
+    }
+
+    #[test]
+    fn datasync_feature_reply_matches_the_gadgetbridge_bytes() {
+        // `HuaweiDataSyncFeatureManager.sendCommonFeaturesData`: `hw.unitedevice.configManager` →
+        // `featureManager`, one item with id 900100007 (0x35A66FA7), action 2 and data `30 31`.
+        assert_eq!(
+            datasync_feature_reply_payload(),
+            vec![
+                0x01, 0x1c, // source: 28 bytes
+                b'h', b'w', b'.', b'u', b'n', b'i', b't', b'e', b'd', b'e', b'v', b'i', b'c', b'e',
+                b'.', b'c', b'o', b'n', b'f', b'i', b'g', b'M', b'a', b'n', b'a', b'g', b'e', b'r',
+                0x02, 0x0e, // destination: 14 bytes
+                b'f', b'e', b'a', b't', b'u', b'r', b'e', b'M', b'a', b'n', b'a', b'g', b'e', b'r',
+                0x83, 0x0f, // list: 15 bytes
+                0x84, 0x0d, // item: 13 bytes
+                0x05, 0x04, 0x35, 0xa6, 0x6f, 0xa7, // 900100007
+                0x06, 0x01, 0x02, // action 2
+                0x07, 0x02, 0x30, 0x31, // data "01"
+            ]
+        );
+        // 01 (1+1+28) + 02 (1+1+14) + 83 (1+1+2+13).
+        assert_eq!(datasync_feature_reply_payload().len(), 63);
+    }
+
+    #[test]
+    fn datasync_feature_request_needs_the_registered_package_and_action_two() {
+        let request = Tlv::encode(&[
+            TlvField::new(0x01, b"featureManager".to_vec()),
+            TlvField::new(0x02, b"hw.watch.health.osa".to_vec()),
+        ]);
+        let config = parse_datasync_config(&request).expect("no items is still a request");
+        assert!(!config.is_feature_request(), "no action means no answer");
+
+        let with_action = parse_datasync_config(&gadgetbridge_config_request(900_100_007, 2, &[]))
+            .expect("config");
+        assert!(
+            !with_action.is_feature_request(),
+            "the source is example.source"
+        );
+
+        let feature = Tlv::encode(&[
+            TlvField::new(0x01, b"featureManager".to_vec()),
+            TlvField::new(0x02, b"hw.unitedevice.configManager".to_vec()),
+            TlvField::new(
+                0x83,
+                Tlv::encode(&[TlvField::new(
+                    0x84,
+                    Tlv::encode(&[
+                        TlvField::new(0x05, 900_100_007_i32.to_be_bytes().to_vec()),
+                        TlvField::new(0x06, vec![2]),
+                    ]),
+                )]),
+            ),
+        ]);
+        assert!(
+            parse_datasync_config(&feature)
+                .expect("feature request")
+                .is_feature_request()
+        );
+    }
+
+    #[test]
+    fn datasync_ack_swaps_the_packages_and_reports_success_only() {
+        let payload = gadgetbridge_config_request(900_300_007, 2, &[0xaa, 0xbb]);
+        let config = parse_datasync_config(&payload).expect("config");
+        let ack = datasync_config_ack_payload(&config);
+        assert_eq!(
+            ack,
+            Tlv::encode(&[
+                TlvField::new(0x01, b"example.sink".to_vec()),
+                TlvField::new(0x02, b"example.source".to_vec()),
+                TlvField::new(0x7f, 100_000_u32.to_be_bytes().to_vec()),
+            ])
+        );
+        // No `83` echo: an item without its data could read as an empty config value.
+        let parsed = Tlv::parse(&ack).expect("valid ack");
+        assert!(parsed.fields().iter().all(|field| field.tag != 0x83));
+    }
+
+    #[test]
+    fn datasync_trace_lines_carry_ids_and_lengths_but_never_data() {
+        let secret = vec![0xde, 0xad, 0xbe, 0xef, 0x00, 0x11];
+        let payload = gadgetbridge_config_request(900_300_007, 2, &secret);
+        let config = parse_datasync_config(&payload).expect("config");
+        let lines = config.trace_lines(3);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0],
+            "datasync config src=example.source dst=example.sink config_id=900300007 \
+             action=2 data_len=6 copy=3"
+        );
+        // Only the two contiguous data runs are distinctive enough to check: ids and lengths can
+        // contain the same digits by accident.
+        assert!(!lines[0].to_lowercase().contains("dead"));
+        assert!(!lines[0].to_lowercase().contains("beef"));
+
+        // A request without items still produces one line.
+        let empty = parse_datasync_config(&Tlv::encode(&[
+            TlvField::new(0x01, b"s".to_vec()),
+            TlvField::new(0x02, b"d".to_vec()),
+        ]))
+        .expect("config");
+        assert_eq!(
+            empty.trace_lines(1),
+            vec!["datasync config src=s dst=d config_id=- action=- data_len=0 copy=1".to_owned()]
+        );
+    }
+
+    #[test]
+    fn datasync_trace_masks_long_hex_runs_in_package_names() {
+        let payload = Tlv::encode(&[
+            TlvField::new(0x01, b"hw.0123456789ABCDEF.busy".to_vec()),
+            TlvField::new(0x02, b"hw.example.sink".to_vec()),
+        ]);
+        let config = parse_datasync_config(&payload).expect("config");
+        let line = &config.trace_lines(1)[0];
+        assert!(line.contains("src=hw.<id>.busy"), "{line}");
+        assert!(!line.contains("0123456789ABCDEF"));
+        // Two short hex runs (a package name like "abc.def") stay readable.
+        assert_eq!(mask_package("abc.def"), "abc.def");
+        assert_eq!(mask_package("featureManager"), "featureManager");
     }
 }

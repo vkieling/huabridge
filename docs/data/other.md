@@ -1,4 +1,4 @@
-# Alarms, watchfaces, apps, music, contacts
+# Alarms, watchfaces, apps, music, contacts, DataSync config
 
 Read-only requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written.
 
@@ -61,3 +61,40 @@ The write path (one uploaded file, `28/02`–`28/08` and `25/09`) is in
 
 Only the capacity is readable: `03/02` (request `01`, `02` empty) → `01` = max contact count.
 Rendering contacts (`03/01`) is a write path in Gadgetbridge and is not implemented.
+
+## DataSync config — `37`
+
+DataSync is the watch's package-addressed config channel. Only `37/01` `ConfigCommand` matters for
+sessions: the Fit 4 sends it three times during a fetch or upload and cuts the connection when it
+goes unanswered (`fit4-observed.md` quirk 13). Layout (`DataSync.ConfigCommand.Request`,
+`devices/huawei/packets/DataSync.java`; parsed by `HuaweiDataSyncCommon.ConfigCommandData`):
+
+```
+01  <source package>        UTF-8       the package that sent the command
+02  <destination package>   UTF-8       the package it is addressed to
+83  {                                    config list
+84    { 05 config id (4-byte BE int),     one config item
+          06 action (1 byte),
+          07 config data (bytes, length only is decoded),
+          08 unknown (long) } … }
+7f  <code u32>              success is 100000 (0x000186A0); absent also means success
+```
+
+- Gadgetbridge routes a watch `37/01` by **source package**
+  (`AsynchronousResponse.handleDataSyncCommands` → `HuaweiDataSyncManager`): only a registered
+  callback sees it, and an unregistered package gets no answer at all.
+- Only `HuaweiDataSyncFeatureManager.onConfigCommand` replies: a `featureManager` source whose
+  first item has action `2` gets `37/01` from `hw.unitedevice.configManager` to `featureManager`
+  with config id `900100007`, action `2` and data `30 31`, followed by a features file upload over
+  `28/02`. Every other callback (`sleep apnea`, `find device`, goals, ECG, emotion, …) records
+  state and sends nothing.
+- The DataSync reply convention is the generic one: same service/command, `7f` set to the result
+  code (`DataSync.getError`). The host's generation of replies is the user-approved experiment in
+  [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment";
+  the codec is `huawei_proto::codec::device::{parse_datasync_config,
+  datasync_feature_reply_payload, datasync_config_ack_payload}`.
+- The data bytes (`07`) are never decoded into a printable value. The trace line carries the
+  package names (long hex runs masked as `<id>`), the config id, the action, the data length and a
+  per-connection copy count:
+  `datasync config src=… dst=… config_id=… action=… data_len=… copy=…`.
+

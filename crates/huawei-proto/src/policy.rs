@@ -134,7 +134,8 @@ pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3] = [
     // 0x37/0x04 DataSync DictDataCommand, pushed right after 0x1A/0x05.
     [0x37, 0x04],
     // 0x37/0x01 DataSync config push, sent periodically by the Fit 4 during fetch and upload
-    // (docs/data/fit4-observed.md quirk 9). Receiving it never makes the host send anything.
+    // (docs/data/fit4-observed.md quirk 13). Without the user-approved reply experiment
+    // (`Experiment::DATASYNC_REPLY`) receiving it never makes the host send anything.
     [0x37, 0x01],
 ];
 
@@ -355,7 +356,8 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 ///
 /// The one exception is [`EXPERIMENT_CONFIGURE`]: those rows (including `01/05` here) are allowed
 /// only when the caller passes [`Experiment::CONFIGURE`] to [`is_allowed_with`]. [`EXPERIMENT_MAIN_DEVICE`]
-/// is the other, for `01/3f` and `01/3e` only.
+/// is the second, for `01/3f` and `01/3e` and the phone-info exchange, and
+/// [`EXPERIMENT_DATASYNC_REPLY`] the third, for the `37/01` DataSync reply.
 pub const DENIED: &[(u8, u8, &str)] = &[
     (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
     (
@@ -709,11 +711,89 @@ pub const EXPERIMENT_CONFIGURE: &[PolicyRow] = &[
     ),
 ];
 
+/// Rows only the user-approved DataSync config reply experiment may send.
+///
+/// The Fit 4 sends the same 214-byte `37/01` `DataSync.ConfigCommand` three times during fetch and
+/// upload sessions, about five seconds apart, and ends the connection about 11.5 s after the third
+/// copy (`docs/data/fit4-observed.md` quirk 13). This host skipped every copy
+/// ([`IGNORABLE_UNSOLICITED`]); Gadgetbridge answers only a `featureManager` action-2 request
+/// (`AsynchronousResponse.handleDataSyncCommands`, `HuaweiDataSyncFeatureManager.onConfigCommand`)
+/// and this experiment lets the host answer the watch's copy the same way.
+///
+/// The user approved the reply on 2026-11-23, overriding this build's read-only policy for exactly
+/// this command (`docs/fit4-connection-flow.md`, "DataSync config reply experiment"). The request
+/// is a config **query**; the reply is either Gadgetbridge's feature answer or the generic success
+/// acknowledgement, never a settings write. Only the host-to-watch row is here: the
+/// watch-to-host copy is already accepted by every connecting intent as the skippable push above.
+///
+/// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
+/// [`Experiment::DATASYNC_REPLY`] grants this row.
+pub const EXPERIMENT_DATASYNC_REPLY: &[PolicyRow] = &[row(
+    0x37,
+    0x01,
+    HOST,
+    "experiment 2026-11-23 (user-approved): the answer to the watch's DataSync config request",
+)];
+
+/// Which reply the user-approved DataSync experiment sends to a watch `37/01`.
+///
+/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY` selects it once per connection
+/// (`huawei_session::connect::EXPERIMENT_DATASYNC_REPLY_ENV`): `1` is Gadgetbridge's behaviour
+/// (`Gadgetbridge`), `ack` also answers packages Gadgetbridge has no callback for (`Ack`), and
+/// anything else keeps the old skip (`Off`). `docs/fit4-connection-flow.md`, "DataSync config
+/// reply experiment".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DataSyncReply {
+    /// No reply: every `37/01` stays an ignorable push (the default).
+    #[default]
+    Off,
+    /// Answer as Gadgetbridge does: only a `featureManager` request with action `2` gets its
+    /// feature answer, everything else stays unanswered.
+    Gadgetbridge,
+    /// Answer the `featureManager` case byte-for-byte and every other request with the generic
+    /// success acknowledgement (`crate::codec::device::datasync_config_ack_payload`).
+    Ack,
+}
+
+impl DataSyncReply {
+    /// The environment value that selects [`Self::Gadgetbridge`].
+    pub const ENV_GADGETBRIDGE: &'static str = "1";
+    /// The environment value that selects [`Self::Ack`].
+    pub const ENV_ACK: &'static str = "ack";
+
+    /// Parses an environment value; only the two documented values enable a reply.
+    #[must_use]
+    pub fn from_env_value(value: &str) -> Self {
+        match value.trim() {
+            Self::ENV_GADGETBRIDGE => Self::Gadgetbridge,
+            Self::ENV_ACK => Self::Ack,
+            _ => Self::Off,
+        }
+    }
+
+    /// True when no reply is sent.
+    #[must_use]
+    pub const fn is_off(self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    /// Short name used by the `datasync config answered` debug line.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Gadgetbridge => "gadgetbridge",
+            Self::Ack => "ack",
+        }
+    }
+}
+
 /// Which user-approved experiments a caller is running.
 ///
-/// A flag set, because the two experiments are independent and may be on together:
-/// [`Self::CONFIGURE`] is `HUAWEI_FIT_EXPERIMENT_CONFIGURE` and [`Self::MAIN_DEVICE`] is
-/// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE`. [`Self::OFF`] is the default everywhere; changing it
+/// A flag set, because the experiments are independent and may be on together:
+/// [`Self::CONFIGURE`] is `HUAWEI_FIT_EXPERIMENT_CONFIGURE`, [`Self::MAIN_DEVICE`] is
+/// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE` and [`Self::DATASYNC_REPLY`] is
+/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`. [`Self::OFF`] is the default everywhere; changing it
 /// needs an explicit decision and is documented in `docs/fit4-connection-flow.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Experiment(u8);
@@ -726,6 +806,9 @@ impl Experiment {
     /// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE`: declare this host the watch's main device (`01/3f`,
     /// then `01/3e`), approved by the user on 2026-11-23.
     pub const MAIN_DEVICE: Self = Self(1 << 1);
+    /// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`: answer the watch's repeated `37/01` DataSync config
+    /// request, approved by the user on 2026-11-23.
+    pub const DATASYNC_REPLY: Self = Self(1 << 2);
 
     /// This set plus `other`.
     #[must_use]
@@ -755,6 +838,7 @@ impl Experiment {
         };
         (self.contains(Self::CONFIGURE) && grants(EXPERIMENT_CONFIGURE))
             || (self.contains(Self::MAIN_DEVICE) && grants(EXPERIMENT_MAIN_DEVICE))
+            || (self.contains(Self::DATASYNC_REPLY) && grants(EXPERIMENT_DATASYNC_REPLY))
     }
 }
 
@@ -1366,6 +1450,113 @@ mod tests {
             IGNORABLE_UNSOLICITED,
             [[0x01, 0x3d], [0x37, 0x04], [0x37, 0x01]]
         );
+    }
+
+    #[test]
+    fn the_datasync_reply_experiment_grants_only_the_config_command() {
+        let host: Vec<(u8, u8)> = EXPERIMENT_DATASYNC_REPLY
+            .iter()
+            .filter(|row| row.direction == Direction::HostToWatch)
+            .map(|row| (row.service, row.command))
+            .collect();
+        assert_eq!(host, vec![(0x37, 0x01)]);
+        assert_eq!(EXPERIMENT_DATASYNC_REPLY.len(), 1);
+
+        for intent in every_intent() {
+            assert!(
+                !is_allowed_with(intent, 0x37, 0x01, Direction::HostToWatch, Experiment::OFF),
+                "intent {intent:?} allowed a 37/01 answer with the experiment off"
+            );
+            assert!(
+                is_allowed_with(
+                    intent,
+                    0x37,
+                    0x01,
+                    Direction::HostToWatch,
+                    Experiment::DATASYNC_REPLY
+                ),
+                "intent {intent:?} refused a 37/01 answer with the experiment on"
+            );
+            // The watch's own copy is an ignorable push, accepted with or without the experiment.
+            if intent != Intent::Diagnose {
+                assert!(is_allowed(intent, 0x37, 0x01, Direction::WatchToHost));
+            }
+            // The experiment opens exactly one command: no other DataSync command, and nothing in
+            // another service, becomes reachable.
+            for (service, command) in [
+                (0x37, 0x02),
+                (0x37, 0x04),
+                (0x37, 0x05),
+                (0x01, 0x05),
+                (0x1a, 0x05),
+                (0x28, 0x02),
+            ] {
+                for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                    assert_eq!(
+                        is_allowed_with(
+                            intent,
+                            service,
+                            command,
+                            direction,
+                            Experiment::DATASYNC_REPLY
+                        ),
+                        is_allowed(intent, service, command, direction),
+                        "intent {intent:?} changed {service:02x}/{command:02x} with the reply experiment"
+                    );
+                }
+            }
+            // The three experiments stay independent and combine.
+            let all = Experiment::CONFIGURE
+                .with(Experiment::MAIN_DEVICE)
+                .with(Experiment::DATASYNC_REPLY);
+            assert!(is_allowed_with(
+                intent,
+                0x37,
+                0x01,
+                Direction::HostToWatch,
+                all
+            ));
+            assert!(is_allowed_with(
+                intent,
+                0x01,
+                0x10,
+                Direction::HostToWatch,
+                all
+            ));
+            assert!(is_allowed_with(
+                intent,
+                0x01,
+                0x05,
+                Direction::HostToWatch,
+                all
+            ));
+        }
+    }
+
+    #[test]
+    fn datasync_reply_parses_its_two_environment_values() {
+        assert_eq!(
+            DataSyncReply::from_env_value("1"),
+            DataSyncReply::Gadgetbridge
+        );
+        assert_eq!(
+            DataSyncReply::from_env_value(" 1\n"),
+            DataSyncReply::Gadgetbridge
+        );
+        assert_eq!(DataSyncReply::from_env_value("ack"), DataSyncReply::Ack);
+        assert_eq!(DataSyncReply::from_env_value(" ack\n"), DataSyncReply::Ack);
+        for value in ["", "0", "true", "gadgetbridge", "ACK", "2"] {
+            assert_eq!(
+                DataSyncReply::from_env_value(value),
+                DataSyncReply::Off,
+                "{value:?} must keep the experiment off"
+            );
+        }
+        assert_eq!(DataSyncReply::default(), DataSyncReply::Off);
+        assert!(DataSyncReply::Off.is_off());
+        assert!(!DataSyncReply::Ack.is_off());
+        assert_eq!(DataSyncReply::Gadgetbridge.name(), "gadgetbridge");
+        assert_eq!(DataSyncReply::Ack.name(), "ack");
     }
 
     #[test]

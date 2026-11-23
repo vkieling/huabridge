@@ -93,10 +93,11 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration
    (experiment, user-approved 2026-11-23)"). Either experiment may be on alone; both together send
    the configure step first. The one traced upload with the declaration (2026-11-23) is quirk 11.
-9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
-   both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
-   reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an
-   ignorable push. Its body is not recorded here.
+9. **`37/01` pushes arrive unsolicited, three times.** During long sessions, a `fetch` area and a
+   music upload both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its
+   own, not as a reply to the host's request. The full pattern — three identical copies, then a cut
+   — is quirk 13. Its body was never captured; the host decodes and traces it (quirk 13). With the
+   reply experiment off, reads ignore it and the upload counts it as an ignorable push.
 10. **A refused first op-2 step after the phone reconnected (2026-11-23).** At 07:10 an upload
     authenticated normally. The user then switched the phone's Bluetooth back on, Huawei Health
     reconnected to the watch, and from 08:35 on every connection (upload, `pair`, `fetch
@@ -132,3 +133,38 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     to `HuaweiDataSyncManager.handleEventCommandResponse`; it needs no answer. With the experiment
     on, a main-device session skips it (`huawei_session::channel`, `is_ignorable`); the default
     session is unchanged.
+
+13. **The watch sends the same 214-byte `37/01` three times and then cuts the session
+    (2026-11-22/23).** Six live upload runs, times in seconds after the upload connection opened:
+
+    | run | `37/01` (214 B) at | cut (`7f=100004`) at |
+    |---|---|---|
+    | up1 | 4.9, 9.8, 14.6 | 26.2 |
+    | up3 (phone BT off) | 4.9, 9.7, 14.5 | 26.2 |
+    | up4 | 4.9, 9.7, 14.8 | 26.1 |
+    | up5 (10 s host stall) | 11.6, 11.6, 14.7 | 26.1 |
+    | up10 (configure experiment) | 4.6, 9.9, 14.8 | 26.3 |
+    | up12 (main-device experiment) | 4.6, 9.4, 14.3 | 26.0 |
+
+    Exactly three copies, about 5 s apart, and never a fourth; the cut comes about 11.5 s after the
+    third. The series does not depend on either experiment (up10 and up12 differ elsewhere and still
+    send it), and `fetch` connections are cut at the same time while also ignoring it. A periodic
+    push would send a fourth copy before the cut, so the retries look like an unanswered request.
+    **Hypothesis:** `37/01` is a DataSync config query the watch retries twice and then times out on,
+    ending the session. The user approved a reply experiment on 2026-11-23
+    (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`, see
+    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment").
+
+    The body was never captured (the trace showed only the envelope tags), so the host now decodes
+    it with `huawei_proto::codec::device::parse_datasync_config`
+    (`docs/data/other.md`, "DataSync config — `37`"). With `HUAWEI_FIT_TRACE=1` each copy logs one
+    line per item:
+
+    `datasync config src=<package> dst=<package> config_id=<n> action=<n> data_len=<n> copy=<n>`
+
+    Package names, ids and actions are protocol identifiers; the data bytes are never decoded into
+    a printable value. The first live upload with the trace on shows which package the 214-byte
+    request names and whether the three copies are identical, which decides between Gadgetbridge's
+    `featureManager` answer and the generic acknowledgement (see the experiment section in
+    [`../fit4-connection-flow.md`](../fit4-connection-flow.md)).
+

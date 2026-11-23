@@ -18,6 +18,7 @@ use chrono::{DateTime, Utc};
 use huawei_devices::DeviceProfile;
 use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
 use huawei_proto::crypto::primitives::AuthToken;
+use huawei_proto::policy::DataSyncReply;
 use huawei_proto::policy::Intent;
 use huawei_session::account::Account;
 use huawei_session::clock::Clock;
@@ -32,8 +33,8 @@ use huawei_session::music_upload::{
     UploadStage, UploadStep, upload_music,
 };
 use huawei_sim::engine::{
-    MainDeviceModel, SimConfig, UploadCarry, UploadCutoff, UploadPushPoint, UploadResume,
-    UploadResumeMode,
+    DataSyncConfigModel, MainDeviceModel, SimConfig, UploadCarry, UploadCutoff, UploadPushPoint,
+    UploadResume, UploadResumeMode,
 };
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_transport::{Transport, TransportError};
@@ -173,6 +174,10 @@ struct SimSessions {
     experiment_main_device: bool,
     /// Arms the simulator's main-device model on every virtual watch.
     main_device: Option<MainDeviceModel>,
+    /// Runs the approved DataSync config reply on every upload connection.
+    experiment_datasync_reply: DataSyncReply,
+    /// Arms the simulator's repeated `37/01` config request on every virtual watch.
+    datasync_config: Option<DataSyncConfigModel>,
 }
 
 impl SimSessions {
@@ -187,6 +192,8 @@ impl SimSessions {
             experiment_configure: false,
             experiment_main_device: false,
             main_device: None,
+            experiment_datasync_reply: DataSyncReply::Off,
+            datasync_config: None,
         }
     }
 
@@ -206,6 +213,18 @@ impl SimSessions {
     /// undeclared upload at the model's window.
     fn with_main_device(mut self, model: MainDeviceModel) -> Self {
         self.main_device = Some(model);
+        self
+    }
+
+    /// Runs the approved DataSync config reply on every upload connection.
+    fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
+        self.experiment_datasync_reply = reply;
+        self
+    }
+
+    /// Arms the simulator's repeated `37/01` config request.
+    fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
+        self.datasync_config = Some(model);
         self
     }
 
@@ -234,6 +253,9 @@ impl UploadSessions for SimSessions {
         if let Some(model) = self.main_device {
             config = config.with_main_device(model);
         }
+        if let Some(model) = self.datasync_config {
+            config = config.with_datasync_config(model);
+        }
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         let session = if self.stall_after_a_chunk {
             connect_with(
@@ -243,7 +265,8 @@ impl UploadSessions for SimSessions {
                 &self.account,
                 upload_connect_options()
                     .with_experiment_configure(self.experiment_configure)
-                    .with_experiment_main_device(self.experiment_main_device),
+                    .with_experiment_main_device(self.experiment_main_device)
+                    .with_experiment_datasync_reply(self.experiment_datasync_reply),
             )
             .await?
         } else {
@@ -254,7 +277,8 @@ impl UploadSessions for SimSessions {
                 &self.account,
                 upload_connect_options()
                     .with_experiment_configure(self.experiment_configure)
-                    .with_experiment_main_device(self.experiment_main_device),
+                    .with_experiment_main_device(self.experiment_main_device)
+                    .with_experiment_datasync_reply(self.experiment_datasync_reply),
             )
             .await?
         };
@@ -1125,4 +1149,126 @@ async fn an_upload_to_a_watch_that_forgot_the_pairing_is_a_stored_credential_rej
     );
     assert!(sessions.watches.is_empty(), "no session was stored");
     assert!(sessions.session.is_none());
+}
+
+/// A track large enough to pass the DataSync model's upload window.
+///
+/// The window is counted in accepted bytes; 80 KB is four times the 20 KB used below, so the
+/// upload must continue well past the point an unanswered request would have ended it.
+fn long_track() -> Vec<u8> {
+    (0..80_000_u32).map(|index| (index % 251) as u8).collect()
+}
+
+/// The DataSync model's window: the watch ends the upload at 20 KB unless the host answered the
+/// `37/01` config request. The copies go out early, during the upload announcement.
+fn datasync_model() -> DataSyncConfigModel {
+    DataSyncConfigModel::at([4, 6, 8], 1).with_upload_window(20_000)
+}
+
+/// The same window with the copies moved behind it, so a host that never answers meets the window
+/// first and the watch cuts the upload the documented way.
+fn datasync_late_model() -> DataSyncConfigModel {
+    DataSyncConfigModel::at([40, 42, 44], 1).with_upload_window(20_000)
+}
+
+/// With the approved reply the watch stops repeating `37/01` and the whole file fits one
+/// connection.
+#[tokio::test]
+async fn the_datasync_reply_keeps_a_large_upload_inside_one_connection() {
+    let file = long_track();
+    let metadata = metadata();
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_datasync_config(datasync_model())
+    .with_experiment_datasync_reply(DataSyncReply::Ack);
+
+    sessions.connect().await.expect("first connection");
+    let mut events: Vec<UploadProgress> = Vec::new();
+    let outcome = upload_music(
+        &mut sessions,
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+        &mut |progress| events.push(progress),
+    )
+    .await
+    .expect("the answered upload finishes");
+
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(outcome.connections, 1);
+    assert_eq!(sessions.watches.len(), 1);
+    assert_eq!(
+        events.last().map(|event| event.stage),
+        Some(UploadStage::Complete)
+    );
+    let watch = sessions.last_watch();
+    assert!(
+        !watch.datasync_answers().is_empty(),
+        "the host answered at least one copy"
+    );
+    assert!(
+        watch.violations().is_empty(),
+        "the reply must stay inside the policy: {:?}",
+        watch.violations()
+    );
+    assert_eq!(
+        watch.uploaded_music().map(|upload| upload.bytes.clone()),
+        Some(file)
+    );
+}
+
+/// The same watch without the experiment cuts the upload at its window: the reply is what keeps
+/// the session alive.
+#[tokio::test]
+async fn without_the_datasync_reply_the_window_cuts_the_upload() {
+    let file = long_track();
+    let metadata = metadata();
+    let sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_datasync_config(datasync_late_model());
+
+    let (outcome, _, connections, uploaded) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
+    let error = outcome.expect_err("the unanswered upload is cut");
+    assert!(
+        matches!(error, MusicUploadError::Cut(_)),
+        "the watch's window is a cut, got {error:?}"
+    );
+    assert_eq!(connections, 1);
+    assert!(uploaded.is_none(), "no file was stored");
+}
+
+/// With the reply experiment off and no byte window, the watch's three copies stay unanswered and
+/// it ends the connection: the old skip-and-cut behaviour, unchanged.
+#[tokio::test]
+async fn with_the_datasync_switch_off_the_upload_is_cut_at_the_third_copy() {
+    let file = track();
+    let metadata = metadata();
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_datasync_config(DataSyncConfigModel::at([4, 6, 8], 1));
+
+    sessions.connect().await.expect("first connection");
+    let mut events: Vec<UploadProgress> = Vec::new();
+    let outcome = upload_music(
+        &mut sessions,
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+        &mut |progress| events.push(progress),
+    )
+    .await;
+    assert!(
+        outcome.is_err(),
+        "the watch ends the connection after the unanswered copies"
+    );
+    assert_eq!(sessions.watches.len(), 1);
+    // The copies were skipped as unsolicited pushes, never answered, and the watch cut the link.
+    let watch = sessions.last_watch();
+    assert!(watch.datasync_answers().is_empty());
+    assert!(watch.is_closed());
+    assert!(watch.uploaded_music().is_none(), "no file was stored");
 }

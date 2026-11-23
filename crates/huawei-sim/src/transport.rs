@@ -88,6 +88,12 @@ impl SimWatchHandle {
         self.lock().phone_info_answer().cloned()
     }
 
+    /// The `37/01` DataSync config answers this connection received, in arrival order.
+    #[must_use]
+    pub fn datasync_answers(&self) -> Vec<crate::engine::DataSyncAnswer> {
+        self.lock().datasync_answers().to_vec()
+    }
+
     /// Post-authentication commands the watch answered, in arrival order.
     #[must_use]
     pub fn served_commands(&self) -> Vec<(u8, u8)> {

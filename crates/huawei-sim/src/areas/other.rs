@@ -23,7 +23,9 @@ use super::{
     RESULT_NO_DATA, be_int, be16, be32, container, error_reply, request_tlv, session_too_long,
 };
 use crate::dataset::SimDataset;
-use crate::engine::{MainDeviceModel, UploadCutoff, UploadResume, UploadResumeMode};
+use crate::engine::{
+    DataSyncConfigModel, MainDeviceModel, UploadCutoff, UploadResume, UploadResumeMode,
+};
 use crate::{Responder, SimContext};
 
 /// Installed watchfaces the observed Fit 4 reported (`docs/data/fit4-observed.md`).
@@ -136,6 +138,10 @@ pub struct OtherResponder {
     main_device_window: Option<u32>,
     /// Set once the host sent `01/3e` with relationship `1` on this connection.
     main_device_declared: bool,
+    /// DataSync model: an upload window that closes unless the config request was answered.
+    datasync_window: Option<u32>,
+    /// Set once the host answered the watch's `37/01` on this connection.
+    datasync_answered: bool,
 }
 
 /// In-flight `28` upload state.
@@ -186,6 +192,8 @@ impl OtherResponder {
             resume: None,
             main_device_window: None,
             main_device_declared: false,
+            datasync_window: None,
+            datasync_answered: false,
         }
     }
 
@@ -212,6 +220,19 @@ impl OtherResponder {
     /// The host declared itself the watch's main device on this connection.
     pub fn declare_main_device(&mut self) {
         self.main_device_declared = true;
+    }
+
+    /// Arms the DataSync model's upload window (see
+    /// [`DataSyncConfigModel`](crate::engine::DataSyncConfigModel)).
+    #[must_use]
+    pub fn with_datasync_config(mut self, model: Option<DataSyncConfigModel>) -> Self {
+        self.datasync_window = model.and_then(|model| model.upload_window);
+        self
+    }
+
+    /// The host answered the watch's `37/01` on this connection.
+    pub fn answer_datasync_config(&mut self) {
+        self.datasync_answered = true;
     }
 
     /// Pushes the engine appends to the `1a/05` reply's batch.
@@ -596,6 +617,13 @@ impl OtherResponder {
             // connection at its window. The declaration must have arrived on this connection.
             if self.main_device_window.is_some_and(|limit| {
                 !self.main_device_declared
+                    && u32::try_from(this_connection).unwrap_or(u32::MAX) >= limit
+            }) {
+                return self.cut_off();
+            }
+            // The DataSync model: the same window, disarmed by the host's `37/01` answer.
+            if self.datasync_window.is_some_and(|limit| {
+                !self.datasync_answered
                     && u32::try_from(this_connection).unwrap_or(u32::MAX) >= limit
             }) {
                 return self.cut_off();

@@ -448,6 +448,19 @@ impl<T: Transport> Client<T> {
         command: u8,
         payload: impl Into<Vec<u8>>,
     ) -> Result<Vec<Message>, String> {
+        self.encrypted_send(service, command, payload).await?;
+        self.read_decrypted_batch().await
+    }
+
+    /// Seals and writes one message without waiting for a reply.
+    ///
+    /// Answers the watch expects but never answers itself (`37/01`, `01/10`) are sent this way.
+    pub async fn encrypted_send(
+        &mut self,
+        service: u8,
+        command: u8,
+        payload: impl Into<Vec<u8>>,
+    ) -> Result<(), String> {
         let sealed = {
             let cipher = self
                 .cipher
@@ -457,7 +470,14 @@ impl<T: Transport> Client<T> {
                 .seal(&payload.into(), &self.random)
                 .map_err(|error| format!("seal: {error}"))?
         };
-        let batch = self.batch(&Message::new(service, command, sealed)).await?;
+        self.send_message(&Message::new(service, command, sealed))
+            .await
+            .map_err(|error| format!("write: {error}"))
+    }
+
+    /// Reads the next batch and decrypts every envelope in it.
+    pub async fn read_decrypted_batch(&mut self) -> Result<Vec<Message>, String> {
+        let batch = self.read_batch().await?;
         let cipher = self
             .cipher
             .as_ref()

@@ -97,6 +97,34 @@ arming it changes the watch in three ways:
 
 Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
+### DataSync config model (`SimConfig::with_datasync_config`)
+
+`SimConfig::with_datasync_config(DataSyncConfigModel)` models the watch's repeated `37/01` DataSync
+config request (`docs/data/fit4-observed.md` quirk 13). It is off by default; the exported fixtures
+keep describing the observed watch.
+
+- **Request.** A synthetic `37/01` `ConfigCommand` of exactly 214 bytes, the live request's size
+  class: packages `hw.example.datasync` → `hw.example.watch`, one `83`/`84` item with config id
+  `900000001`, action `2` and 157 bytes of synthetic data. The live body was never captured, so the
+  names, id and data are fake and are never logged.
+- **Three copies, then a cut.** `DataSyncConfigModel::points` gives the served-command count before
+  copies 1, 2 and 3 (the live copies are about 5 s apart and the engine has no clock) and `grace`
+  the number of further host commands accepted after the third unanswered copy before the watch
+  ends the connection. `DataSyncConfigModel::FIT4` is `points = [9, 13, 17]`, `grace = 1`; tests
+  usually pass `at([…], grace)` to place the copies inside the area they exercise.
+- **The answer stops it.** A host `37/01` from the approved reply experiment is recorded
+  (`SimWatch::datasync_answers()`, plaintext TLV bodies) and no copy follows; the engine never
+  answers the answer, like `SendDataSyncConfigCommand`'s `addToResponse = false`.
+- **Policy.** Only while the model is armed does the watch accept the host's `37/01` answer
+  (`huawei_proto::policy::EXPERIMENT_DATASYNC_REPLY`); without the model it is a violation.
+- **Session window.** `with_upload_window(bytes)` ends an upload connection at that many accepted
+  `28/06` bytes unless a `37/01` answer arrived on the connection, the same plaintext cut-off burst
+  as `UploadCutoff::AfterBytes`. It is the DataSync equivalent of the main-device window and proves
+  the session survives only when the request is answered.
+
+Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
+
+
 Seed and clock are configurable (`--seed`, `--now`); the defaults (`0x5eedf17a`,
 `2023-11-14T22:13:20Z`) make every test repeatable. Randomness comes from
 `huawei_proto::crypto::random::SeededRandom`, never from the OS.

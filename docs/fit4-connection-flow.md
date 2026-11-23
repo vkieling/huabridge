@@ -23,7 +23,7 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when one of the two user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`) or the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`).
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when one of the three user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`) or the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`).
 
 ## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
 
@@ -70,7 +70,7 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
 - Tag `02` is the watch name the session knows: the CLI passes the paired-device name (`DeviceRef.name`, what macOS reports and what Gadgetbridge's `GBDevice.getName()` holds for a Bluetooth-Classic Huawei watch, e.g. `HUAWEI WATCH FIT 4-E4E`); `ConnectOptions::with_watch_name` sets it, and without it the profile's display name (`HUAWEI WATCH FIT 4`) is sent.
 - **`01/3f` is a request; `01/3e` is fire-and-forget.** The live run answered `01/3f` with a 6-byte plaintext `7f` (`ok=true code=None`). `01/3e` got **no direct reply**: within 60 ms the watch sent `37/01` (107 B), an encrypted `01/10` (59 B, a watch-initiated `DeviceConfig.PhoneInfo` request), another `37/01` (124 B) and `37/02` (110 B, a DataSync event). Gadgetbridge's init chain simply moves on after its 2 s `initTimeout` (`HuaweiSupportProvider.java:256`, `:838`), so the host must do the same: `EncryptedChannel::send`, no wait, and a late `01/3e` reply, if any, is skipped like a push. Waiting for a reply made the channel close the whole link on its own timeout.
 - **The watch then treats the host as its phone** and expects the `01/10` answer, exactly as `AsynchronousResponse.handlePhoneInfo` (`AsynchronousResponse.java:429-447`) builds it with `GetPhoneInfoRequest`: `DeviceConfig.PhoneInfo.Request` (`DeviceConfig.java:814-860`) writes one TLV per requested tag, in the request's order, with forced values — `02`/`04` empty, `08` = `"14"`, `0f` skipped, `11` = int `1600103320`, `15` empty, `00` skipped, every other tag one `0x00` byte. A body that is only `7f = 0x000186A0` is an ack and gets no reply. The answer must work wherever the request arrives: inside a request wait and inside the upload loop's own reads. One hook in `Channel` (`answer_watch_request`) does both; `huawei_session::channel` is the only implementation.
-- `01/10` and `37/02` arrive around the declaration; a main-device session skips a late `01/3e` reply, `37/02` (Gadgetbridge only routes it to callbacks) and always skips `37/01`.
+- `01/10` and `37/02` arrive around the declaration; a main-device session skips a late `01/3e` reply, `37/02` (Gadgetbridge only routes it to callbacks) and skips `37/01` unless the DataSync reply experiment is on (see the next section).
 - Independent of the configure experiment: either switch may be on alone, and both together send the configure step first.
 - Read once per connection: only the literal value `1` turns it on.
 - Run it with the CLI bundle and the trace on:
@@ -83,6 +83,61 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
 - Trace lines to look for, in order: `main-device step=01/3f ok=true code=None`, `main-device step=01/3e sent (no reply expected)`, `phone-info answered tags=8` (the count only, never the values), then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and a rejected `01/3f` logs `ok=false` with the reply's `7f` code in decimal as `code=Some(…)` (`code=None` means OK or no `7f`). An ack-only `01/10` logs `phone-info ack (no reply)`. (These lines need the trace filter to include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
 - Read the result as: the upload either completes inside one connection or is still cut at about 26 s. Completion means the missing declaration was the cause; a cut with the declaration and the phone-info answer both logged means it was not.
 - After the experiment, either remove the switch, make the declaration the default (with the resume/budget changes that implies), or document the outcome here; it must not stay an experiment by accident.
+
+## DataSync config reply experiment (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`)
+
+**Experiment only, approved by the user on 2026-11-23 for one live upload.** The approval overrides
+this build's read-only policy for exactly one command and direction: the answer to the watch's
+`37/01` DataSync `ConfigCommand` (`huawei_proto::policy::EXPERIMENT_DATASYNC_REPLY`, reachable only
+through `huawei_proto::policy::Experiment::DATASYNC_REPLY`). The request is a config **query**; the
+reply is either Gadgetbridge's feature answer or a generic success acknowledgement, never a
+settings write.
+
+Why: the Fit 4 sends the same 214-byte `37/01` three times about 5 s apart and ends the connection
+about 11.5 s after the third copy (`docs/data/fit4-observed.md` quirk 13). Fetch and upload
+connections are both cut, and this host never answered any copy. Gadgetbridge answers only a
+`featureManager` request with action `2`
+(`AsynchronousResponse.handleDataSyncCommands` → `HuaweiDataSyncFeatureManager.onConfigCommand`),
+so it also leaves most copies unanswered; Huawei Health answers everything.
+
+Two modes, read once per connection like the other experiments:
+
+| value | what the host sends to a `37/01` |
+|---|---|
+| `1` | Gadgetbridge's behaviour, byte for byte: only a `featureManager` source with first action `2` gets `37/01` from `hw.unitedevice.configManager` to `featureManager` with config id `900100007`, action `2` and data `30 31` (`HuaweiDataSyncFeatureManager.sendCommonFeaturesData`). Every other package stays unanswered, as in Gadgetbridge |
+| `ack` | The `featureManager` case above, and every other request gets the generic success acknowledgement: tags `01`/`02` swapped, `7f = 100000` (`DataSync.getError` returns `HuaweiDataSyncCommon.REPLY_OK` when `7f` is absent, so the explicit value is unambiguous). No `83` items are echoed: an item without its `07` data could read as an empty config value |
+| anything else | off: every copy stays a skipped push, exactly as before |
+
+- Read-only part, always on: every `37/01` is decoded and, under `HUAWEI_FIT_TRACE=1`, logged. The
+  same hook serves `fetch` waits and the upload loop (`Channel::answer_watch_request`), so both see
+  the lines. The reply never counts as the awaited response.
+- Why `ack` exists: the live request is 214 bytes, while Gadgetbridge's feature exchange is much
+  smaller, so the six traced copies probably do not come from `featureManager`. `1` therefore keeps
+  strict parity for the first run and `ack` is the mode that can actually answer an unknown package.
+  The first run with the trace on names the package and the action, and decides which mode fits.
+- Gadgetbridge's feature answer is followed by a features **file upload** over `28/02`; this host
+  does not implement that follow-up. The feature reply alone is sent.
+- Run it with the CLI bundle and the trace on:
+
+  ```sh
+  HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY=ack HUAWEI_FIT_TRACE=1 \
+    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  ```
+
+- Trace lines to look for, one per config item per copy:
+
+  `datasync config src=<package> dst=<package> config_id=<n> action=<n> data_len=<n> copy=<n>`
+
+  followed, when the reply goes out, by
+  `datasync config answered src=<package> action=<n> mode=ack`. The `copy` counter ends at `1`
+  when the watch accepted the answer and at `3` when it kept repeating.
+- Read the result as: if the second and third copies stop and the upload passes 26 s (or finishes),
+  the unanswered request was the cause. If three copies still arrive and the cut stays at about
+  26 s, the reply was not what the watch waits for; the traced package, config id and action are the
+  next input.
+- After the experiment, either remove the switch or make the reply the default; it must not become
+  a normal setting by accident.
+
 
 ## Fit 4 quirks versus a naive port
 
