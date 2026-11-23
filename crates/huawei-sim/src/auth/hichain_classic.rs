@@ -80,6 +80,12 @@ pub struct HiChainClassicConfig {
     pub stored_token_is_verified: bool,
     /// Fault scenario: corrupt the first peer proof of op 1 (fixture `bad-peer-proof`).
     pub corrupt_first_peer_proof: bool,
+    /// Fault scenario: refuse this op-2 `message` with `errorCode` `-1` (`forgotten-step1`).
+    ///
+    /// The live Fit 4 answers `17`, the first op-2 step, once Huawei Health on the phone took the
+    /// watch back (`docs/fit4-connection-flow.md`, credential lifecycle). `18` and `19` model a
+    /// later step for the narrowness tests.
+    pub refuse_op2_message: Option<u8>,
     /// Request ID the op-2 result frame carries.
     pub op2_result_request_id: Op2ResultRequestId,
     /// Push `01/3d` WearStatus in the same batch as the op-2 result.
@@ -97,6 +103,7 @@ impl Default for HiChainClassicConfig {
             stored_auth_token: None,
             stored_token_is_verified: false,
             corrupt_first_peer_proof: false,
+            refuse_op2_message: None,
             op2_result_request_id: Op2ResultRequestId::Zero,
             unsolicited_wear_status: true,
         }
@@ -118,6 +125,7 @@ impl std::fmt::Debug for HiChainClassicConfig {
             )
             .field("stored_token_is_verified", &self.stored_token_is_verified)
             .field("corrupt_first_peer_proof", &self.corrupt_first_peer_proof)
+            .field("refuse_op2_message", &self.refuse_op2_message)
             .field("op2_result_request_id", &self.op2_result_request_id)
             .field("unsolicited_wear_status", &self.unsolicited_wear_status)
             .finish()
@@ -256,6 +264,11 @@ impl HiChainClassicPeer {
             return Err(SimError::CommandOutOfOrder);
         }
         let request = parse_hichain_request(&request.payload)?;
+        if request.operation == 0x02
+            && self.config.refuse_op2_message.map(u64::from) == Some(request.message)
+        {
+            return self.refuse_step(&request);
+        }
         match request.message {
             1 | 17 => self.receive_step_one(&request),
             2 | 18 => self.receive_step_two(&request),
@@ -263,6 +276,31 @@ impl HiChainClassicPeer {
             4 | 19 | 20 => self.receive_step_four(&request),
             _ => Err(SimError::CommandOutOfOrder),
         }
+    }
+
+    /// Refuses an op-2 step with `errorCode` `-1`, the live `forgotten-step1` answer.
+    ///
+    /// Live 2026-11-23 (`docs/fit4-connection-flow.md`, credential lifecycle): after Huawei Health
+    /// on the phone reconnected, every connection failed at the first op-2 step with a 160-byte
+    /// reply whose `errorCode` was `-1`; `groupErrorMsg` was present but not a non-empty string,
+    /// so the simulator sends a number there too. A refusal at `17` also forgets the stored token,
+    /// because that is what the watch did: a following first bind on the same instance works.
+    fn refuse_step(&mut self, request: &super::HiChainRequest) -> Result<Vec<Message>, SimError> {
+        if request.message == 17 {
+            self.auth_token = None;
+            self.config.stored_auth_token = None;
+            self.token_issued = false;
+            self.operation = None;
+            self.state = PeerState::Unbound;
+        }
+        let mut body: Map<String, Value> = Map::new();
+        body.insert("errorCode".to_owned(), Value::from(-1));
+        body.insert("groupErrorMsg".to_owned(), Value::from(0));
+        Ok(vec![json_step_response(
+            request.request_id,
+            request.message,
+            body,
+        )?])
     }
 
     /// Step 1 (messages 1 and 17): verify nothing, derive the PSK and answer with the peer proof.

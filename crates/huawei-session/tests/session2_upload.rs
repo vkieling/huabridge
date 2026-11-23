@@ -926,3 +926,27 @@ async fn the_configure_experiment_precedes_the_upload_commands() {
         "28/02 must follow the configure step: {served:?}"
     );
 }
+
+/// A watch that forgot this Mac refuses the first op-2 step: the upload reports the stale
+/// pairing, exactly like a read, and stores nothing.
+#[tokio::test]
+async fn an_upload_to_a_watch_that_forgot_the_pairing_is_a_stored_credential_rejection() {
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::ForgottenStep1)
+            .with_intent(Intent::UploadMusic),
+    );
+
+    let error = sessions
+        .connect()
+        .await
+        .expect_err("the watch refused the first op-2 step");
+
+    assert_eq!(
+        error,
+        ConnectError::StoredCredentialRejected {
+            stage: huawei_session::connect::ConnectStage::Authenticating
+        }
+    );
+    assert!(sessions.watches.is_empty(), "no session was stored");
+    assert!(sessions.session.is_none());
+}

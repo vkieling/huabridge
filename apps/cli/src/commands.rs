@@ -7,6 +7,7 @@
 //! them before the transport sees a byte.
 
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
@@ -420,11 +421,19 @@ pub struct FetchArgs {
 /// credential is checked before a session or a run directory is created, so a fetch without a
 /// stored credential fails instead of writing an empty sample set.
 ///
+/// The exit status tells a script what happened: non-zero when every requested area failed, zero
+/// when at least one succeeded (the stderr line `N of M areas failed` names the rest). The report
+/// and the samples are written either way.
+///
 /// # Errors
 ///
 /// [`CliError::Usage`] for an unknown area or a reversed window; [`CliError::Failure`] when the
 /// account or credential is missing, the model is unknown or a sample file cannot be written.
-pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Result<(), CliError> {
+pub async fn fetch(
+    backend: &mut Backend,
+    args: &FetchArgs,
+    json: bool,
+) -> Result<ExitCode, CliError> {
     let areas = requested_areas(&args.area)?;
     let resolved = resolve_account()?;
     let now = Utc::now();
@@ -476,7 +485,28 @@ pub async fn fetch(backend: &mut Backend, args: &FetchArgs, json: bool) -> Resul
         println!("Stored samples in {}", run_directory.display());
         println!("{}", summary(&output));
     }
-    Ok(())
+    Ok(fetch_status(&report, &areas))
+}
+
+/// The exit status of one `fetch`: non-zero when every requested area failed.
+///
+/// A partial failure keeps exit 0 so `fetch all` stays usable when one area's service is absent, but
+/// the stderr line says how many failed. The line goes to stderr in `--json` mode too, so stdout
+/// stays one JSON document.
+fn fetch_status(report: &huawei_session::FetchReport, areas: &[Area]) -> ExitCode {
+    let failed = areas
+        .iter()
+        .filter(|area| matches!(report.area(**area), Some(AreaOutcome::Error(_))))
+        .count();
+    if failed == 0 {
+        return ExitCode::SUCCESS;
+    }
+    eprintln!("{failed} of {} areas failed", areas.len());
+    if failed == areas.len() {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// Options of one `music upload` command.
@@ -1120,6 +1150,38 @@ mod tests {
         );
         assert_eq!(meta["intent"], "reconnect");
         assert!(!meta.values().any(|value| value == "AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn fetch_exit_status_is_nonzero_only_when_every_area_failed() {
+        let window =
+            FetchWindow::new(now(), now() + chrono::Duration::days(1), 10).expect("window");
+        let mut report = huawei_session::fetch::FetchReport::new(&window);
+        report.results.insert(
+            Area::Activity.name().to_owned(),
+            AreaOutcome::Ok(serde_json::json!({ "days": [] })),
+        );
+        report.results.insert(
+            Area::Sleep.name().to_owned(),
+            AreaOutcome::Error("the watch refused the area".to_owned()),
+        );
+        report.results.insert(
+            Area::Music.name().to_owned(),
+            AreaOutcome::Skipped("service 0x25".to_owned()),
+        );
+
+        assert_eq!(fetch_status(&report, &[Area::Activity]), ExitCode::SUCCESS);
+        assert_eq!(
+            fetch_status(&report, &[Area::Activity, Area::Sleep]),
+            ExitCode::SUCCESS,
+            "one successful area keeps exit 0"
+        );
+        assert_eq!(
+            fetch_status(&report, &[Area::Sleep, Area::Music]),
+            ExitCode::SUCCESS,
+            "a skipped area is not a failed one"
+        );
+        assert_eq!(fetch_status(&report, &[Area::Sleep]), ExitCode::from(1));
     }
 
     #[test]

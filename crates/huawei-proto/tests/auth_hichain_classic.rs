@@ -571,6 +571,116 @@ fn result_frame(request_id: [u8; 8], operation_code: Option<u8>) -> Vec<u8> {
     Tlv::encode(&fields)
 }
 
+/// A watch refusal: `errorCode` in `payload`, no request-id echo, NUL-terminated JSON.
+///
+/// Shape of the live 2026-11-23 reply (`docs/fit4-connection-flow.md`, credential lifecycle):
+/// keys `authForm`, `currentVersion`, `errorCode`, `groupErrorMsg`, `message`, `minVersion`,
+/// `payload`, `version`, 160 bytes, `errorCode` `-1`.
+fn refusal_frame(body: Value) -> Vec<u8> {
+    let mut json = serde_json::to_vec(&serde_json::json!({
+        "authForm": 0,
+        "message": 17,
+        "payload": body,
+        "version": { "currentVersion": "2.0.16", "minVersion": "1.0.0" },
+    }))
+    .expect("refusal json");
+    json.push(0x00);
+    Tlv::encode(&[TlvField::new(0x01, json), TlvField::new(0x04, vec![0x00])])
+}
+
+fn op2_exchange(random: &dyn huawei_proto::crypto::random::SecureRandom) -> ClassicExchange<'_> {
+    ClassicExchange::new(
+        0x02,
+        100,
+        b"34343434343434343434343434343434",
+        &[0x33; 32],
+        random,
+    )
+    .expect("op-2 exchange")
+}
+
+#[test]
+fn a_refused_first_op2_step_is_a_typed_error() {
+    // Live 2026-11-23: after the phone reconnected, the Fit 4 answered the first op-2 step with
+    // `errorCode` -1 and no step fields. It must not read as a malformed reply, and the channel
+    // matcher must hand it to the exchange instead of timing out.
+    let random = scripted(vec![32, 16]);
+    let mut exchange = op2_exchange(&random);
+    let request = exchange.start().expect("start");
+    let refusal = refusal_frame(serde_json::json!({ "errorCode": -1, "groupErrorMsg": 0 }));
+    assert!(
+        request
+            .matches(&Message::new(0x01, 0x28, refusal.clone()))
+            .expect("a refusal answers the outstanding request"),
+        "the refusal must correlate with the first op-2 request"
+    );
+
+    let error = exchange
+        .receive(&refusal)
+        .expect_err("the watch refused step one");
+    assert_eq!(
+        error,
+        ClassicError::PeerRefused {
+            step: 1,
+            code: -1,
+            reason: None,
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "The watch refused the authentication step 1 (code -1)"
+    );
+}
+
+#[test]
+fn a_refusal_reason_keeps_the_redacted_text() {
+    let random = scripted(vec![32, 16]);
+    let mut exchange = op2_exchange(&random);
+    exchange.start().expect("start");
+    let refusal = refusal_frame(serde_json::json!({
+        "errorCode": -1,
+        "groupErrorMsg": "group 0123456789ABCDEF busy, err 42",
+    }));
+    let error = exchange.receive(&refusal).expect_err("refused");
+    assert_eq!(
+        error,
+        ClassicError::PeerRefused {
+            step: 1,
+            code: -1,
+            reason: Some("group <id> busy, err 42".to_owned()),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "The watch refused the authentication step 1 (code -1): group <id> busy, err 42"
+    );
+}
+
+#[test]
+fn a_later_step_refusal_reports_that_step() {
+    let suite = test_fixtures::load("auth", "hichain-classic-reconnect");
+    let case = &suite.cases[0];
+    let (_, watches) = client_and_watch(case);
+    let random = auth_support::scripted_random(case);
+    let stored = AuthToken::new(case.hex_in("storedCredentialHex"));
+    let self_auth_id = self_auth_id(case);
+    let mut exchange = ClassicExchange::new(0x02, 100, &self_auth_id, stored.as_bytes(), &random)
+        .expect("op-2 exchange");
+    exchange.start().expect("start");
+    exchange.receive(&watches[0].payload).expect("step one");
+
+    let refusal = refusal_frame(serde_json::json!({ "errorCode": -2 }));
+    let error = exchange.receive(&refusal).expect_err("refused at step two");
+    assert_eq!(
+        error,
+        ClassicError::PeerRefused {
+            step: 2,
+            code: -2,
+            reason: None,
+        }
+    );
+}
+
 fn op1_exchange(random: &dyn huawei_proto::crypto::random::SecureRandom) -> ClassicExchange<'_> {
     ClassicExchange::new(
         0x01,

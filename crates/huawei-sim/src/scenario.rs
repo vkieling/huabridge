@@ -18,10 +18,11 @@ use crate::Scenario;
 use crate::dataset::SimDataset;
 
 /// Every scenario, in the order the plan lists them.
-pub const ALL: [Scenario; 8] = [
+pub const ALL: [Scenario; 9] = [
     Scenario::Default,
     Scenario::FirstBind,
     Scenario::ResumeBind,
+    Scenario::ForgottenStep1,
     Scenario::BadProof,
     Scenario::PhoneBusy,
     Scenario::DropMidFile,
@@ -56,6 +57,7 @@ impl Scenario {
             Self::Default => "default",
             Self::FirstBind => "first-bind",
             Self::ResumeBind => "resume-bind",
+            Self::ForgottenStep1 => "forgotten-step1",
             Self::BadProof => "bad-proof",
             Self::PhoneBusy => "phone-busy",
             Self::DropMidFile => "drop-mid-file",
@@ -77,6 +79,9 @@ impl Scenario {
             Self::Default => "a bound Fit 4 that reconnects with the stored authToken",
             Self::FirstBind => "nothing stored: PIN, HiChain op 1, then op 2",
             Self::ResumeBind => "a pending authToken only: HiChain op 2, then promotion",
+            Self::ForgottenStep1 => {
+                "a bound watch that forgot this Mac's token and refuses the first op-2 step"
+            }
             Self::BadProof => "the watch's first HiChain proof is corrupted",
             Self::PhoneBusy => "the watch never answers link parameters and closes the link",
             Self::DropMidFile => "the link vanishes after half of the first file",
