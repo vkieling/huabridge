@@ -601,9 +601,52 @@ enum ConnectionEnd {
     Cut {
         /// The `28/06` `7f` code, when the burst carried one.
         code: Option<u32>,
+        /// What the host and the watch exchanged on that connection.
+        tally: ConnectionTally,
     },
     /// The connection failed for a reason another connection cannot fix.
     Failed(MusicUploadError),
+}
+
+/// Message and byte counts for one upload connection.
+///
+/// The Fit 4 ends an upload connection after a fixed amount of transfer (live traces
+/// 2026-11-22/23: 504 `28/06` sub-packets, 63 watch requests, 471,240 file bytes, in two runs that
+/// ended 0.7 s apart). Whether that limit counts file bytes, `28/06` messages, host messages or
+/// seconds is the open question in `docs/data/music-upload.md`, and the cut-off trace needs the
+/// counts to answer it. Everything here is a count of protocol messages: no key material, no
+/// addresses, no health values.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ConnectionTally {
+    /// Messages this host sent, encrypted or not.
+    host_messages: u32,
+    /// Messages the watch sent, pushes included.
+    watch_messages: u32,
+    /// `28/06` chunk messages among [`Self::host_messages`].
+    chunk_messages: u32,
+    /// File bytes those chunk messages carried, before framing and envelopes.
+    chunk_bytes: u64,
+}
+
+impl ConnectionTally {
+    /// Counts one host message.
+    fn sent(&mut self) {
+        self.host_messages = self.host_messages.saturating_add(1);
+    }
+
+    /// Counts one watch message.
+    fn received(&mut self) {
+        self.watch_messages = self.watch_messages.saturating_add(1);
+    }
+
+    /// Counts one `28/06` chunk message and the file bytes it carries.
+    fn chunk(&mut self, bytes: usize) {
+        self.sent();
+        self.chunk_messages = self.chunk_messages.saturating_add(1);
+        self.chunk_bytes = self
+            .chunk_bytes
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+    }
 }
 
 impl From<MusicUploadError> for ConnectionEnd {
@@ -739,13 +782,17 @@ pub async fn upload_music<S: UploadSessions>(
         match outcome {
             Ok(outcome) => return Ok(outcome),
             Err(ConnectionEnd::Failed(error)) => return Err(error),
-            Err(ConnectionEnd::Cut { code }) => {
+            Err(ConnectionEnd::Cut { code, tally }) => {
                 let stored = run.best_sent;
                 let connection_elapsed = run.connection_elapsed();
                 tracing::debug!(
                     connection = run.connection,
                     stored,
                     elapsed_s = connection_elapsed.as_secs_f64(),
+                    host_messages = tally.host_messages,
+                    watch_messages = tally.watch_messages,
+                    chunk_messages = tally.chunk_messages,
+                    chunk_bytes = tally.chunk_bytes,
                     ?code,
                     "the watch ended the upload connection"
                 );
@@ -808,6 +855,7 @@ async fn attempt_connection(
         Some(deadline) => ConnectionBudget::until(deadline),
         None => ConnectionBudget::unlimited(),
     };
+    let mut tally = ConnectionTally::default();
     let mut state = ConnectionState::new(run);
     let info =
         music_upload::file_info_request(&metadata.file_name, size, music_upload::FILETYPE_MUSIC);
@@ -817,6 +865,7 @@ async fn attempt_connection(
     {
         return Err(state.failure(error, run).into());
     }
+    tally.sent();
     progress(state.event(run, UploadStage::Announced));
 
     let mut file_id: Option<u8> = None;
@@ -842,6 +891,7 @@ async fn attempt_connection(
             Ok(message) => message,
             Err(error) => return Err(state.failure(error, run).into()),
         };
+        tally.received();
         match (message.service, message.command) {
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_FILE_INFO) => {
                 let code = music_upload::parse_result(&message.payload)
@@ -866,6 +916,7 @@ async fn attempt_connection(
                     .send(hash.service, hash.command, &hash.payload)
                     .await
                     .map_err(|error| state.failure(error, run))?;
+                tally.sent();
                 state.step = UploadStep::Consult;
                 progress(state.event(run, UploadStage::Identified));
             }
@@ -890,6 +941,11 @@ async fn attempt_connection(
                     received = parsed.received_file_size,
                     no_encrypt = parsed.no_encrypt,
                     unit_size = parsed.unit_size,
+                    max_apply_data_size = parsed.max_apply_data_size,
+                    app_wait_time = parsed.app_wait_time,
+                    bitmap_enable = parsed.bitmap_enable,
+                    interval = parsed.interval,
+                    protocol_version = %parsed.protocol_version,
                     "the watch reports the bytes it already stored"
                 );
                 params = Some(parsed.clone());
@@ -899,6 +955,7 @@ async fn attempt_connection(
                     .send(ack.service, ack.command, &ack.payload)
                     .await
                     .map_err(|error| state.failure(error, run))?;
+                tally.sent();
                 state.step = UploadStep::Chunk;
                 progress(state.event(run, UploadStage::Transferring));
             }
@@ -910,9 +967,13 @@ async fn attempt_connection(
                         connection = run.connection,
                         sent = state.sent,
                         budget = options.session_budget.map(|budget| budget.as_secs_f64()),
+                        host_messages = tally.host_messages,
+                        watch_messages = tally.watch_messages,
+                        chunk_messages = tally.chunk_messages,
+                        chunk_bytes = tally.chunk_bytes,
                         "stopping the upload at its connection budget"
                     );
-                    return Err(ConnectionEnd::Cut { code: None });
+                    return Err(ConnectionEnd::Cut { code: None, tally });
                 }
                 let Some(params) = params.as_ref() else {
                     return Err(MusicUploadError::UnexpectedMessage {
@@ -984,6 +1045,7 @@ async fn attempt_connection(
                         )
                         .await
                         .map_err(|error| state.failure(error, run))?;
+                    tally.chunk(payload.len().saturating_sub(CHUNK_HEADER_LEN));
                 }
                 budget.completed_one();
                 state.sent = u64::from(request.bytes_uploaded) + data.len() as u64;
@@ -1015,6 +1077,7 @@ async fn attempt_connection(
                     .send(response.service, response.command, &response.payload)
                     .await
                     .map_err(|error| state.failure(error, run))?;
+                tally.sent();
                 progress(state.event(run, UploadStage::Metadata));
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_RESULT) => {
@@ -1029,6 +1092,7 @@ async fn attempt_connection(
                     .send(ack.service, ack.command, &ack.payload)
                     .await
                     .map_err(|error| state.failure(error, run))?;
+                tally.sent();
                 progress(UploadProgress {
                     sent: run.total,
                     total: run.total,
@@ -1067,10 +1131,14 @@ async fn attempt_connection(
                     connection = run.connection,
                     sent = state.sent,
                     elapsed_s = run.connection_elapsed().as_secs_f64(),
+                    host_messages = tally.host_messages,
+                    watch_messages = tally.watch_messages,
+                    chunk_messages = tally.chunk_messages,
+                    chunk_bytes = tally.chunk_bytes,
                     code = ?code,
                     "the watch sent its 28/06 cut-off marker"
                 );
-                return Err(ConnectionEnd::Cut { code });
+                return Err(ConnectionEnd::Cut { code, tally });
             }
             // Every other message is unsolicited. The Fit 4 pushes `37/01` and similar during a
             // long session; Gadgetbridge hands them to `AsynchronousResponse`, which only handles
@@ -1343,6 +1411,69 @@ mod tests {
     #[test]
     fn chunk_header_length_matches_the_gadgetbridge_sub_header() {
         assert_eq!(chunk_header_len(), 6);
+    }
+
+    #[test]
+    fn a_connection_tally_counts_messages_apart_from_chunk_bytes() {
+        let mut tally = ConnectionTally::default();
+        // `28/02`, the `28/03` reply, the `28/04` ack and one batch of three chunks.
+        tally.sent();
+        tally.received();
+        tally.sent();
+        tally.received();
+        tally.sent();
+        tally.received();
+        for bytes in [935_usize, 935, 12] {
+            tally.chunk(bytes);
+        }
+        assert_eq!(
+            tally,
+            ConnectionTally {
+                host_messages: 6,
+                watch_messages: 3,
+                chunk_messages: 3,
+                chunk_bytes: 1_882,
+            }
+        );
+    }
+
+    #[test]
+    fn every_connection_starts_with_a_fresh_tally() {
+        let mut first = ConnectionTally::default();
+        first.chunk(8 * 935);
+        let second = ConnectionTally::default();
+        assert_eq!(second, ConnectionTally::default());
+        assert_ne!(first, second);
+    }
+
+    /// The wire shape of one `28/06` chunk, checked against the live trace of 2026-11-22.
+    ///
+    /// A 935-byte sub-packet (`28/04` tag `05` on the Fit 4) is 981 bytes once the 6-byte chunk
+    /// header and the inner GCM envelope are added, and one unfragmented 989-byte frame at the
+    /// negotiated slice size of 1022. Gadgetbridge produces the same bytes
+    /// (`HuaweiPacket.serializeFileChunk` → `serializeSliced` → `serializeUnsliced`), so a
+    /// slicing or fragment-sequence difference cannot explain the cut-off: no chunk of this size
+    /// is ever fragmented (`huawei_proto::frame::encode`).
+    #[test]
+    fn a_935_byte_chunk_is_a_981_byte_payload_in_one_989_byte_frame() {
+        let payload = music_upload::chunk_payload(7, 0, 471_240, &[0x5a; 935]);
+        let sealed = huawei_proto::crypto::envelope::encrypt_envelope(
+            &payload,
+            &[0x31; 16],
+            huawei_proto::crypto::primitives::METHOD_AES_GCM,
+            &[0x42; 16],
+        )
+        .expect("seal");
+        assert_eq!(sealed.len(), 981);
+
+        let message = huawei_proto::message::Message::new(
+            music_upload::SERVICE_UPLOAD,
+            music_upload::COMMAND_CHUNK,
+            sealed,
+        );
+        let frames = huawei_proto::frame::encode(&message, 1022).expect("encode");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].len(), 989);
     }
 
     fn capabilities() -> UploadCapabilities {
