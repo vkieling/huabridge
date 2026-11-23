@@ -61,7 +61,8 @@ pub async fn pair(
     let identity = state.identity_for(&device_id);
     let persistable = identity.persistable();
     let name = identity.text;
-    let setup = state.session_setup(&device_id, &name)?;
+    let profile_name = state.profile_name_for(&device_id);
+    let setup = state.session_setup(&device_id, &profile_name)?;
     let profile = setup.profile.clone();
     state.select_device(&device_id, &name);
     let started_at = time::now_iso();

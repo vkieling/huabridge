@@ -130,12 +130,23 @@ pub async fn start_sync(
         || crate::demo::DEMO_DEVICE_NAME.to_owned(),
         |identity| identity.text.clone(),
     );
+    // The profile input is the learned name, not the cosmetic display fallback. A registry label
+    // or `Huawei watch` must never select a capability profile.
+    let profile_name = if demo {
+        String::new()
+    } else {
+        queries::profile_input_name(
+            paired.as_deref(),
+            stored.as_ref().and_then(|record| record.name.as_deref()),
+        )
+        .unwrap_or_default()
+    };
     // Complete every fallible preflight before taking the one-run slot: a rejected busy request
     // must not touch the selected watch, and a preflight failure must not leave the slot claimed.
     let started = Utc::now();
     let started_at = time::local_iso(started.timestamp());
     let window = window_for(state.demo_now(), started, request.since_days)?;
-    let setup = state.session_setup(&address, &device_name)?;
+    let setup = state.session_setup(&address, &profile_name)?;
     let database = state.database()?;
     let cancel = state.begin_sync()?;
 

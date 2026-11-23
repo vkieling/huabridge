@@ -18,7 +18,7 @@ use chrono::Timelike as _;
 use serde::Deserialize;
 use serde_json::Value;
 
-use huawei_devices::Registry;
+use huawei_devices::{DeviceProfile, Registry};
 use huawei_proto::codec::alarms::{AlarmsRead, EventAlarm};
 use huawei_proto::codec::apps::AppsRead;
 use huawei_proto::codec::contacts::ContactCapacity;
@@ -1787,6 +1787,37 @@ pub fn model_name(device_name: &str) -> String {
     model_label(device_name).unwrap_or_else(|| "Unknown".to_owned())
 }
 
+/// The advertised name to pass to the model registry, kept apart from the cosmetic display name.
+///
+/// Only a real learned name may become a profile input. `Huawei watch`, a registry label and an
+/// address are display fallbacks and must not widen a capability profile; when neither input is a
+/// real name this returns `None` and the caller uses the stored model or the verified default.
+#[must_use]
+pub fn profile_input_name(advertised: Option<&str>, stored: Option<&str>) -> Option<String> {
+    [advertised, stored]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| is_usable_device_name(name) && !is_cosmetic_label(name))
+        .map(str::to_owned)
+}
+
+/// The registry profile for a learned name or a stored model identity.
+///
+/// Accepts an advertised name (the registry's own matching rules), a registry id or exact display
+/// label, and the documented hardware product alias. It does not guess at arbitrary Huawei-looking
+/// strings: an unknown value returns `None`, so the caller keeps the stored model or the verified
+/// default instead of inventing support.
+#[must_use]
+pub fn registry_profile(value: &str) -> Option<&'static DeviceProfile> {
+    let label = model_label(value)?;
+    Registry::global()
+        .entries()
+        .iter()
+        .find(|entry| entry.profile.display_name == label)
+        .map(|entry| &entry.profile)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, SystemTime};
@@ -1925,6 +1956,41 @@ mod tests {
             "No watch",
             "a model cannot invent a selection"
         );
+    }
+
+    #[test]
+    fn profile_input_is_a_learned_name_not_a_cosmetic_label() {
+        assert_eq!(
+            profile_input_name(Some("HUAWEI WATCH FIT 3-EXAMPLE"), None).as_deref(),
+            Some("HUAWEI WATCH FIT 3-EXAMPLE")
+        );
+        assert_eq!(
+            profile_input_name(Some("AA:BB:CC:xx:xx:xx"), Some("Saved Fit 4")).as_deref(),
+            Some("Saved Fit 4")
+        );
+        // A display fallback never becomes a profile input, even if a model label looks similar.
+        assert_eq!(profile_input_name(Some("HUAWEI WATCH FIT 4"), None), None);
+        assert_eq!(profile_input_name(Some("Huawei watch"), None), None);
+        assert_eq!(profile_input_name(None, Some("No watch")), None);
+    }
+
+    #[test]
+    fn registry_profiles_are_exact_models_not_any_huawei_label() {
+        assert_eq!(
+            registry_profile("HUAWEI WATCH FIT 3-EXAMPLE").map(|profile| profile.id.as_str()),
+            Some("huawei-watch-fit-3")
+        );
+        assert_eq!(
+            registry_profile("HUAWEI WATCH FIT 4-EXAMPLE").map(|profile| profile.id.as_str()),
+            Some("watch-fit-4")
+        );
+        assert_eq!(
+            registry_profile("SYA-B19").map(|profile| profile.id.as_str()),
+            Some("watch-fit-4"),
+            "the one documented product alias maps to the verified model"
+        );
+        assert_eq!(registry_profile("HUAWEI WATCH FIT 9-EXAMPLE"), None);
+        assert_eq!(registry_profile("HUAWEI WATCH"), None);
     }
 
     #[test]

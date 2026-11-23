@@ -5,7 +5,7 @@
 //! the running sync. The store sits behind a `Mutex<Database>`; every command takes it for the
 //! duration of one query and never holds it across an await.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -87,6 +87,9 @@ struct Inner {
     live_credentials: Option<Arc<FileCredentialStore>>,
     device_address: String,
     device_name: String,
+    /// Bluetooth names the system list reported, keyed by normalized address. They let the first
+    /// pair of a freshly listed watch resolve its own name without another helper query.
+    discovered_names: HashMap<String, String>,
     connection: ConnectionSnapshot,
     pairing: PairingStatus,
     last_sync: Option<LastSyncStatus>,
@@ -120,6 +123,7 @@ impl AppState {
                     live_credentials: None,
                     device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                     device_name: DEMO_DEVICE_NAME.to_owned(),
+                    discovered_names: HashMap::new(),
                     connection: demo_connection(DEMO_DEVICE_NAME, &now),
                     pairing: PairingStatus::Paired,
                     last_sync: None,
@@ -161,6 +165,7 @@ impl AppState {
                 live_credentials: credentials,
                 device_address: String::new(),
                 device_name: "No watch".to_owned(),
+                discovered_names: HashMap::new(),
                 connection: ConnectionSnapshot {
                     phase: ConnectionPhase::Disconnected,
                     device_id: None,
@@ -200,6 +205,7 @@ impl AppState {
                 live_credentials: None,
                 device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                 device_name: DEMO_DEVICE_NAME.to_owned(),
+                discovered_names: HashMap::new(),
                 connection: demo_connection(DEMO_DEVICE_NAME, &now),
                 pairing: PairingStatus::Paired,
                 last_sync: None,
@@ -363,18 +369,19 @@ impl AppState {
 
     /// The safe name for one watch, including its source.
     ///
-    /// Used by pairing, which knows only the address the user chose. It must not borrow the name of
-    /// whichever watch happens to be selected: a name only ever crosses into a different address
-    /// through a real Bluetooth name reported for that address.
+    /// Used by pairing, which knows only the address the user chose. The same-device current name
+    /// and the name remembered from the system list are captured under one lock, so a selection
+    /// change cannot pair one address's name with another address. It must not borrow the name of
+    /// whichever watch happens to be selected.
     #[must_use]
     pub fn identity_for(&self, address: &str) -> queries::DisplayName {
-        let same_device = {
+        let (current_name, discovered_name) = {
             let inner = self.lock();
-            !address.trim().is_empty() && inner.device_address.eq_ignore_ascii_case(address)
-        };
-        let current_name = {
-            let inner = self.lock();
-            same_device.then(|| inner.device_name.clone())
+            let same_device =
+                !address.trim().is_empty() && inner.device_address.eq_ignore_ascii_case(address);
+            let current = same_device.then(|| inner.device_name.clone());
+            let discovered = inner.discovered_names.get(&address_key(address)).cloned();
+            (current, discovered)
         };
         let record = self
             .with_database(|database| Ok(database.device(address)?))
@@ -383,11 +390,50 @@ impl AppState {
         let stored_name = record.as_ref().and_then(|record| record.name.clone());
         let stored_model = record.and_then(|record| record.model);
         queries::resolve_device_name(
-            current_name.as_deref(),
+            discovered_name.as_deref().or(current_name.as_deref()),
             stored_name.as_deref(),
             stored_model.as_deref(),
             address,
         )
+    }
+
+    /// Remembers the Bluetooth name the system list reported for one address.
+    ///
+    /// This is the one discovery fact pairing cannot derive from the store: a freshly listed watch
+    /// has no record and no selection yet. Only a real name is kept, never an address, the model
+    /// or a registry label, so the remembered value can be used as a profile hint without turning
+    /// a cosmetic fallback into a capability decision.
+    pub fn remember_discovered_name(&self, address: &str, name: &str) {
+        let name = name.trim();
+        if address.trim().is_empty()
+            || !queries::is_usable_device_name(name)
+            || queries::is_cosmetic_label(name)
+        {
+            return;
+        }
+        self.lock()
+            .discovered_names
+            .insert(address_key(address), name.to_owned());
+    }
+
+    /// The advertised name to use as the profile input for one address, if one was discovered or
+    /// stored.
+    ///
+    /// Kept separate from the display name: `Huawei watch` and a registry label are cosmetic and
+    /// must never widen a capability profile.
+    #[must_use]
+    pub fn profile_name_for(&self, address: &str) -> String {
+        let discovered = self
+            .lock()
+            .discovered_names
+            .get(&address_key(address))
+            .cloned();
+        let record = self
+            .with_database(|database| Ok(database.device(address)?))
+            .ok()
+            .flatten();
+        let stored = record.as_ref().and_then(|record| record.name.as_deref());
+        queries::profile_input_name(discovered.as_deref(), stored).unwrap_or_default()
     }
 
     /// The safe display name for one watch.
@@ -461,7 +507,8 @@ impl AppState {
         if same_device {
             let mut inner = self.lock();
             if Self::should_adopt_identity(&inner.device_name, &identity) {
-                inner.device_name = identity.text;
+                inner.device_name = identity.text.clone();
+                inner.connection.device_name = identity.text;
             }
             return;
         }
@@ -502,49 +549,40 @@ impl AppState {
     ///
     /// Callers own the phase, the detail and the device fields; the local credential state and the
     /// last finished sync are cross-cutting and stay in [`AppState`] so a closing link or a failed
-    /// attempt cannot silently erase them. The device name is settled here too: a snapshot that
-    /// carries only an address-like legacy value cannot replace a known name for the same watch,
-    /// and a snapshot for another address cannot borrow the selected watch's name.
+    /// attempt cannot silently erase them. The snapshot never changes the selected watch: every
+    /// real caller selects first (`select_device`), so a snapshot for another address is stale and
+    /// is ignored rather than mixing one watch's name with another watch's battery and pairing.
+    /// For the same watch, an address-like legacy name cannot replace a known name.
     pub fn set_connection(&self, mut snapshot: ConnectionSnapshot) {
-        let target = snapshot
+        let Some(target) = snapshot
             .device_id
             .as_deref()
             .map(str::trim)
             .filter(|address| !address.is_empty())
-            .map(str::to_owned);
-        let (address, name) = match target {
-            Some(address) => {
-                let same_device = {
-                    let inner = self.lock();
-                    !inner.device_address.is_empty()
-                        && inner.device_address.eq_ignore_ascii_case(&address)
-                };
-                let identity = if same_device {
-                    self.settled_identity(&address, &snapshot.device_name)
-                } else {
-                    // A snapshot for another address may have copied the selected watch's name.
-                    // Resolve that address from its own record instead of trusting the payload.
-                    self.identity_for(&address)
-                };
-                let name = if same_device {
-                    let current_name = self.lock().device_name.clone();
-                    if Self::should_adopt_identity(&current_name, &identity) {
-                        identity.text
-                    } else {
-                        current_name
-                    }
-                } else {
-                    identity.text
-                };
-                (address, name)
-            }
-            None => (String::new(), "No watch".to_owned()),
+            .map(str::to_owned)
+        else {
+            return;
         };
-        snapshot.device_name = name.clone();
-        if address.is_empty() {
-            snapshot.device_id = None;
+        let (selected_address, current_name) = {
+            let inner = self.lock();
+            (inner.device_address.clone(), inner.device_name.clone())
+        };
+        if selected_address.is_empty() || !selected_address.eq_ignore_ascii_case(&target) {
+            return;
         }
+        let identity = self.settled_identity(&selected_address, &snapshot.device_name);
+        let name = if Self::should_adopt_identity(&current_name, &identity) {
+            identity.text
+        } else {
+            current_name.clone()
+        };
+        snapshot.device_id = Some(selected_address.clone());
+        snapshot.device_name = name.clone();
         let mut inner = self.lock();
+        if !inner.device_address.eq_ignore_ascii_case(&selected_address) {
+            // The selected watch changed while the name was settled.
+            return;
+        }
         if snapshot.battery_percent.is_none() {
             snapshot.battery_percent = inner.battery;
         }
@@ -554,7 +592,6 @@ impl AppState {
         snapshot.pairing = inner.pairing;
         snapshot.last_sync = inner.last_sync.clone();
         inner.device_name = name;
-        inner.device_address = address;
         inner.connection = snapshot;
     }
 
@@ -745,13 +782,17 @@ impl AppState {
 
     /// Builds the session setup for one watch.
     ///
+    /// `profile_name` is the advertised name used to choose a registry profile; it is deliberately
+    /// separate from the shell's display name, which may be a cosmetic fallback. Pass the empty
+    /// string when no real name was discovered.
+    ///
     /// # Errors
     ///
     /// [`CommandError::Account`] when a live build has no `HUAWEI_USER_ID`, or a store error.
     pub fn session_setup(
         &self,
         device_address: &str,
-        device_name: &str,
+        profile_name: &str,
     ) -> CommandResult<SessionSetup> {
         let (mode, demo) = {
             let inner = self.lock();
@@ -771,7 +812,7 @@ impl AppState {
                 CommandError::Helper("the credential file is not open".to_owned())
             })?;
         let account_credentials: Arc<dyn CredentialStore> = credentials;
-        let profile = self.profile_for(device_name);
+        let profile = self.profile_for(device_address, profile_name);
         Ok(SessionSetup::live(
             device_address,
             profile,
@@ -780,23 +821,26 @@ impl AppState {
         ))
     }
 
-    /// The model profile for a live watch: the stored model, else the registry, else the Fit 4.
+    /// The model profile for one live watch: the registry match for a real advertised name, the
+    /// stored model, else the verified Fit 4.
     ///
-    /// The name passed here is the advertised Bluetooth name when one is known. Cosmetic display
-    /// fallbacks (`HUAWEI WATCH FIT 4`, `Huawei watch`) do not match a registry pattern, so they
-    /// never widen the capability profile; the stored model and the single verified Fit 4 profile
-    /// still decide it.
-    fn profile_for(&self, device_name: &str) -> DeviceProfile {
-        if let Some(profile) = huawei_devices::Registry::global().lookup(device_name) {
+    /// The profile input is a learned name (`HUAWEI WATCH FIT 3-EXAMPLE`), never a cosmetic display
+    /// label such as `Huawei watch` or `HUAWEI WATCH FIT 4`; callers pass it separately. The stored
+    /// model is read from this exact address, so a profile for a watch that has not been selected
+    /// yet cannot come from the previously selected watch.
+    fn profile_for(&self, device_address: &str, profile_name: &str) -> DeviceProfile {
+        if !profile_name.trim().is_empty()
+            && let Some(profile) = queries::registry_profile(profile_name)
+        {
             return profile.clone();
         }
         if let Ok(database) = self.database()
             && let Ok(Some(record)) = database
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .device(&self.lock().device_address)
+                .device(device_address)
             && let Some(model) = record.model
-            && let Some(profile) = huawei_devices::Registry::global().lookup(&model)
+            && let Some(profile) = queries::registry_profile(&model)
         {
             return profile.clone();
         }
@@ -835,6 +879,11 @@ pub fn resolve_account() -> CommandResult<Account> {
     resolve()
         .map(|resolved| resolved.account)
         .map_err(|error| CommandError::Account(error.to_string()))
+}
+
+/// The key for the per-address in-memory name map.
+fn address_key(address: &str) -> String {
+    address.trim().to_ascii_uppercase()
 }
 
 fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
@@ -1285,7 +1334,88 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_without_a_watch_is_the_no_watch_state() {
+    fn a_listed_name_resolves_the_first_pair_for_that_exact_address() {
+        let state = AppState::demo().expect("demo state");
+        state.remember_discovered_name("ff:ff:ff:00:00:01", "HUAWEI WATCH FIT 3-EXAMPLE");
+
+        // The demo watch stays selected; the listed watch has no store record and no selection.
+        assert_eq!(
+            state.display_name_for("FF:FF:FF:00:00:01"),
+            "HUAWEI WATCH FIT 3-EXAMPLE"
+        );
+        assert_eq!(
+            state.profile_name_for("FF:FF:FF:00:00:01"),
+            "HUAWEI WATCH FIT 3-EXAMPLE"
+        );
+        let profile = state.profile_for(
+            "FF:FF:FF:00:00:01",
+            &state.profile_name_for("FF:FF:FF:00:00:01"),
+        );
+        assert_eq!(
+            profile.id, "huawei-watch-fit-3",
+            "the advertised model keeps its own registry profile instead of the Fit 4 default"
+        );
+
+        // Address-like and cosmetic values are never remembered as a discovered name.
+        state.remember_discovered_name("FF:FF:FF:00:00:02", "AA:BB:CC:xx:xx:xx");
+        state.remember_discovered_name("FF:FF:FF:00:00:03", "HUAWEI WATCH FIT 4");
+        assert_eq!(state.display_name_for("FF:FF:FF:00:00:02"), "Huawei watch");
+        assert_eq!(state.display_name_for("FF:FF:FF:00:00:03"), "Huawei watch");
+        assert_eq!(state.profile_name_for("FF:FF:FF:00:00:03"), "");
+    }
+
+    #[test]
+    fn a_stored_model_identity_keeps_its_profile_but_a_cosmetic_label_does_not() {
+        let state = AppState::demo().expect("demo state");
+        let mut record = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
+        record.model = Some("Huawei Watch Fit 3".to_owned());
+        state
+            .with_database(|database| Ok(database.upsert_device(&record)?))
+            .expect("device record");
+
+        assert_eq!(
+            state.profile_for("FF:FF:FF:00:00:01", "").id,
+            "huawei-watch-fit-3"
+        );
+        // The cosmetic display label is not a profile input; without another identity the verified
+        // default stays in place.
+        state.select_device("FF:FF:FF:00:00:02", "HUAWEI WATCH FIT 3");
+        assert_eq!(state.profile_name_for("FF:FF:FF:00:00:02"), "");
+        assert_eq!(state.profile_for("FF:FF:FF:00:00:02", "").id, "watch-fit-4");
+    }
+
+    #[test]
+    fn a_stale_snapshot_for_another_watch_is_ignored() {
+        let state = AppState::demo().expect("demo state");
+        state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4-EXAMPLE");
+        state.set_pairing(PairingStatus::Attention);
+        state.set_last_sync_from_run(&run(true, &[AreaState::Done]));
+        state.set_battery(Some(88), false);
+
+        let mut stale = snapshot(ConnectionPhase::Connected, "2026-11-23T10:05:00+01:00");
+        stale.device_id = Some("FF:FF:FF:00:00:02".to_owned());
+        stale.device_name = "Another watch".to_owned();
+        stale.battery_percent = Some(5);
+        stale.pairing = PairingStatus::Unpaired;
+        state.set_connection(stale);
+
+        let (address, name) = state.current_device();
+        assert_eq!(address, "FF:FF:FF:00:00:01");
+        assert_eq!(name, "HUAWEI WATCH FIT 4-EXAMPLE");
+        let connection = state.connection();
+        assert_eq!(
+            connection.device_id.as_deref(),
+            Some("FF:FF:FF:00:00:01"),
+            "the selected watch does not follow a stale snapshot"
+        );
+        assert_eq!(connection.device_name, "HUAWEI WATCH FIT 4-EXAMPLE");
+        assert_eq!(connection.pairing, PairingStatus::Attention);
+        assert_eq!(connection.battery_percent, Some(88));
+        assert!(connection.last_sync.is_some());
+    }
+
+    #[test]
+    fn a_snapshot_without_a_watch_does_not_clear_the_selection() {
         let state = AppState::demo().expect("demo state");
         state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4-EXAMPLE");
 
@@ -1294,13 +1424,10 @@ mod tests {
         detached.device_name = "No watch".to_owned();
         state.set_connection(detached);
 
-        let connection = state.connection();
-        assert_eq!(connection.device_id, None);
-        assert_eq!(connection.device_name, "No watch");
-        assert_eq!(
-            state.current_device(),
-            (String::new(), "No watch".to_owned())
-        );
+        let (address, name) = state.current_device();
+        assert_eq!(address, "FF:FF:FF:00:00:01");
+        assert_eq!(name, "HUAWEI WATCH FIT 4-EXAMPLE");
+        assert_eq!(state.connection().device_name, "HUAWEI WATCH FIT 4-EXAMPLE");
     }
 
     #[test]
