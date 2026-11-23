@@ -71,6 +71,33 @@ describe("tauriSource", () => {
     expect(args.from < today).toBe(true);
   });
 
+  it("reads the raw daily window once for all metrics", async () => {
+    mocks.invoke.mockResolvedValue([
+      {
+        date: "2026-11-22",
+        steps: 4_000,
+        kcal: 200,
+        distanceMeters: 3_000,
+        heartRateAvg: 70,
+        restingHeartRate: 55,
+        stressAvg: null,
+        spo2Avg: 97,
+        sleepScore: 80,
+      },
+    ]);
+
+    const days = await tauriSource.dailyMetrics("2026-10-24", "2026-11-22");
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "daily_metrics",
+      { from: "2026-10-24", to: "2026-11-22" },
+      undefined,
+    );
+    expect(days[0].stressAvg).toBeNull();
+    expect(days[0].steps).toBe(4_000);
+  });
+
   it("keeps an unparsed stress file null instead of a fabricated zero", async () => {
     const now = new Date();
     const pad = (value: number) => String(value).padStart(2, "0");

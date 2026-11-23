@@ -7,18 +7,21 @@
  * brief asks for them by name.
  */
 
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { dataSource, errorMessage } from "../data";
+import { dataSource, errorMessage, type DataSource } from "../data";
 import {
+  addDays,
   formatDay,
   formatDecimal,
   formatFixed,
   formatInt,
   formatMonth,
+  isoDateOf,
 } from "../data/format";
-import { METRIC_CONFIG } from "../data/derive";
+import { aggregateMetric, METRIC_CONFIG, type DayMetric } from "../data/derive";
 import type { MetricId, MetricSeries, RangeKey } from "../data/types";
 import { keys } from "../lib/keys";
 import { BarChart, type BarDatum } from "../components/charts/BarChart";
@@ -34,7 +37,8 @@ import {
   Stat,
 } from "../components/ui";
 
-const METRICS: { id: MetricId; short: string }[] = [
+/** The eight measures the rail summarises, in display order. */
+export const TREND_METRICS: { id: MetricId; short: string }[] = [
   { id: "steps", short: "Steps" },
   { id: "calories", short: "Calories" },
   { id: "distance", short: "Distance" },
@@ -54,7 +58,57 @@ const RANGE_OPTIONS: { value: RangeKey; label: string }[] = [
 ];
 
 function isMetric(value: string | undefined): value is MetricId {
-  return METRICS.some((metric) => metric.id === value);
+  return TREND_METRICS.some((metric) => metric.id === value);
+}
+
+/** The window each range covers, matching `tauriSource.metricSeries`' store request. */
+export const RANGE_DAYS: Record<RangeKey, number> = { week: 7, month: 30, year: 400 };
+
+/** The window's first day, inclusive, for a range ending on `today`. */
+export function rangeFrom(today: string, range: RangeKey): string {
+  return addDays(today, -(RANGE_DAYS[range] - 1));
+}
+
+/**
+ * One raw daily read per date window. The rail and both daily chart ranges derive from it, so a
+ * month visit asks the store once instead of once per measure; the key is watch data, so the
+ * shared refresh path invalidates it with every other stored read.
+ */
+export function trendDailyQuery(
+  from: string,
+  to: string,
+  source: Pick<DataSource, "dailyMetrics"> = dataSource,
+): { queryKey: readonly ["daily-metrics", string, string]; queryFn: () => Promise<DayMetric[]> } {
+  return {
+    queryKey: keys.dailyMetrics(from, to),
+    queryFn: () => source.dailyMetrics(from, to),
+  };
+}
+
+/**
+ * Runs the same local aggregation `metricSeries` uses, after trimming the shared rows to the
+ * selected range. Trimming keeps a stale week chart empty when the last stored day is older than a
+ * week, exactly as the store's own seven-day request did.
+ */
+export function trendSeriesFromDays(
+  days: DayMetric[],
+  metric: MetricId,
+  range: RangeKey,
+  today: string,
+): MetricSeries {
+  const from = rangeFrom(today, range);
+  const inRange = days.filter((day) => day.date >= from && day.date <= today);
+  const series = aggregateMetric(inRange, metric, range);
+  if (range !== "week") return series;
+  // A week has only seven rows, but its reference line is the 30-day mean (derive.test.ts). The
+  // shared read already holds those rows; read the baseline from them without widening the week.
+  const monthFrom = rangeFrom(today, "month");
+  const baseline = aggregateMetric(
+    days.filter((day) => day.date >= monthFrom && day.date <= today),
+    metric,
+    "month",
+  ).baseline;
+  return { ...series, baseline };
 }
 
 function isRange(value: string | null): value is RangeKey {
@@ -75,20 +129,31 @@ export default function Trends() {
   const metric: MetricId = isMetric(params.metric) ? params.metric : "steps";
   const range: RangeKey = isRange(search.get("range")) ? (search.get("range") as RangeKey) : "month";
 
-  const allMonth = useQuery({
-    queryKey: keys.allSeries("month"),
-    queryFn: async () => {
-      const entries = await Promise.all(
-        METRICS.map(async (entry) => [entry.id, await dataSource.metricSeries(entry.id, "month")] as const),
-      );
-      return Object.fromEntries(entries) as Record<MetricId, MetricSeries>;
-    },
+  // `dataSource.now` is the Tauri source's `localNow` (the clock `metricSeries` already used) and
+  // the mock's fixed today, so the window and the demo rows agree.
+  const today = isoDateOf(dataSource.now());
+  // The rail always needs the 30-day rows; the chart reuses them for week and month. A year view
+  // adds the one wider read it needs, so a direct year visit is two store reads rather than nine.
+  const month = useQuery(trendDailyQuery(rangeFrom(today, "month"), today));
+  const year = useQuery({
+    ...trendDailyQuery(rangeFrom(today, "year"), today),
+    enabled: range === "year",
   });
+  const monthByMetric = useMemo(
+    () =>
+      month.data
+        ? (Object.fromEntries(
+            TREND_METRICS.map((entry) => [entry.id, trendSeriesFromDays(month.data, entry.id, "month", today)]),
+          ) as Record<MetricId, MetricSeries>)
+        : null,
+    [month.data, today],
+  );
 
-  const series = useQuery({
-    queryKey: keys.series(metric, range),
-    queryFn: () => dataSource.metricSeries(metric, range),
-  });
+  const chartDays = range === "year" ? year : month;
+  const series = useMemo(
+    () => (chartDays.data ? trendSeriesFromDays(chartDays.data, metric, range, today) : null),
+    [chartDays.data, metric, range, today],
+  );
 
   const consistency = useQuery({
     queryKey: keys.consistency(14),
@@ -116,15 +181,12 @@ export default function Trends() {
 
       <div className="row cols-1-3">
         <Panel className="trends-rail-panel" title="Measures" note="30-day mean">
-          {allMonth.isPending ? (
+          {month.isPending ? (
             <LoadingBlock rows={7} label="Loading the metric means" />
-          ) : allMonth.isError ? (
-            <ErrorBlock message={errorMessage(allMonth.error)} onRetry={() => void allMonth.refetch()} />
-          ) : (
+          ) : monthByMetric ? (
             <div className="rail" role="list" aria-label="Measures">
-              {METRICS.map((entry) => {
-                const data = allMonth.data[entry.id];
-                const value = data?.average ?? null;
+              {TREND_METRICS.map((entry) => {
+                const value = monthByMetric[entry.id].average;
                 return (
                   <Link
                     key={entry.id}
@@ -142,7 +204,9 @@ export default function Trends() {
                 );
               })}
             </div>
-          )}
+          ) : month.isError ? (
+            <ErrorBlock message={errorMessage(month.error)} onRetry={() => void month.refetch()} />
+          ) : null}
           <div className="section">
             <div className="note-text">A measure with no reading in the window shows a dash.</div>
           </div>
@@ -151,23 +215,23 @@ export default function Trends() {
         <Panel
           title={`${config.label} · ${rangeLabel.toLowerCase()}`}
           note={
-            series.data
-              ? series.data.bucket === "month"
+            series
+              ? series.bucket === "month"
                 ? "Monthly buckets; the current month is partial."
-                : `${series.data.points.filter((point) => point.value !== null).length} days with a reading.`
+                : `${series.points.filter((point) => point.value !== null).length} days with a reading.`
               : undefined
           }
         >
-          {series.isPending ? (
+          {chartDays.isPending ? (
             <div className="stack-sm">
               <LoadingBlock rows={2} />
               <div className="skeleton" style={{ height: 240 }} />
             </div>
-          ) : series.isError ? (
-            <ErrorBlock message={errorMessage(series.error)} onRetry={() => void series.refetch()} />
-          ) : (
-            <SeriesBlock series={series.data} />
-          )}
+          ) : series ? (
+            <SeriesBlock series={series} />
+          ) : chartDays.isError ? (
+            <ErrorBlock message={errorMessage(chartDays.error)} onRetry={() => void chartDays.refetch()} />
+          ) : null}
         </Panel>
       </div>
 
@@ -176,19 +240,19 @@ export default function Trends() {
           title="Resting heart rate"
           note="Last 30 days, with the 30-day mean as a dashed reference."
           footer={
-            allMonth.data ? (
+            monthByMetric ? (
               <Link className="panel-link" to="/trends/restingHeartRate?range=month">
                 Open resting heart rate →
               </Link>
             ) : undefined
           }
         >
-          {allMonth.isPending ? (
+          {month.isPending ? (
             <LoadingBlock rows={3} />
-          ) : allMonth.data ? (
-            <RestingHrBlock series={allMonth.data.restingHeartRate} />
+          ) : monthByMetric ? (
+            <RestingHrBlock series={monthByMetric.restingHeartRate} />
           ) : (
-            <ErrorBlock message={errorMessage(allMonth.error)} onRetry={() => void allMonth.refetch()} />
+            <ErrorBlock message={errorMessage(month.error)} onRetry={() => void month.refetch()} />
           )}
         </Panel>
 

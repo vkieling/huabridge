@@ -1233,6 +1233,13 @@ export const mockSource: DataSource = {
     };
   },
 
+  async dailyMetrics(from, to) {
+    await latency();
+    failIfAsked("The daily metrics");
+    if (emptyIfAsked()) return [];
+    return DAY_METRICS.filter((day) => day.date >= from && day.date <= to);
+  },
+
   async metricSeries(metric: MetricId, range: RangeKey) {
     await latency();
     failIfAsked(`${METRIC_LABEL(metric)} trend`);

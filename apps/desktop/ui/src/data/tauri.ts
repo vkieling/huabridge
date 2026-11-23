@@ -140,6 +140,26 @@ function windowDays(range: RangeKey): number {
   return range === "week" ? 7 : range === "year" ? 400 : 30;
 }
 
+/** The Rust daily row is already the view model's shape; this keeps the mapping in one place. */
+function toDayMetric(row: Awaited<ReturnType<typeof commands.dailyMetrics>>[number]): DayMetric {
+  return {
+    date: row.date,
+    steps: row.steps,
+    kcal: row.kcal,
+    distanceMeters: row.distanceMeters,
+    heartRateAvg: row.heartRateAvg,
+    restingHeartRate: row.restingHeartRate,
+    stressAvg: row.stressAvg,
+    spo2Avg: row.spo2Avg,
+    sleepScore: row.sleepScore,
+  };
+}
+
+async function readDailyMetrics(from: string, to: string): Promise<DayMetric[]> {
+  const rows = await call(commands.dailyMetrics(from, to));
+  return rows.map(toDayMetric);
+}
+
 /** Maps the Rust sleep document to the view model's discriminated source strings. */
 function toSleepNight(night: Awaited<ReturnType<typeof commands.sleepNight>>): SleepNight {
   return {
@@ -204,19 +224,12 @@ export const tauriSource: DataSource = {
   async metricSeries(metric: MetricId, range: RangeKey): Promise<MetricSeries> {
     const today = isoDateOf(localNow());
     const from = addDays(today, -(windowDays(range) - 1));
-    const rows = await call(commands.dailyMetrics(from, today));
-    const days: DayMetric[] = rows.map((row) => ({
-      date: row.date,
-      steps: row.steps,
-      kcal: row.kcal,
-      distanceMeters: row.distanceMeters,
-      heartRateAvg: row.heartRateAvg,
-      restingHeartRate: row.restingHeartRate,
-      stressAvg: row.stressAvg,
-      spo2Avg: row.spo2Avg,
-      sleepScore: row.sleepScore,
-    }));
+    const days = await readDailyMetrics(from, today);
     return aggregateMetric(days, metric, range);
+  },
+
+  async dailyMetrics(from: IsoDate, to: IsoDate): Promise<DayMetric[]> {
+    return readDailyMetrics(from, to);
   },
 
   async sleepConsistency(limit: number): Promise<SleepConsistency> {
