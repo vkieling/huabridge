@@ -1108,6 +1108,13 @@ fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
             stored_token_is_verified: false,
             ..base
         },
+        Scenario::ForgottenStep1 => HiChainClassicConfig {
+            pin: pinned(),
+            stored_auth_token: Some(config.stored_token),
+            stored_token_is_verified: true,
+            refuse_op2_message: Some(17),
+            ..base
+        },
         Scenario::Default
         | Scenario::PhoneBusy
         | Scenario::DropMidFile

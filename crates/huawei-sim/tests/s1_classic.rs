@@ -481,3 +481,108 @@ fn op2_without_a_token_is_out_of_order() {
         Err(huawei_sim::SimError::CommandOutOfOrder)
     );
 }
+
+/// One `01/28` request with the envelope `message`/`payload` the peers parse.
+fn open_operation_request(
+    message: u64,
+    operation: u8,
+    request_id: [u8; 8],
+    payload: Value,
+) -> Message {
+    let mut json = serde_json::to_vec(&serde_json::json!({
+        "message": message,
+        "payload": payload,
+    }))
+    .expect("request json");
+    json.push(0x00);
+    Message::new(
+        0x01,
+        0x28,
+        Tlv::encode(&[
+            huawei_proto::tlv::TlvField::new(0x01, json),
+            huawei_proto::tlv::TlvField::new(0x02, vec![operation]),
+            huawei_proto::tlv::TlvField::new(0x03, request_id.to_vec()),
+        ]),
+    )
+}
+
+/// The payload of one JSON step reply.
+fn json_body(reply: &Message) -> Value {
+    let tlv = Tlv::parse(&reply.payload).expect("reply TLV");
+    let json = tlv.first(0x01).expect("json");
+    let trimmed: &[u8] = if json.last() == Some(&0x00) {
+        &json[..json.len() - 1]
+    } else {
+        json
+    };
+    serde_json::from_slice(trimmed).expect("reply JSON")
+}
+
+fn base_payload() -> Value {
+    serde_json::json!({
+        "isoSalt": hex::encode([0x11_u8; 16]),
+        "operationCode": 2,
+        "peerAuthId": hex::encode([0x22_u8; 16]),
+        "peerUserType": 0,
+        "seed": hex::encode([0x33_u8; 32]),
+        "token": hex::encode([0x44_u8; 32]),
+        "version": { "currentVersion": "2.0.16", "minVersion": "1.0.0" },
+    })
+}
+
+/// Live 2026-11-23 (`forgotten-step1`): the watch no longer holds this Mac's token and answers the
+/// first op-2 step with `errorCode` `-1` and a non-string `groupErrorMsg`, then accepts a first
+/// bind with the PIN.
+#[test]
+fn a_watch_that_forgot_the_token_refuses_the_first_op2_step() {
+    let mut peer = HiChainClassicPeer::new(
+        HiChainClassicConfig {
+            pin: Some(Pin::new(b"123456".to_vec())),
+            stored_auth_token: Some([0x5a; 32]),
+            stored_token_is_verified: true,
+            refuse_op2_message: Some(17),
+            ..HiChainClassicConfig::default()
+        },
+        ScriptedRandom::new([vec![0x73; 32], vec![0x39; 12]]),
+    );
+    let replies = peer
+        .handle(&open_operation_request(17, 2, [0x01; 8], base_payload()))
+        .expect("a refusal is an answer, not an error");
+    assert_eq!(replies.len(), 1);
+    let body = json_body(&replies[0]);
+    assert_eq!(body["message"], 17);
+    assert_eq!(body["payload"]["errorCode"], -1);
+    assert!(
+        body["payload"]["groupErrorMsg"].is_number(),
+        "the live refusal's groupErrorMsg was not a non-empty string"
+    );
+    // The token is gone, as on the watch, and the refusal did not leave a half-open operation.
+    assert_eq!(peer.state(), PeerState::Unbound);
+
+    // A first bind on the same watch now works: the PIN path can rebind.
+    let first = open_operation_request(1, 1, [0x02; 8], base_payload());
+    peer.handle(&first).expect("first-bind step one");
+    assert_eq!(peer.state(), PeerState::Binding);
+}
+
+/// A refusal at a later op-2 step is still a refusal, but keeps the token: only the forgetting at
+/// step 17 clears it.
+#[test]
+fn a_later_step_refusal_keeps_the_stored_token() {
+    let mut peer = HiChainClassicPeer::new(
+        HiChainClassicConfig {
+            stored_auth_token: Some([0x5a; 32]),
+            stored_token_is_verified: true,
+            refuse_op2_message: Some(18),
+            ..HiChainClassicConfig::default()
+        },
+        ScriptedRandom::new(Vec::new()),
+    );
+    peer.handle(&open_operation_request(17, 2, [0x01; 8], base_payload()))
+        .expect("step one answers normally");
+    let replies = peer
+        .handle(&open_operation_request(18, 2, [0x01; 8], base_payload()))
+        .expect("step two is refused as a reply");
+    assert_eq!(json_body(&replies[0])["payload"]["errorCode"], -1);
+    assert_eq!(peer.state(), PeerState::Bound);
+}

@@ -35,6 +35,8 @@ pub enum Scenario {
     FirstBind,
     /// Pending authToken only: HiChain op 2 then promotion.
     ResumeBind,
+    /// The watch forgot this Mac's token and refuses the first op-2 step with `errorCode` -1.
+    ForgottenStep1,
     /// The peer rejects the client proof.
     BadProof,
     /// The watch is connected to the phone and refuses the link.
@@ -176,13 +178,14 @@ mod tests {
             Scenario::Default,
             Scenario::FirstBind,
             Scenario::ResumeBind,
+            Scenario::ForgottenStep1,
             Scenario::BadProof,
             Scenario::PhoneBusy,
             Scenario::DropMidFile,
             Scenario::SlowLink,
             Scenario::UnknownModel,
         ];
-        assert_eq!(scenarios.len(), 8);
+        assert_eq!(scenarios.len(), 9);
         assert_eq!(Scenario::default(), Scenario::Default);
     }
 }
