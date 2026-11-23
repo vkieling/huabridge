@@ -89,23 +89,28 @@ describe("App settings data source", () => {
 });
 
 describe("App settings map tiles", () => {
-  it("keeps tiles off by default and puts the privacy warning in the maps section", () => {
+  it("keeps tiles off by default and ties the one privacy description to the switch", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain('id="maps"');
     expect(markup).toContain("Route map tiles");
-    expect(markup).toContain("Turning tiles on shares where you were.");
     expect(markup).toContain("Off by default.");
+    expect(markup).toContain("The GPS track itself stays on this machine.");
     expect(markup).toContain("tile.openstreetmap.org");
     expect(markup).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Load map tiles"/);
+    expect(markup).toMatch(/aria-label="Load map tiles"[^>]*aria-describedby="map-tiles-note"/);
+    expect(markup).not.toContain("Turning tiles on shares where you were.");
     expect(markup).not.toContain("No network requests");
     expect(markup).not.toContain("Nothing calls the network");
   });
 
-  it("keeps the tile URL disabled until tiles are opted in", () => {
+  it("lets the provider be configured while tiles stay off", () => {
     const { markup } = render(LIVE);
+    const tileInput = markup.match(/<input id="tile-url"[^>]*\/>/)?.[0] ?? "";
 
-    expect(markup).toContain('id="tile-url"');
-    expect(markup).toMatch(/id="tile-url"[^>]*disabled/);
+    expect(tileInput).toContain('value="https://tile.openstreetmap.org/{z}/{x}/{y}.png"');
+    expect(tileInput).not.toContain("disabled");
+    expect(markup).toContain("The provider is saved here even while tiles are off");
+    expect(markup).toContain("no requests are made until you enable tiles");
   });
 });

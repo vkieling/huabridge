@@ -59,7 +59,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
     items: [
       { to: "/device", label: "Device", icon: IconWatch },
       { to: "/music", label: "Music", icon: IconMusic },
-      { to: "/settings", label: "Watch settings", icon: IconWatch },
+      { to: "/settings", label: "Watch settings", icon: IconSliders },
       { to: "/connect", label: "Connect a watch", icon: IconPlug },
     ],
   },

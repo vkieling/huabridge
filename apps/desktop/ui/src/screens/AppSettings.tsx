@@ -51,26 +51,14 @@ export default function AppSettings() {
       </div>
 
       <div className="section" id="maps" style={{ scrollMarginTop: 16 }}>
-        <Panel
-          title="Route map tiles"
-          note="A workout route is always drawn without tiles. Tiles are an explicit opt-in stored on this machine."
-        >
+        <Panel title="Route map tiles">
           <div className="settings-panel settings-panel-flat">
-            <div className="notice notice-warning" role="note">
-              <div>
-                <strong>Turning tiles on shares where you were.</strong> The map then requests the
-                visible area and zoom level from the tile provider, together with the app's request
-                headers. The provider can infer the area around a route from those requests; the GPS
-                track itself is not sent. Leaving tiles off makes no tile requests at all.
-              </div>
-            </div>
-
             <div className="settings-field">
               <div>
                 <div className="settings-field-label">Load map tiles</div>
                 <div className="settings-field-hint" id="map-tiles-note">
-                  Off by default. Turning this on sends the area around each route to the tile provider,
-                  which reveals where you were. The route is always drawn without tiles.
+                  Off by default. Enabling this sends the map areas you view to the tile provider,
+                  which reveals where you were. The GPS track itself stays on this machine.
                 </div>
               </div>
               <Switch
@@ -90,14 +78,13 @@ export default function AppSettings() {
                 className="input"
                 value={prefs.tileUrl}
                 onChange={(event) => setPrefs({ tileUrl: event.target.value })}
-                disabled={!prefs.mapTiles}
                 aria-describedby="tile-url-note"
                 spellCheck={false}
               />
             </div>
             <p className="settings-field-hint" id="tile-url-note">
-              Placeholders <span className="mono">{"{z}/{x}/{y}"}</span> are filled by the map. Changing this
-              while tiles are off changes nothing until they are switched on.
+              Placeholders <span className="mono">{"{z}/{x}/{y}"}</span> are filled by the map. The
+              provider is saved here even while tiles are off; no requests are made until you enable tiles.
             </p>
           </div>
         </Panel>

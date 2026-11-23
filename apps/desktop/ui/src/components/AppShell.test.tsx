@@ -75,6 +75,16 @@ describe("AppShell navigation", () => {
     expect(markup).toContain('href="/diagnostics"');
   });
 
+  it("gives Watch settings a settings icon instead of repeating Device's watch icon", () => {
+    const markup = render(LIVE);
+    const device = markup.slice(markup.indexOf('href="/device"'), markup.indexOf('href="/device"') + 400);
+    const watchSettings = markup.slice(markup.indexOf('href="/settings"'), markup.indexOf('href="/settings"') + 400);
+
+    expect(device).toContain('<rect x="7" y="6"');
+    expect(watchSettings).toContain("M5 6h14M5 12h14M5 18h14");
+    expect(watchSettings).not.toContain('<rect x="7" y="6"');
+  });
+
   it("translates a router hash into the element id to reveal", () => {
     expect(hashTargetId("#maps")).toBe("maps");
     expect(hashTargetId("")).toBeNull();
