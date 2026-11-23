@@ -8,11 +8,16 @@
  * `main.tsx` sets a 20-second `staleTime`, so a screen that is left stale keeps its old data until
  * the user navigates away and back. That is why every write path calls this module instead of
  * invalidating a hand-picked set of keys.
+ *
+ * A refresh must also outrank a read that was already running when the watch stored the new data.
+ * React Query hands a second fetch of the same key the first fetch's promise when the query has no
+ * data yet, so invalidating alone can leave a screen showing what the store held *before* the save.
+ * [`refreshAfterWatchRead`] cancels those reads first; the following invalidation then starts a
+ * read that is guaranteed to see the persisted state.
  */
 
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 
-import type { AreaId, SyncProgress } from "../data/types";
 import { keys } from "./keys";
 
 /**
@@ -32,9 +37,15 @@ export function isWatchDataQuery(queryKey: readonly unknown[]): boolean {
 /**
  * Invalidates every query derived from watch data: activity, sleep, workouts, device,
  * capabilities, music, the sync log and status, the connection and the paired devices.
+ *
+ * In-flight watch reads are cancelled first. A read that started before the watch saved may carry
+ * the old snapshot, and React Query would otherwise deduplicate the new read onto it. Inactive
+ * queries are only marked stale; their next mount performs the read.
  */
-export function refreshAfterWatchRead(queryClient: QueryClient): Promise<void> {
-  return queryClient.invalidateQueries({ predicate: (query) => isWatchDataQuery(query.queryKey) });
+export async function refreshAfterWatchRead(queryClient: QueryClient): Promise<void> {
+  const predicate = (query: Query) => isWatchDataQuery(query.queryKey);
+  await queryClient.cancelQueries({ predicate });
+  await queryClient.invalidateQueries({ predicate });
 }
 
 /**
@@ -64,52 +75,25 @@ export async function withWatchWrite<T>(
   return result;
 }
 
-/** What one sync reports as it runs; `finish` closes the session whatever the outcome. */
+/**
+ * What one sync reports as it runs; `finish` closes the session whatever the outcome.
+ *
+ * The backend publishes an area's `done` progress event as soon as the reader finishes it, but it
+ * writes every area to the store only after the whole read returns (`sync.rs` persists the report
+ * after `fetch_areas`). Refreshing on a progress event would therefore read the store before the
+ * save, throw that result away, and can leave an in-flight pre-save read in place when the run ends.
+ * The session intentionally refreshes only from [`WatchReadSession.finish`], which runs after the
+ * sync command has resolved and the store has been written, including after a partial, failed or
+ * cancelled run.
+ */
 export interface WatchReadSession {
-  /** Feeds one `SyncProgress`; refreshes when an area turns `done`, at most once per interval. */
-  observe(progress: SyncProgress): void;
   /** Refreshes every screen now. Always runs, so a failed or cancelled sync still shows what it read. */
   finish(): Promise<void>;
 }
 
-/** The throttle, and a clock, passed in so a test can drive them without waiting. */
-export interface WatchReadSessionOptions {
-  /** Milliseconds between two progress-driven refreshes. */
-  intervalMs?: number;
-  now?: () => number;
-}
-
-/**
- * A sync session that refreshes the screens while it runs, not only when it ends.
- *
- * A long sync finishes one area every few seconds; without this the screen for that area keeps the
- * data it had when the sync started. The throttle is leading-edge: the first finished area refreshes
- * at once, and areas that finish within the interval share that refresh, because `finish` refreshes
- * again at the end of the run either way.
- */
-export function startWatchReadSession(
-  queryClient: QueryClient,
-  options: WatchReadSessionOptions = {},
-): WatchReadSession {
-  const intervalMs = options.intervalMs ?? 1_000;
-  const now = options.now ?? (() => Date.now());
-  const finished = new Set<AreaId>();
-  let lastRefresh = Number.NEGATIVE_INFINITY;
-
+/** Starts the post-sync refresh session for one run. */
+export function startWatchReadSession(queryClient: QueryClient): WatchReadSession {
   return {
-    observe(progress) {
-      let turnedDone = false;
-      for (const area of progress.areas) {
-        if (area.state !== "done" || finished.has(area.area)) continue;
-        finished.add(area.area);
-        turnedDone = true;
-      }
-      if (!turnedDone) return;
-      const at = now();
-      if (at - lastRefresh < intervalMs) return;
-      lastRefresh = at;
-      void refreshAfterWatchRead(queryClient);
-    },
     finish() {
       return refreshAfterWatchRead(queryClient);
     },

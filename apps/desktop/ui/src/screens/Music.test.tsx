@@ -58,12 +58,11 @@ const LINK: ConnectionSnapshot = {
 
 const DEMO_OFF: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
 
-/** Counts one accessible label, so a duplicate refresh control fails the screen tests. */
-function occurrences(markup: string, needle: string): number {
-  return markup.split(needle).length - 1;
-}
-
-function render(library: MusicLibrary, status: AreaSyncStatus[] = [OK]): string {
+function render(
+  library: MusicLibrary,
+  status: AreaSyncStatus[] = [OK],
+  prepare?: (client: QueryClient) => void,
+): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -71,6 +70,7 @@ function render(library: MusicLibrary, status: AreaSyncStatus[] = [OK]): string 
   client.setQueryData(keys.syncStatus, status);
   client.setQueryData(keys.connection, LINK);
   client.setQueryData(keys.demo, DEMO_OFF);
+  prepare?.(client);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -117,19 +117,18 @@ describe("Music screen", () => {
     expect(markup).not.toContain(">7<");
   });
 
-  it("offers exactly one obvious music refresh even when the snapshot has data", () => {
+  it("shows the read time and leaves refreshing to the standard Sync now", () => {
     const markup = render(LIBRARY);
 
-    expect(markup).toContain('aria-label="Refresh music"');
-    expect(markup).toContain(">Refresh music</button>");
-    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
+    expect(markup).toContain("Read ");
+    expect(markup).not.toContain('aria-label="Refresh music"');
+    expect(markup).not.toContain("Refresh music");
     expect(markup).not.toContain("Sync music");
-    expect(markup).not.toContain("Refresh this screen");
-    expect(markup).not.toContain("The last music refresh failed");
+    expect(markup).not.toContain("The last music read failed");
     expect(markup).not.toContain("No tracks on the watch");
   });
 
-  it("offers the same refresh when the music area has not been read", () => {
+  it("points to the standard Sync now when the music area has not been read", () => {
     const empty = {
       ...LIBRARY,
       tracks: [],
@@ -145,10 +144,9 @@ describe("Music screen", () => {
     const markup = render(empty, []);
 
     expect(markup).toContain("Music has not been read");
-    expect(markup).toContain("Refresh music reads the capabilities");
-    expect(markup).toContain(">Refresh music</button>");
-    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
-    expect(markup).not.toContain("Sync music");
+    expect(markup).toContain("Sync now reads the capabilities");
+    expect(markup).not.toContain('aria-label="Refresh music"');
+    expect(markup).not.toContain("Refresh music");
     expect(markup).toContain("Sync the watch&#x27;s music before uploading");
     expect(markup).not.toContain("No tracks on the watch");
   });
@@ -172,15 +170,31 @@ describe("Music screen", () => {
     expect(markup).not.toContain("No tracks on the watch");
   });
 
-  it("keeps the prior snapshot and calls it stale when the last refresh failed", () => {
+  it("keeps the prior snapshot and calls it stale when the last read failed", () => {
     const markup = render(LIBRARY, [FAILED]);
 
-    expect(markup).toContain("The last music refresh failed");
+    expect(markup).toContain("The last music read failed");
     expect(markup).toContain("the watch closed the connection");
     expect(markup).toContain("Glass Harbour");
-    expect(markup).toContain("Refresh music to try again");
-    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
-    expect(markup).not.toContain("Sync music");
+    expect(markup).toContain("Use Sync now in the top bar to try again");
+    expect(markup).not.toContain('aria-label="Refresh music"');
+    expect(markup).not.toContain("Refresh music");
+    expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("keeps the snapshot when a background music refetch failed", () => {
+    const markup = render(LIBRARY, [OK], (client) => {
+      const query = client.getQueryCache().find({ queryKey: keys.music, exact: true });
+      query?.setState({
+        status: "error",
+        error: new Error("the watch closed the connection"),
+      });
+    });
+
+    expect(markup).toContain("The last music read failed");
+    expect(markup).toContain("the watch closed the connection");
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).toContain("Read ");
     expect(markup).not.toContain("No tracks on the watch");
   });
 
@@ -202,11 +216,14 @@ describe("Music screen", () => {
 
     expect(markup).toContain("The music read failed");
     expect(markup).toContain("unknown rather than empty");
-    expect(markup).toContain("Refresh music to try again");
-    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
+    expect(markup).toContain("Use Sync now in the top bar to try again");
+    expect(markup).not.toContain('aria-label="Refresh music"');
+    expect(markup).not.toContain("Refresh music");
     expect(markup).not.toContain("Music has not been read");
     expect(markup).not.toContain("No tracks on the watch");
   });
+
+
 
   it("says a capped track list is part of the library without quoting protocol caps", () => {
     const markup = render({ ...LIBRARY, tracks: [], playlists: [], incomplete: true }, [OK]);

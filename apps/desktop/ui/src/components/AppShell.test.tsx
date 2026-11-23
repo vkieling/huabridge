@@ -8,8 +8,8 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import type { ConnectionSnapshot, DemoStatus, SyncRequest, SyncRun } from "../data/types";
+import { DEFAULT_SYNC_AREAS } from "../app-context";
 import { keys } from "../lib/keys";
-import type { WatchReadSession } from "../lib/refresh";
 import AppShell, { hashTargetId, startSyncWithRefresh, syncRequestFor } from "./AppShell";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
@@ -163,6 +163,14 @@ describe("AppShell sync request", () => {
     expect(request?.areas).toEqual(["activity", "sleep"]);
     expect(request?.sinceDays).toBe(7);
   });
+
+  it("includes music in the standard sync but keeps an explicit scoped request scoped", () => {
+    const live: ConnectionSnapshot = { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" };
+
+    expect(DEFAULT_SYNC_AREAS).toContain("music");
+    expect(syncRequestFor(live, DEFAULT_SYNC_AREAS)?.areas).toEqual(DEFAULT_SYNC_AREAS);
+    expect(syncRequestFor(live, ["music"])?.areas).toEqual(["music"]);
+  });
 });
 
 const REQUEST: SyncRequest = { deviceId: "AA:BB:CC:DD:EE:FF", areas: ["activity", "music"], sinceDays: 7 };
@@ -195,12 +203,10 @@ function syncClient(): QueryClient {
 describe("startSyncWithRefresh", () => {
   it("refreshes every screen after a sync that resolved", async () => {
     const client = syncClient();
-    const sessions: (WatchReadSession | null)[] = [];
 
     const result = await startSyncWithRefresh(REQUEST, {
       queryClient: client,
       start: async () => RUN,
-      onSession: (session) => sessions.push(session),
     });
 
     expect(result).toEqual(RUN);
@@ -208,9 +214,6 @@ describe("startSyncWithRefresh", () => {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
     expect(client.getQueryState(keys.demo)?.isInvalidated).toBe(false);
-    // The shell gets the session before the sync runs and loses it when the run ends.
-    expect(sessions[0]).not.toBeNull();
-    expect(sessions.at(-1)).toBeNull();
   });
 
   it("refreshes every screen after a sync that rejected", async () => {

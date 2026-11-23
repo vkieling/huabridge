@@ -10,7 +10,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatFixed, formatInt, formatRelative } from "../data/format";
 import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
@@ -52,7 +51,6 @@ export function formatSpace(megabytes: number | null): string {
 }
 
 export default function Music() {
-  const { openSync } = useAppActions();
   const music = useQuery({ queryKey: keys.music, queryFn: () => dataSource.music() });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const connection = useQuery({ queryKey: keys.connection, queryFn: () => dataSource.connection() });
@@ -63,12 +61,17 @@ export default function Music() {
   const now = dataSource.now();
 
   const musicStatus = syncStatus.data?.find((row) => row.area === "music");
-  // A failed refresh never replaces the cache, so the snapshot can be older than it. The status row
-  // is the only place that records the failure; the cache itself only proves a success.
-  const lastReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
-  const lastReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
-  const lastReadMessage =
+  // A failed read never replaces the cache, so a snapshot can be older than the failure. Both a
+  // failed sync-status row and a failed background refetch of the music query count; the snapshot
+  // itself only proves a success.
+  const musicReadError = music.isError ? errorMessage(music.error) : null;
+  const lastReadFailed =
+    musicReadError !== null || (syncStatus.isSuccess && musicStatus?.outcome === "error");
+  const lastReadOk =
+    musicReadError === null && syncStatus.isSuccess && musicStatus?.outcome === "ok";
+  const statusMessage =
     musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
+  const lastReadMessage = statusMessage ?? musicReadError;
 
   // The marker is device- and mode-scoped and outlives screen navigation (this module's memory,
   // not persistent storage). It is cleared only once a successful music read is strictly after the
@@ -114,12 +117,17 @@ export default function Music() {
     );
   }
 
-  if (music.isError) {
+  // A failed refetch keeps the last successful snapshot in React Query. Only a read that never
+  // produced data replaces the screen; otherwise the snapshot stays visible with a stale notice.
+  if (music.data === undefined) {
     return (
       <>
         <PageHeader title="Music" subtitle="The watch's music list did not answer." />
         <div className="section">
-          <ErrorBlock message={errorMessage(music.error)} onRetry={() => void music.refetch()} />
+          <ErrorBlock
+            message={errorMessage(music.error)}
+            onRetry={() => void music.refetch()}
+          />
         </div>
       </>
     );
@@ -138,12 +146,7 @@ export default function Music() {
           title="Music"
           subtitle="Music stored on your watch"
           freshness={
-            <Freshness
-              label={lastReadFailed ? "Last read failed" : "Not read yet"}
-              refreshLabel="Refresh music"
-              refreshText="Refresh music"
-              onRefresh={() => openSync(["music"])}
-            />
+            <Freshness label={lastReadFailed ? "Last read failed" : "Not read yet"} />
           }
         />
         <div className="section">
@@ -151,13 +154,14 @@ export default function Music() {
             {lastReadFailed ? (
               <EmptyState title="The music read failed">
                 {lastReadMessage ?? "The watch's music area did not answer."} Nothing was stored, so
-                the list is unknown rather than empty. Refresh music to try again; reading it
-                changes nothing on the watch.
+                the list is unknown rather than empty. Use Sync now in the top bar to try again;
+                reading it changes nothing on the watch.
               </EmptyState>
             ) : (
               <EmptyState title="Music has not been read">
-                The watch's music area has not been synced in this store. Refresh music reads the
-                capabilities, playlists and track list; it changes nothing on the watch.
+                The watch's music area has not been synced in this store. Sync now reads the
+                capabilities, playlists and track list along with the other standard areas; it
+                changes nothing on the watch.
               </EmptyState>
             )}
           </Panel>
@@ -180,25 +184,18 @@ export default function Music() {
       <PageHeader
         title="Music"
         subtitle="Music stored on your watch"
-        freshness={
-          <Freshness
-            label={readLabel}
-            refreshLabel="Refresh music"
-            refreshText="Refresh music"
-            onRefresh={() => openSync(["music"])}
-          />
-        }
+        freshness={<Freshness label={readLabel} />}
       />
 
       {lastReadFailed && trackCount > 0 ? (
         <div className="section">
           <div className="notice notice-warning" role="status">
             <div>
-              <strong>The last music refresh failed.</strong>{" "}
+              <strong>The last music read failed.</strong>{" "}
               {lastReadMessage ? `${lastReadMessage} ` : ""}
               Showing the snapshot from{" "}
               {library.readAt ? formatRelative(library.readAt, now) : "an unknown time"}; it can be
-              older than the watch. Refresh music to try again.
+              older than the watch. Use Sync now in the top bar to try again.
             </div>
           </div>
         </div>
@@ -271,16 +268,16 @@ export default function Music() {
           {uploadUnreflected && trackCount > 0 ? (
             <div className="notice notice-warning" role="status" style={{ marginBottom: 12 }}>
               <div>
-                This list predates the last upload, so the new track is not in it yet. Refresh music
-                to read the watch again.
+                This list predates the last upload, so the new track is not in it yet. Use Sync now
+                in the top bar to read the watch again.
               </div>
             </div>
           ) : null}
           {trackCount === 0 ? (
             uploadUnreflected ? (
               <EmptyState title="No tracks in this snapshot yet">
-                The snapshot predates your upload, so it cannot list the new track. Refresh music to
-                read the track list again; the upload itself already finished.
+                The snapshot predates your upload, so it cannot list the new track. Use Sync now in
+                the top bar to read the track list again; the upload itself already finished.
               </EmptyState>
             ) : incomplete ? (
               <EmptyState title="Showing part of the library">
@@ -289,8 +286,8 @@ export default function Music() {
               </EmptyState>
             ) : lastReadFailed ? (
               <EmptyState title="No tracks in the saved snapshot">
-                The last music refresh failed, so this saved list cannot call the watch empty.
-                Refresh music to read the watch again.
+                The last music read failed, so this saved list cannot call the watch empty. Use
+                Sync now in the top bar to read the watch again.
               </EmptyState>
             ) : lastReadOk ? (
               <EmptyState title="No tracks on the watch">
@@ -299,7 +296,7 @@ export default function Music() {
             ) : (
               <EmptyState title="No tracks in this snapshot">
                 No successful music read is recorded for this snapshot, so it cannot call the watch
-                empty. Refresh music to check.
+                empty. Use Sync now in the top bar to check.
               </EmptyState>
             )
           ) : (
@@ -609,7 +606,8 @@ function UploadPanel({
               {staleAfterUpload ? (
                 <p className="note-text" style={{ margin: "8px 0 0" }}>
                   The track list above was read before this upload, so the new track is not in it
-                  yet. Refresh music to read the watch again; the upload itself already finished.
+                  yet. Use Sync now in the top bar to read the watch again; the upload itself
+                  already finished.
                 </p>
               ) : null}
             </div>

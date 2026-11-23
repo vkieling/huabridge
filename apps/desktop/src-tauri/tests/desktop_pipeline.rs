@@ -398,3 +398,44 @@ async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
         huawei_desktop_lib::time::local_iso_millis(snapshot_millis)
     );
 }
+
+/// The UI's standard sync now includes music. This runs that area list through the real command,
+/// the simulator and the temp store, then reads the same view model the Music screen uses.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_standard_sync_reads_music_into_the_view_model() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let areas = ["device", "activity", "sleep", "workouts", "music", "files"]
+        .iter()
+        .map(|area| (*area).to_owned())
+        .collect::<Vec<_>>();
+
+    let run = start_sync(
+        Arc::clone(&state),
+        Arc::new(Quiet),
+        SyncRequest {
+            device_id: SIM_ADDRESS.to_owned(),
+            areas,
+            since_days: 7,
+        },
+        SyncTrigger::Manual,
+    )
+    .await
+    .expect("standard sync");
+
+    let music = run
+        .areas
+        .iter()
+        .find(|area| area.area == Area::Music.name())
+        .expect("the standard sync requests music");
+    assert_eq!(music.state, huawei_desktop_lib::dto::AreaState::Done);
+
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+    let library = queries::music_library(&cache).expect("music view model");
+    assert!(library.synced, "the sync stored a music snapshot");
+    assert!(!library.read_at.is_empty());
+    assert!(
+        library.tracks.is_empty(),
+        "the default simulator reports no stored tracks"
+    );
+}
