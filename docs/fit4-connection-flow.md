@@ -201,26 +201,31 @@ queue is sent in Gadgetbridge's order, each step with Gadgetbridge's own gate, e
 |---|---|---|---|---|
 | 1 | `01/3C` dual channel | session | expanded bit 56 + BR transport | skipped: bit 56 not set |
 | 2 | `1a/05` account | session | `1a/05` + `1a/06` | sent (skipped when the account switch already sent it, and for `pair`) |
-| 3 | `01/31` setting related | read | `01/31` | sent |
-| 4 | `01/30` accept agreements | **write** | `01/30` | sent |
+| 3 | `01/31` setting related | read | `01/31` | sent: advertised |
+| 4 | `01/30` accept agreements | **write** | `01/30` | sent: advertised |
 | 5 | `01/3F` reverse capabilities | session | expanded bit 182 | sent |
 | 6 | `01/3E` set-up device status (`relationship = 1`) | session, fire-and-forget | expanded bit 109 | sent, no wait |
-| 7 | `01/12` activity type | read | `01/12` | sent |
+| 7 | `01/12` activity type | read | `01/12` | skipped: `01/12` is not advertised |
 | 8 | `01/3D` wear status | read | expanded bit 109 | sent |
-| 9 | `01/35` connect status (`01 = 01`) | session | `01/35` | sent |
-| 10 | `01/1D` DND/lift wrist type | read | `01/1D` | sent |
+| 9 | `01/35` connect status (`01 = 01`) | session | `01/35` | sent: advertised |
+| 10 | `01/1D` DND/lift wrist type | read | `01/1D` | sent only if advertised (not sampled) |
 | 11 | `02/05` notification capabilities | read | stored notification-capabilities byte | skipped: see below |
-| 12 | `02/02` notification constraints | read | `02/01` + protocol version 2 | sent |
-| 13 | `27/01` watchface parameters | read | `27/01` | sent |
-| 14 | `2A/06` app parameters | read | `2A/06` | sent |
-| 15 | `01/21` default switch | read | `01/21` | sent |
-| 16 | `25/04` music parameters | read | `25/04` | sent |
-| 17 | `25/0D` extended music parameters | read | `25/04` | sent |
+| 12 | `02/02` notification constraints | read | `02/01` + protocol version 2 | sent only if advertised (not sampled) |
+| 13 | `27/01` watchface parameters | read | `27/01` | sent: advertised |
+| 14 | `2A/06` app parameters | read | `2A/06` | sent: advertised |
+| 15 | `01/21` default switch | read | `01/21` | sent only if advertised (not sampled) |
+| 16 | `25/04` music parameters | read | `25/04` | sent: advertised |
+| 17 | `25/0D` extended music parameters | read | `25/04` | sent with `25/04` |
 | 18 | `03/02` contacts count | read | `03/01` | skipped: service `0x03` absent |
 | 19 | `09/15` OTA changelog | read | expanded bit 52 + OTA version | skipped: bit 52 not set, version never read |
-| 20 | `17/15` workout capability | read | `17/15` | sent |
-| 21 | `08/03` event alarms | read | `08/03` | sent |
-| 22 | `08/04` smart alarm | read | `08/03` + `08/02` | sent |
+| 20 | `17/15` workout capability | read | `17/15` | sent: advertised |
+| 21 | `08/03` event alarms | read | `08/03` | sent: advertised |
+| 22 | `08/04` smart alarm | read | `08/03` + `08/02` | skipped: smart alarm is not advertised |
+
+The "sent"/"skipped" column is what the 2026-11-23 capability sample showed where it is known
+(`01/30`, `01/31`, `01/35`, `1a/05`, `1a/06` present; `01/12` and `08/02` absent; bits 109 and 182
+set, 56 and 52 clear). Commands whose advertisement was not sampled are sent only when the watch's
+own map gates them in, and each one logs `skipped=<gate>` otherwise.
 
 - **Settings writes skipped on purpose** (they change the user's watch configuration and are not
   part of the experiment): DND delete/add, activate-on-lift, wear location, navigate-on-rotate,
