@@ -642,6 +642,10 @@ export type MusicUploadResult = {
 	fileId: number,
 	/**  Song index the watch assigned, when it asked for metadata. */
 	songIndex: number | null,
+	/**  True when the watch asked for the title and artist and the host answered. */
+	metadataSent: boolean,
+	/**  File name in the watch's `25/09` request, when it asked; the Fit 4 uses its own UUID name. */
+	watchFileName: string | null,
 	/**  Bytes sent. */
 	bytesSent: number,
 };

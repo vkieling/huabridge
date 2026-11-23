@@ -426,6 +426,10 @@ export interface MusicUploadResult {
   artist: string;
   fileId: number;
   songIndex: number | null;
+  /** True when the watch asked for the title and artist and the host answered. */
+  metadataSent: boolean;
+  /** The name the watch asked about in `25/09`; the Fit 4 uses its own UUID name. */
+  watchFileName: string | null;
   bytesSent: number;
 }
 

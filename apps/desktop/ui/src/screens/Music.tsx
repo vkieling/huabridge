@@ -454,12 +454,23 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
 
         {result ? (
           <div className="notice notice-accent">
-            <div>
-              <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
-              {result.artist}
-              {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
-              {formatInt(result.bytesSent)} bytes transferred.
-            </div>
+            {result.metadataSent ? (
+              <div>
+                <strong>Uploaded {result.fileName}.</strong> The watch stored “{result.title}” by{" "}
+                {result.artist}
+                {result.songIndex === null ? "" : ` as track ${result.songIndex}`}.{" "}
+                {formatInt(result.bytesSent)} bytes transferred.
+                {result.watchFileName !== null && result.watchFileName !== result.fileName ? (
+                  <> The watch lists the file under its own name {result.watchFileName}.</>
+                ) : null}
+              </div>
+            ) : (
+              <div>
+                <strong>Uploaded {result.fileName}.</strong> The watch did not ask for the title
+                and artist, so it keeps its own name for the track.{" "}
+                {formatInt(result.bytesSent)} bytes transferred.
+              </div>
+            )}
           </div>
         ) : null}
       </div>

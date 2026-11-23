@@ -541,13 +541,18 @@ async fn upload_music(
     trace.event(
         "music",
         format!(
-            "upload complete: {} bytes in {} connection(s){}",
+            "upload complete: {} bytes in {} connection(s){}{}",
             outcome.bytes_sent,
             outcome.connections,
             if outcome.restarted {
                 ", restarted from zero"
             } else {
                 ""
+            },
+            if outcome.metadata_sent {
+                ""
+            } else {
+                ", the watch did not ask for the title and artist"
             }
         ),
     );
@@ -557,6 +562,8 @@ async fn upload_music(
         artist: outcome.artist,
         file_id: u32::from(outcome.file_id),
         song_index: outcome.song_index.map(u32::from),
+        metadata_sent: outcome.metadata_sent,
+        watch_file_name: outcome.watch_file_name,
         bytes_sent: u32::try_from(outcome.bytes_sent).unwrap_or(u32::MAX),
     })
 }
