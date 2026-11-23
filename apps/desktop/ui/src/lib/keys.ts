@@ -8,6 +8,7 @@ export const keys = {
   demo: ["demo-status"] as const,
   today: (date: IsoDate) => ["day", date] as const,
   series: (metric: MetricId, range: RangeKey) => ["series", metric, range] as const,
+  /** Kept for the lane 3 refresh fixture; Trends no longer calls it. */
   allSeries: (range: RangeKey) => ["series", "all", range] as const,
   /** Raw per-day rows for a window; Trends derives every measure from one of these reads. */
   dailyMetrics: (from: IsoDate, to: IsoDate) => ["daily-metrics", from, to] as const,

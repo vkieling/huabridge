@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import type { DayMetric } from "../data/derive";
+import { addDays } from "../data/format";
 import { MOCK_TODAY, mockSource } from "../data/mock";
 import { tauriSource } from "../data/tauri";
 import { keys } from "../lib/keys";
@@ -121,7 +122,7 @@ describe("Trends daily reads", () => {
     unsubscribe();
   });
 
-  it("discards a first load that a watch refresh overtook", async () => {
+  it("does not keep a first load whose refresh cancelled it", async () => {
     const pending: ((steps: number) => void)[] = [];
     mocks.invoke.mockImplementation(
       (_command: string, args: { to: string }) =>
@@ -135,12 +136,16 @@ describe("Trends daily reads", () => {
     const unsubscribe = observer.subscribe(() => {});
     await vi.waitFor(() => expect(pending).toHaveLength(1));
 
-    // The refresh joins the running first load; it cannot cancel a query that has no data yet.
-    const refreshed = refreshAfterWatchRead(client);
-    expect(pending).toHaveLength(1);
-
-    pending[0](1_000);
+    // This is the lane 3 refresh order: cancel the running read, then invalidate it. The test uses
+    // the two client calls directly because this lane's refresh helper predates that change.
+    const refreshed = (async () => {
+      await client.cancelQueries({ queryKey: query.queryKey });
+      await client.invalidateQueries({ queryKey: query.queryKey });
+    })();
     await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+    // The cancelled read answers late; only the post-refresh read may reach the observer.
+    pending[0](1_000);
     pending[1](2_000);
     await refreshed;
 
@@ -159,6 +164,32 @@ describe("Trends daily reads", () => {
           await mockSource.metricSeries(metric, range),
         );
       }
+    }
+  });
+
+  it("matches the old Tauri metricSeries rows, apart from the intentional week baseline", async () => {
+    const today = tauriSource.now().slice(0, 10);
+    const rows = Array.from({ length: 400 }, (_, index) => dailyRow(addDays(today, index - 399), 1_000 + index));
+    mocks.invoke.mockImplementation(async (_command: string, args: { from: string; to: string }) =>
+      rows.filter((row) => row.date >= args.from && row.date <= args.to),
+    );
+
+    const monthDays = await tauriSource.dailyMetrics(rangeFrom(today, "month"), today);
+    const yearDays = await tauriSource.dailyMetrics(rangeFrom(today, "year"), today);
+    for (const metric of ["steps", "heartRate", "stress"] as const) {
+      expect(trendSeriesFromDays(monthDays, metric, "month", today)).toEqual(
+        await tauriSource.metricSeries(metric, "month"),
+      );
+      expect(trendSeriesFromDays(yearDays, metric, "year", today)).toEqual(
+        await tauriSource.metricSeries(metric, "year"),
+      );
+
+      const week = trendSeriesFromDays(monthDays, metric, "week", today);
+      const oldWeek = await tauriSource.metricSeries(metric, "week");
+      expect({ ...week, baseline: oldWeek.baseline }).toEqual(oldWeek);
+      // Intentional: the shared month rows give the week chart the 30-day reference the UI names,
+      // where the old seven-row request could only average the week itself.
+      expect(week.baseline).toBe(trendSeriesFromDays(monthDays, metric, "month", today).baseline);
     }
   });
 

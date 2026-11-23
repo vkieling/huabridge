@@ -8,7 +8,7 @@
  */
 
 import { useMemo } from "react";
-import { useQuery, type QueryFunctionContext } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { dataSource, errorMessage, type DataSource } from "../data";
@@ -78,24 +78,10 @@ export function trendDailyQuery(
   from: string,
   to: string,
   source: Pick<DataSource, "dailyMetrics"> = dataSource,
-): {
-  queryKey: readonly ["daily-metrics", string, string];
-  queryFn: (context: QueryFunctionContext) => Promise<DayMetric[]>;
-} {
-  const queryKey = keys.dailyMetrics(from, to);
+): { queryKey: readonly ["daily-metrics", string, string]; queryFn: () => Promise<DayMetric[]> } {
   return {
-    queryKey,
-    async queryFn({ client }) {
-      const read = () => source.dailyMetrics(from, to);
-      // A watch read can finish while this first load is in flight. React Query then returns the
-      // running promise instead of cancelling a query that has no data, so the query function
-      // discards its own pre-refresh rows and reads once more. A refresh that started the read is
-      // already fresh and does not pay for a second command.
-      const refreshedBeforeRead = client.getQueryState(queryKey)?.isInvalidated === true;
-      const days = await read();
-      if (!refreshedBeforeRead && client.getQueryState(queryKey)?.isInvalidated) return read();
-      return days;
-    },
+    queryKey: keys.dailyMetrics(from, to),
+    queryFn: () => source.dailyMetrics(from, to),
   };
 }
 
@@ -143,6 +129,8 @@ export default function Trends() {
   const metric: MetricId = isMetric(params.metric) ? params.metric : "steps";
   const range: RangeKey = isRange(search.get("range")) ? (search.get("range") as RangeKey) : "month";
 
+  // `dataSource.now` is the Tauri source's `localNow` (the clock `metricSeries` already used) and
+  // the mock's fixed today, so the window and the demo rows agree.
   const today = isoDateOf(dataSource.now());
   // The rail always needs the 30-day rows; the chart reuses them for week and month. A year view
   // adds the one wider read it needs, so a direct year visit is two store reads rather than nine.
