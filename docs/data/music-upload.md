@@ -195,25 +195,30 @@ This is for the coordinator's first run with the user present. It is not part of
    `140008` = file already exists, `140009` = insufficient space. Any other `28/08` code is
    reported generically by the desktop; record it and stop.
 5. **If the transfer stalls:** the 26–30 s connection limit from
-   [`../fit4-observed.md`](../fit4-observed.md) applies to upload sessions too; the observed cut-off
-   is described in "Cut-off and resume". A live upload now reconnects on its own budget and
-   re-announces the same file. If the next trace shows the watch reporting `08 = 0` or refusing the
-   second `28/02` with `140008`, stop: the watch did not keep the partial file.
+   [`../fit4-observed.md`](../fit4-observed.md) applies to upload sessions too, and the Fit 4 does
+   **not** keep a partial upload: a live trace on 2026-11-23 showed `28/04` received `0` and the
+   first `28/05` offset `0` on connections 2 and 3 (`fit4-observed.md`). A live upload therefore
+   runs on **one connection** and a file must finish inside it; see "Cut-off and resume".
 
 ### Does a ~3 MB MP3 fit in one connection?
 
-No.
+No, and it cannot be uploaded at all on the Fit 4.
 
-The observed download rate is about 60 KB per 25 s (roughly 2.4 KB/s). A 3 MB file is 3,072 KB,
-about 51 times that 25-second tranche: roughly 1,280 s (21 minutes) even before per-message
-overhead. The watch ends a connection after 26–30 s, and each `28/06` message carries at most the
-consult's `unit_size` (4,096 bytes on the simulator; the real value is unknown until the first
-upload). Since upload resume is not implemented, a ~3 MB MP3 cannot complete in one connection and
-must not be used for the first live test.
+The upload rate is about 18 KB/s (live traces 2026-11-22/23), and the watch ends the connection
+26.0 s after it opens. One connection therefore carries roughly **450 KB**, rounded down for the
+last unacknowledged chunk batch (`ONE_CONNECTION_ESTIMATE`). A 3 MB file is 3,072 KB, about seven
+times that: it would take ~170 s at the observed rate even without per-message overhead, and the
+watch **starts an upload over from zero** on every reconnect, so a second connection only repeats
+the first 450 KB. Nothing larger than about 450 KB can be uploaded to this watch until a future
+firmware keeps partial uploads. Use a short, low-bitrate file (4–6 seconds, mono, 48–64 kbps) for
+live tests.
+
+The CLI and the Music screen warn, without refusing, when a file is larger than
+`ONE_CONNECTION_ESTIMATE` (`upload_size_warning`).
 
 ## Cut-off and resume
 
-Observed on 2026-11-22 with the real Fit 4 (CLI `music upload`, 880,266-byte 128 kbps MP3):
+### Observed on 2026-11-22 (first live upload)
 
 - The capability-read connection was opened, read and closed locally in ~2.6 s.
 - The upload connection opened at t = 0; `28/02` went out at 0.3 s, then 63 rounds of `28/05` →
@@ -222,30 +227,62 @@ Observed on 2026-11-22 with the real Fit 4 (CLI `music upload`, 880,266-byte 128
 - The last good `28/05` was at **26.0 s**. After the host sent the next eight chunks the watch sent
   **15 plaintext `28/06` frames, 6-byte payloads with a `7f` tag only**, and went silent. The link
   was not closed; the host's read timed out at 35.3 s, "after 471,240 of 880,266 bytes".
-- So the 26–30 s limit applies to uploads, and this file needs **two connections** (~48 s).
 
-### Design
+### Observed on 2026-11-23 (resume build, same file)
 
-The host now gives every upload connection the same 22 s budget `fetch` uses
-(`huawei_session::music_upload::LIVE_UPLOAD_BUDGET`) and stops before the watch does:
+- Connection 1: `28/04` received `0`, first `28/05` offset `0`, 403,920 bytes before the 22 s host
+  budget stopped it.
+- Connection 2: `28/04` received **`0`** and first `28/05` offset **`0`**: the watch **restarted
+  the upload from zero**. 344,080 bytes, then the budget stopped it. Connection 3: identical.
+- No `140008` refusal of the second `28/02`, and no `28/06` burst (the host stopped first).
+- **Conclusion: this watch never keeps a partial upload.** Resume cannot beat the connection limit;
+  a file has to finish inside one connection, and at ~18 KB/s with a 26 s cut-off that is about
+  450 KB.
+
+### Live policy: one connection
+
+Live uploads therefore use `UploadOptions::new()`: `session_budget: None`,
+`max_connections: 1`, no pause. The watch decides when the connection ends:
+
+- `28/07` completes the upload;
+- the plaintext `28/06` `7f` burst ends it immediately (the marker is recognised as soon as it
+  arrives, not after the 10 s step timeout);
+- silence until the step timeout fails the upload with the step and byte count.
+
+When the single connection is cut, the error says what happened and what would have fitted, using
+the measured rate and the measured connection time (not a constant):
+
+> The watch ended the connection 26.1 s in, after 471,240 of 880,266 bytes (about 18 KB/s, 28/06
+> error 0x…). The watch starts an upload over on every connection, so a file has to finish within
+> one connection: at this speed about 460 KB. Try a shorter or lower-bitrate file.
+
+The desktop shows the same text; the CLI prints it as the failure message. A soft warning for a
+file above `ONE_CONNECTION_ESTIMATE` (450 KB) is printed by the CLI before the upload and shown
+under the Music screen's picker. It never blocks the upload; `upload_problem` is unchanged.
+
+### The resume machinery (kept for other watches)
+
+The resume path stays, because another Huawei model may keep partial uploads, and the simulator can
+model both behaviours. It is opt-in through `UploadOptions`:
 
 1. Before answering a `28/05`, the upload checks the connection budget. When it is spent it stops
-   answering, closes the link cleanly, waits 1.5 s and reconnects through the same connect path
-   (same intent, no bind, no account submission).
-2. A watch-to-host `28/06` is read as the cut-off marker (it has no other meaning in the
-   documented sequence). Its `7f` code is logged at debug level and is added to the error text when
-   the upload cannot continue.
+   answering, closes the link cleanly, waits and reconnects through the same connect path (same
+   intent, no bind, no account submission).
+2. A watch-to-host `28/06` is read as the cut-off marker (it has no other meaning in the documented
+   sequence). Its `7f` code is logged at debug level and is added to the error text when the upload
+   cannot continue.
 3. On the new connection the host re-sends `28/02` with the **identical** name, size and hash, and
    then follows the watch:
-   - `28/04` tag `08` (bytes already stored) and the first `28/05` offset are logged;
+   - `28/04` tag `08` (bytes already stored), the consult's `no_encrypt` and `unit_size`, and the
+     first `28/05` offset are logged;
    - **the `28/05` offset is the only authority** for where the next chunk starts; the host never
      skips bytes on its own,
    - an offset below the best offset of an earlier connection means the watch restarted the
      upload. That is reported (`restarted` on progress and in the outcome) and is still answered
      normally, because it is what the watch asked for.
-4. The second `28/02` is refused → stop with the code named: `140008` = a file with this name
-   already exists, `140009` = insufficient space, `140004` = the watch is full. Nothing on the
-   watch is deleted and no command outside `28/02`–`28/08` and `25/09` is sent.
+4. A refused second `28/02` stops with the code named: `140008` = a file with this name already
+   exists, `140009` = insufficient space, `140004` = the watch is full. Nothing on the watch is
+   deleted and no command outside `28/02`–`28/08` and `25/09` is sent.
 5. A connection that stores no bytes is retried once, then the upload stops with "no bytes were
    stored on that connection" — never an endless reconnect loop. At most
    `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 600 s.
@@ -253,40 +290,33 @@ The host now gives every upload connection the same 22 s budget `fetch` uses
 The command set is unchanged: `huawei_proto::policy` still allows exactly `28/02`–`28/08` and
 `25/09` for `Intent::UploadMusic`. A reconnect re-runs `28/02`, which was already allowed.
 
-### What the next trace should show
+### Trace lines to look for
 
 With `HUAWEI_FIT_TRACE=1` both front ends install the redacted trace and the `music_upload` debug
-lines. Look for, in order:
+lines. A live upload of a file that fits prints, in order:
 
 ```
-the watch reports the bytes it already stored  connection=1 received=0
+the watch reports the bytes it already stored  connection=1 received=0 no_encrypt=… unit_size=…
 the watch asked for its first chunk            connection=1 offset=0
-… (chunk rounds; the host stops at its 22 s budget)
-stopping the upload at its connection budget   connection=1 sent=… budget=Some(22.0)
-reconnecting to resume the upload              connection=1 bytes=…
-the watch reports the bytes it already stored  connection=2 received=…
-the watch asked for its first chunk            connection=2 offset=…
-… and the upload completes on connection 2.
+… (chunk rounds; the watch now decides when the connection ends)
+the watch sent its 28/06 cut-off marker        connection=1 sent=… elapsed_s=… code=Some(…)
+the watch ended the upload connection          connection=1 stored=… elapsed_s=… code=Some(…)
 ```
 
-The CLI also prints one plain stderr line per reconnect, with or without the trace:
-`… reconnecting for the upload: connection 2 of 40`.
+A file that fits ends without either of the last two lines. A resumed upload (only with explicit
+resume options) also prints `reconnecting to resume the upload` and a second set of
+`received=`/`offset=` lines; see `git show 19bf4f3` for that trace.
 
-If instead the watch sent its marker, the lines are
-`the watch ended the upload connection connection=… stored=… code=Some(…)` followed by
-`the watch sent its 28/06 cut-off marker connection=… sent=… code=Some(…)`, and then the same
-`connection=2` lines. A watch that never kept the bytes shows `received=0` and `offset=0` on
-connection 2, and the progress carries `restarted=true` (the CLI prints "The watch restarted the
-upload from zero at least once.").
+### no_encrypt and speed
 
-### Open live questions
-
-- Does the watch keep a partial upload at all, or does the second `28/02` restart it (or refuse it
-  with `140008`)?
-- Is the cut-off `7f` value the same every time? The redacted trace prints tags only; the debug line
-  now prints the code, which is a protocol status and not private data.
-- Does the cap of 40 connections and the one-retry no-progress rule fit a 3–4 MB file at ~18 KB/s,
-  or does the watch stop accepting re-announcements after a few connections?
+`28/04` carries `09 no_encrypt`. The host holds it as `UploadParams::no_encrypt` (a boolean: tag
+`09 = 1`), answers `28/04` with `09 = 01` only when the watch set it
+(`consult_ack_request`), and seals `28/06` chunks only when it is false — the same rule as
+Gadgetbridge's `SendFileUploadAck(…, no_encrypt, …)` and
+`isEncrypted = getEncrypt() && areTransactionsCrypted()` (`getEncrypt()` is `no_encrypt == 0`).
+The live watch's value was not visible in the redacted trace; the new debug field prints it. If it
+sends `no_encrypt = 1` while the host still encrypts, or the reverse, the log will show it before
+any code change.
 
 ### Gadgetbridge, for comparison
 
@@ -302,18 +332,16 @@ already be continued correctly. `SendFileUploadHash` always hashes the whole fil
 
 These are gaps in the sources, not guessed behaviour:
 
-- **No captured Fit 4 upload.** No trace of a real upload exists in this repository or in the
-  Gadgetbridge sources used here. The sequence above is Gadgetbridge's code path; the Fit 4's
-  actual parameter values (`unit_size`, `max_apply_data_size`, `interval`, `protocolVersion`) and
-  its error codes for a hash/size mismatch are unknown.
+- **One upload trace, no successful one.** The 2026-11-22/23 traces cover the handshake, chunks
+  and the cut-off, but no upload has completed on this watch yet (the 880 KB file cannot). The Fit
+  4's `max_apply_data_size`, `interval` and hash/size-mismatch codes are still unknown.
 - **Hash mismatch has no named error code.** Gadgetbridge compares nothing after the transfer; it
   only reacts to `28/08`. A watch that rejects a bad hash reports some `28/08` code, but the code
   is not documented.
 - **`max_apply_data_size` and `interval` are parsed and ignored** by Gadgetbridge. This port does
   the same.
 - **`received_file_size` is logged but never trusted over `28/05`**: the chunk request is the only
-  authority for the offset. Whether the Fit 4 ever reports a non-zero value is still unknown; see
-  "Open live questions".
+  authority for the offset. The Fit 4 always reported `0` (2026-11-23), so it never resumes.
 - **Ordering of `25/09` relative to `28/03`/`28/04` is not fixed** by the sources. Gadgetbridge's
   handler is asynchronous and can answer the metadata request at any point, so the client must
   accept it whenever it arrives.
@@ -323,9 +351,10 @@ These are gaps in the sources, not guessed behaviour:
 ## In this repository
 
 - `crates/huawei-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
-- `crates/huawei-session/src/music_upload.rs`: the watch-driven loop, its reconnect/resume path
-  (`UploadSessions`, `UploadOptions`), the shared pre-upload check (`upload_problem` over
-  `UploadCapabilities`) and the diagnostics (`UploadStep`, `TransferProgress`,
+- `crates/huawei-session/src/music_upload.rs`: the watch-driven loop, the one-connection live
+  default and the opt-in resume path (`UploadSessions`, `UploadOptions`), the shared pre-upload
+  check (`upload_problem` over `UploadCapabilities`), the soft `upload_size_warning` and the
+  diagnostics (`UploadStep`, `TransferProgress`, `UploadCutStatus`,
   `UploadProgress.connection`/`elapsed`).
 - `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
   music capabilities live, applies the shared check and prints step, bytes and KB/s.

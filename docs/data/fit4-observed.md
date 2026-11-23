@@ -70,7 +70,10 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    (6-byte payloads carrying only a `7f` error code, not wrapped in the transaction envelope) and
    went silent without closing the link. The host's next read timed out 9 s later. The same 22 s
    budget and a reconnect now apply to `music upload`; see
-   [`music-upload.md`](music-upload.md), "Cut-off and resume".
+   [`music-upload.md`](music-upload.md), "Cut-off and resume". **Partial uploads are not kept:**
+   a second connection for the same file reported `28/04` received `0` and first `28/05` offset `0`
+   on connections 2 and 3 (2026-11-23), so an upload must finish inside one connection
+   (about 450 KB at the observed ~18 KB/s).
 9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
    both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
    reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an

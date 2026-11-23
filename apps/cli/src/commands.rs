@@ -24,9 +24,7 @@ use huawei_session::fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
     fetch_areas,
 };
-use huawei_session::music_upload::{
-    LIVE_UPLOAD_BUDGET, UPLOAD_RECONNECT_PAUSE, UploadOptions, UploadSessions,
-};
+use huawei_session::music_upload::{UploadOptions, UploadSessions};
 use huawei_store::credential_file::FileCredentialStore;
 
 use crate::backend::{Backend, HUAWEI_SERVICE_UUID, find_device, normalize_address};
@@ -567,12 +565,17 @@ pub async fn music_upload(
         return Err(CliError::failure(problem));
     }
 
+    if let Some(warning) = huawei_session::music_upload::upload_size_warning(size) {
+        eprintln!("Warning: {warning}");
+    }
     eprintln!(
         "This writes to your watch: uploads {file_name} ({} KB).",
         size.saturating_add(1023) / 1024
     );
     let started = std::time::Instant::now();
-    let options = upload_options(backend.is_sim());
+    // The Fit 4 starts an upload over on every reconnect, so one connection is the whole budget
+    // (`docs/data/music-upload.md`, "Cut-off and resume"). The watch decides when it ends.
+    let options = UploadOptions::new();
     let first = backend
         .open_upload(&resolved.account, &profile)
         .await
@@ -666,20 +669,6 @@ pub async fn music_upload(
         }
     });
     Ok(())
-}
-
-/// The upload options for one front end.
-///
-/// A live upload gets the fetch connection budget and pause: the Fit 4 ended an upload connection
-/// 26 s after it opened, so the host stops answering `28/05` at 22 s and reconnects. The simulator
-/// has no such limit and must not spend real time between connections.
-fn upload_options(sim: bool) -> UploadOptions {
-    if sim {
-        return UploadOptions::new();
-    }
-    UploadOptions::new()
-        .with_session_budget(Some(LIVE_UPLOAD_BUDGET))
-        .with_pause(UPLOAD_RECONNECT_PAUSE)
 }
 
 /// The sessions `music upload` runs on: one fresh connection per attempt, through the same
@@ -1131,26 +1120,6 @@ mod tests {
         );
         assert_eq!(meta["intent"], "reconnect");
         assert!(!meta.values().any(|value| value == "AA:BB:CC:DD:EE:FF"));
-    }
-
-    #[test]
-    fn a_live_upload_gets_the_budget_and_a_simulated_one_does_not() {
-        let live = upload_options(false);
-        assert_eq!(
-            live.session_budget,
-            Some(huawei_session::music_upload::LIVE_UPLOAD_BUDGET)
-        );
-        assert_eq!(
-            live.pause_between_connections,
-            huawei_session::music_upload::UPLOAD_RECONNECT_PAUSE
-        );
-        assert_eq!(
-            live.max_connections,
-            huawei_session::music_upload::MAX_UPLOAD_CONNECTIONS
-        );
-        let sim = upload_options(true);
-        assert_eq!(sim.session_budget, None);
-        assert_eq!(sim.pause_between_connections, Duration::ZERO);
     }
 
     #[test]

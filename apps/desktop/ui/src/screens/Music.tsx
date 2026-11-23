@@ -16,7 +16,12 @@ import { formatFixed, formatInt, formatRelative } from "../data/format";
 import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
 import { withWatchWrite } from "../lib/refresh";
-import { MUSIC_NOT_READ, musicUploadProblem, uploadRateKbPerSecond } from "../lib/music";
+import {
+  MUSIC_NOT_READ,
+  musicUploadProblem,
+  uploadRateKbPerSecond,
+  uploadSizeWarning,
+} from "../lib/music";
 import {
   EmptyState,
   ErrorBlock,
@@ -316,6 +321,8 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
     : library.synced
       ? null
       : MUSIC_NOT_READ;
+  // A warning, not a refusal: the upload button stays enabled.
+  const sizeWarning = chosen ? uploadSizeWarning(chosen.bytes.length) : null;
 
   return (
     <Panel
@@ -410,6 +417,12 @@ function UploadPanel({ library }: { library: MusicLibrary }) {
         {problem ? (
           <div className="notice notice-warning" role="alert">
             <div>{problem}</div>
+          </div>
+        ) : null}
+
+        {sizeWarning ? (
+          <div className="notice" role="status">
+            <div>{sizeWarning}</div>
           </div>
         ) : null}
 
