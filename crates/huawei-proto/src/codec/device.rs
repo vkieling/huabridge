@@ -252,6 +252,73 @@ pub fn reverse_capabilities_payload() -> Vec<u8> {
 /// [`REVERSE_CAPABILITIES_COMMAND`].
 pub const SET_UP_DEVICE_STATUS_COMMAND: u8 = 0x3e;
 
+/// Command id of the phone-information exchange (`DeviceConfig.PhoneInfo.id`).
+///
+/// The watch starts asking for it after the main-device declaration (`01/3e`); the host's answer
+/// is experiment-only, like the declaration itself
+/// (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved
+/// 2026-11-23)").
+pub const PHONE_INFO_COMMAND: u8 = 0x10;
+
+/// What a watch-initiated `01/10` asks the host to do.
+///
+/// Port of `DeviceConfig.PhoneInfo.Response.parseTlv`
+/// (`devices/huawei/packets/DeviceConfig.java:862-880`), which is also used to read the request's
+/// tag list: a body that is exactly one `7f` tag with `0x000186A0` is an ack, anything else is a
+/// list of requested tags in wire order (values are ignored).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhoneInfoRequest {
+    /// `7f = 0x000186A0`: an acknowledgement of a previous answer; the host replies nothing
+    /// (`AsynchronousResponse.handlePhoneInfo`, `AsynchronousResponse.java:436-439`).
+    Ack,
+    /// The requested tag ids, in the request's order.
+    Tags(Vec<u8>),
+}
+
+/// Parses a watch-initiated `01/10` request body.
+///
+/// Port of `DeviceConfig.PhoneInfo.Response.parseTlv`; see [`PhoneInfoRequest`].
+///
+/// # Errors
+///
+/// [`DeviceError::Protocol`] when the body is not TLV.
+pub fn parse_phone_info_request(payload: &[u8]) -> Result<PhoneInfoRequest, DeviceError> {
+    let tlv = Tlv::parse(payload)?;
+    if tlv.len() == 1 && tlv.first(RESULT_TAG).and_then(encoding::int) == Some(0x0001_86a0) {
+        return Ok(PhoneInfoRequest::Ack);
+    }
+    Ok(PhoneInfoRequest::Tags(
+        tlv.fields().iter().map(|field| field.tag).collect(),
+    ))
+}
+
+/// Builds the `01/10` reply the host sends for the requested tags.
+///
+/// Port of `DeviceConfig.PhoneInfo.Request` (`devices/huawei/packets/DeviceConfig.java:814-860`),
+/// which `GetPhoneInfoRequest` builds from the tag list the watch sent
+/// (`service/devices/huawei/requests/GetPhoneInfoRequest.java:36-58`). One TLV per requested tag,
+/// in the request's order, with Gadgetbridge's forced values:
+///
+/// - `00` and `0f` are skipped (no TLV);
+/// - `02` (manufacturer), `04` (model) and `15` (OS platform version) are empty strings;
+/// - `08` (Android version) is the literal `"14"`;
+/// - `11` (app version) is the int `1600103320` (`16.1.3.320`);
+/// - every other tag, including `10`, `13`, `14` and `16`, is a single `0x00` byte.
+#[must_use]
+pub fn phone_info_reply_payload(tags: &[u8]) -> Vec<u8> {
+    let mut fields = Vec::with_capacity(tags.len());
+    for &tag in tags {
+        match tag {
+            0x00 | 0x0f => {}
+            0x02 | 0x04 | 0x15 => fields.push(TlvField::new(tag, Vec::new())),
+            0x08 => fields.push(TlvField::new(tag, b"14".to_vec())),
+            0x11 => fields.push(TlvField::new(tag, 1_600_103_320_u32.to_be_bytes().to_vec())),
+            _ => fields.push(TlvField::new(tag, vec![0x00])),
+        }
+    }
+    Tlv::encode(&fields)
+}
+
 /// The relationship byte that declares this host the watch's main device.
 ///
 /// `SendSetUpDeviceStatusRequest.createRequest` hardcodes `relationShip = 1` with the comment
@@ -481,6 +548,64 @@ mod tests {
                 0x01, 0x01, 0x01, 0x02, 0x08, 0x57, 0x41, 0x54, 0x43, 0x48, 0x2d, 0xc3, 0xa9, 0x03,
                 0x01, 0x00,
             ]
+        );
+    }
+
+    #[test]
+    fn phone_info_requests_are_acknowledgements_or_tag_lists() {
+        // `DeviceConfig.PhoneInfo.Response.parseTlv`: one `7f` with 0x000186A0 is the ack.
+        let ack = Tlv::encode(&[TlvField::new(RESULT_TAG, 0x0001_86a0_u32.to_be_bytes())]);
+        assert_eq!(
+            parse_phone_info_request(&ack).expect("ack parses"),
+            PhoneInfoRequest::Ack
+        );
+        // Any other code is just a tag.
+        let refused = Tlv::encode(&[TlvField::new(RESULT_TAG, 0x0001_86a4_u32.to_be_bytes())]);
+        assert_eq!(
+            parse_phone_info_request(&refused).expect("code parses"),
+            PhoneInfoRequest::Tags(vec![0x7f])
+        );
+        // A tag list keeps the request's order and ignores the values.
+        let tags = Tlv::encode(&[
+            TlvField::new(0x02, Vec::new()),
+            TlvField::new(0x08, vec![0x01, 0x02]),
+            TlvField::new(0x11, Vec::new()),
+        ]);
+        assert_eq!(
+            parse_phone_info_request(&tags).expect("tags parse"),
+            PhoneInfoRequest::Tags(vec![0x02, 0x08, 0x11])
+        );
+        assert!(parse_phone_info_request(&[0x02]).is_err(), "truncated TLV");
+    }
+
+    #[test]
+    fn phone_info_reply_matches_the_gadgetbridge_forced_values() {
+        // `DeviceConfig.PhoneInfo.Request`: one TLV per requested tag, in order, with the forced
+        // values. The request list is `02 00 04 08 0f 11 15 16`; `00` and `0f` are skipped.
+        assert_eq!(
+            phone_info_reply_payload(&[0x02, 0x00, 0x04, 0x08, 0x0f, 0x11, 0x15, 0x16]),
+            vec![
+                0x02, 0x00, // manufacturer ""
+                0x04, 0x00, // model ""
+                0x08, 0x02, 0x31, 0x34, // "14"
+                0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98, // int 1600103320
+                0x15, 0x00, // buildOSPlatformVersion ""
+                0x16, 0x01, 0x00, // phoneCapability 0x00
+            ]
+        );
+        // Every remaining tag is a single zero byte, and a repeated tag stays repeated.
+        assert_eq!(
+            phone_info_reply_payload(&[0x10, 0x13, 0x14, 0x16, 0x10]),
+            vec![
+                0x10, 0x01, 0x00, 0x13, 0x01, 0x00, 0x14, 0x01, 0x00, 0x16, 0x01, 0x00, 0x10, 0x01,
+                0x00,
+            ]
+        );
+        assert_eq!(phone_info_reply_payload(&[]), Vec::<u8>::new());
+        assert_eq!(
+            phone_info_reply_payload(&[0x00, 0x0f]),
+            Vec::<u8>::new(),
+            "the two skipped tags produce no body"
         );
     }
 
