@@ -136,12 +136,7 @@ describe("Trends daily reads", () => {
     const unsubscribe = observer.subscribe(() => {});
     await vi.waitFor(() => expect(pending).toHaveLength(1));
 
-    // This is the lane 3 refresh order: cancel the running read, then invalidate it. The test uses
-    // the two client calls directly because this lane's refresh helper predates that change.
-    const refreshed = (async () => {
-      await client.cancelQueries({ queryKey: query.queryKey });
-      await client.invalidateQueries({ queryKey: query.queryKey });
-    })();
+    const refreshed = refreshAfterWatchRead(client);
     await vi.waitFor(() => expect(pending).toHaveLength(2));
 
     // The cancelled read answers late; only the post-refresh read may reach the observer.

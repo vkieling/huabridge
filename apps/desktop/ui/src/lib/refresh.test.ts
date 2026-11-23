@@ -25,7 +25,7 @@ const SCREEN_KEYS = [
   keys.connection,
   keys.today("2026-11-22"),
   keys.series("steps", "week"),
-  keys.allSeries("month"),
+  keys.dailyMetrics("2026-10-24", "2026-11-22"),
   keys.consistency(14),
   keys.nights(30),
   keys.night("2026-11-21"),
