@@ -764,8 +764,55 @@ fn music_upload_sends_a_track_to_the_virtual_watch() {
         stderr.contains("… complete 4,096 of 4,096 bytes"),
         "{stderr}"
     );
+    assert!(
+        !stderr.contains("Warning:"),
+        "a 4 KB file is well inside one connection: {stderr}"
+    );
     assert!(!stderr.contains(ACCOUNT), "{stderr}");
     assert!(!stderr.contains(ADDRESS), "{stderr}");
+}
+
+#[test]
+fn music_upload_warns_about_a_file_larger_than_one_connection() {
+    let home = TempHome::new("music-warning");
+    home.seed_credential();
+    let file = home.path().join("long_track.mp3");
+    // 860 KB: the live file's size, well above the ~450 KB one connection carried.
+    let bytes: Vec<u8> = (0..860_u32 * 1024)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    std::fs::write(&file, &bytes).expect("fixture");
+
+    let output = command(&home)
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--confirm-upload",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music upload");
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Warning: This file is 860 KB."),
+        "the soft warning must be on stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("about 450 KB in one connection"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("probably not finish"), "{stderr}");
+    assert!(
+        stderr.contains("This writes to your watch"),
+        "the warning is not a refusal: {stderr}"
+    );
+    let value = stdout_json(&output);
+    assert_eq!(value["bytesSent"], 860 * 1024);
+    assert_eq!(value["connections"], 1);
 }
 
 #[test]
