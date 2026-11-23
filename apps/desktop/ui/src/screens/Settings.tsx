@@ -2,8 +2,9 @@
  * Watch settings: the current values the reads expose, read-only.
  *
  * Every watch control is disabled and the reason is visible once at the top of the screen and again
- * in each group's description. The app's own preferences (data source, theme, map tiles) live at the
- * bottom and are the only controls on this screen that change anything.
+ * in each group. The notice is scoped to these entries: the app does support one watch write, a
+ * music file upload, and points at that screen. The app's own preferences (data source, theme, map
+ * tiles) live at the bottom and are the only controls on this screen that change anything.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,7 @@ import { Link } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
 import { addDays, formatAlarmTime, formatDayLong, isoDateOf } from "../data/format";
-import type { AlarmInfo } from "../data/types";
+import type { AlarmInfo, WatchSettingGroup } from "../data/types";
 import { switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
 import { refreshEveryQuery } from "../lib/refresh";
@@ -44,13 +45,18 @@ export default function Settings() {
     <>
       <PageHeader
         title="Watch settings"
-        subtitle="What the watch reports, not an editor. Settings changes are out of scope for this model."
+        subtitle="The values the reads expose, shown read-only. The one confirmed watch write is a music upload."
       />
 
       <div className="notice notice-warning" style={{ marginBottom: 20 }}>
         <div>
-          <strong>Writes not yet supported for this model.</strong> Every watch control below is disabled. The app can show an alarm,
-          a watchface and the apps installed, but cannot change them.
+          <strong>Read-only snapshots.</strong> Every watch field below is disabled: this screen shows what the
+          last read returned and cannot change it. That applies to these entries, not to every watch write — uploading
+          one audio file to the watch's own music storage is confirmed and has its own screen:{" "}
+          <Link className="link" to="/music">
+            Open Music
+          </Link>
+          .
         </div>
       </div>
 
@@ -75,7 +81,7 @@ export default function Settings() {
                     {group.title}
                   </h2>
                   <p className="settings-desc" id={describedBy}>
-                    {group.description}
+                    {groupDescription(group)}
                   </p>
                   {group.id === "alarms" ? <NextAlarm alarms={device.data.alarms} /> : null}
                   {group.id === "display" ? (
@@ -88,7 +94,7 @@ export default function Settings() {
                     <p className="settings-desc">
                       Installed: {device.data.apps.map((app) => `${app.name} ${app.version}`).join(", ") || "none read"}
                       <br />
-                      Music storage has its own screen:{" "}
+                      Music storage has its own screen, where file upload is supported:{" "}
                       <Link className="link" to="/music">
                         Open Music
                       </Link>
@@ -116,7 +122,7 @@ export default function Settings() {
                             <Switch
                               checked={state}
                               onChange={() => {}}
-                              label={`${row.label} (writes not supported)`}
+                              label={`${row.label} (read-only)`}
                               disabled
                               describedBy={describedBy}
                             />
@@ -125,7 +131,7 @@ export default function Settings() {
                       </div>
                     );
                   })}
-                  <p className="settings-write-note">Writes not yet supported for this model.</p>
+                  <p className="settings-write-note">Read-only on this screen.</p>
                 </fieldset>
               </section>
             );
@@ -187,6 +193,17 @@ export default function Settings() {
       </div>
     </>
   );
+}
+
+/**
+ * The connection group's source description says writes are unsupported "for this model"; that is
+ * wider than this screen and wider than the app (a music upload is confirmed). Keep the copy scoped
+ * here until the source description is changed.
+ */
+function groupDescription(group: WatchSettingGroup): string {
+  return group.id === "connection"
+    ? "Read from the watch; this screen does not write these values."
+    : group.description;
 }
 
 /**

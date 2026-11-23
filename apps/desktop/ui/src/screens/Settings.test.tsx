@@ -1,7 +1,7 @@
 /**
- * The Settings "Data source" panel.
+ * The Settings screen: the read-only watch values and the "Data source" panel.
  *
- * The component is rendered to static markup: the assertion is about what the screen offers, and
+ * The component is rendered to static markup: the assertions are about what the screen offers, and
  * the switch's click path is covered by `switchDemoMode`'s test in `lib/demo.test.ts`.
  */
 
@@ -50,6 +50,30 @@ const DEVICE: DeviceInfo = {
   readAt: "2026-11-22T16:38:00+01:00",
 };
 
+const DEVICE_WITH_CONNECTION: DeviceInfo = {
+  ...DEVICE,
+  settings: [
+    {
+      id: "connection",
+      title: "Connection",
+      description: "Read from the watch; writes are not supported for this model.",
+      rows: [{ label: "Product model", value: "Watch Fit 4" }],
+    },
+  ],
+};
+
+const DEVICE_WITH_SWITCH: DeviceInfo = {
+  ...DEVICE,
+  settings: [
+    {
+      id: "alarms",
+      title: "Alarms",
+      description: "What the watch reports.",
+      rows: [{ label: "Morning alarm", value: "On", hint: "07:30" }],
+    },
+  ],
+};
+
 function render(status?: DemoStatus, device?: DeviceInfo): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -64,6 +88,36 @@ function render(status?: DemoStatus, device?: DeviceInfo): string {
     </QueryClientProvider>,
   );
 }
+
+describe("Settings watch values", () => {
+  it("scopes the read-only notice and links to the confirmed music upload", () => {
+    const markup = render(LIVE, DEVICE);
+
+    expect(markup).toContain("Read-only snapshots");
+    expect(markup).toContain("not to every watch write");
+    expect(markup).toContain("uploading one audio file");
+    expect(markup).toContain('href="/music"');
+    expect(markup).toContain("Open Music");
+    expect(markup).not.toContain("Writes not yet supported for this model");
+  });
+
+  it("keeps the group copy scoped instead of repeating the model-wide wording", () => {
+    const markup = render(LIVE, DEVICE_WITH_CONNECTION);
+
+    expect(markup).toContain("this screen does not write these values");
+    expect(markup).not.toContain("writes are not supported for this model");
+  });
+
+  it("keeps each watch control disabled and labels the entries read-only", () => {
+    const markup = render(LIVE, DEVICE_WITH_SWITCH);
+
+    expect(markup).toContain("Morning alarm");
+    expect(markup).toMatch(/aria-label="Morning alarm \(read-only\)"[^>]*disabled/);
+    expect(markup).toContain('aria-checked="true"');
+    expect(markup).toContain("Read-only on this screen.");
+    expect(markup).toContain("(read-only)");
+  });
+});
 
 describe("Settings data source panel", () => {
   it("shows the live label and an off switch by default", () => {
