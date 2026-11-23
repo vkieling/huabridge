@@ -1984,13 +1984,7 @@ mod tests {
             ] {
                 for direction in [Direction::HostToWatch, Direction::WatchToHost] {
                     assert_eq!(
-                        is_allowed_with(
-                            intent,
-                            service,
-                            command,
-                            direction,
-                            Experiment::ACCOUNT
-                        ),
+                        is_allowed_with(intent, service, command, direction, Experiment::ACCOUNT),
                         is_allowed(intent, service, command, direction),
                         "intent {intent:?} changed {service:02x}/{command:02x} with the account experiment"
                     );
@@ -2107,15 +2101,15 @@ mod tests {
     fn the_gb_init_experiment_includes_the_main_device_declaration() {
         for (service, command) in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x10), (0x37, 0x02)] {
             assert!(
-                EXPERIMENT_MAIN_DEVICE.iter().any(|row| {
-                    row.service == service && row.command == command
-                }),
+                EXPERIMENT_MAIN_DEVICE
+                    .iter()
+                    .any(|row| { row.service == service && row.command == command }),
                 "the declaration table lost {service:02x}/{command:02x}"
             );
             assert!(
-                EXPERIMENT_GB_INIT.iter().any(|row| {
-                    row.service == service && row.command == command
-                }),
+                EXPERIMENT_GB_INIT
+                    .iter()
+                    .any(|row| { row.service == service && row.command == command }),
                 "the init table is missing {service:02x}/{command:02x}"
             );
         }

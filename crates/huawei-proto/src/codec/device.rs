@@ -342,7 +342,8 @@ pub fn set_up_device_status_payload(relationship: u8, name: &str) -> Vec<u8> {
     ])
 }
 
-/// Builds the `01/3d` wear-status request payload.///
+/// Builds the `01/3d` wear-status request payload.
+///
 /// Port of `HuaweiDeviceReader.wearStatus(using:)` request (`HuaweiDeviceReader.swift`); spec:
 /// `GetWearStatusRequest.java`.
 #[must_use]
@@ -476,7 +477,164 @@ pub fn describe(tlv: &Tlv) -> Vec<TlvEntry> {
 }
 
 // -------------------------------------------------------------------------------------------
-// DataSync (`37`) config commands.
+// Gadgetbridge's dynamic init queue (`HUAWEI_FIT_EXPERIMENT_GB_INIT`).
+//
+// `initializeDynamicServices` (`service/devices/huawei/HuaweiSupportProvider.java:1055-1102`)
+// queues these after capability discovery. Only the reads and the session/handshake steps are
+// here; the settings writes stay out of every intent (`docs/fit4-connection-flow.md`,
+// "Gadgetbridge init queue experiment"). The builders live in this file because `codec/mod.rs`'s
+// module list is frozen, like the DataSync block below; the ones with an existing codec module
+// reuse that module instead (`codec::watchface::parameters_request` and friends).
+// -------------------------------------------------------------------------------------------
+
+/// Command id of the `01/3C` dual-channel negotiation (`GetDualChannelRequest`).
+pub const DUAL_CHANNEL_COMMAND: u8 = 0x3c;
+
+/// Builds the `01/3C` dual-channel request.
+///
+/// Port of `DeviceConfig.DualChannel.Request`
+/// (`devices/huawei/packets/DeviceConfig.java:2018-2035`), queued by `GetDualChannelRequest` when
+/// expanded bit 56 is set. Empty tags `01` and `02`; the extend format adds empty `03` and `04`.
+#[must_use]
+pub fn dual_channel_request_payload(supports_extend: bool) -> Vec<u8> {
+    if supports_extend {
+        Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04])
+    } else {
+        Tlv::encode_empty_tags(&[0x01, 0x02])
+    }
+}
+
+/// Command id of the `01/30` agreement acceptance (`AcceptAgreementRequest`).
+pub const ACCEPT_AGREEMENT_COMMAND: u8 = 0x30;
+
+/// The three statements `AcceptAgreement.Request` accepts, in wire order.
+///
+/// `DeviceConfig.AcceptAgreement.Request`
+/// (`devices/huawei/packets/DeviceConfig.java:1737-1767`).
+pub const ACCEPT_AGREEMENT_STATEMENTS: [&str; 3] = [
+    "software_update_service_statement",
+    "device_information_management",
+    "user_license_agreement",
+];
+
+/// The agreement version Gadgetbridge sends, verbatim.
+pub const ACCEPT_AGREEMENT_VERSION: &str = "20230508-20230508-0-0";
+
+/// Builds the `01/30` agreement acceptance.
+///
+/// Port of `DeviceConfig.AcceptAgreement.Request` (`devices/huawei/packets/DeviceConfig.java`),
+/// queued by `AcceptAgreementsRequest` when the watch advertises `01/30`. The body is
+/// `81 { 82 { 03 statement, 04 = 01, 05 version, 06 timestamp } × 3 }`; the timestamp is
+/// `String.valueOf(System.currentTimeMillis())` in Gadgetbridge, so the host's millisecond value
+/// is written as its decimal ASCII digits. **Write:** this records consent on the watch and is
+/// reachable only through [`crate::policy::Experiment::GB_INIT`].
+#[must_use]
+pub fn accept_agreement_request_payload(timestamp_millis: i64) -> Vec<u8> {
+    let timestamp = timestamp_millis.to_string();
+    let statement = |name: &str| {
+        Tlv::encode(&[
+            TlvField::new(0x03, name.as_bytes().to_vec()),
+            TlvField::new(0x04, vec![0x01]),
+            TlvField::new(0x05, ACCEPT_AGREEMENT_VERSION.as_bytes().to_vec()),
+            TlvField::new(0x06, timestamp.as_bytes().to_vec()),
+        ])
+    };
+    let mut list = Vec::new();
+    for name in ACCEPT_AGREEMENT_STATEMENTS {
+        list.extend_from_slice(&Tlv::encode(&[TlvField::new(0x82, statement(name))]));
+    }
+    Tlv::encode(&[TlvField::new(0x81, list)])
+}
+
+/// Command id of the `01/12` activity-type query (`GetActivityTypeRequest`).
+pub const ACTIVITY_TYPE_COMMAND: u8 = 0x12;
+
+/// Builds the `01/12` activity-type request.
+///
+/// Port of `DeviceConfig.ActivityType.Request` (`devices/huawei/packets/DeviceConfig.java:595-624`),
+/// queued by `GetActivityTypeRequest` when `01/12` is advertised. Empty tag `01`.
+#[must_use]
+pub fn activity_type_request_payload() -> Vec<u8> {
+    Tlv::encode_empty_tags(&[0x01])
+}
+
+/// Command id of the `01/1D` DND/lift-wrist type read (`GetDndLiftWristTypeRequest`).
+pub const DND_LIFT_WRIST_TYPE_COMMAND: u8 = 0x1d;
+
+/// Builds the `01/1D` DND/lift-wrist type request.
+///
+/// Port of `DeviceConfig.DndLiftWristType.Request`
+/// (`devices/huawei/packets/DeviceConfig.java:966-995`), queued by `GetDndLiftWristTypeRequest`
+/// when `01/1D` is advertised. A read of the watch's DND type; empty tag `01`.
+#[must_use]
+pub fn dnd_lift_wrist_type_request_payload() -> Vec<u8> {
+    Tlv::encode_empty_tags(&[0x01])
+}
+
+/// Command id of the `01/21` default-switch read (`SendGetDefaultSwitch`).
+pub const DEFAULT_SWITCH_COMMAND: u8 = 0x21;
+
+/// Builds the `01/21` default-switch request.
+///
+/// Port of `DeviceConfig.GetDefaultSwitch.Request`
+/// (`devices/huawei/packets/DeviceConfig.java:1000-1014`), queued by `SendGetDefaultSwitch` when
+/// `01/21` is advertised. Empty tag `01`.
+#[must_use]
+pub fn default_switch_request_payload() -> Vec<u8> {
+    Tlv::encode_empty_tags(&[0x01])
+}
+
+/// Service id of the notifications family (`Notifications.id`).
+pub const NOTIFICATIONS_SERVICE: u8 = 0x02;
+
+/// Command id of the `02/05` notification-capabilities read (`GetNotificationCapabilitiesRequest`).
+pub const NOTIFICATION_CAPABILITIES_COMMAND: u8 = 0x05;
+
+/// Command id of the `02/02` notification-constraints read (`GetNotificationConstraintsRequest`).
+pub const NOTIFICATION_CONSTRAINTS_COMMAND: u8 = 0x02;
+
+/// Builds the `02/05` notification-capabilities request.
+///
+/// Port of `Notifications.NotificationCapabilities.Request`
+/// (`devices/huawei/packets/Notifications.java:304-336`), queued by
+/// `GetNotificationCapabilitiesRequest` when `supportsPromptPushMessage()` holds and the
+/// negotiated protocol version is 2. Empty tag `01`.
+#[must_use]
+pub fn notification_capabilities_request_payload() -> Vec<u8> {
+    Tlv::encode_empty_tags(&[0x01])
+}
+
+/// Builds the `02/02` notification-constraints request.
+///
+/// Port of `Notifications.NotificationConstraints.Request`
+/// (`devices/huawei/packets/Notifications.java:167-239`), queued by
+/// `GetNotificationConstraintsRequest` when `02/01` is advertised and the protocol version is 2.
+/// Empty tag `01`.
+#[must_use]
+pub fn notification_constraints_request_payload() -> Vec<u8> {
+    Tlv::encode_empty_tags(&[0x01])
+}
+
+/// Service id of the OTA family (`OTA.id`).
+pub const OTA_SERVICE: u8 = 0x09;
+
+/// Command id of the `09/15` OTA changelog read (`GetOTAChangeLog`).
+pub const OTA_CHANGE_LOG_COMMAND: u8 = 0x15;
+
+/// Builds the `09/15` OTA changelog request.
+///
+/// Port of `OTA.GetChangeLog.Request` (`devices/huawei/packets/OTA.java:432-447`), queued by
+/// `GetOTAChangeLog` when expanded bit 52 is set **and** the watch's OTA software version is
+/// known. Tag `01` is that version string, tag `02` the language (`"en"` in Gadgetbridge,
+/// behind a TODO for a proper locale).
+#[must_use]
+pub fn ota_change_log_request_payload(version: &str, language: &str) -> Vec<u8> {
+    Tlv::encode(&[
+        TlvField::new(0x01, version.as_bytes().to_vec()),
+        TlvField::new(0x02, language.as_bytes().to_vec()),
+    ])
+}
+
 //
 // `DataSync.ConfigCommand` (`devices/huawei/packets/DataSync.java`) is the message the Fit 4
 // sends on its own during fetch and upload sessions and repeats three times before it ends the
@@ -1240,5 +1398,83 @@ mod tests {
         // Two short hex runs (a package name like "abc.def") stay readable.
         assert_eq!(mask_package("abc.def"), "abc.def");
         assert_eq!(mask_package("featureManager"), "featureManager");
+    }
+
+    #[test]
+    fn init_queue_requests_match_the_gadgetbridge_tag_lists() {
+        // `DeviceConfig.DualChannel.Request`: empty 01/02, plus 03/04 in the extend format.
+        assert_eq!(
+            dual_channel_request_payload(false),
+            vec![0x01, 0x00, 0x02, 0x00]
+        );
+        assert_eq!(
+            dual_channel_request_payload(true),
+            vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00]
+        );
+        // `DeviceConfig.ActivityType`, `DndLiftWristType` and `GetDefaultSwitch`: empty tag 01.
+        for payload in [
+            activity_type_request_payload(),
+            dnd_lift_wrist_type_request_payload(),
+            default_switch_request_payload(),
+        ] {
+            assert_eq!(payload, vec![0x01, 0x00]);
+        }
+        // `Notifications.NotificationCapabilities` and `NotificationConstraints`: empty tag 01.
+        for payload in [
+            notification_capabilities_request_payload(),
+            notification_constraints_request_payload(),
+        ] {
+            assert_eq!(payload, vec![0x01, 0x00]);
+        }
+        // `OTA.GetChangeLog`: tag 01 is the version string, tag 02 the language.
+        assert_eq!(
+            ota_change_log_request_payload("2.0.0.1", "en"),
+            vec![
+                0x01, 0x07, b'2', b'.', b'0', b'.', b'0', b'.', b'1', 0x02, 0x02, b'e', b'n'
+            ]
+        );
+    }
+
+    #[test]
+    fn accept_agreement_matches_the_gadgetbridge_bytes() {
+        // `DeviceConfig.AcceptAgreement.Request`: 81 { 82 {03..06} × 3 }, tag 04 one byte and tag
+        // 06 the millisecond value as decimal ASCII (String.valueOf).
+        let payload = accept_agreement_request_payload(1_700_000_000_123);
+        let outer = Tlv::parse(&payload).expect("outer 81");
+        assert_eq!(outer.len(), 1);
+        let list = Tlv::parse(outer.first(0x81).expect("81")).expect("list");
+        let statements: Vec<_> = list.all(0x82).map(<[u8]>::to_vec).collect();
+        assert_eq!(statements.len(), 3);
+        let mut expected_names = ACCEPT_AGREEMENT_STATEMENTS.iter().copied();
+        for statement in statements {
+            let fields = Tlv::parse(&statement).expect("statement");
+            assert_eq!(fields.len(), 4);
+            assert_eq!(
+                fields.first(0x03),
+                Some(expected_names.next().expect("three names").as_bytes())
+            );
+            assert_eq!(fields.first(0x04), Some([0x01].as_slice()));
+            assert_eq!(
+                fields.first(0x05),
+                Some(ACCEPT_AGREEMENT_VERSION.as_bytes()),
+                "the agreement version is verbatim"
+            );
+            assert_eq!(fields.first(0x06), Some(b"1700000000123".as_slice()));
+        }
+        // The tag order inside one statement is 03, 04, 05 and 06, and 04 is one byte.
+        let first = Tlv::parse(list.first(0x82).expect("first")).expect("statement");
+        assert_eq!(
+            first
+                .fields()
+                .iter()
+                .map(|field| field.tag)
+                .collect::<Vec<_>>(),
+            vec![0x03, 0x04, 0x05, 0x06]
+        );
+        // A negative or zero instant still serialises as its decimal digits.
+        let zero = Tlv::parse(&accept_agreement_request_payload(0)).expect("outer");
+        let list = Tlv::parse(zero.first(0x81).expect("81")).expect("list");
+        let first = Tlv::parse(list.first(0x82).expect("first")).expect("statement");
+        assert_eq!(first.first(0x06), Some(b"0".as_slice()));
     }
 }
