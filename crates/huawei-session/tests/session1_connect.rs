@@ -31,7 +31,7 @@ use huawei_session::credentials::{
     ClientIdentity, CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore,
     PromotionEvidence,
 };
-use huawei_sim::engine::{DEFAULT_STORED_TOKEN, MainDeviceModel, SimConfig};
+use huawei_sim::engine::{AuthPushes, DEFAULT_STORED_TOKEN, MainDeviceModel, SimConfig};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_sim::{PeerState, Scenario};
 use huawei_transport::{DynTransport, TransportError};
@@ -682,6 +682,64 @@ async fn an_unknown_model_reports_fewer_capabilities() {
     );
     assert!(watch.violations().is_empty());
     session.close().await;
+}
+
+/// The Fit 4 sends `37/01`/`37/02` between HiChain steps once it treats this host as its phone
+/// (`docs/data/fit4-observed.md` quirk 14). Authentication must skip them and succeed.
+#[tokio::test]
+async fn datasync_pushes_between_hichain_steps_do_not_fail_authentication() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_intent(Intent::Fetch(Area::Device))
+        .with_auth_pushes(AuthPushes::FIT4);
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let store = store_with_verified();
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::Fetch(Area::Device)),
+    )
+    .await
+    .expect("authentication survives the pushes");
+
+    assert_eq!(session.pairing_intent_name(), "reconnect");
+    assert!(session.account_report().is_some());
+    // The pushes really were on the wire, before the session key.
+    assert!(
+        watch.auth_pushes_sent() > 0,
+        "the virtual watch sent no auth-time pushes"
+    );
+    assert!(watch.violations().is_empty());
+    assert_eq!(watch.state(), PeerState::Bound);
+    session.close().await;
+}
+
+/// The skip limit still stops a watch that floods pushes during the handshake.
+#[tokio::test]
+async fn a_flood_of_pushes_during_authentication_stops_the_session_safely() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_intent(Intent::Fetch(Area::Device))
+        .with_auth_pushes(AuthPushes::FLOOD);
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let error = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        options(SessionIntent::Fetch(Area::Device)),
+    )
+    .await
+    .expect_err("the flood hits the skip limit");
+
+    assert_eq!(
+        error,
+        ConnectError::Channel {
+            stage: ConnectStage::LinkParameters,
+            detail: huawei_session::channel::ChannelError::TooManyUnmatchedMessages,
+        }
+    );
+    assert!(watch.violations().is_empty());
 }
 
 #[tokio::test]
