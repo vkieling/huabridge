@@ -229,7 +229,7 @@ pub async fn probe(
     // the helper's local device list instead of the `Unknown device` placeholder.
     let device_name = resolved_device_name(backend).await;
     let link = backend.open_link().await?;
-    let crate::backend::Link { transport, _helper } = link;
+    let transport = link.transport;
     let mut channel = Channel::new(transport, backend.timeout(), Intent::Probe);
     let payload = Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]);
     let reply = channel
@@ -710,7 +710,7 @@ struct BackendSessions<'a> {
     max_connections: u32,
     /// The connection the upload is using.
     current: crate::backend::Connected,
-    /// Closed connections, kept alive so their helper child processes outlive the link.
+    /// Connections the upload has closed; each one's helper process is already terminated.
     previous: Vec<crate::backend::Connected>,
 }
 
