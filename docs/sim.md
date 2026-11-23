@@ -24,8 +24,9 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   AES-GCM) and answers every encrypted request with an encrypted reply. 01/07 and 01/08 refuse a
   plaintext request with `0x7F = 0x000186AA`, like the real watch.
 - **Areas.** Capabilities (`01/02`, `01/03`, `01/37`), device (`01/07`, `01/08`, `01/31`, `01/35`,
-  `01/3D`, the experiment-only `01/05`, which is answered with the instant it was given, and the
-  experiment-only `01/3E`/`01/3F`, answered with the generic OK result), activity (`07/03`, `07/0A`,
+  `01/3D`, the experiment-only `01/05`, which is answered with the instant it was given, the
+  experiment-only `01/3E`/`01/3F`, answered with the generic OK result, and the watch-initiated
+  `01/10` request the main-device model sends), activity (`07/03`, `07/0A`,
   `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
   `17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and
   alarms, watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
@@ -74,8 +75,19 @@ arming it changes the watch in three ways:
 - **Bits.** `MainDeviceModel::FIT4` adds expanded bits 109 and 182 to `01/37`, so a client may send
   the two declarations. `without_multi_device()` / `without_reverse_capabilities()` drop one gate,
   which is how a test proves each step is independent.
-- **Policy.** The watch accepts `01/3f` and `01/3e` (and answers both with `RESULT_OK`) only while
-  the model is armed. Without it they are policy violations like any other unlisted command.
+- **Policy.** The watch accepts `01/3f`, `01/3e` and the host's `01/10` answer (and answers the two
+  declarations with `RESULT_OK`) only while the model is armed. Without it they are policy
+  violations like any other unlisted command.
+- **Phone info.** A `01/3e` with relationship `1` is followed in the same batch by `37/01`, a
+  watch-initiated `01/10` request listing `PHONE_INFO_TAGS` and `37/02`, like the live run of
+  2026-11-23. The host's `01/10` answer gets no reply, exactly like `GetPhoneInfoRequest`'s
+  `addToResponse = false`; `SimWatch::phone_info_answer()` reports the plaintext body it received.
+  `with_phone_info_ack()` sends the ack form instead (the host must stay silent) and
+  `without_phone_info()` sends nothing.
+- **Phone-info deadline.** After a tag request the watch tolerates `phone_info_grace` host messages
+  (default `1`: the command already in flight when the request arrived) and ends the connection
+  (`with_phone_info_grace(n)` changes the count) when none of them was the `01/10` answer. A
+  synchronous engine has no clock, so this counts messages instead of the live grace period.
 - **Session window.** `with_upload_window(bytes)` ends an upload connection after that many accepted
   `28/06` bytes — the same plaintext `28/06` cut-off burst as `UploadCutoff::AfterBytes` — unless a
   `01/3e` with relationship `1` arrived on that connection first. The synchronous engine has no

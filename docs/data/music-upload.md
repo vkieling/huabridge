@@ -305,12 +305,18 @@ completed upload); any other outcome means the step was not the reason. See
 The second approved experiment (2026-11-23) sends Gadgetbridge's `01/3f` reverse capabilities and
 `01/3e` set-up device status with relationship `1` ("main device") after capability discovery and
 before `28/02`. It is the other candidate for the cut: the Fit 4 advertises the two gates (expanded
-bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. Both
-commands and their replies are allowed only through
-`huawei_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent. Read
-`main-device step=01/3f ok=true` and `main-device step=01/3e ok=true` after the discovery lines,
-then `28/02`. See [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device
-declaration (experiment, user-approved 2026-11-23)".
+bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. The
+declaration and the follow-up exchange it triggers are allowed only through
+`huawei_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent.
+
+The first traced run (2026-11-23) answered `01/3f` but **never answered `01/3e`**: the declaration
+is fire-and-forget, and 60 ms later the watch started treating the Mac as its phone (`37/01`, a
+watch-initiated `01/10` phone-info request, `37/02`). That run was lost to the old step timeout, so
+`01/3e` is now sent without waiting and `01/10` is answered from inside the upload loop. Read
+`main-device step=01/3f ok=true`, `main-device step=01/3e sent (no reply expected)` and
+`phone-info answered tags=8` after the discovery lines, then `28/02`. See
+[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
+user-approved 2026-11-23)", and `docs/data/fit4-observed.md` quirk 11.
 
 ### Observed on 2026-11-23 (resume build, same file)
 

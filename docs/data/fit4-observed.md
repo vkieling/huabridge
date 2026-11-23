@@ -92,7 +92,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`, see
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration
    (experiment, user-approved 2026-11-23)"). Either experiment may be on alone; both together send
-   the configure step first.
+   the configure step first. The one traced upload with the declaration (2026-11-23) is quirk 11.
 9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
    both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
    reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an
@@ -111,3 +111,24 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     Mac's token, or whether the phone's reconnect evicts the Mac on its own; the account-level
     coexistence question is unresolved (see the lane-SP report and `docs/fit4-connection-flow.md`,
     "Open points").
+
+11. **After the main-device declaration the watch treats this host as its phone (2026-11-23).**
+    One traced upload ran with `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`. `01/3F` was answered with a
+    6-byte plaintext `7f` (`main-device step=01/3f ok=true code=None`). `01/3E` (relationship `1`,
+    the watch's own name) was sent at *t* and **never answered directly**: within 60 ms the watch
+    sent `37/01` (107 B), then an encrypted `01/10` (59 B, a watch-initiated `DeviceConfig.PhoneInfo`
+    request), then `37/01` (124 B) and `37/02` (110 B, a DataSync event). Waiting for a `01/3E` reply
+    was wrong: after the experiment's 5 s step timeout the channel closed the link itself
+    ("request failed; closing the channel service=1 command=62") and the upload failed with
+    "transport is closed" — the watch never had a chance to cut us. Gadgetbridge never waits either
+    (its init chain moves on after `initTimeout` = 2000 ms), so `01/3E` is fire-and-forget here and a
+    late reply, if any, is skipped like a push. The `01/10` request must be answered
+    (`AsynchronousResponse.handlePhoneInfo`); an ack-only `01/10` (`7f = 0x000186A0`) is not.
+    **Open:** whether an answered declaration keeps the session alive past 26 s; that is the
+    remaining live question of the experiment.
+
+12. **A DataSync event `37/02` follows the declaration.** The 110-byte `37/02` push arrived in the
+    same burst as the phone-info request and is not a reply to anything. Gadgetbridge only routes it
+    to `HuaweiDataSyncManager.handleEventCommandResponse`; it needs no answer. With the experiment
+    on, a main-device session skips it (`huawei_session::channel`, `is_ignorable`); the default
+    session is unchanged.
