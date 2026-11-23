@@ -580,5 +580,5 @@ These are gaps in the sources, not guessed behaviour:
 - `apps/desktop/src-tauri`: the `upload_music` command, its progress event (bytes, total, elapsed),
   the `metadataSent`/`watchFileName` fields of its result and the Diagnostics trace lines it pushes
   to the same ring a sync uses. The upload never opens a second connection afterwards; the Music
-  screen reports that the list predates the file and offers the same explicit, read-only
-  `Refresh music` action described in [`other.md`](other.md).
+  screen reports that the list predates the file until a later successful music read, and points to
+  the top bar's `Sync now`, whose standard areas include music (see [`other.md`](other.md)).

@@ -20,8 +20,7 @@ import {
 } from "../lib/connection";
 import { watchDisplayName } from "../lib/identity";
 import { keys } from "../lib/keys";
-import { startWatchReadSession } from "../lib/refresh";
-import type { WatchReadSession } from "../lib/refresh";
+import { refreshAfterWatchRead } from "../lib/refresh";
 import { useTheme } from "../lib/theme";
 import {
   BrandMark,
@@ -111,9 +110,10 @@ export function syncRequestFor(
 /**
  * Runs one sync and refreshes every screen whichever way it ends.
  *
- * The refresh sits in a `finally` on purpose: a failed or cancelled sync has still stored the areas
- * it finished, so leaving the screens as they were would show data the store no longer has. The
- * session is handed to the shell through `onSession` so the progress events feed the same throttle.
+ * The refresh sits in a `finally` on purpose: the command persists whatever it read before it
+ * resolves, and a failed, partial or cancelled run still has to show the store as it now is. The
+ * refresh runs only here, after the command resolves; the backend's per-area `done` progress events
+ * are published before it saves the report, so refreshing from them would read stale data.
  * Exported for the test; the button only adds the dialog state around it.
  */
 export async function startSyncWithRefresh(
@@ -121,16 +121,12 @@ export async function startSyncWithRefresh(
   deps: {
     queryClient: QueryClient;
     start: (request: SyncRequest) => Promise<SyncRun>;
-    onSession?: (session: WatchReadSession | null) => void;
   },
 ): Promise<SyncRun> {
-  const session = startWatchReadSession(deps.queryClient);
-  deps.onSession?.(session);
   try {
     return await deps.start(request);
   } finally {
-    deps.onSession?.(null);
-    await session.finish();
+    await refreshAfterWatchRead(deps.queryClient);
   }
 }
 
@@ -145,7 +141,6 @@ export default function AppShell() {
   const [run, setRun] = useState<SyncRun | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [session, setSession] = useState<WatchReadSession | null>(null);
 
   const connection = useQuery({
     queryKey: keys.connection,
@@ -174,14 +169,7 @@ export default function AppShell() {
     }
   }, [location.pathname, location.search, location.hash]);
 
-  useEffect(
-    () =>
-      dataSource.onSyncProgress((next) => {
-        setProgress(next);
-        session?.observe(next);
-      }),
-    [session],
-  );
+  useEffect(() => dataSource.onSyncProgress(setProgress), []);
 
   const link = connection.data;
   const now = dataSource.now();
@@ -207,7 +195,6 @@ export default function AppShell() {
       const result = await startSyncWithRefresh(request, {
         queryClient,
         start: (next) => dataSource.startSync(next),
-        onSession: (next) => setSession(next),
       });
       setRun(result);
     } catch (error) {

@@ -3,26 +3,19 @@
  * and the keys a watch read cannot change stay untouched.
  *
  * A real `QueryClient` is used with seeded queries (no observers, so an invalidation only marks the
- * data stale), exactly like the screens would hold them.
+ * data stale), exactly like the screens would hold them. The sync entry's mounted-read behavior is
+ * tested next to `startSyncWithRefresh` in `AppShell.test.tsx`.
  */
 
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
-import type {
-  AreaId,
-  AreaProgress,
-  AreaState,
-  MusicUploadResult,
-  PairOutcome,
-  SyncProgress,
-} from "../data/types";
+import type { MusicUploadResult, PairOutcome } from "../data/types";
 import { keys } from "./keys";
 import {
   NOT_WATCH_DATA_KEYS,
   refreshAfterWatchRead,
   refreshEveryQuery,
-  startWatchReadSession,
   withWatchWrite,
 } from "./refresh";
 
@@ -55,20 +48,6 @@ function seededClient(): QueryClient {
 
 function invalidated(client: QueryClient, key: readonly unknown[]): boolean {
   return client.getQueryState(key)?.isInvalidated === true;
-}
-
-function area(id: AreaId, state: AreaState): AreaProgress {
-  return { area: id, label: id, state, records: state === "done" ? 1 : null, message: null };
-}
-
-function progress(areas: AreaProgress[]): SyncProgress {
-  return {
-    id: "sync-test",
-    startedAt: "2026-11-22T16:38:00+01:00",
-    stage: "Reading",
-    areas,
-    fraction: 0.5,
-  };
 }
 
 describe("refreshAfterWatchRead", () => {
@@ -172,62 +151,5 @@ describe("withWatchWrite", () => {
       }),
     ).rejects.toThrow("The watch stopped answering");
     expect(SCREEN_KEYS.some((key) => invalidated(client, key))).toBe(false);
-  });
-});
-
-describe("startWatchReadSession", () => {
-  it("does not refresh while an area is still reading", () => {
-    const client = seededClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const clock = 1_000;
-    const session = startWatchReadSession(client, { intervalMs: 1_000, now: () => clock });
-
-    session.observe(progress([area("activity", "running")]));
-    session.observe(progress([area("activity", "pending")]));
-
-    expect(invalidate).not.toHaveBeenCalled();
-  });
-
-  it("refreshes once for a burst of finished areas and again on finish", async () => {
-    const client = seededClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    let clock = 1_000;
-    const session = startWatchReadSession(client, { intervalMs: 1_000, now: () => clock });
-
-    session.observe(progress([area("activity", "running")]));
-    session.observe(progress([area("activity", "done")]));
-    clock += 120;
-    session.observe(progress([area("activity", "done"), area("sleep", "running")]));
-    session.observe(progress([area("activity", "done"), area("sleep", "done")]));
-    clock += 200;
-    session.observe(progress([area("activity", "done"), area("sleep", "done"), area("music", "done")]));
-
-    expect(invalidate).toHaveBeenCalledTimes(1);
-
-    clock += 1_000;
-    session.observe(
-      progress([
-        area("activity", "done"),
-        area("sleep", "done"),
-        area("music", "done"),
-        area("workouts", "done"),
-      ]),
-    );
-    expect(invalidate).toHaveBeenCalledTimes(2);
-
-    await session.finish();
-    expect(invalidate).toHaveBeenCalledTimes(3);
-  });
-
-  it("refreshes on finish even when no area ever finished", async () => {
-    const client = seededClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const session = startWatchReadSession(client);
-
-    session.observe(progress([area("activity", "failed")]));
-    await session.finish();
-
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidated(client, keys.music)).toBe(true);
   });
 });

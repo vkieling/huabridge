@@ -279,12 +279,14 @@ describe("Connect preflight", () => {
 });
 
 describe("Connect first sync", () => {
-  it("reads workouts and files as part of the first sync", () => {
+  it("reads music, workouts and files as part of the first sync", () => {
     expect(FIRST_SYNC_AREAS).toEqual(DEFAULT_SYNC_AREAS);
     expect(FIRST_SYNC_AREAS).toContain("device");
     expect(FIRST_SYNC_AREAS).toContain("activity");
     expect(FIRST_SYNC_AREAS).toContain("sleep");
     expect(FIRST_SYNC_AREAS).toContain("workouts");
+    // Music is read by the standard sync, so the Music screen has no scoped refresh of its own.
+    expect(FIRST_SYNC_AREAS).toContain("music");
     // The TruSleep dictionary only arrives with the files area.
     expect(FIRST_SYNC_AREAS).toContain("files");
   });
