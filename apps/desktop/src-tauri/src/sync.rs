@@ -320,7 +320,7 @@ pub async fn start_sync(
         .iter()
         .filter(|area| area.state == AreaState::Failed)
         .count();
-    let ok = !persistence_failed && failed_areas == 0;
+    let ok = run_is_ok(persistence_failed, &areas);
     let run = SyncRun {
         id: run_id,
         started_at,
@@ -375,6 +375,14 @@ pub async fn start_sync(
     observer.connection(&final_connection);
     state.finish_sync();
     Ok(run)
+}
+
+/// A run succeeds when the store accepted the report and no area failed.
+///
+/// A skipped area is a settled read, not a failure: `fetch` uses it for an unsupported area such as
+/// music on a watch that does not advertise `0x25`, and the rest of the run continues.
+fn run_is_ok(persistence_failed: bool, areas: &[AreaProgress]) -> bool {
+    !persistence_failed && areas.iter().all(|area| area.state != AreaState::Failed)
 }
 
 /// The phase and sentence one finished sync ends with.
@@ -950,6 +958,41 @@ mod tests {
             area(&done, Area::Sleep).message,
             None,
             "a finished area drops its progress line"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_music_area_is_skipped_without_failing_the_run() {
+        let (state, records, message) =
+            outcome_summary(&AreaOutcome::Skipped("service 0x25/0x10".to_owned()));
+        assert_eq!(state, AreaState::Skipped);
+        assert_eq!(records, 0);
+        assert_eq!(message.as_deref(), Some("service 0x25/0x10"));
+
+        let areas = vec![
+            AreaProgress {
+                area: Area::Device.name().to_owned(),
+                label: "Device".to_owned(),
+                state: AreaState::Done,
+                records: Some(1),
+                message: None,
+            },
+            AreaProgress {
+                area: Area::Music.name().to_owned(),
+                label: "Music".to_owned(),
+                state,
+                records: Some(records),
+                message,
+            },
+        ];
+
+        assert!(
+            run_is_ok(false, &areas),
+            "a skipped music area is not a failure"
+        );
+        assert!(
+            !run_is_ok(true, &areas),
+            "a rejected store still fails the run"
         );
     }
 

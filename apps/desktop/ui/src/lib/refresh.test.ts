@@ -2,12 +2,12 @@
  * The shared refresh path: a read, an upload or a pairing leaves every watch-derived screen stale,
  * and the keys a watch read cannot change stay untouched.
  *
- * A real `QueryClient` is used. The sync tests mount a real `QueryObserver`, because that is the
- * piece that decides whether a screen showing cached data receives the post-save snapshot or
- * reuses a read that started before the save.
+ * A real `QueryClient` is used with seeded queries (no observers, so an invalidation only marks the
+ * data stale), exactly like the screens would hold them. The sync entry's mounted-read behavior is
+ * tested next to `startSyncWithRefresh` in `AppShell.test.tsx`.
  */
 
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import type { MusicUploadResult, PairOutcome } from "../data/types";
@@ -16,7 +16,6 @@ import {
   NOT_WATCH_DATA_KEYS,
   refreshAfterWatchRead,
   refreshEveryQuery,
-  startWatchReadSession,
   withWatchWrite,
 } from "./refresh";
 
@@ -49,14 +48,6 @@ function seededClient(): QueryClient {
 
 function invalidated(client: QueryClient, key: readonly unknown[]): boolean {
   return client.getQueryState(key)?.isInvalidated === true;
-}
-
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  const box: { resolve?: (value: T) => void } = {};
-  const promise = new Promise<T>((resolve) => {
-    box.resolve = resolve;
-  });
-  return { promise, resolve: (value) => box.resolve?.(value) };
 }
 
 describe("refreshAfterWatchRead", () => {
@@ -160,87 +151,5 @@ describe("withWatchWrite", () => {
       }),
     ).rejects.toThrow("The watch stopped answering");
     expect(SCREEN_KEYS.some((key) => invalidated(client, key))).toBe(false);
-  });
-});
-
-describe("startWatchReadSession", () => {
-  it("marks inactive watch queries stale and leaves the demo switch alone", async () => {
-    const client = seededClient();
-    const session = startWatchReadSession(client);
-
-    await session.finish();
-
-    expect(invalidated(client, keys.music)).toBe(true);
-    expect(invalidated(client, keys.workouts)).toBe(true);
-    expect(invalidated(client, keys.demo)).toBe(false);
-  });
-
-  it("does not reuse a read that started before the sync saved its report", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    const oldSnapshot = { tracks: ["old"] };
-    client.setQueryData(keys.music, oldSnapshot);
-    const pending = deferred<{ tracks: string[] }>();
-    let reads = 0;
-    const queryFn = () => {
-      reads += 1;
-      return reads === 1 ? pending.promise : Promise.resolve({ tracks: ["new"] });
-    };
-    const observer = new QueryObserver(client, {
-      queryKey: keys.music,
-      queryFn,
-      staleTime: Infinity,
-    });
-    const unsubscribe = observer.subscribe(() => {});
-
-    const query = client.getQueryCache().find({ queryKey: keys.music, exact: true });
-    expect(query).toBeDefined();
-    // An ordinary refetch that is already running when the sync command resolves: React Query
-    // would hand the next fetch this promise instead of reading the store again.
-    const beforeSave = query?.fetch(undefined, { cancelRefetch: false });
-    await Promise.resolve();
-    expect(reads).toBe(1);
-
-    const finished = startWatchReadSession(client).finish();
-    pending.resolve(oldSnapshot);
-    await Promise.allSettled([beforeSave, finished]);
-
-    expect(reads).toBe(2);
-    expect(observer.getCurrentResult().data).toEqual({ tracks: ["new"] });
-    unsubscribe();
-  });
-
-  it("keeps the last snapshot when the post-sync music read fails", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    const oldSnapshot = { tracks: ["old"] };
-    client.setQueryData(keys.music, oldSnapshot);
-    const queryFn = () => Promise.reject(new Error("the watch closed the connection"));
-    const observer = new QueryObserver(client, {
-      queryKey: keys.music,
-      queryFn,
-      staleTime: Infinity,
-    });
-    const unsubscribe = observer.subscribe(() => {});
-
-    await startWatchReadSession(client).finish();
-
-    const result = observer.getCurrentResult();
-    expect(result.isError).toBe(true);
-    expect(result.data).toEqual(oldSnapshot);
-    unsubscribe();
-  });
-
-  it("refreshes on finish even when no area ever finished", async () => {
-    const client = seededClient();
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    const session = startWatchReadSession(client);
-
-    await session.finish();
-
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidated(client, keys.music)).toBe(true);
   });
 });

@@ -2,7 +2,7 @@
  * The shell's demo marker: a persistent pill only while the simulator is the data source.
  */
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -188,6 +188,14 @@ const RUN: SyncRun = {
   note: null,
 };
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  const box: { resolve?: (value: T) => void } = {};
+  const promise = new Promise<T>((resolve) => {
+    box.resolve = resolve;
+  });
+  return { promise, resolve: (value) => box.resolve?.(value) };
+}
+
 /** A client holding the screens this bug left stale: Music and Device among them. */
 function syncClient(): QueryClient {
   const client = new QueryClient({
@@ -231,5 +239,69 @@ describe("startSyncWithRefresh", () => {
     expect(client.getQueryState(keys.music)?.isInvalidated).toBe(true);
     expect(client.getQueryState(keys.capabilities)?.isInvalidated).toBe(true);
     expect(client.getQueryState(keys.demo)?.isInvalidated).toBe(false);
+  });
+
+  it("does not reuse a read that started before the sync saved its report", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const oldSnapshot = { tracks: ["old"] };
+    client.setQueryData(keys.music, oldSnapshot);
+    const pending = deferred<{ tracks: string[] }>();
+    let reads = 0;
+    const queryFn = () => {
+      reads += 1;
+      return reads === 1 ? pending.promise : Promise.resolve({ tracks: ["new"] });
+    };
+    const observer = new QueryObserver(client, {
+      queryKey: keys.music,
+      queryFn,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+
+    const query = client.getQueryCache().find({ queryKey: keys.music, exact: true });
+    expect(query).toBeDefined();
+    // An ordinary refetch that is already running when the sync command resolves: React Query
+    // would hand the next fetch this promise instead of reading the store again.
+    const beforeSave = query?.fetch(undefined, { cancelRefetch: false });
+    await Promise.resolve();
+    expect(reads).toBe(1);
+
+    const sync = startSyncWithRefresh(REQUEST, {
+      queryClient: client,
+      start: async () => RUN,
+    });
+    pending.resolve(oldSnapshot);
+    await Promise.allSettled([beforeSave, sync]);
+
+    expect(reads).toBe(2);
+    expect(observer.getCurrentResult().data).toEqual({ tracks: ["new"] });
+    unsubscribe();
+  });
+
+  it("keeps the old music snapshot when the post-sync read fails", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const oldSnapshot = { tracks: ["old"] };
+    client.setQueryData(keys.music, oldSnapshot);
+    const queryFn = () => Promise.reject(new Error("the watch closed the connection"));
+    const observer = new QueryObserver(client, {
+      queryKey: keys.music,
+      queryFn,
+      staleTime: Infinity,
+    });
+    const unsubscribe = observer.subscribe(() => {});
+
+    await startSyncWithRefresh(REQUEST, {
+      queryClient: client,
+      start: async () => RUN,
+    });
+
+    const result = observer.getCurrentResult();
+    expect(result.isError).toBe(true);
+    expect(result.data).toEqual(oldSnapshot);
+    unsubscribe();
   });
 });

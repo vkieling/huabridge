@@ -30,7 +30,7 @@ use huawei_session::connect::{
 };
 use huawei_session::credentials::{CredentialLifecycle, PromotionEvidence};
 use huawei_session::fetch::{
-    FetchOptions, FetchWindow, NullFetchProgress, SessionOpener, fetch_areas,
+    AreaOutcome, FetchOptions, FetchWindow, NullFetchProgress, SessionOpener, fetch_areas,
 };
 use huawei_sim::Scenario;
 use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
@@ -271,16 +271,46 @@ fn the_pair_stage_names_match_the_connect_screen() {
     assert_eq!(serde_json::to_string(&PairStage::Done).unwrap(), "\"done\"");
 }
 
+const TEST_ACCOUNT: &str = "12345678901234567890";
+
+/// A file store holding the synthetic credential the default simulator expects.
+fn verified_music_store(directory: &std::path::Path) -> FileCredentialStore {
+    let store = FileCredentialStore::new(directory.join("credentials.json"));
+    let lifecycle = CredentialLifecycle::new(&store);
+    let mode = AuthenticationMode {
+        path: AuthPath::HiChain,
+        support_type: 4,
+        authentication_mode: 4,
+    };
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(huawei_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
+            TEST_ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&mode),
+        )
+        .expect("pending credential");
+    lifecycle
+        .promote_pending(
+            TEST_ACCOUNT,
+            Some(SIM_ADDRESS),
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+        )
+        .expect("verified credential");
+    store
+}
+
 /// Opens one authenticated, fetch-only session over a virtual watch with a chosen music library.
 struct MusicReadOpener {
     store: FileCredentialStore,
     account: Account,
     library: MusicLibraryModel,
+    scenario: Scenario,
 }
 
 impl SessionOpener for MusicReadOpener {
     async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
-        let config = SimConfig::for_scenario(Scenario::Default)
+        let config = SimConfig::for_scenario(self.scenario)
             .with_intent(Intent::Fetch(area))
             .with_music_library(self.library.clone());
         let (transport, _watch) = SimTransport::start(config).expect("start the virtual watch");
@@ -300,31 +330,8 @@ impl SessionOpener for MusicReadOpener {
 /// the real session reader and `persist_report`, not through a hand-written cache document.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
-    const ACCOUNT: &str = "12345678901234567890";
-
     let directory = tempfile::tempdir().expect("temp dir");
-    let store = FileCredentialStore::new(directory.path().join("credentials.json"));
-    let lifecycle = CredentialLifecycle::new(&store);
-    let mode = AuthenticationMode {
-        path: AuthPath::HiChain,
-        support_type: 4,
-        authentication_mode: 4,
-    };
-    lifecycle
-        .begin_registration(
-            &AuthToken::new(huawei_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
-            ACCOUNT,
-            Some(SIM_ADDRESS),
-            Some(&mode),
-        )
-        .expect("pending credential");
-    lifecycle
-        .promote_pending(
-            ACCOUNT,
-            Some(SIM_ADDRESS),
-            PromotionEvidence::ClassicHiChainBindProofsVerified,
-        )
-        .expect("verified credential");
+    let store = verified_music_store(directory.path());
 
     let library_model = MusicLibraryModel {
         frame_count: 1,
@@ -351,8 +358,9 @@ async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
     };
     let mut opener = MusicReadOpener {
         store,
-        account: Account::new(ACCOUNT).expect("valid account id"),
+        account: Account::new(TEST_ACCOUNT).expect("valid account id"),
         library: library_model,
+        scenario: Scenario::Default,
     };
 
     let now = SimConfig::default().now;
@@ -397,6 +405,35 @@ async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
         library.read_at,
         huawei_desktop_lib::time::local_iso_millis(snapshot_millis)
     );
+}
+
+/// A watch without service `0x25` must skip music, not fail the area or the run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unsupported_music_area_is_skipped_not_failed() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let store = verified_music_store(directory.path());
+    let mut opener = MusicReadOpener {
+        store,
+        account: Account::new(TEST_ACCOUNT).expect("valid account id"),
+        library: MusicLibraryModel::default(),
+        scenario: Scenario::UnknownModel,
+    };
+
+    let now = SimConfig::default().now;
+    let window = FetchWindow::new(now - chrono::Duration::days(7), now, 2_000).expect("window");
+    let options = FetchOptions::new(window).with_pause(Duration::ZERO);
+    let mut progress = NullFetchProgress;
+    let report = fetch_areas(&mut opener, &[Area::Music], &options, &mut progress).await;
+
+    match report.results.get(Area::Music.name()) {
+        Some(AreaOutcome::Skipped(reason)) => {
+            assert!(
+                reason.contains("0x25"),
+                "the skip names the missing music service: {reason}"
+            )
+        }
+        other => panic!("unsupported music must be skipped, got {other:?}"),
+    }
 }
 
 /// The UI's standard sync now includes music. This runs that area list through the real command,

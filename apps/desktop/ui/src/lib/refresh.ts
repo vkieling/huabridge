@@ -75,27 +75,3 @@ export async function withWatchWrite<T>(
   return result;
 }
 
-/**
- * What one sync reports as it runs; `finish` closes the session whatever the outcome.
- *
- * The backend publishes an area's `done` progress event as soon as the reader finishes it, but it
- * writes every area to the store only after the whole read returns (`sync.rs` persists the report
- * after `fetch_areas`). Refreshing on a progress event would therefore read the store before the
- * save, throw that result away, and can leave an in-flight pre-save read in place when the run ends.
- * The session intentionally refreshes only from [`WatchReadSession.finish`], which runs after the
- * sync command has resolved and the store has been written, including after a partial, failed or
- * cancelled run.
- */
-export interface WatchReadSession {
-  /** Refreshes every screen now. Always runs, so a failed or cancelled sync still shows what it read. */
-  finish(): Promise<void>;
-}
-
-/** Starts the post-sync refresh session for one run. */
-export function startWatchReadSession(queryClient: QueryClient): WatchReadSession {
-  return {
-    finish() {
-      return refreshAfterWatchRead(queryClient);
-    },
-  };
-}

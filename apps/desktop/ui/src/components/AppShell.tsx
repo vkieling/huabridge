@@ -20,7 +20,7 @@ import {
 } from "../lib/connection";
 import { watchDisplayName } from "../lib/identity";
 import { keys } from "../lib/keys";
-import { startWatchReadSession } from "../lib/refresh";
+import { refreshAfterWatchRead } from "../lib/refresh";
 import { useTheme } from "../lib/theme";
 import {
   BrandMark,
@@ -112,8 +112,8 @@ export function syncRequestFor(
  *
  * The refresh sits in a `finally` on purpose: the command persists whatever it read before it
  * resolves, and a failed, partial or cancelled run still has to show the store as it now is. The
- * session refreshes only here, after the command resolves; the backend's per-area `done` progress
- * events are published before it saves the report, so refreshing from them would read stale data.
+ * refresh runs only here, after the command resolves; the backend's per-area `done` progress events
+ * are published before it saves the report, so refreshing from them would read stale data.
  * Exported for the test; the button only adds the dialog state around it.
  */
 export async function startSyncWithRefresh(
@@ -123,11 +123,10 @@ export async function startSyncWithRefresh(
     start: (request: SyncRequest) => Promise<SyncRun>;
   },
 ): Promise<SyncRun> {
-  const session = startWatchReadSession(deps.queryClient);
   try {
     return await deps.start(request);
   } finally {
-    await session.finish();
+    await refreshAfterWatchRead(deps.queryClient);
   }
 }
 
