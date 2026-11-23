@@ -1,9 +1,15 @@
 /**
  * Local app preferences. Only the route-map tile toggle exists, and it is off by default because
  * loading tiles tells a third-party server where the watch recorded a route.
+ *
+ * Settings and the route panel both read and write this same `mapTiles` value, so turning tiles
+ * on at one workout is the preference the rest of the app sees. `tileUrl` names who receives the
+ * request; the default is OpenStreetMap's official raster host.
  */
 
 import { useSyncExternalStore } from "react";
+
+import { OSM_TILE_URL } from "./map-tiles";
 
 export interface Prefs {
   mapTiles: boolean;
@@ -15,7 +21,7 @@ const listeners = new Set<() => void>();
 
 const DEFAULT_PREFS: Prefs = {
   mapTiles: false,
-  tileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  tileUrl: OSM_TILE_URL,
 };
 
 function read(): Prefs {
@@ -38,7 +44,7 @@ function read(): Prefs {
 let prefs: Prefs = read();
 
 function persist(): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   for (const listener of listeners) listener();
 }
 

@@ -1,10 +1,14 @@
 /**
- * Route map on MapLibre. No tile provider is contacted by default: the style is a flat ground with
- * the route drawn from the watch's GPS track, so a workout opens without telling anyone where it
- * happened. Turning tiles on in Settings adds a raster source and a visible privacy note.
+ * Route map on MapLibre. No tile provider is contacted unless `tileUrl` is supplied: the default
+ * style is a flat ground with the route drawn from the watch's GPS track, so a workout opens
+ * without telling anyone where it happened. The route screen asks before it passes a URL here.
+ *
+ * A tile that fails to load is not retried behind the user's back: the raster layer is removed,
+ * the route stays drawn on the plain ground, and the screen offers a retry. A malformed custom
+ * URL never reaches MapLibre at all. Provider policy and CSP notes: docs/desktop-map-tiles.md.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Map as MapLibreMap, setWorkerUrl, type StyleSpecification } from "maplibre-gl";
 // Vite emits MapLibre's worker as its own chunk; without this the library looks for a relative
 // `maplibre-gl-worker.mjs` that a bundled build does not contain.
@@ -15,40 +19,64 @@ setWorkerUrl(mapWorkerUrl);
 
 import type { GeoPoint } from "../data/types";
 import { routeBounds } from "../data/derive";
-import { readCssVar } from "./charts/scale";
+import { describeTileProvider } from "../lib/map-tiles";
 import { useTheme } from "../lib/theme";
+import { RouteSketch } from "./RouteSketch";
+import { readCssVar } from "./charts/scale";
+
+const TILE_SOURCE = "tiles";
+const TILE_LAYER = "raster-tiles";
 
 export function RouteMap({
   route,
   tileUrl,
   height = 340,
   ariaLabel,
+  onTileFailure,
 }: {
   route: GeoPoint[];
+  /** Absent means route-only: no network request and no attribution control. */
   tileUrl?: string;
   height?: number;
   ariaLabel: string;
+  /** Called once when the raster layer is dropped after a tile error. */
+  onTileFailure?: () => void;
 }) {
   const container = useRef<HTMLDivElement | null>(null);
   const map = useRef<MapLibreMap | null>(null);
+  const failureCallback = useRef(onTileFailure);
   const { resolved } = useTheme();
-  const tiles = tileUrl && tileUrl.length > 0 ? tileUrl : null;
+  const requested = tileUrl && tileUrl.length > 0 ? tileUrl : null;
+  const provider = useMemo(() => (requested ? describeTileProvider(requested) : null), [requested]);
+  // A bad URL is treated as no URL, so an invalid preference cannot produce a request.
+  const tiles = requested && provider?.kind !== "invalid" ? requested : null;
+  const [failed, setFailed] = useState(false);
+  const [noCanvas, setNoCanvas] = useState(false);
+
+  useEffect(() => {
+    failureCallback.current = onTileFailure;
+  }, [onTileFailure]);
 
   useEffect(() => {
     const element = container.current;
     if (!element || route.length < 2) return;
+
+    setFailed(false);
+    setNoCanvas(false);
+
     const ground = readCssVar("--map-ground", "#e9ece6");
     const routeColor = readCssVar("--route", "#1b6c80");
+    const attribution = provider?.kind === "osm" || provider?.kind === "custom" ? provider.attribution : "";
 
     const style: StyleSpecification = {
       version: 8,
       sources: tiles
         ? {
-            tiles: {
+            [TILE_SOURCE]: {
               type: "raster",
               tiles: [tiles],
               tileSize: 256,
-              attribution: "© OpenStreetMap contributors",
+              attribution,
             },
           }
         : {},
@@ -57,9 +85,9 @@ export function RouteMap({
         ...(tiles
           ? [
               {
-                id: "raster-tiles",
+                id: TILE_LAYER,
                 type: "raster" as const,
-                source: "tiles",
+                source: TILE_SOURCE,
                 paint: { "raster-opacity": 0.82, "raster-saturation": -0.25 },
               },
             ]
@@ -67,16 +95,49 @@ export function RouteMap({
       ],
     };
 
-    const instance = new MapLibreMap({
-      container: element,
-      style,
-      attributionControl: tiles ? { compact: true } : false,
-      interactive: true,
-      center: [route[0].lon, route[0].lat],
-      zoom: 13,
-      fadeDuration: 0,
-    });
+    let instance: MapLibreMap;
+    try {
+      instance = new MapLibreMap({
+        container: element,
+        style,
+        // OSM's policy asks for attribution that is visible, not collapsed behind a toggle.
+        attributionControl: tiles ? { compact: false } : false,
+        interactive: true,
+        center: [route[0].lon, route[0].lat],
+        zoom: 13,
+        fadeDuration: 0,
+      });
+    } catch {
+      // Let the effect finish first: a synchronous state update here would cascade renders.
+      queueMicrotask(() => setNoCanvas(true));
+      return;
+    }
     map.current = instance;
+
+    const interceptExternalLink = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest("a[href]");
+      if (!anchor) return;
+      event.preventDefault();
+      window.open(anchor.getAttribute("href") ?? "", "_blank", "noopener,noreferrer");
+    };
+    element.addEventListener("click", interceptExternalLink);
+
+    let tileErrorSeen = false;
+    instance.on("error", () => {
+      if (!tiles || tileErrorSeen) return;
+      tileErrorSeen = true;
+      setFailed(true);
+      failureCallback.current?.();
+      // Drop the source so MapLibre stops asking for tiles behind the fallback.
+      try {
+        if (instance.getLayer(TILE_LAYER)) instance.removeLayer(TILE_LAYER);
+        if (instance.getSource(TILE_SOURCE)) instance.removeSource(TILE_SOURCE);
+      } catch {
+        // The map may already be tearing down; the sketch and route line remain.
+      }
+    });
 
     instance.on("load", () => {
       instance.addSource("route", {
@@ -128,11 +189,24 @@ export function RouteMap({
     });
 
     return () => {
+      element.removeEventListener("click", interceptExternalLink);
       instance.remove();
       map.current = null;
     };
     // A theme change rebuilds the style's ground colour; tiles changes rebuild the source.
-  }, [route, tiles, resolved]);
+    // The failure callback is read through a ref so an inline parent callback cannot rebuild the map.
+  }, [route, tiles, provider, resolved]);
+
+  let legend = "Route · drawn from the track, no tiles loaded";
+  if (route.length >= 2) {
+    if (noCanvas) {
+      legend = "Route · no map canvas, drawn from the track";
+    } else if (failed) {
+      legend = "Route · tiles did not load, drawn from the track";
+    } else if (tiles) {
+      legend = provider?.kind === "osm" ? "Route · OpenStreetMap tiles" : `Route · tiles from ${provider?.host ?? "a custom server"}`;
+    }
+  }
 
   return (
     <div className="map" style={{ height }} role="img" aria-label={ariaLabel}>
@@ -141,45 +215,9 @@ export function RouteMap({
       {route.length >= 2 ? (
         <div className="map-legend">
           <span className="swatch" aria-hidden />
-          <span>{tiles ? "Route · map tiles on" : "Route · drawn from the track, no tiles loaded"}</span>
+          <span>{legend}</span>
         </div>
       ) : null}
     </div>
-  );
-}
-
-/**
- * The track drawn straight into the panel, under the map. A viewer without WebGL (or a headless
- * screenshot) still sees the route; a working MapLibre canvas covers this with the same shape.
- */
-function RouteSketch({ route }: { route: GeoPoint[] }) {
-  if (route.length < 2) return null;
-  const lats = route.map((point) => point.lat);
-  const lons = route.map((point) => point.lon);
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const minLon = Math.min(...lons);
-  const maxLon = Math.max(...lons);
-  const spanLat = Math.max(0.0001, maxLat - minLat);
-  const spanLon = Math.max(0.0001, maxLon - minLon);
-  const span = Math.max(spanLat, spanLon);
-  const project = (point: GeoPoint): [number, number] => [
-    8 + ((point.lon - minLon) / span) * 84,
-    6 + ((maxLat - point.lat) / span) * 28,
-  ];
-  const path = route.map((point, index) => `${index === 0 ? "M" : "L"}${project(point)[0].toFixed(2)},${project(point)[1].toFixed(2)}`).join(" ");
-  const start = project(route[0]);
-  const end = project(route[route.length - 1]);
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 100 40"
-      preserveAspectRatio="xMidYMid meet"
-      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
-    >
-      <path d={path} fill="none" style={{ stroke: "var(--route)", strokeWidth: 0.35, strokeLinejoin: "round", strokeLinecap: "round" }} />
-      <circle cx={start[0]} cy={start[1]} r={0.6} style={{ fill: "var(--route)" }} />
-      <circle cx={end[0]} cy={end[1]} r={0.6} style={{ fill: "var(--surface)", stroke: "var(--route)", strokeWidth: 0.25 }} />
-    </svg>
   );
 }
