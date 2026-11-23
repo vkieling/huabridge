@@ -178,6 +178,10 @@ struct SimSessions {
     experiment_datasync_reply: DataSyncReply,
     /// Arms the simulator's repeated `37/01` config request on every virtual watch.
     datasync_config: Option<DataSyncConfigModel>,
+    /// Runs the approved account submission on every upload connection.
+    experiment_account: bool,
+    /// Runs the approved Gadgetbridge init queue on every upload connection.
+    experiment_gb_init: bool,
 }
 
 impl SimSessions {
@@ -194,6 +198,8 @@ impl SimSessions {
             main_device: None,
             experiment_datasync_reply: DataSyncReply::Off,
             datasync_config: None,
+            experiment_account: false,
+            experiment_gb_init: false,
         }
     }
 
@@ -228,6 +234,18 @@ impl SimSessions {
         self
     }
 
+    /// Runs the approved account submission on every upload connection.
+    fn with_experiment_account(mut self, account: bool) -> Self {
+        self.experiment_account = account;
+        self
+    }
+
+    /// Runs the approved Gadgetbridge init queue on every upload connection.
+    fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
+        self.experiment_gb_init = gb_init;
+        self
+    }
+
     fn stalling(config: SimConfig) -> Self {
         Self {
             stall_after_a_chunk: true,
@@ -256,6 +274,12 @@ impl UploadSessions for SimSessions {
         if let Some(model) = self.datasync_config {
             config = config.with_datasync_config(model);
         }
+        if self.experiment_account {
+            config = config.with_experiment_account(true);
+        }
+        if self.experiment_gb_init {
+            config = config.with_experiment_gb_init(true);
+        }
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         let session = if self.stall_after_a_chunk {
             connect_with(
@@ -266,7 +290,9 @@ impl UploadSessions for SimSessions {
                 upload_connect_options()
                     .with_experiment_configure(self.experiment_configure)
                     .with_experiment_main_device(self.experiment_main_device)
-                    .with_experiment_datasync_reply(self.experiment_datasync_reply),
+                    .with_experiment_datasync_reply(self.experiment_datasync_reply)
+                    .with_experiment_account(self.experiment_account)
+                    .with_experiment_gb_init(self.experiment_gb_init),
             )
             .await?
         } else {
@@ -278,7 +304,9 @@ impl UploadSessions for SimSessions {
                 upload_connect_options()
                     .with_experiment_configure(self.experiment_configure)
                     .with_experiment_main_device(self.experiment_main_device)
-                    .with_experiment_datasync_reply(self.experiment_datasync_reply),
+                    .with_experiment_datasync_reply(self.experiment_datasync_reply)
+                    .with_experiment_account(self.experiment_account)
+                    .with_experiment_gb_init(self.experiment_gb_init),
             )
             .await?
         };
@@ -1271,4 +1299,25 @@ async fn with_the_datasync_switch_off_the_upload_is_cut_at_the_third_copy() {
     assert!(watch.datasync_answers().is_empty());
     assert!(watch.is_closed());
     assert!(watch.uploaded_music().is_none(), "no file was stored");
+}
+
+/// An upload with both new switches on still transfers the whole file on one connection.
+#[tokio::test]
+async fn an_upload_with_the_gadgetbridge_init_experiment_still_round_trips() {
+    let file = track();
+    let metadata = metadata();
+    let sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_experiment_account(true)
+    .with_experiment_gb_init(true);
+    let (outcome, _events, connections, uploaded) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
+    let outcome = outcome.expect("the upload still finishes with the init queue on");
+
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(outcome.connections, 1);
+    assert_eq!(connections, 1);
+    let uploaded = uploaded.expect("the watch stored the track");
+    assert_eq!(uploaded.bytes, file);
 }

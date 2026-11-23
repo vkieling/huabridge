@@ -24,7 +24,9 @@ use crate::{Responder, SimContext};
 /// main-device experiment's set-up device status and reverse capabilities ("Main-device
 /// declaration (experiment, user-approved 2026-11-23)"). The engine's policy gate decides whether
 /// they may arrive at all.
-const COMMANDS: [u8; 8] = [0x05, 0x07, 0x08, 0x31, 0x35, 0x3d, 0x3e, 0x3f];
+const COMMANDS: [u8; 12] = [
+    0x05, 0x07, 0x08, 0x12, 0x1d, 0x21, 0x30, 0x31, 0x35, 0x3d, 0x3e, 0x3f,
+];
 
 /// `01/31` settings bitmap: new TruSleep sync, new RRI sync and new GPS sync.
 const SETTING_FLAGS: u8 = 0x02 | 0x04 | 0x08;
@@ -61,6 +63,16 @@ impl Responder for DeviceResponder {
             0x31 => self.setting_related(),
             0x3d => wear_status(),
             0x35 => connect_status(),
+            // Gadgetbridge's init-queue reads and the agreement write. The real watch's replies
+            // are not decoded by Gadgetbridge either, so the virtual watch answers minimally:
+            // a generic OK for the activity type, the default switch and the agreement, and the
+            // two-byte DND/lift type the response parser reads.
+            0x12 | 0x21 | 0x30 => error_reply(request, RESULT_OK),
+            0x1d => Message::new(
+                0x01,
+                0x1d,
+                Tlv::encode(&[TlvField::new(0x01, [0x00, 0x00])]),
+            ),
             // The main-device experiment's two declarations: the live watch's reply was never
             // captured, so the virtual watch answers the generic OK and the client only logs it.
             0x3e | 0x3f => error_reply(request, RESULT_OK),

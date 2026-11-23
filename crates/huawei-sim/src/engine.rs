@@ -552,6 +552,23 @@ pub struct SimConfig {
     /// Models the repeated `37/01` DataSync config request (`docs/sim.md`,
     /// [`DataSyncConfigModel`]); `None` sends none.
     pub datasync_config: Option<DataSyncConfigModel>,
+    /// Accepts the account experiment's `1a/05` on a non-pair connection.
+    ///
+    /// Off by default, like the client switch: a virtual watch that is not part of the experiment
+    /// records the command as a policy violation and closes the link.
+    /// `docs/fit4-connection-flow.md`, "Account submission experiment".
+    pub experiment_account: bool,
+    /// Accepts the Gadgetbridge init-queue experiment's steps.
+    ///
+    /// Off by default, like the client switch: a virtual watch that is not part of the experiment
+    /// records every step as a policy violation and closes the link.
+    /// `docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment".
+    pub experiment_gb_init: bool,
+    /// One session command the virtual watch never answers, so a client step times out.
+    ///
+    /// Models the Fit 4 ignoring a request it does not implement (Gadgetbridge's init chain moves
+    /// on after `initTimeout`). `None` answers everything, the default.
+    pub ignore_command: Option<(u8, u8)>,
 }
 
 impl Default for SimConfig {
@@ -571,6 +588,9 @@ impl Default for SimConfig {
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
+            experiment_account: false,
+            experiment_gb_init: false,
+            ignore_command: None,
         }
     }
 }
@@ -593,6 +613,9 @@ impl std::fmt::Debug for SimConfig {
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
+            .field("experiment_account", &self.experiment_account)
+            .field("experiment_gb_init", &self.experiment_gb_init)
+            .field("ignore_command", &self.ignore_command)
             .finish()
     }
 }
@@ -648,6 +671,27 @@ impl SimConfig {
     #[must_use]
     pub fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
         self.datasync_config = Some(model);
+        self
+    }
+
+    /// Accepts the account experiment's `1a/05` (see [`SimConfig::experiment_account`]).
+    #[must_use]
+    pub fn with_experiment_account(mut self, account: bool) -> Self {
+        self.experiment_account = account;
+        self
+    }
+
+    /// Accepts the Gadgetbridge init-queue experiment (see [`SimConfig::experiment_gb_init`]).
+    #[must_use]
+    pub fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
+        self.experiment_gb_init = gb_init;
+        self
+    }
+
+    /// Makes the virtual watch ignore one command (see [`SimConfig::ignore_command`]).
+    #[must_use]
+    pub fn without_answer(mut self, service: u8, command: u8) -> Self {
+        self.ignore_command = Some((service, command));
         self
     }
 
@@ -1125,6 +1169,12 @@ impl SimWatch {
         if self.config.datasync_config.is_some() {
             experiment = experiment.with(policy::Experiment::DATASYNC_REPLY);
         }
+        if self.config.experiment_account {
+            experiment = experiment.with(policy::Experiment::ACCOUNT);
+        }
+        if self.config.experiment_gb_init {
+            experiment = experiment.with(policy::Experiment::GB_INIT);
+        }
         match self.config.intent {
             Some(intent) => {
                 policy::is_allowed_with(intent, service, command, direction, experiment)
@@ -1228,7 +1278,12 @@ impl SimWatch {
             }
             self.declaration = Some(Declaration { relationship, name });
         }
-        let mut replies = self.answer(&message);
+        let mut replies = if self.config.ignore_command == Some((message.service, message.command))
+        {
+            Vec::new()
+        } else {
+            self.answer(&message)
+        };
         self.note_datasync_answer(&message);
         self.request_phone_info(&message, &mut replies);
         let close = self.apply_drop_mid_file(&message, &mut replies)

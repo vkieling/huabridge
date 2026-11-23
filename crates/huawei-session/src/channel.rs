@@ -20,7 +20,12 @@
 //!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
 //! - A main-device experiment session answers a watch-initiated `01/10` phone-info request from
 //!   inside a wait ([`Channel::answer_watch_request`]); the answer is never the reply the caller
-//!   awaits, and it works for [`Channel::request`] and [`Channel::read_message`] alike.
+//!   awaits, and it works for [`Channel::request`] and [`Channel::read_message`] alike. The
+//!   Gadgetbridge-init experiment carries the same declaration, so it answers and skips the same
+//!   messages.
+//! - [`Channel::try_request`] and [`EncryptedChannel::try_request`] are the experiments' variant
+//!   of a request: a failure (a step timeout in particular) does not close the channel, because
+//!   Gadgetbridge's init chain moves on after `initTimeout` and keeps the link up.
 //! - Every watch-initiated `37/01` DataSync config request is decoded and traced (package names,
 //!   config ids, actions and data lengths only). With the user-approved
 //!   [`policy::Experiment::DATASYNC_REPLY`] experiment the same hook answers it, as Gadgetbridge
@@ -505,6 +510,21 @@ impl Channel {
         }
         result
     }
+    /// Sends one request and waits for its reply, without closing the channel on failure.
+    ///
+    /// The user-approved experiments that mirror Gadgetbridge's init queue need a step that can
+    /// time out and let the connection continue: Gadgetbridge's chain moves on after its 2 s
+    /// `initTimeout` (`HuaweiSupportProvider.java:256`) instead of dropping the link. A transport
+    /// or frame error is returned as-is; the next command then fails on its own if the link is
+    /// really gone.
+    ///
+    /// # Errors
+    ///
+    /// Every [`ChannelError`] the request can produce; the channel stays open.
+    pub async fn try_request(&mut self, request: Request<'_>) -> Result<Message, ChannelError> {
+        self.request_inner(request).await
+    }
+
     /// Writes one command without waiting for a reply.
     ///
     /// Port of `HuaweiCommandSession.send`; the file downloader's "reply" is a burst of
@@ -590,7 +610,8 @@ impl Channel {
         {
             return self.handle_datasync_config(message, deadline).await;
         }
-        if !self.experiment.contains(policy::Experiment::MAIN_DEVICE)
+        if !(self.experiment.contains(policy::Experiment::MAIN_DEVICE)
+            || self.experiment.contains(policy::Experiment::GB_INIT))
             || message.service != device_codec::SERVICE
             || message.command != device_codec::PHONE_INFO_COMMAND
         {
@@ -832,10 +853,13 @@ impl Channel {
     /// The always-ignorable list is [`policy::IGNORABLE_UNSOLICITED`]. A main-device session also
     /// skips the two messages the 2026-11-23 live run saw follow `01/3e`: a late `01/3e` reply
     /// (the declaration is fire-and-forget) and the DataSync event push `37/02`, which Gadgetbridge
-    /// only routes to its callbacks (`AsynchronousResponse.java:816-821`).
+    /// only routes to its callbacks (`AsynchronousResponse.java:816-821`). The Gadgetbridge-init
+    /// experiment sends the same declaration, so it skips them too.
     fn is_ignorable(&self, message: &Message) -> bool {
+        let declared = self.experiment.contains(policy::Experiment::MAIN_DEVICE)
+            || self.experiment.contains(policy::Experiment::GB_INIT);
         policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
-            || (self.experiment.contains(policy::Experiment::MAIN_DEVICE)
+            || (declared
                 && matches!(
                     (message.service, message.command),
                     (
@@ -1099,6 +1123,34 @@ impl EncryptedChannel {
         &mut self,
         request: EncryptedRequest<'_>,
     ) -> Result<Message, ChannelError> {
+        let result = self.send_encrypted_request(request).await;
+        if result.is_err() {
+            self.wire.close().await;
+        }
+        result
+    }
+
+    /// Sends one request and returns the decrypted reply, without closing the channel on failure.
+    ///
+    /// Port of the same `HuaweiDataChannel.request` as [`Self::request`]; the experiments that
+    /// mirror Gadgetbridge's init queue use it so a step that times out leaves the connection
+    /// usable, exactly as Gadgetbridge's chain does after `initTimeout`
+    /// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment").
+    ///
+    /// # Errors
+    ///
+    /// Every [`ChannelError`]; the channel stays open.
+    pub async fn try_request(
+        &mut self,
+        request: EncryptedRequest<'_>,
+    ) -> Result<Message, ChannelError> {
+        self.send_encrypted_request(request).await
+    }
+
+    async fn send_encrypted_request(
+        &mut self,
+        request: EncryptedRequest<'_>,
+    ) -> Result<Message, ChannelError> {
         let timeout = request.timeout.unwrap_or(self.request_timeout);
         let mut deadline = Instant::now() + timeout;
         if let Some(overall) = request.overall_deadline {
@@ -1122,13 +1174,12 @@ impl EncryptedChannel {
             wire_request = wire_request.ignore_unsolicited();
         }
 
-        let response = self.wire.request(wire_request).await?;
+        let response = self.wire.try_request(wire_request).await?;
         if is_encrypted_envelope(&response.payload) {
             let plaintext = self.envelope.open(&response.payload)?;
             return Ok(Message::new(response.service, response.command, plaintext));
         }
         if request.require_encryption {
-            self.wire.close().await;
             return Err(ChannelError::MissingEncryption);
         }
         Ok(response)
@@ -1397,6 +1448,38 @@ mod tests {
             Err(ChannelError::Timeout)
         );
         assert!(channel.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_step_that_times_out_keeps_the_channel_open_for_the_next_command() {
+        // Gadgetbridge's init chain moves on after `initTimeout`; the experiments' step request
+        // must not close the link the way an ordinary request does.
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_millis(50), Intent::Pair);
+        let payload = link_request();
+        assert_eq!(
+            channel
+                .try_request(Request::new(0x01, 0x02, &payload))
+                .await
+                .map(|_| ()),
+            Err(ChannelError::Timeout)
+        );
+        assert!(!channel.is_closed(), "a timed-out step leaves the link up");
+
+        // The next command still works (and a late reply to the first is skipped as a push).
+        let responder = async move {
+            let _ = watch.read().await.expect("second request");
+            let reply = Message::new(0x01, 0x37, vec![0x01, 0x01, 0x01]);
+            for frame in encode_frames(&reply, 244).expect("encode") {
+                watch.write(&frame).await.expect("reply");
+            }
+        };
+        let (response, ()) = tokio::join!(
+            channel.try_request(Request::new(0x01, 0x37, &payload)),
+            responder
+        );
+        assert_eq!(response.expect("second reply").command, 0x37);
+        assert!(!channel.is_closed());
     }
 
     #[tokio::test]

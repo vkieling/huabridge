@@ -590,6 +590,12 @@ pub const NOTIFICATIONS_SERVICE: u8 = 0x02;
 /// Command id of the `02/05` notification-capabilities read (`GetNotificationCapabilitiesRequest`).
 pub const NOTIFICATION_CAPABILITIES_COMMAND: u8 = 0x05;
 
+/// Command id of the `02/01` notification alert (`HuaweiState.supportsNotificationAlert`).
+///
+/// Not a request of its own in the init queue; it is the command whose advertisement gates the
+/// `02/02` constraints read.
+pub const NOTIFICATION_ALERT_COMMAND: u8 = 0x01;
+
 /// Command id of the `02/02` notification-constraints read (`GetNotificationConstraintsRequest`).
 pub const NOTIFICATION_CONSTRAINTS_COMMAND: u8 = 0x02;
 

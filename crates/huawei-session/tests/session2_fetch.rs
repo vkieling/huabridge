@@ -376,6 +376,8 @@ struct SimOpener {
     main_device: Option<MainDeviceModel>,
     experiment_datasync_reply: DataSyncReply,
     datasync_config: Option<DataSyncConfigModel>,
+    experiment_account: bool,
+    experiment_gb_init: bool,
 }
 
 impl SimOpener {
@@ -395,6 +397,8 @@ impl SimOpener {
             main_device: None,
             experiment_datasync_reply: DataSyncReply::Off,
             datasync_config: None,
+            experiment_account: false,
+            experiment_gb_init: false,
         }
     }
 
@@ -425,6 +429,18 @@ impl SimOpener {
     /// Arms the simulator's repeated `37/01` config request on every connection.
     fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
         self.datasync_config = Some(model);
+        self
+    }
+
+    /// Runs the approved account submission on every connection.
+    fn with_experiment_account(mut self, account: bool) -> Self {
+        self.experiment_account = account;
+        self
+    }
+
+    /// Runs the approved Gadgetbridge init queue on every connection.
+    fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
+        self.experiment_gb_init = gb_init;
         self
     }
 
@@ -479,6 +495,12 @@ impl SessionOpener for SimOpener {
         if let Some(model) = self.datasync_config {
             config = config.with_datasync_config(model);
         }
+        if self.experiment_account {
+            config = config.with_experiment_account(true);
+        }
+        if self.experiment_gb_init {
+            config = config.with_experiment_gb_init(true);
+        }
         let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
         self.handles.push(watch);
         self.opened.push(area);
@@ -499,7 +521,9 @@ impl SessionOpener for SimOpener {
                 .with_timeout(self.timeout)
                 .with_experiment_configure(self.experiment_configure)
                 .with_experiment_main_device(self.experiment_main_device)
-                .with_experiment_datasync_reply(self.experiment_datasync_reply),
+                .with_experiment_datasync_reply(self.experiment_datasync_reply)
+                .with_experiment_account(self.experiment_account)
+                .with_experiment_gb_init(self.experiment_gb_init),
         )
         .await
     }
@@ -1821,4 +1845,39 @@ async fn without_the_datasync_reply_a_long_fetch_needs_many_connections() {
             .any(huawei_sim::transport::SimWatchHandle::is_closed),
         "at least one connection was cut by the watch"
     );
+}
+
+/// A fetch with both new switches on reads exactly the same data and completes.
+#[tokio::test]
+async fn a_fetch_with_the_gadgetbridge_init_experiment_still_completes() {
+    let areas = [Area::Device, Area::Activity];
+    let mut plain = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut plain,
+        &areas,
+        &options(window(7, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    let mut opener = SimOpener::new(Scenario::Default)
+        .with_experiment_account(true)
+        .with_experiment_gb_init(true);
+    let report = fetch_areas(
+        &mut opener,
+        &areas,
+        &options(window(7, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    for area in areas {
+        assert_eq!(
+            area_json(&report, area),
+            area_json(&baseline, area),
+            "the {area:?} read is unchanged by the init queue"
+        );
+    }
+    assert_no_violations(&plain);
+    assert_no_violations(&opener);
 }

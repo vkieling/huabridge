@@ -179,6 +179,10 @@ impl ExpandedCapability {
     pub const TEMPERATURE: u16 = 29;
     /// Bit 56: dual RFCOMM socket.
     pub const DUAL_SOCKET: u16 = 56;
+    /// Bit 52: OTA changelog support (`HuaweiState.supportsOTAChangelog`, the gate for `09/15`).
+    pub const OTA_CHANGELOG: u16 = 52;
+    /// Bit 142: richer dual-channel "extend" format (tags `03`/`04` of `01/3c`).
+    pub const EXTEND_SOCKET: u16 = 142;
     /// Bit 106: ECG (`files`).
     pub const ECG: u16 = 106;
     /// Bit 107: sleep apnea (`p2p`).
