@@ -199,9 +199,11 @@ fn parse_response(payload: &[u8]) -> Result<ParsedResponse, ClassicError> {
     if let Some(error_code) = body.get("errorCode").and_then(Value::as_i64)
         && error_code != 0
     {
-        return Err(ClassicError::MalformedResponse(
-            "peer returned a nonzero error code".to_owned(),
-        ));
+        // The code is a protocol status, not a secret; it is the only clue to why the watch
+        // refused the step, so keep it in the error.
+        return Err(ClassicError::MalformedResponse(format!(
+            "peer returned a nonzero error code ({error_code}, {error_code:#x})"
+        )));
     }
 
     if body.contains_key("isoSalt") {
