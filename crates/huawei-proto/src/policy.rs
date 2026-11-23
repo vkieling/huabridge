@@ -621,9 +621,12 @@ pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction
 /// with relationship `1`.
 ///
 /// This host normally sends neither. The user approved both for one experiment on 2026-11-23,
-/// and the approval overrides the read-only policy for exactly these two commands and their
-/// replies (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved
-/// 2026-11-23)").
+/// and the approval overrides the read-only policy for exactly these commands and their replies
+/// (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved
+/// 2026-11-23)"). The 2026-11-23 live run showed what follows the declaration: the watch starts
+/// treating the host as its phone and asks for phone information with a watch-initiated `01/10`
+/// (`DeviceConfig.PhoneInfo`), so the experiment also carries the `01/10` reply and the pushes
+/// that arrive with it (`37/01`, `37/02`).
 ///
 /// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
 /// [`Experiment::MAIN_DEVICE`] grants these rows.
@@ -642,6 +645,12 @@ pub const EXPERIMENT_MAIN_DEVICE: &[PolicyRow] = &[
     ),
     row(
         0x01,
+        0x10,
+        HOST,
+        "experiment 2026-11-23 (user-approved): the reply GetPhoneInfoRequest sends",
+    ),
+    row(
+        0x01,
         0x3f,
         WATCH,
         "experiment 2026-11-23 (user-approved): 01/3f reply",
@@ -650,7 +659,19 @@ pub const EXPERIMENT_MAIN_DEVICE: &[PolicyRow] = &[
         0x01,
         0x3e,
         WATCH,
-        "experiment 2026-11-23 (user-approved): 01/3e reply",
+        "experiment 2026-11-23 (user-approved): 01/3e reply, skipped when it arrives late",
+    ),
+    row(
+        0x01,
+        0x10,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): watch-initiated DeviceConfig.PhoneInfo request",
+    ),
+    row(
+        0x37,
+        0x02,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): DataSync event pushed after the declaration",
     ),
 ];
 
@@ -963,23 +984,25 @@ mod tests {
     }
 
     #[test]
-    fn the_main_device_experiment_grants_only_its_two_commands_and_their_replies() {
+    fn the_main_device_experiment_grants_only_its_own_commands() {
         let host: Vec<(u8, u8)> = EXPERIMENT_MAIN_DEVICE
             .iter()
             .filter(|row| row.direction == Direction::HostToWatch)
             .map(|row| (row.service, row.command))
             .collect();
-        assert_eq!(host, vec![(0x01, 0x3f), (0x01, 0x3e)]);
-        assert!(
-            EXPERIMENT_MAIN_DEVICE
-                .iter()
-                .filter(|row| row.direction == Direction::WatchToHost)
-                .all(|row| matches!((row.service, row.command), (0x01, 0x3e | 0x3f))),
-            "the experiment accepts only the two replies"
+        assert_eq!(host, vec![(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x10)]);
+        let watch: Vec<(u8, u8)> = EXPERIMENT_MAIN_DEVICE
+            .iter()
+            .filter(|row| row.direction == Direction::WatchToHost)
+            .map(|row| (row.service, row.command))
+            .collect();
+        assert_eq!(
+            watch,
+            vec![(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x10), (0x37, 0x02)]
         );
 
         for intent in every_intent() {
-            for command in [0x3e_u8, 0x3f] {
+            for command in [0x3e_u8, 0x3f, 0x10] {
                 for direction in [Direction::HostToWatch, Direction::WatchToHost] {
                     assert!(
                         !is_allowed_with(intent, 0x01, command, direction, Experiment::OFF),
@@ -995,6 +1018,29 @@ mod tests {
                     );
                 }
             }
+            // The DataSync event push that follows the declaration is watch-to-host only.
+            assert!(!is_allowed(intent, 0x37, 0x02, Direction::HostToWatch));
+            assert!(!is_allowed_with(
+                intent,
+                0x37,
+                0x02,
+                Direction::HostToWatch,
+                Experiment::MAIN_DEVICE
+            ));
+            assert!(!is_allowed_with(
+                intent,
+                0x37,
+                0x02,
+                Direction::WatchToHost,
+                Experiment::OFF
+            ));
+            assert!(is_allowed_with(
+                intent,
+                0x37,
+                0x02,
+                Direction::WatchToHost,
+                Experiment::MAIN_DEVICE
+            ));
             // The two experiments are independent: main-device leaves the configure rows and every
             // other device-config command exactly as the intent tables had them.
             for command in [0x05_u8, 0x07, 0x08, 0x09, 0x31] {
@@ -1012,7 +1058,13 @@ mod tests {
             }
             // Both together: each keeps its own rows.
             let both = Experiment::CONFIGURE.with(Experiment::MAIN_DEVICE);
-            for (service, command) in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x07), (0x01, 0x08)] {
+            for (service, command) in [
+                (0x01, 0x3f),
+                (0x01, 0x3e),
+                (0x01, 0x10),
+                (0x01, 0x07),
+                (0x01, 0x08),
+            ] {
                 assert!(is_allowed_with(
                     intent,
                     service,
