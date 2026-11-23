@@ -52,6 +52,8 @@ const LINK: ConnectionSnapshot = {
   detail: "",
   batteryPercent: 80,
   charging: false,
+  pairing: "paired",
+  lastSync: null,
 };
 
 const DEMO_OFF: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
