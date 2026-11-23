@@ -161,12 +161,12 @@ That is consistent with the request coming **after** the completion, once the ho
 gone; it does not prove that the window is exactly there. The sources agree that a late request is
 answerable:
 
-- `AsynchronousResponse.handleFileUpload` (`AsynchronousResponse.java:466-596`) clears the **file
-  upload** state on `28/07` (`setFileUploadInfo(null)`), but
+- `AsynchronousResponse.handleFileUpload` (`AsynchronousResponse.java:466`) clears the **file
+  upload** state on `28/07` (`setFileUploadInfo(null)`, `:539-556`), but
 - `HuaweiMusicManager.currentMusicInfo` (`HuaweiMusicManager.java:49,57-59`) is only replaced by the
   next `addUploadMusic`, so `uploadMusicInfo` (`:61-74`) still has the title and artist;
-- `handleMusicControls` (`AsynchronousResponse.java:382-388`) runs on its own and calls
-  `uploadMusicInfo` for every `25/09`, whatever the file-upload state is.
+- `handleMusicControls` (`AsynchronousResponse.java:279`) answers a `25/09` in its own branch
+  (`:382-388`) and calls `uploadMusicInfo` for every request, whatever the file-upload state is.
 
 Gadgetbridge's connection also stays open after the completion, so it answers a `25/09` that
 arrives after `28/07`. Our host closed at once, which is why the track has no metadata. The upload
