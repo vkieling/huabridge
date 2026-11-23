@@ -23,7 +23,7 @@ use super::{
     RESULT_NO_DATA, be_int, be16, be32, container, error_reply, request_tlv, session_too_long,
 };
 use crate::dataset::SimDataset;
-use crate::engine::{UploadCutoff, UploadResume, UploadResumeMode};
+use crate::engine::{MainDeviceModel, UploadCutoff, UploadResume, UploadResumeMode};
 use crate::{Responder, SimContext};
 
 /// Installed watchfaces the observed Fit 4 reported (`docs/data/fit4-observed.md`).
@@ -132,6 +132,10 @@ pub struct OtherResponder {
     cutoff: Option<UploadCutoff>,
     /// What a second `28/02` for a cut upload does, and where the bytes are kept.
     resume: Option<UploadResume>,
+    /// Main-device model: an upload window that closes unless the declaration arrived.
+    main_device_window: Option<u32>,
+    /// Set once the host sent `01/3e` with relationship `1` on this connection.
+    main_device_declared: bool,
 }
 
 /// In-flight `28` upload state.
@@ -180,6 +184,8 @@ impl OtherResponder {
             uploaded: None,
             cutoff: None,
             resume: None,
+            main_device_window: None,
+            main_device_declared: false,
         }
     }
 
@@ -193,6 +199,19 @@ impl OtherResponder {
         self.cutoff = cutoff;
         self.resume = resume;
         self
+    }
+
+    /// Arms the main-device model's upload window (see
+    /// [`MainDeviceModel`](crate::engine::MainDeviceModel)).
+    #[must_use]
+    pub fn with_main_device(mut self, main_device: Option<MainDeviceModel>) -> Self {
+        self.main_device_window = main_device.and_then(|model| model.upload_window);
+        self
+    }
+
+    /// The host declared itself the watch's main device on this connection.
+    pub fn declare_main_device(&mut self) {
+        self.main_device_declared = true;
     }
 
     /// Pushes the engine appends to the `1a/05` reply's batch.
@@ -573,6 +592,14 @@ impl OtherResponder {
         if upload.bytes.len() < upload.declared_size as usize {
             let stored = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
             let this_connection = upload.bytes.len().saturating_sub(upload.connection_start);
+            // The main-device model: a watch that treats an undeclared host as temporary ends the
+            // connection at its window. The declaration must have arrived on this connection.
+            if self.main_device_window.is_some_and(|limit| {
+                !self.main_device_declared
+                    && u32::try_from(this_connection).unwrap_or(u32::MAX) >= limit
+            }) {
+                return self.cut_off();
+            }
             if matches!(
                 self.cutoff,
                 Some(UploadCutoff::AfterBytes(limit))

@@ -76,6 +76,12 @@ impl SimWatchHandle {
         self.lock().commands_served()
     }
 
+    /// The `01/3e` main-device declaration this connection received, when the host sent one.
+    #[must_use]
+    pub fn main_device_declaration(&self) -> Option<crate::engine::Declaration> {
+        self.lock().main_device_declaration().cloned()
+    }
+
     /// Post-authentication commands the watch answered, in arrival order.
     #[must_use]
     pub fn served_commands(&self) -> Vec<(u8, u8)> {

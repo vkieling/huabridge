@@ -13,16 +13,18 @@ use std::sync::Arc;
 use huawei_proto::message::Message;
 use huawei_proto::tlv::{Tlv, TlvField};
 
-use super::{RESULT_NEEDS_ENCRYPTION, be16, error_reply, session_too_long};
+use super::{RESULT_NEEDS_ENCRYPTION, RESULT_OK, be16, error_reply, session_too_long};
 use crate::dataset::SimDataset;
 use crate::{Responder, SimContext};
 
 /// Commands the device responder owns inside service `0x01`.
 ///
 /// `0x05` is the experiment-only set-time write
-/// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"); the engine's policy gate
-/// decides whether it may arrive at all.
-const COMMANDS: [u8; 6] = [0x05, 0x07, 0x08, 0x31, 0x35, 0x3d];
+/// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"); `0x3e` and `0x3f` are the
+/// main-device experiment's set-up device status and reverse capabilities ("Main-device
+/// declaration (experiment, user-approved 2026-11-23)"). The engine's policy gate decides whether
+/// they may arrive at all.
+const COMMANDS: [u8; 8] = [0x05, 0x07, 0x08, 0x31, 0x35, 0x3d, 0x3e, 0x3f];
 
 /// `01/31` settings bitmap: new TruSleep sync, new RRI sync and new GPS sync.
 const SETTING_FLAGS: u8 = 0x02 | 0x04 | 0x08;
@@ -59,6 +61,9 @@ impl Responder for DeviceResponder {
             0x31 => self.setting_related(),
             0x3d => wear_status(),
             0x35 => connect_status(),
+            // The main-device experiment's two declarations: the live watch's reply was never
+            // captured, so the virtual watch answers the generic OK and the client only logs it.
+            0x3e | 0x3f => error_reply(request, RESULT_OK),
             _ => return None,
         };
         Some(vec![reply])
