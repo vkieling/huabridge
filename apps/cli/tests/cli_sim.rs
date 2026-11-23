@@ -813,11 +813,11 @@ fn music_upload_sends_a_track_to_the_virtual_watch() {
 }
 
 #[test]
-fn music_upload_warns_about_a_file_larger_than_one_connection() {
-    let home = TempHome::new("music-warning");
+fn music_upload_does_not_warn_about_a_large_file() {
+    let home = TempHome::new("music-large");
     home.seed_credential();
     let file = home.path().join("long_track.mp3");
-    // 860 KB: the live file's size, well above the ~450 KB one connection carried.
+    // 860 KB: the live file's size class, uploaded completely in one connection on 2026-11-23.
     let bytes: Vec<u8> = (0..860_u32 * 1024)
         .map(|index| (index % 251) as u8)
         .collect();
@@ -838,17 +838,13 @@ fn music_upload_warns_about_a_file_larger_than_one_connection() {
     assert!(output.status.success(), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("Warning: This file is 860 KB."),
-        "the soft warning must be on stderr: {stderr}"
+        !stderr.contains("Warning:"),
+        "there is no one-connection size warning any more: {stderr}"
     );
-    assert!(
-        stderr.contains("about 450 KB in one connection"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("probably not finish"), "{stderr}");
+    assert!(!stderr.contains("450 KB"), "{stderr}");
     assert!(
         stderr.contains("This writes to your watch"),
-        "the warning is not a refusal: {stderr}"
+        "the upload still announces itself: {stderr}"
     );
     let value = stdout_json(&output);
     assert_eq!(value["bytesSent"], 860 * 1024);

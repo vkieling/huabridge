@@ -5,7 +5,6 @@ import {
   MUSIC_NOT_READ,
   musicUploadProblem,
   uploadRateKbPerSecond,
-  uploadSizeWarning,
 } from "./music";
 
 function library(): MusicLibrary {
@@ -86,21 +85,11 @@ describe("uploadRateKbPerSecond", () => {
   });
 });
 
-describe("uploadSizeWarning", () => {
-  it("stays quiet at or below the one-connection estimate", () => {
-    expect(uploadSizeWarning(0)).toBeNull();
-    expect(uploadSizeWarning(450 * 1024)).toBeNull();
-  });
-
-  it("warns, but never refuses, above it", () => {
-    const warning = uploadSizeWarning(451 * 1024);
-    expect(warning).toContain("This file is 451 KB.");
-    expect(warning).toContain("about 450 KB in one connection");
-    expect(warning).toContain("probably not finish");
-    expect(warning).toContain("A shorter or lower-bitrate file is more likely to succeed.");
-  });
-
-  it("rounds the file size up like the other size texts", () => {
-    expect(uploadSizeWarning(451 * 1024 + 1)).toContain("This file is 452 KB.");
+describe("musicUploadProblem full-size files", () => {
+  it("does not refuse a full song on size alone", () => {
+    // The 880,266-byte live file uploaded in one 48.2 s connection once every connection
+    // submitted the account (`docs/data/fit4-observed.md` quirk 8).
+    expect(musicUploadProblem("track.mp3", 880_266, library())).toBeNull();
+    expect(musicUploadProblem("track.mp3", 3 * 1024 * 1024, library())).toBeNull();
   });
 });
