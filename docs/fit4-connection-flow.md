@@ -81,7 +81,7 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
     target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
   ```
 
-- Trace lines to look for, in order: `main-device step=01/3f ok=true`, `main-device step=01/3e ok=true`, then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and `ok=false` carries the reply's `7f` code as `code=Some(0x…)`. (These lines need the trace filter to include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
+- Trace lines to look for, in order: `main-device step=01/3f ok=true`, `main-device step=01/3e ok=true`, then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and a rejected reply logs `ok=false` with the reply's `7f` code in decimal as `code=Some(…)` (`code=None` means OK or no `7f`). (These lines need the trace filter to include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
 - Read the result as: the upload either completes inside one connection or is still cut at about 26 s. Completion means the missing declaration was the cause; a cut with both steps `ok=true` means it was not.
 - After the experiment, either remove the switch, make the declaration the default (with the resume/budget changes that implies), or document the outcome here; it must not stay an experiment by accident.
 
