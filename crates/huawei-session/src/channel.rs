@@ -21,6 +21,11 @@
 //! - A main-device experiment session answers a watch-initiated `01/10` phone-info request from
 //!   inside a wait ([`Channel::answer_watch_request`]); the answer is never the reply the caller
 //!   awaits, and it works for [`Channel::request`] and [`Channel::read_message`] alike.
+//! - Every watch-initiated `37/01` DataSync config request is decoded and traced (package names,
+//!   config ids, actions and data lengths only). With the user-approved
+//!   [`policy::Experiment::DATASYNC_REPLY`] experiment the same hook answers it, as Gadgetbridge
+//!   does for its feature-manager package or with the generic success acknowledgement
+//!   (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -35,7 +40,7 @@ use huawei_proto::crypto::envelope::{EnvelopeCipher, EnvelopeError, is_encrypted
 use huawei_proto::crypto::random::SecureRandom;
 use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
 use huawei_proto::message::Message;
-use huawei_proto::policy::{self, Direction, Intent};
+use huawei_proto::policy::{self, DataSyncReply, Direction, Intent};
 use huawei_proto::trace::{self, TraceEvent};
 use huawei_transport::{DynTransport, Transport, TransportError, boxed};
 
@@ -240,6 +245,8 @@ pub struct Channel {
     timeout: Duration,
     policy_intent: Intent,
     experiment: policy::Experiment,
+    datasync_reply: DataSyncReply,
+    datasync_requests: Vec<DataSyncRequestCount>,
     envelope: Option<SharedEnvelope>,
     attempted: Vec<Vec<u8>>,
     allows_repeated_requests: bool,
@@ -279,6 +286,40 @@ impl SharedEnvelope {
     }
 }
 
+/// The key that makes two watch `37/01` requests "identical".
+///
+/// The Fit 4 repeats one request three times; the trace line's `copy` counts those retries. The
+/// key keeps the package names, each item's config id and action and the data length: enough to
+/// separate two different requests, and no data bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DataSyncRequestKey {
+    source: String,
+    destination: String,
+    items: Vec<(Option<i32>, Option<u8>, usize)>,
+}
+
+/// One distinct request and how often it arrived on this connection.
+#[derive(Debug, Clone)]
+struct DataSyncRequestCount {
+    key: DataSyncRequestKey,
+    count: u32,
+}
+
+impl DataSyncRequestCount {
+    /// The key of a decoded request.
+    fn of(config: &device_codec::DataSyncConfig) -> DataSyncRequestKey {
+        DataSyncRequestKey {
+            source: config.source.clone(),
+            destination: config.destination.clone(),
+            items: config
+                .items
+                .iter()
+                .map(|item| (item.config_id, item.action, item.data_len))
+                .collect(),
+        }
+    }
+}
+
 impl Channel {
     /// Wraps an open transport for one intent.
     #[must_use]
@@ -291,6 +332,8 @@ impl Channel {
             timeout,
             policy_intent: intent,
             experiment: policy::Experiment::OFF,
+            datasync_reply: DataSyncReply::Off,
+            datasync_requests: Vec::new(),
             envelope: None,
             attempted: Vec::new(),
             allows_repeated_requests: false,
@@ -315,6 +358,34 @@ impl Channel {
     #[must_use]
     pub fn experiment(&self) -> policy::Experiment {
         self.experiment
+    }
+
+    /// Selects the reply the DataSync experiment sends to a watch `37/01`.
+    ///
+    /// [`DataSyncReply::Off`] is the default and keeps every copy an ignorable push. The mode is
+    /// set once per connection by [`crate::connect::connect_with`] from
+    /// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`; it only has an effect together with
+    /// [`policy::Experiment::DATASYNC_REPLY`].
+    pub fn set_datasync_reply(&mut self, reply: DataSyncReply) {
+        self.datasync_reply = reply;
+    }
+
+    /// The DataSync reply mode this channel was opened with.
+    #[must_use]
+    pub const fn datasync_reply(&self) -> DataSyncReply {
+        self.datasync_reply
+    }
+
+    /// Distinct `37/01` config requests seen on this connection and their copy counts.
+    ///
+    /// Used by tests to prove the trace counts retries of the identical request; the values are
+    /// package names, config ids and lengths, never data bytes.
+    #[must_use]
+    pub fn datasync_request_copies(&self) -> Vec<u32> {
+        self.datasync_requests
+            .iter()
+            .map(|entry| entry.count)
+            .collect()
     }
 
     /// Gives the channel the session cipher, so it can answer watch-initiated requests.
@@ -490,12 +561,20 @@ impl Channel {
 
     /// Answers a watch-initiated request the session must handle while it waits.
     ///
-    /// Port of `AsynchronousResponse.handlePhoneInfo` (`AsynchronousResponse.java:429-447`) and
-    /// `GetPhoneInfoRequest` (`requests/GetPhoneInfoRequest.java`), which is what Gadgetbridge does
-    /// when the watch starts treating it as the phone after the main-device declaration. Only the
-    /// approved [`policy::Experiment::MAIN_DEVICE`] session answers: with the switch off the
-    /// message follows the old path (skipped in a read session, skipped by the upload loop,
-    /// unexpected otherwise), exactly as before.
+    /// Two watch-initiated requests have a reply:
+    ///
+    /// - `37/01` DataSync `ConfigCommand`. It is always decoded and, under `HUAWEI_FIT_TRACE=1`,
+    ///   traced (packages, ids, actions and data length only). With
+    ///   [`policy::Experiment::DATASYNC_REPLY`] the hook answers it — Gadgetbridge's feature answer
+    ///   for a `featureManager` action-2 request, or the generic acknowledgement in `ack` mode
+    ///   (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
+    /// - `01/10` `DeviceConfig.PhoneInfo`, port of `AsynchronousResponse.handlePhoneInfo`
+    ///   (`AsynchronousResponse.java:429-447`) and `GetPhoneInfoRequest`
+    ///   (`requests/GetPhoneInfoRequest.java`), which is what Gadgetbridge does when the watch
+    ///   starts treating it as the phone after the main-device declaration. Only the approved
+    ///   [`policy::Experiment::MAIN_DEVICE`] session answers: with the switch off the message
+    ///   follows the old path (skipped in a read session, skipped by the upload loop, unexpected
+    ///   otherwise), exactly as before.
     ///
     /// An ack (`7f = 0x000186A0` alone) needs no reply. Any other `01/10` is answered with one TLV
     /// per requested tag, sealed with the session cipher and written before the caller resumes
@@ -506,6 +585,11 @@ impl Channel {
         message: &Message,
         deadline: Instant,
     ) -> Result<bool, ChannelError> {
+        if message.service == device_codec::DATASYNC_SERVICE
+            && message.command == device_codec::DATASYNC_CONFIG_COMMAND
+        {
+            return self.handle_datasync_config(message, deadline).await;
+        }
         if !self.experiment.contains(policy::Experiment::MAIN_DEVICE)
             || message.service != device_codec::SERVICE
             || message.command != device_codec::PHONE_INFO_COMMAND
@@ -544,6 +628,101 @@ impl Channel {
         }
         tracing::debug!(tags = tags.len(), "phone-info answered");
         Ok(true)
+    }
+
+    /// Decodes, traces and, in the approved experiment, answers a watch `37/01` config request.
+    ///
+    /// Port of `AsynchronousResponse.handleDataSyncCommands`
+    /// (`AsynchronousResponse.java:808-821`) and
+    /// `HuaweiDataSyncManager.handleConfigCommandResponse`
+    /// (`HuaweiDataSyncManager.java:55-61`), which route a config command by source package.
+    /// Gadgetbridge's only answering callback is `HuaweiDataSyncFeatureManager.onConfigCommand`
+    /// (`datasync/HuaweiDataSyncFeatureManager.java:238-250`), and only for action `2`; every other
+    /// callback records state and sends nothing, and an unregistered package gets no answer at all.
+    ///
+    /// The trace is read-only and runs with the experiment off: one debug line per item with the
+    /// masked packages, the config id, the action, the data length and the copy count. The data
+    /// bytes are never decoded into a printable value. The reply, when enabled, is sealed with the
+    /// session cipher and written before the caller resumes waiting; it never counts as the reply
+    /// the caller awaits.
+    async fn handle_datasync_config(
+        &mut self,
+        message: &Message,
+        deadline: Instant,
+    ) -> Result<bool, ChannelError> {
+        let Some(envelope) = self.envelope.clone() else {
+            return Ok(false);
+        };
+        let payload = if is_encrypted_envelope(&message.payload) {
+            envelope.open(&message.payload)?
+        } else {
+            message.payload.clone()
+        };
+        let Ok(config) = device_codec::parse_datasync_config(&payload) else {
+            return Ok(false);
+        };
+
+        let copy = self.count_datasync_request(&config);
+        if trace::enabled() {
+            for line in config.trace_lines(copy) {
+                tracing::debug!("{line}");
+            }
+        }
+        if self.datasync_reply.is_off()
+            || !self.experiment.contains(policy::Experiment::DATASYNC_REPLY)
+        {
+            // The mode alone grants nothing; the approved experiment row must be on too.
+            return Ok(false);
+        }
+        let feature = config.is_feature_request();
+        let reply_payload = if feature {
+            // Gadgetbridge's only answering case, byte for byte.
+            device_codec::datasync_feature_reply_payload()
+        } else if self.datasync_reply == DataSyncReply::Ack {
+            device_codec::datasync_config_ack_payload(&config)
+        } else {
+            // Gadgetbridge answers no package it has no callback for.
+            return Ok(false);
+        };
+
+        self.check_allowed(
+            device_codec::DATASYNC_SERVICE,
+            device_codec::DATASYNC_CONFIG_COMMAND,
+        )?;
+        let sealed = envelope.seal(&reply_payload)?;
+        let reply = Message::new(
+            device_codec::DATASYNC_SERVICE,
+            device_codec::DATASYNC_CONFIG_COMMAND,
+            sealed,
+        );
+        let frames = encode_frames(&reply, self.slice_size)?;
+        trace::emit(Direction::HostToWatch, &reply);
+        for frame in frames {
+            self.write_frame(&frame, deadline).await?;
+        }
+        tracing::debug!(
+            src = %config.masked_source(),
+            action = config.first_action().map_or_else(|| "-".to_owned(), |action| action.to_string()),
+            mode = self.datasync_reply.name(),
+            "datasync config answered"
+        );
+        Ok(true)
+    }
+
+    /// Counts this copy of an identical request on the connection.
+    fn count_datasync_request(&mut self, config: &device_codec::DataSyncConfig) -> u32 {
+        let key = DataSyncRequestCount::of(config);
+        if let Some(entry) = self
+            .datasync_requests
+            .iter_mut()
+            .find(|entry| entry.key == key)
+        {
+            entry.count = entry.count.saturating_add(1);
+            return entry.count;
+        }
+        self.datasync_requests
+            .push(DataSyncRequestCount { key, count: 1 });
+        1
     }
 
     async fn request_inner(&mut self, request: Request<'_>) -> Result<Message, ChannelError> {
@@ -1025,6 +1204,7 @@ pub fn summarize(direction: Direction, message: &Message) -> TraceEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use huawei_proto::crypto::random::SeededRandom;
     use huawei_proto::tlv::{Tlv, TlvField};
     use huawei_transport::memory::MemoryLink;
 
@@ -1372,6 +1552,234 @@ mod tests {
             response.expect("the awaited reply").payload,
             vec![0x03, 0x01, 0xaa]
         );
+    }
+
+    /// The bytes a watch-side DataSync config request carries, as Gadgetbridge parses them.
+    fn config_request(
+        source: &str,
+        destination: &str,
+        id: i32,
+        action: u8,
+        data: &[u8],
+    ) -> Vec<u8> {
+        let item = Tlv::encode(&[
+            TlvField::new(0x05, id.to_be_bytes().to_vec()),
+            TlvField::new(0x06, vec![action]),
+            TlvField::new(0x07, data.to_vec()),
+        ]);
+        Tlv::encode(&[
+            TlvField::new(0x01, source.as_bytes().to_vec()),
+            TlvField::new(0x02, destination.as_bytes().to_vec()),
+            TlvField::new(0x83, Tlv::encode(&[TlvField::new(0x84, item)])),
+        ])
+    }
+
+    /// A sealed `37/01` plus bytes batch and the cipher that seals it.
+    fn sealed_batch(key: &[u8], messages: &[Message]) -> Vec<u8> {
+        let mut cipher = EnvelopeCipher::new(key.to_vec(), 0x01, 0x04, 0).expect("cipher");
+        let mut bytes = Vec::new();
+        for message in messages {
+            let sealed = cipher
+                .seal(&message.payload, &SeededRandom::from_u64(11))
+                .expect("seal");
+            for frame in encode_frames(&Message::new(message.service, message.command, sealed), 244)
+                .expect("encode")
+            {
+                bytes.extend_from_slice(&frame);
+            }
+        }
+        bytes
+    }
+
+    fn encrypted_device_channel(transport: MemoryLink) -> (EncryptedChannel, Vec<u8>) {
+        let key = vec![0x42_u8; 32];
+        let mut wire = Channel::new(
+            transport,
+            Duration::from_secs(1),
+            Intent::Fetch(huawei_proto::policy::Area::Device),
+        );
+        wire.set_ignores_unhandled_pushes(true);
+        let channel = EncryptedChannel::new(
+            wire,
+            key.clone(),
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+        (channel, key)
+    }
+
+    #[tokio::test]
+    async fn the_datasync_experiment_answers_every_config_copy() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let (mut channel, key) = encrypted_device_channel(transport);
+        channel
+            .wire_mut()
+            .set_experiment(policy::Experiment::DATASYNC_REPLY);
+        channel.wire_mut().set_datasync_reply(DataSyncReply::Ack);
+
+        let responder = async move {
+            let _request = watch.read().await.expect("host request");
+            let request = Message::new(
+                0x37,
+                0x01,
+                config_request(
+                    "example.source",
+                    "example.sink",
+                    900_000_001,
+                    2,
+                    &[0xde, 0xad, 0xbe, 0xef],
+                ),
+            );
+            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
+            let batch = sealed_batch(&key, &[request.clone(), request.clone(), request, reply]);
+            watch.write(&batch).await.expect("batch");
+
+            // One answer per copy, sealed, before the awaited reply is delivered.
+            let cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("cipher");
+            for _ in 0..3 {
+                let answer = watch.read().await.expect("datasync answer");
+                let mut decoder = FrameDecoder::new();
+                let messages = decoder.push(&answer).expect("decode");
+                assert_eq!((messages[0].service, messages[0].command), (0x37, 0x01));
+                assert_eq!(
+                    cipher.open(&messages[0].payload).expect("open"),
+                    Tlv::encode(&[
+                        TlvField::new(0x01, b"example.sink".to_vec()),
+                        TlvField::new(0x02, b"example.source".to_vec()),
+                        TlvField::new(0x7f, 100_000_u32.to_be_bytes().to_vec()),
+                    ])
+                );
+            }
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
+        );
+        // The three copies were the same request, so the trace's copy count is 3.
+        assert_eq!(channel.wire().datasync_request_copies(), vec![3]);
+    }
+
+    #[tokio::test]
+    async fn without_the_datasync_experiment_the_config_request_is_not_answered() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let (mut channel, key) = encrypted_device_channel(transport);
+        // The reply mode alone grants nothing: the experiment row must be on too.
+        channel.wire_mut().set_datasync_reply(DataSyncReply::Ack);
+
+        let responder = async move {
+            let _request = watch.read().await.expect("host request");
+            let request = Message::new(
+                0x37,
+                0x01,
+                config_request("example.source", "example.sink", 900_000_001, 2, &[]),
+            );
+            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
+            watch
+                .write(&sealed_batch(&key, &[request, reply]))
+                .await
+                .expect("batch");
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), watch.read())
+                    .await
+                    .is_err(),
+                "with the experiment off the host must not answer 37/01"
+            );
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
+        );
+        // Decoding and counting still happen: the trace is read-only.
+        assert_eq!(channel.wire().datasync_request_copies(), vec![1]);
+    }
+
+    #[tokio::test]
+    async fn gadgetbridge_mode_answers_only_the_feature_manager() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let (mut channel, key) = encrypted_device_channel(transport);
+        channel
+            .wire_mut()
+            .set_experiment(policy::Experiment::DATASYNC_REPLY);
+        channel
+            .wire_mut()
+            .set_datasync_reply(DataSyncReply::Gadgetbridge);
+
+        let responder = async move {
+            let _request = watch.read().await.expect("host request");
+            let foreign = Message::new(
+                0x37,
+                0x01,
+                config_request(
+                    "hw.watch.health.osa",
+                    "hw.unitedevice.configManager",
+                    900_300_007,
+                    2,
+                    &[],
+                ),
+            );
+            let feature = Message::new(
+                0x37,
+                0x01,
+                config_request("featureManager", "example.host", 900_100_007, 2, &[]),
+            );
+            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
+            watch
+                .write(&sealed_batch(&key, &[foreign, feature, reply]))
+                .await
+                .expect("batch");
+
+            // Only the featureManager request is answered, with Gadgetbridge's feature payload.
+            let answer = watch.read().await.expect("feature answer");
+            let mut decoder = FrameDecoder::new();
+            let messages = decoder.push(&answer).expect("decode");
+            assert_eq!(
+                huawei_proto::codec::device::parse_datasync_config(
+                    &EnvelopeCipher::new(key, 0x01, 0x04, 0)
+                        .expect("cipher")
+                        .open(&messages[0].payload)
+                        .expect("open")
+                )
+                .expect("answer is a config command"),
+                huawei_proto::codec::device::DataSyncConfig {
+                    source: "hw.unitedevice.configManager".to_owned(),
+                    destination: "featureManager".to_owned(),
+                    code: None,
+                    items: vec![huawei_proto::codec::device::DataSyncConfigItem {
+                        config_id: Some(900_100_007),
+                        action: Some(2),
+                        data_len: 2,
+                        unknown: None,
+                    }],
+                }
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), watch.read())
+                    .await
+                    .is_err(),
+                "Gadgetbridge answers no package it has no callback for"
+            );
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
+        );
+        assert_eq!(channel.wire().datasync_request_copies(), vec![1, 1]);
     }
 
     #[tokio::test]

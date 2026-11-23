@@ -41,7 +41,7 @@ use huawei_proto::codec::security::{self as security, SecurityError};
 use huawei_proto::crypto::primitives::{AuthToken, SessionKey};
 use huawei_proto::crypto::random::{OsRandom, SecureRandom};
 use huawei_proto::message::Message;
-use huawei_proto::policy::{self, Area, Intent};
+use huawei_proto::policy::{self, Area, DataSyncReply, Intent};
 use huawei_proto::tlv::Tlv;
 use huawei_transport::{DynTransport, Transport, TransportError};
 
@@ -431,6 +431,16 @@ pub struct ConnectOptions<'a> {
     /// 2026-11-23)"). Independent of [`Self::experiment_configure`]; never set it outside that
     /// experiment.
     pub experiment_main_device: Option<bool>,
+    /// Experiment override for the DataSync config reply.
+    ///
+    /// `None` reads [`EXPERIMENT_DATASYNC_REPLY_ENV`] once. Anything but [`DataSyncReply::Off`] is
+    /// the approved experiment: a watch-initiated `37/01` config request is answered from the
+    /// shared watch-request hook, as Gadgetbridge does for its feature-manager package
+    /// ([`DataSyncReply::Gadgetbridge`]) or with the generic success acknowledgement for every
+    /// package ([`DataSyncReply::Ack`]). The channel gets the matching
+    /// `Experiment::DATASYNC_REPLY` row (`docs/fit4-connection-flow.md`, "DataSync config reply
+    /// experiment"). Never set it outside that experiment.
+    pub experiment_datasync_reply: Option<DataSyncReply>,
     /// The watch's advertised name, for the `01/3e` tag `02`.
     ///
     /// Gadgetbridge sends `supportProvider.getDevice().getName()`
@@ -458,6 +468,17 @@ pub const EXPERIMENT_CONFIGURE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_CONFIGURE";
 /// value, leaves it off. The user approved both commands on 2026-11-23, overriding this build's
 /// read-only policy for exactly those two commands and their replies.
 pub const EXPERIMENT_MAIN_DEVICE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE";
+
+/// Environment variable that turns on the approved DataSync config reply experiment.
+///
+/// `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY=1` answers a watch `37/01` the way Gadgetbridge does — only
+/// a `featureManager` action-2 request gets its feature answer. `=ack` additionally answers every
+/// other package with the generic success acknowledgement, which is the mode the live run needs
+/// because the Fit 4's 214-byte request does not come from `featureManager`
+/// (`docs/data/fit4-observed.md` quirk 13). Read once per connection; any other value, or no value,
+/// leaves the reply off. The user approved the reply on 2026-11-23, overriding the read-only policy
+/// for exactly this command (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
+pub const EXPERIMENT_DATASYNC_REPLY_ENV: &str = "HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY";
 
 /// Command spacing for a real watch: none.
 ///
@@ -494,6 +515,7 @@ impl<'a> ConnectOptions<'a> {
             request_spacing: Duration::ZERO,
             experiment_configure: None,
             experiment_main_device: None,
+            experiment_datasync_reply: None,
             watch_name: None,
         }
     }
@@ -511,6 +533,14 @@ impl<'a> ConnectOptions<'a> {
     #[must_use]
     pub fn with_experiment_main_device(mut self, main_device: bool) -> Self {
         self.experiment_main_device = Some(main_device);
+        self
+    }
+
+    /// Selects the approved DataSync config reply (see [`Self::experiment_datasync_reply`] and
+    /// [`EXPERIMENT_DATASYNC_REPLY_ENV`]).
+    #[must_use]
+    pub fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
+        self.experiment_datasync_reply = Some(reply);
         self
     }
 
@@ -593,6 +623,7 @@ struct Run<'a> {
     clock: &'a dyn Clock,
     experiment_configure: bool,
     experiment_main_device: bool,
+    experiment_datasync_reply: DataSyncReply,
     watch_name: Option<&'a str>,
 }
 
@@ -614,6 +645,20 @@ fn experiment_configure_enabled(option: Option<bool>) -> bool {
 fn experiment_main_device_enabled(option: Option<bool>) -> bool {
     option.unwrap_or_else(|| {
         std::env::var(EXPERIMENT_MAIN_DEVICE_ENV).is_ok_and(|value| value.trim() == "1")
+    })
+}
+
+/// The DataSync reply switch: the option when a caller set it, else
+/// [`EXPERIMENT_DATASYNC_REPLY_ENV`].
+///
+/// `1` is Gadgetbridge's behaviour, `ack` adds the generic acknowledgement, and every other value
+/// keeps the reply off (`policy::DataSyncReply::from_env_value`). Independent of the other two
+/// experiments.
+fn effective_datasync_reply(option: Option<DataSyncReply>) -> DataSyncReply {
+    option.unwrap_or_else(|| {
+        std::env::var(EXPERIMENT_DATASYNC_REPLY_ENV).map_or(DataSyncReply::Off, |value| {
+            DataSyncReply::from_env_value(&value)
+        })
     })
 }
 
@@ -820,6 +865,7 @@ pub async fn connect_with<T: Transport + 'static>(
         request_spacing,
         experiment_configure,
         experiment_main_device,
+        experiment_datasync_reply,
         watch_name,
     } = options;
     let request_id_start = request_id_start
@@ -838,6 +884,7 @@ pub async fn connect_with<T: Transport + 'static>(
         clock,
         experiment_configure: experiment_configure_enabled(experiment_configure),
         experiment_main_device: experiment_main_device_enabled(experiment_main_device),
+        experiment_datasync_reply: effective_datasync_reply(experiment_datasync_reply),
         watch_name,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
@@ -900,9 +947,9 @@ async fn connect_inner<T: Transport + 'static>(
     let mut channel = Channel::new(transport, run.timeout, run.intent.policy_intent());
     channel.set_ignores_unhandled_pushes(run.intent.is_read_only());
     channel.set_min_request_interval(run.request_spacing);
-    // The two experiments are independent and may run together; the channel holds the flag set so
-    // each keeps its own rows (`huawei_proto::policy::EXPERIMENT_CONFIGURE` and
-    // `EXPERIMENT_MAIN_DEVICE`).
+    // The experiments are independent and may run together; the channel holds the flag set so
+    // each keeps its own rows (`huawei_proto::policy::EXPERIMENT_CONFIGURE`,
+    // `EXPERIMENT_MAIN_DEVICE` and `EXPERIMENT_DATASYNC_REPLY`).
     let experiments = policy::Experiment::OFF
         .with(if run.experiment_configure {
             policy::Experiment::CONFIGURE
@@ -913,10 +960,16 @@ async fn connect_inner<T: Transport + 'static>(
             policy::Experiment::MAIN_DEVICE
         } else {
             policy::Experiment::OFF
+        })
+        .with(if run.experiment_datasync_reply.is_off() {
+            policy::Experiment::OFF
+        } else {
+            policy::Experiment::DATASYNC_REPLY
         });
     if !experiments.is_off() {
         channel.set_experiment(experiments);
     }
+    channel.set_datasync_reply(run.experiment_datasync_reply);
 
     // 1. Link parameters.
     emit(
