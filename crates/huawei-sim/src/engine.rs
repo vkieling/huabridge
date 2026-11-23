@@ -81,19 +81,55 @@ const MUSIC_FILE_INFO: u8 = 0x09;
 const PHONE_INFO_COMMAND: u8 = 0x10;
 /// `37/02` DataSync event push, one of the messages that follows the declaration.
 const DATASYNC_EVENT_COMMAND: u8 = 0x02;
+/// Service of the DataSync family (`DataSync.id`).
+pub const DATASYNC_SERVICE: u8 = 0x37;
+/// Command of `DataSync.ConfigCommand`, the config request the Fit 4 repeats.
+pub const DATASYNC_CONFIG_COMMAND: u8 = 0x01;
 
 /// Relationship byte that means "main device" in `01/3e` (`SendSetUpDeviceStatusRequest.java:45`).
 const MAIN_DEVICE_RELATIONSHIP: u8 = 1;
 
 /// Service of the unsolicited push the virtual watch injects during a music upload: DataSync.
-pub const UPLOAD_PUSH_SERVICE: u8 = 0x37;
+pub const UPLOAD_PUSH_SERVICE: u8 = DATASYNC_SERVICE;
 /// Command of that push: `DataSync.ConfigCommand`, watch-initiated.
-pub const UPLOAD_PUSH_COMMAND: u8 = 0x01;
+pub const UPLOAD_PUSH_COMMAND: u8 = DATASYNC_CONFIG_COMMAND;
 /// Dummy body of the injected push.
 ///
 /// The Fit 4's `37/01` body was never captured and `docs/data/fit4-observed.md` records no payload
 /// details, so the client must ignore the bytes. One empty TLV field keeps it well formed.
 pub const UPLOAD_PUSH_PAYLOAD: [u8; 2] = [0x01, 0x00];
+
+/// Source package of the synthetic DataSync config request. Obviously fake.
+const DATASYNC_REQUEST_SOURCE: &str = "hw.example.datasync";
+/// Destination package of the synthetic request. Obviously fake.
+const DATASYNC_REQUEST_DESTINATION: &str = "hw.example.watch";
+/// Config id of the synthetic request. Obviously fake.
+const DATASYNC_REQUEST_CONFIG_ID: i32 = 900_000_001;
+/// Action of the synthetic request: the query action Gadgetbridge's callbacks check.
+const DATASYNC_REQUEST_ACTION: u8 = 2;
+/// Data length that makes the whole request 214 bytes, the live request's size class.
+const DATASYNC_REQUEST_DATA_LEN: usize = 157;
+
+/// Builds the synthetic `37/01` config request the [`DataSyncConfigModel`] repeats.
+///
+/// The live request's body was never captured, so only its size (214 bytes) and the fact that it
+/// carries a `83`/`84` config item are modelled; the package names, id and data are synthetic and
+/// the data bytes are never logged. Total: `01` 21 B + `02` 18 B + `83` 175 B = 214 B.
+fn datasync_config_request_payload() -> Vec<u8> {
+    let data: Vec<u8> = (0..DATASYNC_REQUEST_DATA_LEN)
+        .map(|index| index as u8)
+        .collect();
+    let item = Tlv::encode(&[
+        TlvField::new(0x05, DATASYNC_REQUEST_CONFIG_ID.to_be_bytes().to_vec()),
+        TlvField::new(0x06, vec![DATASYNC_REQUEST_ACTION]),
+        TlvField::new(0x07, data),
+    ]);
+    Tlv::encode(&[
+        TlvField::new(0x01, DATASYNC_REQUEST_SOURCE.as_bytes().to_vec()),
+        TlvField::new(0x02, DATASYNC_REQUEST_DESTINATION.as_bytes().to_vec()),
+        TlvField::new(0x83, Tlv::encode(&[TlvField::new(0x84, item)])),
+    ])
+}
 
 /// Where a virtual watch ends an upload connection.
 ///
@@ -159,6 +195,53 @@ pub struct MainDeviceModel {
     /// the command the host had already sent when the request arrived; anything after that must
     /// be the answer.
     pub phone_info_grace: u32,
+}
+
+/// What the virtual watch does with a `37/01` DataSync config request it sends itself.
+///
+/// Six live upload traces (2026-11-22/23) show the Fit 4 sending the same 214-byte `37/01` three
+/// times about 5 s apart and ending the connection about 11.5 s after the third copy
+/// (`docs/data/fit4-observed.md` quirk 13). This model sends a synthetic config request at three
+/// points of a connection, stops repeating it as soon as the host answers, and ends the connection
+/// when no answer came. Off by default: the exported fixtures keep describing the observed watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataSyncConfigModel {
+    /// Post-authentication host commands served before copies 1, 2 and 3.
+    pub points: [u32; 3],
+    /// Host commands the watch accepts after the third unanswered copy before it closes.
+    pub grace: u32,
+    /// Ends an upload after this many bytes on one connection unless the request was answered.
+    pub upload_window: Option<u32>,
+}
+
+impl DataSyncConfigModel {
+    /// The live shape with no byte window: three copies, then a close one command later.
+    ///
+    /// The real points are times, which a synchronous engine cannot measure; the defaults land the
+    /// copies in an upload's announcement/first chunks and in a long area read.
+    pub const FIT4: Self = Self {
+        points: [9, 13, 17],
+        grace: 1,
+        upload_window: None,
+    };
+
+    /// A model whose three copies go out after the given served-command counts.
+    #[must_use]
+    pub const fn at(points: [u32; 3], grace: u32) -> Self {
+        Self {
+            points,
+            grace,
+            upload_window: None,
+        }
+    }
+
+    /// Ends an upload after `bytes` accepted bytes on one connection unless the request was
+    /// answered, like the live 26 s timer but counted in bytes.
+    #[must_use]
+    pub const fn with_upload_window(mut self, bytes: u32) -> Self {
+        self.upload_window = Some(bytes);
+        self
+    }
 }
 
 /// What the virtual watch asks for after the main-device declaration.
@@ -250,6 +333,22 @@ pub struct Declaration {
     pub relationship: u8,
     /// Tag `02`: the name the host sent, decoded as UTF-8.
     pub name: String,
+}
+
+/// One `37/01` answer the host sent, for the DataSync reply experiment's tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataSyncAnswer {
+    /// The decrypted TLV body the host sent.
+    pub payload: Vec<u8>,
+}
+
+/// The watch's state for the DataSync config request it repeats.
+#[derive(Debug, Clone, Copy)]
+struct DataSyncWait {
+    /// Copies sent on this connection.
+    sent: u32,
+    /// Served-command count when the last (third) copy went out.
+    since: Option<u32>,
 }
 
 /// Bytes one cut connection left on the virtual watch, shared by every watch a test starts.
@@ -450,6 +549,9 @@ pub struct SimConfig {
     ///
     /// `None` is the observed watch as exported: neither bit and neither policy row.
     pub main_device: Option<MainDeviceModel>,
+    /// Models the repeated `37/01` DataSync config request (`docs/sim.md`,
+    /// [`DataSyncConfigModel`]); `None` sends none.
+    pub datasync_config: Option<DataSyncConfigModel>,
 }
 
 impl Default for SimConfig {
@@ -468,6 +570,7 @@ impl Default for SimConfig {
             upload_resume: None,
             experiment_configure: false,
             main_device: None,
+            datasync_config: None,
         }
     }
 }
@@ -489,6 +592,7 @@ impl std::fmt::Debug for SimConfig {
             .field("upload_resume", &self.upload_resume)
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
+            .field("datasync_config", &self.datasync_config)
             .finish()
     }
 }
@@ -536,6 +640,14 @@ impl SimConfig {
     #[must_use]
     pub fn with_main_device(mut self, main_device: MainDeviceModel) -> Self {
         self.main_device = Some(main_device);
+        self
+    }
+
+    /// Arms the repeated DataSync config request (see [`SimConfig::datasync_config`] and
+    /// [`DataSyncConfigModel`]).
+    #[must_use]
+    pub fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
+        self.datasync_config = Some(model);
         self
     }
 
@@ -679,6 +791,8 @@ pub struct SimWatch {
     declaration: Option<Declaration>,
     phone_info_wait: Option<PhoneInfoWait>,
     phone_info_answer: Option<PhoneInfoAnswer>,
+    datasync: Option<DataSyncWait>,
+    datasync_answers: Vec<DataSyncAnswer>,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -728,6 +842,7 @@ impl SimWatch {
             config.upload_cutoff,
             config.upload_resume.clone(),
             config.main_device,
+            config.datasync_config,
         );
         let slice_size = config.link_parameters.slice_size;
         let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
@@ -739,6 +854,10 @@ impl SimWatch {
             scenario: config.scenario,
         };
         let (capabilities, device, activity, sleep, workouts, files, p2p, other) = responders;
+        let datasync = config.datasync_config.map(|_| DataSyncWait {
+            sent: 0,
+            since: None,
+        });
         Self {
             config,
             dataset,
@@ -763,6 +882,8 @@ impl SimWatch {
             declaration: None,
             phone_info_wait: None,
             phone_info_answer: None,
+            datasync,
+            datasync_answers: Vec::new(),
         }
     }
 
@@ -845,6 +966,12 @@ impl SimWatch {
     #[must_use]
     pub fn phone_info_answer(&self) -> Option<&PhoneInfoAnswer> {
         self.phone_info_answer.as_ref()
+    }
+
+    /// The `37/01` answers this connection sent, in arrival order.
+    #[must_use]
+    pub fn datasync_answers(&self) -> &[DataSyncAnswer] {
+        &self.datasync_answers
     }
 
     /// Commands served on this connection.
@@ -995,6 +1122,9 @@ impl SimWatch {
         if self.config.main_device.is_some() {
             experiment = experiment.with(policy::Experiment::MAIN_DEVICE);
         }
+        if self.config.datasync_config.is_some() {
+            experiment = experiment.with(policy::Experiment::DATASYNC_REPLY);
+        }
         match self.config.intent {
             Some(intent) => {
                 policy::is_allowed_with(intent, service, command, direction, experiment)
@@ -1099,8 +1229,10 @@ impl SimWatch {
             self.declaration = Some(Declaration { relationship, name });
         }
         let mut replies = self.answer(&message);
+        self.note_datasync_answer(&message);
         self.request_phone_info(&message, &mut replies);
-        let close = self.apply_drop_mid_file(&message, &mut replies);
+        let close = self.apply_drop_mid_file(&message, &mut replies)
+            | self.request_datasync_config(&mut replies);
         self.inject_upload_pushes(&message, &mut replies);
         self.context.commands_served = self.context.commands_served.saturating_add(1);
         self.served.push((message.service, message.command));
@@ -1133,6 +1265,11 @@ impl SimWatch {
         if request.service == 0x01 && request.command == PHONE_INFO_COMMAND {
             // The host's `01/10` answer: Gadgetbridge's `GetPhoneInfoRequest` has
             // `addToResponse = false`, and the watch does not answer it either.
+            return Vec::new();
+        }
+        if request.service == DATASYNC_SERVICE && request.command == DATASYNC_CONFIG_COMMAND {
+            // The host's `37/01` answer to the watch's own config request; the watch records it and
+            // says nothing back (`SendDataSyncConfigCommand` sets `addToResponse = false`).
             return Vec::new();
         }
         if request.service == ACCOUNT_SERVICE && request.command == ACCOUNT_COMMAND {
@@ -1219,6 +1356,54 @@ impl SimWatch {
                 seen: 0,
             });
         }
+    }
+
+    /// Records a host answer to the watch's `37/01` config request.
+    ///
+    /// The live watch stops repeating the request as soon as the host answers, so the model ends
+    /// its copies and disarms the upload window (`docs/data/fit4-observed.md` quirk 13).
+    fn note_datasync_answer(&mut self, request: &Message) {
+        if request.service != DATASYNC_SERVICE || request.command != DATASYNC_CONFIG_COMMAND {
+            return;
+        }
+        self.datasync_answers.push(DataSyncAnswer {
+            payload: request.payload.clone(),
+        });
+        self.datasync = None;
+        self.other.answer_datasync_config();
+    }
+
+    /// Sends the configured `37/01` copies and closes the connection when they stay unanswered.
+    ///
+    /// The engine is synchronous, so "about five seconds apart" and "about 11.5 s after the third
+    /// copy" become served-command counts ([`DataSyncConfigModel::points`] and
+    /// [`DataSyncConfigModel::grace`]). Returns `true` when the connection must end.
+    fn request_datasync_config(&mut self, replies: &mut Vec<Message>) -> bool {
+        let Some(model) = self.config.datasync_config else {
+            return false;
+        };
+        let Some(mut wait) = self.datasync else {
+            return false;
+        };
+        let served = self.context.commands_served;
+        if wait.sent < 3 {
+            let index = usize::try_from(wait.sent).unwrap_or(0).min(2);
+            if served >= model.points[index] {
+                replies.push(Message::new(
+                    DATASYNC_SERVICE,
+                    DATASYNC_CONFIG_COMMAND,
+                    datasync_config_request_payload(),
+                ));
+                wait.sent = wait.sent.saturating_add(1);
+                if wait.sent == 3 {
+                    wait.since = Some(served);
+                }
+                self.datasync = Some(wait);
+            }
+            return false;
+        }
+        wait.since
+            .is_some_and(|since| served >= since.saturating_add(model.grace))
     }
 
     /// Applies the `drop-mid-file` fault and reports whether the link must close.
@@ -1417,6 +1602,7 @@ fn responders(
     upload_cutoff: Option<UploadCutoff>,
     upload_resume: Option<UploadResume>,
     main_device: Option<MainDeviceModel>,
+    datasync_config: Option<DataSyncConfigModel>,
 ) -> (
     CapabilitiesResponder,
     DeviceResponder,
@@ -1442,6 +1628,7 @@ fn responders(
         P2pResponder::new(),
         OtherResponder::new(dataset)
             .with_upload(upload_cutoff, upload_resume)
-            .with_main_device(main_device),
+            .with_main_device(main_device)
+            .with_datasync_config(datasync_config),
     )
 }
