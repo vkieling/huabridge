@@ -1304,7 +1304,8 @@ fn settings_groups(
         WatchSettingGroup {
             id: "connection".to_owned(),
             title: "Connection".to_owned(),
-            description: "Read from the watch; writes are not supported for this model.".to_owned(),
+            description: "Read from the watch; this screen does not change these values."
+                .to_owned(),
             rows: vec![
                 device(
                     "Product model",
