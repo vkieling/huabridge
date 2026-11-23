@@ -31,7 +31,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use thiserror::Error;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use huawei_proto::codec::music::MusicRead;
 use huawei_proto::codec::music_upload::{self, CHUNK_HEADER_LEN, SUCCESS, UploadParams};
@@ -83,6 +83,33 @@ pub const ONE_CONNECTION_ESTIMATE: u64 = 450 * 1024;
 /// following the sequence, so the run fails safely rather than reading pushes for ever.
 pub const MAX_SKIPPED_PUSHES: usize = crate::channel::MAX_UNMATCHED_MESSAGES;
 
+/// Environment variable that sets the diagnostic stall before the first chunk.
+///
+/// Read once per upload; unset, empty, non-numeric or zero means off, and values above
+/// [`MAX_UPLOAD_STALL`] are capped. Diagnostic only: a normal upload never sets it.
+pub const UPLOAD_STALL_ENV: &str = "HUAWEI_FIT_UPLOAD_STALL_MS";
+
+/// Longest diagnostic stall [`UPLOAD_STALL_ENV`] may request.
+///
+/// The Fit 4's `28/04` tag `03` (`app_wait_time`) is 30, in a unit the protocol does not document;
+/// a 10 s stall is well inside the seconds reading and short enough to leave the overall upload
+/// deadline intact. 20 s is the hard cap so a typo cannot idle for minutes.
+pub const MAX_UPLOAD_STALL: Duration = Duration::from_secs(20);
+
+/// The stall one upload uses: the option, else the environment, capped; zero means off.
+fn effective_stall(option: Option<Duration>) -> Duration {
+    option
+        .or_else(|| parse_stall_ms(std::env::var(UPLOAD_STALL_ENV).ok().as_deref()))
+        .unwrap_or(Duration::ZERO)
+        .min(MAX_UPLOAD_STALL)
+}
+
+/// Parses the diagnostic stall value: milliseconds, zero or absent means off.
+fn parse_stall_ms(raw: Option<&str>) -> Option<Duration> {
+    let millis: u64 = raw?.trim().parse().ok()?;
+    (millis > 0).then(|| Duration::from_millis(millis).min(MAX_UPLOAD_STALL))
+}
+
 /// How one upload spends its connections.
 ///
 /// The default is the live behaviour: **one** connection with no host-imposed budget, because the
@@ -98,10 +125,18 @@ pub struct UploadOptions {
     pub pause_between_connections: Duration,
     /// Most connections one upload may open.
     pub max_connections: u32,
+    /// Diagnostic idle before the first chunk of every connection.
+    ///
+    /// Not a live setting: it exists only for the experiment that tells a per-connection *count*
+    /// limit from a *time* limit (`docs/data/music-upload.md`, "Cut-off and resume"). The upload
+    /// still sends nothing new, it just waits after the `28/04` ack before answering the first
+    /// `28/05`. `None` reads `HUAWEI_FIT_UPLOAD_STALL_MS` once; zero or unset means off, values
+    /// above [`MAX_UPLOAD_STALL`] are capped. Never set it for a normal upload.
+    pub stall_before_first_chunk: Option<Duration>,
 }
 
 impl UploadOptions {
-    /// Live defaults: one connection, no host budget, no pause.
+    /// Live defaults: one connection, no host budget, no pause, no diagnostic stall.
     ///
     /// The Fit 4 does not keep a partial upload, so a second connection can only restart it. A
     /// file that does not finish in one connection fails with the honest
@@ -112,6 +147,7 @@ impl UploadOptions {
             session_budget: None,
             pause_between_connections: Duration::ZERO,
             max_connections: 1,
+            stall_before_first_chunk: None,
         }
     }
 
@@ -133,6 +169,16 @@ impl UploadOptions {
     #[must_use]
     pub const fn with_max_connections(mut self, max_connections: u32) -> Self {
         self.max_connections = max_connections;
+        self
+    }
+
+    /// Sets the diagnostic idle before the first chunk of every connection.
+    ///
+    /// Diagnostic only; see [`Self::stall_before_first_chunk`]. `None` falls back to
+    /// `HUAWEI_FIT_UPLOAD_STALL_MS`, and the value is capped at [`MAX_UPLOAD_STALL`].
+    #[must_use]
+    pub const fn with_stall(mut self, stall: Option<Duration>) -> Self {
+        self.stall_before_first_chunk = stall;
         self
     }
 }
@@ -741,6 +787,8 @@ pub async fn upload_music<S: UploadSessions>(
     let max_connections = options.max_connections.max(1);
     let mut run = UploadRun::new(u64::from(size), max_connections);
     let deadline = Instant::now() + UPLOAD_OVERALL_TIMEOUT;
+    // Read the diagnostic stall once for the whole upload, never per connection.
+    let stall = effective_stall(options.stall_before_first_chunk);
 
     loop {
         run.connection = run.connection.saturating_add(1);
@@ -776,6 +824,7 @@ pub async fn upload_music<S: UploadSessions>(
             &digest,
             metadata,
             deadline,
+            stall,
             progress,
         )
         .await;
@@ -849,6 +898,7 @@ async fn attempt_connection(
     digest: &[u8; 32],
     metadata: &MusicUploadMetadata,
     deadline: Instant,
+    stall: Duration,
     progress: &mut (dyn FnMut(UploadProgress) + Send),
 ) -> Result<MusicUploadOutcome, ConnectionEnd> {
     let mut budget = match conn_deadline {
@@ -946,6 +996,7 @@ async fn attempt_connection(
                     bitmap_enable = parsed.bitmap_enable,
                     interval = parsed.interval,
                     protocol_version = %parsed.protocol_version,
+                    stall_ms = stall.as_millis(),
                     "the watch reports the bytes it already stored"
                 );
                 params = Some(parsed.clone());
@@ -990,6 +1041,20 @@ async fn attempt_connection(
                 };
                 let request = music_upload::parse_next_chunk_request(&message.payload)
                     .map_err(|error| state.stopped(error.to_string(), run))?;
+                if !saw_first_chunk && !stall.is_zero() {
+                    // Diagnostic only (`docs/data/music-upload.md`, "Cut-off and resume"): idle
+                    // after the `28/04` ack and before the first chunk, so a per-connection time
+                    // limit cuts after fewer bytes while a count limit cuts at the same point.
+                    // Nothing is sent while waiting, and the overall deadline still bounds it.
+                    tracing::debug!(
+                        connection = run.connection,
+                        offset = request.bytes_uploaded,
+                        stall_ms = stall.as_millis(),
+                        "idling before the first chunk"
+                    );
+                    let until = (Instant::now() + stall).min(deadline);
+                    sleep_until(until).await;
+                }
                 if !saw_first_chunk {
                     saw_first_chunk = true;
                     tracing::debug!(
@@ -1492,12 +1557,31 @@ mod tests {
         assert_eq!(options.max_connections, 1);
         assert_eq!(options.session_budget, None);
         assert_eq!(options.pause_between_connections, Duration::ZERO);
+        assert_eq!(options.stall_before_first_chunk, None);
         // Resume stays possible, but only when a caller asks for it.
         let resume = options
             .with_max_connections(MAX_UPLOAD_CONNECTIONS)
             .with_session_budget(Some(LIVE_UPLOAD_BUDGET));
         assert_eq!(resume.max_connections, MAX_UPLOAD_CONNECTIONS);
         assert_eq!(resume.session_budget, Some(LIVE_UPLOAD_BUDGET));
+    }
+
+    #[test]
+    fn the_diagnostic_stall_is_off_by_default_and_capped() {
+        assert_eq!(parse_stall_ms(None), None);
+        assert_eq!(parse_stall_ms(Some("")), None);
+        assert_eq!(parse_stall_ms(Some("0")), None);
+        assert_eq!(parse_stall_ms(Some("abc")), None);
+        assert_eq!(parse_stall_ms(Some("-5")), None);
+        assert_eq!(parse_stall_ms(Some("10000")), Some(Duration::from_secs(10)));
+        // A typo, or a deliberate huge value, never idles for minutes.
+        assert_eq!(parse_stall_ms(Some("600000")), Some(MAX_UPLOAD_STALL));
+        assert_eq!(
+            effective_stall(Some(Duration::from_secs(600))),
+            MAX_UPLOAD_STALL
+        );
+        assert_eq!(effective_stall(Some(Duration::ZERO)), Duration::ZERO);
+        assert_eq!(UPLOAD_STALL_ENV, "HUAWEI_FIT_UPLOAD_STALL_MS");
     }
 
     #[test]
