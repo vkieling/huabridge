@@ -178,7 +178,7 @@ count and leaves the rest as TODOs.
 
 This is for the coordinator's first run with the user present. It is not part of the offline gate.
 
-- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`).
+- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`), unless the DataSync reply experiment answers the `37/01` copies (`../fit4-connection-flow.md`, "DataSync config reply experiment").
 
 1. **Use a tiny MP3.** 4–6 seconds, mono, 48–64 kbps, so the file is roughly 24–48 KB. MP3 is bit 0
    of the format bitmap and is the most likely format to be advertised. Do not start with a
@@ -318,6 +318,19 @@ watch-initiated `01/10` phone-info request, `37/02`). That run was lost to the o
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
 user-approved 2026-11-23)", and `docs/data/fit4-observed.md` quirk 11.
 
+### Pending: the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`)
+
+The third approved experiment (2026-11-23) answers the watch's repeated `37/01` DataSync config
+request instead of skipping it. The Fit 4 sends the same 214-byte copy three times about 5 s apart
+and ends the connection about 11.5 s after the third (`fit4-observed.md` quirk 13), so an
+unanswered request is the strongest remaining candidate for the 26 s cut. `=1` answers only
+Gadgetbridge's `featureManager` case; `=ack` also sends the generic success acknowledgement to an
+unknown package. The reply is allowed only through
+`huawei_proto::policy::Experiment::DATASYNC_REPLY`. Read
+`datasync config src=… dst=… config_id=… action=… data_len=… copy=…` for each copy and
+`datasync config answered src=… action=… mode=…` when one goes out; a `copy` that stops at 1 means
+the watch accepted it.
+
 ### Observed on 2026-11-23 (resume build, same file)
 
 - Connection 1: `28/04` received `0`, first `28/05` offset `0`, 403,920 bytes before the 22 s host
@@ -436,9 +449,10 @@ These are gaps in the sources, not guessed behaviour:
   `0` and `protocol_version` = `1.0.0` are now observed, but the units and the meaning of
   `app_wait_time` are not. Hash/size-mismatch codes are still unknown.
 - **The cut is a timer, about 26 s from connection open** (arm 2: a 10 s idle cost 10 s of
-  transfer; see "Cut-off and resume"). Two experiments were approved on 2026-11-23 to look for the
-  missing step: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`) and the
-  main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`).
+  transfer; see "Cut-off and resume"). Three experiments were approved on 2026-11-23 to look for
+  the missing step: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the
+  main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`) and the DataSync config reply
+  (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`).
 - **No alternative host→watch bulk path exists in the sources.** Every Gadgetbridge upload uses
   `28` on the main RFCOMM socket: watchfaces, apps and background images (`onInstallApp`,
   `HuaweiSupportProvider.java`), and P2P map files, which announce over P2P `34` and then transfer
