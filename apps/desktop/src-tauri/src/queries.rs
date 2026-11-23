@@ -1196,7 +1196,7 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
     };
     let read_at = cache
         .modified("music")
-        .map(time::local_iso)
+        .map(time::local_iso_millis)
         .unwrap_or_default();
     let read: MusicRead = serde_json::from_value(value).map_err(|error| CommandError::Cache {
         area: "music".to_owned(),
@@ -1947,7 +1947,8 @@ mod tests {
         assert_eq!(library.frame_count, 1);
         assert!(!library.incomplete);
         // The snapshot's own write time, not the time this query ran.
-        assert_eq!(library.read_at, time::local_iso(1_700_000_000));
+        assert_eq!(library.read_at, time::local_iso_millis(1_700_000_000_000));
+        assert!(library.read_at.contains(".000"), "{}", library.read_at);
         assert_ne!(library.read_at, time::now_iso());
     }
 

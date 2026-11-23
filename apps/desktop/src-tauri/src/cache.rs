@@ -87,7 +87,7 @@ impl AreaCache {
         Ok(())
     }
 
-    /// When the area document was last written, as epoch seconds.
+    /// When the area document was last written, in epoch milliseconds.
     ///
     /// [`write`](Self::write) is the only writer, and a failed area is never persisted, so this is
     /// the time of the last successful read of that area — not the time a screen asks for it. It is
@@ -99,7 +99,7 @@ impl AreaCache {
         modified
             .duration_since(UNIX_EPOCH)
             .ok()
-            .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+            .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
     }
 
     /// The file one area document lives in, for tests that need to touch it.
@@ -207,7 +207,7 @@ mod tests {
         file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
             .expect("set mtime");
 
-        assert_eq!(cache.modified("music"), Some(1_700_000_000));
+        assert_eq!(cache.modified("music"), Some(1_700_000_000_000));
         assert_eq!(cache.modified("sleep"), None, "no document, no time");
     }
 }

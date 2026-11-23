@@ -241,12 +241,20 @@ export function PanelLink({ to, children }: { to: string; children: ReactNode })
   );
 }
 
-export function Freshness({ label, onRefresh }: { label: string; onRefresh?: () => void }) {
+export function Freshness({
+  label,
+  onRefresh,
+  refreshLabel = "Refresh this screen",
+}: {
+  label: string;
+  onRefresh?: () => void;
+  refreshLabel?: string;
+}) {
   return (
     <div className="freshness">
       <span>{label}</span>
       {onRefresh ? (
-        <button type="button" className="icon-button" aria-label="Refresh this screen" onClick={onRefresh}>
+        <button type="button" className="icon-button" aria-label={refreshLabel} onClick={onRefresh}>
           <IconRefresh />
         </button>
       ) : null}

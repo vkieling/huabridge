@@ -581,4 +581,4 @@ These are gaps in the sources, not guessed behaviour:
   the `metadataSent`/`watchFileName` fields of its result and the Diagnostics trace lines it pushes
   to the same ring a sync uses. The upload never opens a second connection afterwards; the Music
   screen reports that the list predates the file and offers the same explicit, read-only
-  `Sync music` action described in [`other.md`](other.md).
+  `Refresh music` action described in [`other.md`](other.md).

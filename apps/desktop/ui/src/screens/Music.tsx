@@ -8,13 +8,22 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatFixed, formatInt, formatRelative } from "../data/format";
 import type { MusicLibrary, MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { keys } from "../lib/keys";
+import {
+  forgetMusicUpload,
+  musicReadReflected,
+  musicScope,
+  parseMusicUpload,
+  readMusicUploadRaw,
+  rememberMusicUpload,
+  subscribeMusicUpload,
+} from "../lib/music-refresh";
 import { withWatchWrite } from "../lib/refresh";
 import { isStalePairingMessage } from "../lib/stale-pairing";
 import {
@@ -47,14 +56,51 @@ export default function Music() {
   const { openSync } = useAppActions();
   const music = useQuery({ queryKey: keys.music, queryFn: () => dataSource.music() });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
-  // The snapshot the last upload followed. It only stops matching when a later music read writes
-  // the cache (a new read time or a different track count), which is what keeps the post-upload
-  // notice honest without opening a second connection.
-  const [uploadedSnapshot, setUploadedSnapshot] = useState<{
-    readAt: string;
-    tracks: number;
-  } | null>(null);
+  const connection = useQuery({ queryKey: keys.connection, queryFn: () => dataSource.connection() });
+  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const scope = demo.data?.enabled
+    ? musicScope(true, demo.data.directory.trim() || "demo")
+    : musicScope(false, connection.data?.deviceId);
   const now = dataSource.now();
+
+  const musicStatus = syncStatus.data?.find((row) => row.area === "music");
+  // A failed refresh never replaces the cache, so the snapshot can be older than it. The status row
+  // is the only place that records the failure; the cache itself only proves a success.
+  const lastReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
+  const lastReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
+  const lastReadMessage =
+    musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
+
+  // The marker is device- and mode-scoped and outlives navigation. It is cleared only once a
+  // successful music read is newer than the upload, so the warning cannot vanish because a screen
+  // was reopened or because the cached list was merely re-read.
+  const markerRaw = useSyncExternalStore(
+    subscribeMusicUpload,
+    () => readMusicUploadRaw(scope),
+    () => null,
+  );
+  const uploadMarker = useMemo(() => parseMusicUpload(markerRaw), [markerRaw]);
+  const reflected =
+    uploadMarker !== null &&
+    music.data !== undefined &&
+    musicReadReflected(
+      uploadMarker,
+      music.data.readAt,
+      musicStatus?.finishedAt ?? null,
+      lastReadOk,
+    );
+  useEffect(() => {
+    if (uploadMarker !== null && reflected) forgetMusicUpload(scope);
+  }, [uploadMarker, reflected, scope]);
+  const uploadUnreflected = uploadMarker !== null && !reflected;
+
+  const rememberUpload = () => {
+    if (!scope) return;
+    rememberMusicUpload(scope, {
+      uploadedAt: Date.now(),
+      syncFinishedAt: musicStatus?.finishedAt ?? null,
+    });
+  };
 
   if (music.isPending) {
     return (
@@ -86,23 +132,10 @@ export default function Music() {
   }
 
   const library = music.data;
-  const musicStatus = syncStatus.data?.find((row) => row.area === "music");
-  // A failed refresh never replaces the cache, so the snapshot above can be older than it. The
-  // status row is the only place that records the failure; the cache itself only proves a success.
-  const lastReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
-  const lastReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
-  const lastReadMessage =
-    musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
   const readLabel = library.readAt
     ? `Read ${formatRelative(library.readAt, now)}`
     : "Read time unknown";
-  const uploadUnreflected =
-    uploadedSnapshot !== null &&
-    uploadedSnapshot.readAt === library.readAt &&
-    uploadedSnapshot.tracks === library.tracks.length;
   const incomplete = library.incomplete === true;
-  const rememberUpload = () =>
-    setUploadedSnapshot({ readAt: library.readAt, tracks: library.tracks.length });
 
   if (!library.synced) {
     return (
@@ -111,33 +144,24 @@ export default function Music() {
           title="Music"
           subtitle="The music stored on the watch, not the phone's library."
           freshness={
-            <span className="freshness">{lastReadFailed ? "Last read failed" : "Not read yet"}</span>
+            <Freshness
+              label={lastReadFailed ? "Last read failed" : "Not read yet"}
+              refreshLabel="Refresh music"
+              onRefresh={() => openSync(["music"])}
+            />
           }
         />
         <div className="section">
           <Panel title="Stored music">
             {lastReadFailed ? (
-              <EmptyState
-                title="The music read failed"
-                action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                    Try again
-                  </button>
-                }
-              >
+              <EmptyState title="The music read failed">
                 {lastReadMessage ?? "The watch's music area did not answer."} Nothing was stored, so
-                the list is unknown rather than empty. Reading it changes nothing on the watch.
+                the list is unknown rather than empty. Refresh music to try again; reading it
+                changes nothing on the watch.
               </EmptyState>
             ) : (
-              <EmptyState
-                title="Music has not been read"
-                action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                    Sync music
-                  </button>
-                }
-              >
-                The watch's music area has not been synced in this store. Syncing reads the
+              <EmptyState title="Music has not been read">
+                The watch's music area has not been synced in this store. Refresh music reads the
                 capabilities, playlists and track list; it changes nothing on the watch.
               </EmptyState>
             )}
@@ -163,10 +187,16 @@ export default function Music() {
         subtitle={`${formatInt(trackCount)} ${trackCount === 1 ? "track" : "tracks"} · ${formatInt(
           library.playlists.length,
         )} ${library.playlists.length === 1 ? "playlist" : "playlists"} in this snapshot.`}
-        freshness={<Freshness label={readLabel} onRefresh={() => openSync(["music"])} />}
+        freshness={
+          <Freshness
+            label={readLabel}
+            refreshLabel="Refresh music"
+            onRefresh={() => openSync(["music"])}
+          />
+        }
       />
 
-      {lastReadFailed ? (
+      {lastReadFailed && trackCount > 0 ? (
         <div className="section">
           <div className="notice notice-warning" role="status">
             <div>
@@ -174,22 +204,18 @@ export default function Music() {
               {lastReadMessage ? `${lastReadMessage} ` : ""}
               Showing the snapshot from{" "}
               {library.readAt ? formatRelative(library.readAt, now) : "an unknown time"}; it can be
-              older than the watch.{" "}
-              <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                Sync music
-              </button>
+              older than the watch. Refresh music to try again.
             </div>
           </div>
         </div>
       ) : null}
 
-      {incomplete ? (
+      {incomplete && trackCount > 0 ? (
         <div className="section">
           <div className="notice notice-warning" role="status">
             <div>
-              <strong>This list may be incomplete.</strong> The watch announced more track pages
-              than this build reads (250 with its expanded music bit, 2000 otherwise), so the tracks
-              below are the first part of its library. A refresh does not raise that cap.
+              <strong>Showing part of the library.</strong> The watch listed more track pages than
+              this build reads, so the tracks below are not its whole library.
             </div>
           </div>
         </div>
@@ -252,59 +278,35 @@ export default function Music() {
           {uploadUnreflected && trackCount > 0 ? (
             <div className="notice notice-warning" role="status" style={{ marginBottom: 12 }}>
               <div>
-                This list predates the last upload, so the new track is not in it yet.{" "}
-                <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                  Sync music
-                </button>
+                This list predates the last upload, so the new track is not in it yet. Refresh music
+                to read the watch again.
               </div>
             </div>
           ) : null}
           {trackCount === 0 ? (
             uploadUnreflected ? (
-              <EmptyState
-                title="No tracks in this snapshot yet"
-                action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                    Sync music
-                  </button>
-                }
-              >
-                The snapshot above was read before your upload, so it cannot list the new track. Sync
-                the watch's music to read the track list again.
+              <EmptyState title="No tracks in this snapshot yet">
+                The snapshot predates your upload, so it cannot list the new track. Refresh music to
+                read the track list again; the upload itself already finished.
               </EmptyState>
             ) : incomplete ? (
-              <EmptyState title="The track list is incomplete">
-                The watch announced more pages than this build reads, so it cannot say the watch is
-                empty. The pages that were read held no tracks.
+              <EmptyState title="Showing part of the library">
+                The watch listed more track pages than this build reads, so it cannot say the watch
+                is empty. The pages that were read held no tracks.
               </EmptyState>
             ) : lastReadFailed ? (
-              <EmptyState
-                title="No tracks in the saved snapshot"
-                action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                    Sync music
-                  </button>
-                }
-              >
-                The last music refresh failed, so this saved list is not evidence that the watch is
-                empty. Sync music to read the watch again.
+              <EmptyState title="No tracks in the saved snapshot">
+                The last music refresh failed, so this saved list cannot call the watch empty.
+                Refresh music to read the watch again.
               </EmptyState>
             ) : lastReadOk ? (
               <EmptyState title="No tracks on the watch">
-                The watch's music area answered, and it stores nothing. A playlist can still exist
-                without tracks.
+                The last successful read found none. A playlist can still exist without tracks.
               </EmptyState>
             ) : (
-              <EmptyState
-                title="No tracks in this snapshot yet"
-                action={
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                    Sync music
-                  </button>
-                }
-              >
-                The saved snapshot has no tracks, but no successful music read is recorded for it,
-                so it cannot call the watch empty. Sync music to check.
+              <EmptyState title="No tracks in this snapshot">
+                No successful music read is recorded for this snapshot, so it cannot call the watch
+                empty. Refresh music to check.
               </EmptyState>
             )
           ) : (
@@ -390,7 +392,6 @@ function UploadPanel({
   staleAfterUpload: boolean;
   onUploaded: () => void;
 }) {
-  const { openSync } = useAppActions();
   const queryClient = useQueryClient();
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const fileInput = useRef<HTMLInputElement>(null);
@@ -619,11 +620,7 @@ function UploadPanel({
               {staleAfterUpload ? (
                 <p className="note-text" style={{ margin: "8px 0 0" }}>
                   The track list above was read before this upload, so the new track is not in it
-                  yet.{" "}
-                  <button type="button" className="btn btn-sm" onClick={() => openSync(["music"])}>
-                    Sync music
-                  </button>{" "}
-                  to read the watch again; the upload itself already finished.
+                  yet. Refresh music to read the watch again; the upload itself already finished.
                 </p>
               ) : null}
             </div>

@@ -8,14 +8,36 @@
 //! query calls.
 
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
+use huawei_desktop_lib::cache::AreaCache;
 use huawei_desktop_lib::dto::{
     ConnectionPhase, PairStage, SyncRequest, SyncTrigger, TraceDirection,
 };
 use huawei_desktop_lib::pair::{PairObserver, pair};
+use huawei_desktop_lib::persist::persist_report;
 use huawei_desktop_lib::queries;
 use huawei_desktop_lib::state::AppState;
 use huawei_desktop_lib::sync::{SyncObserver, seed_demo, start_sync};
+use huawei_devices::DeviceProfile;
+use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
+use huawei_proto::crypto::primitives::AuthToken;
+use huawei_proto::policy::{Area, Intent};
+use huawei_session::account::Account;
+use huawei_session::clock::SystemClock;
+use huawei_session::connect::{
+    AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
+};
+use huawei_session::credentials::{CredentialLifecycle, PromotionEvidence};
+use huawei_session::fetch::{
+    FetchOptions, FetchWindow, NullFetchProgress, SessionOpener, fetch_areas,
+};
+use huawei_sim::Scenario;
+use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
+use huawei_sim::engine::SimConfig;
+use huawei_sim::transport::{SIM_ADDRESS, SimTransport};
+use huawei_store::credential_file::FileCredentialStore;
+use huawei_store::schema::Database;
 
 struct Quiet;
 
@@ -244,4 +266,132 @@ fn the_pair_stage_names_match_the_connect_screen() {
         "\"authenticating\""
     );
     assert_eq!(serde_json::to_string(&PairStage::Done).unwrap(), "\"done\"");
+}
+
+/// Opens one authenticated, fetch-only session over a virtual watch with a chosen music library.
+struct MusicReadOpener {
+    store: FileCredentialStore,
+    account: Account,
+    library: MusicLibraryModel,
+}
+
+impl SessionOpener for MusicReadOpener {
+    async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        let config = SimConfig::for_scenario(Scenario::Default)
+            .with_intent(Intent::Fetch(area))
+            .with_music_library(self.library.clone());
+        let (transport, _watch) = SimTransport::start(config).expect("start the virtual watch");
+        connect_with(
+            transport,
+            &DeviceProfile::watch_fit_4(),
+            &self.store,
+            &self.account,
+            ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+                .with_device_address(SIM_ADDRESS),
+        )
+        .await
+    }
+}
+
+/// The reported symptom end to end: tracks from the simulated `25/05` page reach the DTO through
+/// the real session reader and `persist_report`, not through a hand-written cache document.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
+    const ACCOUNT: &str = "12345678901234567890";
+
+    let directory = tempfile::tempdir().expect("temp dir");
+    let store = FileCredentialStore::new(directory.path().join("credentials.json"));
+    let lifecycle = CredentialLifecycle::new(&store);
+    let mode = AuthenticationMode {
+        path: AuthPath::HiChain,
+        support_type: 4,
+        authentication_mode: 4,
+    };
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(huawei_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&mode),
+        )
+        .expect("pending credential");
+    lifecycle
+        .promote_pending(
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+        )
+        .expect("verified credential");
+
+    let library_model = MusicLibraryModel {
+        frame_count: 1,
+        current_music_count: 2,
+        tracks: vec![
+            MusicTrackModel {
+                index: 0,
+                title: "Glass Harbour".to_owned(),
+                artist: "Neon Ferry".to_owned(),
+                file: "glass_harbour.mp3".to_owned(),
+            },
+            MusicTrackModel {
+                index: 1,
+                title: "Low Tide".to_owned(),
+                artist: "Neon Ferry".to_owned(),
+                file: "low_tide.mp3".to_owned(),
+            },
+        ],
+        playlists: vec![MusicPlaylistModel {
+            id: 1,
+            name: "Morning".to_owned(),
+            frame_count: 2,
+        }],
+    };
+    let mut opener = MusicReadOpener {
+        store,
+        account: Account::new(ACCOUNT).expect("valid account id"),
+        library: library_model,
+    };
+
+    let now = SimConfig::default().now;
+    let window = FetchWindow::new(now - chrono::Duration::days(7), now, 2_000).expect("window");
+    let options = FetchOptions::new(window).with_pause(Duration::ZERO);
+    let mut progress = NullFetchProgress;
+    let report = fetch_areas(&mut opener, &[Area::Music], &options, &mut progress).await;
+
+    let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+    let cache = AreaCache::new(directory.path(), SIM_ADDRESS);
+    persist_report(&database, &cache, SIM_ADDRESS, now.timestamp(), &report).expect("persist");
+
+    // A fixed snapshot time makes the DTO assertion about the cache document, not about "now".
+    let snapshot_millis: i64 = 1_700_000_123_456;
+    let document = directory
+        .path()
+        .join("desktop-cache")
+        .join("AA-BB-CC-DD-EE-FF")
+        .join("music.json");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&document)
+        .expect("open music cache")
+        .set_modified(
+            SystemTime::UNIX_EPOCH
+                + Duration::from_millis(u64::try_from(snapshot_millis).expect("positive millis")),
+        )
+        .expect("set snapshot time");
+
+    let library = queries::music_library(&cache).expect("music view model");
+    assert!(library.synced);
+    assert_eq!(library.tracks.len(), 2);
+    assert_eq!(library.tracks[0].title, "Glass Harbour");
+    assert_eq!(library.tracks[0].file, "glass_harbour.mp3");
+    assert_eq!(library.tracks[1].title, "Low Tide");
+    assert_eq!(library.playlists.len(), 1);
+    assert_eq!(library.playlists[0].name, "Morning");
+    assert_eq!(library.playlists[0].tracks, 2);
+    assert_eq!(library.frame_count, 1);
+    assert!(!library.incomplete);
+    assert_eq!(
+        library.read_at,
+        huawei_desktop_lib::time::local_iso_millis(snapshot_millis)
+    );
 }
