@@ -93,6 +93,30 @@ describe("Music screen", () => {
     expect(markup).toContain("4.1 GB");
   });
 
+  it("summarises the snapshot with the useful stats and a short subtitle", () => {
+    const markup = render(LIBRARY);
+
+    expect(markup).toContain("Music stored on your watch");
+    expect(markup).toContain("Tracks");
+    expect(markup).toContain("of 200 accepted");
+    expect(markup).toContain("Playlists");
+    expect(markup).toContain("Stored lists");
+    expect(markup).toContain("Free space");
+    expect(markup).toContain("Reported by the watch");
+    expect(markup).toContain("Accepted formats");
+  });
+
+  it("does not display the protocol page count or the phone-library footer", () => {
+    const markup = render({ ...LIBRARY, frameCount: 7 });
+
+    expect(markup).not.toContain("This is the watch");
+    expect(markup).not.toContain("never read");
+    expect(markup).not.toContain("Track pages");
+    expect(markup).not.toContain("Announced frame count");
+    expect(markup).not.toContain("pages announced");
+    expect(markup).not.toContain(">7<");
+  });
+
   it("offers exactly one obvious music refresh even when the snapshot has data", () => {
     const markup = render(LIBRARY);
 

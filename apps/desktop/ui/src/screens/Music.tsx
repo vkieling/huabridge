@@ -136,7 +136,7 @@ export default function Music() {
       <>
         <PageHeader
           title="Music"
-          subtitle="The music stored on the watch, not the phone's library."
+          subtitle="Music stored on your watch"
           freshness={
             <Freshness
               label={lastReadFailed ? "Last read failed" : "Not read yet"}
@@ -179,9 +179,7 @@ export default function Music() {
     <>
       <PageHeader
         title="Music"
-        subtitle={`${formatInt(trackCount)} ${trackCount === 1 ? "track" : "tracks"} · ${formatInt(
-          library.playlists.length,
-        )} ${library.playlists.length === 1 ? "playlist" : "playlists"} in this snapshot.`}
+        subtitle="Music stored on your watch"
         freshness={
           <Freshness
             label={readLabel}
@@ -221,7 +219,7 @@ export default function Music() {
         <div className="row cols-2-1">
           <Panel title="Storage and formats" note="What the watch says it accepts.">
             <div className="stack">
-              <div className="stat-row">
+              <div className="row cols-3">
                 <Stat
                   label="Tracks"
                   value={formatInt(trackCount)}
@@ -233,7 +231,6 @@ export default function Music() {
                 />
                 <Stat label="Playlists" value={formatInt(library.playlists.length)} sub="Stored lists" />
                 <Stat label="Free space" value={formatSpace(library.availableSpaceMb)} sub="Reported by the watch" />
-                <Stat label="Track pages" value={formatInt(library.frameCount)} sub="Announced frame count" />
               </div>
               <div className="inline">
                 <span className="small muted">Accepted formats</span>
@@ -334,10 +331,6 @@ export default function Music() {
               </table>
             </div>
           )}
-          <div className="table-foot">
-            <span>This is the watch's own storage; the phone's library is never read.</span>
-            <span>{formatInt(library.frameCount)} pages announced</span>
-          </div>
         </Panel>
       </div>
 
