@@ -30,12 +30,14 @@ Request: empty `01`. Response: `01` = a little-endian bitfield where bit *n* is
 | Bit | Meaning | Reader |
 |---|---|---|
 | 29 | skin temperature | `p2p` |
+| 52 | OTA changelog (`09/15`, init-queue experiment only) | `HUAWEI_FIT_EXPERIMENT_GB_INIT` |
 | 56 | dual RFCOMM socket | not used (main channel only) |
 | 106 | ECG | `files` |
 | 107 | sleep apnea | `p2p` |
-| 109 | multi-device: `01/3e` set-up device status | main-device experiment only (`docs/fit4-connection-flow.md`) |
+| 109 | multi-device: `01/3e` set-up device status | main-device experiment and init queue (`docs/fit4-connection-flow.md`) |
+| 142 | dual-channel "extend" format (tags `03`/`04` of `01/3c`) | `HUAWEI_FIT_EXPERIMENT_GB_INIT` |
 | 143 | dictionary sleep sync (`sequence_data`, dict 700013) | `files` |
-| 182 | reverse capabilities: `01/3f` | main-device experiment only (`docs/fit4-connection-flow.md`) |
+| 182 | reverse capabilities: `01/3f` | main-device experiment and init queue (`docs/fit4-connection-flow.md`) |
 | 199 | bed-time support (sleep stage start) | `files` |
 | 206 | emotion | `p2p` |
 | 235 | HRV | `p2p` |
