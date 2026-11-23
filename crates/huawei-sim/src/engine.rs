@@ -28,7 +28,7 @@ use huawei_proto::crypto::random::SeededRandom;
 use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
 use huawei_proto::message::Message;
 use huawei_proto::policy::{self, Area, Direction, Intent};
-use huawei_proto::tlv::Tlv;
+use huawei_proto::tlv::{Tlv, TlvField};
 
 use crate::areas::{
     self,
@@ -77,6 +77,13 @@ const UPLOAD_CHUNK_COMMAND: u8 = 0x06;
 const MUSIC_SERVICE: u8 = 0x25;
 /// `25/09` track metadata request.
 const MUSIC_FILE_INFO: u8 = 0x09;
+/// `01/10` PhoneInfo: the watch-initiated request that follows the main-device declaration.
+const PHONE_INFO_COMMAND: u8 = 0x10;
+/// `37/02` DataSync event push, one of the messages that follows the declaration.
+const DATASYNC_EVENT_COMMAND: u8 = 0x02;
+
+/// Relationship byte that means "main device" in `01/3e` (`SendSetUpDeviceStatusRequest.java:45`).
+const MAIN_DEVICE_RELATIONSHIP: u8 = 1;
 
 /// Service of the unsolicited push the virtual watch injects during a music upload: DataSync.
 pub const UPLOAD_PUSH_SERVICE: u8 = 0x37;
@@ -124,8 +131,9 @@ pub enum UploadResumeMode {
 /// `SendSetUpDeviceStatusRequest` `01/3e` with relationship `1` when bit 109 is set), while the
 /// Fit 4 ends every connection about 26 s after it opens (`docs/data/fit4-observed.md` quirk 8).
 /// This model advertises those two bits so a client may send the two commands — the engine's
-/// policy only accepts them when this model is armed — and, when asked, ends an upload connection
-/// early unless the declaration arrived on it.
+/// policy only accepts them when this model is armed — and, when asked, models the 2026-11-23 live
+/// follow-up: the watch treats the host as its phone, asks for phone information (`01/10`) and
+/// ends the session if the host never answers.
 ///
 /// Off by default: the exported fixtures describe the observed watch without bits 109/182, so
 /// arming this changes `01/37` as well as the policy.
@@ -141,14 +149,41 @@ pub struct MainDeviceModel {
     /// The real limit is the 26 s timer, which a synchronous engine cannot measure; the byte
     /// window reuses [`UploadCutoff::AfterBytes`]'s machinery and keeps the tests fast.
     pub upload_window: Option<u32>,
+    /// What the watch sends right after `01/3e` relationship `1`, if anything (`01/10`, `37/01`,
+    /// `37/02`).
+    pub phone_info: Option<PhoneInfoFault>,
+    /// Host messages the watch accepts after asking for phone info before it ends the connection
+    /// when none of them was the `01/10` answer.
+    ///
+    /// A synchronous engine cannot measure the live grace period, so this counts messages. One is
+    /// the command the host had already sent when the request arrived; anything after that must
+    /// be the answer.
+    pub phone_info_grace: u32,
 }
 
+/// What the virtual watch asks for after the main-device declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneInfoFault {
+    /// A `01/10` request listing these tag ids with empty values, then `37/01` and `37/02`
+    /// pushes; the host must answer or the connection ends.
+    Request(&'static [u8]),
+    /// An ack-only `01/10` (`7f = 0x000186A0`): the host must stay silent.
+    Acknowledge,
+}
+
+/// Tags the virtual watch asks about: manufacturer, model, Android version, a skipped tag, app
+/// version, OS platform version, a skipped tag and phone capability.
+pub const PHONE_INFO_TAGS: [u8; 8] = [0x02, 0x00, 0x04, 0x08, 0x0f, 0x11, 0x15, 0x16];
+
 impl MainDeviceModel {
-    /// The watch the live read on 2026-11-23 showed: both bits set, no session limit.
+    /// The watch the live read on 2026-11-23 showed: both bits set, no session limit, and the
+    /// phone-info request that followed the declaration.
     pub const FIT4: Self = Self {
         reverse_capabilities: true,
         multi_device: true,
         upload_window: None,
+        phone_info: Some(PhoneInfoFault::Request(&PHONE_INFO_TAGS)),
+        phone_info_grace: 1,
     };
 
     /// Stops advertising bit 109, so the client may not declare itself.
@@ -165,12 +200,47 @@ impl MainDeviceModel {
         self
     }
 
+    /// Sends nothing after the declaration.
+    #[must_use]
+    pub const fn without_phone_info(mut self) -> Self {
+        self.phone_info = None;
+        self
+    }
+
+    /// Sends an ack-only `01/10` after the declaration instead of a tag request.
+    #[must_use]
+    pub const fn with_phone_info_ack(mut self) -> Self {
+        self.phone_info = Some(PhoneInfoFault::Acknowledge);
+        self
+    }
+
+    /// Sets how many host messages may pass before an unanswered `01/10` ends the connection.
+    #[must_use]
+    pub const fn with_phone_info_grace(mut self, messages: u32) -> Self {
+        self.phone_info_grace = messages;
+        self
+    }
+
     /// Ends an upload connection after `bytes` accepted bytes unless the declaration arrived.
     #[must_use]
     pub const fn with_upload_window(mut self, bytes: u32) -> Self {
         self.upload_window = Some(bytes);
         self
     }
+}
+
+/// One unanswered `01/10` the virtual watch is waiting for.
+#[derive(Debug, Clone, Copy)]
+struct PhoneInfoWait {
+    grace: u32,
+    seen: u32,
+}
+
+/// The `01/10` answer a connection received, for the main-device experiment's tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneInfoAnswer {
+    /// The plaintext TLV body the host sent.
+    pub payload: Vec<u8>,
 }
 
 /// The `01/3e` declaration one connection received, for the main-device experiment's tests.
@@ -182,7 +252,8 @@ pub struct Declaration {
     pub name: String,
 }
 
-/// Bytes one cut connection left on the virtual watch, shared by every watch a test starts.///
+/// Bytes one cut connection left on the virtual watch, shared by every watch a test starts.
+///
 /// A fresh [`SimTransport`](crate::transport::SimTransport) builds a fresh [`SimWatch`], so a test
 /// that reconnects hands the same carry to both configs; the second watch then behaves like the
 /// real one, which remembers a partial upload across connections.
@@ -606,6 +677,8 @@ pub struct SimWatch {
     reply_random: SeededRandom,
     drop_state: Option<DropState>,
     declaration: Option<Declaration>,
+    phone_info_wait: Option<PhoneInfoWait>,
+    phone_info_answer: Option<PhoneInfoAnswer>,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -688,6 +761,8 @@ impl SimWatch {
             reply_random,
             drop_state: None,
             declaration: None,
+            phone_info_wait: None,
+            phone_info_answer: None,
         }
     }
 
@@ -764,6 +839,12 @@ impl SimWatch {
     #[must_use]
     pub fn main_device_declaration(&self) -> Option<&Declaration> {
         self.declaration.as_ref()
+    }
+
+    /// The `01/10` answer this connection received, when the host sent one.
+    #[must_use]
+    pub fn phone_info_answer(&self) -> Option<&PhoneInfoAnswer> {
+        self.phone_info_answer.as_ref()
     }
 
     /// Commands served on this connection.
@@ -991,6 +1072,24 @@ impl SimWatch {
         let message = Message::new(request.service, request.command, payload);
         self.context.encrypted = encrypted;
 
+        if let Some(wait) = self.phone_info_wait {
+            if message.service == 0x01 && message.command == PHONE_INFO_COMMAND {
+                // The host answered: the watch is satisfied and does not reply
+                // (`GetPhoneInfoRequest` sets `addToResponse = false`).
+                self.phone_info_wait = None;
+                self.phone_info_answer = Some(PhoneInfoAnswer {
+                    payload: message.payload.clone(),
+                });
+            } else {
+                let seen = wait.seen.saturating_add(1);
+                if seen > wait.grace {
+                    self.phone_info_wait = None;
+                    self.closed = true;
+                    return Ok(Batch::closing());
+                }
+                self.phone_info_wait = Some(PhoneInfoWait { seen, ..wait });
+            }
+        }
         if let Some((relationship, name)) = main_device_declaration(&message) {
             // Only a later chunk of this same connection may observe it; each `SimWatch` is one
             // connection, so no reset is needed.
@@ -1000,6 +1099,7 @@ impl SimWatch {
             self.declaration = Some(Declaration { relationship, name });
         }
         let mut replies = self.answer(&message);
+        self.request_phone_info(&message, &mut replies);
         let close = self.apply_drop_mid_file(&message, &mut replies);
         self.inject_upload_pushes(&message, &mut replies);
         self.context.commands_served = self.context.commands_served.saturating_add(1);
@@ -1030,6 +1130,11 @@ impl SimWatch {
 
     /// Routes one decrypted session request to the account reply or an area responder.
     fn answer(&mut self, request: &Message) -> Vec<Message> {
+        if request.service == 0x01 && request.command == PHONE_INFO_COMMAND {
+            // The host's `01/10` answer: Gadgetbridge's `GetPhoneInfoRequest` has
+            // `addToResponse = false`, and the watch does not answer it either.
+            return Vec::new();
+        }
         if request.service == ACCOUNT_SERVICE && request.command == ACCOUNT_COMMAND {
             // The reply itself was never captured (`docs/fit4-connection-flow.md`, open points),
             // so the virtual watch answers with an empty TLV body and the two pushes the Fit 4
@@ -1066,6 +1171,54 @@ impl SimWatch {
         // observed Fit 4, for example). Answer with the no-data result instead of hanging the
         // client; `areas::other` leaves unadvertised services to the engine for exactly this.
         vec![areas::error_reply(request, areas::RESULT_NO_DATA)]
+    }
+
+    /// Emits the phone-info request and its two pushes after a `01/3e` main-device declaration.
+    ///
+    /// Live 2026-11-23: within 60 ms of `01/3e` the watch sent `37/01`, an encrypted `01/10`
+    /// phone-info request, `37/01` again and `37/02`, and never a direct `01/3e` reply. The model
+    /// sends one `37/01`, the request and `37/02` in the same batch as the declaration's reply.
+    fn request_phone_info(&mut self, request: &Message, replies: &mut Vec<Message>) {
+        let Some(model) = self.config.main_device else {
+            return;
+        };
+        let Some(fault) = model.phone_info else {
+            return;
+        };
+        if main_device_declaration(request)
+            .is_none_or(|(relationship, _)| relationship != MAIN_DEVICE_RELATIONSHIP)
+        {
+            return;
+        }
+        replies.push(Message::new(
+            UPLOAD_PUSH_SERVICE,
+            UPLOAD_PUSH_COMMAND,
+            UPLOAD_PUSH_PAYLOAD.to_vec(),
+        ));
+        let payload = match fault {
+            PhoneInfoFault::Request(tags) => Tlv::encode(
+                &tags
+                    .iter()
+                    .map(|tag| TlvField::new(*tag, Vec::new()))
+                    .collect::<Vec<_>>(),
+            ),
+            PhoneInfoFault::Acknowledge => Tlv::encode(&[TlvField::new(
+                0x7f,
+                crate::areas::RESULT_OK.to_be_bytes().to_vec(),
+            )]),
+        };
+        replies.push(Message::new(0x01, PHONE_INFO_COMMAND, payload));
+        replies.push(Message::new(
+            UPLOAD_PUSH_SERVICE,
+            DATASYNC_EVENT_COMMAND,
+            UPLOAD_PUSH_PAYLOAD.to_vec(),
+        ));
+        if matches!(fault, PhoneInfoFault::Request(_)) {
+            self.phone_info_wait = Some(PhoneInfoWait {
+                grace: model.phone_info_grace,
+                seen: 0,
+            });
+        }
     }
 
     /// Applies the `drop-mid-file` fault and reports whether the link must close.

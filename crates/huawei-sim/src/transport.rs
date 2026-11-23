@@ -82,6 +82,12 @@ impl SimWatchHandle {
         self.lock().main_device_declaration().cloned()
     }
 
+    /// The `01/10` phone-info answer this connection received, when the host sent one.
+    #[must_use]
+    pub fn phone_info_answer(&self) -> Option<crate::engine::PhoneInfoAnswer> {
+        self.lock().phone_info_answer().cloned()
+    }
+
     /// Post-authentication commands the watch answered, in arrival order.
     #[must_use]
     pub fn served_commands(&self) -> Vec<(u8, u8)> {
