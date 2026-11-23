@@ -50,6 +50,7 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 | `default` | Bound Fit 4; the client reconnects with the stored `authToken` (op 2). |
 | `first-bind` | Nothing stored: PIN fetch, op 1, then op 2. |
 | `resume-bind` | A pending `authToken` only (op 1 finished, op 2 did not): op 2, then promotion. |
+| `forgotten-step1` | A bound watch that forgot this Mac: the first op-2 step is refused with `errorCode` -1 (live 2026-11-23), so a read reports a stale pairing and `pair` rebinds. |
 | `bad-proof` | The watch's first op-1 proof is corrupted; the client must stop before binding. |
 | `phone-busy` | The link never answers link parameters and closes on the first write. |
 | `drop-mid-file` | The link vanishes after about half of the first file's bytes. |

@@ -82,14 +82,15 @@ impl Backend {
             "default" => Ok(Scenario::Default),
             "first-bind" => Ok(Scenario::FirstBind),
             "resume-bind" => Ok(Scenario::ResumeBind),
+            "forgotten-step1" => Ok(Scenario::ForgottenStep1),
             "bad-proof" => Ok(Scenario::BadProof),
             "phone-busy" => Ok(Scenario::PhoneBusy),
             "drop-mid-file" => Ok(Scenario::DropMidFile),
             "slow-link" => Ok(Scenario::SlowLink),
             "unknown-model" => Ok(Scenario::UnknownModel),
             other => Err(CliError::usage(format!(
-                "Unknown simulator scenario {other}; use default, first-bind, resume-bind, bad-proof, \
-                 phone-busy, drop-mid-file, slow-link or unknown-model"
+                "Unknown simulator scenario {other}; use default, first-bind, resume-bind, \
+                 forgotten-step1, bad-proof, phone-busy, drop-mid-file, slow-link or unknown-model"
             ))),
         }
     }
@@ -862,6 +863,7 @@ mod tests {
             ("default", Scenario::Default),
             ("first-bind", Scenario::FirstBind),
             ("resume-bind", Scenario::ResumeBind),
+            ("forgotten-step1", Scenario::ForgottenStep1),
             ("bad-proof", Scenario::BadProof),
             ("phone-busy", Scenario::PhoneBusy),
             ("drop-mid-file", Scenario::DropMidFile),

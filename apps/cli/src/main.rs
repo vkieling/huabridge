@@ -231,7 +231,7 @@ fn main() -> ExitCode {
         }
     };
     match runtime.block_on(run(cli)) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(error) => {
             output::print_failure(&error, json);
             ExitCode::from(1)
@@ -239,9 +239,13 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs one command.
-async fn run(cli: Cli) -> Result<(), CliError> {
+/// Runs one command and returns its exit status.
+///
+/// Every command but `fetch` uses [`ExitCode::SUCCESS`] on success. `fetch` exits non-zero when
+/// every requested area failed, so a script cannot read a summary as a successful sync.
+async fn run(cli: Cli) -> Result<ExitCode, CliError> {
     let options = run_options(&cli)?;
+    let done = ExitCode::SUCCESS;
     match cli.command {
         Command::Account { action } => {
             if action != "status" {
@@ -249,41 +253,55 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     "account supports only status; set HUAWEI_USER_ID in .env to configure the ID",
                 ));
             }
-            commands::account_status(options.json)
+            commands::account_status(options.json).map(|()| done)
         }
         Command::Credentials { action, device } => {
-            commands::credentials(&action, device.as_deref(), options.json)
+            commands::credentials(&action, device.as_deref(), options.json).map(|()| done)
         }
         Command::Doctor => {
             let backend = options.backend("doctor", None, false)?;
-            commands::doctor(&backend, options.json).await
+            commands::doctor(&backend, options.json)
+                .await
+                .map(|()| done)
         }
         Command::Devices => {
             let backend = options.backend("devices", None, false)?;
-            commands::devices(&backend, options.json).await
+            commands::devices(&backend, options.json)
+                .await
+                .map(|()| done)
         }
         Command::Scan => {
             let backend = options.backend("scan", None, false)?;
-            commands::scan(&backend, options.timeout, options.json).await
+            commands::scan(&backend, options.timeout, options.json)
+                .await
+                .map(|()| done)
         }
         Command::Services { device } => {
             let backend = options.backend("services", device.as_deref(), true)?;
-            commands::services(&backend, options.verbose, options.json).await
+            commands::services(&backend, options.verbose, options.json)
+                .await
+                .map(|()| done)
         }
         Command::Probe { device, capture } => {
             let backend = options.backend("probe", device.as_deref(), true)?;
-            commands::probe(&backend, capture.as_deref(), options.json, options.verbose).await
+            commands::probe(&backend, capture.as_deref(), options.json, options.verbose)
+                .await
+                .map(|()| done)
         }
         Command::Diagnose { device } => {
             let backend = options.backend("diagnose", device.as_deref(), true)?;
-            commands::diagnose(&backend, options.json).await
+            commands::diagnose(&backend, options.json)
+                .await
+                .map(|()| done)
         }
         Command::Pair {
             device,
             confirm_same_account_pair,
         } => {
             let mut backend = options.backend("pair", device.as_deref(), true)?;
-            commands::pair(&mut backend, confirm_same_account_pair).await
+            commands::pair(&mut backend, confirm_same_account_pair)
+                .await
+                .map(|()| done)
         }
         Command::Fetch {
             area,
@@ -322,7 +340,9 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     artist,
                     confirm_upload,
                 };
-                commands::music_upload(&mut backend, &args, options.json).await
+                commands::music_upload(&mut backend, &args, options.json)
+                    .await
+                    .map(|()| done)
             }
         },
     }

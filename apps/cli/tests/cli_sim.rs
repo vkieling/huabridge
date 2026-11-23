@@ -448,6 +448,46 @@ fn fetch_without_a_credential_refuses_before_writing_samples() {
 }
 
 #[test]
+fn fetch_exits_nonzero_when_the_watch_forgot_the_pairing() {
+    // Live 2026-11-23: the watch refused the first op-2 step with `errorCode` -1. The report is
+    // written, but a script must see the failure, not exit 0 with an area error printed.
+    let home = TempHome::new("fetch-forgotten-step1");
+    home.seed_credential();
+    let output = command(&home)
+        .args([
+            "fetch",
+            "capabilities",
+            "--sim",
+            "forgotten-step1",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("1 of 1 areas failed"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Huawei Health on your phone reconnected"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("huawei-fit pair --confirm-same-account-pair"),
+        "{stdout}"
+    );
+
+    let run = only_run(&home.samples());
+    let capabilities = read_json(&run.join("capabilities.json"));
+    assert!(
+        capabilities["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("no longer accepts this computer's stored pairing")),
+        "{capabilities}"
+    );
+}
+
+#[test]
 fn fetch_activity_writes_the_sample_layout_and_a_value_free_summary() {
     let home = TempHome::new("fetch-activity");
     home.seed_credential();

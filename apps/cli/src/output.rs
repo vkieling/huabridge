@@ -114,7 +114,7 @@ Offline:
   --sim <scenario>       use the virtual Watch Fit 4 (default: default)
   --sim-files <dir>      serve the raw files of one samples/<run> directory
 
-  Scenarios: default first-bind resume-bind bad-proof phone-busy drop-mid-file slow-link unknown-model
+  Scenarios: default first-bind resume-bind forgotten-step1 bad-proof phone-busy drop-mid-file slow-link unknown-model
 
 probe sends one unencrypted DeviceConfig/LinkParams (service 0x01, command 0x01)
 request only. It does not authenticate, sync, pair through an API, or reset the watch.

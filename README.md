@@ -112,10 +112,10 @@ cargo run -p huawei-fit -- fetch all --sim default --json
 cargo run -p huawei-fit -- fetch files --sim default --sim-files samples/<run>
 ```
 
-Scenarios: `default`, `first-bind`, `resume-bind`, `bad-proof`, `phone-busy`, `drop-mid-file`,
-`slow-link`, `unknown-model`. `--sim-files` replays one run's `raw/` files. Every simulated
-connection starts a fresh virtual watch, so `pair --sim first-bind` exercises the bind path but
-the token it issues belongs to that instance; to exercise `fetch --sim` across runs point
+Scenarios: `default`, `first-bind`, `resume-bind`, `forgotten-step1`, `bad-proof`, `phone-busy`,
+`drop-mid-file`, `slow-link`, `unknown-model`. `--sim-files` replays one run's `raw/` files. Every
+simulated connection starts a fresh virtual watch, so `pair --sim first-bind` exercises the bind path
+but the token it issues belongs to that instance; to exercise `fetch --sim` across runs point
 `HUAWEI_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
 simulator's documented `authToken`).
 
@@ -125,7 +125,9 @@ Swift CLI.
 
 Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
 only). `fetch` authenticates with the stored credential, never binds and never submits the
-account; each area gets its own connection and a short pause.
+account; each area gets its own connection and a short pause. Its exit status is non-zero when
+every requested area failed; when only some failed it exits 0 and prints `N of M areas failed` on
+stderr, so a script can still tell a full failure from a partial one.
 
 `music upload <file> --confirm-upload` is the one writing command: it sends one audio file to the
 watch's music storage (`28/02`–`28/08` plus `25/09`; [`docs/data/music-upload.md`](docs/data/music-upload.md)).
