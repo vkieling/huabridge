@@ -4,7 +4,7 @@
  * the error the real library fires when a tile or the canvas fails.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OSM_COPYRIGHT_URL, OSM_TILE_URL } from "../lib/map-tiles";
 import type { GeoPoint } from "../data/types";
@@ -12,12 +12,16 @@ import { mountRouteMap } from "./route-map-instance";
 
 const mapLibre = vi.hoisted(() => {
   const state = { failNext: false };
+  const protocol: {
+    id: string | null;
+    handler: ((parameters: { url: string }, controller: AbortController) => Promise<unknown>) | null;
+  } = { id: null, handler: null };
 
   class FakeMap {
     static instances: FakeMap[] = [];
 
     options: Record<string, unknown>;
-    handlers = new Map<string, Array<() => void>>();
+    handlers = new Map<string, Array<(event?: unknown) => void>>();
     layers = new Set<string>();
     sources = new Set<string>();
     removed = false;
@@ -29,19 +33,19 @@ const mapLibre = vi.hoisted(() => {
       FakeMap.instances.push(this);
     }
 
-    on(event: string, handler: () => void): void {
+    on(event: string, handler: (event?: unknown) => void): void {
       this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler]);
     }
 
-    off(event: string, handler: () => void): void {
+    off(event: string, handler: (event?: unknown) => void): void {
       this.handlers.set(
         event,
         (this.handlers.get(event) ?? []).filter((candidate) => candidate !== handler),
       );
     }
 
-    emit(event: string): void {
-      for (const handler of this.handlers.get(event) ?? []) handler();
+    emit(event: string, payload?: unknown): void {
+      for (const handler of this.handlers.get(event) ?? []) handler(payload);
     }
 
     addSource(id: string): void {
@@ -75,10 +79,16 @@ const mapLibre = vi.hoisted(() => {
     }
   }
 
-  return { state, FakeMap };
+  return { state, protocol, FakeMap };
 });
 
-vi.mock("maplibre-gl", () => ({ Map: mapLibre.FakeMap }));
+vi.mock("maplibre-gl", () => ({
+  Map: mapLibre.FakeMap,
+  addProtocol: (id: string, handler: (parameters: { url: string }, controller: AbortController) => Promise<unknown>) => {
+    mapLibre.protocol.id = id;
+    mapLibre.protocol.handler = handler;
+  },
+}));
 
 const ROUTE: GeoPoint[] = [
   { lat: 0, lon: 0, t: 0 },
@@ -96,18 +106,27 @@ interface StyleLike {
   layers: Array<{ id: string; type: string }>;
 }
 
-function container(): { element: HTMLElement; style: { display: string } } {
+function container(layout?: { width: number; height: number }): {
+  element: HTMLElement;
+  style: { display: string };
+} {
   const style = { display: "" };
   const element = {
     style,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
+    clientWidth: layout?.width,
+    clientHeight: layout?.height,
   } as unknown as HTMLElement;
   return { element, style };
 }
 
-function mount(tileUrl: string | undefined, onFailure: (kind: "tiles" | "canvas") => void) {
-  const { element, style } = container();
+function mount(
+  tileUrl: string | undefined,
+  onFailure: (kind: "tiles" | "canvas") => void,
+  extra: { onTilesReady?: () => void; layout?: { width: number; height: number } } = {},
+) {
+  const { element, style } = container(extra.layout);
   const mounted = mountRouteMap({
     container: element,
     route: ROUTE,
@@ -115,8 +134,36 @@ function mount(tileUrl: string | undefined, onFailure: (kind: "tiles" | "canvas"
     ground: "#e9ece6",
     routeColor: "#1b6c80",
     onFailure,
+    onTilesReady: extra.onTilesReady,
   });
   return { element, style, mounted };
+}
+
+/** The style's protocol URL with one concrete z/x/y, as MapLibre expands it for a tile. */
+function tileRequest(style: StyleLike): string {
+  const template = style.sources.tiles.tiles?.[0];
+  if (!template) throw new Error("no raster source in the style");
+  return template
+    .replace("{z}", "14")
+    .replace("{x}", "8800")
+    .replace("{y}", "5373")
+    .replace("{ratio}", "");
+}
+
+async function decodeOneTile(style: StyleLike): Promise<void> {
+  const handler = mapLibre.protocol.handler;
+  if (!handler) throw new Error("tile protocol was not registered");
+  await handler({ url: tileRequest(style) }, new AbortController());
+}
+
+function stubTileResponse(body: ArrayBuffer = new Uint8Array([1, 2, 3]).buffer): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(
+    async () => new Response(body, { status: 200, headers: { "cache-control": "max-age=60" } }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  // Node has no image decoder; the handler's bitmap branch is what the app uses.
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 256, height: 256 })));
+  return fetchMock;
 }
 
 function latest(): InstanceType<typeof mapLibre.FakeMap> {
@@ -128,6 +175,11 @@ function latest(): InstanceType<typeof mapLibre.FakeMap> {
 beforeEach(() => {
   mapLibre.state.failNext = false;
   mapLibre.FakeMap.instances.length = 0;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("route-only mounting", () => {
@@ -160,12 +212,106 @@ describe("tile opt-in mounting", () => {
 
     const map = latest();
     const style = map.options.style as unknown as StyleLike;
-    expect(style.sources.tiles.tiles).toEqual([OSM_TILE_URL]);
+    const tiles = style.sources.tiles.tiles ?? [];
+    // The provider URL stays inside the app's tile proxy; MapLibre sees a decoded bitmap instead.
+    expect(tiles).toHaveLength(1);
+    expect(tiles[0]).toContain("huawei-fit-tile://");
+    expect(tiles[0]).not.toContain("tile.openstreetmap.org");
     expect(style.sources.tiles.attribution).toContain("OpenStreetMap");
     expect(style.sources.tiles.attribution).toContain(OSM_COPYRIGHT_URL);
     expect(style.layers.some((layer) => layer.id === "raster-tiles")).toBe(true);
     expect(map.options.attributionControl).toEqual({ compact: false });
     expect(onFailure).not.toHaveBeenCalled();
+  });
+});
+
+describe("basemap readiness", () => {
+  it("does not call a map ready until a tile has been decoded", async () => {
+    const fetchMock = stubTileResponse();
+    const onTilesReady = vi.fn();
+    mount(OSM_TILE_URL, vi.fn(), { onTilesReady });
+    const mapStyle = latest().options.style as unknown as StyleLike;
+
+    expect(onTilesReady).not.toHaveBeenCalled();
+
+    await decodeOneTile(mapStyle);
+
+    expect(onTilesReady).toHaveBeenCalledTimes(1);
+    // One request to the configured provider; the tile itself is handed over as a decoded bitmap.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("tile.openstreetmap.org/14/8800/5373.png");
+  });
+
+  it("tolerates a single missing tile and reports ready once another decodes", async () => {
+    stubTileResponse();
+    const onFailure = vi.fn();
+    const onTilesReady = vi.fn();
+    mount(OSM_TILE_URL, onFailure, { onTilesReady });
+    const mapStyle = latest().options.style as unknown as StyleLike;
+
+    latest().emit("error", { tile: {} });
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(onTilesReady).not.toHaveBeenCalled();
+
+    await decodeOneTile(mapStyle);
+
+    expect(onTilesReady).toHaveBeenCalledTimes(1);
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+
+  it("gives up when several tiles fail before anything renders", () => {
+    const onFailure = vi.fn();
+    mount(OSM_TILE_URL, onFailure);
+    const map = latest();
+    map.layers.add("raster-tiles");
+    map.sources.add("tiles");
+
+    map.emit("error", { tile: {} });
+    map.emit("error", { tile: {} });
+    expect(onFailure).not.toHaveBeenCalled();
+    map.emit("error", { tile: {} });
+
+    expect(onFailure).toHaveBeenCalledTimes(1);
+    expect(onFailure).toHaveBeenCalledWith("tiles");
+  });
+
+  it("keeps a rendered basemap when one later tile is missing", async () => {
+    stubTileResponse();
+    const onFailure = vi.fn();
+    mount(OSM_TILE_URL, onFailure, { onTilesReady: vi.fn() });
+    await decodeOneTile(latest().options.style as unknown as StyleLike);
+
+    latest().emit("error", { tile: {} });
+
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+
+  it("falls back when no tile decodes within the bounded wait", () => {
+    vi.useFakeTimers();
+    const onFailure = vi.fn();
+    const { mounted } = mount(OSM_TILE_URL, onFailure);
+
+    vi.advanceTimersByTime(10_000);
+
+    expect(onFailure).toHaveBeenCalledWith("tiles");
+    mounted?.destroy();
+  });
+
+  it("reports a canvas failure when the frame has no drawable size", () => {
+    const onFailure = vi.fn();
+    mount(OSM_TILE_URL, onFailure, { layout: { width: 0, height: 0 } });
+
+    latest().emit("load");
+
+    expect(onFailure).toHaveBeenCalledWith("canvas");
+  });
+
+  it("reports no readiness for a route-only map", () => {
+    const onTilesReady = vi.fn();
+    mount(undefined, vi.fn(), { onTilesReady });
+
+    expect(onTilesReady).not.toHaveBeenCalled();
+    expect((latest().options.style as unknown as StyleLike).sources).toEqual({});
   });
 });
 

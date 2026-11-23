@@ -106,7 +106,7 @@ export default function WorkoutDetail() {
         }
         actions={
           detail.hasRoute ? (
-            <Link className="btn" to="/settings">
+            <Link className="btn" to="/app-settings#maps">
               Map settings
             </Link>
           ) : undefined

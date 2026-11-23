@@ -3,10 +3,10 @@
  * style is a flat ground with the route drawn from the watch's GPS track, so a workout opens
  * without telling anyone where it happened. The route screen asks before it passes a URL here.
  *
- * The screen, not this component, owns failure state: any map or tile error is reported through
- * `onFailure`, the canvas is hidden, and the screen swaps in the route sketch. A retry mounts a
- * fresh instance only when the person asks for one. Provider policy and CSP notes:
- * docs/desktop-map-tiles.md.
+ * The screen, not this component, owns failure and readiness state: a decoded raster tile is
+ * reported through `onTilesReady`, any map failure through `onFailure`, and only then does the
+ * panel call the tiles loaded. A retry mounts a fresh instance only when the person asks for one.
+ * Provider policy, readiness and CSP notes: docs/desktop-map-tiles.md.
  */
 
 import { useEffect, useMemo, useRef } from "react";
@@ -22,8 +22,8 @@ import type { GeoPoint } from "../data/types";
 import { describeTileProvider } from "../lib/map-tiles";
 import type { MapFailure } from "../lib/route-map-state";
 import { useTheme } from "../lib/theme";
-import { RouteSketch } from "./RouteSketch";
-import { mountRouteMap } from "./route-map-instance";
+import { RouteMapFrame } from "./RouteMapFrame";
+import { mountRouteMap, type RouteMapInstance } from "./route-map-instance";
 import { readCssVar } from "./charts/scale";
 
 export function RouteMap({
@@ -31,6 +31,8 @@ export function RouteMap({
   tileUrl,
   height = 340,
   ariaLabel,
+  tilesReady = false,
+  onTilesReady,
   onFailure,
 }: {
   route: GeoPoint[];
@@ -38,11 +40,16 @@ export function RouteMap({
   tileUrl?: string;
   height?: number;
   ariaLabel: string;
+  /** A decoded raster tile is on the canvas; the screen may name the provider. */
+  tilesReady?: boolean;
+  onTilesReady?: () => void;
   /** The map canvas cannot be kept; the screen replaces it with the sketch. */
   onFailure: (kind: MapFailure) => void;
 }) {
   const container = useRef<HTMLDivElement | null>(null);
+  const mounted = useRef<RouteMapInstance | null>(null);
   const failureCallback = useRef(onFailure);
+  const readyCallback = useRef(onTilesReady);
   const { resolved } = useTheme();
   const requested = tileUrl && tileUrl.length > 0 ? tileUrl : null;
   const provider = useMemo(() => (requested ? describeTileProvider(requested) : null), [requested]);
@@ -53,38 +60,84 @@ export function RouteMap({
   }, [onFailure]);
 
   useEffect(() => {
+    readyCallback.current = onTilesReady;
+  }, [onTilesReady]);
+
+  useEffect(() => {
     const element = container.current;
     if (!element || route.length < 2) return;
 
-    const mounted = mountRouteMap({
+    const map = mountRouteMap({
       container: element,
       route,
       tileUrl: tiles,
       ground: readCssVar("--map-ground", "#e9ece6"),
       routeColor: readCssVar("--route", "#1b6c80"),
       onFailure: (kind) => failureCallback.current(kind),
+      onTilesReady: () => readyCallback.current?.(),
     });
+    mounted.current = map;
 
-    return () => mounted?.destroy();
+    return () => {
+      mounted.current = null;
+      map?.destroy();
+    };
     // A theme change rebuilds the style's ground colour; tiles changes rebuild the source.
-    // The failure callback is read through a ref so an inline parent callback cannot rebuild the map.
+    // The callbacks are read through refs so inline parent callbacks cannot rebuild the map.
   }, [route, tiles, resolved]);
+
+  useEffect(() => {
+    const element = container.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => mounted.current?.resize());
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   let legend = "Route · drawn from the track, no tiles loaded";
   if (route.length >= 2 && tiles) {
-    legend = provider?.kind === "osm" ? "Route · OpenStreetMap tiles" : `Route · tiles from ${provider?.host ?? "a custom server"}`;
+    if (!tilesReady) {
+      legend = `Route · loading tiles from ${provider?.host ?? "the tile server"}`;
+    } else {
+      legend =
+        provider?.kind === "osm"
+          ? "Route · OpenStreetMap tiles"
+          : `Route · tiles from ${provider?.host ?? "a custom server"}`;
+    }
   }
 
   return (
-    <div className="map" style={{ height }} role="img" aria-label={ariaLabel}>
-      <RouteSketch route={route} />
-      <div className="map-canvas" ref={container} />
-      {route.length >= 2 ? (
-        <div className="map-legend">
-          <span className="swatch" aria-hidden />
-          <span>{legend}</span>
-        </div>
-      ) : null}
-    </div>
+    <RouteMapFrame
+      route={route}
+      height={height}
+      ariaLabel={ariaLabel}
+      legend={legend}
+      canvas={<div className="map-canvas" ref={container} />}
+      mapControls={
+        <>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => mounted.current?.zoomIn()}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => mounted.current?.zoomOut()}
+          >
+            −
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => mounted.current?.fitRoute()}>
+            Fit route
+          </button>
+        </>
+      }
+    />
   );
 }

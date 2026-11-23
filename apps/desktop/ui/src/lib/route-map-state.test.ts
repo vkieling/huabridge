@@ -18,7 +18,7 @@ function run(...actions: Parameters<typeof routeMapUiReducer>[1][]): RouteMapUiS
 
 describe("route map opt-in", () => {
   it("starts closed and with no failure or retry", () => {
-    expect(initialRouteMapUiState).toEqual({ confirming: false, failure: null, retry: 0 });
+    expect(initialRouteMapUiState).toEqual({ confirming: false, failure: null, retry: 0, tilesReady: false });
   });
 
   it("opens and closes the provider warning without changing the tile preference", () => {
@@ -36,11 +36,34 @@ describe("route map opt-in", () => {
   });
 });
 
+describe("route map readiness", () => {
+  it("only calls tiles loaded after a decoded tile is reported", () => {
+    const ready = run({ type: "enable" }, { type: "ready" });
+
+    expect(ready.tilesReady).toBe(true);
+    expect(ready.failure).toBeNull();
+  });
+
+  it("drops readiness on a failure, a new preference or a retry", () => {
+    const ready = run({ type: "ready" });
+
+    expect(routeMapUiReducer(ready, { type: "fail", kind: "tiles" }).tilesReady).toBe(false);
+    expect(routeMapUiReducer(ready, { type: "disable" }).tilesReady).toBe(false);
+    expect(routeMapUiReducer(routeMapUiReducer(ready, { type: "fail", kind: "tiles" }), { type: "retry" }).tilesReady).toBe(false);
+  });
+
+  it("does not mark ready once the canvas has already failed", () => {
+    const failed = run({ type: "fail", kind: "canvas" });
+
+    expect(routeMapUiReducer(failed, { type: "ready" })).toEqual(failed);
+  });
+});
+
 describe("route map failures", () => {
   it("records a tile failure, closes the warning, and does not retry", () => {
     const failed = run({ type: "ask" }, { type: "fail", kind: "tiles" });
 
-    expect(failed).toEqual({ confirming: false, failure: "tiles", retry: 0 });
+    expect(failed).toEqual({ confirming: false, failure: "tiles", retry: 0, tilesReady: false });
   });
 
   it("records a canvas failure and keeps the counter untouched", () => {
@@ -54,7 +77,7 @@ describe("route map failures", () => {
     const failed = run({ type: "fail", kind: "tiles" });
     const retried = routeMapUiReducer(failed, { type: "retry" });
 
-    expect(retried).toEqual({ confirming: false, failure: null, retry: 1 });
+    expect(retried).toEqual({ confirming: false, failure: null, retry: 1, tilesReady: false });
     expect(routeMapUiReducer(retried, { type: "retry" }).retry).toBe(2);
   });
 

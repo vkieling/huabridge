@@ -90,6 +90,8 @@ describe("WorkoutDetail route tiles", () => {
 
     expect(markup).toContain("No track for this session.");
     expect(markup).not.toContain("Show map tiles");
+    // No route means no map frame, so there is nothing to expand either.
+    expect(markup).not.toContain("Expand map");
   });
 });
 
@@ -107,16 +109,18 @@ describe("WorkoutRoutePanel provider states", () => {
 
     expect(markup).toContain("The saved tile URL is not usable");
     expect(markup).toContain("Reset tile URL");
-    expect(markup).toContain('href="/settings"');
+    expect(markup).toContain('href="/app-settings#maps"');
     expect(markup).not.toContain("Show map tiles");
   });
 
-  it("shows the provider and a direct off switch when tiles are on", () => {
+  it("says tiles are being requested without claiming the provider before one loads", () => {
     const markup = renderPanel({ mapTiles: true, tileUrl: OSM_TILE_URL });
 
-    expect(markup).toContain("Map tiles on");
-    expect(markup).toContain("© OpenStreetMap contributors");
-    expect(markup).toContain("https://www.openstreetmap.org/copyright");
+    expect(markup).toContain("Requesting map tiles from");
+    expect(markup).toContain("tile.openstreetmap.org");
+    expect(markup).toContain("only after a tile has actually loaded");
+    expect(markup).not.toContain("Map tiles on");
+    expect(markup).not.toContain("© OpenStreetMap");
     expect(markup).toContain("Turn off map tiles");
     expect(markup).not.toContain("Load tiles from OpenStreetMap?");
   });

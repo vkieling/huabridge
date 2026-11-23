@@ -30,6 +30,31 @@ around the route from the requested tiles, which is why the warning precedes the
 Tiles are held only by the webview's normal HTTP cache; the app does not prefetch, pre-seed or save
 areas for offline use.
 
+The renderer's tile source points at an in-app protocol (`huawei-fit-tile://…`) rather than the
+provider URL. Its handler fetches the same configured URL, keeps the same headers and cache
+behaviour, and decodes the response into a bitmap before handing it to MapLibre. That decode is
+what lets the panel tell "tiles are on" apart from "a URL was configured": the source is only
+called ready after at least one non-empty, drawable tile exists. No second request is made, and the
+provider URL never appears in the MapLibre style, so an unsupported placeholder cannot be sent.
+
+## Basemap readiness
+
+- The legend and panel say **loading tiles from &lt;host&gt;** (or **requesting map tiles from
+  &lt;host&gt;**) while the map is starting. They do not name OpenStreetMap, show its attribution,
+  or say "Map tiles on" until a decoded tile is on the canvas.
+- Readiness comes from a decoded raster bitmap inside the tile protocol, not from the saved
+  preference, the style `load` event or the fact that requests were queued. A map whose container
+  has no drawable size reports a canvas failure instead.
+- When the first decoded tile arrives, the panel switches to the provider attribution and the
+  legend names OpenStreetMap (or the custom host). The map's attribution control is already
+  present, uncollapsed.
+- A single missing tile after the basemap is visible is tolerated and leaves a hole; it is not a
+  reason to remove the whole map. While nothing has decoded yet, one or two failed tiles are also
+  tolerated (edges and transient errors), but three failures before any decoded tile, or ten
+  seconds without a decoded tile, move the screen to the sketch fallback.
+- These bounds are not retries. If the fallback is reached, no further tile request is made by the
+  app and the panel offers **Try again**, which mounts a new instance only when a person asks.
+
 ## Provider naming and attribution
 
 - Only the exact host `tile.openstreetmap.org` over HTTPS is called OpenStreetMap. The map shows
@@ -111,17 +136,33 @@ if the app is distributed beyond personal use. See the policy at
 
 ## Failure fallback
 
-A MapLibre error — a failed tile, a failed style, or a canvas/WebGL construction failure — is
-reported once to the route panel. The canvas is cleared from the container immediately so a
-half-initialised map cannot cover the SVG sketch, any raster source/layer is dropped so no further
-tiles are requested, and the panel replaces the map with the route sketch. The banner distinguishes
-“Map tiles did not load” from “The map canvas could not start”, and the note no longer claims tiles
-are on when they are not.
+A MapLibre error — three failed tiles before any decode, no decoded tile within ten seconds, a
+failed style, or a canvas/WebGL construction failure — is reported once to the route panel. The
+canvas is cleared from the container immediately so a half-initialised map cannot cover the SVG
+sketch, any raster source/layer is dropped so no further tiles are requested, and the panel
+replaces the map with the route sketch. The banner distinguishes “Map tiles did not load” from “The
+map canvas could not start”, and the note no longer claims tiles are on when they are not. A
+single missing tile after the basemap is visible is left as a hole instead of failing the map.
 
 Nothing is retried automatically: the retry counter is bumped only by **Try again**, which mounts a
 new MapLibre instance. The route panel is keyed by workout ID, provider URL and tile preference, so
 a warning, failure or retry from one workout cannot carry over when the router reuses the screen
 for the next one.
+
+## Expanding the route
+
+- **Expand map** sits in the route frame for any track with at least two points; a session without
+  a route renders no frame, so it offers no expand action.
+- Expansion is an in-app, fixed, near full-window overlay. The same frame, sketch and MapLibre
+  instance are reused, so the camera and any loaded tiles carry over instead of a second map
+  mounting. A `ResizeObserver` calls `map.resize()` when the frame changes size.
+- **Close map**, `Escape` and expanding again are the only exits; focus moves to Close on open and
+  returns to the Expand control afterwards. Page scrolling is locked while expanded.
+- **Fit route**, zoom in and zoom out are inside the frame and act on the same instance. A failed
+  or tile-less route keeps the sketch frame and its independent expand action, without map
+  controls.
+- Tile links on the workout screen and in the route panel point to `/app-settings#maps`, which the
+  settings lane owns.
 
 ## Tests and validation limits
 
@@ -130,15 +171,23 @@ for the next one.
   credential-bearing URLs, and that the Tauri main window keeps an app-identifying User-Agent.
 - `MapTiles.test.tsx` checks the warning text, the “nothing has been requested yet” claim, the OSM
   policy/attribution links, and that a custom provider is never labelled OpenStreetMap.
-- `route-map-instance.test.ts` drives a mocked MapLibre `Map` with synthetic coordinates: no tile
-  source without a URL, the raster source/attribution with one, one-shot tile failure that hides
-  the canvas and stops requests, constructor failure, and no automatic remount.
-- `route-map-state.test.ts` covers the warning/failure/retry state machine and asserts that a
-  failure never increments retry and that the panel key changes with workout, provider or toggle.
+- `route-map-instance.test.ts` drives a mocked MapLibre `Map` and tile protocol with synthetic
+  coordinates: no tile source without a URL, attribution with one, a decoded tile as the only
+  readiness signal, one missing tile tolerated, several failures before a decode falling back,
+  the bounded no-tile wait, a zero-sized frame, constructor failure, and no automatic remount.
+- `route-map-state.test.ts` covers the warning/readiness/failure/retry state machine and asserts
+  that a failure never increments retry and that readiness is dropped by failure, a new preference
+  or a retry.
+- `RouteMapFrame.test.tsx` checks the sketch-only frame still offers Expand and that map controls
+  appear only with a live canvas.
 - `RouteSketch.test.tsx` and `WorkoutDetail.test.tsx` use synthetic coordinates and assert the
-  default route-only screen contains no tile host, plus the invalid-URL reset and tiles-on states.
+  default route-only screen contains no tile host, that tiles-on names the host only while
+  requesting, plus the invalid-URL reset state and the `/app-settings#maps` link.
 - The UI harness has no jsdom or WebGL, so no test mounts the React map component or clicks the
   live warning; those paths are covered by the mocked MapLibre instance and the SSR state tests.
+  A headless-Chrome run against the production bundle and a loopback tile server was used during
+  development to check the frame size, decoded tiles, legend, expand/close and Escape; it is not
+  part of the gate.
 - No test contacts a tile service, opens a GUI, or reads a watch/sample. The packaged app, the
   actual WKWebView headers, CORS and OSM acceptance cannot be validated offline; that remains a
   manual check with a synthetic route and tiles explicitly enabled.
