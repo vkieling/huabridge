@@ -300,6 +300,18 @@ then the upload's `28/02` and the usual rounds. Success is a cut **later than ~2
 completed upload); any other outcome means the step was not the reason. See
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment".
 
+### Pending: the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`)
+
+The second approved experiment (2026-11-23) sends Gadgetbridge's `01/3f` reverse capabilities and
+`01/3e` set-up device status with relationship `1` ("main device") after capability discovery and
+before `28/02`. It is the other candidate for the cut: the Fit 4 advertises the two gates (expanded
+bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. Both
+commands and their replies are allowed only through
+`huawei_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent. Read
+`main-device step=01/3f ok=true` and `main-device step=01/3e ok=true` after the discovery lines,
+then `28/02`. See [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device
+declaration (experiment, user-approved 2026-11-23)".
+
 ### Observed on 2026-11-23 (resume build, same file)
 
 - Connection 1: `28/04` received `0`, first `28/05` offset `0`, 403,920 bytes before the 22 s host
@@ -418,8 +430,9 @@ These are gaps in the sources, not guessed behaviour:
   `0` and `protocol_version` = `1.0.0` are now observed, but the units and the meaning of
   `app_wait_time` are not. Hash/size-mismatch codes are still unknown.
 - **The cut is a timer, about 26 s from connection open** (arm 2: a 10 s idle cost 10 s of
-  transfer; see "Cut-off and resume"). Whether the missing post-auth configure step changes it is
-  the pending experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`).
+  transfer; see "Cut-off and resume"). Two experiments were approved on 2026-11-23 to look for the
+  missing step: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`) and the
+  main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`).
 - **No alternative host→watch bulk path exists in the sources.** Every Gadgetbridge upload uses
   `28` on the main RFCOMM socket: watchfaces, apps and background images (`onInstallApp`,
   `HuaweiSupportProvider.java`), and P2P map files, which announce over P2P `34` and then transfer

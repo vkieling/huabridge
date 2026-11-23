@@ -354,7 +354,8 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 /// `AGENTS.md` live-watch rules.
 ///
 /// The one exception is [`EXPERIMENT_CONFIGURE`]: those rows (including `01/05` here) are allowed
-/// only when the caller passes [`Experiment::Configure`] to [`is_allowed_with`].
+/// only when the caller passes [`Experiment::CONFIGURE`] to [`is_allowed_with`]. [`EXPERIMENT_MAIN_DEVICE`]
+/// is the other, for `01/3f` and `01/3e` only.
 pub const DENIED: &[(u8, u8, &str)] = &[
     (0x01, 0x05, "set time (DeviceConfig.TimeRequest)"),
     (
@@ -609,6 +610,50 @@ pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction
         .any(|row| row.service == service && row.command == command && row.direction == direction)
 }
 
+/// Rows only the user-approved main-device experiment may send or accept.
+///
+/// Gadgetbridge's `initializeDynamicServices` queues `SendReverseCapabilitiesRequest` (`01/3f`,
+/// `DeviceConfig.ReverseCapabilities`) and `SendSetUpDeviceStatusRequest` (`01/3e`,
+/// `DeviceConfig.SetUpDeviceStatusRequest`) after capability discovery
+/// (`service/devices/huawei/HuaweiSupportProvider.java:1059-1060`). The first is sent when expanded
+/// bit 182 is set (`HuaweiState.supportsReverseCapabilities`), the second when bit 109 is set
+/// (`HuaweiState.supportsMultiDevice`); the second declares this host the watch's main device
+/// with relationship `1`.
+///
+/// This host normally sends neither. The user approved both for one experiment on 2026-11-23,
+/// and the approval overrides the read-only policy for exactly these two commands and their
+/// replies (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved
+/// 2026-11-23)").
+///
+/// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
+/// [`Experiment::MAIN_DEVICE`] grants these rows.
+pub const EXPERIMENT_MAIN_DEVICE: &[PolicyRow] = &[
+    row(
+        0x01,
+        0x3f,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendReverseCapabilitiesRequest",
+    ),
+    row(
+        0x01,
+        0x3e,
+        HOST,
+        "experiment 2026-11-23 (user-approved): Gadgetbridge SendSetUpDeviceStatusRequest relationship 1",
+    ),
+    row(
+        0x01,
+        0x3f,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): 01/3f reply",
+    ),
+    row(
+        0x01,
+        0x3e,
+        WATCH,
+        "experiment 2026-11-23 (user-approved): 01/3e reply",
+    ),
+];
+
 /// Rows only the user-approved post-auth configure experiment may send.
 ///
 /// Gadgetbridge queues `GetProductInformationRequest` (`01/07`), `SetTimeRequest` (`01/05`,
@@ -621,7 +666,7 @@ pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction
 /// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment").
 ///
 /// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
-/// [`Experiment::Configure`] grants these rows, and only host-to-watch.
+/// [`Experiment::CONFIGURE`] grants these rows, and only host-to-watch.
 pub const EXPERIMENT_CONFIGURE: &[PolicyRow] = &[
     row(
         0x01,
@@ -643,29 +688,52 @@ pub const EXPERIMENT_CONFIGURE: &[PolicyRow] = &[
     ),
 ];
 
-/// Which user-approved experiment, if any, a caller is running.
+/// Which user-approved experiments a caller is running.
 ///
-/// [`Experiment::Off`] is the default everywhere; changing it needs an explicit decision and is
-/// documented in `docs/fit4-connection-flow.md`.
+/// A flag set, because the two experiments are independent and may be on together:
+/// [`Self::CONFIGURE`] is `HUAWEI_FIT_EXPERIMENT_CONFIGURE` and [`Self::MAIN_DEVICE`] is
+/// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE`. [`Self::OFF`] is the default everywhere; changing it
+/// needs an explicit decision and is documented in `docs/fit4-connection-flow.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Experiment {
-    /// No experiment: the intent tables and the deny-list decide.
-    #[default]
-    Off,
-    /// `HUAWEI_FIT_EXPERIMENT_CONFIGURE`: send Gadgetbridge's post-auth configure step.
-    Configure,
-}
+pub struct Experiment(u8);
 
 impl Experiment {
-    /// True when this experiment permits the command in that direction.
+    /// No experiment: the intent tables and the deny-list decide.
+    pub const OFF: Self = Self(0);
+    /// `HUAWEI_FIT_EXPERIMENT_CONFIGURE`: send Gadgetbridge's post-auth configure step.
+    pub const CONFIGURE: Self = Self(1 << 0);
+    /// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE`: declare this host the watch's main device (`01/3f`,
+    /// then `01/3e`), approved by the user on 2026-11-23.
+    pub const MAIN_DEVICE: Self = Self(1 << 1);
+
+    /// This set plus `other`.
+    #[must_use]
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// True when every experiment in `other` is in this set.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// True when no experiment is enabled.
+    #[must_use]
+    pub const fn is_off(self) -> bool {
+        self.0 == 0
+    }
+
+    /// True when this set permits the command in that direction.
     #[must_use]
     pub fn allows(self, service: u8, command: u8, direction: Direction) -> bool {
-        match self {
-            Self::Off => false,
-            Self::Configure => EXPERIMENT_CONFIGURE.iter().any(|row| {
+        let grants = |rows: &[PolicyRow]| {
+            rows.iter().any(|row| {
                 row.service == service && row.command == command && row.direction == direction
-            }),
-        }
+            })
+        };
+        (self.contains(Self::CONFIGURE) && grants(EXPERIMENT_CONFIGURE))
+            || (self.contains(Self::MAIN_DEVICE) && grants(EXPERIMENT_MAIN_DEVICE))
     }
 }
 
@@ -824,7 +892,7 @@ mod tests {
             // Off: exactly the old answer. Set-time is on the deny-list everywhere; 01/07 and
             // 01/08 stay allowed only where the intent's own table already had them.
             assert!(
-                !is_allowed_with(intent, 0x01, 0x05, Direction::HostToWatch, Experiment::Off),
+                !is_allowed_with(intent, 0x01, 0x05, Direction::HostToWatch, Experiment::OFF),
                 "intent {intent:?} allowed set-time with the experiment off"
             );
             assert!(
@@ -842,7 +910,7 @@ mod tests {
                         0x01,
                         command,
                         Direction::HostToWatch,
-                        Experiment::Off
+                        Experiment::OFF
                     ),
                     is_allowed(intent, 0x01, command, Direction::HostToWatch),
                     "intent {intent:?} changed 01/{command:02x} with the experiment off"
@@ -857,12 +925,12 @@ mod tests {
                         service,
                         command,
                         Direction::HostToWatch,
-                        Experiment::Configure
+                        Experiment::CONFIGURE
                     ),
                     "intent {intent:?} refused {service:02x}/{command:02x} with the experiment on"
                 );
                 assert!(
-                    !Experiment::Configure.allows(service, command, Direction::WatchToHost),
+                    !Experiment::CONFIGURE.allows(service, command, Direction::WatchToHost),
                     "the experiment must not accept a {service:02x}/{command:02x} reply"
                 );
             }
@@ -876,7 +944,7 @@ mod tests {
                         service,
                         command,
                         Direction::HostToWatch,
-                        Experiment::Configure
+                        Experiment::CONFIGURE
                     ),
                     "intent {intent:?} allowed {service:02x}/{command:02x} beyond the experiment"
                 );
@@ -887,10 +955,109 @@ mod tests {
                     0x01,
                     0x09,
                     Direction::HostToWatch,
-                    Experiment::Configure
+                    Experiment::CONFIGURE
                 ),
                 "the experiment opens three commands, not the whole device-config family"
             );
+        }
+    }
+
+    #[test]
+    fn the_main_device_experiment_grants_only_its_two_commands_and_their_replies() {
+        let host: Vec<(u8, u8)> = EXPERIMENT_MAIN_DEVICE
+            .iter()
+            .filter(|row| row.direction == Direction::HostToWatch)
+            .map(|row| (row.service, row.command))
+            .collect();
+        assert_eq!(host, vec![(0x01, 0x3f), (0x01, 0x3e)]);
+        assert!(
+            EXPERIMENT_MAIN_DEVICE
+                .iter()
+                .filter(|row| row.direction == Direction::WatchToHost)
+                .all(|row| matches!((row.service, row.command), (0x01, 0x3e | 0x3f))),
+            "the experiment accepts only the two replies"
+        );
+
+        for intent in every_intent() {
+            for command in [0x3e_u8, 0x3f] {
+                for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                    assert!(
+                        !is_allowed_with(intent, 0x01, command, direction, Experiment::OFF),
+                        "intent {intent:?} allowed 01/{command:02x} with the experiment off"
+                    );
+                    assert!(
+                        !is_allowed(intent, 0x01, command, direction),
+                        "01/{command:02x} must stay outside every intent table"
+                    );
+                    assert!(
+                        is_allowed_with(intent, 0x01, command, direction, Experiment::MAIN_DEVICE),
+                        "intent {intent:?} refused 01/{command:02x} with the experiment on"
+                    );
+                }
+            }
+            // The two experiments are independent: main-device leaves the configure rows and every
+            // other device-config command exactly as the intent tables had them.
+            for command in [0x05_u8, 0x07, 0x08, 0x09, 0x31] {
+                assert_eq!(
+                    is_allowed_with(
+                        intent,
+                        0x01,
+                        command,
+                        Direction::HostToWatch,
+                        Experiment::MAIN_DEVICE
+                    ),
+                    is_allowed(intent, 0x01, command, Direction::HostToWatch),
+                    "intent {intent:?} changed 01/{command:02x} with main-device only"
+                );
+            }
+            // Both together: each keeps its own rows.
+            let both = Experiment::CONFIGURE.with(Experiment::MAIN_DEVICE);
+            for (service, command) in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x07), (0x01, 0x08)] {
+                assert!(is_allowed_with(
+                    intent,
+                    service,
+                    command,
+                    Direction::HostToWatch,
+                    both
+                ));
+            }
+            assert!(is_allowed_with(
+                intent,
+                0x01,
+                0x05,
+                Direction::HostToWatch,
+                both
+            ));
+            assert!(!is_allowed_with(
+                intent,
+                0x01,
+                0x09,
+                Direction::HostToWatch,
+                both
+            ));
+        }
+    }
+
+    #[test]
+    fn the_experiment_set_combines_flags_and_stays_off_by_default() {
+        assert_eq!(Experiment::default(), Experiment::OFF);
+        assert!(Experiment::OFF.is_off());
+        assert!(!Experiment::MAIN_DEVICE.is_off());
+        assert_eq!(
+            Experiment::CONFIGURE.with(Experiment::MAIN_DEVICE),
+            Experiment::MAIN_DEVICE.with(Experiment::CONFIGURE)
+        );
+        assert!(
+            Experiment::CONFIGURE
+                .with(Experiment::MAIN_DEVICE)
+                .contains(Experiment::MAIN_DEVICE)
+        );
+        assert!(!Experiment::CONFIGURE.contains(Experiment::MAIN_DEVICE));
+        // Off grants nothing at all.
+        for (service, command) in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x07), (0x01, 0x05)] {
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(!Experiment::OFF.allows(service, command, direction));
+            }
         }
     }
 

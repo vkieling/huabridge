@@ -387,7 +387,7 @@ fn init_trace() {
     }
     use tracing_subscriber::filter::EnvFilter;
     let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::music_upload=debug,huawei_transport::swift_helper=debug",
+        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_transport::swift_helper=debug",
     );
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)

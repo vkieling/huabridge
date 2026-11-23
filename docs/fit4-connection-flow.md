@@ -23,7 +23,7 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when the user-approved configure experiment below is switched on.
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. The CLI stops after step 8 so nothing on the watch is changed — except when one of the two user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`) or the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`).
 
 ## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
 
@@ -51,6 +51,39 @@ What it sends, right after authentication and before the intent's first command 
 
 - Trace lines to look for, in order: `configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`, then the intent's own commands. The upload's cut-off line must then be compared with the ~26 s baseline: a cut **later than 26 s** (or an upload that finishes) is the result; anything else means the configure step was not the cause.
 - After the experiment, either remove the switch or document its outcome here; it must not become a normal setting by accident.
+
+## Main-device declaration (experiment, user-approved 2026-11-23)
+
+**Experiment only, approved by the user on 2026-11-23 for one live run.** The approval overrides this build's read-only policy for exactly two commands and their replies: `01/3f` reverse capabilities and `01/3e` set-up device status. Neither is on any intent's allow-list; both live in `huawei_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huawei_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` sets on the channel.
+
+Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads alike (`docs/data/fit4-observed.md` quirk 8), while Huawei Health and Gadgetbridge upload whole songs. Gadgetbridge's `initializeDynamicServices` queues two requests after capability discovery that this host never sends (`HuaweiSupportProvider.java:1059-1060`):
+
+| # | Command | Content | Gate |
+|---|---|---|---|
+| 1 | `01/3f` reverse capabilities (`DeviceConfig.ReverseCapabilities`) | tag `01` = `FD F7 33 FA 29 37`, the six bytes Gadgetbridge sends verbatim | expanded bit **182** (`HuaweiState.supportsReverseCapabilities`) |
+| 2 | `01/3e` set-up device status (`DeviceConfig.SetUpDeviceStatusRequest`) | tag `01` = relationship byte **1** ("main device"), tag `02` = the watch's name, tag `03` = `00` | expanded bit **109** (`HuaweiState.supportsMultiDevice`) |
+
+- **Hypothesis:** a multi-device watch treats a host that never declares itself the main device as temporary and ends its session after a grace period.
+- A live read-only `fetch` on 2026-11-23 shows the test Fit 4 has **bit 109 set, bit 182 set**; `dualSocket` (bit 56) is not set.
+- Order: after `01/02`/`01/03`/`01/37` capability discovery, before the intent's first command (`28/02` for an upload, the first area command for a `fetch`; for `pair` it is before `1a/05`, while Gadgetbridge's own account request precedes the two — the difference does not matter for the upload this experiment tests).
+- Each step is gated by its own bit, so a watch that advertises only one gets only that one. A watch that advertises neither gets nothing.
+- Tag `02` is the watch name the session knows: the CLI passes the paired-device name (`DeviceRef.name`, what macOS reports and what Gadgetbridge's `GBDevice.getName()` holds for a Bluetooth-Classic Huawei watch, e.g. `HUAWEI WATCH FIT 4-E4E`); `ConnectOptions::with_watch_name` sets it, and without it the profile's display name (`HUAWEI WATCH FIT 4`) is sent.
+- An error reply (`7f` code) or a timeout on either step is logged at debug level and the session
+  continues; each step may wait at most five seconds (`MAIN_DEVICE_STEP_TIMEOUT`) so a silent watch
+  does not eat the connection budget. The experiment asks what the watch *does* after the
+  declaration.
+- Independent of the configure experiment: either switch may be on alone, and both together send the configure step first.
+- Read once per connection: only the literal value `1` turns it on.
+- Run it with the CLI bundle and the trace on:
+
+  ```sh
+  HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1 HUAWEI_FIT_TRACE=1 \
+    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  ```
+
+- Trace lines to look for, in order: `main-device step=01/3f ok=true`, `main-device step=01/3e ok=true`, then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and a rejected reply logs `ok=false` with the reply's `7f` code in decimal as `code=Some(…)` (`code=None` means OK or no `7f`). (These lines need the trace filter to include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
+- Read the result as: the upload either completes inside one connection or is still cut at about 26 s. Completion means the missing declaration was the cause; a cut with both steps `ok=true` means it was not.
+- After the experiment, either remove the switch, make the declaration the default (with the resume/budget changes that implies), or document the outcome here; it must not stay an experiment by accident.
 
 ## Fit 4 quirks versus a naive port
 

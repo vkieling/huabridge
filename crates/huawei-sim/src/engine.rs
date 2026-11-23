@@ -117,8 +117,72 @@ pub enum UploadResumeMode {
     Refuse,
 }
 
-/// Bytes one cut connection left on the virtual watch, shared by every watch a test starts.
+/// Models the main-device hypothesis of lane MD (2026-11-23).
 ///
+/// Gadgetbridge declares the host the watch's main device after capability discovery
+/// (`SendReverseCapabilitiesRequest` `01/3f` when expanded bit 182 is set,
+/// `SendSetUpDeviceStatusRequest` `01/3e` with relationship `1` when bit 109 is set), while the
+/// Fit 4 ends every connection about 26 s after it opens (`docs/data/fit4-observed.md` quirk 8).
+/// This model advertises those two bits so a client may send the two commands — the engine's
+/// policy only accepts them when this model is armed — and, when asked, ends an upload connection
+/// early unless the declaration arrived on it.
+///
+/// Off by default: the exported fixtures describe the observed watch without bits 109/182, so
+/// arming this changes `01/37` as well as the policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MainDeviceModel {
+    /// Advertise expanded bit 182, so the client may send `01/3f`.
+    pub reverse_capabilities: bool,
+    /// Advertise expanded bit 109, so the client may send `01/3e`.
+    pub multi_device: bool,
+    /// End an upload after this many accepted bytes on one connection unless a `01/3e` with
+    /// relationship `1` arrived on that connection before the cut.
+    ///
+    /// The real limit is the 26 s timer, which a synchronous engine cannot measure; the byte
+    /// window reuses [`UploadCutoff::AfterBytes`]'s machinery and keeps the tests fast.
+    pub upload_window: Option<u32>,
+}
+
+impl MainDeviceModel {
+    /// The watch the live read on 2026-11-23 showed: both bits set, no session limit.
+    pub const FIT4: Self = Self {
+        reverse_capabilities: true,
+        multi_device: true,
+        upload_window: None,
+    };
+
+    /// Stops advertising bit 109, so the client may not declare itself.
+    #[must_use]
+    pub const fn without_multi_device(mut self) -> Self {
+        self.multi_device = false;
+        self
+    }
+
+    /// Stops advertising bit 182, so the client may not send reverse capabilities.
+    #[must_use]
+    pub const fn without_reverse_capabilities(mut self) -> Self {
+        self.reverse_capabilities = false;
+        self
+    }
+
+    /// Ends an upload connection after `bytes` accepted bytes unless the declaration arrived.
+    #[must_use]
+    pub const fn with_upload_window(mut self, bytes: u32) -> Self {
+        self.upload_window = Some(bytes);
+        self
+    }
+}
+
+/// The `01/3e` declaration one connection received, for the main-device experiment's tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    /// Tag `01`: `1` is main device, `2` secondary (Gadgetbridge hardcodes `1`).
+    pub relationship: u8,
+    /// Tag `02`: the name the host sent, decoded as UTF-8.
+    pub name: String,
+}
+
+/// Bytes one cut connection left on the virtual watch, shared by every watch a test starts.///
 /// A fresh [`SimTransport`](crate::transport::SimTransport) builds a fresh [`SimWatch`], so a test
 /// that reconnects hands the same carry to both configs; the second watch then behaves like the
 /// real one, which remembers a partial upload across connections.
@@ -310,6 +374,11 @@ pub struct SimConfig {
     /// records those commands as policy violations and closes the link.
     /// `docs/fit4-connection-flow.md`, "Post-auth configure experiment".
     pub experiment_configure: bool,
+    /// Models the main-device experiment: bits 109/182, the `01/3f`/`01/3e` rows and an optional
+    /// upload window that closes unless the declaration arrived (`docs/sim.md`).
+    ///
+    /// `None` is the observed watch as exported: neither bit and neither policy row.
+    pub main_device: Option<MainDeviceModel>,
 }
 
 impl Default for SimConfig {
@@ -327,6 +396,7 @@ impl Default for SimConfig {
             upload_cutoff: None,
             upload_resume: None,
             experiment_configure: false,
+            main_device: None,
         }
     }
 }
@@ -347,6 +417,7 @@ impl std::fmt::Debug for SimConfig {
             .field("upload_cutoff", &self.upload_cutoff)
             .field("upload_resume", &self.upload_resume)
             .field("experiment_configure", &self.experiment_configure)
+            .field("main_device", &self.main_device)
             .finish()
     }
 }
@@ -387,6 +458,13 @@ impl SimConfig {
     #[must_use]
     pub fn with_experiment_configure(mut self, configure: bool) -> Self {
         self.experiment_configure = configure;
+        self
+    }
+
+    /// Arms the main-device model (see [`SimConfig::main_device`]).
+    #[must_use]
+    pub fn with_main_device(mut self, main_device: MainDeviceModel) -> Self {
+        self.main_device = Some(main_device);
         self
     }
 
@@ -527,6 +605,7 @@ pub struct SimWatch {
     closed: bool,
     reply_random: SeededRandom,
     drop_state: Option<DropState>,
+    declaration: Option<Declaration>,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -556,6 +635,16 @@ impl SimWatch {
             .map_or(config.now, |replay| replay.until());
         let mut dataset = SimDataset::generate(config.seed, now);
         config.scenario.apply_to_dataset(&mut dataset);
+        if let Some(model) = config.main_device {
+            // The live read on 2026-11-23 showed both bits set on the Fit 4; the exported dataset
+            // predates that and stays without them, so only an armed model adds them.
+            if model.reverse_capabilities {
+                dataset.capabilities.expanded.insert(182);
+            }
+            if model.multi_device {
+                dataset.capabilities.expanded.insert(109);
+            }
+        }
         let dataset = Arc::new(dataset);
         let peer =
             HiChainClassicPeer::new(peer_config(&config), SeededRandom::from_u64(config.seed));
@@ -565,6 +654,7 @@ impl SimWatch {
             config.replay.clone(),
             config.upload_cutoff,
             config.upload_resume.clone(),
+            config.main_device,
         );
         let slice_size = config.link_parameters.slice_size;
         let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
@@ -597,6 +687,7 @@ impl SimWatch {
             closed: false,
             reply_random,
             drop_state: None,
+            declaration: None,
         }
     }
 
@@ -667,6 +758,12 @@ impl SimWatch {
     #[must_use]
     pub fn is_encrypted(&self) -> bool {
         self.cipher.is_some()
+    }
+
+    /// The `01/3e` declaration this connection received, when the host sent one.
+    #[must_use]
+    pub fn main_device_declaration(&self) -> Option<&Declaration> {
+        self.declaration.as_ref()
     }
 
     /// Commands served on this connection.
@@ -810,11 +907,13 @@ impl SimWatch {
     /// Policy check for one host-to-watch command.
     fn permitted(&self, service: u8, command: u8) -> bool {
         let direction = Direction::HostToWatch;
-        let experiment = if self.config.experiment_configure {
-            policy::Experiment::Configure
-        } else {
-            policy::Experiment::Off
-        };
+        let mut experiment = policy::Experiment::OFF;
+        if self.config.experiment_configure {
+            experiment = experiment.with(policy::Experiment::CONFIGURE);
+        }
+        if self.config.main_device.is_some() {
+            experiment = experiment.with(policy::Experiment::MAIN_DEVICE);
+        }
         match self.config.intent {
             Some(intent) => {
                 policy::is_allowed_with(intent, service, command, direction, experiment)
@@ -892,6 +991,14 @@ impl SimWatch {
         let message = Message::new(request.service, request.command, payload);
         self.context.encrypted = encrypted;
 
+        if let Some((relationship, name)) = main_device_declaration(&message) {
+            // Only a later chunk of this same connection may observe it; each `SimWatch` is one
+            // connection, so no reset is needed.
+            if relationship == 1 {
+                self.other.declare_main_device();
+            }
+            self.declaration = Some(Declaration { relationship, name });
+        }
         let mut replies = self.answer(&message);
         let close = self.apply_drop_mid_file(&message, &mut replies);
         self.inject_upload_pushes(&message, &mut replies);
@@ -899,9 +1006,9 @@ impl SimWatch {
         self.served.push((message.service, message.command));
 
         // The Fit 4's upload cut-off burst goes out clear even on an encrypted session (live trace
-        // 2026-11-22: plaintext `28/06` frames with a `7f` tag). Only the armed fault produces
-        // watch-to-host `28/06` messages, so no other reply can take this path.
-        let plaintext_burst = self.config.upload_cutoff.is_some()
+        // 2026-11-22: plaintext `28/06` frames with a `7f` tag). Only an armed upload fault
+        // produces watch-to-host `28/06` messages, so no other reply can take this path.
+        let plaintext_burst = self.upload_fault_armed()
             && replies.iter().any(|reply| {
                 reply.service == UPLOAD_SERVICE && reply.command == UPLOAD_CHUNK_COMMAND
             });
@@ -1021,8 +1128,16 @@ impl SimWatch {
         state.sent >= half
     }
 
-    /// Adds the configured unsolicited `37/01` pushes to the batch answering `request`.
-    ///
+    /// True when an upload fault may produce the plaintext cut-off burst.
+    fn upload_fault_armed(&self) -> bool {
+        self.config.upload_cutoff.is_some()
+            || self
+                .config
+                .main_device
+                .is_some_and(|model| model.upload_window.is_some())
+    }
+
+    /// Adds the configured unsolicited `37/01` pushes to the batch answering `request`.    ///
     /// The pushes are ordinary watch-to-host messages, so they travel sealed in the same batch as
     /// the reply they follow (or precede) and the client must skip them without a reply. Nothing is
     /// injected unless [`SimConfig::upload_pushes`] is set.
@@ -1080,6 +1195,20 @@ fn insert_pushes(replies: &mut Vec<Message>, index: usize, pushes: Vec<Message>)
     replies.extend(tail);
 }
 
+/// Parses Gadgetbridge's `01/3e` set-up-device-status body when `request` is one.
+///
+/// The layout is `01` = relationship byte, `02` = the watch's name, `03` = `00`
+/// (`DeviceConfig.SetUpDeviceStatusRequest`); only relationship `1` means "main device".
+fn main_device_declaration(request: &Message) -> Option<(u8, String)> {
+    if request.service != 0x01 || request.command != 0x3e {
+        return None;
+    }
+    let tlv = Tlv::parse(&request.payload).ok()?;
+    let relationship = *tlv.first(0x01)?.first()?;
+    let name = String::from_utf8(tlv.first(0x02)?.to_vec()).ok()?;
+    Some((relationship, name))
+}
+
 /// True when `request` belongs to the classic HiChain handshake.
 fn is_auth_command(request: &Message) -> bool {
     request.service == crate::auth::SERVICE && AUTH_COMMANDS.contains(&request.command)
@@ -1134,6 +1263,7 @@ fn responders(
     replay: Option<Arc<ReplayStore>>,
     upload_cutoff: Option<UploadCutoff>,
     upload_resume: Option<UploadResume>,
+    main_device: Option<MainDeviceModel>,
 ) -> (
     CapabilitiesResponder,
     DeviceResponder,
@@ -1157,6 +1287,8 @@ fn responders(
         WorkoutsResponder::new(Arc::clone(&dataset)),
         files,
         P2pResponder::new(),
-        OtherResponder::new(dataset).with_upload(upload_cutoff, upload_resume),
+        OtherResponder::new(dataset)
+            .with_upload(upload_cutoff, upload_resume)
+            .with_main_device(main_device),
     )
 }

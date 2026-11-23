@@ -14,8 +14,8 @@
 //!   no request correlation of its own.
 //! - [`huawei_proto::policy::is_allowed`] is checked before the first byte of every outgoing
 //!   command. A refused command never reaches the transport. [`Channel::set_experiment`] adds the
-//!   rows of a user-approved experiment on top of the allow-list (currently only the post-auth
-//!   configure experiment described in `docs/fit4-connection-flow.md`).
+//!   rows of the user-approved experiments on top of the allow-list (the post-auth configure step and
+//!   the main-device declaration, `docs/fit4-connection-flow.md`).
 //! - [`huawei_proto::policy::IGNORABLE_UNSOLICITED`] is always skipped, per-request
 //!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
 
@@ -252,7 +252,7 @@ impl Channel {
             slice_size: DEFAULT_SLICE_SIZE,
             timeout,
             policy_intent: intent,
-            experiment: policy::Experiment::Off,
+            experiment: policy::Experiment::OFF,
             attempted: Vec::new(),
             allows_repeated_requests: false,
             ignores_unhandled_pushes: false,
@@ -265,8 +265,9 @@ impl Channel {
 
     /// Grants (or revokes) the rows of a user-approved experiment.
     ///
-    /// [`policy::Experiment::Off`] is the default and leaves the intent's allow-list and the
-    /// deny-list in charge. See `docs/fit4-connection-flow.md`, "Post-auth configure experiment".
+    /// [`policy::Experiment::OFF`] is the default and leaves the intent's allow-list and the
+    /// deny-list in charge. See `docs/fit4-connection-flow.md`, "Post-auth configure experiment"
+    /// and "Main-device declaration (experiment, user-approved 2026-11-23)".
     pub fn set_experiment(&mut self, experiment: policy::Experiment) {
         self.experiment = experiment;
     }
@@ -923,9 +924,9 @@ mod tests {
     async fn the_configure_experiment_lets_set_time_reach_the_transport() {
         let (transport, mut watch) = MemoryLink::pair();
         let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Probe);
-        assert_eq!(channel.experiment(), policy::Experiment::Off);
-        channel.set_experiment(policy::Experiment::Configure);
-        assert_eq!(channel.experiment(), policy::Experiment::Configure);
+        assert_eq!(channel.experiment(), policy::Experiment::OFF);
+        channel.set_experiment(policy::Experiment::CONFIGURE);
+        assert_eq!(channel.experiment(), policy::Experiment::CONFIGURE);
 
         let responder = async move {
             let bytes = watch.read().await.expect("set-time reaches the wire");
@@ -951,7 +952,7 @@ mod tests {
         for intent in [Intent::Probe, Intent::Pair, Intent::UploadMusic] {
             let (transport, watch) = MemoryLink::pair();
             let mut channel = Channel::new(transport, Duration::from_secs(1), intent);
-            channel.set_experiment(policy::Experiment::Off);
+            channel.set_experiment(policy::Experiment::OFF);
             let error = channel
                 .request(Request::new(0x01, 0x05, &[]))
                 .await

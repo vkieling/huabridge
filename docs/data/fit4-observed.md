@@ -82,6 +82,17 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    `01/05` and `01/08` on every connection and this host sends none; the user approved one
    experiment on 2026-11-23 (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`, see
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment").
+   **Second hypothesis (2026-11-23):** the watch is a multi-device model and treats a host that
+   never declares itself the main device as temporary. The live read-only `fetch` that day reported
+   expanded bit **109** (`HuaweiState.supportsMultiDevice`, the gate for Gadgetbridge's `01/3e`
+   set-up device status with relationship 1) and bit **182**
+   (`HuaweiState.supportsReverseCapabilities`, the gate for `01/3f` reverse capabilities) both set;
+   `dualSocket` (bit 56) is not set. Gadgetbridge queues both after capability discovery and this
+   host never sends them, so the user approved a second experiment on 2026-11-23
+   (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`, see
+   [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration
+   (experiment, user-approved 2026-11-23)"). Either experiment may be on alone; both together send
+   the configure step first.
 9. **`37/01` pushes arrive unsolicited.** During long sessions, a `fetch` area and a music upload
    both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its own, not as a
    reply to the host's request. It needs no answer; reads ignore it and the upload counts it as an

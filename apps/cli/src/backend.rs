@@ -373,6 +373,7 @@ impl Backend {
             store: &self.store,
             account,
             address: &self.address,
+            device_name: &self.device_name,
             timeout,
             spacing,
             pause: if matches!(self.kind, Kind::Sim { .. }) {
@@ -450,6 +451,7 @@ impl Backend {
     ) -> Result<Connected, ConnectError> {
         let options = ConnectOptions::new(SessionIntent::UploadMusic, &SystemClock)
             .with_device_address(&self.address)
+            .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
             .with_request_spacing(if self.is_sim() {
@@ -497,6 +499,7 @@ impl Backend {
                 replay: replay.clone(),
                 store: self.store.clone(),
                 account,
+                device_name: self.device_name.clone(),
                 timeout: self.timeout,
                 handles: Vec::new(),
             })),
@@ -505,6 +508,7 @@ impl Backend {
                 address: self.address.clone(),
                 store: self.store.clone(),
                 account,
+                device_name: self.device_name.clone(),
                 timeout: self.timeout,
                 _helpers: Vec::new(),
             })),
@@ -571,6 +575,8 @@ struct CliPairConnect<'a> {
     store: &'a FileCredentialStore,
     account: &'a Account,
     address: &'a str,
+    /// The watch name the main-device experiment's `01/3e` carries.
+    device_name: &'a str,
     timeout: Duration,
     spacing: Duration,
     pause: Duration,
@@ -585,6 +591,7 @@ impl PairConnect for CliPairConnect<'_> {
         let options =
             ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
                 .with_device_address(self.address)
+                .with_watch_name(self.device_name)
                 .with_timeout(self.timeout)
                 .with_overall_timeout(overall_timeout(self.timeout))
                 .with_request_spacing(self.spacing)
@@ -661,6 +668,8 @@ pub struct SimOpener {
     replay: Option<Arc<ReplayStore>>,
     store: FileCredentialStore,
     account: Account,
+    /// The watch name the main-device experiment's `01/3e` carries.
+    device_name: String,
     timeout: Duration,
     handles: Vec<SimWatchHandle>,
 }
@@ -680,6 +689,7 @@ impl SessionOpener for SimOpener {
             &self.account,
             ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
                 .with_device_address(SIM_ADDRESS)
+                .with_watch_name(&self.device_name)
                 .with_timeout(self.timeout)
                 .with_overall_timeout(overall_timeout(self.timeout)),
         )
@@ -693,6 +703,8 @@ pub struct LiveOpener {
     address: String,
     store: FileCredentialStore,
     account: Account,
+    /// The watch name the main-device experiment's `01/3e` carries.
+    device_name: String,
     timeout: Duration,
     /// Kept alive so the transport's helper child process outlives each area read.
     _helpers: Vec<SwiftHelper>,
@@ -717,6 +729,7 @@ impl SessionOpener for LiveOpener {
             &self.account,
             ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
                 .with_device_address(&self.address)
+                .with_watch_name(&self.device_name)
                 .with_timeout(self.timeout)
                 .with_overall_timeout(overall_timeout(self.timeout))
                 .with_request_spacing(LIVE_REQUEST_SPACING),

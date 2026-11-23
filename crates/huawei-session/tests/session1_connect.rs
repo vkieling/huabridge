@@ -23,15 +23,15 @@ use huawei_proto::policy::{Area, Intent};
 use huawei_session::account::Account;
 use huawei_session::clock::Clock;
 use huawei_session::connect::{
-    AccountResponse, BindConsent, ConnectError, ConnectOptions, ConnectStage, PairAttemptFuture,
-    PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt, connect_with,
-    pair_recovering,
+    AccountResponse, AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, ConnectStage,
+    PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
+    connect_with, pair_recovering,
 };
 use huawei_session::credentials::{
     ClientIdentity, CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore,
     PromotionEvidence,
 };
-use huawei_sim::engine::{DEFAULT_STORED_TOKEN, SimConfig};
+use huawei_sim::engine::{DEFAULT_STORED_TOKEN, MainDeviceModel, SimConfig};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_sim::{PeerState, Scenario};
 use huawei_transport::{DynTransport, TransportError};
@@ -931,6 +931,173 @@ async fn a_step_one_refusal_with_a_pending_credential_is_not_stale() {
             .expect("read pending"),
         before
     );
+}
+
+/// The main-device model the live watch showed: both gates set, ready to accept the declaration.
+fn main_device_config(intent: Intent) -> SimConfig {
+    SimConfig::for_scenario(Scenario::Default)
+        .with_intent(intent)
+        .with_main_device(MainDeviceModel::FIT4)
+}
+
+async fn connect_main_device(
+    config: SimConfig,
+    intent: SessionIntent,
+    switch: bool,
+) -> (Result<AuthenticatedSession, ConnectError>, SimWatchHandle) {
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let result = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        options(intent).with_experiment_main_device(switch),
+    )
+    .await;
+    (result, watch)
+}
+
+/// With the switch off, a watch that advertises bits 109/182 still receives no declaration: the
+/// experiment changes nothing by accident.
+#[tokio::test]
+async fn the_main_device_switch_off_sends_no_declaration() {
+    let (result, watch) = connect_main_device(
+        main_device_config(Intent::Fetch(Area::Capabilities)),
+        SessionIntent::Fetch(Area::Capabilities),
+        false,
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    assert!(
+        session
+            .capabilities()
+            .capabilities
+            .has_bit(ExpandedCapability::MULTI_DEVICE),
+        "the virtual watch advertises bit 109 with the model armed"
+    );
+    assert!(
+        session
+            .capabilities()
+            .capabilities
+            .has_bit(ExpandedCapability::REVERSE_CAPABILITIES)
+    );
+    assert_eq!(
+        watch.served_commands(),
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37)],
+        "capability discovery only"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// With the switch on, `01/3f` then `01/3e` follow capability discovery, in Gadgetbridge's order.
+#[tokio::test]
+async fn the_main_device_declaration_follows_capability_discovery() {
+    let (result, watch) = connect_main_device(
+        main_device_config(Intent::Fetch(Area::Capabilities)),
+        SessionIntent::Fetch(Area::Capabilities),
+        true,
+    )
+    .await;
+    let mut session = result.expect("reconnect succeeds");
+    assert_eq!(
+        watch.served_commands(),
+        &[
+            (0x01, 0x02),
+            (0x01, 0x03),
+            (0x01, 0x37),
+            (0x01, 0x3f),
+            (0x01, 0x3e),
+        ],
+        "discovery, then reverse capabilities, then the main-device declaration"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// Each declaration is gated by its own discovered bit.
+#[tokio::test]
+async fn a_watch_without_the_multi_device_bit_gets_no_set_up_device_status() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_intent(Intent::Fetch(Area::Capabilities))
+        .with_main_device(MainDeviceModel::FIT4.without_multi_device());
+    let (result, watch) =
+        connect_main_device(config, SessionIntent::Fetch(Area::Capabilities), true).await;
+    let mut session = result.expect("reconnect succeeds");
+    assert_eq!(
+        watch.served_commands(),
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x01, 0x3f),],
+        "bit 182 is set, bit 109 is not"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// The reverse-capabilities gate works on its own too.
+#[tokio::test]
+async fn a_watch_without_the_reverse_capabilities_bit_gets_no_reverse_capabilities() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_intent(Intent::Fetch(Area::Capabilities))
+        .with_main_device(MainDeviceModel::FIT4.without_reverse_capabilities());
+    let (result, watch) =
+        connect_main_device(config, SessionIntent::Fetch(Area::Capabilities), true).await;
+    let mut session = result.expect("reconnect succeeds");
+    assert_eq!(
+        watch.served_commands(),
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x01, 0x3e),],
+        "bit 109 is set, bit 182 is not"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// The experiment sends the name the caller passes through `with_watch_name`, not the profile.
+#[tokio::test]
+async fn the_declaration_carries_the_caller_supplied_watch_name() {
+    let (transport, watch) = SimTransport::start(main_device_config(Intent::Fetch(Area::Device)))
+        .expect("start simulator");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        options(SessionIntent::Fetch(Area::Device))
+            .with_experiment_main_device(true)
+            .with_watch_name("SIM WATCH FIT 4-TEST"),
+    )
+    .await
+    .expect("reconnect succeeds");
+    let declaration = watch
+        .main_device_declaration()
+        .expect("the declaration reached the watch");
+    assert_eq!(declaration.relationship, 1, "1 = main device");
+    assert_eq!(declaration.name, "SIM WATCH FIT 4-TEST");
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// Without a caller-supplied name the declaration falls back to the profile's display name.
+#[tokio::test]
+async fn the_declaration_falls_back_to_the_profile_name() {
+    let (transport, watch) = SimTransport::start(main_device_config(Intent::Fetch(Area::Device)))
+        .expect("start simulator");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        options(SessionIntent::Fetch(Area::Device)).with_experiment_main_device(true),
+    )
+    .await
+    .expect("reconnect succeeds");
+    assert_eq!(
+        watch
+            .main_device_declaration()
+            .map(|declaration| declaration.name),
+        Some(DeviceProfile::watch_fit_4().display_name)
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@ use huawei_proto::message::Message;
 use huawei_proto::policy::{Area, Intent};
 use huawei_proto::tlv::{Tlv, TlvField};
 use huawei_sim::dataset::{KNOWN_SERVICES, TRU_SLEEP_DICT_ID};
-use huawei_sim::engine::{DEFAULT_PIN, SimConfig, UploadPushPoint, Violation};
+use huawei_sim::engine::{DEFAULT_PIN, MainDeviceModel, SimConfig, UploadPushPoint, Violation};
 use huawei_sim::scenario::UNKNOWN_MODEL_DEVICE_NAME;
 use huawei_sim::transport::{
     SIM_ADDRESS, SIM_RFCOMM_CHANNEL, SimDiscovery, SimTransport, SimWatchHandle,
@@ -180,6 +180,86 @@ async fn default_reconnect_sets_the_session_key_and_serves_capabilities() {
 
     assert!(handle.violations().is_empty(), "{:?}", handle.violations());
     assert!(!handle.is_closed());
+}
+
+/// The main-device model: bits 109/182, the two commands answered and recorded, and the policy row
+/// only when the model is armed.
+#[tokio::test]
+async fn the_main_device_model_gates_the_two_declarations() {
+    let config = SimConfig::for_scenario(Scenario::Default).with_main_device(MainDeviceModel::FIT4);
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
+
+    let reply = client
+        .encrypted(0x01, 0x37, Tlv::encode_empty_tags(&[0x01]))
+        .await
+        .expect("expanded capabilities");
+    let bits = expanded_bits(&reply[0]);
+    assert!(
+        bits.contains(&109) && bits.contains(&182),
+        "the model advertises both gates: {bits:?}"
+    );
+
+    let declared = Tlv::encode(&[
+        TlvField::new(0x01, vec![1]),
+        TlvField::new(0x02, b"SIM WATCH FIT 4".to_vec()),
+        TlvField::new(0x03, vec![0]),
+    ]);
+    let reply = client
+        .encrypted(
+            0x01,
+            0x3f,
+            Tlv::encode(&[TlvField::new(
+                0x01,
+                vec![0xfd, 0xf7, 0x33, 0xfa, 0x29, 0x37],
+            )]),
+        )
+        .await
+        .expect("reverse capabilities");
+    assert_eq!(parse(&reply[0]).first(0x7f).map(int), Some(100_000));
+
+    let reply = client
+        .encrypted(0x01, 0x3e, declared)
+        .await
+        .expect("set-up device status");
+    assert_eq!(parse(&reply[0]).first(0x7f).map(int), Some(100_000));
+    let declaration = handle
+        .main_device_declaration()
+        .expect("the declaration is recorded");
+    assert_eq!(declaration.relationship, 1);
+    assert_eq!(declaration.name, "SIM WATCH FIT 4");
+    assert!(
+        handle.served_commands().contains(&(0x01, 0x3f)),
+        "{:?}",
+        handle.served_commands()
+    );
+    assert!(handle.violations().is_empty(), "{:?}", handle.violations());
+
+    // A watch without the model refuses both commands as policy violations.
+    let config = SimConfig::for_scenario(Scenario::Default);
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
+    let reply = client
+        .encrypted(0x01, 0x37, Tlv::encode_empty_tags(&[0x01]))
+        .await
+        .expect("expanded capabilities");
+    let bits = expanded_bits(&reply[0]);
+    assert!(
+        !bits.contains(&109) && !bits.contains(&182),
+        "the default watch does not advertise the gates: {bits:?}"
+    );
+    assert!(
+        client
+            .encrypted(0x01, 0x3f, Tlv::encode_empty_tags(&[0x01]))
+            .await
+            .is_err(),
+        "01/3f is refused without the model"
+    );
+    assert_eq!(handle.violations(), [Violation::new(0x01, 0x3f)]);
 }
 
 #[tokio::test]

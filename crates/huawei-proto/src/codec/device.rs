@@ -222,8 +222,60 @@ pub fn set_time_payload(unix_seconds: i64, zone_offset_seconds: i32) -> Vec<u8> 
     ])
 }
 
-/// Builds the `01/3d` wear-status request payload.
+/// Command id of the reverse-capabilities declaration (`DeviceConfig.ReverseCapabilities.id`).
 ///
+/// Experiment-only: reachable through [`crate::policy::Experiment::MAIN_DEVICE`] and never through
+/// [`crate::policy::is_allowed`] (`docs/fit4-connection-flow.md`, "Main-device declaration
+/// (experiment, user-approved 2026-11-23)").
+pub const REVERSE_CAPABILITIES_COMMAND: u8 = 0x3f;
+
+/// The six capability bytes Gadgetbridge sends in `01/3f` tag `01`.
+///
+/// Port of `DeviceConfig.ReverseCapabilities.Request`
+/// (`devices/huawei/packets/DeviceConfig.java:2168-2186`): `FD F7 33 FA 29 37`. They are not the
+/// host's capabilities in any documented form; the watch only needs to receive them.
+pub const REVERSE_CAPABILITIES: [u8; 6] = [0xfd, 0xf7, 0x33, 0xfa, 0x29, 0x37];
+
+/// Builds the `01/3f` reverse-capabilities payload.
+///
+/// Port of `DeviceConfig.ReverseCapabilities.Request`; Gadgetbridge queues it from
+/// `SendReverseCapabilitiesRequest` when expanded bit 182 is set
+/// (`HuaweiState.supportsReverseCapabilities`).
+#[must_use]
+pub fn reverse_capabilities_payload() -> Vec<u8> {
+    Tlv::encode(&[TlvField::new(0x01, REVERSE_CAPABILITIES.to_vec())])
+}
+
+/// Command id of the set-up-device-status declaration (`DeviceConfig.SetUpDeviceStatusRequest.id`).
+///
+/// Experiment-only: reachable through [`crate::policy::Experiment::MAIN_DEVICE`], like
+/// [`REVERSE_CAPABILITIES_COMMAND`].
+pub const SET_UP_DEVICE_STATUS_COMMAND: u8 = 0x3e;
+
+/// The relationship byte that declares this host the watch's main device.
+///
+/// `SendSetUpDeviceStatusRequest.createRequest` hardcodes `relationShip = 1` with the comment
+/// "1 = mainDevice" (`service/devices/huawei/requests/SendSetUpDeviceStatusRequest.java:45`).
+pub const MAIN_DEVICE_RELATIONSHIP: u8 = 1;
+
+/// Builds the `01/3e` set-up-device-status payload.
+///
+/// Port of `DeviceConfig.SetUpDeviceStatusRequest`
+/// (`devices/huawei/packets/DeviceConfig.java:2150-2164`), as `SendSetUpDeviceStatusRequest`
+/// builds it: tag `01` is the relationship byte ([`MAIN_DEVICE_RELATIONSHIP`] for main device),
+/// tag `02` the device name, tag `03` a single `0x00`. `HuaweiTLV.put(int, String)` writes the
+/// name's raw UTF-8 bytes, so a name longer than 127 bytes gets a multi-byte length varint, which
+/// [`Tlv::encode`] produces.
+#[must_use]
+pub fn set_up_device_status_payload(relationship: u8, name: &str) -> Vec<u8> {
+    Tlv::encode(&[
+        TlvField::new(0x01, vec![relationship]),
+        TlvField::new(0x02, name.as_bytes().to_vec()),
+        TlvField::new(0x03, vec![0x00]),
+    ])
+}
+
+/// Builds the `01/3d` wear-status request payload.///
 /// Port of `HuaweiDeviceReader.wearStatus(using:)` request (`HuaweiDeviceReader.swift`); spec:
 /// `GetWearStatusRequest.java`.
 #[must_use]
@@ -390,6 +442,46 @@ mod tests {
         );
         // Out-of-range seconds never panic; the field is an int on the wire.
         assert_eq!(set_time_payload(i64::MAX, 0)[..6], [0x01, 0x04, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn reverse_capabilities_match_the_gadgetbridge_bytes() {
+        // `DeviceConfig.ReverseCapabilities.Request`: tag 01 = `FD F7 33 FA 29 37`, no other tag.
+        assert_eq!(
+            reverse_capabilities_payload(),
+            vec![0x01, 0x06, 0xfd, 0xf7, 0x33, 0xfa, 0x29, 0x37]
+        );
+        assert_eq!(REVERSE_CAPABILITIES_COMMAND, 0x3f);
+    }
+
+    #[test]
+    fn set_up_device_status_matches_the_gadgetbridge_bytes() {
+        // `DeviceConfig.SetUpDeviceStatusRequest`: tag 01 = relationship, tag 02 = the name's raw
+        // UTF-8 bytes, tag 03 = 00. Hand-computed for the synthetic name "SIM Watch" (9 bytes,
+        // 53 49 4d 20 57 61 74 63 68).
+        assert_eq!(
+            set_up_device_status_payload(MAIN_DEVICE_RELATIONSHIP, "SIM Watch"),
+            vec![
+                0x01, 0x01, 0x01, 0x02, 0x09, 0x53, 0x49, 0x4d, 0x20, 0x57, 0x61, 0x74, 0x63, 0x68,
+                0x03, 0x01, 0x00,
+            ]
+        );
+        assert_eq!(MAIN_DEVICE_RELATIONSHIP, 1);
+        assert_eq!(SET_UP_DEVICE_STATUS_COMMAND, 0x3e);
+        // Other relationships and an empty name keep the same tag order; `HuaweiTLV.put` writes an
+        // empty string as a zero-length value rather than dropping the tag.
+        assert_eq!(
+            set_up_device_status_payload(2, ""),
+            vec![0x01, 0x01, 0x02, 0x02, 0x00, 0x03, 0x01, 0x00]
+        );
+        // `HuaweiTLV.put(int, String)` is UTF-8, so the length is in bytes, not characters.
+        assert_eq!(
+            set_up_device_status_payload(1, "WATCH-é"),
+            vec![
+                0x01, 0x01, 0x01, 0x02, 0x08, 0x57, 0x41, 0x54, 0x43, 0x48, 0x2d, 0xc3, 0xa9, 0x03,
+                0x01, 0x00,
+            ]
+        );
     }
 
     #[test]
