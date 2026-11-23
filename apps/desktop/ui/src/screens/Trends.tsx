@@ -7,10 +7,10 @@
  * brief asks for them by name.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { dataSource, errorMessage } from "../data";
+import { dataSource, errorMessage, type DataSource } from "../data";
 import {
   formatDay,
   formatDecimal,
@@ -34,7 +34,8 @@ import {
   Stat,
 } from "../components/ui";
 
-const METRICS: { id: MetricId; short: string }[] = [
+/** The eight measures the rail summarises, in display order. */
+export const TREND_METRICS: { id: MetricId; short: string }[] = [
   { id: "steps", short: "Steps" },
   { id: "calories", short: "Calories" },
   { id: "distance", short: "Distance" },
@@ -54,7 +55,23 @@ const RANGE_OPTIONS: { value: RangeKey; label: string }[] = [
 ];
 
 function isMetric(value: string | undefined): value is MetricId {
-  return METRICS.some((metric) => metric.id === value);
+  return TREND_METRICS.some((metric) => metric.id === value);
+}
+
+/**
+ * One query per metric and range, so the rail and the chart can share a month read instead of
+ * asking for the same rows twice. The key is the screen-wide `keys.series`, which also means a
+ * watch refresh invalidates the rail and the chart together.
+ */
+export function trendSeriesQuery(
+  metric: MetricId,
+  range: RangeKey,
+  source: Pick<DataSource, "metricSeries"> = dataSource,
+): { queryKey: readonly ["series", MetricId, RangeKey]; queryFn: () => Promise<MetricSeries> } {
+  return {
+    queryKey: keys.series(metric, range),
+    queryFn: () => source.metricSeries(metric, range),
+  };
 }
 
 function isRange(value: string | null): value is RangeKey {
@@ -75,20 +92,16 @@ export default function Trends() {
   const metric: MetricId = isMetric(params.metric) ? params.metric : "steps";
   const range: RangeKey = isRange(search.get("range")) ? (search.get("range") as RangeKey) : "month";
 
-  const allMonth = useQuery({
-    queryKey: keys.allSeries("month"),
-    queryFn: async () => {
-      const entries = await Promise.all(
-        METRICS.map(async (entry) => [entry.id, await dataSource.metricSeries(entry.id, "month")] as const),
-      );
-      return Object.fromEntries(entries) as Record<MetricId, MetricSeries>;
-    },
+  // Eight independent month reads: a slow measure cannot hold back the chart or the other rows.
+  // The selected metric's month read is the same query the chart asks for, so it is fetched once.
+  const monthQueries = useQueries({
+    queries: TREND_METRICS.map((entry) => trendSeriesQuery(entry.id, "month")),
   });
+  const monthByMetric = Object.fromEntries(
+    TREND_METRICS.map((entry, index) => [entry.id, monthQueries[index]]),
+  ) as Record<MetricId, (typeof monthQueries)[number]>;
 
-  const series = useQuery({
-    queryKey: keys.series(metric, range),
-    queryFn: () => dataSource.metricSeries(metric, range),
-  });
+  const series = useQuery(trendSeriesQuery(metric, range));
 
   const consistency = useQuery({
     queryKey: keys.consistency(14),
@@ -116,15 +129,18 @@ export default function Trends() {
 
       <div className="row cols-1-3">
         <Panel className="trends-rail-panel" title="Measures" note="30-day mean">
-          {allMonth.isPending ? (
+          {monthQueries.every((query) => query.isPending) ? (
             <LoadingBlock rows={7} label="Loading the metric means" />
-          ) : allMonth.isError ? (
-            <ErrorBlock message={errorMessage(allMonth.error)} onRetry={() => void allMonth.refetch()} />
+          ) : monthQueries.every((query) => query.isError) ? (
+            <ErrorBlock
+              message={errorMessage(monthQueries[0].error)}
+              onRetry={() => monthQueries.forEach((query) => void query.refetch())}
+            />
           ) : (
             <div className="rail" role="list" aria-label="Measures">
-              {METRICS.map((entry) => {
-                const data = allMonth.data[entry.id];
-                const value = data?.average ?? null;
+              {TREND_METRICS.map((entry) => {
+                const query = monthByMetric[entry.id];
+                const value = query.data?.average ?? null;
                 return (
                   <Link
                     key={entry.id}
@@ -135,8 +151,16 @@ export default function Trends() {
                   >
                     <span>{entry.short}</span>
                     <span className="rail-value">
-                      {formatMetric(value, entry.id)}
-                      {value === null ? "" : entry.id === "distance" ? " km" : entry.id === "spo2" ? "%" : ""}
+                      {query.isPending ? (
+                        <span className="skeleton skeleton-line" style={{ display: "inline-block", width: 34 }} aria-hidden="true" />
+                      ) : query.isError ? (
+                        <span title={errorMessage(query.error)}>—</span>
+                      ) : (
+                        <>
+                          {formatMetric(value, entry.id)}
+                          {value === null ? "" : entry.id === "distance" ? " km" : entry.id === "spo2" ? "%" : ""}
+                        </>
+                      )}
                     </span>
                   </Link>
                 );
@@ -176,19 +200,22 @@ export default function Trends() {
           title="Resting heart rate"
           note="Last 30 days, with the 30-day mean as a dashed reference."
           footer={
-            allMonth.data ? (
+            monthByMetric.restingHeartRate.data ? (
               <Link className="panel-link" to="/trends/restingHeartRate?range=month">
                 Open resting heart rate →
               </Link>
             ) : undefined
           }
         >
-          {allMonth.isPending ? (
+          {monthByMetric.restingHeartRate.isPending ? (
             <LoadingBlock rows={3} />
-          ) : allMonth.data ? (
-            <RestingHrBlock series={allMonth.data.restingHeartRate} />
+          ) : monthByMetric.restingHeartRate.data ? (
+            <RestingHrBlock series={monthByMetric.restingHeartRate.data} />
           ) : (
-            <ErrorBlock message={errorMessage(allMonth.error)} onRetry={() => void allMonth.refetch()} />
+            <ErrorBlock
+              message={errorMessage(monthByMetric.restingHeartRate.error)}
+              onRetry={() => void monthByMetric.restingHeartRate.refetch()}
+            />
           )}
         </Panel>
 
