@@ -59,9 +59,15 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
     items: [
       { to: "/device", label: "Device", icon: IconWatch },
       { to: "/music", label: "Music", icon: IconMusic },
-      { to: "/settings", label: "Watch settings", icon: IconSliders },
-      { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal },
+      { to: "/settings", label: "Watch settings", icon: IconWatch },
       { to: "/connect", label: "Connect a watch", icon: IconPlug },
+    ],
+  },
+  {
+    group: "App",
+    items: [
+      { to: "/app-settings", label: "App settings", icon: IconSliders },
+      { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal },
     ],
   },
 ];
@@ -74,9 +80,17 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/device/, title: "Device" },
   { match: /^\/music/, title: "Music" },
   { match: /^\/settings/, title: "Watch settings" },
+  { match: /^\/app-settings/, title: "App settings" },
   { match: /^\/diagnostics/, title: "Diagnostics" },
   { match: /^\/connect/, title: "Connect a watch" },
 ];
+
+/** The element id a router hash such as `#/app-settings#maps` asks the sheet to reveal. */
+export function hashTargetId(hash: string): string | null {
+  if (!hash.startsWith("#")) return null;
+  const id = hash.slice(1).trim();
+  return id.length > 0 ? id : null;
+}
 
 /**
  * The request for one sync, or null when no watch is selected.
@@ -150,8 +164,15 @@ export default function AppShell() {
 
   useEffect(() => {
     const sheet = document.querySelector(".sheet-scroll");
-    if (sheet instanceof HTMLElement) sheet.scrollTop = 0;
-  }, [location.pathname, location.search]);
+    if (!(sheet instanceof HTMLElement)) return;
+    const target = hashTargetId(location.hash);
+    const element = target ? document.getElementById(target) : null;
+    if (element) {
+      element.scrollIntoView({ block: "start" });
+    } else {
+      sheet.scrollTop = 0;
+    }
+  }, [location.pathname, location.search, location.hash]);
 
   useEffect(
     () =>
@@ -247,7 +268,7 @@ export default function AppShell() {
           {nav}
           <div className="sidebar-foot">
             {demoOn ? (
-              <Link className="demo-pill" to="/settings" title="Demo data · open Settings to switch back">
+              <Link className="demo-pill" to="/app-settings" title="Demo data · open App settings to switch back">
                 <Pill tone="accent">Demo data</Pill>
               </Link>
             ) : null}

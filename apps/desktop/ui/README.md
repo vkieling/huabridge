@@ -20,6 +20,7 @@ they are display types (kcal, metres, seconds, bpm, percent), not the Rust struc
 | One workout | `#/workouts/:id` |
 | Device | `#/device` |
 | Watch settings | `#/settings` |
+| App settings | `#/app-settings`, `#/app-settings#maps` |
 | Diagnostics | `#/diagnostics` |
 | Connect flow | `#/connect` |
 
@@ -41,10 +42,11 @@ go before the hash: `index.html?mock=empty&theme=dark#/sleep`.
 
 ## Privacy and map tiles
 
-Nothing calls the network: fonts are bundled from `@fontsource`, and the route map uses an inline
-style with no tile source by default, so a workout opens without revealing where it happened. The
-settings screen has the only switch that can add a tile URL, off by default, with the privacy note
-next to it.
+Fonts are bundled from `@fontsource`, and the route map uses an inline style with no tile source
+by default, so a workout opens without revealing where it happened. Tile requests are the app's
+only outbound network calls: they stay off until the user opts in on App settings (or accepts the
+warning on a route), and then only the visible map area and zoom level reach the configured
+provider. The watch, its readings and the GPS track are never uploaded.
 
 ## Checks
 

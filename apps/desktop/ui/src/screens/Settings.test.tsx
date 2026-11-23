@@ -1,8 +1,9 @@
 /**
- * The Settings screen: the read-only watch values and the "Data source" panel.
+ * The Watch settings screen: the read-only values from the last sync, plus the Music link.
  *
- * The component is rendered to static markup: the assertions are about what the screen offers, and
- * the switch's click path is covered by `switchDemoMode`'s test in `lib/demo.test.ts`.
+ * The app's own preferences moved to App settings, so this test also keeps them off this screen.
+ * The component is rendered to static markup; the screens' state paths are covered by their own
+ * modules and the router test mounts the real route table.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,16 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { DemoStatus, DeviceInfo } from "../data/types";
+import type { DeviceInfo } from "../data/types";
 import { keys } from "../lib/keys";
 import Settings from "./Settings";
-
-const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
-const DEMO: DemoStatus = {
-  enabled: true,
-  label: "Simulator · demo data",
-  directory: "/tmp/huawei-desktop-demo-example",
-};
 
 const DEVICE: DeviceInfo = {
   deviceId: "dev-fit4-01",
@@ -62,11 +56,10 @@ const DEVICE_WITH_SWITCH: DeviceInfo = {
   ],
 };
 
-function render(status?: DemoStatus, device?: DeviceInfo): string {
+function render(device?: DeviceInfo): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  if (status) client.setQueryData(keys.demo, status);
   if (device) client.setQueryData(keys.device, device);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -77,9 +70,9 @@ function render(status?: DemoStatus, device?: DeviceInfo): string {
   );
 }
 
-describe("Settings watch values", () => {
+describe("Watch settings", () => {
   it("describes the read-only scope and links to Music", () => {
-    const markup = render(LIVE, DEVICE);
+    const markup = render(DEVICE);
 
     expect(markup).toContain("View the settings from your last sync.");
     expect(markup).toContain("These settings are read-only.");
@@ -87,46 +80,28 @@ describe("Settings watch values", () => {
   });
 
   it("keeps each watch control disabled and labels the entries read-only", () => {
-    const markup = render(LIVE, DEVICE_WITH_SWITCH);
+    const markup = render(DEVICE_WITH_SWITCH);
 
     expect(markup).toContain("Morning alarm");
     expect(markup).toMatch(/aria-label="Morning alarm \(read-only\)"[^>]*disabled/);
     expect(markup).toContain('aria-checked="true"');
   });
-});
 
-describe("Settings data source panel", () => {
-  it("shows the live label and an off switch by default", () => {
-    const markup = render(LIVE);
+  it("shows an empty state when the last read returned no groups", () => {
+    const markup = render({ ...DEVICE, settings: [] });
 
-    expect(markup).toContain("Data source");
-    expect(markup).toContain("Current source");
-    expect(markup).toContain("Live watch");
-    expect(markup).toContain('aria-label="Use demo data (simulator, no Bluetooth)"');
-    expect(markup).toContain('role="switch"');
-    expect(markup).toContain('aria-checked="false"');
-    expect(markup).not.toContain("Mock · lane H");
-  });
-
-  it("shows the simulator label and an on switch when demo is enabled", () => {
-    const markup = render(DEMO);
-
-    expect(markup).toContain("Simulator · demo data");
-    expect(markup).toContain("/tmp/huawei-desktop-demo-example");
-    expect(markup).toContain('aria-checked="true"');
-  });
-
-  it("disables the switch until the current source has been read", () => {
-    const markup = render(undefined);
-
-    expect(markup).toContain("Reading the source…");
-    expect(markup).toContain("disabled");
-  });
-
-  it("keeps music out of the watch settings and reachable from the notice", () => {
-    const markup = render(LIVE, DEVICE);
-
-    expect(markup).toContain("Apps and contacts");
+    expect(markup).toContain("No settings were readable");
     expect(markup).toContain('href="/music"');
+  });
+
+  it("leaves app preferences on App settings", () => {
+    const markup = render(DEVICE);
+
+    expect(markup).not.toContain("Data source");
+    expect(markup).not.toContain("Use demo data");
+    expect(markup).not.toContain("Load map tiles");
+    expect(markup).not.toContain("Tile URL template");
+    expect(markup).not.toContain('id="maps"');
+    expect(markup).not.toContain("Theme");
   });
 });
