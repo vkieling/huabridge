@@ -128,11 +128,20 @@ pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic }
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
-pub enum Experiment { Off, Configure }
+pub struct Experiment(/* bit set */);
+impl Experiment {
+    pub const OFF: Self;
+    pub const CONFIGURE: Self;         // HUAWEI_FIT_EXPERIMENT_CONFIGURE
+    pub const MAIN_DEVICE: Self;       // HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE
+    pub const DATASYNC_REPLY: Self;    // HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY
+    pub const GB_INIT: Self;           // HUAWEI_FIT_EXPERIMENT_GB_INIT
+    pub const fn with(self, other: Self) -> Self;
+    pub const fn allows(self, service: u8, command: u8, direction: Direction) -> bool;
+}
 pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool;
 pub fn is_allowed_with(intent: Intent, service: u8, command: u8, direction: Direction,
                        experiment: Experiment) -> bool;
-pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 2];
+pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3];
 ```
 
 The policy is an allow-list. Each row cites the document that justifies it. Watch-to-host rows
@@ -145,10 +154,18 @@ are refused for every intent. `UploadMusic` is the only writing intent: it allow
 no `Fetch` intent can send those commands. `Diagnose` allows nothing because it never opens RFCOMM. Every outgoing command in the
 session and the CLI passes through `is_allowed` before it reaches the transport.
 
-`Experiment::Configure` is the single approved exception: it adds `01/07`, `01/05` and `01/08`
-(`EXPERIMENT_CONFIGURE`) on top of any intent, for the post-auth configure experiment
-(`docs/fit4-connection-flow.md`). It is `Off` everywhere unless a caller passes it, and the deny-list
-reason for `01/05` still stands with it off.
+Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`) carries the `1a/05` account
+submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
+on every connection, and its absence was the Fit 4's ~26 s connection cut
+(`docs/data/fit4-observed.md` quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for
+diagnostics without changing the policy.
+
+`Experiment` is the flag set of the four remaining approved exceptions, all off by default and
+combined with `with`: `CONFIGURE` adds `01/07`, `01/05` and `01/08` (`EXPERIMENT_CONFIGURE`) on top
+of any intent (`docs/fit4-connection-flow.md`); `MAIN_DEVICE` adds `01/3f`, `01/3e` and the
+phone-info exchange; `DATASYNC_REPLY` adds the `37/01` answer; `GB_INIT` adds the rest of
+Gadgetbridge's non-settings init queue. The deny-list reason for `01/05` still stands with
+`CONFIGURE` off.
 
 ### Trace (`huawei-proto::trace`)
 

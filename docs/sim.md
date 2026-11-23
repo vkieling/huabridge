@@ -37,12 +37,14 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
   `huawei_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
-  `SimConfig::main_device`, `SimConfig::datasync_config`, `SimConfig::experiment_account` and
-  `SimConfig::experiment_gb_init`, all off by default). A refused command is recorded in
+  `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_gb_init`, all off
+  by default; the `1a/05` account submission needs no flag and is allowed for every authenticated
+  intent). A refused command is recorded in
   `SimWatch::violations()` and closes the link, so
   tests in other crates can assert `violations()` stays empty on healthy paths. `SimWatch::served_commands()`
   lists the post-authentication commands in arrival order, which is how the configure, main-device,
-  account and init-queue ordering tests run.
+  account and init-queue ordering tests run. `SimWatch::account_submitted()` reports whether this
+  connection received `1a/05`.
   By default the virtual watch accepts whatever any documented intent may send (`probe`, `pair` or
   any `fetch` area); `SimConfig::with_intent` narrows it to one intent, which is how the engine
   tests prove that one area's lease cannot send another area's commands.
@@ -128,10 +130,23 @@ keep describing the observed watch.
 
 Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
-### Account and init-queue experiments (`SimConfig::with_experiment_account`, `with_experiment_gb_init`)
+### Account judgment and init queue (`SimConfig::with_session_limit`, `with_experiment_gb_init`)
 
-Both are off by default and only widen the policy check, so the fixture export is unchanged.
-`with_experiment_account(true)` accepts the account experiment's `1a/05` outside `pair`;
+**`SimConfig::with_session_limit(commands)`** models the Fit 4's account judgment
+(`docs/data/fit4-observed.md` quirk 8). Without the `1a/05` account submission the live watch ended
+every connection about 26 s after it opened; the submission makes it stay. A synchronous engine has
+no clock, so the live timer becomes a count of served post-authentication commands:
+
+- once the connection served `commands` commands and no `1a/05` arrived, it ends the way the live
+  cut did: an upload gets the plaintext `28/06` burst and silence (the same
+  `UploadCutoff::AfterBytes` machinery), and every other command gets a `7f = 100004` refusal that a
+  resumable reader reconnects from;
+- a `1a/05` on the connection disarms the limit for the rest of it, and
+  `SimWatch::account_submitted()` reports it;
+- `None` (the default) keeps the unlimited connection the exported fixtures describe, because the
+  default scenario is also the fixture export and conformance path. Tests arm the model with
+  `with_session_limit`.
+
 `with_experiment_gb_init(true)` accepts the init queue's reads and session steps. The virtual watch
 answers the new commands minimally and records them in `served_commands()`: `01/12`, `01/21` and
 `01/30` with the generic OK, `01/1D` with a two-byte tag `01`, `02/05` with the capabilities byte
