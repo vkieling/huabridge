@@ -1167,8 +1167,8 @@ async fn run_main_device_experiment(
         .await;
     } else {
         tracing::debug!(
-            step = "01/3f",
-            skipped = "expanded bit 182 is not set",
+            step = %"01/3f",
+            skipped = %"expanded bit 182 is not set",
             "main-device"
         );
     }
@@ -1191,8 +1191,8 @@ async fn run_main_device_experiment(
         .await;
     } else {
         tracing::debug!(
-            step = "01/3e",
-            skipped = "expanded bit 109 is not set",
+            step = %"01/3e",
+            skipped = %"expanded bit 109 is not set",
             "main-device"
         );
     }
@@ -1216,10 +1216,10 @@ async fn main_device_step(
     match channel.request(request).await {
         Ok(reply) => {
             let code = status_code(&reply.payload);
-            tracing::debug!(step, ok = code.is_none(), code = ?code, "main-device");
+            tracing::debug!(step = %step, ok = code.is_none(), code = ?code, "main-device");
         }
         Err(error) => {
-            tracing::debug!(step, ok = false, %error, "main-device");
+            tracing::debug!(step = %step, ok = false, %error, "main-device");
         }
     }
 }
@@ -1295,10 +1295,10 @@ async fn configure_step(
     match channel.request(request).await {
         Ok(reply) => {
             let code = status_code(&reply.payload);
-            tracing::debug!(step, ok = code.is_none(), code = ?code, "configure");
+            tracing::debug!(step = %step, ok = code.is_none(), code = ?code, "configure");
         }
         Err(error) => {
-            tracing::debug!(step, ok = false, %error, "configure");
+            tracing::debug!(step = %step, ok = false, %error, "configure");
         }
     }
 }
