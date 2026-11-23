@@ -194,10 +194,12 @@ impl ExpandedCapability {
     /// Bit 235: HRV (`p2p`).
     pub const HRV: u16 = 235;
     /// Bit 109: multi-device; Gadgetbridge then sends `01/3e` set-up device status
-    /// (`HuaweiState.supportsMultiDevice`). Reported only; nothing is sent.
+    /// (`HuaweiState.supportsMultiDevice`). This host sends it only in the main-device experiment
+    /// (`docs/fit4-connection-flow.md`).
     pub const MULTI_DEVICE: u16 = 109;
     /// Bit 182: reverse capabilities; Gadgetbridge then sends `01/3f`
-    /// (`HuaweiState.supportsReverseCapabilities`). Reported only; nothing is sent.
+    /// (`HuaweiState.supportsReverseCapabilities`). This host sends it only in the main-device
+    /// experiment (`docs/fit4-connection-flow.md`).
     pub const REVERSE_CAPABILITIES: u16 = 182;
     /// Bits 113, 168 and 255: the three arrhythmia gates.
     pub const ARRHYTHMIA: [u16; 3] = [113, 168, 255];
