@@ -3,11 +3,11 @@
  *
  * The summary numbers lead, then the two distributions the watch actually records — time in heart
  * rate zones and pace per kilometre — then the dense sample series and the route. The route map
- * loads no tiles unless the user turned them on, so opening a workout reveals nothing to a server.
+ * loads no tiles until the user confirms the provider warning here (or turns them on in Settings),
+ * so opening a workout reveals nothing to a server by default.
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
@@ -25,6 +25,8 @@ import {
 import type { WorkoutDetail as WorkoutDetailModel, WorkoutSplit } from "../data/types";
 import { keys } from "../lib/keys";
 import { usePrefs } from "../lib/prefs";
+import { routePanelKey } from "../lib/route-map-state";
+import { WorkoutRoutePanel } from "../components/WorkoutRoutePanel";
 import { TimeSeriesChart } from "../components/charts/TimeSeriesChart";
 import {
   EmptyState,
@@ -34,9 +36,6 @@ import {
   Panel,
   PanelLink,
 } from "../components/ui";
-
-// The map library is only needed when a route is on screen.
-const RouteMap = lazy(() => import("../components/RouteMap").then((module) => ({ default: module.RouteMap })));
 
 const ZONE_FILLS = [
   "var(--chart-1-20)",
@@ -49,7 +48,7 @@ const ZONE_FILLS = [
 export default function WorkoutDetail() {
   const params = useParams();
   const id = params.id ?? "";
-  const [prefs] = usePrefs();
+  const [prefs, setPrefs] = usePrefs();
   const workout = useQuery({ queryKey: keys.workout(id), queryFn: () => dataSource.workout(id) });
 
   if (workout.isPending) {
@@ -207,36 +206,12 @@ export default function WorkoutDetail() {
       </div>
 
       <div className="section row cols-2-1">
-        <Panel
-          title="Route"
-          note={
-            detail.hasRoute
-              ? prefs.mapTiles
-                ? "Map tiles are on: your tile provider sees the route's area."
-                : "No tiles loaded. The route is drawn on a plain ground."
-              : "No track for this session."
-          }
-          footer={
-            detail.hasRoute ? (
-              <PanelLink to="/settings">Map tiles are off by default →</PanelLink>
-            ) : undefined
-          }
-        >
-          {detail.route.length >= 2 ? (
-            <Suspense fallback={<div className="skeleton" style={{ height: 320 }} />}>
-              <RouteMap
-                route={detail.route}
-                tileUrl={prefs.mapTiles ? prefs.tileUrl : undefined}
-                height={320}
-                ariaLabel={`Route of the ${detail.kindLabel.toLowerCase()} on ${formatDay(isoDateOf(detail.start))}`}
-              />
-            </Suspense>
-          ) : (
-            <EmptyState title="No route for this workout">
-              The watch stores a route only for sessions that recorded one.
-            </EmptyState>
-          )}
-        </Panel>
+        <WorkoutRoutePanel
+          key={routePanelKey(detail.id, prefs.tileUrl, prefs.mapTiles)}
+          detail={detail}
+          prefs={prefs}
+          onPrefsChange={setPrefs}
+        />
 
         <Panel title="Session notes" note="From the summary and the sample series">
           <div className="stack-sm">

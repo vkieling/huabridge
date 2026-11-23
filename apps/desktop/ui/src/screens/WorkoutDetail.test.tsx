@@ -1,0 +1,131 @@
+/**
+ * The route panel on a workout. The default preference has tiles off, so the screen must offer the
+ * opt-in and must not put a tile URL anywhere in the markup until the user confirms the warning.
+ * Coordinates are synthetic and the map library is never imported by this test.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+
+import type { WorkoutDetail } from "../data/types";
+import { keys } from "../lib/keys";
+import { OSM_TILE_URL } from "../lib/map-tiles";
+import type { Prefs } from "../lib/prefs";
+import { WorkoutRoutePanel } from "../components/WorkoutRoutePanel";
+import WorkoutDetailScreen from "./WorkoutDetail";
+
+const DETAIL: WorkoutDetail = {
+  id: "w-test",
+  number: 7,
+  kind: "running",
+  kindLabel: "Running",
+  start: "2026-11-20T08:00:00+01:00",
+  durationSeconds: 1_800,
+  distanceMeters: 5_000,
+  kcal: 320,
+  avgHeartRate: 148,
+  maxHeartRate: 166,
+  minHeartRate: 101,
+  paceSecondsPerKm: 360,
+  vo2Max: 45.2,
+  maxMet: 846_000,
+  load: 82,
+  aerobicTe: 3.1,
+  anaerobicTe: 0.6,
+  hasRoute: true,
+  splits: [],
+  zones: [],
+  samples: [],
+  route: [
+    { lat: 52.5, lon: 13.35, t: 0 },
+    { lat: 52.505, lon: 13.36, t: 300 },
+    { lat: 52.51, lon: 13.355, t: 600 },
+  ],
+  sections: [],
+  elevation: null,
+  vo2MaxBaseline: null,
+  hrMaxBaseline: null,
+  notes: [],
+};
+
+function render(detail: WorkoutDetail): string {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.workout(detail.id), detail);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[`/workouts/${detail.id}`]}>
+        <Routes>
+          <Route path="/workouts/:id" element={<WorkoutDetailScreen />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("WorkoutDetail route tiles", () => {
+  it("opens route-only and offers an explicit opt-in", () => {
+    const markup = render(DETAIL);
+
+    expect(markup).toContain("No tiles loaded. The route is drawn on a plain ground.");
+    expect(markup).toContain("Show map tiles");
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).not.toContain("Nothing has been requested yet");
+  });
+
+  it("puts no tile host in the markup before the user confirms", () => {
+    const markup = render(DETAIL);
+
+    expect(markup).not.toContain("tile.openstreetmap.org");
+    expect(markup).not.toContain("https://tile.");
+    expect(markup).not.toContain("© OpenStreetMap");
+    expect(markup).not.toContain("<img");
+  });
+
+  it("says there is no track for a session without a route", () => {
+    const markup = render({ ...DETAIL, hasRoute: false, route: [] });
+
+    expect(markup).toContain("No track for this session.");
+    expect(markup).not.toContain("Show map tiles");
+  });
+});
+
+function renderPanel(prefs: Prefs): string {
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <WorkoutRoutePanel detail={DETAIL} prefs={prefs} onPrefsChange={() => {}} />
+    </MemoryRouter>,
+  );
+}
+
+describe("WorkoutRoutePanel provider states", () => {
+  it("gives an unusable stored URL a reset action and a Settings path", () => {
+    const markup = renderPanel({ mapTiles: false, tileUrl: "not a tile url" });
+
+    expect(markup).toContain("The saved tile URL is not usable");
+    expect(markup).toContain("Reset tile URL");
+    expect(markup).toContain('href="/settings"');
+    expect(markup).not.toContain("Show map tiles");
+  });
+
+  it("shows the provider and a direct off switch when tiles are on", () => {
+    const markup = renderPanel({ mapTiles: true, tileUrl: OSM_TILE_URL });
+
+    expect(markup).toContain("Map tiles on");
+    expect(markup).toContain("© OpenStreetMap contributors");
+    expect(markup).toContain("https://www.openstreetmap.org/copyright");
+    expect(markup).toContain("Turn off map tiles");
+    expect(markup).not.toContain("Load tiles from OpenStreetMap?");
+  });
+
+  it("names the reset as turning tiles off when the stored URL is invalid and on", () => {
+    const markup = renderPanel({ mapTiles: true, tileUrl: "not a tile url" });
+
+    expect(markup).toContain("Tiles are switched on, but the tile URL is not usable");
+    expect(markup).toContain("Resetting turns tiles off until you opt in again.");
+    expect(markup).toContain("Reset tile URL");
+  });
+});
