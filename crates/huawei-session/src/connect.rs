@@ -34,6 +34,7 @@ use huawei_proto::auth::path::{
     AuthEvent, AuthPath, AuthenticationMode, PairingIntent, PathError, select,
 };
 use huawei_proto::codec::account::{self, AccountCommandError};
+use huawei_proto::codec::capabilities::ExpandedCapability;
 use huawei_proto::codec::device as device_codec;
 use huawei_proto::codec::link::{self as link_codec, LinkParameters};
 use huawei_proto::codec::security::{self as security, SecurityError};
@@ -420,6 +421,25 @@ pub struct ConnectOptions<'a> {
     /// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"). Never set it outside
     /// that experiment.
     pub experiment_configure: Option<bool>,
+    /// Experiment override for the main-device declaration.
+    ///
+    /// `None` reads [`EXPERIMENT_MAIN_DEVICE_ENV`] once. `Some(true)` is the approved experiment:
+    /// after capability discovery the connection sends Gadgetbridge's `01/3f` reverse capabilities
+    /// and then `01/3e` set-up device status with relationship `1`, each only when the matching
+    /// expanded bit was discovered, and the channel is granted the two policy rows
+    /// (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved
+    /// 2026-11-23)"). Independent of [`Self::experiment_configure`]; never set it outside that
+    /// experiment.
+    pub experiment_main_device: Option<bool>,
+    /// The watch's advertised name, for the `01/3e` tag `02`.
+    ///
+    /// Gadgetbridge sends `supportProvider.getDevice().getName()`
+    /// (`service/devices/huawei/requests/SendSetUpDeviceStatusRequest.java:46`), which for a
+    /// Bluetooth-Classic Huawei watch is the name macOS/the scan reported (`GBDevice` is built
+    /// from the discovery candidate's name, `impl/GBDeviceCandidate.java` and
+    /// `impl/GBDevice.java:242`), e.g. `HUAWEI WATCH FIT 4-E4E`. Callers pass the discovered
+    /// `DeviceRef.name`; `None` falls back to the profile's display name.
+    pub watch_name: Option<&'a str>,
 }
 
 /// Environment variable that turns on the approved post-auth configure experiment.
@@ -429,6 +449,15 @@ pub struct ConnectOptions<'a> {
 /// any other value, or no value, leaves it off. `01/05` is a **write** to the watch's clock and the
 /// user approved it for this experiment only (2026-11-23).
 pub const EXPERIMENT_CONFIGURE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_CONFIGURE";
+
+/// Environment variable that turns on the approved main-device declaration experiment.
+///
+/// `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` sends Gadgetbridge's `01/3f` reverse capabilities and
+/// `01/3e` set-up device status (relationship `1`, "main device") after capability discovery (see
+/// [`ConnectOptions::experiment_main_device`]). Read once per connection; any other value, or no
+/// value, leaves it off. The user approved both commands on 2026-11-23, overriding this build's
+/// read-only policy for exactly those two commands and their replies.
+pub const EXPERIMENT_MAIN_DEVICE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE";
 
 /// Command spacing for a real watch: none.
 ///
@@ -464,6 +493,8 @@ impl<'a> ConnectOptions<'a> {
             progress: None,
             request_spacing: Duration::ZERO,
             experiment_configure: None,
+            experiment_main_device: None,
+            watch_name: None,
         }
     }
 
@@ -472,6 +503,21 @@ impl<'a> ConnectOptions<'a> {
     #[must_use]
     pub fn with_experiment_configure(mut self, configure: bool) -> Self {
         self.experiment_configure = Some(configure);
+        self
+    }
+
+    /// Turns the approved main-device declaration experiment on or off (see
+    /// [`Self::experiment_main_device`] and [`EXPERIMENT_MAIN_DEVICE_ENV`]).
+    #[must_use]
+    pub fn with_experiment_main_device(mut self, main_device: bool) -> Self {
+        self.experiment_main_device = Some(main_device);
+        self
+    }
+
+    /// Sets the watch name the `01/3e` declaration carries (see [`Self::watch_name`]).
+    #[must_use]
+    pub fn with_watch_name(mut self, watch_name: &'a str) -> Self {
+        self.watch_name = Some(watch_name);
         self
     }
 
@@ -546,14 +592,28 @@ struct Run<'a> {
     request_spacing: Duration,
     clock: &'a dyn Clock,
     experiment_configure: bool,
+    experiment_main_device: bool,
+    watch_name: Option<&'a str>,
 }
 
-/// The experiment switch: the option when a caller set it, else [`EXPERIMENT_CONFIGURE_ENV`].
+/// The configure experiment switch: the option when a caller set it, else
+/// [`EXPERIMENT_CONFIGURE_ENV`].
 ///
 /// Only the literal value `1` enables the experiment; anything else keeps it off.
 fn experiment_configure_enabled(option: Option<bool>) -> bool {
     option.unwrap_or_else(|| {
         std::env::var(EXPERIMENT_CONFIGURE_ENV).is_ok_and(|value| value.trim() == "1")
+    })
+}
+
+/// The main-device experiment switch: the option when a caller set it, else
+/// [`EXPERIMENT_MAIN_DEVICE_ENV`].
+///
+/// Only the literal value `1` enables the experiment; anything else keeps it off. Independent of
+/// [`experiment_configure_enabled`]: either experiment may run alone.
+fn experiment_main_device_enabled(option: Option<bool>) -> bool {
+    option.unwrap_or_else(|| {
+        std::env::var(EXPERIMENT_MAIN_DEVICE_ENV).is_ok_and(|value| value.trim() == "1")
     })
 }
 
@@ -759,6 +819,8 @@ pub async fn connect_with<T: Transport + 'static>(
         mut progress,
         request_spacing,
         experiment_configure,
+        experiment_main_device,
+        watch_name,
     } = options;
     let request_id_start = request_id_start
         .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
@@ -775,6 +837,8 @@ pub async fn connect_with<T: Transport + 'static>(
         request_spacing,
         clock,
         experiment_configure: experiment_configure_enabled(experiment_configure),
+        experiment_main_device: experiment_main_device_enabled(experiment_main_device),
+        watch_name,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
         .await
@@ -836,10 +900,22 @@ async fn connect_inner<T: Transport + 'static>(
     let mut channel = Channel::new(transport, run.timeout, run.intent.policy_intent());
     channel.set_ignores_unhandled_pushes(run.intent.is_read_only());
     channel.set_min_request_interval(run.request_spacing);
-    if run.experiment_configure {
-        // The approved experiment: `01/07`, `01/05` and `01/08` are otherwise refused by the
-        // intent tables and the deny-list (`huawei_proto::policy::EXPERIMENT_CONFIGURE`).
-        channel.set_experiment(policy::Experiment::Configure);
+    // The two experiments are independent and may run together; the channel holds the flag set so
+    // each keeps its own rows (`huawei_proto::policy::EXPERIMENT_CONFIGURE` and
+    // `EXPERIMENT_MAIN_DEVICE`).
+    let experiments = policy::Experiment::OFF
+        .with(if run.experiment_configure {
+            policy::Experiment::CONFIGURE
+        } else {
+            policy::Experiment::OFF
+        })
+        .with(if run.experiment_main_device {
+            policy::Experiment::MAIN_DEVICE
+        } else {
+            policy::Experiment::OFF
+        });
+    if !experiments.is_off() {
+        channel.set_experiment(experiments);
     }
 
     // 1. Link parameters.
@@ -1006,6 +1082,14 @@ async fn connect_inner<T: Transport + 'static>(
         ProgressEvent::Finished(ConnectStage::Capabilities),
     );
 
+    // Gadgetbridge's main-device declaration comes after capability discovery and before the
+    // intent's first command. Approved experiment only; either reply failing leaves the session
+    // usable.
+    if run.experiment_main_device {
+        let watch_name = run.watch_name.unwrap_or(&profile.display_name);
+        run_main_device_experiment(&mut channel, &capabilities, watch_name, deadline).await;
+    }
+
     // 7. Account submission, `pair` only.
     let account_report = if matches!(run.intent, SessionIntent::Pair(_)) {
         emit(
@@ -1036,6 +1120,99 @@ async fn connect_inner<T: Transport + 'static>(
         channel,
         account_report,
     })
+}
+
+/// Runs Gadgetbridge's main-device declaration once, for the approved experiment.
+///
+/// Port of the two requests `initializeDynamicServices` queues after capability discovery
+/// (`service/devices/huawei/HuaweiSupportProvider.java:1059-1060`):
+/// `SendReverseCapabilitiesRequest` (`01/3f`, only when expanded bit 182 is set,
+/// `HuaweiState.supportsReverseCapabilities`) and then `SendSetUpDeviceStatusRequest` (`01/3e`,
+/// only when bit 109 is set, `HuaweiState.supportsMultiDevice`), with relationship `1`
+/// ("mainDevice") and the watch's name (`SendSetUpDeviceStatusRequest.java:45-46`). The user
+/// approved both commands on 2026-11-23 (`docs/fit4-connection-flow.md`, "Main-device
+/// declaration (experiment, user-approved 2026-11-23)").
+///
+/// Each step is gated by its own discovered bit, so a watch that advertises only one gets only
+/// that one. A reply carrying a `7f` error is logged and the session continues: the experiment
+/// asks whether the declaration changes the session limit, not what the watch answers. Nothing on
+/// the wire is logged beyond the step name, whether it was answered and the `7f` code.
+async fn run_main_device_experiment(
+    channel: &mut EncryptedChannel,
+    capabilities: &SessionCapabilities,
+    watch_name: &str,
+    deadline: Instant,
+) {
+    if capabilities
+        .capabilities
+        .has_bit(ExpandedCapability::REVERSE_CAPABILITIES)
+    {
+        let payload = device_codec::reverse_capabilities_payload();
+        main_device_step(
+            channel,
+            "01/3f",
+            device_codec::REVERSE_CAPABILITIES_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        tracing::debug!(
+            step = "01/3f",
+            skipped = "expanded bit 182 is not set",
+            "main-device"
+        );
+    }
+
+    if capabilities
+        .capabilities
+        .has_bit(ExpandedCapability::MULTI_DEVICE)
+    {
+        let payload = device_codec::set_up_device_status_payload(
+            device_codec::MAIN_DEVICE_RELATIONSHIP,
+            watch_name,
+        );
+        main_device_step(
+            channel,
+            "01/3e",
+            device_codec::SET_UP_DEVICE_STATUS_COMMAND,
+            &payload,
+            deadline,
+        )
+        .await;
+    } else {
+        tracing::debug!(
+            step = "01/3e",
+            skipped = "expanded bit 109 is not set",
+            "main-device"
+        );
+    }
+}
+
+/// Sends one main-device command and logs only the step name and whether it was answered.
+///
+/// Same rule as [`configure_step`]: a watch error is a protocol status (`7f`), not key material,
+/// so it is logged by code, and a failed request never stops the connection. The event text is
+/// `main-device` plus the `step`/`ok`/`code` fields, so a trace line reads
+/// `main-device step=01/3e ok=true`.
+async fn main_device_step(
+    channel: &mut EncryptedChannel,
+    step: &'static str,
+    command: u8,
+    payload: &[u8],
+    deadline: Instant,
+) {
+    let request =
+        EncryptedRequest::new(device_codec::SERVICE, command, payload).with_deadline(deadline);
+    match channel.request(request).await {
+        Ok(reply) => {
+            let code = status_code(&reply.payload);
+            tracing::debug!(step, ok = code.is_none(), code = ?code, "main-device");
+        }
+        Err(error) => {
+            tracing::debug!(step, ok = false, %error, "main-device");
+        }
+    }
 }
 
 /// Runs Gadgetbridge's post-auth configure step once, for the approved experiment.
@@ -1095,7 +1272,8 @@ async fn run_configure_experiment(
 ///
 /// A watch error reply is a protocol status (`7f`), not key material, so it is logged by code. A
 /// failed request does not stop the connection: the experiment asks whether the *step* changes the
-/// session limit, and the caller's own stage reports any real failure.
+/// session limit, and the caller's own stage reports any real failure. The event text is
+/// `configure` plus the fields, so a trace line reads `configure step=01/05 ok=true`.
 async fn configure_step(
     channel: &mut EncryptedChannel,
     step: &'static str,
@@ -1108,10 +1286,10 @@ async fn configure_step(
     match channel.request(request).await {
         Ok(reply) => {
             let code = status_code(&reply.payload);
-            tracing::debug!(step, ok = code.is_none(), code = ?code, "configure step");
+            tracing::debug!(step, ok = code.is_none(), code = ?code, "configure");
         }
         Err(error) => {
-            tracing::debug!(step, ok = false, %error, "configure step");
+            tracing::debug!(step, ok = false, %error, "configure");
         }
     }
 }
