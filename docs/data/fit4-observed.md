@@ -180,3 +180,22 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     the cause of the cut; the experiment stays off, the pushes stay skipped, and the hypothesis is
     recorded as refuted.
 
+14. **Pushes arrive during authentication (2026-11-23).** On the `device` area connection the watch
+    interleaved four `37/02` (107 B) and two `37/01` (139 and 366 B) pushes **between HiChain
+    steps**, before the session key existed; the area failed with "Huawei transaction encryption or
+    authentication failed". With the account submitted the watch treats this Mac as its phone and
+    starts pushing DataSync from the connection start. Gadgetbridge ignores every asynchronous
+    message while its secret key is null (`AsynchronousResponse.handleResponse`, around line 108);
+    the host now does the same: during link parameters and authentication, a message that is not
+    the awaited reply is skipped — including one that fails to decrypt or parse — counted in
+    `Channel::ignored_pushes`/`ignored_undecodable` and never fatal, with the 64-message skip limit
+    intact. After the key exists an undecryptable push is skipped and logged as well; only an
+    undecryptable reply to the host's own request stays fatal. The simulator option is
+    `SimConfig::with_auth_pushes` (`docs/sim.md`), and
+    `docs/fit4-connection-flow.md` ("Authentication-time pushes") records the rule.
+
+15. **The watch opens an HID connection to the Mac (2026-11-23).** With the account submitted, the
+    watch also tries to attach as an HID device; macOS accepted the connection and then logged
+    `HID handshake … Failed to set protocol with error 2604 — disconnecting`. Nothing in this tool
+    opens or uses HID, and the RFCOMM session is unaffected. Recorded, not a bug; no action.
+
