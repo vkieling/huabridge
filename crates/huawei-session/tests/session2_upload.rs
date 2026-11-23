@@ -299,6 +299,35 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
 }
 
 #[tokio::test]
+async fn a_diagnostic_stall_idles_before_the_first_chunk_and_still_uploads() {
+    let file = track();
+    let metadata = metadata();
+    let sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    );
+    // A short idle: long enough to be visible, short enough for the offline gate.
+    let stall = Duration::from_millis(150);
+    let options = UploadOptions::new().with_stall(Some(stall));
+    let started = std::time::Instant::now();
+    let (outcome, events, connections, uploaded) =
+        upload_with(sessions, &options, &file, &metadata).await;
+    let elapsed = started.elapsed();
+
+    let outcome = outcome.expect("the upload still finishes with a diagnostic stall");
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(connections, 1);
+    assert_eq!(uploaded.expect("stored track").bytes, file);
+    assert_eq!(
+        events.last().map(|event| event.stage),
+        Some(UploadStage::Complete)
+    );
+    assert!(
+        elapsed >= stall,
+        "the idle must happen before the first chunk: {elapsed:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_single_connection_cut_names_the_measured_rate_and_the_size_that_would_fit() {
     let file = track();
     let config = cut_config(UploadResumeMode::Continue, UploadCutoff::AfterBytes(16_384));
