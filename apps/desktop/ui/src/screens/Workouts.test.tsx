@@ -1,7 +1,8 @@
 /**
- * The Workouts empty state: "never synced" and "synced, but empty" are different problems and say
- * so. The component is rendered to static markup; the sync-status query is seeded through the
- * React Query cache, which is the same data the screen reads at runtime.
+ * The Workouts list: the empty state distinguishes "never synced" from "synced, but empty", and
+ * every session row keeps its kind label and link while gaining a decorative sport symbol. The
+ * component is rendered to static markup; the queries are seeded through the React Query cache,
+ * which is the same data the screen reads at runtime.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { AreaSyncStatus, WorkoutSummary } from "../data/types";
+import type { AreaSyncStatus, WorkoutKind, WorkoutSummary } from "../data/types";
 import { keys } from "../lib/keys";
 import Workouts from "./Workouts";
 
@@ -61,5 +62,104 @@ describe("Workouts empty state", () => {
 
     expect(markup).toContain("Workouts have not been synced yet");
     expect(markup).toContain("Sync workouts");
+  });
+});
+
+const KIND_LABELS: Record<WorkoutKind, string> = {
+  running: "Running",
+  trailRun: "Trail run",
+  indoorRun: "Indoor run",
+  walking: "Walking",
+  hiking: "Hiking",
+  cycling: "Cycling",
+  indoorCycle: "Indoor cycling",
+  poolSwim: "Pool swim",
+  openWaterSwim: "Open-water swim",
+  strengthTraining: "Strength training",
+  yoga: "Yoga",
+  hiit: "HIIT",
+  rowingMachine: "Rowing machine",
+  elliptical: "Elliptical",
+  unknown: "Unknown",
+};
+
+function workout(
+  id: string,
+  kind: WorkoutKind,
+  start: string,
+  overrides: Partial<WorkoutSummary> = {},
+): WorkoutSummary {
+  return {
+    id,
+    number: 1,
+    kind,
+    kindLabel: KIND_LABELS[kind],
+    start,
+    durationSeconds: 2_100,
+    distanceMeters: 5_200,
+    kcal: 320,
+    avgHeartRate: 142,
+    maxHeartRate: 171,
+    minHeartRate: 96,
+    paceSecondsPerKm: 330,
+    vo2Max: 44.2,
+    maxMet: 12.6,
+    load: 84,
+    aerobicTe: 3.1,
+    anaerobicTe: 1.2,
+    hasRoute: true,
+    ...overrides,
+  };
+}
+
+describe("Workouts sport symbols", () => {
+  it("places a decorative symbol beside every retained kind label in cards and table", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [
+        workout("run-1", "running", "2026-11-22T09:12:00+01:00"),
+        workout("cycle-1", "cycling", "2026-11-21T17:40:00+01:00", {
+          distanceMeters: 24_000,
+          paceSecondsPerKm: null,
+        }),
+        workout("swim-1", "poolSwim", "2026-11-20T07:05:00+01:00"),
+      ],
+    );
+
+    for (const label of ["Running", "Cycling", "Pool swim"]) {
+      expect(markup).toContain(label);
+    }
+    for (const symbol of ["run", "cycle", "swim"]) {
+      expect(markup.split(`data-sport="${symbol}"`).length - 1).toBe(2);
+    }
+    expect(markup).toContain('aria-hidden="true"');
+  });
+
+  it("keeps links and labels intact and keeps the chosen sort order", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [
+        workout("older", "walking", "2026-11-19T08:00:00+01:00"),
+        workout("newer", "trailRun", "2026-11-22T08:00:00+01:00"),
+      ],
+    );
+
+    expect(markup).toContain('href="/workouts/newer"');
+    expect(markup).toContain('href="/workouts/older"');
+    expect(markup).toContain("Trail run");
+    expect(markup).toContain("Walking");
+    expect(markup.indexOf('data-sport="trail"')).toBeLessThan(markup.indexOf('data-sport="walk"'));
+    const listStart = markup.indexOf('class="workout-cards"');
+    expect(markup.indexOf("Trail run", listStart)).toBeLessThan(markup.indexOf("Walking", listStart));
+  });
+
+  it("uses the neutral symbol for an unknown kind without hiding its label", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [workout("unknown-1", "unknown", "2026-11-22T08:00:00+01:00", { distanceMeters: 0 })],
+    );
+
+    expect(markup).toContain("Unknown");
+    expect(markup.split('data-sport="generic"').length - 1).toBe(2);
   });
 });
