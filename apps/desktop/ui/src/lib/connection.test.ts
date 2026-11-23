@@ -60,6 +60,24 @@ describe("connection status words", () => {
     expect(lastSyncText(transport.lastSync, NOW)).toContain("failed");
   });
 
+  it("does not call a missing sync record 'never synced'", () => {
+    expect(lastSyncText(null, NOW)).toBe("no sync history");
+    expect(lastSyncText(undefined, NOW)).not.toContain("never");
+  });
+
+  it("keeps cancellation and storage failure out of the synced wording", () => {
+    const cancelled = link({
+      lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "cancelled", failedAreas: 0 },
+    });
+    const storeFailed = link({
+      lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "storeFailed", failedAreas: 0 },
+    });
+
+    expect(lastSyncText(cancelled.lastSync, NOW)).toContain("cancelled");
+    expect(lastSyncText(storeFailed.lastSync, NOW)).toContain("not saved");
+    expect(lastSyncText(storeFailed.lastSync, NOW)).not.toContain("0 areas failed");
+  });
+
   it("shows a pending bind as incomplete rather than idle or failed", () => {
     const pending = link({ pairing: "pending", lastSync: null });
 

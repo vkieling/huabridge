@@ -126,7 +126,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             .unwrap_or_else(|| "Unknown".to_owned());
         // The helper lists macOS-paired devices. Only a saved, verified Huawei credential makes
         // one "paired" here; a Bluetooth pairing alone would overstate what this app can read.
-        let paired = state.pairing_for(&device.address) == PairingStatus::Paired;
+        let paired = state.pairing_for_listing(&device.address) == PairingStatus::Paired;
         summaries.push(DeviceSummary {
             address_masked: time::mask_address(&device.address),
             id: device.address,

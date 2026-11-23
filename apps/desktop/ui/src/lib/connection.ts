@@ -33,7 +33,9 @@ export function lastSyncText(
   last: LastSyncStatus | null | undefined,
   now: string,
 ): string {
-  if (!last) return "never synced";
+  // No record is not proof that a sync never ran: the snapshot may predate the history or the log
+  // may be missing. Say what is known instead of inventing "never".
+  if (!last) return "no sync history";
   const when = formatRelative(last.finishedAt, now);
   switch (last.outcome) {
     case "ok":
@@ -42,6 +44,10 @@ export function lastSyncText(
       return `synced ${when}, ${last.failedAreas} ${last.failedAreas === 1 ? "area" : "areas"} failed`;
     case "failed":
       return `last sync failed ${when}`;
+    case "cancelled":
+      return `last sync was cancelled ${when}`;
+    case "storeFailed":
+      return `last sync was read but not saved ${when}`;
   }
 }
 

@@ -68,7 +68,7 @@ export type ConnectionPhase =
 export type PairingStatus = "unpaired" | "pending" | "paired" | "attention";
 
 /** Outcome of the last finished sync, from the stored history. */
-export type LastSyncOutcome = "ok" | "partial" | "failed";
+export type LastSyncOutcome = "ok" | "partial" | "failed" | "cancelled" | "storeFailed";
 
 /** The last finished sync. A finished sync closes the RFCOMM link on purpose. */
 export interface LastSyncStatus {

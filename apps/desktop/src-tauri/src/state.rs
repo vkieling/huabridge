@@ -20,8 +20,8 @@ use tokio::sync::oneshot;
 use crate::cache::AreaCache;
 use crate::demo::{DEMO_DEVICE_NAME, DEMO_MODEL, DemoWorkspace};
 use crate::dto::{
-    AreaState, ConnectionPhase, ConnectionSnapshot, DemoStatus, LastSyncOutcome, LastSyncStatus,
-    PairingStatus, SyncRun, TraceDirection, TraceEvent,
+    AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus,
+    LastSyncOutcome, LastSyncStatus, PairingStatus, SyncRun, TraceDirection, TraceEvent,
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::{Mode, SessionSetup};
@@ -387,7 +387,7 @@ impl AppState {
             device_id: Some(address.to_owned()),
             device_name: name.to_owned(),
             since: time::now_iso(),
-            detail: "No Bluetooth link; the saved pairing stays available".to_owned(),
+            detail: idle_detail(pairing).to_owned(),
             battery_percent: None,
             charging: false,
             pairing,
@@ -441,6 +441,25 @@ impl AppState {
                     .present_slots(Some(address))
                     .map_or(PairingStatus::Unpaired, |slots| pairing_from_slots(&slots))
             })
+    }
+
+    /// The pairing state the device list may claim for one watch.
+    ///
+    /// The list's boolean cannot express "needs attention", so the current watch's explicit
+    /// rejection wins over the still-present credential slot: reporting it as paired would directly
+    /// contradict the shell. Other watches fall back to their stored slot.
+    #[must_use]
+    pub fn pairing_for_listing(&self, address: &str) -> PairingStatus {
+        let (current_address, current_pairing) = {
+            let inner = self.lock();
+            (inner.device_address.clone(), inner.pairing)
+        };
+        if current_pairing == PairingStatus::Attention
+            && current_address.eq_ignore_ascii_case(address)
+        {
+            return PairingStatus::Attention;
+        }
+        self.pairing_for(address)
     }
 
     /// Sets the current watch's saved pairing state.
@@ -687,6 +706,16 @@ fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
     }
 }
 
+/// The idle sentence for the saved pairing state. It never claims a pairing the state lacks.
+fn idle_detail(pairing: PairingStatus) -> &'static str {
+    match pairing {
+        PairingStatus::Paired => "No Bluetooth link; the saved pairing stays available",
+        PairingStatus::Pending => "No Bluetooth link; the saved pairing is incomplete",
+        PairingStatus::Attention => "No Bluetooth link; pairing needs attention",
+        PairingStatus::Unpaired => "No Bluetooth link; this Mac has no saved pairing",
+    }
+}
+
 /// The saved pairing state from the credential slot names present for one watch.
 fn pairing_from_slots(slots: &[String]) -> PairingStatus {
     let has = |slot: CredentialSlot| {
@@ -711,9 +740,15 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
         .iter()
         .filter(|area| area.state == AreaState::Failed)
         .count();
-    let outcome = if run.ok {
+    let outcome = if run.note.as_deref() == Some(CANCELLED_SYNC_NOTE) {
+        // A cancellation is not a failed session: the areas read before it stay stored.
+        LastSyncOutcome::Cancelled
+    } else if run.ok {
         LastSyncOutcome::Ok
-    } else if failed > 0 && failed == total {
+    } else if failed == 0 {
+        // The only run that answers every area and still fails is the store rejecting the write.
+        LastSyncOutcome::StoreFailed
+    } else if failed == total {
         LastSyncOutcome::Failed
     } else {
         LastSyncOutcome::Partial
@@ -819,6 +854,50 @@ mod tests {
         let failed = last_sync_status(&run(false, &[AreaState::Failed, AreaState::Failed]));
         assert_eq!(failed.outcome, LastSyncOutcome::Failed);
         assert_eq!(failed.failed_areas, 2);
+
+        let mut cancelled = run(false, &[AreaState::Done, AreaState::Failed]);
+        cancelled.note = Some(CANCELLED_SYNC_NOTE.to_owned());
+        let cancelled = last_sync_status(&cancelled);
+        assert_eq!(cancelled.outcome, LastSyncOutcome::Cancelled);
+
+        let mut store_failed = run(false, &[AreaState::Done, AreaState::Done]);
+        store_failed.note = Some("The store rejected the read: disk full".to_owned());
+        let store_failed = last_sync_status(&store_failed);
+        assert_eq!(store_failed.outcome, LastSyncOutcome::StoreFailed);
+        assert_eq!(store_failed.failed_areas, 0);
+    }
+
+    #[test]
+    fn the_idle_sentence_matches_the_pairing_evidence() {
+        assert!(idle_detail(PairingStatus::Paired).contains("saved pairing stays available"));
+        assert!(idle_detail(PairingStatus::Pending).contains("incomplete"));
+        assert!(idle_detail(PairingStatus::Attention).contains("needs attention"));
+        assert!(idle_detail(PairingStatus::Unpaired).contains("no saved pairing"));
+        assert!(
+            !idle_detail(PairingStatus::Unpaired).contains("stays available"),
+            "an unpaired watch must not claim a saved pairing"
+        );
+    }
+
+    #[test]
+    fn the_device_list_does_not_call_a_rejected_pairing_paired() {
+        let state = AppState::demo().expect("demo state");
+        state.set_pairing(PairingStatus::Attention);
+
+        assert_eq!(
+            state.pairing_for_listing(huawei_sim::transport::SIM_ADDRESS),
+            PairingStatus::Attention
+        );
+        assert_ne!(
+            state.pairing_for_listing(huawei_sim::transport::SIM_ADDRESS),
+            PairingStatus::Paired,
+            "the list's boolean must stay conservative for an explicit rejection"
+        );
+        assert_eq!(
+            state.pairing_for_listing("FF:FF:FF:00:00:01"),
+            PairingStatus::Paired,
+            "another demo watch is unaffected"
+        );
     }
 
     #[test]

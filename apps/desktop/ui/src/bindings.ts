@@ -586,7 +586,11 @@ export type LastSyncOutcome =
 /**  Some areas answered and at least one did not. */
 "partial" |
 /**  No area answered, which is usually a session or transport failure. */
-"failed";
+"failed" |
+/**  The user stopped the run between areas; the areas read before that stay stored. */
+"cancelled" |
+/**  Every area answered but the store rejected the run. */
+"storeFailed";
 
 /**
  *  The last finished sync's timestamp and outcome.

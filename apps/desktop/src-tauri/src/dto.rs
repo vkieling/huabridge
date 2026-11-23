@@ -49,6 +49,9 @@ pub enum PairingStatus {
     Attention,
 }
 
+/// Note a cancelled run stores, so the persisted history and the derived status cannot drift.
+pub const CANCELLED_SYNC_NOTE: &str = "The sync was cancelled between areas.";
+
 /// Outcome of the last finished sync, from the stored sync history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +62,10 @@ pub enum LastSyncOutcome {
     Partial,
     /// No area answered, which is usually a session or transport failure.
     Failed,
+    /// The user stopped the run between areas; the areas read before that stay stored.
+    Cancelled,
+    /// Every area answered but the store rejected the run.
+    StoreFailed,
 }
 
 /// The last finished sync's timestamp and outcome.

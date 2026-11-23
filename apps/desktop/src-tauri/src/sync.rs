@@ -125,28 +125,29 @@ pub async fn start_sync(
             &address,
         )
     };
+    // Complete every fallible preflight before taking the one-run slot: a rejected busy request
+    // must not touch the selected watch, and a preflight failure must not leave the slot claimed.
+    let started = Utc::now();
+    let started_at = time::local_iso(started.timestamp());
+    let window = window_for(state.demo_now(), started, request.since_days)?;
+    let setup = state.session_setup(&address, &device_name)?;
+    let database = state.database()?;
+    let cancel = state.begin_sync()?;
+
+    // Only the run that owns the slot changes the shared selected watch and its record.
+    state.select_device(&address, &device_name);
     if !demo && device_name != time::mask_address(&address) {
         // Keep the record's name in step with what the shell shows, and record a first sighting.
         let mut record = huawei_store::records::DeviceRecord::new(address.clone());
         record.name = Some(device_name.clone());
         record.last_seen = Some(Utc::now().timestamp());
-        if let Ok(database) = state.database() {
-            let guard = database
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = guard.upsert_device(&record);
-        }
+        let guard = database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = guard.upsert_device(&record);
     }
-    state.select_device(&address, &device_name);
-
-    let setup = state.session_setup(&address, &device_name)?;
-    let database = state.database()?;
-    let cancel = state.begin_sync()?;
 
     let run_id = format!("sync-{}", Utc::now().timestamp_millis());
-    let started = Utc::now();
-    let started_at = time::local_iso(started.timestamp());
-    let window = window_for(state.demo_now(), started, request.since_days)?;
     // One connection per area with no host-imposed budget: every connection submits the account,
     // which is what keeps the Fit 4 from cutting it at about 26 s (`docs/data/fit4-observed.md`
     // quirk 8). The resume path stays for a genuine link drop.
@@ -276,7 +277,7 @@ pub async fn start_sync(
                 }
             }
         }
-        note = Some("The sync was cancelled between areas.".to_owned());
+        note = Some(crate::dto::CANCELLED_SYNC_NOTE.to_owned());
         trace.event("link", "sync cancelled");
     }
 
@@ -975,6 +976,59 @@ mod tests {
         assert!(throttle.allow(start + Duration::from_millis(100)));
         assert!(!throttle.allow(start + Duration::from_millis(150)));
         assert!(throttle.allow(start + Duration::from_millis(200)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rejected_busy_request_does_not_switch_the_selected_watch() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        state.select_device("FF:FF:FF:00:00:01", "Another watch");
+        let before = state.current_device();
+        let _held = state.begin_sync().expect("first claim");
+        let observer: Arc<dyn SyncObserver> = Arc::new(Recorder::new());
+
+        let result = start_sync(
+            Arc::clone(&state),
+            observer,
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec!["activity".to_owned()],
+                since_days: 7,
+            },
+            SyncTrigger::Manual,
+        )
+        .await;
+
+        assert!(matches!(result, Err(CommandError::SyncAlreadyRunning)));
+        assert_eq!(
+            state.current_device(),
+            before,
+            "the rejected request must not change the watch the running sync reads"
+        );
+        state.finish_sync();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_preflight_error_does_not_claim_the_sync_slot() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        let observer: Arc<dyn SyncObserver> = Arc::new(Recorder::new());
+
+        let result = start_sync(
+            Arc::clone(&state),
+            observer,
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec!["not-an-area".to_owned()],
+                since_days: 7,
+            },
+            SyncTrigger::Manual,
+        )
+        .await;
+
+        assert!(matches!(result, Err(CommandError::UnknownArea(_))));
+        let _held = state
+            .begin_sync()
+            .expect("the rejected preflight kept no slot");
+        state.finish_sync();
     }
 
     #[tokio::test(flavor = "multi_thread")]
