@@ -105,6 +105,7 @@ pub struct ConnectTrace {
 pub struct WatchOpener {
     setup: SessionSetup,
     traces: Vec<ConnectTrace>,
+    credential_rejected: bool,
 }
 
 impl WatchOpener {
@@ -114,12 +115,21 @@ impl WatchOpener {
         Self {
             setup,
             traces: Vec::new(),
+            credential_rejected: false,
         }
     }
 
     /// Drains the connect progress lines collected since the last call.
     pub fn take_traces(&mut self) -> Vec<ConnectTrace> {
         std::mem::take(&mut self.traces)
+    }
+
+    /// Whether any connection this run opened found the stored credential rejected.
+    ///
+    /// The failure is typed here before `fetch` folds it into an area message, so the shell can say
+    /// "pairing needs attention" without matching the error's prose.
+    pub fn take_credential_rejected(&mut self) -> bool {
+        std::mem::take(&mut self.credential_rejected)
     }
 
     /// Opens the area connection on the simulator.
@@ -192,6 +202,9 @@ impl WatchOpener {
             options,
         )
         .await;
+        if matches!(&result, Err(ConnectError::StoredCredentialRejected { .. })) {
+            self.credential_rejected = true;
+        }
         self.traces.extend(
             progress
                 .into_iter()

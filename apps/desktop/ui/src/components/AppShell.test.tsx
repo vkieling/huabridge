@@ -20,16 +20,18 @@ const CONNECTION: ConnectionSnapshot = {
   deviceId: null,
   deviceName: "No watch",
   since: "2026-11-22T16:38:00+01:00",
-  detail: "No Bluetooth link",
+  detail: "No watch selected",
   batteryPercent: null,
   charging: false,
+  pairing: "unpaired",
+  lastSync: null,
 };
 
-function render(status: DemoStatus): string {
+function render(status: DemoStatus, connection: ConnectionSnapshot = CONNECTION): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData(keys.connection, CONNECTION);
+  client.setQueryData(keys.connection, connection);
   client.setQueryData(keys.demo, status);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -57,6 +59,59 @@ describe("AppShell demo indicator", () => {
     expect(markup).toContain(
       "Live watch · reads data; music upload is the only write, and it always asks first.",
     );
+  });
+});
+
+describe("AppShell connection status", () => {
+  const PAIRED = {
+    ...CONNECTION,
+    deviceId: "AA:BB:CC:DD:EE:FF",
+    deviceName: "HUAWEI WATCH FIT 4-EXAMPLE",
+    pairing: "paired" as const,
+    lastSync: {
+      finishedAt: "2026-11-22T16:38:00+01:00",
+      outcome: "ok" as const,
+      failedAreas: 0,
+    },
+  };
+
+  it("shows a closed sync link as Paired · idle, not as an unpaired watch", () => {
+    const markup = render(LIVE, PAIRED);
+
+    expect(markup).toContain("Paired · idle");
+    expect(markup).toContain("synced");
+    expect(markup).not.toContain("connect a watch to read it");
+  });
+
+  it("shows a stored-credential rejection as Pairing needs attention", () => {
+    const markup = render(LIVE, {
+      ...PAIRED,
+      phase: "failed",
+      pairing: "attention",
+    });
+
+    expect(markup).toContain("Pairing needs attention");
+    expect(markup).not.toContain("Paired · idle");
+  });
+
+  it("keeps a transport failure distinct from a partial sync", () => {
+    const markup = render(LIVE, {
+      ...PAIRED,
+      phase: "failed",
+      lastSync: { ...PAIRED.lastSync, outcome: "failed", failedAreas: 2 },
+    });
+
+    expect(markup).toContain("Session failed");
+    expect(markup).not.toContain("Paired · idle");
+  });
+
+  it("shows never paired and an idle pairing as different states", () => {
+    const never = render(LIVE, { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" });
+    const idle = render(LIVE, PAIRED);
+
+    expect(never).toContain("Not paired");
+    expect(idle).toContain("Paired · idle");
+    expect(never).not.toContain("Paired · idle");
   });
 });
 

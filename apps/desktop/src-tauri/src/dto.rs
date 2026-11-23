@@ -31,6 +31,58 @@ pub enum ConnectionPhase {
     Failed,
 }
 
+/// How far this Mac's saved pairing with the chosen watch has got.
+///
+/// This is deliberately not the macOS Bluetooth pairing: a watch can be paired in Bluetooth and
+/// still refuse a Huawei session. Only a `persistent-auth-credential` recorded after the peer
+/// proofs verify counts as [`PairingStatus::Paired`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PairingStatus {
+    /// No credential record for this watch. It may still be Bluetooth-paired in macOS.
+    Unpaired,
+    /// A bind started and left a pending token, but the peer proof never completed.
+    Pending,
+    /// A verified credential is stored for this watch.
+    Paired,
+    /// The watch explicitly rejected the stored credential. Pairing is the only repair.
+    Attention,
+}
+
+/// Note a cancelled run stores, so the persisted history and the derived status cannot drift.
+pub const CANCELLED_SYNC_NOTE: &str = "The sync was cancelled between areas.";
+
+/// Outcome of the last finished sync, from the stored sync history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LastSyncOutcome {
+    /// Every requested area answered.
+    Ok,
+    /// Some areas answered and at least one did not.
+    Partial,
+    /// No area answered, which is usually a session or transport failure.
+    Failed,
+    /// The user stopped the run between areas; the areas read before that stay stored.
+    Cancelled,
+    /// Every area answered but the store rejected the run.
+    StoreFailed,
+}
+
+/// The last finished sync's timestamp and outcome.
+///
+/// A finished sync closes the RFCOMM link on purpose, so this is the only sync evidence an idle
+/// shell keeps: the phase is `disconnected` and this record still says when the watch last answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LastSyncStatus {
+    /// Finish of that run, ISO 8601.
+    pub finished_at: String,
+    /// Whole-run outcome.
+    pub outcome: LastSyncOutcome,
+    /// Areas that failed in that run.
+    pub failed_areas: u32,
+}
+
 /// One snapshot of the link. Also the `connection-change` event payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +102,10 @@ pub struct ConnectionSnapshot {
     pub battery_percent: Option<u32>,
     /// Whether the watch reported charging.
     pub charging: bool,
+    /// Locally saved pairing state; not the macOS Bluetooth pairing.
+    pub pairing: PairingStatus,
+    /// Last finished sync, when the store has one. A closed link does not erase it.
+    pub last_sync: Option<LastSyncStatus>,
 }
 
 /// One watch the system knows.
@@ -66,7 +122,10 @@ pub struct DeviceSummary {
     pub firmware: String,
     /// Already masked for display (`AA:BB:CC:xx:xx:xx`).
     pub address_masked: String,
-    /// Whether a credential is stored for this watch.
+    /// Whether this app holds a saved, verified credential for the watch.
+    ///
+    /// macOS lists Bluetooth-paired watches only; `true` here additionally means a completed
+    /// Huawei bind, so the watch can actually be read.
     pub paired: bool,
     /// Last successful command, ISO 8601.
     pub last_seen: Option<String>,

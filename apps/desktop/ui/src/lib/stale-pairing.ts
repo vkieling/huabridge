@@ -10,9 +10,15 @@
 export const STORED_CREDENTIAL_REJECTED_PHRASE =
   "no longer accepts this computer's stored pairing";
 
-/** What the user reads instead of the session's technical guidance. */
+/**
+ * What the user reads instead of the session's technical guidance.
+ *
+ * The rejected credential is the evidence; the reason is not identified. Say that the saved
+ * pairing is no longer accepted and that pairing repairs it, without naming a cause the app cannot
+ * prove.
+ */
 export const STALE_PAIRING_MESSAGE =
-  "The watch no longer trusts this Mac. This happens when your phone's Huawei Health takes the watch back. Pair again to continue.";
+  "The watch no longer accepts the saved pairing from this Mac. It may have been reset or paired with another device since. Pair again to continue.";
 
 /** True when `message` is the session's stale-pairing rejection. */
 export function isStalePairingMessage(message: string | null | undefined): boolean {

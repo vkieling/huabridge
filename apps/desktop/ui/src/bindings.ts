@@ -349,6 +349,10 @@ export type ConnectionSnapshot = {
 	batteryPercent: number | null,
 	/**  Whether the watch reported charging. */
 	charging: boolean,
+	/**  Locally saved pairing state; not the macOS Bluetooth pairing. */
+	pairing: PairingStatus,
+	/**  Last finished sync, when the store has one. A closed link does not erase it. */
+	lastSync: LastSyncStatus | null,
 };
 
 /**  Contact capacity. */
@@ -516,7 +520,12 @@ export type DeviceSummary = {
 	firmware: string,
 	/**  Already masked for display (`AA:BB:CC:xx:xx:xx`). */
 	addressMasked: string,
-	/**  Whether a credential is stored for this watch. */
+	/**
+	 *  Whether this app holds a saved, verified credential for the watch.
+	 *
+	 *  macOS lists Bluetooth-paired watches only; `true` here additionally means a completed
+	 *  Huawei bind, so the watch can actually be read.
+	 */
 	paired: boolean,
 	/**  Last successful command, ISO 8601. */
 	lastSeen: string | null,
@@ -568,6 +577,34 @@ export type HrRange = {
 	avg: number,
 	/**  Highest reading. */
 	max: number,
+};
+
+/**  Outcome of the last finished sync, from the stored sync history. */
+export type LastSyncOutcome =
+/**  Every requested area answered. */
+"ok" |
+/**  Some areas answered and at least one did not. */
+"partial" |
+/**  No area answered, which is usually a session or transport failure. */
+"failed" |
+/**  The user stopped the run between areas; the areas read before that stay stored. */
+"cancelled" |
+/**  Every area answered but the store rejected the run. */
+"storeFailed";
+
+/**
+ *  The last finished sync's timestamp and outcome.
+ *
+ *  A finished sync closes the RFCOMM link on purpose, so this is the only sync evidence an idle
+ *  shell keeps: the phase is `disconnected` and this record still says when the watch last answered.
+ */
+export type LastSyncStatus = {
+	/**  Finish of that run, ISO 8601. */
+	finishedAt: string,
+	/**  Whole-run outcome. */
+	outcome: LastSyncOutcome,
+	/**  Areas that failed in that run. */
+	failedAreas: number,
 };
 
 /**  Everything the Music screen prints. */
@@ -690,6 +727,23 @@ export type PairStage =
 "done" |
 /**  The flow failed. */
 "failed";
+
+/**
+ *  How far this Mac's saved pairing with the chosen watch has got.
+ *
+ *  This is deliberately not the macOS Bluetooth pairing: a watch can be paired in Bluetooth and
+ *  still refuse a Huawei session. Only a `persistent-auth-credential` recorded after the peer
+ *  proofs verify counts as [`PairingStatus::Paired`].
+ */
+export type PairingStatus =
+/**  No credential record for this watch. It may still be Bluetooth-paired in macOS. */
+"unpaired" |
+/**  A bind started and left a pending token, but the peer proof never completed. */
+"pending" |
+/**  A verified credential is stored for this watch. */
+"paired" |
+/**  The watch explicitly rejected the stored credential. Pairing is the only repair. */
+"attention";
 
 /**  One playlist. */
 export type PlaylistInfo = {

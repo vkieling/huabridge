@@ -22,8 +22,8 @@ use huawei_store::records::SyncOutcome;
 use huawei_transport::Discovery as _;
 
 use crate::dto::{
-    AreaProgress, AreaState, ConnectionPhase, ConnectionSnapshot, SyncProgress, SyncRequest,
-    SyncRun, SyncTrigger, TraceDirection,
+    AreaProgress, AreaState, ConnectionPhase, ConnectionSnapshot, PairingStatus, SyncProgress,
+    SyncRequest, SyncRun, SyncTrigger, TraceDirection,
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::WatchOpener;
@@ -125,28 +125,29 @@ pub async fn start_sync(
             &address,
         )
     };
+    // Complete every fallible preflight before taking the one-run slot: a rejected busy request
+    // must not touch the selected watch, and a preflight failure must not leave the slot claimed.
+    let started = Utc::now();
+    let started_at = time::local_iso(started.timestamp());
+    let window = window_for(state.demo_now(), started, request.since_days)?;
+    let setup = state.session_setup(&address, &device_name)?;
+    let database = state.database()?;
+    let cancel = state.begin_sync()?;
+
+    // Only the run that owns the slot changes the shared selected watch and its record.
+    state.select_device(&address, &device_name);
     if !demo && device_name != time::mask_address(&address) {
         // Keep the record's name in step with what the shell shows, and record a first sighting.
         let mut record = huawei_store::records::DeviceRecord::new(address.clone());
         record.name = Some(device_name.clone());
         record.last_seen = Some(Utc::now().timestamp());
-        if let Ok(database) = state.database() {
-            let guard = database
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = guard.upsert_device(&record);
-        }
+        let guard = database
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = guard.upsert_device(&record);
     }
-    state.select_device(&address, &device_name);
-
-    let setup = state.session_setup(&address, &device_name)?;
-    let database = state.database()?;
-    let cancel = state.begin_sync()?;
 
     let run_id = format!("sync-{}", Utc::now().timestamp_millis());
-    let started = Utc::now();
-    let started_at = time::local_iso(started.timestamp());
-    let window = window_for(state.demo_now(), started, request.since_days)?;
     // One connection per area with no host-imposed budget: every connection submits the account,
     // which is what keeps the Fit 4 from cutting it at about 26 s (`docs/data/fit4-observed.md`
     // quirk 8). The resume path stays for a genuine link drop.
@@ -183,9 +184,11 @@ pub async fn start_sync(
         },
         battery_percent: state.battery(),
         charging: false,
+        pairing: PairingStatus::Unpaired,
+        last_sync: None,
     };
     state.set_connection(running.clone());
-    observer.connection(&running);
+    observer.connection(&state.connection());
     trace.event("link", "session open requested");
 
     let mut sink = ProgressSink {
@@ -208,11 +211,13 @@ pub async fn start_sync(
     for line in opener.take_traces() {
         trace.connect_trace(line.area.name(), &line.event);
     }
+    let credential_rejected = opener.take_credential_rejected();
 
     let finished = Utc::now();
     let finished_at = time::local_iso(finished.timestamp());
     let mut note = None;
     let mut persistence_failed = false;
+    let cancelled = fetched.is_none();
 
     if let Some(report) = fetched {
         match persist_report_to_store(&state, &database, &address, &report, finished.timestamp()) {
@@ -272,7 +277,7 @@ pub async fn start_sync(
                 }
             }
         }
-        note = Some("The sync was cancelled between areas.".to_owned());
+        note = Some(crate::dto::CANCELLED_SYNC_NOTE.to_owned());
         trace.event("link", "sync cancelled");
     }
 
@@ -283,7 +288,15 @@ pub async fn start_sync(
 
     let areas = lock(&areas_state).clone();
     let records: i64 = areas.iter().filter_map(|area| area.records).sum();
-    let ok = !persistence_failed && areas.iter().all(|area| area.state != AreaState::Failed);
+    let done_areas = areas
+        .iter()
+        .filter(|area| area.state == AreaState::Done)
+        .count();
+    let failed_areas = areas
+        .iter()
+        .filter(|area| area.state == AreaState::Failed)
+        .count();
+    let ok = !persistence_failed && failed_areas == 0;
     let run = SyncRun {
         id: run_id,
         started_at,
@@ -300,6 +313,16 @@ pub async fn start_sync(
     if let Ok(cache) = state.cache(&address) {
         let _ = cache.append_sync_run(&run);
     }
+    // The status comes from the finished run's own timestamp and area outcomes, not from the
+    // snapshot's `since`, so an attempt that never produced a run leaves the previous sync intact.
+    state.set_last_sync_from_run(&run);
+    if credential_rejected {
+        state.set_pairing(PairingStatus::Attention);
+    } else if done_areas > 0 {
+        // A successful area proves the stored credential is still accepted; clear a previous
+        // "needs attention" without inventing a state the credential file does not support.
+        state.refresh_pairing(&address);
+    }
 
     let final_connection = if demo {
         let mut connected = running;
@@ -309,28 +332,67 @@ pub async fn start_sync(
         connected.battery_percent = state.battery();
         connected
     } else {
+        let (phase, detail) =
+            finished_phase(ok, done_areas, failed_areas, cancelled, persistence_failed);
         ConnectionSnapshot {
-            phase: if ok {
-                ConnectionPhase::Disconnected
-            } else {
-                ConnectionPhase::Failed
-            },
+            phase,
             device_id: Some(address),
             device_name,
             since: time::local_iso(finished.timestamp()),
-            detail: if ok {
-                "Sync finished; the link is closed".to_owned()
-            } else {
-                "Sync finished with a failed area".to_owned()
-            },
+            detail: detail.to_owned(),
             battery_percent: state.battery(),
             charging: false,
+            pairing: PairingStatus::Unpaired,
+            last_sync: None,
         }
     };
-    state.set_connection(final_connection.clone());
+    state.set_connection(final_connection);
+    let final_connection = state.connection();
     observer.connection(&final_connection);
     state.finish_sync();
     Ok(run)
+}
+
+/// The phase and sentence one finished sync ends with.
+///
+/// A partly failed run is a completed read with holes, not a dead link: the RFCOMM channel is gone
+/// because the run ended. Only a run where no area answered keeps [`ConnectionPhase::Failed`], so
+/// the shell can tell a transport/session failure from a partial sync.
+fn finished_phase(
+    ok: bool,
+    done_areas: usize,
+    failed_areas: usize,
+    cancelled: bool,
+    persistence_failed: bool,
+) -> (ConnectionPhase, &'static str) {
+    if cancelled {
+        (
+            ConnectionPhase::Disconnected,
+            "Sync cancelled; the link is closed",
+        )
+    } else if ok {
+        (
+            ConnectionPhase::Disconnected,
+            "Sync finished; the link is closed",
+        )
+    } else if failed_areas > 0 && done_areas == 0 {
+        (ConnectionPhase::Failed, "Sync failed; no area answered")
+    } else if failed_areas > 0 {
+        (
+            ConnectionPhase::Disconnected,
+            "Sync finished with failed areas; the link is closed",
+        )
+    } else if persistence_failed {
+        (
+            ConnectionPhase::Disconnected,
+            "Sync finished; the store rejected the read",
+        )
+    } else {
+        (
+            ConnectionPhase::Disconnected,
+            "Sync finished; the link is closed",
+        )
+    }
 }
 
 /// The startup seed for demo mode: one full read into the throwaway store.
@@ -656,6 +718,7 @@ mod tests {
     /// Keeps every progress snapshot and trace line a sink publishes.
     struct Recorder {
         progress: StdMutex<Vec<SyncProgress>>,
+        connections: StdMutex<Vec<ConnectionSnapshot>>,
         traces: StdMutex<Vec<crate::dto::TraceEvent>>,
     }
 
@@ -663,6 +726,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 progress: StdMutex::new(Vec::new()),
+                connections: StdMutex::new(Vec::new()),
                 traces: StdMutex::new(Vec::new()),
             }
         }
@@ -684,6 +748,15 @@ mod tests {
             self.progress().len()
         }
 
+        fn last_connection(&self) -> ConnectionSnapshot {
+            self.connections
+                .lock()
+                .expect("connection recorder")
+                .last()
+                .cloned()
+                .expect("one published connection snapshot")
+        }
+
         fn traces(&self) -> usize {
             self.traces.lock().expect("trace recorder").len()
         }
@@ -697,7 +770,12 @@ mod tests {
                 .push(progress.clone());
         }
 
-        fn connection(&self, _snapshot: &ConnectionSnapshot) {}
+        fn connection(&self, snapshot: &ConnectionSnapshot) {
+            self.connections
+                .lock()
+                .expect("connection recorder")
+                .push(snapshot.clone());
+        }
 
         fn trace(&self, event: &crate::dto::TraceEvent) {
             self.traces
@@ -851,6 +929,44 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_read_ends_idle_but_a_dead_session_ends_failed() {
+        assert_eq!(
+            finished_phase(true, 4, 0, false, false),
+            (
+                ConnectionPhase::Disconnected,
+                "Sync finished; the link is closed"
+            )
+        );
+        // Some areas answered: a partial read, not a dead link.
+        assert_eq!(
+            finished_phase(false, 3, 1, false, false),
+            (
+                ConnectionPhase::Disconnected,
+                "Sync finished with failed areas; the link is closed"
+            )
+        );
+        // No area answered: the session or transport failed.
+        assert_eq!(
+            finished_phase(false, 0, 2, false, false),
+            (ConnectionPhase::Failed, "Sync failed; no area answered")
+        );
+        assert_eq!(
+            finished_phase(false, 0, 1, true, false),
+            (
+                ConnectionPhase::Disconnected,
+                "Sync cancelled; the link is closed"
+            )
+        );
+        assert_eq!(
+            finished_phase(false, 2, 0, false, true),
+            (
+                ConnectionPhase::Disconnected,
+                "Sync finished; the store rejected the read"
+            )
+        );
+    }
+
+    #[test]
     fn the_throttle_allows_one_event_per_window() {
         let start = Instant::now();
         let mut throttle = ProgressThrottle::new(PROGRESS_THROTTLE);
@@ -863,12 +979,67 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_rejected_busy_request_does_not_switch_the_selected_watch() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        state.select_device("FF:FF:FF:00:00:01", "Another watch");
+        let before = state.current_device();
+        let _held = state.begin_sync().expect("first claim");
+        let observer: Arc<dyn SyncObserver> = Arc::new(Recorder::new());
+
+        let result = start_sync(
+            Arc::clone(&state),
+            observer,
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec!["activity".to_owned()],
+                since_days: 7,
+            },
+            SyncTrigger::Manual,
+        )
+        .await;
+
+        assert!(matches!(result, Err(CommandError::SyncAlreadyRunning)));
+        assert_eq!(
+            state.current_device(),
+            before,
+            "the rejected request must not change the watch the running sync reads"
+        );
+        state.finish_sync();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_preflight_error_does_not_claim_the_sync_slot() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        let observer: Arc<dyn SyncObserver> = Arc::new(Recorder::new());
+
+        let result = start_sync(
+            Arc::clone(&state),
+            observer,
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec!["not-an-area".to_owned()],
+                since_days: 7,
+            },
+            SyncTrigger::Manual,
+        )
+        .await;
+
+        assert!(matches!(result, Err(CommandError::UnknownArea(_))));
+        let _held = state
+            .begin_sync()
+            .expect("the rejected preflight kept no slot");
+        state.finish_sync();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_demo_sync_still_finishes_every_area() {
         let recorder = Arc::new(Recorder::new());
         let observer: Arc<dyn SyncObserver> = recorder.clone();
         let state = Arc::new(AppState::demo().expect("demo state"));
 
-        let run = seed_demo(state, observer).await.expect("demo seed");
+        let run = seed_demo(Arc::clone(&state), observer)
+            .await
+            .expect("demo seed");
 
         assert!(run.ok, "every area must settle in the demo: {run:?}");
         assert_eq!(run.areas.len(), Area::ALL.len());
@@ -895,5 +1066,17 @@ mod tests {
         let last = recorder.last();
         assert!(last.fraction >= 1.0, "fraction {}", last.fraction);
         assert!(recorder.published() > Area::ALL.len());
+
+        let connection = state.connection();
+        let last_sync = connection.last_sync.expect("the finished run is kept");
+        assert_eq!(last_sync.finished_at, run.finished_at);
+        assert_eq!(last_sync.outcome, crate::dto::LastSyncOutcome::Ok);
+        assert_eq!(connection.pairing, PairingStatus::Paired);
+        let published = recorder.last_connection();
+        assert_eq!(
+            published.last_sync.as_ref().map(|last| &last.finished_at),
+            Some(&run.finished_at),
+            "the event carries the same last-sync evidence as the polled snapshot"
+        );
     }
 }

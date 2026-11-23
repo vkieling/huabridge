@@ -100,9 +100,10 @@ export default function Connect() {
             setProgress(next);
             setHistory((previous) => [...previous, next]);
           }),
-        // A refused pair leaves the store as it was; a successful one stores a credential and
-        // reads the capability list, so every watch-derived screen is stale.
-        (outcome) => outcome.ok,
+        // A successful pair stores a credential and reads the capability list; a refused one can
+        // still change the link snapshot (a rejected stored credential needs attention, a
+        // transport failure does not). Refresh the watch-derived screens either way.
+        () => true,
       );
       setOutcome(result);
     } catch (error) {
@@ -179,9 +180,18 @@ export default function Connect() {
                         {device.lastSeen ? `seen ${formatRelative(device.lastSeen, now)}` : "not seen yet"}
                       </span>
                     </span>
-                    {device.paired ? <Pill tone="positive">Paired</Pill> : <Pill tone="neutral">New</Pill>}
+                    {device.paired ? (
+                      <Pill tone="positive">Paired</Pill>
+                    ) : (
+                      <Pill tone="neutral">Not paired</Pill>
+                    )}
                   </button>
                 ))}
+                <p className="note-text" style={{ margin: 0 }}>
+                  These are the watches macOS has Bluetooth-paired. <strong>Paired</strong> here means this app
+                  also holds a saved, verified Huawei credential; the macOS pairing alone does not let it read
+                  the watch.
+                </p>
                 {offerDemo ? (
                   <div className="notice notice-accent" style={{ marginTop: 4 }}>
                     <div>

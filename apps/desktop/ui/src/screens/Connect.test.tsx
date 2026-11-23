@@ -16,14 +16,14 @@ import Connect, { FIRST_SYNC_AREAS } from "./Connect";
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
 
-function watch(model: string): DeviceSummary {
+function watch(model: string, paired = true): DeviceSummary {
   return {
     id: "AA:BB:CC:DD:EE:FF",
     name: "HUAWEI WATCH FIT 4-EXAMPLE",
     model,
     firmware: "",
     addressMasked: "AA:BB:CC:DD:EE:FF",
-    paired: true,
+    paired,
     lastSeen: "2026-11-22T16:38:00+01:00",
   };
 }
@@ -70,6 +70,23 @@ describe("Connect demo offer", () => {
 
     expect(markup).not.toContain("Explore with demo data");
     expect(markup).toContain("Demo data · no Bluetooth is used");
+  });
+});
+
+describe("Connect pairing evidence", () => {
+  it("marks only a saved verified credential as Paired", () => {
+    const markup = render(LIVE, [watch("HUAWEI WATCH FIT 4", false), watch("HUAWEI WATCH FIT 4", true)]);
+
+    expect(markup).toContain("Not paired");
+    expect(markup).toContain("Paired");
+    expect(markup).toContain("macOS pairing alone does not let it read");
+  });
+
+  it("says macOS pairing alone is not enough", () => {
+    const markup = render(LIVE, [watch("HUAWEI WATCH FIT 4", false)]);
+
+    expect(markup).not.toContain("pill-positive");
+    expect(markup).toContain("Not paired");
   });
 });
 

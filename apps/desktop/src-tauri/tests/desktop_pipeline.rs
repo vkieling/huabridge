@@ -160,7 +160,10 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     let log = state.sync_log(&address, 5).expect("sync log");
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].id, run.id);
-    assert_eq!(state.connection().phase, ConnectionPhase::Connected);
+    let connection = state.connection();
+    assert_eq!(connection.phase, ConnectionPhase::Connected);
+    let last_sync = connection.last_sync.expect("the seed run is the last sync");
+    assert_eq!(last_sync.finished_at, run.finished_at);
     assert!(state.demo_status().enabled);
 }
 

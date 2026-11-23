@@ -18,7 +18,8 @@ use huawei_store::records::DeviceRecord;
 use huawei_transport::{DynTransport, TransportError};
 
 use crate::dto::{
-    ConnectionPhase, ConnectionSnapshot, PairOutcome, PairProgress, PairStage, TraceDirection,
+    ConnectionPhase, ConnectionSnapshot, PairOutcome, PairProgress, PairStage, PairingStatus,
+    TraceDirection,
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::{SessionSetup, open_helper_transport};
@@ -78,6 +79,8 @@ pub async fn pair(
         detail: "Opening the Bluetooth link".to_owned(),
         battery_percent: state.battery(),
         charging: false,
+        pairing: PairingStatus::Unpaired,
+        last_sync: None,
     };
     state.set_connection(connecting);
 
@@ -141,8 +144,12 @@ pub async fn pair(
     )
     .await
     {
-        Ok(session) => {
+        Ok(mut session) => {
             let _pairing_intent = session.pairing_intent();
+            // Pairing is over: close the RFCOMM link before the shell reads the snapshot, so a
+            // successful pair never claims a session that is already gone. The stored credential is
+            // the durable evidence, and the next sync opens its own connection.
+            session.close().await;
             let record = {
                 let mut record = DeviceRecord::new(device_id.clone());
                 record.name = Some(name.clone());
@@ -162,28 +169,30 @@ pub async fn pair(
                 "Ready to sync",
                 "The credential is stored. The watch can now be read.",
             );
-            let connected = ConnectionSnapshot {
-                phase: ConnectionPhase::Connected,
-                device_id: Some(device_id),
-                device_name: name.clone(),
-                since: time::now_iso(),
-                detail: "Paired; the credential is stored".to_owned(),
-                battery_percent: state.battery(),
-                charging: false,
-            };
-            state.set_connection(connected);
+            state.mark_paired_idle(&device_id, &name);
             Ok(PairOutcome {
                 ok: true,
                 device_name: Some(name),
                 message: None,
             })
         }
-        Err(error) => Ok(failed_outcome(
-            &state,
-            observer.as_ref(),
-            &name,
-            &error.to_string(),
-        )),
+        Err(error) => {
+            let rejected = matches!(error, ConnectError::StoredCredentialRejected { .. });
+            if rejected {
+                state.set_pairing(PairingStatus::Attention);
+            } else {
+                // A transport or PIN failure says nothing about the saved credential; report what
+                // the credential file actually holds instead of guessing.
+                state.refresh_pairing(&device_id);
+            }
+            Ok(failed_outcome(
+                &state,
+                observer.as_ref(),
+                &device_id,
+                &name,
+                &error.to_string(),
+            ))
+        }
     }
 }
 
@@ -221,6 +230,7 @@ impl PairConnect for DesktopPairConnect<'_> {
 fn failed_outcome(
     state: &AppState,
     observer: &dyn PairObserver,
+    device_id: &str,
     name: &str,
     message: &str,
 ) -> PairOutcome {
@@ -234,12 +244,14 @@ fn failed_outcome(
     );
     let failed = ConnectionSnapshot {
         phase: ConnectionPhase::Failed,
-        device_id: None,
+        device_id: Some(device_id.to_owned()),
         device_name: name.to_owned(),
         since: time::now_iso(),
         detail: message.to_owned(),
         battery_percent: None,
         charging: false,
+        pairing: PairingStatus::Unpaired,
+        last_sync: None,
     };
     state.set_connection(failed);
     PairOutcome {
