@@ -2,39 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   forgetMusicUpload,
-  musicMarkerKey,
   musicReadReflected,
   musicScope,
-  readMusicUpload,
+  musicUploadMarker,
   rememberMusicUpload,
-  type MusicMarkerStorage,
   type MusicUploadMarker,
 } from "./music-refresh";
 
-/** A storage that behaves like `localStorage` for one test. */
-class MemoryStorage implements MusicMarkerStorage {
-  readonly values = new Map<string, string>();
-
-  getItem(key: string): string | null {
-    return this.values.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.values.set(key, value);
-  }
-
-  removeItem(key: string): void {
-    this.values.delete(key);
-  }
-}
-
-const MARKER: MusicUploadMarker = {
-  uploadedAt: Date.parse("2026-11-22T16:38:00.500+01:00"),
-  syncFinishedAt: "2026-11-22T16:00:00+01:00",
-};
+const UPLOADED_AT = Date.parse("2026-11-22T16:38:00.500+01:00");
+const MARKER: MusicUploadMarker = { uploadedAt: UPLOADED_AT };
 
 describe("music scope", () => {
-  it("keeps the mode and the watch in the key", () => {
+  it("keeps the mode and the watch in the scope", () => {
     expect(musicScope(false, "AA:BB:CC:DD:EE:FF")).toBe("watch:AA:BB:CC:DD:EE:FF");
     expect(musicScope(true, "AA:BB:CC:DD:EE:FF")).toBe("sim:AA:BB:CC:DD:EE:FF");
   });
@@ -46,24 +25,20 @@ describe("music scope", () => {
 });
 
 describe("the upload marker", () => {
-  it("survives a remount through the same scoped storage", () => {
-    const storage = new MemoryStorage();
-    rememberMusicUpload("watch:AA:BB:CC:DD:EE:FF", MARKER, storage);
+  it("survives a screen remount within the same scoped module memory", () => {
+    rememberMusicUpload("watch:AA:BB:CC:DD:EE:FF", MARKER);
 
-    // A new screen instance reads the same key, as ordinary navigation does.
-    expect(readMusicUpload("watch:AA:BB:CC:DD:EE:FF", storage)).toEqual(MARKER);
-    expect(readMusicUpload("sim:AA:BB:CC:DD:EE:FF", storage)).toBeNull();
-    expect(readMusicUpload(null, storage)).toBeNull();
+    // A new screen instance reads the same scope, as ordinary navigation does.
+    expect(musicUploadMarker("watch:AA:BB:CC:DD:EE:FF")).toEqual(MARKER);
+    expect(musicUploadMarker("sim:AA:BB:CC:DD:EE:FF")).toBeNull();
+    expect(musicUploadMarker(null)).toBeNull();
+    forgetMusicUpload("watch:AA:BB:CC:DD:EE:FF");
   });
 
-  it("ignores malformed values and clears on demand", () => {
-    const storage = new MemoryStorage();
-    storage.setItem(musicMarkerKey("watch:A"), "{not json");
-    expect(readMusicUpload("watch:A", storage)).toBeNull();
-
-    rememberMusicUpload("watch:A", MARKER, storage);
-    forgetMusicUpload("watch:A", storage);
-    expect(readMusicUpload("watch:A", storage)).toBeNull();
+  it("clears on demand", () => {
+    rememberMusicUpload("watch:clear-test", MARKER);
+    forgetMusicUpload("watch:clear-test");
+    expect(musicUploadMarker("watch:clear-test")).toBeNull();
   });
 });
 
@@ -74,44 +49,38 @@ describe("when an upload is reflected by a later read", () => {
     ).toBe(false);
   });
 
-  it("clears on a newer millisecond snapshot time", () => {
-    expect(
-      musicReadReflected(MARKER, "2026-11-22T16:38:00.501+01:00", null, true),
-    ).toBe(true);
+  it("clears on a snapshot time strictly after the upload", () => {
+    expect(musicReadReflected(MARKER, "2026-11-22T16:38:00.501+01:00", null, true)).toBe(true);
   });
 
-  it("does not clear on the same rounded second", () => {
+  it("does not clear at the same millisecond", () => {
+    expect(musicReadReflected(MARKER, "2026-11-22T16:38:00.500+01:00", null, true)).toBe(false);
+  });
+
+  it("does not clear on a second-rounded read at the upload second", () => {
     // A filesystem that reports whole seconds can hand back exactly the upload second; that is not
     // proof of a newer read, so the warning must stay.
     expect(musicReadReflected(MARKER, "2026-11-22T16:38:00.000+01:00", null, true)).toBe(false);
   });
 
-  it("clears on a finished run newer than the one recorded at upload", () => {
-    // The same-second read is ambiguous, but a later successful run is real evidence.
+  it("clears on a finished run strictly after the upload", () => {
     expect(
-      musicReadReflected(MARKER, "2026-11-22T16:38:00.000+01:00", "2026-11-22T16:38:05+01:00", true),
+      musicReadReflected(MARKER, "", "2026-11-22T16:38:01+01:00", true),
     ).toBe(true);
   });
 
-  it("does not clear on the run that was already recorded at upload time", () => {
+  it("does not clear on an old status row loaded after the upload", () => {
+    // The status query was pending at upload time, so a pre-upload successful run arrives later.
+    // It is before `uploadedAt`, and must not count as the read that followed the upload.
     expect(
-      musicReadReflected(
-        MARKER,
-        "2026-11-22T16:38:00.000+01:00",
-        "2026-11-22T16:00:00+01:00",
-        true,
-      ),
+      musicReadReflected(MARKER, "", "2026-11-22T16:00:00+01:00", true),
     ).toBe(false);
   });
 
-  it("clears on the first recorded run when the upload had none", () => {
+  it("does not clear on an older baseline row even when it is newer than the null state", () => {
+    // The formerly accepted null-baseline case: a successful run that existed before the upload.
     expect(
-      musicReadReflected(
-        { uploadedAt: MARKER.uploadedAt, syncFinishedAt: null },
-        "",
-        "2026-11-22T16:38:05+01:00",
-        true,
-      ),
-    ).toBe(true);
+      musicReadReflected(MARKER, "", "2026-11-22T16:38:00+01:00", true),
+    ).toBe(false);
   });
 });

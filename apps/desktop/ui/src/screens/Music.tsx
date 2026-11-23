@@ -8,7 +8,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
@@ -19,8 +19,7 @@ import {
   forgetMusicUpload,
   musicReadReflected,
   musicScope,
-  parseMusicUpload,
-  readMusicUploadRaw,
+  musicUploadMarker,
   rememberMusicUpload,
   subscribeMusicUpload,
 } from "../lib/music-refresh";
@@ -71,15 +70,14 @@ export default function Music() {
   const lastReadMessage =
     musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
 
-  // The marker is device- and mode-scoped and outlives navigation. It is cleared only once a
-  // successful music read is newer than the upload, so the warning cannot vanish because a screen
-  // was reopened or because the cached list was merely re-read.
-  const markerRaw = useSyncExternalStore(
+  // The marker is device- and mode-scoped and outlives screen navigation (this module's memory,
+  // not persistent storage). It is cleared only once a successful music read is strictly after the
+  // upload, so the warning cannot vanish because a screen was reopened or a cached list re-read.
+  const uploadMarker = useSyncExternalStore(
     subscribeMusicUpload,
-    () => readMusicUploadRaw(scope),
+    () => musicUploadMarker(scope),
     () => null,
   );
-  const uploadMarker = useMemo(() => parseMusicUpload(markerRaw), [markerRaw]);
   const reflected =
     uploadMarker !== null &&
     music.data !== undefined &&
@@ -95,11 +93,7 @@ export default function Music() {
   const uploadUnreflected = uploadMarker !== null && !reflected;
 
   const rememberUpload = () => {
-    if (!scope) return;
-    rememberMusicUpload(scope, {
-      uploadedAt: Date.now(),
-      syncFinishedAt: musicStatus?.finishedAt ?? null,
-    });
+    rememberMusicUpload(scope, { uploadedAt: Date.now() });
   };
 
   if (music.isPending) {
@@ -147,6 +141,7 @@ export default function Music() {
             <Freshness
               label={lastReadFailed ? "Last read failed" : "Not read yet"}
               refreshLabel="Refresh music"
+              refreshText="Refresh music"
               onRefresh={() => openSync(["music"])}
             />
           }
@@ -191,6 +186,7 @@ export default function Music() {
           <Freshness
             label={readLabel}
             refreshLabel="Refresh music"
+            refreshText="Refresh music"
             onRefresh={() => openSync(["music"])}
           />
         }

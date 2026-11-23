@@ -64,9 +64,10 @@ in this snapshot". When `frameCount` exceeds the page cap (250 with expanded bit
 2000), the list is a prefix and the view-model marks it `incomplete`, which the screen calls
 "showing part of the library". An upload does not open a second connection to re-read the list: the
 screen says the list predates the file and offers the same explicit refresh. That upload marker is
-stored in the webview's `localStorage` under a key scoped to the mode and watch (the demo workspace
-in demo mode), so it survives ordinary navigation; it is cleared only by a later successful music
-read, and clearing the webview storage clears it too (it is not a permanent per-device record).
+kept in the webview module's memory for this app session, keyed by the mode and watch (the demo
+workspace in demo mode): it survives ordinary screen navigation but not a reload, and nothing about
+the watch is written to persistent browser storage. It is cleared only by a later successful music
+read with evidence strictly after the upload; an old successful status row is never enough.
 
 The write path (one uploaded file, `28/02`–`28/08` and `25/09`) is in
 [music-upload.md](music-upload.md).

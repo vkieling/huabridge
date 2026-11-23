@@ -1,37 +1,30 @@
 /**
- * Device- and mode-scoped memory of the last music upload.
+ * App-session memory of the last music upload, scoped to the mode and watch.
  *
  * The Music screen's list is a cached snapshot, and an upload does not open a second connection to
  * re-read it. Until a later music read actually succeeds, the screen must keep saying that the list
  * predates the upload. A screen-local flag loses that warning on ordinary navigation, so the marker
- * lives in `localStorage` under a key built from the mode (watch or simulator) and the device id.
+ * lives in this module's memory, keyed by the mode (watch or simulator) and the device (or demo
+ * workspace). It deliberately does not survive a reload: keeping it in the webview's persistent
+ * storage would require writing a Bluetooth address to disk for a cosmetic warning.
  *
- * The marker is not a permanent guarantee: clearing the webview's storage clears it. It is cleared
- * only by [`musicReadReflected`] becoming true, which requires a *successful* music read whose
- * snapshot time (milliseconds) or finished run is newer than the upload.
+ * The marker is cleared only by [`musicReadReflected`] becoming true, which requires a *successful*
+ * music read with evidence strictly after the upload.
  */
 
 /** What one upload recorded so a later read can prove it came afterwards. */
 export interface MusicUploadMarker {
   /** Wall-clock milliseconds when the upload finished, from the webview clock. */
   uploadedAt: number;
-  /** The music area's last finished run at upload time, when one was recorded. */
-  syncFinishedAt: string | null;
 }
 
-/** The subset of `Storage` this module needs; tests pass a memory implementation. */
-export interface MusicMarkerStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
-
-const PREFIX = "huawei-fit.music-upload.";
+const markers = new Map<string, MusicUploadMarker>();
+const listeners = new Set<() => void>();
 
 /**
- * The key scope for the current mode and watch, or null when no device is selected.
+ * The scope for the current mode and watch, or null when no device is selected.
  *
- * Keeping the device in the key means a stale upload notice cannot follow the user to another
+ * Keeping the device in the scope means a stale upload notice cannot follow the user to another
  * watch, and keeping the mode in it separates the simulator from the real device.
  */
 export function musicScope(demo: boolean, deviceId: string | null | undefined): string | null {
@@ -40,82 +33,24 @@ export function musicScope(demo: boolean, deviceId: string | null | undefined): 
   return `${demo ? "sim" : "watch"}:${device}`;
 }
 
-/** The storage key for one scope. */
-export function musicMarkerKey(scope: string): string {
-  return `${PREFIX}${scope}`;
-}
-
-/** Reads the marker for `scope`, ignoring malformed or foreign values. */
-export function readMusicUpload(
-  scope: string | null,
-  storage: MusicMarkerStorage | null = browserStorage(),
-): MusicUploadMarker | null {
-  return parseMusicUpload(readMusicUploadRaw(scope, storage));
-}
-
-/**
- * The raw stored value for `scope`, suitable for `useSyncExternalStore`.
- *
- * Returning the raw string keeps the snapshot stable for React; callers parse it with
- * [`parseMusicUpload`].
- */
-export function readMusicUploadRaw(
-  scope: string | null,
-  storage: MusicMarkerStorage | null = browserStorage(),
-): string | null {
-  if (!scope || !storage) return null;
-  try {
-    return storage.getItem(musicMarkerKey(scope));
-  } catch {
-    return null;
-  }
-}
-
-/** Parses one stored value; malformed or foreign values are ignored. */
-export function parseMusicUpload(raw: string | null): MusicUploadMarker | null {
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const marker = parsed as Partial<MusicUploadMarker>;
-    if (typeof marker.uploadedAt !== "number" || !Number.isFinite(marker.uploadedAt)) return null;
-    if (marker.syncFinishedAt !== null && typeof marker.syncFinishedAt !== "string") return null;
-    return { uploadedAt: marker.uploadedAt, syncFinishedAt: marker.syncFinishedAt };
-  } catch {
-    return null;
-  }
+/** The upload marker for `scope`, if an upload has not been reflected by a later read yet. */
+export function musicUploadMarker(scope: string | null): MusicUploadMarker | null {
+  if (!scope) return null;
+  return markers.get(scope) ?? null;
 }
 
 /** Records that an upload finished at `marker.uploadedAt`. */
-export function rememberMusicUpload(
-  scope: string | null,
-  marker: MusicUploadMarker,
-  storage: MusicMarkerStorage | null = browserStorage(),
-): void {
-  if (!scope || !storage) return;
-  try {
-    storage.setItem(musicMarkerKey(scope), JSON.stringify(marker));
-    notify();
-  } catch {
-    // Quota or a disabled storage must not break the upload result.
-  }
+export function rememberMusicUpload(scope: string | null, marker: MusicUploadMarker): void {
+  if (!scope) return;
+  markers.set(scope, marker);
+  notify();
 }
 
 /** Removes the marker once a later successful read has been observed. */
-export function forgetMusicUpload(
-  scope: string | null,
-  storage: MusicMarkerStorage | null = browserStorage(),
-): void {
-  if (!scope || !storage) return;
-  try {
-    storage.removeItem(musicMarkerKey(scope));
-    notify();
-  } catch {
-    // Nothing to do: a failed clear only keeps the warning.
-  }
+export function forgetMusicUpload(scope: string | null): void {
+  if (!scope) return;
+  if (markers.delete(scope)) notify();
 }
-
-const listeners = new Set<() => void>();
 
 /** Subscribes a component to upload-marker changes, for `useSyncExternalStore`. */
 export function subscribeMusicUpload(listener: () => void): () => void {
@@ -130,13 +65,15 @@ function notify(): void {
 }
 
 /**
- * True when a successful music read happened after the upload.
+ * True when a successful music read happened strictly after the upload.
  *
- * The primary signal is the snapshot's millisecond write time. The fallback is the music area's
- * finished run, which covers filesystems that report only whole-second modification times: a run
- * that finished later than the one recorded at upload time is still a real read. A failed run never
- * counts, and a read exactly at the upload millisecond is not proof (so the warning stays rather
- * than clearing on a rounded timestamp).
+ * Two signals count, and both must be after `uploadedAt`:
+ *
+ * - the snapshot's millisecond write time;
+ * - the music area's finished run, which covers filesystems that report only whole-second times.
+ *
+ * A failed run never counts. A timestamp equal to the upload is not proof, which keeps a
+ * second-rounded read or an old status row loaded after the upload from clearing the warning.
  */
 export function musicReadReflected(
   marker: MusicUploadMarker,
@@ -149,17 +86,5 @@ export function musicReadReflected(
   if (Number.isFinite(readMillis) && readMillis > marker.uploadedAt) return true;
   if (syncFinishedAt === null) return false;
   const finishedMillis = Date.parse(syncFinishedAt);
-  if (!Number.isFinite(finishedMillis)) return false;
-  const recordedMillis = marker.syncFinishedAt === null ? Number.NaN : Date.parse(marker.syncFinishedAt);
-  return !Number.isFinite(recordedMillis) || finishedMillis > recordedMillis;
-}
-
-/** The webview's localStorage, or null where it is unavailable (server render, disabled storage). */
-function browserStorage(): MusicMarkerStorage | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
+  return Number.isFinite(finishedMillis) && finishedMillis > marker.uploadedAt;
 }

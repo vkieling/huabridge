@@ -95,6 +95,7 @@ describe("Music screen", () => {
     const markup = render(LIBRARY);
 
     expect(markup).toContain('aria-label="Refresh music"');
+    expect(markup).toContain(">Refresh music</button>");
     expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
     expect(markup).not.toContain("Sync music");
     expect(markup).not.toContain("Refresh this screen");
@@ -119,6 +120,7 @@ describe("Music screen", () => {
 
     expect(markup).toContain("Music has not been read");
     expect(markup).toContain("Refresh music reads the capabilities");
+    expect(markup).toContain(">Refresh music</button>");
     expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
     expect(markup).not.toContain("Sync music");
     expect(markup).toContain("Sync the watch&#x27;s music before uploading");
