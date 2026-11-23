@@ -1122,11 +1122,12 @@ async fn connect_inner<T: Transport + 'static>(
     })
 }
 
-/// How long one main-device step may wait for its reply.
+/// How long the `01/3f` reverse-capabilities request may wait for its reply.
 ///
-/// The two declarations are not data the session needs; a watch that ignores one must not eat the
-/// whole connection budget (the Fit 4's own limit is about 26 s). Five seconds covers a live reply
-/// with margin and leaves the upload its bytes.
+/// Only `01/3f` is a request. The Fit 4 answered it within the live run
+/// (2026-11-23), but a watch that ignores it must not eat the whole connection budget (the Fit 4's
+/// own limit is about 26 s). Five seconds covers a live reply with margin and leaves the upload its
+/// bytes.
 pub const MAIN_DEVICE_STEP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs Gadgetbridge's main-device declaration once, for the approved experiment.
@@ -1141,9 +1142,12 @@ pub const MAIN_DEVICE_STEP_TIMEOUT: Duration = Duration::from_secs(5);
 /// declaration (experiment, user-approved 2026-11-23)").
 ///
 /// Each step is gated by its own discovered bit, so a watch that advertises only one gets only
-/// that one. A reply carrying a `7f` error is logged and the session continues: the experiment
-/// asks whether the declaration changes the session limit, not what the watch answers. Nothing on
-/// the wire is logged beyond the step name, whether it was answered and the `7f` code.
+/// that one. `01/3f` is a request and its reply is logged; `01/3e` is **fire-and-forget**:
+/// Gadgetbridge's init chain simply moves on after its 2 s `initTimeout` when no reply comes
+/// (`HuaweiSupportProvider.java:256`, `:838`), and the 2026-11-23 live run showed the watch never
+/// answers it directly — it starts sending phone-info requests instead. Waiting for a reply there
+/// made the channel close the link on its own timeout. Nothing on the wire is logged beyond the
+/// step name, whether it was answered and the `7f` code.
 async fn run_main_device_experiment(
     channel: &mut EncryptedChannel,
     capabilities: &SessionCapabilities,
@@ -1181,14 +1185,23 @@ async fn run_main_device_experiment(
             device_codec::MAIN_DEVICE_RELATIONSHIP,
             watch_name,
         );
-        main_device_step(
-            channel,
-            "01/3e",
-            device_codec::SET_UP_DEVICE_STATUS_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
+        // Fire-and-forget: the watch answers by acting as if this host were its phone, not with a
+        // `01/3e` reply. A late reply, if any, is skipped like a push. Sending cannot time out, so
+        // nothing here can close the channel.
+        match channel
+            .send(
+                device_codec::SERVICE,
+                device_codec::SET_UP_DEVICE_STATUS_COMMAND,
+                &payload,
+                true,
+            )
+            .await
+        {
+            Ok(()) => tracing::debug!("main-device step=01/3e sent (no reply expected)"),
+            Err(error) => {
+                tracing::debug!(step = %"01/3e", ok = false, %error, "main-device");
+            }
+        }
     } else {
         tracing::debug!(
             step = %"01/3e",
@@ -1198,12 +1211,12 @@ async fn run_main_device_experiment(
     }
 }
 
-/// Sends one main-device command and logs only the step name and whether it was answered.
+/// Sends the `01/3f` request and logs only the step name and whether it was answered.
 ///
 /// Same rule as [`configure_step`]: a watch error is a protocol status (`7f`), not key material,
 /// so it is logged by code, and a failed request never stops the connection. The event text is
 /// `main-device` plus the `step`/`ok`/`code` fields, so a trace line reads
-/// `main-device step=01/3e ok=true`.
+/// `main-device step=01/3f ok=true`.
 async fn main_device_step(
     channel: &mut EncryptedChannel,
     step: &'static str,

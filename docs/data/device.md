@@ -11,7 +11,19 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 | Connect status | `01/35` | yes | `01 = 0x01` | not decoded; TLV tags are reported |
 | Set-up device status | `01/3E` | yes | `01` relationship byte (`1` = main device), `02` the watch's name (raw UTF-8), `03` = `00` | not captured; the main-device experiment only logs whether it was answered |
 | Reverse capabilities | `01/3F` | yes | `01` = `FD F7 33 FA 29 37` | not captured; the main-device experiment only logs whether it was answered |
+| Phone info | `01/10` | yes | watch-initiated: one empty TLV per requested tag; the host answers with one TLV per tag, in the request's order | the watch's request is `DeviceConfig.PhoneInfo.Response` syntax; an ack is one `7f` = `0x000186A0` |
 | Set time | `01/05` | yes | `01` Unix seconds (int), `02` zone hour/minute bytes | `01` device time (int) |
+
+`01/10` is a **watch-initiated** request that follows the main-device declaration; the host's
+answer is experiment-only. Gadgetbridge's `AsynchronousResponse.handlePhoneInfo`
+(`AsynchronousResponse.java:429-447`) builds it with `GetPhoneInfoRequest`, and
+`DeviceConfig.PhoneInfo.Request` (`DeviceConfig.java:814-860`) forces the values: `02` manufacturer
+and `04` model are empty, `08` Android version is `"14"`, `11` app version is the int `1600103320`,
+`15` OS platform version is empty, `00` and `0f` are skipped, and every other tag (including `10`,
+`13`, `14`, `16`) is a single `0x00`. The ack form (`7f = 0x000186A0` alone) gets **no** reply.
+`huawei_proto::codec::device::{parse_phone_info_request, phone_info_reply_payload}` implement both
+halves; `huawei_session::channel` answers from inside a wait, so the reply works during connect, a
+`fetch` request and the music upload loop.
 
 `01/3E` and `01/3F` are **never** part of a normal read. Gadgetbridge sends them after
 capability discovery when expanded bits 109 and 182 are set (`HuaweiState.supportsMultiDevice`,

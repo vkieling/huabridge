@@ -262,6 +262,97 @@ async fn the_main_device_model_gates_the_two_declarations() {
     assert_eq!(handle.violations(), [Violation::new(0x01, 0x3f)]);
 }
 
+/// After `01/3e` the model asks for phone information and ends the connection if the host never
+/// answers it, which is what the live watch did to a host it had accepted as its phone.
+#[tokio::test]
+async fn an_unanswered_phone_info_request_ends_the_connection() {
+    let config = SimConfig::for_scenario(Scenario::Default).with_main_device(MainDeviceModel::FIT4);
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
+
+    let declared = Tlv::encode(&[
+        TlvField::new(0x01, vec![1]),
+        TlvField::new(0x02, b"SIM WATCH FIT 4".to_vec()),
+        TlvField::new(0x03, vec![0]),
+    ]);
+    let replies = client
+        .encrypted(0x01, 0x3e, declared)
+        .await
+        .expect("declaration");
+    let pairs: Vec<(u8, u8)> = replies
+        .iter()
+        .map(|message| (message.service, message.command))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![(0x01, 0x3e), (0x37, 0x01), (0x01, 0x10), (0x37, 0x02)],
+        "the declaration's reply, the doc'd push, the request and the event"
+    );
+    let request = replies
+        .iter()
+        .find(|message| (message.service, message.command) == (0x01, 0x10))
+        .expect("the phone-info request");
+    let tags: Vec<u8> = Tlv::parse(&request.payload)
+        .expect("request TLV")
+        .fields()
+        .iter()
+        .map(|field| field.tag)
+        .collect();
+    assert_eq!(tags, huawei_sim::engine::PHONE_INFO_TAGS.to_vec());
+
+    // The command already in flight is tolerated; the next host message must be the answer.
+    client
+        .encrypted(0x01, 0x07, Tlv::encode_empty_tags(&[0x01]))
+        .await
+        .expect("first message after the declaration");
+    assert!(handle.phone_info_answer().is_none());
+    assert!(
+        client
+            .encrypted(0x01, 0x08, Tlv::encode_empty_tags(&[0x01]))
+            .await
+            .is_err(),
+        "the watch ends the connection when the answer never comes"
+    );
+    assert!(handle.is_closed());
+    assert!(handle.phone_info_answer().is_none());
+    assert!(handle.violations().is_empty(), "{:?}", handle.violations());
+}
+
+/// An ack-only `01/10` asks for nothing: the host may stay silent and the session continues.
+#[tokio::test]
+async fn an_ack_only_phone_info_does_not_end_the_connection() {
+    let config = SimConfig::for_scenario(Scenario::Default)
+        .with_main_device(MainDeviceModel::FIT4.with_phone_info_ack());
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
+    let declared = Tlv::encode(&[
+        TlvField::new(0x01, vec![1]),
+        TlvField::new(0x02, b"SIM WATCH FIT 4".to_vec()),
+        TlvField::new(0x03, vec![0]),
+    ]);
+    let replies = client
+        .encrypted(0x01, 0x3e, declared)
+        .await
+        .expect("declaration");
+    assert!(
+        replies
+            .iter()
+            .any(|message| (message.service, message.command) == (0x01, 0x10))
+    );
+    for command in [0x07_u8, 0x08] {
+        client
+            .encrypted(0x01, command, Tlv::encode_empty_tags(&[0x01]))
+            .await
+            .expect("the session continues without an answer");
+    }
+    assert!(!handle.is_closed());
+    assert!(handle.phone_info_answer().is_none());
+}
+
 #[tokio::test]
 async fn first_bind_decrypts_the_pin_and_binds() {
     let config = SimConfig::for_scenario(Scenario::FirstBind);
