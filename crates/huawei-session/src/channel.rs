@@ -18,14 +18,19 @@
 //!   the main-device declaration, `docs/fit4-connection-flow.md`).
 //! - [`huawei_proto::policy::IGNORABLE_UNSOLICITED`] is always skipped, per-request
 //!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
+//! - A main-device experiment session answers a watch-initiated `01/10` phone-info request from
+//!   inside a wait ([`Channel::answer_watch_request`]); the answer is never the reply the caller
+//!   awaits, and it works for [`Channel::request`] and [`Channel::read_message`] alike.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
 use huawei_proto::ProtoError;
+use huawei_proto::codec::device as device_codec;
 use huawei_proto::crypto::envelope::{EnvelopeCipher, EnvelopeError, is_encrypted_envelope};
 use huawei_proto::crypto::random::SecureRandom;
 use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
@@ -113,6 +118,9 @@ pub enum ChannelError {
     /// An encrypted response was required but the reply was plaintext.
     #[error("the Huawei response was not encrypted")]
     MissingEncryption,
+    /// The shared envelope cipher could not be locked.
+    #[error("the Huawei envelope cipher is unusable (poisoned lock)")]
+    EnvelopeLock,
     /// The underlying transport failed.
     #[error(transparent)]
     Transport(#[from] TransportError),
@@ -232,6 +240,7 @@ pub struct Channel {
     timeout: Duration,
     policy_intent: Intent,
     experiment: policy::Experiment,
+    envelope: Option<SharedEnvelope>,
     attempted: Vec<Vec<u8>>,
     allows_repeated_requests: bool,
     ignores_unhandled_pushes: bool,
@@ -239,6 +248,35 @@ pub struct Channel {
     closed: bool,
     min_request_interval: Duration,
     last_send: Option<Instant>,
+}
+
+/// The session cipher, shared with the watch-request hook in [`Channel`].
+///
+/// The hook answers a watch-initiated `01/10` from inside a wait, so it must seal with the same
+/// [`EnvelopeCipher`] the channel uses: for support types other than the Fit 4's, the seal counter
+/// advances once per outgoing message and the wire order has to match. The lock is held only for
+/// the synchronous seal/open, never across an await.
+#[derive(Clone)]
+struct SharedEnvelope {
+    cipher: Arc<Mutex<EnvelopeCipher>>,
+    random: Arc<dyn SecureRandom>,
+}
+
+impl SharedEnvelope {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, ChannelError> {
+        let mut cipher = self.cipher.lock().map_err(|_| ChannelError::EnvelopeLock)?;
+        Ok(cipher.seal(plaintext, self.random.as_ref())?)
+    }
+
+    fn open(&self, payload: &[u8]) -> Result<Vec<u8>, ChannelError> {
+        let cipher = self.cipher.lock().map_err(|_| ChannelError::EnvelopeLock)?;
+        Ok(cipher.open(payload)?)
+    }
+
+    fn counter(&self) -> Result<u32, ChannelError> {
+        let cipher = self.cipher.lock().map_err(|_| ChannelError::EnvelopeLock)?;
+        Ok(cipher.counter())
+    }
 }
 
 impl Channel {
@@ -253,6 +291,7 @@ impl Channel {
             timeout,
             policy_intent: intent,
             experiment: policy::Experiment::OFF,
+            envelope: None,
             attempted: Vec::new(),
             allows_repeated_requests: false,
             ignores_unhandled_pushes: false,
@@ -276,6 +315,14 @@ impl Channel {
     #[must_use]
     pub fn experiment(&self) -> policy::Experiment {
         self.experiment
+    }
+
+    /// Gives the channel the session cipher, so it can answer watch-initiated requests.
+    ///
+    /// Called by [`EncryptedChannel::new`]; without it the hook in
+    /// [`Self::answer_watch_request`] stays inert.
+    fn set_envelope(&mut self, envelope: SharedEnvelope) {
+        self.envelope = Some(envelope);
     }
 
     /// Spaces consecutive commands at least `interval` apart (start to start).
@@ -387,7 +434,6 @@ impl Channel {
         }
         result
     }
-
     /// Writes one command without waiting for a reply.
     ///
     /// Port of `HuaweiCommandSession.send`; the file downloader's "reply" is a burst of
@@ -412,25 +458,24 @@ impl Channel {
     /// Reads the next decoded message, including watch-initiated pushes.
     ///
     /// Port of `HuaweiCommandSession.readMessage(until:)`. A deadline is a timeout, not a close,
-    /// so the caller can treat silence as the end of a burst.
+    /// so the caller can treat silence as the end of a burst. Watch-initiated requests the
+    /// session answers itself ([`Self::answer_watch_request`]) never surface here.
     ///
     /// # Errors
     ///
     /// [`ChannelError::Timeout`], [`ChannelError::Closed`], a frame or transport failure.
     pub async fn read_message(&mut self, timeout: Duration) -> Result<Message, ChannelError> {
-        if let Some(message) = self.ready.pop_front() {
-            return Ok(message);
-        }
         let deadline = Instant::now() + timeout;
         loop {
-            let messages = self.next_messages(deadline).await?;
-            trace_received(&messages);
-            for message in messages {
-                self.ready.push_back(message);
-            }
             if let Some(message) = self.ready.pop_front() {
+                if self.answer_watch_request(&message, deadline).await? {
+                    continue;
+                }
                 return Ok(message);
             }
+            let messages = self.next_messages(deadline).await?;
+            trace_received(&messages);
+            self.ready.extend(messages);
         }
     }
 
@@ -441,6 +486,64 @@ impl Channel {
         }
         self.closed = true;
         self.transport.close().await;
+    }
+
+    /// Answers a watch-initiated request the session must handle while it waits.
+    ///
+    /// Port of `AsynchronousResponse.handlePhoneInfo` (`AsynchronousResponse.java:429-447`) and
+    /// `GetPhoneInfoRequest` (`requests/GetPhoneInfoRequest.java`), which is what Gadgetbridge does
+    /// when the watch starts treating it as the phone after the main-device declaration. Only the
+    /// approved [`policy::Experiment::MAIN_DEVICE`] session answers: with the switch off the
+    /// message follows the old path (skipped in a read session, skipped by the upload loop,
+    /// unexpected otherwise), exactly as before.
+    ///
+    /// An ack (`7f = 0x000186A0` alone) needs no reply. Any other `01/10` is answered with one TLV
+    /// per requested tag, sealed with the session cipher and written before the caller resumes
+    /// waiting: a reply to the watch is never the reply the caller awaits. The tag count is the
+    /// only thing logged.
+    async fn answer_watch_request(
+        &mut self,
+        message: &Message,
+        deadline: Instant,
+    ) -> Result<bool, ChannelError> {
+        if !self.experiment.contains(policy::Experiment::MAIN_DEVICE)
+            || message.service != device_codec::SERVICE
+            || message.command != device_codec::PHONE_INFO_COMMAND
+        {
+            return Ok(false);
+        }
+        let Some(envelope) = self.envelope.as_ref() else {
+            return Ok(false);
+        };
+        let payload = if is_encrypted_envelope(&message.payload) {
+            envelope.open(&message.payload)?
+        } else {
+            message.payload.clone()
+        };
+        let tags = match device_codec::parse_phone_info_request(&payload) {
+            Ok(device_codec::PhoneInfoRequest::Ack) => {
+                tracing::debug!("phone-info ack (no reply)");
+                return Ok(true);
+            }
+            Ok(device_codec::PhoneInfoRequest::Tags(tags)) => tags,
+            // Not the documented shape: leave it to the normal push handling.
+            Err(_) => return Ok(false),
+        };
+
+        self.check_allowed(device_codec::SERVICE, device_codec::PHONE_INFO_COMMAND)?;
+        let sealed = envelope.seal(&device_codec::phone_info_reply_payload(&tags))?;
+        let reply = Message::new(
+            device_codec::SERVICE,
+            device_codec::PHONE_INFO_COMMAND,
+            sealed,
+        );
+        let frames = encode_frames(&reply, self.slice_size)?;
+        trace::emit(Direction::HostToWatch, &reply);
+        for frame in frames {
+            self.write_frame(&frame, deadline).await?;
+        }
+        tracing::debug!(tags = tags.len(), "phone-info answered");
+        Ok(true)
     }
 
     async fn request_inner(&mut self, request: Request<'_>) -> Result<Message, ChannelError> {
@@ -476,10 +579,15 @@ impl Channel {
             trace_received(&messages);
             for message in messages {
                 if message.service != request.service || message.command != request.command {
+                    // A watch-initiated request this session answers itself never counts as the
+                    // awaited reply.
+                    if self.answer_watch_request(&message, deadline).await? {
+                        continue;
+                    }
                     if self.deliver_push(&message)? {
                         continue;
                     }
-                    if request.ignore_unsolicited || is_ignorable(&message) {
+                    if request.ignore_unsolicited || self.is_ignorable(&message) {
                         unmatched += 1;
                         if unmatched > MAX_UNMATCHED_MESSAGES {
                             return Err(ChannelError::TooManyUnmatchedMessages);
@@ -538,6 +646,24 @@ impl Channel {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// True for the pushes this session skips without a reply.
+    ///
+    /// The always-ignorable list is [`policy::IGNORABLE_UNSOLICITED`]. A main-device session also
+    /// skips the two messages the 2026-11-23 live run saw follow `01/3e`: a late `01/3e` reply
+    /// (the declaration is fire-and-forget) and the DataSync event push `37/02`, which Gadgetbridge
+    /// only routes to its callbacks (`AsynchronousResponse.java:816-821`).
+    fn is_ignorable(&self, message: &Message) -> bool {
+        policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
+            || (self.experiment.contains(policy::Experiment::MAIN_DEVICE)
+                && matches!(
+                    (message.service, message.command),
+                    (
+                        device_codec::SERVICE,
+                        device_codec::SET_UP_DEVICE_STATUS_COMMAND
+                    ) | (0x37, 0x02)
+                ))
     }
 
     fn check_open(&self) -> Result<(), ChannelError> {
@@ -603,11 +729,6 @@ impl Channel {
             Ok(Ok(())) => Ok(()),
         }
     }
-}
-
-/// True for the pushes every session skips ([`policy::IGNORABLE_UNSOLICITED`]).
-fn is_ignorable(message: &Message) -> bool {
-    policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
 }
 
 fn trace_received(messages: &[Message]) {
@@ -720,8 +841,7 @@ impl std::fmt::Debug for EncryptedRequest<'_> {
 /// plaintext, as Gadgetbridge does.
 pub struct EncryptedChannel {
     wire: Channel,
-    cipher: EnvelopeCipher,
-    random: std::sync::Arc<dyn SecureRandom>,
+    envelope: SharedEnvelope,
     request_timeout: Duration,
 }
 
@@ -740,10 +860,22 @@ impl EncryptedChannel {
         random: std::sync::Arc<dyn SecureRandom>,
         request_timeout: Duration,
     ) -> Result<Self, ChannelError> {
-        Ok(Self {
-            cipher: EnvelopeCipher::new(key, encryption_method, support_type, initial_counter)?,
-            wire,
+        let mut wire = wire;
+        let envelope = SharedEnvelope {
+            cipher: Arc::new(Mutex::new(EnvelopeCipher::new(
+                key,
+                encryption_method,
+                support_type,
+                initial_counter,
+            )?)),
             random,
+        };
+        // The same cipher instance answers watch-initiated requests from inside a wait, so the
+        // seal counter and the wire order stay consistent.
+        wire.set_envelope(envelope.clone());
+        Ok(Self {
+            envelope,
+            wire,
             request_timeout,
         })
     }
@@ -763,7 +895,7 @@ impl EncryptedChannel {
     /// The current transaction counter.
     #[must_use]
     pub fn counter(&self) -> u32 {
-        self.cipher.counter()
+        self.envelope.counter().unwrap_or(0)
     }
 
     /// Pushes skipped as unsolicited, in arrival order.
@@ -794,7 +926,7 @@ impl EncryptedChannel {
             deadline = deadline.min(overall);
         }
         let sealed = if request.encrypted {
-            self.cipher.seal(request.payload, self.random.as_ref())?
+            self.envelope.seal(request.payload)?
         } else {
             request.payload.to_vec()
         };
@@ -813,7 +945,7 @@ impl EncryptedChannel {
 
         let response = self.wire.request(wire_request).await?;
         if is_encrypted_envelope(&response.payload) {
-            let plaintext = self.cipher.open(&response.payload)?;
+            let plaintext = self.envelope.open(&response.payload)?;
             return Ok(Message::new(response.service, response.command, plaintext));
         }
         if request.require_encryption {
@@ -838,7 +970,7 @@ impl EncryptedChannel {
         encrypted: bool,
     ) -> Result<(), ChannelError> {
         let sealed = if encrypted {
-            self.cipher.seal(payload, self.random.as_ref())?
+            self.envelope.seal(payload)?
         } else {
             payload.to_vec()
         };
@@ -858,7 +990,7 @@ impl EncryptedChannel {
         if !is_encrypted_envelope(&message.payload) {
             return Ok(message);
         }
-        Ok(match self.cipher.open(&message.payload) {
+        Ok(match self.envelope.open(&message.payload) {
             Ok(plaintext) => Message::new(message.service, message.command, plaintext),
             Err(_) => message,
         })
@@ -874,7 +1006,7 @@ impl std::fmt::Debug for EncryptedChannel {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("EncryptedChannel")
-            .field("cipher", &self.cipher)
+            .field("cipher", &self.envelope.cipher)
             .field("slice_size", &self.wire.slice_size())
             .field("ignored_pushes", &self.wire.ignored_pushes())
             .finish()
@@ -1164,6 +1296,141 @@ mod tests {
                 .await
                 .map(|_| ()),
             Err(ChannelError::Timeout)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_main_device_hook_answers_phone_info_without_becoming_the_reply() {
+        use huawei_proto::crypto::random::SeededRandom;
+
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut wire = Channel::new(
+            transport,
+            Duration::from_secs(1),
+            Intent::Fetch(huawei_proto::policy::Area::Device),
+        );
+        wire.set_experiment(policy::Experiment::MAIN_DEVICE);
+        wire.set_ignores_unhandled_pushes(true);
+        let key = vec![0x42_u8; 32];
+        let random = Arc::new(SeededRandom::from_u64(7));
+        let mut channel = EncryptedChannel::new(
+            wire,
+            key.clone(),
+            0x01,
+            0x04,
+            0,
+            Arc::clone(&random) as Arc<dyn SecureRandom>,
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+
+        // The watch asks for phone info, then answers the host's own request in the same batch.
+        let responder = async move {
+            let _request = watch.read().await.expect("host request");
+            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("cipher");
+            let phone_info = Message::new(
+                0x01,
+                0x10,
+                Tlv::encode(&[
+                    TlvField::new(0x02, Vec::new()),
+                    TlvField::new(0x08, Vec::new()),
+                    TlvField::new(0x11, Vec::new()),
+                ]),
+            );
+            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
+            let mut bytes = Vec::new();
+            for message in [phone_info, reply] {
+                let sealed = cipher
+                    .seal(&message.payload, &SeededRandom::from_u64(11))
+                    .expect("seal");
+                let wire_message = Message::new(message.service, message.command, sealed);
+                for frame in encode_frames(&wire_message, 244).expect("encode") {
+                    bytes.extend_from_slice(&frame);
+                }
+            }
+            watch.write(&bytes).await.expect("batch");
+
+            // The host answered `01/10` with Gadgetbridge's forced values before moving on.
+            let answer = watch.read().await.expect("phone-info answer");
+            let mut decoder = FrameDecoder::new();
+            let messages = decoder.push(&answer).expect("decode");
+            assert_eq!((messages[0].service, messages[0].command), (0x01, 0x10));
+            assert_eq!(
+                cipher.open(&messages[0].payload).expect("open"),
+                vec![
+                    0x02, 0x00, // manufacturer ""
+                    0x08, 0x02, 0x31, 0x34, // "14"
+                    0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98, // int 1600103320
+                ]
+            );
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_the_main_device_experiment_phone_info_is_not_answered() {
+        use huawei_proto::crypto::random::SeededRandom;
+
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut wire = Channel::new(
+            transport,
+            Duration::from_secs(1),
+            Intent::Fetch(huawei_proto::policy::Area::Device),
+        );
+        wire.set_ignores_unhandled_pushes(true);
+        let key = vec![0x42_u8; 32];
+        let mut channel = EncryptedChannel::new(
+            wire,
+            key.clone(),
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+
+        let responder = async move {
+            let _request = watch.read().await.expect("host request");
+            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("cipher");
+            let phone_info =
+                Message::new(0x01, 0x10, Tlv::encode(&[TlvField::new(0x08, Vec::new())]));
+            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
+            let mut bytes = Vec::new();
+            for message in [phone_info, reply] {
+                let sealed = cipher
+                    .seal(&message.payload, &SeededRandom::from_u64(11))
+                    .expect("seal");
+                for frame in
+                    encode_frames(&Message::new(message.service, message.command, sealed), 244)
+                        .expect("encode")
+                {
+                    bytes.extend_from_slice(&frame);
+                }
+            }
+            watch.write(&bytes).await.expect("batch");
+            // Nothing else arrives from the host: the request only waited for its own reply.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), watch.read())
+                    .await
+                    .is_err(),
+                "with the switch off the host must not answer 01/10"
+            );
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
         );
     }
 
