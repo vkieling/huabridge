@@ -12,7 +12,7 @@ use std::time::Duration;
 use chrono::Utc;
 use huawei_devices::DeviceProfile;
 use huawei_session::account::{Account, resolve};
-use huawei_session::credentials::CredentialStore;
+use huawei_session::credentials::{CredentialSlot, CredentialStore};
 use huawei_store::credential_file::FileCredentialStore;
 use huawei_store::schema::Database;
 use tokio::sync::oneshot;
@@ -20,7 +20,8 @@ use tokio::sync::oneshot;
 use crate::cache::AreaCache;
 use crate::demo::{DEMO_DEVICE_NAME, DEMO_MODEL, DemoWorkspace};
 use crate::dto::{
-    ConnectionPhase, ConnectionSnapshot, DemoStatus, SyncRun, TraceDirection, TraceEvent,
+    AreaState, ConnectionPhase, ConnectionSnapshot, DemoStatus, LastSyncOutcome, LastSyncStatus,
+    PairingStatus, SyncRun, TraceDirection, TraceEvent,
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::{Mode, SessionSetup};
@@ -78,6 +79,8 @@ struct Inner {
     device_address: String,
     device_name: String,
     connection: ConnectionSnapshot,
+    pairing: PairingStatus,
+    last_sync: Option<LastSyncStatus>,
     trace: VecDeque<TraceEvent>,
     trace_seq: u64,
     cancel: Option<oneshot::Sender<()>>,
@@ -109,6 +112,8 @@ impl AppState {
                     device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                     device_name: DEMO_DEVICE_NAME.to_owned(),
                     connection: demo_connection(DEMO_DEVICE_NAME, &now),
+                    pairing: PairingStatus::Paired,
+                    last_sync: None,
                     trace: VecDeque::new(),
                     trace_seq: 0,
                     cancel: None,
@@ -152,10 +157,14 @@ impl AppState {
                     device_id: None,
                     device_name: "No watch".to_owned(),
                     since: now,
-                    detail: "No Bluetooth link".to_owned(),
+                    detail: "No watch selected".to_owned(),
                     battery_percent: None,
                     charging: false,
+                    pairing: PairingStatus::Unpaired,
+                    last_sync: None,
                 },
+                pairing: PairingStatus::Unpaired,
+                last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
                 cancel: None,
@@ -183,6 +192,8 @@ impl AppState {
                 device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                 device_name: DEMO_DEVICE_NAME.to_owned(),
                 connection: demo_connection(DEMO_DEVICE_NAME, &now),
+                pairing: PairingStatus::Paired,
+                last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
                 cancel: None,
@@ -243,6 +254,8 @@ impl AppState {
             inner.device_address = huawei_sim::transport::SIM_ADDRESS.to_owned();
             inner.device_name = DEMO_DEVICE_NAME.to_owned();
             inner.connection = demo_connection(DEMO_DEVICE_NAME, &time::now_iso());
+            inner.pairing = PairingStatus::Paired;
+            inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
             Ok(())
@@ -262,10 +275,14 @@ impl AppState {
                 device_id: None,
                 device_name: "No watch".to_owned(),
                 since: time::now_iso(),
-                detail: "No Bluetooth link".to_owned(),
+                detail: "No watch selected".to_owned(),
                 battery_percent: None,
                 charging: false,
+                pairing: PairingStatus::Unpaired,
+                last_sync: None,
             };
+            inner.pairing = PairingStatus::Unpaired;
+            inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
             Ok(())
@@ -319,6 +336,15 @@ impl AppState {
         Ok(AreaCache::new(&data_dir, device_address))
     }
 
+    /// The last finished run in the watch's own sync log.
+    fn cached_last_sync(&self, address: &str) -> Option<LastSyncStatus> {
+        let cache = self.cache(address).ok()?;
+        queries::sync_log(&cache, 1)
+            .into_iter()
+            .next()
+            .map(|run| last_sync_status(&run))
+    }
+
     /// The watch the dashboard commands read.
     #[must_use]
     pub fn current_device(&self) -> (String, String) {
@@ -327,10 +353,46 @@ impl AppState {
     }
 
     /// Chooses the watch the dashboard reads.
+    ///
+    /// A different watch resets the link, battery and last-sync evidence and reloads the pairing
+    /// state stored for that address. Selecting the same watch only keeps its name current, so the
+    /// flow that selected it can set the next phase without losing what this Mac already knows.
     pub fn select_device(&self, address: &str, name: &str) {
+        let (same_device, demo) = {
+            let inner = self.lock();
+            (
+                inner.device_address.eq_ignore_ascii_case(address),
+                inner.mode == Mode::Demo,
+            )
+        };
+        if same_device {
+            self.lock().device_name = name.to_owned();
+            return;
+        }
+        let pairing = if demo {
+            PairingStatus::Paired
+        } else {
+            self.pairing_for(address)
+        };
+        let last_sync = self.cached_last_sync(address);
         let mut inner = self.lock();
         inner.device_address = address.to_owned();
         inner.device_name = name.to_owned();
+        inner.pairing = pairing;
+        inner.last_sync = last_sync.clone();
+        inner.battery = None;
+        inner.charging = false;
+        inner.connection = ConnectionSnapshot {
+            phase: ConnectionPhase::Disconnected,
+            device_id: Some(address.to_owned()),
+            device_name: name.to_owned(),
+            since: time::now_iso(),
+            detail: "No Bluetooth link; the saved pairing stays available".to_owned(),
+            battery_percent: None,
+            charging: false,
+            pairing,
+            last_sync,
+        };
     }
 
     /// The current link snapshot.
@@ -339,7 +401,11 @@ impl AppState {
         self.lock().connection.clone()
     }
 
-    /// Replaces the link snapshot.
+    /// Replaces the link snapshot, keeping the current pairing and last-sync evidence.
+    ///
+    /// Callers own the phase, the detail and the device fields; the local credential state and the
+    /// last finished sync are cross-cutting and stay in [`AppState`] so a closing link or a failed
+    /// attempt cannot silently erase them.
     pub fn set_connection(&self, mut snapshot: ConnectionSnapshot) {
         let mut inner = self.lock();
         if snapshot.battery_percent.is_none() {
@@ -348,9 +414,88 @@ impl AppState {
         if !snapshot.charging {
             snapshot.charging = inner.charging;
         }
+        snapshot.pairing = inner.pairing;
+        snapshot.last_sync = inner.last_sync.clone();
         inner.device_name = snapshot.device_name.clone();
         inner.device_address = snapshot.device_id.clone().unwrap_or_default();
         inner.connection = snapshot;
+    }
+
+    /// The locally saved pairing state for one watch.
+    ///
+    /// This reads only this app's credential file. A device that macOS lists as Bluetooth-paired
+    /// is still [`PairingStatus::Unpaired`] until a Huawei bind completed.
+    #[must_use]
+    pub fn pairing_for(&self, address: &str) -> PairingStatus {
+        let (demo, credentials) = {
+            let inner = self.lock();
+            (inner.mode == Mode::Demo, inner.live_credentials.clone())
+        };
+        if demo {
+            return PairingStatus::Paired;
+        }
+        credentials
+            .as_ref()
+            .map_or(PairingStatus::Unpaired, |store| {
+                store
+                    .present_slots(Some(address))
+                    .map_or(PairingStatus::Unpaired, |slots| pairing_from_slots(&slots))
+            })
+    }
+
+    /// Sets the current watch's saved pairing state.
+    pub fn set_pairing(&self, pairing: PairingStatus) {
+        let mut inner = self.lock();
+        inner.pairing = pairing;
+        inner.connection.pairing = pairing;
+    }
+
+    /// Re-reads the saved pairing state for one watch after a bind attempt.
+    pub fn refresh_pairing(&self, address: &str) -> PairingStatus {
+        let pairing = self.pairing_for(address);
+        let mut inner = self.lock();
+        if inner.device_address.eq_ignore_ascii_case(address) {
+            inner.pairing = pairing;
+            inner.connection.pairing = pairing;
+        }
+        pairing
+    }
+
+    /// The last finished sync stored for the current watch.
+    #[must_use]
+    pub fn last_sync(&self) -> Option<LastSyncStatus> {
+        self.lock().last_sync.clone()
+    }
+
+    /// Replaces the last-sync evidence kept in the snapshot.
+    pub fn set_last_sync(&self, last_sync: Option<LastSyncStatus>) {
+        let mut inner = self.lock();
+        inner.last_sync = last_sync.clone();
+        inner.connection.last_sync = last_sync;
+    }
+
+    /// Records a finished run's own finish time and outcome.
+    ///
+    /// The timestamp comes from the run (which derives it from when the watch work ended), never
+    /// from the moment this method is called and never from the next phase's `since`.
+    pub fn set_last_sync_from_run(&self, run: &SyncRun) {
+        self.set_last_sync(Some(last_sync_status(run)));
+    }
+
+    /// Marks a successful pair: the credential is stored and the pairing link is closed.
+    pub fn mark_paired_idle(&self, device_id: &str, device_name: &str) {
+        self.set_pairing(PairingStatus::Paired);
+        self.set_connection(ConnectionSnapshot {
+            phase: ConnectionPhase::Disconnected,
+            device_id: Some(device_id.to_owned()),
+            device_name: device_name.to_owned(),
+            since: time::now_iso(),
+            detail: "Paired; the credential is stored and the link is closed".to_owned(),
+            battery_percent: None,
+            charging: false,
+            pairing: PairingStatus::Paired,
+            last_sync: None,
+        });
     }
 
     /// Records the last battery level the watch reported.
@@ -537,12 +682,92 @@ fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
         detail: "Demo mode · in-process simulator".to_owned(),
         battery_percent: Some(93),
         charging: false,
+        pairing: PairingStatus::Paired,
+        last_sync: None,
+    }
+}
+
+/// The saved pairing state from the credential slot names present for one watch.
+fn pairing_from_slots(slots: &[String]) -> PairingStatus {
+    let has = |slot: CredentialSlot| {
+        slots
+            .iter()
+            .any(|present| present.as_str() == slot.as_str())
+    };
+    if has(CredentialSlot::PersistentAuthCredential) {
+        PairingStatus::Paired
+    } else if has(CredentialSlot::PendingAuthCredential) {
+        PairingStatus::Pending
+    } else {
+        PairingStatus::Unpaired
+    }
+}
+
+/// The status a finished run reports, using that run's own finish time.
+fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
+    let total = run.areas.len();
+    let failed = run
+        .areas
+        .iter()
+        .filter(|area| area.state == AreaState::Failed)
+        .count();
+    let outcome = if run.ok {
+        LastSyncOutcome::Ok
+    } else if failed > 0 && failed == total {
+        LastSyncOutcome::Failed
+    } else {
+        LastSyncOutcome::Partial
+    };
+    LastSyncStatus {
+        finished_at: run.finished_at.clone(),
+        outcome,
+        failed_areas: u32::try_from(failed).unwrap_or(u32::MAX),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::demo_from_env;
+    use super::*;
+    use crate::dto::{AreaProgress, SyncTrigger};
+
+    fn run(ok: bool, states: &[AreaState]) -> SyncRun {
+        SyncRun {
+            id: "sync-test".to_owned(),
+            started_at: "2026-11-23T09:58:00+01:00".to_owned(),
+            finished_at: "2026-11-23T10:00:00+01:00".to_owned(),
+            ok,
+            trigger: SyncTrigger::Manual,
+            device_name: "Watch Fit 4".to_owned(),
+            areas: states
+                .iter()
+                .enumerate()
+                .map(|(index, state)| AreaProgress {
+                    area: format!("area-{index}"),
+                    label: format!("Area {index}"),
+                    state: *state,
+                    records: None,
+                    message: None,
+                })
+                .collect(),
+            records: 0,
+            duration_ms: 120_000,
+            note: None,
+        }
+    }
+
+    fn snapshot(phase: ConnectionPhase, since: &str) -> ConnectionSnapshot {
+        ConnectionSnapshot {
+            phase,
+            device_id: Some(huawei_sim::transport::SIM_ADDRESS.to_owned()),
+            device_name: DEMO_DEVICE_NAME.to_owned(),
+            since: since.to_owned(),
+            detail: "test".to_owned(),
+            battery_percent: None,
+            charging: false,
+            pairing: PairingStatus::Unpaired,
+            last_sync: None,
+        }
+    }
 
     #[test]
     fn only_the_exact_value_one_starts_demo_mode() {
@@ -555,5 +780,133 @@ mod tests {
         assert!(!demo_from_env(Some(" 1")));
 
         assert!(demo_from_env(Some("1")));
+    }
+
+    #[test]
+    fn a_pending_token_is_not_a_verified_pairing() {
+        assert_eq!(pairing_from_slots(&[]), PairingStatus::Unpaired);
+        assert_eq!(
+            pairing_from_slots(&["client-identity".to_owned()]),
+            PairingStatus::Unpaired
+        );
+        assert_eq!(
+            pairing_from_slots(&["pending-auth-credential".to_owned()]),
+            PairingStatus::Pending
+        );
+        assert_eq!(
+            pairing_from_slots(&[
+                "pending-auth-credential".to_owned(),
+                "persistent-auth-credential".to_owned(),
+            ]),
+            PairingStatus::Paired
+        );
+    }
+
+    #[test]
+    fn the_last_sync_keeps_its_own_finish_time_and_outcome() {
+        let ok = last_sync_status(&run(true, &[AreaState::Done]));
+        assert_eq!(ok.finished_at, "2026-11-23T10:00:00+01:00");
+        assert_eq!(ok.outcome, LastSyncOutcome::Ok);
+        assert_eq!(ok.failed_areas, 0);
+
+        let partial = last_sync_status(&run(
+            false,
+            &[AreaState::Done, AreaState::Failed, AreaState::Skipped],
+        ));
+        assert_eq!(partial.outcome, LastSyncOutcome::Partial);
+        assert_eq!(partial.failed_areas, 1);
+
+        let failed = last_sync_status(&run(false, &[AreaState::Failed, AreaState::Failed]));
+        assert_eq!(failed.outcome, LastSyncOutcome::Failed);
+        assert_eq!(failed.failed_areas, 2);
+    }
+
+    #[test]
+    fn a_new_phase_does_not_erase_the_pairing_or_the_last_sync() {
+        let state = AppState::demo().expect("demo state");
+        state.set_pairing(PairingStatus::Attention);
+        state.set_last_sync_from_run(&run(true, &[AreaState::Done]));
+
+        state.set_connection(snapshot(
+            ConnectionPhase::Connecting,
+            "2026-11-23T10:05:00+01:00",
+        ));
+
+        let connection = state.connection();
+        assert_eq!(connection.pairing, PairingStatus::Attention);
+        assert_eq!(
+            connection
+                .last_sync
+                .as_ref()
+                .map(|last| last.finished_at.as_str()),
+            Some("2026-11-23T10:00:00+01:00")
+        );
+    }
+
+    #[test]
+    fn a_new_watch_resets_the_link_and_its_previous_sync_evidence() {
+        let state = AppState::demo().expect("demo state");
+        state.set_last_sync_from_run(&run(true, &[AreaState::Done]));
+        state.set_battery(Some(88), false);
+        state.set_connection(snapshot(
+            ConnectionPhase::Connected,
+            "2026-11-23T10:02:00+01:00",
+        ));
+        assert_eq!(state.connection().phase, ConnectionPhase::Connected);
+
+        state.select_device("FF:FF:FF:00:00:01", "Another watch");
+
+        let connection = state.connection();
+        assert_eq!(connection.phase, ConnectionPhase::Disconnected);
+        assert_eq!(
+            connection.device_id.as_deref(),
+            Some("FF:FF:FF:00:00:01"),
+            "the snapshot follows the new watch"
+        );
+        assert_eq!(connection.device_name, "Another watch");
+        assert_eq!(
+            connection.last_sync, None,
+            "another watch's history is not borrowed"
+        );
+        assert_eq!(connection.battery_percent, None);
+        assert_eq!(connection.pairing, PairingStatus::Paired, "demo pairing");
+    }
+
+    #[test]
+    fn selecting_a_watch_loads_the_last_sync_from_its_own_log() {
+        let state = AppState::demo().expect("demo state");
+        let history = run(true, &[AreaState::Done]);
+        state
+            .cache("FF:FF:FF:00:00:01")
+            .expect("cache")
+            .append_sync_run(&history)
+            .expect("sync log");
+
+        state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4-EXAMPLE");
+
+        let last = state.connection().last_sync.expect("the stored run");
+        assert_eq!(last.finished_at, history.finished_at);
+        assert_eq!(last.outcome, LastSyncOutcome::Ok);
+    }
+
+    #[test]
+    fn a_successful_pair_ends_idle_with_the_link_closed() {
+        let state = AppState::demo().expect("demo state");
+        state.set_pairing(PairingStatus::Attention);
+        state.set_last_sync_from_run(&run(true, &[AreaState::Done]));
+
+        state.mark_paired_idle(huawei_sim::transport::SIM_ADDRESS, "Watch Fit 4");
+
+        let connection = state.connection();
+        assert_eq!(connection.phase, ConnectionPhase::Disconnected);
+        assert_eq!(connection.pairing, PairingStatus::Paired);
+        assert_eq!(
+            connection.detail,
+            "Paired; the credential is stored and the link is closed"
+        );
+        assert!(
+            connection.last_sync.is_some(),
+            "pairing does not erase the last sync"
+        );
     }
 }

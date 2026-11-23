@@ -25,6 +25,9 @@ describe("StalePairingNotice", () => {
     expect(markup).toContain('href="/connect"');
     // The technical CLI guidance stays out of the screen.
     expect(markup).not.toContain("huawei-fit pair");
+    // The rejection is the evidence; the app cannot prove Huawei Health caused it.
+    expect(STALE_PAIRING_MESSAGE).not.toContain("This happens when");
+    expect(STALE_PAIRING_MESSAGE).not.toContain("Huawei Health");
   });
 
   it("recognises a sync's or upload's stored-credential rejection", () => {

@@ -1,0 +1,84 @@
+/**
+ * The words the shell uses for the link.
+ *
+ * Three facts are kept apart on purpose: whether this Mac holds a verified pairing, whether a
+ * Bluetooth session is open right now, and when the watch last answered a sync. A finished sync
+ * closes the RFCOMM link by design, so "disconnected" alone must not read as "unpaired".
+ */
+
+import { formatRelative } from "../data/format";
+import type { ConnectionPhase, ConnectionSnapshot, LastSyncStatus } from "../data/types";
+
+const PHASE_LABEL: Record<ConnectionPhase, string> = {
+  disconnected: "Disconnected",
+  discovering: "Discovering",
+  connecting: "Connecting",
+  authenticating: "Authenticating",
+  connected: "Connected",
+  failed: "Session failed",
+};
+
+/** True while this app is opening, authenticating or holding a session. */
+export function hasActiveSession(link: ConnectionSnapshot | null | undefined): boolean {
+  return (
+    link?.phase === "discovering" ||
+    link?.phase === "connecting" ||
+    link?.phase === "authenticating" ||
+    link?.phase === "connected"
+  );
+}
+
+/** The last finished sync in plain words; a closed link does not erase it. */
+export function lastSyncText(
+  last: LastSyncStatus | null | undefined,
+  now: string,
+): string {
+  if (!last) return "never synced";
+  const when = formatRelative(last.finishedAt, now);
+  switch (last.outcome) {
+    case "ok":
+      return `synced ${when}`;
+    case "partial":
+      return `synced ${when}, ${last.failedAreas} ${last.failedAreas === 1 ? "area" : "areas"} failed`;
+    case "failed":
+      return `last sync failed ${when}`;
+  }
+}
+
+/**
+ * The short label for the sidebar and the top bar.
+ *
+ * A verified pairing with no open session is `Paired · idle`; the missing RFCOMM link is intended.
+ * A failed phase with a saved pairing keeps saying `Session failed`, so a transport error is not
+ * mistaken for a pairing problem.
+ */
+export function connectionStatusLabel(link: ConnectionSnapshot | null | undefined): string {
+  if (hasActiveSession(link)) return PHASE_LABEL[link?.phase ?? "disconnected"];
+  if (link?.pairing === "attention") return "Pairing needs attention";
+  if (link?.phase === "failed") return PHASE_LABEL.failed;
+  if (link?.pairing === "paired") return "Paired · idle";
+  if (link?.pairing === "pending") return "Pairing incomplete";
+  return "Disconnected";
+}
+
+/** The tooltip sentence for the same state, with the last sync when there is one. */
+export function connectionStatusDetail(
+  link: ConnectionSnapshot | null | undefined,
+  now: string,
+): string {
+  if (!link?.deviceId) return "No watch selected";
+  if (hasActiveSession(link)) return link.detail;
+  if (link.pairing === "attention") {
+    return "The watch rejected this Mac's saved pairing. Pair again to continue.";
+  }
+  if (link.phase === "failed") {
+    return `Session failed · ${lastSyncText(link.lastSync, now)}`;
+  }
+  if (link.pairing === "paired") {
+    return `Paired · idle · ${lastSyncText(link.lastSync, now)}`;
+  }
+  if (link.pairing === "pending") {
+    return "Pairing incomplete · pair again";
+  }
+  return "Not paired · pair to read the watch";
+}

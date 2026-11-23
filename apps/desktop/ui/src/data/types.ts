@@ -59,6 +59,25 @@ export type ConnectionPhase =
   | "connected"
   | "failed";
 
+/**
+ * How far this Mac's own pairing with the watch has got.
+ *
+ * macOS can list a watch as Bluetooth-paired while this app has no verified Huawei credential; that
+ * is `unpaired` here. Only a completed bind is `paired`.
+ */
+export type PairingStatus = "unpaired" | "pending" | "paired" | "attention";
+
+/** Outcome of the last finished sync, from the stored history. */
+export type LastSyncOutcome = "ok" | "partial" | "failed";
+
+/** The last finished sync. A finished sync closes the RFCOMM link on purpose. */
+export interface LastSyncStatus {
+  /** Finish of that run. */
+  finishedAt: IsoInstant;
+  outcome: LastSyncOutcome;
+  failedAreas: number;
+}
+
 export interface ConnectionSnapshot {
   phase: ConnectionPhase;
   deviceId: string | null;
@@ -67,6 +86,10 @@ export interface ConnectionSnapshot {
   detail: string;
   batteryPercent: number | null;
   charging: boolean;
+  /** Locally saved pairing state; not the macOS Bluetooth pairing. */
+  pairing: PairingStatus;
+  /** Last finished sync, kept even while the link is closed. */
+  lastSync: LastSyncStatus | null;
 }
 
 /** Where the reads come from: the real watch or the in-process simulator. */

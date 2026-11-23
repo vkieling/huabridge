@@ -48,6 +48,18 @@ export function SyncDialog({
 }) {
   const areas = run?.areas ?? progress?.areas ?? [];
   const fraction = run ? 1 : progress?.fraction ?? 0;
+  const failedAreas = run?.areas.filter((area) => area.state === "failed") ?? [];
+  // A run where nothing answered is a session/transport failure; a run with some areas read is a
+  // partial sync. The RFCOMM link is closed after either, so only the first is a failed session.
+  const noAreaAnswered =
+    run !== null && run.areas.length > 0 && failedAreas.length === run.areas.length;
+  const title = run
+    ? run.ok
+      ? "Sync finished"
+      : noAreaAnswered
+        ? "Sync failed; no area answered"
+        : "Sync finished with failed areas"
+    : "Syncing the watch";
   // A stale pairing has one repair (pair again), so it replaces the session's technical sentence.
   const stalePairing = isStalePairingMessage(error) || isStalePairingMessage(run?.note);
 
@@ -58,9 +70,7 @@ export function SyncDialog({
         <Dialog.Content className="dialog" aria-describedby="sync-dialog-sub">
           <div className="dialog-head">
             <div>
-              <Dialog.Title className="dialog-title">
-                {run ? (run.ok ? "Sync finished" : "Sync finished with a failed area") : "Syncing the watch"}
-              </Dialog.Title>
+              <Dialog.Title className="dialog-title">{title}</Dialog.Title>
               <Dialog.Description id="sync-dialog-sub" className="dialog-sub">
                 {run
                   ? `${formatDuration(run.durationMs / 1000)} · ${run.records} records · ${run.deviceName}`
@@ -108,10 +118,12 @@ export function SyncDialog({
               </Pill>
               <span className="small muted">
                 {stalePairing
-                  ? "The stored credential is stale; pair again to read the watch."
+                  ? "The saved pairing is no longer accepted; pair again to read the watch."
                   : run.ok
                     ? "Every area answered."
-                    : "One area failed; the rest were read."}
+                    : noAreaAnswered
+                      ? "No area answered; the session or transport failed."
+                      : `${failedAreas.length} ${failedAreas.length === 1 ? "area" : "areas"} failed; the rest were read.`}
               </span>
             </div>
           ) : null}

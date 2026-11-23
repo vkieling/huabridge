@@ -15,6 +15,11 @@ import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
 import { formatRelative } from "../data/format";
+import {
+  connectionStatusDetail,
+  connectionStatusLabel,
+  hasActiveSession,
+} from "../lib/connection";
 import { keys } from "../lib/keys";
 import { startWatchReadSession } from "../lib/refresh";
 import type { WatchReadSession } from "../lib/refresh";
@@ -159,6 +164,8 @@ export default function AppShell() {
 
   const link = connection.data;
   const now = dataSource.now();
+  const statusLabel = connectionStatusLabel(link);
+  const statusDetail = connectionStatusDetail(link, now);
 
   async function startSync(areas: AreaId[]) {
     const request = syncRequestFor(link, areas);
@@ -252,12 +259,10 @@ export default function AppShell() {
               />
               <div>
                 <div className="device-name">{link?.deviceName ?? "No watch"}</div>
-                <div className="device-meta">
-                  {link && link.phase === "connected"
-                    ? `Connected · ${link.batteryPercent ?? "—"}% · ${formatRelative(link.since, now)}`
-                    : link
-                      ? `${link.phase.charAt(0).toUpperCase()}${link.phase.slice(1)} · connect a watch to read it`
-                      : "Connect a watch to read it"}
+                <div className="device-meta" title={statusDetail}>
+                  {hasActiveSession(link)
+                    ? `${statusLabel} · ${link?.batteryPercent ?? "—"}% · ${formatRelative(link?.since ?? now, now)}`
+                    : statusDetail}
                 </div>
               </div>
             </div>
@@ -282,13 +287,9 @@ export default function AppShell() {
             <span className="topbar-title">{screenTitle}</span>
             <span className="topbar-spacer" />
             <div className="topbar-group">
-              <span className="connection-pill" title={link?.detail ?? "No link"}>
+              <span className="connection-pill" title={statusDetail}>
                 <span className="device-dot" data-phase={link?.phase ?? "disconnected"} aria-hidden />
-                <span className="connection-label">
-                  {link?.phase
-                    ? `${link.phase.charAt(0).toUpperCase()}${link.phase.slice(1)}`
-                    : "Disconnected"}
-                </span>
+                <span className="connection-label">{statusLabel}</span>
                 {link?.batteryPercent !== null && link?.batteryPercent !== undefined ? (
                   <b className="num">{link.batteryPercent}%</b>
                 ) : null}

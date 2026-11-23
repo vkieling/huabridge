@@ -37,8 +37,8 @@ use huawei_transport::Discovery as _;
 use dto::{
     AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus,
     DeviceInfo, DeviceSummary, MusicLibrary, MusicUploadProgress, MusicUploadResult, PairOutcome,
-    PairProgress, SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent,
-    WorkoutDetailPayload, WorkoutSummary,
+    PairProgress, PairingStatus, SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger,
+    TraceEvent, WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
@@ -124,6 +124,9 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             .map(str::to_owned)
             .or_else(|| paired_name.as_deref().map(queries::model_name))
             .unwrap_or_else(|| "Unknown".to_owned());
+        // The helper lists macOS-paired devices. Only a saved, verified Huawei credential makes
+        // one "paired" here; a Bluetooth pairing alone would overstate what this app can read.
+        let paired = state.pairing_for(&device.address) == PairingStatus::Paired;
         summaries.push(DeviceSummary {
             address_masked: time::mask_address(&device.address),
             id: device.address,
@@ -133,7 +136,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
                 .as_ref()
                 .and_then(|record| record.firmware.clone())
                 .unwrap_or_default(),
-            paired: true,
+            paired,
             last_seen: record
                 .and_then(|record| record.last_seen)
                 .map(time::local_iso),

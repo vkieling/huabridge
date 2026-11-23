@@ -933,6 +933,12 @@ const CONNECTION: ConnectionSnapshot = {
   detail: "Bluetooth link",
   batteryPercent: 93,
   charging: false,
+  pairing: "paired",
+  lastSync: {
+    finishedAt: "2026-11-22T16:29:00+01:00",
+    outcome: "ok",
+    failedAreas: 0,
+  },
 };
 
 /**
