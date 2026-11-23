@@ -24,15 +24,17 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   AES-GCM) and answers every encrypted request with an encrypted reply. 01/07 and 01/08 refuse a
   plaintext request with `0x7F = 0x000186AA`, like the real watch.
 - **Areas.** Capabilities (`01/02`, `01/03`, `01/37`), device (`01/07`, `01/08`, `01/31`, `01/35`,
-  `01/3D`, plus the experiment-only `01/05`, which is answered with the instant it was given),
-  activity (`07/03`, `07/0A`, `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
+  `01/3D`, the experiment-only `01/05`, which is answered with the instant it was given, and the
+  experiment-only `01/3E`/`01/3F`, answered with the generic OK result), activity (`07/03`, `07/0A`,
+  `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
   `17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and
   alarms, watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
 - **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
-  `huawei_proto::policy::is_allowed_with` (the caller's experiment is `SimConfig::experiment_configure`,
-  off by default). A refused command is recorded in `SimWatch::violations()` and closes the link, so
+  `huawei_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`
+  and `SimConfig::main_device`, off by default). A refused command is recorded in
+  `SimWatch::violations()` and closes the link, so
   tests in other crates can assert `violations()` stays empty on healthy paths. `SimWatch::served_commands()`
   lists the post-authentication commands in arrival order, which is how the configure experiment's
   ordering test runs.
@@ -61,6 +63,27 @@ In-process tests can also inject unsolicited `37/01` pushes into a music upload 
 `SimConfig::with_upload_pushes` (one `UploadPushPoint` per position: before the file-info ack,
 between chunks, before `25/09`, while the host waits) or `with_upload_push_flood` (more than the
 skip limit). Both are off by default, so exported fixtures are unchanged.
+
+### Main-device model (`SimConfig::with_main_device`)
+
+`SimConfig::with_main_device(MainDeviceModel)` models the main-device experiment
+(`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved 2026-11-23)").
+It is off by default because the exported dataset predates the live read that found bits 109/182;
+arming it changes the watch in three ways:
+
+- **Bits.** `MainDeviceModel::FIT4` adds expanded bits 109 and 182 to `01/37`, so a client may send
+  the two declarations. `without_multi_device()` / `without_reverse_capabilities()` drop one gate,
+  which is how a test proves each step is independent.
+- **Policy.** The watch accepts `01/3f` and `01/3e` (and answers both with `RESULT_OK`) only while
+  the model is armed. Without it they are policy violations like any other unlisted command.
+- **Session window.** `with_upload_window(bytes)` ends an upload connection after that many accepted
+  `28/06` bytes — the same plaintext `28/06` cut-off burst as `UploadCutoff::AfterBytes` — unless a
+  `01/3e` with relationship `1` arrived on that connection first. The synchronous engine has no
+  clock, so the live 26 s timer is modelled as a byte window; the tests keep it small.
+  `SimWatch::main_device_declaration()` reports the `01/3e` the connection received (relationship
+  and name), which is what the ordering and name tests assert.
+
+Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
 Seed and clock are configurable (`--seed`, `--now`); the defaults (`0x5eedf17a`,
 `2023-11-14T22:13:20Z`) make every test repeatable. Randomness comes from

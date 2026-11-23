@@ -33,7 +33,9 @@ Request: empty `01`. Response: `01` = a little-endian bitfield where bit *n* is
 | 56 | dual RFCOMM socket | not used (main channel only) |
 | 106 | ECG | `files` |
 | 107 | sleep apnea | `p2p` |
+| 109 | multi-device: `01/3e` set-up device status | main-device experiment only (`docs/fit4-connection-flow.md`) |
 | 143 | dictionary sleep sync (`sequence_data`, dict 700013) | `files` |
+| 182 | reverse capabilities: `01/3f` | main-device experiment only (`docs/fit4-connection-flow.md`) |
 | 199 | bed-time support (sleep stage start) | `files` |
 | 206 | emotion | `p2p` |
 | 235 | HRV | `p2p` |

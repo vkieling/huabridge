@@ -9,7 +9,20 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 | File-sync flags | `01/31` | yes | empty `01–06` | `02` bitmap: `0x02` new TruSleep, `0x04` new RRI, `0x08` new GPS; `03` smartwatch version |
 | Wear status | `01/3D` | yes | `01` | not decoded by Gadgetbridge; TLV tags are reported |
 | Connect status | `01/35` | yes | `01 = 0x01` | not decoded; TLV tags are reported |
+| Set-up device status | `01/3E` | yes | `01` relationship byte (`1` = main device), `02` the watch's name (raw UTF-8), `03` = `00` | not captured; the main-device experiment only logs whether it was answered |
+| Reverse capabilities | `01/3F` | yes | `01` = `FD F7 33 FA 29 37` | not captured; the main-device experiment only logs whether it was answered |
 | Set time | `01/05` | yes | `01` Unix seconds (int), `02` zone hour/minute bytes | `01` device time (int) |
+
+`01/3E` and `01/3F` are **never** part of a normal read. Gadgetbridge sends them after
+capability discovery when expanded bits 109 and 182 are set (`HuaweiState.supportsMultiDevice`,
+`HuaweiState.supportsReverseCapabilities`, `HuaweiSupportProvider.java:1059-1060`); here they are
+reachable only through the user-approved main-device experiment
+(`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`;
+[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
+user-approved 2026-11-23)"). The payload builders are `huawei_proto::codec::device::
+{reverse_capabilities_payload, set_up_device_status_payload}`, byte-for-byte from
+`DeviceConfig.ReverseCapabilities.Request` and `DeviceConfig.SetUpDeviceStatusRequest`
+(`SetUpDeviceStatusRequest.java` hardcodes relationship `1`).
 
 Gadgetbridge sends ProductInfo and Battery **unencrypted** (`DeviceConfig.java` sets
 `isEncrypted = false`). The Fit 4 refuses that with `7F = 0x000186AA` (100010); both requests are
