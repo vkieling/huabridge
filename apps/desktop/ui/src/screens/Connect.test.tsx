@@ -19,7 +19,9 @@ import Connect, {
   FIRST_SYNC_AREAS,
   WatchPicker,
   deviceDisplayName,
+  pairView,
   resolveDevice,
+  type PairAttempt,
 } from "./Connect";
 
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
@@ -64,7 +66,10 @@ describe("Connect demo offer", () => {
   it("offers the simulator when live and the list is empty", () => {
     const markup = render(LIVE, []);
 
+    expect(markup).toContain("Choose a watch to pair");
     expect(markup).toContain("No paired watch found");
+    expect(markup).toContain("Put the watch in pairing mode and check Bluetooth on this Mac.");
+    expect(markup).not.toContain("phone releases it");
     expect(markup).toContain("Explore with demo data");
   });
 
@@ -87,6 +92,14 @@ describe("Connect demo offer", () => {
 
     expect(markup).not.toContain("Explore with demo data");
     expect(markup).toContain("Demo data · no Bluetooth is used");
+  });
+
+  it("keeps no live pairing badge or repeated privacy footer", () => {
+    const markup = render(LIVE, [FIRST]);
+
+    expect(markup).not.toContain("Reads only");
+    expect(markup).not.toContain("nothing is written to the watch");
+    expect(markup).not.toContain("Bluetooth addresses, the account ID and health data");
   });
 });
 
@@ -115,6 +128,7 @@ describe("Connect watch picker", () => {
     );
 
     expect(markup).toContain('<fieldset class="watch-picker">');
+    expect(markup).toContain("Choose the watch");
     expect(markup).toMatch(/<label class="radio-card is-selected"><input type="radio"/);
     expect(markup).toContain('type="radio"');
   });
@@ -135,13 +149,99 @@ describe("Connect watch picker", () => {
   it("resolves the current choice, then the first listed watch, as a stable fallback", () => {
     expect(resolveDevice([FIRST, SECOND], null)?.id).toBe("dev-first");
     expect(resolveDevice([FIRST, SECOND], SECOND.id)?.id).toBe("dev-second");
+    expect(resolveDevice([SECOND, FIRST], FIRST.id)?.id).toBe("dev-first");
     expect(resolveDevice([FIRST, SECOND], "removed-watch")?.id).toBe("dev-first");
+    expect(resolveDevice([SECOND], FIRST.id)?.id).toBe("dev-second");
     expect(resolveDevice([], null)).toBeNull();
   });
 
   it("falls back to the model only when the display name is empty", () => {
     expect(deviceDisplayName({ ...FIRST, name: "" })).toBe("HUAWEI WATCH FIT 4");
     expect(deviceDisplayName({ ...FIRST, name: "  ", model: "" })).toBe("This watch");
+  });
+});
+
+describe("Connect pairing identity", () => {
+  function attempt(overrides: Partial<PairAttempt> = {}): PairAttempt {
+    return {
+      deviceId: FIRST.id,
+      progress: null,
+      outcome: null,
+      failure: null,
+      running: false,
+      ...overrides,
+    };
+  }
+
+  it("keeps a running attempt's progress off another effective choice", () => {
+    const running = attempt({
+      running: true,
+      progress: {
+        stage: "authenticating",
+        fraction: 0.5,
+        title: "Authenticating",
+        detail: "Waiting for the watch to confirm.",
+      },
+    });
+
+    const own = pairView(running, FIRST.id, FIRST.id);
+    expect(own.active).toBe(running);
+    expect(own.busy).toBe(true);
+    expect(own.canPair).toBe(false);
+
+    const refetched = pairView(running, SECOND.id, SECOND.id);
+    expect(refetched.active).toBeNull();
+    expect(refetched.busy).toBe(true);
+    expect(refetched.canPair).toBe(false);
+  });
+
+  it("does not move a result or failure onto the newly selected watch", () => {
+    const success = attempt({
+      outcome: { ok: true, deviceName: FIRST.name, message: null },
+    });
+    const failed = attempt({
+      outcome: { ok: false, deviceName: null, message: "The watch declined the pair." },
+    });
+
+    expect(pairView(success, SECOND.id, SECOND.id).success).toBeNull();
+    expect(pairView(success, SECOND.id, SECOND.id).canPair).toBe(true);
+    expect(pairView(success, FIRST.id, FIRST.id).success?.ok).toBe(true);
+    expect(pairView(success, FIRST.id, FIRST.id).canPair).toBe(false);
+
+    expect(pairView(failed, SECOND.id, SECOND.id).failureMessage).toBeNull();
+    expect(pairView(failed, FIRST.id, FIRST.id).failureMessage).toBe(
+      "The watch declined the pair.",
+    );
+  });
+
+  it("keys confirmation to the effective watch", () => {
+    expect(pairView(null, FIRST.id, FIRST.id).confirmed).toBe(true);
+    expect(pairView(null, FIRST.id, FIRST.id).canPair).toBe(true);
+    expect(pairView(null, FIRST.id, SECOND.id).confirmed).toBe(false);
+    expect(pairView(null, FIRST.id, SECOND.id).canPair).toBe(false);
+    expect(pairView(null, null, FIRST.id).confirmed).toBe(false);
+  });
+
+  it("leaves a fallback-first choice unconfirmed when the explicit choice disappears", () => {
+    const fallback = resolveDevice([SECOND], FIRST.id);
+    const success = attempt({
+      outcome: { ok: true, deviceName: FIRST.name, message: null },
+    });
+
+    expect(fallback?.id).toBe(SECOND.id);
+    expect(pairView(null, fallback?.id ?? null, FIRST.id).confirmed).toBe(false);
+    expect(pairView(null, fallback?.id ?? null, FIRST.id).canPair).toBe(false);
+    expect(pairView(success, fallback?.id ?? null, FIRST.id).success).toBeNull();
+  });
+
+  it("keeps an attempt on its watch across a reorder", () => {
+    const reordered = resolveDevice([SECOND, FIRST], FIRST.id);
+    const success = attempt({
+      outcome: { ok: true, deviceName: FIRST.name, message: null },
+    });
+
+    expect(reordered?.id).toBe(FIRST.id);
+    expect(pairView(success, reordered?.id ?? null, FIRST.id).success?.ok).toBe(true);
   });
 });
 
@@ -173,7 +273,7 @@ describe("Connect preflight", () => {
 
     expect(markup).toContain("Not paired");
     expect(markup).toContain("Paired");
-    expect(markup).toContain("macOS pairing alone does not let it read");
+    expect(markup).toContain("means a credential is saved on this Mac");
   });
 });
 

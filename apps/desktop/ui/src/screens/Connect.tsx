@@ -2,15 +2,14 @@
  * Connect: pick a watch, disconnect the phone first, and pair with the on-watch prompt in view.
  *
  * The picker is a native single-choice radio group: the row is a label, so the whole card selects
- * it, and arrow keys move between watches without a custom key handler. The preflight is a real
- * gate rather than a paragraph: Pair stays disabled until the user confirms Huawei Health is
- * disconnected on the phone, and the reset/restore warning sits directly above it. When the app is
- * live and no listed watch is one the registry knows, the empty panel offers the demo simulator as
- * a secondary action.
+ * it, and arrow keys move between watches without a custom key handler. Every piece of pairing
+ * state is keyed by the watch it belongs to, so a device-list refresh cannot move an old progress
+ * line, result or confirmation onto the newly selected row. When the app is live and no listed
+ * watch is one the registry knows, the empty panel offers the demo simulator as a secondary action.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
@@ -58,6 +57,54 @@ export function resolveDevice(
   return devices.find((device) => device.id === selectedId) ?? devices[0];
 }
 
+/** One pairing attempt, owned by the watch it was started for. */
+export interface PairAttempt {
+  deviceId: string;
+  progress: PairProgress | null;
+  outcome: PairOutcome | null;
+  /** An error thrown before the watch returned an outcome. */
+  failure: string | null;
+  running: boolean;
+}
+
+/**
+ * What the screen may show for the current effective choice.
+ *
+ * Only an attempt for the selected watch contributes progress, failure or success. A running
+ * attempt for another watch still disables pairing, but none of its state leaks onto this row.
+ */
+export function pairView(
+  attempt: PairAttempt | null,
+  selectedId: string | null,
+  confirmedId: string | null,
+): {
+  busy: boolean;
+  active: PairAttempt | null;
+  confirmed: boolean;
+  canPair: boolean;
+  failureMessage: string | null;
+  success: PairOutcome | null;
+} {
+  const busy = attempt?.running === true;
+  const active = attempt && selectedId !== null && attempt.deviceId === selectedId ? attempt : null;
+  const success = active?.outcome?.ok === true ? active.outcome : null;
+  const failureMessage =
+    active?.failure ??
+    (active?.outcome && !active.outcome.ok
+      ? active.outcome.message ?? "No reason was returned."
+      : null);
+  const confirmed = selectedId !== null && confirmedId === selectedId;
+
+  return {
+    busy,
+    active,
+    confirmed,
+    canPair: confirmed && !busy && success === null,
+    failureMessage,
+    success,
+  };
+}
+
 /** One native radio row per watch: the label is the click target and the input is the control. */
 export function WatchPicker({
   devices,
@@ -72,31 +119,33 @@ export function WatchPicker({
 }) {
   return (
     <fieldset className="watch-picker" disabled={disabled}>
-      <legend className="sr-only">Watch to pair</legend>
-      {devices.map((device) => {
-        const checked = device.id === selectedId;
-        return (
-          <label
-            key={device.id}
-            className={`radio-card${checked ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}
-          >
-            <input
-              type="radio"
-              name="watch-to-pair"
-              value={device.id}
-              checked={checked}
-              onChange={() => onSelect(device.id)}
-            />
-            <span className="radio-mark" aria-hidden="true" />
-            <span className="grow">
-              <span className="list-title radio-card-title">{deviceDisplayName(device)}</span>
-            </span>
-            <Pill tone={device.paired ? "positive" : "neutral"}>
-              {device.paired ? "Paired" : "Not paired"}
-            </Pill>
-          </label>
-        );
-      })}
+      <legend className="watch-picker-legend">Choose the watch</legend>
+      <div className="watch-picker-options">
+        {devices.map((device) => {
+          const checked = device.id === selectedId;
+          return (
+            <label
+              key={device.id}
+              className={`radio-card${checked ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}
+            >
+              <input
+                type="radio"
+                name="watch-to-pair"
+                value={device.id}
+                checked={checked}
+                onChange={() => onSelect(device.id)}
+              />
+              <span className="radio-mark" aria-hidden="true" />
+              <span className="grow">
+                <span className="list-title radio-card-title">{deviceDisplayName(device)}</span>
+              </span>
+              <Pill tone={device.paired ? "positive" : "neutral"}>
+                {device.paired ? "Paired" : "Not paired"}
+              </Pill>
+            </label>
+          );
+        })}
+      </div>
     </fieldset>
   );
 }
@@ -107,55 +156,38 @@ export default function Connect() {
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [selected, setSelected] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
-  const [progress, setProgress] = useState<PairProgress | null>(null);
-  const [outcome, setOutcome] = useState<PairOutcome | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [pairing, setPairing] = useState(false);
+  const [confirmedId, setConfirmedId] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState<PairAttempt | null>(null);
   const [demoSwitching, setDemoSwitching] = useState(false);
   const [demoFailure, setDemoFailure] = useState<string | null>(null);
-  // `pairing` only becomes visible on the next render, so a double click in one tick would call
-  // the pairing command twice. The ref makes the guard synchronous and keeps one attempt at a time.
+  // `attempt.running` only becomes visible on the next render, so a double click in one tick would
+  // call the pairing command twice. The ref makes the guard synchronous.
   const pairingRef = useRef(false);
-  const lastChoice = useRef<string | null>(null);
 
   const chosen = resolveDevice(devices.data, selected);
   const selectedId = chosen?.id ?? null;
-  // The stored credential is the result of a successful pair, even before the device list has been
-  // refetched; show that row as saved instead of leaving the stale "Not paired" pill on screen.
-  const pickerDevices =
-    outcome?.ok && selectedId
-      ? (devices.data ?? []).map((device) =>
-          device.id === selectedId ? { ...device, paired: true } : device,
-        )
-      : devices.data;
+  const view = pairView(attempt, selectedId, confirmedId);
+  // The saved credential belongs to the watch that completed pairing; mark that row even before
+  // the device list is refetched, and never mark a different row from an old result.
+  const pickerDevices = (devices.data ?? []).map((device) =>
+    device.id === attempt?.deviceId && attempt.outcome?.ok === true
+      ? { ...device, paired: true }
+      : device,
+  );
   // First run on a Mac without a watch: the simulator gives the screens something to show. The
   // action only appears when the app is live and no listed watch is one the registry knows.
   const offerDemo = demo.data?.enabled === false && !hasKnownWatch(devices.data);
 
-  // The confirmation and the result belong to one watch. If the effective choice changes because
-  // the list did (not on the first load), the next watch starts from a clean preflight.
-  useEffect(() => {
-    if (lastChoice.current === selectedId) return;
-    const hadChoice = lastChoice.current !== null;
-    lastChoice.current = selectedId;
-    if (!hadChoice) return;
-    setConfirmed(false);
-    setProgress(null);
-    setOutcome(null);
-    setFailure(null);
-  }, [selectedId]);
-
   function chooseDevice(deviceId: string) {
     if (deviceId === selectedId) return;
     setSelected(deviceId);
-    setConfirmed(false);
-    setProgress(null);
-    setOutcome(null);
-    setFailure(null);
+    // The confirmation was about the previous watch. The attempt stays keyed to its own device, so
+    // it can never surface on this one.
+    setConfirmedId(null);
   }
 
   async function exploreDemo() {
+    if (pairingRef.current) return;
     setDemoSwitching(true);
     setDemoFailure(null);
     try {
@@ -171,30 +203,41 @@ export default function Connect() {
   }
 
   async function pair() {
-    if (pairingRef.current || !selectedId || !confirmed || outcome?.ok === true) return;
+    const deviceId = selectedId;
+    if (pairingRef.current || deviceId === null || confirmedId !== deviceId) return;
+    if (attempt?.deviceId === deviceId && (attempt.running || attempt.outcome?.ok === true)) return;
+    if (attempt?.running === true) return;
+
     pairingRef.current = true;
-    setPairing(true);
-    setOutcome(null);
-    setFailure(null);
-    setProgress(null);
+    setAttempt({ deviceId, progress: null, outcome: null, failure: null, running: true });
     try {
       const result = await withWatchWrite(
         queryClient,
         () =>
-          dataSource.pair(selectedId, (next) => {
-            setProgress(next);
+          dataSource.pair(deviceId, (next) => {
+            setAttempt((current) =>
+              current?.deviceId === deviceId && current.running
+                ? { ...current, progress: next }
+                : current,
+            );
           }),
         // A successful pair stores a credential and reads the capability list; a refused one can
         // still change the link snapshot (a rejected stored credential needs attention, a
         // transport failure does not). Refresh the watch-derived screens either way.
         () => true,
       );
-      setOutcome(result);
+      setAttempt((current) =>
+        current?.deviceId === deviceId ? { ...current, outcome: result } : current,
+      );
     } catch (error) {
-      setFailure(errorMessage(error));
+      setAttempt((current) =>
+        current?.deviceId === deviceId ? { ...current, failure: errorMessage(error) } : current,
+      );
     } finally {
       pairingRef.current = false;
-      setPairing(false);
+      setAttempt((current) =>
+        current?.deviceId === deviceId ? { ...current, running: false } : current,
+      );
     }
   }
 
@@ -203,44 +246,27 @@ export default function Connect() {
       type="button"
       className="btn btn-sm"
       onClick={() => void exploreDemo()}
-      disabled={demoSwitching}
+      disabled={demoSwitching || view.busy}
     >
       {demoSwitching ? "Starting the simulator…" : "Explore with demo data"}
     </button>
   );
 
-  const failureMessage =
-    failure ?? (outcome && !outcome.ok ? outcome.message ?? "No reason was returned." : null);
-  const failureTitle = failure ? "Pairing did not start" : "The watch refused the pair";
-  const canRetry = selectedId !== null && confirmed && !pairing;
-  const successName = outcome?.deviceName ?? (chosen ? deviceDisplayName(chosen) : "The watch");
+  const watchName = chosen ? deviceDisplayName(chosen) : "the watch";
+  const successName = view.success?.deviceName ?? watchName;
 
   return (
     <>
       <PageHeader
-        title="Connect a watch"
-        subtitle="Pair one watch at a time. Pairing connects, authenticates and stores a credential; it never writes a setting."
+        title="Choose a watch to pair"
         freshness={
-          <span className="freshness">
-            {demo.data?.enabled ? "Demo data · no Bluetooth is used" : "Reads only · nothing is written to the watch"}
-          </span>
+          demo.data?.enabled ? (
+            <span className="freshness">Demo data · no Bluetooth is used</span>
+          ) : undefined
         }
       />
 
-      <Panel
-        className="connect-pair"
-        title="Pair"
-        note={
-          outcome?.ok
-            ? "The credential is stored; the watch is ready to read."
-            : pairing
-              ? "Pairing…"
-              : "Nothing is sent until you press Pair."
-        }
-        footer={
-          <span>Bluetooth addresses, the account ID and health data stay on this Mac.</span>
-        }
-      >
+      <Panel className="connect-pair" title="Pair">
         <div className="stack-sm">
           {devices.isPending ? (
             <LoadingBlock rows={2} label="Loading devices" />
@@ -248,27 +274,24 @@ export default function Connect() {
             <ErrorBlock message={errorMessage(devices.error)} onRetry={() => void devices.refetch()} />
           ) : !devices.data || devices.data.length === 0 ? (
             <EmptyState title="No paired watch found" action={offerDemo ? demoAction : undefined}>
-              Put the watch in pairing mode, then check Bluetooth on this Mac. A watch that is still bound to
-              Huawei Health will not appear until the phone releases it.
+              Put the watch in pairing mode and check Bluetooth on this Mac.
             </EmptyState>
           ) : (
             <>
               <WatchPicker
-                devices={pickerDevices ?? []}
+                devices={pickerDevices}
                 selectedId={selectedId}
-                disabled={pairing}
+                disabled={view.busy}
                 onSelect={chooseDevice}
               />
               <p className="note-text" style={{ margin: 0 }}>
-                These are the watches macOS has Bluetooth-paired. <strong>Paired</strong> here means this app
-                also holds a saved, verified Huawei credential; the macOS pairing alone does not let it read the
-                watch.
+                <strong>Paired</strong> means a credential is saved on this Mac.
               </p>
               {offerDemo ? (
                 <div className="notice notice-accent">
                   <div>
-                    <strong>None of these is a watch this build recognises.</strong> The reader can open the
-                    screens with demo data instead; nothing is sent to the listed devices.
+                    <strong>None of these is a watch this build recognises.</strong> Use demo data
+                    instead.
                     <div style={{ marginTop: 10 }}>{demoAction}</div>
                   </div>
                 </div>
@@ -283,52 +306,37 @@ export default function Connect() {
           <label className="checkline">
             <input
               type="checkbox"
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
-              disabled={pairing || outcome?.ok === true}
+              checked={view.confirmed}
+              onChange={(event) =>
+                setConfirmedId(event.target.checked && selectedId ? selectedId : null)
+              }
+              disabled={view.busy || view.success !== null || selectedId === null}
             />
-            <span>
-              <strong>Huawei Health is disconnected on the phone.</strong> The watch shows no phone connection.
-            </span>
+            <span>Huawei Health is disconnected on the phone.</span>
           </label>
 
           <div className="notice notice-warning">
             <div>
               <strong>
                 On the watch, accept the pairing confirmation and decline any reset or restore prompt.
-              </strong>{" "}
-              It is not part of pairing.
+              </strong>
             </div>
           </div>
 
-          {failureMessage ? (
-            <>
-              <ErrorBlock
-                title={failureTitle}
-                message={failureMessage}
-                onRetry={canRetry ? () => void pair() : undefined}
-              />
-              <p className="note-text" style={{ margin: 0 }}>
-                Fix the cause, then try once. The app never retries on its own.{" "}
-                <Link className="link" to="/diagnostics">
-                  Open diagnostics
-                </Link>{" "}
-                has the trace.
-              </p>
-            </>
+          {view.failureMessage ? (
+            <ErrorBlock title="Pairing failed" message={view.failureMessage} />
           ) : null}
 
-          {outcome?.ok ? (
+          {view.success ? (
             <div className="notice notice-accent" role="status">
               <div>
-                <strong>{successName} is paired.</strong> The credential is stored on this Mac. Sync to read
-                the first day, or open the device screen for the feature list.
+                <strong>{successName} is paired.</strong> Sync to read the first day.
               </div>
             </div>
           ) : null}
 
           <div className="inline">
-            {outcome?.ok ? (
+            {view.success ? (
               <>
                 <button type="button" className="btn btn-primary" onClick={() => openSync(FIRST_SYNC_AREAS)}>
                   Sync now
@@ -342,22 +350,20 @@ export default function Connect() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void pair()}
-                disabled={!selectedId || !confirmed || pairing}
+                disabled={!view.canPair}
               >
-                {pairing ? "Pairing…" : `Pair ${chosen ? deviceDisplayName(chosen) : "the watch"}`}
+                {view.busy ? "Pairing…" : `Pair ${watchName}`}
               </button>
             )}
           </div>
 
-          {pairing ? (
+          {view.busy ? (
             <p className="note-text" role="status" aria-live="polite" style={{ margin: 0 }}>
-              {progress?.detail ?? progress?.title ?? "Starting the pairing flow…"}
-            </p>
-          ) : null}
-
-          {!confirmed && !outcome?.ok && !pairing ? (
-            <p className="note-text" style={{ margin: 0 }}>
-              Tick the preflight box above to enable Pair.
+              {view.active
+                ? view.active.progress?.detail ??
+                  view.active.progress?.title ??
+                  "Starting the pairing flow…"
+                : "Pairing another watch…"}
             </p>
           ) : null}
         </div>
