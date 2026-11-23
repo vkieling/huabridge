@@ -33,8 +33,8 @@ use huawei_session::music_upload::{
     UploadStage, UploadStep, upload_music,
 };
 use huawei_sim::engine::{
-    DataSyncConfigModel, MainDeviceModel, SimConfig, UploadCarry, UploadCutoff, UploadPushPoint,
-    UploadResume, UploadResumeMode,
+    DataSyncConfigModel, MainDeviceModel, MusicMetadataTiming, MusicStoredName, SimConfig,
+    UploadCarry, UploadCutoff, UploadPushPoint, UploadResume, UploadResumeMode,
 };
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_transport::{Transport, TransportError};
@@ -347,8 +347,27 @@ async fn upload_with(
         events.push(progress);
     })
     .await;
-    let upload = sessions.last_watch().uploaded_music();
+    let upload = if outcome.is_ok() {
+        stored_music(sessions.last_watch()).await
+    } else {
+        sessions.last_watch().uploaded_music()
+    };
     (outcome, events, sessions.watches.len(), upload)
+}
+
+/// Waits until the virtual watch has recorded the finished upload.
+///
+/// The metadata answer and the `28/07` acknowledgement are written without a reply, so the watch's
+/// engine task may not have served them when `upload_music` returns; the recording is the last
+/// thing the watch does, so a short bounded wait keeps the assertion about what it stored.
+async fn stored_music(watch: &SimWatchHandle) -> Option<huawei_sim::areas::other::UploadedMusic> {
+    for _ in 0..100 {
+        if let Some(upload) = watch.uploaded_music() {
+            return Some(upload);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    watch.uploaded_music()
 }
 
 /// The options an upload that deliberately reconnects uses.
@@ -395,6 +414,154 @@ async fn a_music_file_round_trips_through_the_virtual_watch() {
     assert_eq!(uploaded.title, metadata.title);
     assert_eq!(uploaded.artist, metadata.artist);
     assert_eq!(uploaded.declared_size, file.len() as u32);
+    assert_eq!(uploaded.bytes, file);
+}
+
+/// A `25/09` that arrives after the `28/07` ack is answered, and the watch stores what it got.
+///
+/// This is the 2026-11-23 live order: the watch asks for the title and artist only once the
+/// transfer is complete, and it reports the UUID name it stored the file under rather than the name
+/// the host announced (`docs/data/music-upload.md`, "Track metadata").
+#[tokio::test]
+async fn the_metadata_request_after_completion_is_answered_for_the_watchs_own_name() {
+    let file = track();
+    let metadata = metadata();
+    let sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    );
+    let (outcome, events, _, uploaded) =
+        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
+    let outcome = outcome.expect("upload finishes");
+
+    assert!(
+        outcome.metadata_sent,
+        "the late metadata request was answered"
+    );
+    assert_eq!(
+        outcome.song_index,
+        Some(huawei_sim::areas::other::UPLOAD_SONG_INDEX)
+    );
+    assert_eq!(
+        outcome.watch_file_name.as_deref(),
+        Some(huawei_sim::areas::other::UPLOAD_STORED_NAME),
+        "the watch reported its own name, not the announced one"
+    );
+    let stages: Vec<UploadStage> = events.iter().map(|event| event.stage).collect();
+    let metadata_at = stages
+        .iter()
+        .position(|stage| *stage == UploadStage::Metadata)
+        .expect("the metadata event was emitted");
+    assert!(
+        stages[..metadata_at]
+            .iter()
+            .all(|stage| !matches!(stage, UploadStage::Complete)),
+        "the metadata exchange happens after the transfer: {stages:?}"
+    );
+    assert_eq!(
+        stages.last(),
+        Some(&UploadStage::Complete),
+        "the complete event stays last: {stages:?}"
+    );
+
+    let uploaded = uploaded.expect("the watch stored the track");
+    assert_eq!(uploaded.file_name, metadata.file_name);
+    assert_eq!(
+        uploaded.stored_name,
+        huawei_sim::areas::other::UPLOAD_STORED_NAME
+    );
+    assert_eq!(uploaded.title, metadata.title);
+    assert_eq!(uploaded.artist, metadata.artist);
+    assert_eq!(uploaded.bytes, file);
+}
+
+/// A watch that asks before the transfer still gets its metadata, and the upload does not idle.
+#[tokio::test]
+async fn the_metadata_request_before_completion_is_answered_and_skips_the_wait() {
+    let file = track();
+    let metadata = metadata();
+    let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_intent(Intent::UploadMusic)
+        .with_music_metadata_timing(MusicMetadataTiming::BeforeCompletion)
+        .with_music_stored_name(MusicStoredName::Announced);
+    // A bound long enough that waiting for it would fail the test's deadline, not the upload.
+    let options = UploadOptions::new().with_metadata_wait(Some(Duration::from_secs(25)));
+    let started = std::time::Instant::now();
+    let (outcome, _, _, uploaded) =
+        upload_with(SimSessions::new(config), &options, &file, &metadata).await;
+    let elapsed = started.elapsed();
+
+    let outcome = outcome.expect("upload finishes");
+    assert!(outcome.metadata_sent);
+    assert_eq!(
+        outcome.watch_file_name.as_deref(),
+        Some(metadata.file_name.as_str())
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "an answered request must not wait for the bound: {elapsed:?}"
+    );
+    let uploaded = uploaded.expect("the watch stored the track");
+    assert_eq!(uploaded.title, metadata.title);
+    assert_eq!(uploaded.artist, metadata.artist);
+}
+
+/// A watch that never asks for metadata finishes successfully and says so, within the bound.
+#[tokio::test]
+async fn without_a_metadata_request_the_upload_succeeds_inside_the_bound() {
+    let file = track();
+    let metadata = metadata();
+    let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_intent(Intent::UploadMusic)
+        .with_music_metadata_timing(MusicMetadataTiming::Never);
+    let bound = Duration::from_millis(300);
+    let options = UploadOptions::new().with_metadata_wait(Some(bound));
+    let started = std::time::Instant::now();
+    let (outcome, events, connections, uploaded) =
+        upload_with(SimSessions::new(config), &options, &file, &metadata).await;
+    let elapsed = started.elapsed();
+
+    let outcome = outcome.expect("a watch that never asks still finishes the upload");
+    assert!(!outcome.metadata_sent);
+    assert_eq!(outcome.song_index, None);
+    assert_eq!(outcome.watch_file_name, None);
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(connections, 1);
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "the wait must be bounded by the option: {elapsed:?}"
+    );
+    assert!(
+        elapsed >= bound,
+        "the host waits for the bound before it gives up: {elapsed:?}"
+    );
+    assert_eq!(
+        events.last().map(|event| event.stage),
+        Some(UploadStage::Complete),
+        "the complete event stays last when no metadata arrived"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.stage == UploadStage::Metadata),
+        "no metadata request means no metadata event"
+    );
+
+    // The watch keeps its own defaults, exactly what the live read showed: the stored name as the
+    // title and an unknown artist.
+    let uploaded = uploaded.expect("the watch stored the track");
+    assert_eq!(
+        uploaded.stored_name,
+        huawei_sim::areas::other::UPLOAD_STORED_NAME
+    );
+    assert_eq!(
+        uploaded.title, "3f6c1f9e-0000-4000-8000-000000000001",
+        "the watch defaults the title to its stored name without the extension"
+    );
+    assert_eq!(
+        uploaded.artist,
+        huawei_sim::areas::other::UPLOAD_UNKNOWN_ARTIST
+    );
+    assert_eq!(uploaded.song_index, None);
     assert_eq!(uploaded.bytes, file);
 }
 
@@ -995,7 +1162,7 @@ async fn the_main_device_declaration_precedes_the_upload_commands() {
         Some(1)
     );
     assert_eq!(
-        watch.uploaded_music().map(|upload| upload.bytes.clone()),
+        stored_music(watch).await.map(|upload| upload.bytes),
         Some(file.clone())
     );
 
@@ -1136,7 +1303,7 @@ async fn the_configure_experiment_precedes_the_upload_commands() {
         watch.violations()
     );
     assert_eq!(
-        watch.uploaded_music().map(|upload| upload.bytes.clone()),
+        stored_music(watch).await.map(|upload| upload.bytes),
         Some(file.clone())
     );
 
@@ -1242,7 +1409,7 @@ async fn the_datasync_reply_keeps_a_large_upload_inside_one_connection() {
         watch.violations()
     );
     assert_eq!(
-        watch.uploaded_music().map(|upload| upload.bytes.clone()),
+        stored_music(watch).await.map(|upload| upload.bytes),
         Some(file)
     );
 }
