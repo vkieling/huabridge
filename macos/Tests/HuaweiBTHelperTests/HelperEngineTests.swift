@@ -165,6 +165,24 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertEqual(harness.events.filter { $0 == .closed(reason: .error) }.count, 0)
     }
 
+    /// A failed or timed-out open can leave a connected channel behind: IOBluetooth completes the
+    /// async open after the backend gave up (the 2026-11-23 stray-helper bug). The helper must
+    /// close it instead of keeping RFCOMM for a session nobody waits for.
+    func testAFailedOpenClosesTheChannelThatConnectedAnyway() throws {
+        let harness = Harness()
+        harness.backend.openResult = .failure(.timeout)
+        harness.backend.openFailureLeavesChannelOpen = true
+
+        harness.send("open", id: 14, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+
+        let result = try XCTUnwrap(resultEvent(harness.events, id: 14))
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.failure?.code, .timeout)
+        XCTAssertFalse(harness.engine.isOpen, "the engine must not report an open channel")
+        XCTAssertEqual(harness.backend.closeCalls, 1, "the late channel is closed")
+        XCTAssertFalse(harness.backend.isOpen)
+    }
+
     func testWriteBeforeOpenIsNotOpen() throws {
         let harness = Harness()
         harness.send("write", id: 13, fields: ["b64": "AQID"])
