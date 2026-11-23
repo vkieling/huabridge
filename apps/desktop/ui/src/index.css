@@ -1394,6 +1394,19 @@ select.input {
   font-weight: 500;
 }
 
+/* Workout kind lead-in: fixed-size symbol and label on one line, in the table and the cards. */
+.workout-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.workout-kind svg {
+  flex: none;
+  color: var(--muted);
+}
+
 .list-sub {
   font-size: 13px;
   color: var(--muted);

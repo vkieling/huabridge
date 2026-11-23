@@ -21,6 +21,7 @@ import {
   Panel,
   Segmented,
 } from "../components/ui";
+import { WorkoutKindIcon } from "../components/WorkoutKindIcon";
 
 type Filter = "all" | "running" | "walking" | "cycling" | "strength" | "other";
 type Sort = "newest" | "longest" | "distance" | "vo2";
@@ -177,7 +178,10 @@ export default function Workouts() {
             {filtered.map((workout) => (
               <Link key={workout.id} className="workout-card" to={`/workouts/${workout.id}`}>
                 <div className="spread">
-                  <span className="list-title">{workout.kindLabel}</span>
+                  <span className="list-title workout-kind">
+                    <WorkoutKindIcon kind={workout.kind} />
+                    {workout.kindLabel}
+                  </span>
                   <span className="num" style={{ fontWeight: 500 }}>
                     {workout.distanceMeters > 0 ? formatDistance(workout.distanceMeters) : formatDuration(workout.durationSeconds)}
                   </span>
@@ -220,7 +224,10 @@ export default function Workouts() {
                       </Link>
                     </td>
                     <td className="identity">
-                      <Link to={`/workouts/${workout.id}`}>{workout.kindLabel}</Link>
+                      <span className="workout-kind">
+                        <WorkoutKindIcon kind={workout.kind} />
+                        <Link to={`/workouts/${workout.id}`}>{workout.kindLabel}</Link>
+                      </span>
                       <div className="sub">
                         {isoClock(workout.start)}
                         {workout.hasRoute ? " · GPS track" : ""}
