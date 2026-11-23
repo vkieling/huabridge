@@ -68,7 +68,10 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
 - Order: after `01/02`/`01/03`/`01/37` capability discovery, before the intent's first command (`28/02` for an upload, the first area command for a `fetch`; for `pair` it is before `1a/05`, while Gadgetbridge's own account request precedes the two — the difference does not matter for the upload this experiment tests).
 - Each step is gated by its own bit, so a watch that advertises only one gets only that one. A watch that advertises neither gets nothing.
 - Tag `02` is the watch name the session knows: the CLI passes the paired-device name (`DeviceRef.name`, what macOS reports and what Gadgetbridge's `GBDevice.getName()` holds for a Bluetooth-Classic Huawei watch, e.g. `HUAWEI WATCH FIT 4-E4E`); `ConnectOptions::with_watch_name` sets it, and without it the profile's display name (`HUAWEI WATCH FIT 4`) is sent.
-- An error reply (`7f` code) or a timeout on either step is logged at debug level and the session continues; the experiment asks what the watch *does* after the declaration.
+- An error reply (`7f` code) or a timeout on either step is logged at debug level and the session
+  continues; each step may wait at most five seconds (`MAIN_DEVICE_STEP_TIMEOUT`) so a silent watch
+  does not eat the connection budget. The experiment asks what the watch *does* after the
+  declaration.
 - Independent of the configure experiment: either switch may be on alone, and both together send the configure step first.
 - Read once per connection: only the literal value `1` turns it on.
 - Run it with the CLI bundle and the trace on:

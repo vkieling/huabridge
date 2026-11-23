@@ -1122,6 +1122,13 @@ async fn connect_inner<T: Transport + 'static>(
     })
 }
 
+/// How long one main-device step may wait for its reply.
+///
+/// The two declarations are not data the session needs; a watch that ignores one must not eat the
+/// whole connection budget (the Fit 4's own limit is about 26 s). Five seconds covers a live reply
+/// with margin and leaves the upload its bytes.
+pub const MAIN_DEVICE_STEP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Runs Gadgetbridge's main-device declaration once, for the approved experiment.
 ///
 /// Port of the two requests `initializeDynamicServices` queues after capability discovery
@@ -1143,6 +1150,8 @@ async fn run_main_device_experiment(
     watch_name: &str,
     deadline: Instant,
 ) {
+    // A silent watch must not consume the connection budget the intent needs.
+    let deadline = deadline.min(Instant::now() + MAIN_DEVICE_STEP_TIMEOUT);
     if capabilities
         .capabilities
         .has_bit(ExpandedCapability::REVERSE_CAPABILITIES)
