@@ -585,6 +585,13 @@ impl OtherResponder {
         cutoff_burst()
     }
 
+    /// Ends the connection at the modelled session window
+    /// ([`crate::engine::SimConfig::session_limit`]): the same plaintext burst and silence as the
+    /// live cut, and no more answers on this connection.
+    pub(crate) fn session_cut(&mut self) -> Vec<Message> {
+        self.cut_off()
+    }
+
     /// `28/06`: store one raw chunk and ask for the next, or finish when the size is reached.
     fn upload_chunk(&mut self, request: &Message) -> Vec<Message> {
         let Some(chunk) = decode_chunk(&request.payload) else {

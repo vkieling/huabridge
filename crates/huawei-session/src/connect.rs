@@ -7,12 +7,17 @@
 //! `docs/fit4-connection-flow.md`:
 //!
 //! link parameters → device status → security negotiation → intent choice → B2 state machine →
-//! encrypted capability discovery → account submission (`pair` only).
+//! encrypted capability discovery → account submission.
 //!
 //! The intent is chosen from the credential state, as the Swift CLI does: a verified credential
 //! reconnects, a pending one resumes the bind, nothing stored starts a first bind — and a first
-//! bind runs only when the caller asked for `pair` and confirmed it. `fetch` never binds, never
-//! fetches a PIN and never submits the account.
+//! bind runs only when the caller asked for `pair` and confirmed it. `fetch` never binds and never
+//! fetches a PIN.
+//!
+//! Every authenticated connection submits the account (`1a/05`) after capability discovery, exactly
+//! as Gadgetbridge's `SendExtendedAccountRequest` does: its absence was the Fit 4's ~26 s
+//! connection cut (`docs/data/fit4-observed.md` quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the
+//! step off for diagnostics. A `pair` run keeps its own submission and never sends it twice.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -447,15 +452,16 @@ pub struct ConnectOptions<'a> {
     /// `Experiment::DATASYNC_REPLY` row (`docs/fit4-connection-flow.md`, "DataSync config reply
     /// experiment"). Never set it outside that experiment.
     pub experiment_datasync_reply: Option<DataSyncReply>,
-    /// Experiment override for the per-connection account submission.
+    /// Per-connection account submission (`1a/05`), on by default.
     ///
-    /// `None` reads [`EXPERIMENT_ACCOUNT_ENV`] once. `Some(true)` is the approved experiment: after
+    /// `None` reads [`SUBMIT_ACCOUNT_ENV`] once: any value other than `0` keeps it on. After
     /// capability discovery and before the intent's first command, a non-`pair` connection sends
     /// the same `1a/05` the `pair` flow sends, gated on the same capabilities and capped at
-    /// [`GB_INIT_STEP_TIMEOUT`]; a timeout or error is logged and the connection continues
-    /// (`docs/fit4-connection-flow.md`, "Account submission experiment"). Never set it outside
-    /// that experiment.
-    pub experiment_account: Option<bool>,
+    /// [`GB_INIT_STEP_TIMEOUT`]; a timeout or error is logged and the connection continues.
+    /// Gadgetbridge sends it on every connection, and its absence was the Fit 4's ~26 s
+    /// connection cut (`docs/data/fit4-observed.md` quirk 8). `Some(false)` is the diagnostic
+    /// path. `pair` submits the account itself, so this never adds a second copy.
+    pub submit_account: Option<bool>,
     /// Experiment override for the rest of Gadgetbridge's init queue.
     ///
     /// `None` reads [`EXPERIMENT_GB_INIT_ENV`] once. `Some(true)` is the approved experiment: after
@@ -506,14 +512,16 @@ pub const EXPERIMENT_MAIN_DEVICE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE"
 /// for exactly this command (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
 pub const EXPERIMENT_DATASYNC_REPLY_ENV: &str = "HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY";
 
-/// Environment variable that turns on the approved per-connection account submission.
+/// Environment variable that turns the per-connection account submission off.
 ///
-/// `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` sends the `1a/05` account command on fetch and upload
-/// connections too, after capability discovery and before the intent's first command, exactly as
-/// Gadgetbridge's `SendExtendedAccountRequest` does (see
-/// [`ConnectOptions::experiment_account`]). Read once per connection; any other value, or no
-/// value, leaves it off. The account id goes to the watch only and is never logged.
-pub const EXPERIMENT_ACCOUNT_ENV: &str = "HUAWEI_FIT_EXPERIMENT_ACCOUNT";
+/// Every authenticated connection sends the `1a/05` account command after capability discovery,
+/// exactly as Gadgetbridge's `SendExtendedAccountRequest` does (see
+/// [`ConnectOptions::submit_account`]). Its absence was the Fit 4's ~26 s connection cut
+/// (`docs/data/fit4-observed.md` quirk 8; live run 2026-11-23: the 880,266-byte file uploaded in
+/// one 48.2 s connection with it). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for
+/// diagnostics; any other value, or no value, keeps it on. Read once per connection. The account id
+/// goes to the watch only and is never logged.
+pub const SUBMIT_ACCOUNT_ENV: &str = "HUAWEI_FIT_SUBMIT_ACCOUNT";
 
 /// Environment variable that turns on the approved Gadgetbridge init queue.
 ///
@@ -572,7 +580,7 @@ impl<'a> ConnectOptions<'a> {
             experiment_configure: None,
             experiment_main_device: None,
             experiment_datasync_reply: None,
-            experiment_account: None,
+            submit_account: None,
             experiment_gb_init: None,
             watch_name: None,
         }
@@ -602,11 +610,11 @@ impl<'a> ConnectOptions<'a> {
         self
     }
 
-    /// Turns the approved per-connection account submission on or off (see
-    /// [`Self::experiment_account`] and [`EXPERIMENT_ACCOUNT_ENV`]).
+    /// Sets the per-connection account submission (see [`Self::submit_account`] and
+    /// [`SUBMIT_ACCOUNT_ENV`]). `false` is the diagnostic path that turns it off.
     #[must_use]
-    pub fn with_experiment_account(mut self, account: bool) -> Self {
-        self.experiment_account = Some(account);
+    pub fn with_submit_account(mut self, submit_account: bool) -> Self {
+        self.submit_account = Some(submit_account);
         self
     }
 
@@ -698,7 +706,7 @@ struct Run<'a> {
     experiment_configure: bool,
     experiment_main_device: bool,
     experiment_datasync_reply: DataSyncReply,
-    experiment_account: bool,
+    submit_account: bool,
     experiment_gb_init: bool,
     watch_name: Option<&'a str>,
 }
@@ -739,13 +747,13 @@ fn effective_datasync_reply(option: Option<DataSyncReply>) -> DataSyncReply {
 }
 
 /// The per-connection account switch: the option when a caller set it, else
-/// [`EXPERIMENT_ACCOUNT_ENV`].
+/// [`SUBMIT_ACCOUNT_ENV`].
 ///
-/// Only the literal value `1` enables the experiment; anything else keeps it off. Independent of
-/// every other switch.
-fn experiment_account_enabled(option: Option<bool>) -> bool {
+/// On unless the environment says the literal value `0`; the option, when present, wins.
+/// Independent of every other switch.
+fn submit_account_enabled(option: Option<bool>) -> bool {
     option.unwrap_or_else(|| {
-        std::env::var(EXPERIMENT_ACCOUNT_ENV).is_ok_and(|value| value.trim() == "1")
+        std::env::var(SUBMIT_ACCOUNT_ENV).map_or(true, |value| value.trim() != "0")
     })
 }
 
@@ -963,7 +971,7 @@ pub async fn connect_with<T: Transport + 'static>(
         experiment_configure,
         experiment_main_device,
         experiment_datasync_reply,
-        experiment_account,
+        submit_account,
         experiment_gb_init,
         watch_name,
     } = options;
@@ -984,7 +992,7 @@ pub async fn connect_with<T: Transport + 'static>(
         experiment_configure: experiment_configure_enabled(experiment_configure),
         experiment_main_device: experiment_main_device_enabled(experiment_main_device),
         experiment_datasync_reply: effective_datasync_reply(experiment_datasync_reply),
-        experiment_account: experiment_account_enabled(experiment_account),
+        submit_account: submit_account_enabled(submit_account),
         experiment_gb_init: experiment_gb_init_enabled(experiment_gb_init),
         watch_name,
     };
@@ -1066,11 +1074,6 @@ async fn connect_inner<T: Transport + 'static>(
             policy::Experiment::OFF
         } else {
             policy::Experiment::DATASYNC_REPLY
-        })
-        .with(if run.experiment_account {
-            policy::Experiment::ACCOUNT
-        } else {
-            policy::Experiment::OFF
         })
         .with(if run.experiment_gb_init {
             policy::Experiment::GB_INIT
@@ -1250,15 +1253,15 @@ async fn connect_inner<T: Transport + 'static>(
     // intent's first command. Approved experiment only; either reply failing leaves the session
     // usable.
     //
-    // The account experiment goes first: Gadgetbridge queues `1a/05` before the declaration
+    // The account submission goes first: Gadgetbridge queues `1a/05` before the declaration
     // (`HuaweiSupportProvider.java:1056-1060`), and the account command is what makes the watch
-    // start treating the host as the phone.
+    // keep the connection alive (`docs/data/fit4-observed.md` quirk 8).
     let is_pair = matches!(run.intent, SessionIntent::Pair(_));
-    let mut account_sent = false;
-    if run.experiment_account && !is_pair {
-        send_account_step(&mut channel, account, &capabilities, deadline).await;
-        account_sent = true;
+    let mut account_report = None;
+    if run.submit_account && !is_pair {
+        account_report = send_account_step(&mut channel, account, &capabilities, deadline).await;
     }
+    let account_sent = account_report.is_some();
     let watch_name = run.watch_name.unwrap_or(&profile.display_name);
     let declaration_sent = if run.experiment_main_device {
         run_main_device_experiment(&mut channel, &capabilities, watch_name, deadline).await;
@@ -1280,7 +1283,7 @@ async fn connect_inner<T: Transport + 'static>(
         run_gb_init_experiment(&mut channel, &init, deadline).await;
     }
 
-    // 7. Account submission, `pair` only.
+    // 7. Account submission: `pair`'s own, after the init chain and never twice.
     let account_report = if is_pair {
         emit(
             progress,
@@ -1293,7 +1296,7 @@ async fn connect_inner<T: Transport + 'static>(
         );
         Some(report)
     } else {
-        None
+        account_report
     };
 
     Ok(AuthenticatedSession {
@@ -1441,8 +1444,7 @@ async fn main_device_step(
     }
 }
 
-/// Sends Gadgetbridge's `1a/05` account command on a non-pair connection, for the approved
-/// experiment.
+/// Sends Gadgetbridge's `1a/05` account command on a non-pair connection.
 ///
 /// Port of `SendExtendedAccountRequest` as Gadgetbridge queues it on every connection
 /// (`service/devices/huawei/HuaweiSupportProvider.java:1056`,
@@ -1451,17 +1453,20 @@ async fn main_device_step(
 /// `1a/06`), with Gadgetbridge's 2 s `initTimeout` as the cap. A timeout or any other failure is
 /// logged and the connection continues; the reply itself was never captured, so it is only
 /// reported as received or missing. Nothing here logs the id.
+///
+/// Returns `None` when the watch does not advertise both account commands (nothing was sent) and
+/// the report otherwise, which is what [`AuthenticatedSession::account_report`] carries.
 async fn send_account_step(
     channel: &mut EncryptedChannel,
     account: &Account,
     capabilities: &SessionCapabilities,
     deadline: Instant,
-) {
+) -> Option<AccountSubmissionReport> {
     let payload = match account::request_payload(account.id(), &capabilities.capabilities) {
         Ok(payload) => payload,
         Err(error) => {
             tracing::debug!(step = %"1a/05", ok = false, %error, "gb-init");
-            return;
+            return None;
         }
     };
     let request = EncryptedRequest::new(account::SERVICE, account::COMMAND, &payload)
@@ -1472,9 +1477,15 @@ async fn send_account_step(
         Ok(reply) => {
             let code = status_code(&reply.payload);
             tracing::debug!(step = %"1a/05", ok = code.is_none(), code = ?code, "gb-init");
+            Some(AccountSubmissionReport {
+                response: AccountResponse::ReceivedButUnclassified,
+            })
         }
         Err(error) => {
             tracing::debug!(step = %"1a/05", ok = false, %error, "gb-init");
+            matches!(error, ChannelError::Timeout).then_some(AccountSubmissionReport {
+                response: AccountResponse::SentNoReplyBeforeTimeout,
+            })
         }
     }
 }
@@ -1491,7 +1502,7 @@ struct GbInitContext<'a> {
     protocol_version: Option<u8>,
     /// The run clock, for the `01/30` timestamp Gadgetbridge writes as milliseconds.
     timestamp_millis: i64,
-    /// True when the account experiment already sent `1a/05` on this connection.
+    /// True when this connection already sent `1a/05` before the init chain.
     account_sent: bool,
     /// True when the main-device experiment already sent `01/3f` and `01/3e`.
     declaration_sent: bool,
@@ -1556,7 +1567,10 @@ async fn run_gb_init_experiment(
     if context.pair_intent {
         gb_init_skip("1a/05", "pair submits the account after this chain");
     } else if context.account_sent {
-        gb_init_skip("1a/05", "the account experiment already sent it");
+        gb_init_skip(
+            "1a/05",
+            "the account submission before this chain already sent it",
+        );
     } else if !context
         .capabilities
         .capabilities
@@ -1564,7 +1578,7 @@ async fn run_gb_init_experiment(
     {
         gb_init_skip("1a/05", "1a/05 and 1a/06 are not both advertised");
     } else {
-        send_account_step(channel, context.account, context.capabilities, deadline).await;
+        let _ = send_account_step(channel, context.account, context.capabilities, deadline).await;
     }
 
     // 01/31 GetSettingRelated.
@@ -2565,7 +2579,9 @@ impl AuthenticatedSession {
         &self.capabilities
     }
 
-    /// The `1a/05` report, present only for a `pair` run.
+    /// The `1a/05` report: `pair`'s own submission, or the one every connection sends before the
+    /// intent's first command. Absent only when the watch does not advertise both account
+    /// commands or the submission was turned off.
     #[must_use]
     pub const fn account_report(&self) -> Option<AccountSubmissionReport> {
         self.account_report

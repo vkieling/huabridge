@@ -552,18 +552,22 @@ pub struct SimConfig {
     /// Models the repeated `37/01` DataSync config request (`docs/sim.md`,
     /// [`DataSyncConfigModel`]); `None` sends none.
     pub datasync_config: Option<DataSyncConfigModel>,
-    /// Accepts the account experiment's `1a/05` on a non-pair connection.
-    ///
-    /// Off by default, like the client switch: a virtual watch that is not part of the experiment
-    /// records the command as a policy violation and closes the link.
-    /// `docs/fit4-connection-flow.md`, "Account submission experiment".
-    pub experiment_account: bool,
     /// Accepts the Gadgetbridge init-queue experiment's steps.
     ///
     /// Off by default, like the client switch: a virtual watch that is not part of the experiment
     /// records every step as a policy violation and closes the link.
     /// `docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment".
     pub experiment_gb_init: bool,
+    /// Ends a connection after this many served post-authentication commands unless `1a/05`
+    /// arrived on it.
+    ///
+    /// Models the Fit 4's account judgment: every live connection without the account submission
+    /// was cut about 26 s after it opened (`docs/data/fit4-observed.md` quirk 8), and the cut
+    /// disappeared once `1a/05` was sent (2026-11-23). A synchronous engine has no clock, so the
+    /// live 26 s becomes a count of served commands. `None` (the default) keeps the unlimited
+    /// connection the exported fixtures describe; tests arm it with
+    /// [`SimConfig::with_session_limit`].
+    pub session_limit: Option<u32>,
     /// One session command the virtual watch never answers, so a client step times out.
     ///
     /// Models the Fit 4 ignoring a request it does not implement (Gadgetbridge's init chain moves
@@ -588,8 +592,8 @@ impl Default for SimConfig {
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
-            experiment_account: false,
             experiment_gb_init: false,
+            session_limit: None,
             ignore_command: None,
         }
     }
@@ -613,8 +617,8 @@ impl std::fmt::Debug for SimConfig {
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
-            .field("experiment_account", &self.experiment_account)
             .field("experiment_gb_init", &self.experiment_gb_init)
+            .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
             .finish()
     }
@@ -674,10 +678,11 @@ impl SimConfig {
         self
     }
 
-    /// Accepts the account experiment's `1a/05` (see [`SimConfig::experiment_account`]).
+    /// Ends a connection after `commands` served post-authentication commands unless `1a/05`
+    /// arrived on it (see [`SimConfig::session_limit`]).
     #[must_use]
-    pub fn with_experiment_account(mut self, account: bool) -> Self {
-        self.experiment_account = account;
+    pub fn with_session_limit(mut self, commands: u32) -> Self {
+        self.session_limit = Some(commands);
         self
     }
 
@@ -837,6 +842,8 @@ pub struct SimWatch {
     phone_info_answer: Option<PhoneInfoAnswer>,
     datasync: Option<DataSyncWait>,
     datasync_answers: Vec<DataSyncAnswer>,
+    /// True once this connection received the `1a/05` account submission.
+    account_submitted: bool,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -928,6 +935,7 @@ impl SimWatch {
             phone_info_answer: None,
             datasync,
             datasync_answers: Vec::new(),
+            account_submitted: false,
         }
     }
 
@@ -1022,6 +1030,12 @@ impl SimWatch {
     #[must_use]
     pub fn commands_served(&self) -> u32 {
         self.context.commands_served
+    }
+
+    /// True when this connection received the `1a/05` account submission.
+    #[must_use]
+    pub fn account_submitted(&self) -> bool {
+        self.account_submitted
     }
 
     /// Post-authentication commands the engine answered, in arrival order.
@@ -1169,9 +1183,6 @@ impl SimWatch {
         if self.config.datasync_config.is_some() {
             experiment = experiment.with(policy::Experiment::DATASYNC_REPLY);
         }
-        if self.config.experiment_account {
-            experiment = experiment.with(policy::Experiment::ACCOUNT);
-        }
         if self.config.experiment_gb_init {
             experiment = experiment.with(policy::Experiment::GB_INIT);
         }
@@ -1278,8 +1289,9 @@ impl SimWatch {
             }
             self.declaration = Some(Declaration { relationship, name });
         }
-        let mut replies = if self.config.ignore_command == Some((message.service, message.command))
-        {
+        let mut replies = if self.session_limit_cut(&message) {
+            self.session_limit_replies(&message)
+        } else if self.config.ignore_command == Some((message.service, message.command)) {
             Vec::new()
         } else {
             self.answer(&message)
@@ -1363,6 +1375,33 @@ impl SimWatch {
         // observed Fit 4, for example). Answer with the no-data result instead of hanging the
         // client; `areas::other` leaves unadvertised services to the engine for exactly this.
         vec![areas::error_reply(request, areas::RESULT_NO_DATA)]
+    }
+
+    /// Records the `1a/05` submission and reports whether the modelled session window is spent.
+    ///
+    /// The window is the Fit 4's account judgment: without the submission every live connection
+    /// was cut about 26 s after it opened, and the cut disappeared once `1a/05` was sent
+    /// (`docs/data/fit4-observed.md` quirk 8). The synchronous engine counts served commands
+    /// instead of seconds. Once the count is reached and no `1a/05` arrived, the connection ends
+    /// like the live cut: an upload gets the plaintext `28/06` burst and goes silent, every other
+    /// command a `7f = 100004` refusal that a resumable reader reconnects from.
+    fn session_limit_cut(&mut self, message: &Message) -> bool {
+        if message.service == ACCOUNT_SERVICE && message.command == ACCOUNT_COMMAND {
+            self.account_submitted = true;
+            return false;
+        }
+        self.config
+            .session_limit
+            .is_some_and(|limit| !self.account_submitted && self.context.commands_served >= limit)
+    }
+
+    /// The reply the modelled session window sends once it is spent.
+    fn session_limit_replies(&mut self, message: &Message) -> Vec<Message> {
+        if message.service == UPLOAD_SERVICE {
+            self.other.session_cut()
+        } else {
+            vec![areas::error_reply(message, areas::RESULT_SESSION_TOO_LONG)]
+        }
     }
 
     /// Emits the phone-info request and its two pushes after a `01/3e` main-device declaration.
@@ -1524,6 +1563,7 @@ impl SimWatch {
     /// True when an upload fault may produce the plaintext cut-off burst.
     fn upload_fault_armed(&self) -> bool {
         self.config.upload_cutoff.is_some()
+            || self.config.session_limit.is_some()
             || self
                 .config
                 .main_device

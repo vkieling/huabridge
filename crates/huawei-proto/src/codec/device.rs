@@ -190,7 +190,7 @@ pub fn setting_related_request_payload() -> Vec<u8> {
 /// Command id of the set-time write (`DeviceConfig.TimeRequest.id`).
 ///
 /// Experiment-only: the write is on [`crate::policy::DENIED`] and reachable only through
-/// [`crate::policy::Experiment::Configure`] (`docs/fit4-connection-flow.md`, "Post-auth configure
+/// [`crate::policy::Experiment::CONFIGURE`] (`docs/fit4-connection-flow.md`, "Post-auth configure
 /// experiment").
 pub const SET_TIME_COMMAND: u8 = 0x05;
 

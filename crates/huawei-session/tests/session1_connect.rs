@@ -521,7 +521,11 @@ async fn slow_link_still_reaches_an_authenticated_session() {
     .await
     .expect("reconnect over a chunked link");
     assert_eq!(session.pairing_intent_name(), "reconnect");
-    assert_eq!(session.account_report(), None);
+    assert_eq!(
+        session.account_report().map(|report| report.response),
+        Some(AccountResponse::ReceivedButUnclassified),
+        "the slow link still submits the account"
+    );
     assert!(watch.violations().is_empty());
     session.close().await;
 }
@@ -1007,8 +1011,8 @@ async fn the_main_device_switch_off_sends_no_declaration() {
     );
     assert_eq!(
         watch.served_commands(),
-        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37)],
-        "capability discovery only"
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x1a, 0x05)],
+        "capability discovery and the account submission only"
     );
     assert!(watch.violations().is_empty());
     session.close().await;
@@ -1031,10 +1035,11 @@ async fn the_main_device_declaration_follows_capability_discovery() {
             (0x01, 0x02),
             (0x01, 0x03),
             (0x01, 0x37),
+            (0x1a, 0x05),
             (0x01, 0x3f),
             (0x01, 0x3e),
         ],
-        "discovery, then reverse capabilities, then the main-device declaration"
+        "discovery, the account, then reverse capabilities, then the main-device declaration"
     );
     assert!(watch.violations().is_empty());
     session.close().await;
@@ -1051,7 +1056,13 @@ async fn a_watch_without_the_multi_device_bit_gets_no_set_up_device_status() {
     let mut session = result.expect("reconnect succeeds");
     assert_eq!(
         watch.served_commands(),
-        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x01, 0x3f),],
+        &[
+            (0x01, 0x02),
+            (0x01, 0x03),
+            (0x01, 0x37),
+            (0x1a, 0x05),
+            (0x01, 0x3f),
+        ],
         "bit 182 is set, bit 109 is not"
     );
     assert!(watch.violations().is_empty());
@@ -1070,7 +1081,13 @@ async fn a_watch_without_the_reverse_capabilities_bit_gets_no_reverse_capabiliti
     await_declaration(&watch).await;
     assert_eq!(
         watch.served_commands(),
-        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x01, 0x3e),],
+        &[
+            (0x01, 0x02),
+            (0x01, 0x03),
+            (0x01, 0x37),
+            (0x1a, 0x05),
+            (0x01, 0x3e),
+        ],
         "bit 109 is set, bit 182 is not"
     );
     assert!(watch.violations().is_empty());
@@ -1527,10 +1544,10 @@ where
     (result, watch)
 }
 
-/// With both switches off, the same watch gets capability discovery only: nothing changes by
-/// accident.
+/// With the init switch off, the watch gets capability discovery and the default account
+/// submission: nothing else changes by accident.
 #[tokio::test]
-async fn the_account_and_init_switches_off_send_no_new_frames() {
+async fn the_init_switch_off_sends_discovery_and_the_account_only() {
     let (result, watch) = connect_experiment(
         gb_init_config(Intent::Fetch(Area::Capabilities)),
         SessionIntent::Fetch(Area::Capabilities),
@@ -1540,47 +1557,55 @@ async fn the_account_and_init_switches_off_send_no_new_frames() {
     let mut session = result.expect("reconnect succeeds");
     assert_eq!(
         watch.served_commands(),
-        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37)],
-        "capability discovery only"
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x1a, 0x05)],
+        "capability discovery, then the account submission"
     );
+    assert!(watch.account_submitted());
     assert!(watch.violations().is_empty());
     session.close().await;
 }
 
-/// The account switch submits `1a/05` after capability discovery and before the intent's first
-/// command, on a read connection that would otherwise never send it.
+/// Every authenticated connection submits `1a/05` after capability discovery and before the
+/// intent's first command; that is what keeps the Fit 4 from cutting it at about 26 s
+/// (`docs/data/fit4-observed.md` quirk 8).
 #[tokio::test]
-async fn the_account_experiment_submits_the_account_after_discovery() {
+async fn the_account_is_submitted_by_default_after_discovery() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_account(true),
+        gb_init_config(Intent::Fetch(Area::Capabilities)),
         SessionIntent::Fetch(Area::Capabilities),
-        |options| options.with_experiment_account(true),
+        |options| options,
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
     assert_eq!(
         watch.served_commands(),
-        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x1a, 0x05),],
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37), (0x1a, 0x05)],
         "discovery, then the account command"
+    );
+    assert_eq!(
+        session.account_report().map(|report| report.response),
+        Some(AccountResponse::ReceivedButUnclassified)
     );
     assert!(watch.violations().is_empty());
     session.close().await;
 }
 
-/// The account switch is off unless asked: a read connection still never sends `1a/05`.
+/// The diagnostic switch turns the submission off; a read connection then sends discovery only.
 #[tokio::test]
-async fn the_account_experiment_is_off_by_default() {
+async fn the_account_submission_can_be_turned_off_for_diagnostics() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_account(true),
+        gb_init_config(Intent::Fetch(Area::Capabilities)),
         SessionIntent::Fetch(Area::Capabilities),
-        |options| options.with_experiment_account(false),
+        |options| options.with_submit_account(false),
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
-    assert!(
-        !watch.served_commands().contains(&(0x1a, 0x05)),
-        "the switch must be off when it is not set"
+    assert_eq!(
+        watch.served_commands(),
+        &[(0x01, 0x02), (0x01, 0x03), (0x01, 0x37)],
+        "no account command when the switch is off"
     );
+    assert_eq!(session.account_report(), None);
     session.close().await;
 }
 
@@ -1677,19 +1702,14 @@ async fn the_init_experiment_skips_the_steps_whose_gates_fail() {
     session.close().await;
 }
 
-/// With the account switch on too, the init queue does not submit the account twice.
+/// With the init queue on, the default submission stays the only account command: the chain does
+/// not send it twice.
 #[tokio::test]
-async fn the_init_experiment_uses_the_account_switchs_submission() {
+async fn the_init_experiment_uses_the_default_account_submission() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Fetch(Area::Capabilities))
-            .with_experiment_account(true)
-            .with_experiment_gb_init(true),
+        gb_init_config(Intent::Fetch(Area::Capabilities)).with_experiment_gb_init(true),
         SessionIntent::Fetch(Area::Capabilities),
-        |options| {
-            options
-                .with_experiment_account(true)
-                .with_experiment_gb_init(true)
-        },
+        |options| options.with_experiment_gb_init(true),
     )
     .await;
     let mut session = result.expect("reconnect succeeds");
@@ -1737,19 +1757,14 @@ async fn the_init_experiment_does_not_repeat_the_declaration() {
     session.close().await;
 }
 
-/// `pair` submits the account itself, so neither switch adds a second copy.
+/// `pair` submits the account itself, so neither the default submission nor the init switch adds
+/// a second copy.
 #[tokio::test]
 async fn the_init_experiment_leaves_the_pairs_account_submission_alone() {
     let (result, watch) = connect_experiment(
-        gb_init_config(Intent::Pair)
-            .with_experiment_account(true)
-            .with_experiment_gb_init(true),
+        gb_init_config(Intent::Pair).with_experiment_gb_init(true),
         SessionIntent::Pair(BindConsent::Confirmed),
-        |options| {
-            options
-                .with_experiment_account(true)
-                .with_experiment_gb_init(true)
-        },
+        |options| options.with_experiment_gb_init(true),
     )
     .await;
     let mut session = result.expect("pair succeeds");

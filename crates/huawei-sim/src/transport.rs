@@ -100,6 +100,12 @@ impl SimWatchHandle {
         self.lock().served_commands().to_vec()
     }
 
+    /// True when this connection received the `1a/05` account submission.
+    #[must_use]
+    pub fn account_submitted(&self) -> bool {
+        self.lock().account_submitted()
+    }
+
     /// Commands the policy refused; expected to stay empty.
     #[must_use]
     pub fn violations(&self) -> Vec<Violation> {
