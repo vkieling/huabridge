@@ -100,11 +100,19 @@ describe("syncStatusView", () => {
       label: "Syncing",
       tone: "busy",
       busy: true,
+      source: "live",
       context: "1 of 3 areas",
     });
     expect(status.progress?.done).toBe(1);
     expect(status.detail).toContain("Reading activity");
     expect(status.detail).toContain("1 of 3 areas");
+  });
+
+  it("reports a failed cancel without stopping the read's own status", () => {
+    const status = view({ busy: true, progress: progress(["done", "running"]), cancelError: "link closed" });
+
+    expect(status.label).toBe("Syncing");
+    expect(status.detail).toContain("Cancel failed: link closed");
   });
 
   it("says cancelling while the session is still closing", () => {
@@ -118,7 +126,9 @@ describe("syncStatusView", () => {
     expect(status.tone).toBe("busy");
     expect(status.busy).toBe(true);
     expect(status.context).toBe("1 of 2 areas");
-    expect(status.detail).toContain("Stopping the read");
+    expect(status.detail).toContain("Stopping the sync");
+    expect(status.detail).toContain("previously saved data is unchanged");
+    expect(status.detail).not.toContain("read stay saved");
   });
 
   it("keeps the final success after the dialog closes", () => {
@@ -127,6 +137,7 @@ describe("syncStatusView", () => {
     expect(status.label).toBe("Synced");
     expect(status.tone).toBe("ok");
     expect(status.busy).toBe(false);
+    expect(status.source).toBe("result");
     expect(status.context).toBe("just now");
     expect(status.detail).toContain("12 records");
   });
@@ -161,12 +172,17 @@ describe("syncStatusView", () => {
       areas: [area("done"), area("failed")],
       records: 4,
     });
+    const status = view({ run: cancelled });
 
     expect(syncRunOutcome(cancelled)).toBe("cancelled");
-    expect(view({ run: cancelled })).toMatchObject({
+    expect(status).toMatchObject({
       label: "Sync cancelled",
       tone: "warning",
+      source: "result",
     });
+    expect(status.detail).toContain("before the areas were saved");
+    expect(status.detail).toContain("previously saved data is unchanged");
+    expect(status.detail).not.toContain("4 records");
   });
 
   it("shows a thrown session error when no run came back", () => {
@@ -185,7 +201,11 @@ describe("syncStatusView", () => {
   });
 
   it("falls back to the saved last sync before the first run of this session", () => {
-    expect(view({ last: last() })).toMatchObject({ label: "Synced", context: "2 min ago" });
+    expect(view({ last: last() })).toMatchObject({
+      label: "Synced",
+      context: "2 min ago",
+      source: "history",
+    });
     expect(view({ last: last({ outcome: "partial", failedAreas: 2 }) })).toMatchObject({
       label: "Partly synced",
       tone: "warning",
@@ -207,6 +227,11 @@ describe("syncStatusView", () => {
   it("says no history without inventing a failed sync", () => {
     const status = view();
 
-    expect(status).toMatchObject({ label: "Not synced", tone: "idle", detail: "No sync history on this Mac yet." });
+    expect(status).toMatchObject({
+      label: "Not synced",
+      tone: "idle",
+      source: "none",
+      detail: "No sync history on this Mac yet.",
+    });
   });
 });

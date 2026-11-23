@@ -37,16 +37,19 @@ function progress(): SyncProgress {
   };
 }
 
-function render(sync = syncStatusView({
-  busy: false,
-  cancelling: false,
-  progress: null,
-  run: null,
-  error: null,
-  last: LINK.lastSync,
-  now: NOW,
-})): string {
-  return renderToStaticMarkup(<ConnectionPill link={LINK} now={NOW} sync={sync} />);
+function render(
+  sync = syncStatusView({
+    busy: false,
+    cancelling: false,
+    progress: null,
+    run: null,
+    error: null,
+    last: LINK.lastSync,
+    now: NOW,
+  }),
+  link: ConnectionSnapshot = LINK,
+): string {
+  return renderToStaticMarkup(<ConnectionPill link={link} now={NOW} sync={sync} />);
 }
 
 describe("ConnectionPill", () => {
@@ -58,6 +61,29 @@ describe("ConnectionPill", () => {
     expect(markup).toContain("Synced");
     expect(markup).toContain("2 min ago");
     expect(markup).toContain('role="status"');
+    // Saved history appears once, in the link tooltip; the sync span adds no second copy.
+    expect(markup.match(/synced 2 min ago/g)).toHaveLength(1);
+  });
+
+  it("does not turn no selection into 'Not synced'", () => {
+    const noWatch = { ...LINK, deviceId: null, deviceName: "No watch", batteryPercent: null };
+    const markup = render(
+      syncStatusView({
+        busy: false,
+        cancelling: false,
+        progress: null,
+        run: null,
+        error: null,
+        last: null,
+        now: NOW,
+      }),
+      noWatch,
+    );
+
+    expect(markup).toContain("No watch selected");
+    expect(markup).not.toContain("Not synced");
+    expect(markup).not.toContain("connection-sync");
+    expect(markup).not.toContain("connection-divider");
   });
 
   it("shows a running read with a stable area count and a live region", () => {

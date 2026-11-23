@@ -17,7 +17,10 @@ import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } f
 import { keys } from "../lib/keys";
 import { startWatchReadSession } from "../lib/refresh";
 import type { WatchReadSession } from "../lib/refresh";
+import { allAreasSettled, cancelControl, canCancelSync, syncAccepted } from "../lib/sync-cancel";
 import { claimSyncStart, releaseSyncStart } from "../lib/sync-guard";
+import { syncScope, valueForScope } from "../lib/sync-scope";
+import type { ScopedValue } from "../lib/sync-scope";
 import { syncStatusView } from "../lib/sync-status";
 import { useTheme } from "../lib/theme";
 import {
@@ -140,19 +143,30 @@ export default function AppShell() {
   const [navOpen, setNavOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [progress, setProgress] = useState<SyncProgress | null>(null);
-  const [run, setRun] = useState<SyncRun | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  // Terminal results are kept with the device and source that produced them; a selection change
+  // falls back to that selection's saved lastSync instead of showing another watch's run.
+  const [runResult, setRunResult] = useState<ScopedValue<SyncRun> | null>(null);
+  const [syncFailure, setSyncFailure] = useState<ScopedValue<string> | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   // The one authoritative busy state: set synchronously with the guard below and cleared only
   // after the run settled and its final refresh finished. It is deliberately not derived from the
   // link snapshot (a sync may run with the link idle) or from the dialog being open (a run can
   // continue in the background).
   const [syncBusy, setSyncBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  // Cancel is only offered once the backend has claimed its one-run slot (first progress event)
+  // and only until the command settles or every area is terminal.
+  const [backendAccepted, setBackendAccepted] = useState(false);
+  const [commandSettled, setCommandSettled] = useState(false);
+  const [cancelCommandSettled, setCancelCommandSettled] = useState(false);
   // State updates land on the next render; the refs make double clicks in one tick harmless and
-  // keep a second cancel from stacking while the first is already closing the session.
+  // keep the async cancel gate and a second cancel from reading stale state.
   const syncRef = useRef(false);
   const cancelRequestedRef = useRef(false);
   const cancellingRef = useRef(false);
+  const backendAcceptedRef = useRef(false);
+  const commandSettledRef = useRef(false);
+  const cancelCommandSettledRef = useRef(false);
 
   const connection = useQuery({
     queryKey: keys.connection,
@@ -181,16 +195,51 @@ export default function AppShell() {
     }
   }, [location.pathname, location.search, location.hash]);
 
-  useEffect(() => dataSource.onSyncProgress((next) => setProgress(next)), []);
+  useEffect(
+    () =>
+      dataSource.onSyncProgress((next) => {
+        setProgress(next);
+        // A progress line is the first evidence that this run owns the backend's one-sync slot;
+        // an earlier Cancel would return Ok without finding a run to stop.
+        if (syncRef.current && syncAccepted(next)) {
+          backendAcceptedRef.current = true;
+          setBackendAccepted(true);
+        }
+      }),
+    [],
+  );
 
   const link = connection.data;
   const now = dataSource.now();
+  const currentScope = syncScope(link?.deviceId, demoOn);
+  const currentScopeKey = currentScope
+    ? `${currentScope.demo ? "demo" : "live"}:${currentScope.deviceId}`
+    : "";
+  const run = valueForScope(runResult, currentScope);
+  const syncError = valueForScope(syncFailure, currentScope);
+  const resultScope = runResult?.scope ?? syncFailure?.scope ?? null;
+  const resultScopeKey = resultScope
+    ? `${resultScope.demo ? "demo" : "live"}:${resultScope.deviceId}`
+    : null;
+  // A finished result from another watch or the other data source must not keep its dialog open.
+  const dialogOpen =
+    syncOpen &&
+    (syncBusy || resultScopeKey === null || resultScopeKey === currentScopeKey);
+  const cancel = cancelControl({
+    busy: syncBusy,
+    accepted: backendAccepted,
+    commandSettled,
+    cancelling,
+    cancelCommandSettled,
+    allAreasSettled: allAreasSettled(progress),
+  });
   const syncStatus = syncStatusView({
     busy: syncBusy,
     cancelling,
     progress,
     run,
     error: syncError,
+    cancelError,
     last: link?.lastSync,
     now,
   });
@@ -204,47 +253,96 @@ export default function AppShell() {
         // No watch has been chosen yet; the Connect screen lists the paired devices and explains
         // the first read. Never fall back to a fixture id here.
         setSyncOpen(false);
-        setSyncError(null);
+        setSyncFailure(null);
         navigate("/connect");
         return;
       }
+      const activeScope = syncScope(request.deviceId, demoOn);
       cancelRequestedRef.current = false;
       cancellingRef.current = false;
+      backendAcceptedRef.current = false;
+      commandSettledRef.current = false;
+      cancelCommandSettledRef.current = false;
       setCancelling(false);
+      setBackendAccepted(false);
+      setCommandSettled(false);
+      setCancelCommandSettled(false);
+      setCancelError(null);
       setProgress(null);
-      setRun(null);
-      setSyncError(null);
+      setRunResult(null);
+      setSyncFailure(null);
       setSyncOpen(true);
       setSyncBusy(true);
       try {
         const result = await startSyncWithRefresh(request, {
           queryClient,
-          start: (next) => dataSource.startSync(next),
+          // Mark the command's own settle time: the helper may still be refreshing every screen
+          // afterwards, and Cancel must already be disabled by then.
+          start: async (next) => {
+            try {
+              return await dataSource.startSync(next);
+            } finally {
+              commandSettledRef.current = true;
+              setCommandSettled(true);
+            }
+          },
         });
-        setRun(result);
+        if (activeScope) setRunResult({ scope: activeScope, value: result });
       } catch (error) {
-        setSyncError(errorMessage(error));
+        if (activeScope) {
+          setSyncFailure({ scope: activeScope, value: errorMessage(error) });
+        }
       }
     } finally {
       // `startSyncWithRefresh` has already awaited the final refresh in its own `finally`.
       const closeAfterCancel = cancelRequestedRef.current;
       cancelRequestedRef.current = false;
       cancellingRef.current = false;
+      backendAcceptedRef.current = false;
       releaseSyncStart(syncRef);
       setSyncBusy(false);
       setCancelling(false);
+      setBackendAccepted(false);
+      setCancelCommandSettled(false);
       if (closeAfterCancel) setSyncOpen(false);
     }
   }
 
   function cancelSync() {
+    if (
+      !canCancelSync({
+        busy: syncRef.current,
+        accepted: backendAcceptedRef.current,
+        commandSettled: commandSettledRef.current,
+        cancelling: cancellingRef.current,
+        cancelCommandSettled: cancelCommandSettledRef.current,
+        allAreasSettled: allAreasSettled(progress),
+      })
+    ) {
+      return;
+    }
     // A cancel is a request, not the end of the run: the link and the final refresh still have to
     // close, so busy stays set until `startSync`'s `finally` above.
-    if (!syncRef.current || cancellingRef.current) return;
+    setCancelError(null);
     cancelRequestedRef.current = true;
     cancellingRef.current = true;
     setCancelling(true);
-    void dataSource.cancelSync().catch(() => undefined);
+    void dataSource
+      .cancelSync()
+      .then(() => {
+        // The signal was delivered. Keep saying "Cancelling" and keep the control disabled until
+        // the run closes; the command returning does not mean the session has torn down.
+        cancelCommandSettledRef.current = true;
+        setCancelCommandSettled(true);
+      })
+      .catch((error) => {
+        // The cancel did not take; let the user try once more in this run, and say why. Never
+        // retry on their behalf.
+        cancellingRef.current = false;
+        cancelRequestedRef.current = false;
+        setCancelling(false);
+        setCancelError(errorMessage(error));
+      });
   }
 
   const actions = useMemo<AppActions>(
@@ -386,13 +484,15 @@ export default function AppShell() {
       </Dialog.Root>
 
       <SyncDialog
-        open={syncOpen}
+        open={dialogOpen}
         onClose={() => setSyncOpen(false)}
         progress={progress}
         run={run}
         error={syncError}
         busy={syncBusy}
         cancelling={cancelling}
+        cancel={cancel}
+        cancelError={cancelError}
         onCancel={cancelSync}
       />
     </AppActionsContext.Provider>

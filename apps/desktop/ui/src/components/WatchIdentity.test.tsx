@@ -55,6 +55,8 @@ describe("WatchIdentity", () => {
     expect(markup).toContain("Illustration of a HUAWEI WATCH FIT 4");
     expect(markup).toContain("Paired · idle");
     expect(markup).toContain("synced");
+    // The saved sync is already in the link line; no second line repeats it.
+    expect(markup).not.toContain("device-sync");
   });
 
   it("uses the theme's current color only", () => {
@@ -87,6 +89,8 @@ describe("WatchIdentity", () => {
 
     expect(noSelection).toContain("No watch");
     expect(noSelection).toContain("No watch selected");
+    expect(noSelection).not.toContain("Not synced");
+    expect(noSelection).not.toContain("device-sync");
     expect(noSelection).toContain('data-model="generic"');
     expect(noSelection).not.toContain('data-model="watch-fit-4"');
   });

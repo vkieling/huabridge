@@ -21,6 +21,9 @@ export const CANCELLED_SYNC_NOTE = "The sync was cancelled between areas.";
 
 export type SyncTone = "idle" | "busy" | "ok" | "warning" | "error";
 
+/** Where the words come from: the live run, a terminal result, saved history, or nothing. */
+export type SyncStatusSource = "live" | "result" | "history" | "none";
+
 /** A completed area count, or null before the session lists its areas. */
 export interface SyncProgressSummary {
   done: number;
@@ -40,6 +43,8 @@ export interface SyncStatusView {
   tone: SyncTone;
   /** True from the accepted start through cancellation teardown. */
   busy: boolean;
+  /** Lets the shell avoid repeating saved history in a second line. */
+  source: SyncStatusSource;
   progress: SyncProgressSummary | null;
 }
 
@@ -49,6 +54,8 @@ export interface SyncStatusInput {
   progress: SyncProgress | null;
   run: SyncRun | null;
   error: string | null;
+  /** A failed cancel command; the run itself may still be reading. */
+  cancelError?: string | null;
   last: LastSyncStatus | null | undefined;
   now: string;
 }
@@ -104,6 +111,7 @@ function statusFromLast(last: LastSyncStatus, now: string): SyncStatusView {
     context: formatRelative(last.finishedAt, now),
     tone: OUTCOME_TONE[outcome],
     busy: false,
+    source: "history",
     progress: null,
   };
 }
@@ -112,12 +120,18 @@ function statusFromRun(run: SyncRun, now: string): SyncStatusView {
   const outcome = syncRunOutcome(run);
   const failedAreas = run.areas.filter((area) => area.state === "failed").length;
   const records = `${run.records} ${run.records === 1 ? "record" : "records"}`;
+  // A cancelled run does not persist the areas it read; do not imply they were saved.
+  const detail =
+    outcome === "cancelled"
+      ? "The sync was cancelled before the areas were saved; previously saved data is unchanged."
+      : `${lastSyncText({ finishedAt: run.finishedAt, outcome, failedAreas }, now)} · ${records}`;
   return {
     label: OUTCOME_LABEL[outcome],
-    detail: `${lastSyncText({ finishedAt: run.finishedAt, outcome, failedAreas }, now)} · ${records}`,
+    detail,
     context: formatRelative(run.finishedAt, now),
     tone: OUTCOME_TONE[outcome],
     busy: false,
+    source: "result",
     progress: null,
   };
 }
@@ -130,29 +144,31 @@ function statusFromRun(run: SyncRun, now: string): SyncStatusView {
  * questions.
  */
 export function syncStatusView(input: SyncStatusInput): SyncStatusView {
-  const { busy, cancelling, progress, run, error, last, now } = input;
+  const { busy, cancelling, progress, run, error, cancelError, last, now } = input;
 
   if (busy) {
     const summary = syncProgressSummary(progress);
     if (cancelling) {
       return {
         label: "Cancelling",
-        detail:
-          "Stopping the read between areas; the areas already read stay saved.",
+        detail: "Stopping the sync; previously saved data is unchanged.",
         context: summary?.text ?? null,
         tone: "busy",
         busy: true,
+        source: "live",
         progress: summary,
       };
     }
+    const stageDetail = progress
+      ? `${progress.stage} · ${summary?.text ?? "listing the areas"}`
+      : "Opening a session and reading the selected areas.";
     return {
       label: "Syncing",
-      detail: progress
-        ? `${progress.stage} · ${summary?.text ?? "listing the areas"}`
-        : "Opening a session and reading the selected areas.",
+      detail: cancelError ? `Cancel failed: ${cancelError}` : stageDetail,
       context: summary?.text ?? null,
       tone: "busy",
       busy: true,
+      source: "live",
       progress: summary,
     };
   }
@@ -165,6 +181,7 @@ export function syncStatusView(input: SyncStatusInput): SyncStatusView {
       context: null,
       tone: "error",
       busy: false,
+      source: "result",
       progress: null,
     };
   }
@@ -175,6 +192,7 @@ export function syncStatusView(input: SyncStatusInput): SyncStatusView {
     context: null,
     tone: "idle",
     busy: false,
+    source: "none",
     progress: null,
   };
 }

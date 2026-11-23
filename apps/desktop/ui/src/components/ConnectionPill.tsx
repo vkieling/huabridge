@@ -9,7 +9,11 @@
  */
 
 import type { ConnectionSnapshot } from "../data/types";
-import { connectionStatusDetail, connectionStatusLabel } from "../lib/connection";
+import {
+  connectionLinkDetail,
+  connectionStatusDetail,
+  connectionStatusLabel,
+} from "../lib/connection";
 import type { SyncStatusView } from "../lib/sync-status";
 import { IconRefresh } from "./icons";
 
@@ -24,8 +28,12 @@ export function ConnectionPill({
   sync: SyncStatusView;
 }) {
   const label = connectionStatusLabel(link);
-  const linkDetail = connectionStatusDetail(link, now);
-  const title = `${linkDetail} · ${sync.detail}`;
+  const linkDetail = connectionLinkDetail(link);
+  // No watch means no sync belonged to this pill. Saved history is already part of the link
+  // tooltip, so the sync span carries no second tooltip in that case.
+  const showSync = Boolean(link?.deviceId) && sync.source !== "none";
+  const showSyncTooltip = showSync && sync.source !== "history";
+  const title = showSyncTooltip ? linkDetail : connectionStatusDetail(link, now);
 
   return (
     <span className="connection-pill" title={title}>
@@ -34,24 +42,28 @@ export function ConnectionPill({
       {link?.batteryPercent !== null && link?.batteryPercent !== undefined ? (
         <b className="num">{link.batteryPercent}%</b>
       ) : null}
-      <span className="connection-divider" aria-hidden />
-      <span
-        className="connection-sync"
-        data-sync-state={sync.tone}
-        data-busy={sync.busy ? "true" : "false"}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        title={sync.detail}
-      >
-        {sync.busy ? <IconRefresh className="spin connection-sync-icon" /> : null}
-        <span className="connection-sync-label">{sync.label}</span>
-        {sync.progress ? (
-          <span className="connection-sync-count">
-            {sync.progress.done} of {sync.progress.total}
+      {showSync ? (
+        <>
+          <span className="connection-divider" aria-hidden />
+          <span
+            className="connection-sync"
+            data-sync-state={sync.tone}
+            data-busy={sync.busy ? "true" : "false"}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            title={showSyncTooltip ? sync.detail : undefined}
+          >
+            {sync.busy ? <IconRefresh className="spin connection-sync-icon" /> : null}
+            <span className="connection-sync-label">{sync.label}</span>
+            {sync.progress ? (
+              <span className="connection-sync-count">
+                {sync.progress.done} of {sync.progress.total}
+              </span>
+            ) : null}
           </span>
-        ) : null}
-      </span>
+        </>
+      ) : null}
     </span>
   );
 }
