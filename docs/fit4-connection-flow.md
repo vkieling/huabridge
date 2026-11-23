@@ -7,6 +7,27 @@ Observed on a HUAWEI WATCH FIT 4 from macOS in November 2026, cross-checked agai
 - Bluetooth Classic, RFCOMM. Huawei SDP service UUID `82FF3820-8411-400C-B85A-55BDB32CF060`.
 - The watch's RFCOMM channel was **16**.
 - macOS caches the watch's SDP records from pairing/connection (`IOBluetoothDevice.getServiceRecord(for:)`). The CLI uses the cached record first. A fresh `performSDPQuery` from this process never delivered its completion callback (see `investigation-2026-11.md`); it remains only as a fallback.
+- One connection is one `huawei-bt-helper` child process. It opens the channel, serves the connection and is terminated (and its exit awaited) when the connection closes; before a new open for the same device, the client closes any live helper it still holds for it. See "Helper lifetime" below.
+
+## Helper lifetime
+
+`fetch` opens one connection per area, so each area gets its own helper process. The rule is that no
+helper outlives its area, even when the area fails or times out:
+
+- the transport owns the child process; `close()` sends `close`, waits for the helper's `closed`
+  event, then kills the child and waits for its exit. Dropping a transport without `close` still
+  kills the child;
+- an `open` that the host gives up on is not left pending: the client terminates the helper, so the
+  Swift side cannot complete `openRFCOMMChannelAsync` later and install a channel nobody waits for.
+  The helper closes a channel whose open callback arrives after `HuaweiBluetoothSession.close()`
+  (`rfcommChannelOpenComplete`), and the engine closes a backend channel whose `open` threw;
+- before opening, if this process still holds a live helper for the same device, it is closed first.
+
+On 2026-11-23 (`bluetoothd` log) a helper from an earlier area of the same `fetch` run — kept alive
+until the CLI exited — sent `CBMsgIdPeerOpenRFCOMM` after the alarms area closed channel `0x10`,
+connected, and held the channel. Every later area's open then failed with
+`RFCOMM Channel connected: result: 0x38f`, about 13 s each. One helper per area, terminated on close,
+is the fix.
 
 ## Message sequence
 
@@ -24,6 +45,28 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
 Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`) or the rest of Gadgetbridge's init queue (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
+
+## Authentication-time pushes
+
+The watch can interleave unsolicited `37/01` (DataSync config) and `37/02` (DataSync event) pushes
+with steps 1–6, before the transaction key exists. It did so on the 2026-11-23 run once the host was
+known to the watch: four 107-byte `37/02` and two `37/01` (139 and 366 B) arrived between HiChain
+steps (quirk 14 in `docs/data/fit4-observed.md`). The pushes are sealed for a key this host does not
+hold yet, so they cannot be answered or verified.
+
+Gadgetbridge drops **every** asynchronous message until the secret key is set
+(`AsynchronousResponse.handleResponse`: "Ignore messages if the key isn't set yet"). The Rust channel
+does the same:
+
+- during link parameters, device status, negotiation and authentication, any message that does not
+  match the awaited reply is skipped and counted in `Channel::ignored_pushes`, under the same
+  64-message limit as any other unmatched message. A message whose frame does not decode is dropped
+  the same way and counted separately (`Channel::ignored_undecodable`); neither fails the stage;
+- after the key exists, a push that is an envelope the session cipher cannot open (or whose body
+  does not parse) is logged and skipped, never fatal, as Gadgetbridge drops an asynchronous packet
+  it cannot parse. An undecryptable *reply* to the host's own request stays fatal.
+
+The simulator models the shape with `SimConfig::with_auth_pushes` (`docs/sim.md`).
 
 ## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
 

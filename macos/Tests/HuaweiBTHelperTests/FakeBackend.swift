@@ -16,6 +16,8 @@ final class FakeBackend: BluetoothBackend {
     var scanResult: [HelperDevice] = []
     var servicesResult: [HelperService] = []
     var openResult: Result<Int, HelperBackendError> = .success(244)
+    /// Simulates IOBluetooth completing an open after the backend already reported a failure.
+    var openFailureLeavesChannelOpen = false
     var writeError: HelperBackendError?
     var readResults: [Result<Data?, HelperBackendError>] = []
 
@@ -61,6 +63,7 @@ final class FakeBackend: BluetoothBackend {
             isOpen = true
             return mtu
         case .failure(let error):
+            if openFailureLeavesChannelOpen { isOpen = true }
             throw error
         }
     }

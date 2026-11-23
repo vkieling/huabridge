@@ -193,19 +193,24 @@ impl Backend {
         let helper = SwiftHelper::spawn_resolved()
             .await
             .map_err(|error| helper_error(&error))?;
-        let discovery = helper.discovery();
-        let devices = discovery
+        let devices = helper
+            .discovery()
             .paired_devices()
             .await
-            .map_err(|error| helper_error(&error))?;
-        find_device(&devices, &self.address)
-            .and_then(|device| device.name.clone())
-            .ok_or_else(|| {
-                CliError::failure(
-                    "No macOS Bluetooth device object is available for this address. \
-                     Pair/discoverability may be required; this tool does not pair devices.",
-                )
-            })
+            .map_err(|error| helper_error(&error));
+        let name = devices.and_then(|devices| {
+            find_device(&devices, &self.address)
+                .and_then(|device| device.name.clone())
+                .ok_or_else(|| {
+                    CliError::failure(
+                        "No macOS Bluetooth device object is available for this address. \
+                         Pair/discoverability may be required; this tool does not pair devices.",
+                    )
+                })
+        });
+        // Discovery needs no channel, so the helper is done and must not linger.
+        helper.shutdown().await;
+        name
     }
 
     /// Devices already paired with this machine.
@@ -223,11 +228,13 @@ impl Backend {
                 let helper = SwiftHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
-                helper
+                let devices = helper
                     .discovery()
                     .paired_devices()
                     .await
-                    .map_err(|error| helper_error(&error))
+                    .map_err(|error| helper_error(&error));
+                helper.shutdown().await;
+                devices
             }
         }
     }
@@ -247,11 +254,13 @@ impl Backend {
                 let helper = SwiftHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
-                helper
+                let devices = helper
                     .discovery()
                     .scan(timeout)
                     .await
-                    .map_err(|error| helper_error(&error))
+                    .map_err(|error| helper_error(&error));
+                helper.shutdown().await;
+                devices
             }
         }
     }
@@ -271,11 +280,13 @@ impl Backend {
                 let helper = SwiftHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
-                helper
+                let services = helper
                     .discovery()
                     .services(&self.address)
                     .await
-                    .map_err(|error| helper_error(&error))
+                    .map_err(|error| helper_error(&error));
+                helper.shutdown().await;
+                services
             }
         }
     }
@@ -292,7 +303,9 @@ impl Backend {
                 let helper = SwiftHelper::spawn_resolved()
                     .await
                     .map_err(|error| helper_error(&error))?;
-                diagnose(&helper.discovery(), &self.address).await
+                let diagnosis = diagnose(&helper.discovery(), &self.address).await;
+                helper.shutdown().await;
+                diagnosis
             }
         }
     }
@@ -309,7 +322,9 @@ impl Backend {
         let helper = SwiftHelper::spawn_resolved()
             .await
             .map_err(|error| helper_error(&error))?;
-        let diagnosis = diagnose(&helper.discovery(), CONTROLLER_PROBE_ADDRESS).await?;
+        let diagnosis = diagnose(&helper.discovery(), CONTROLLER_PROBE_ADDRESS).await;
+        helper.shutdown().await;
+        let diagnosis = diagnosis?;
         let powered = diagnosis
             .get("controllerPowered")
             .and_then(Value::as_bool)
@@ -393,16 +408,13 @@ impl Backend {
         )
         .await
         .map_err(|error| CliError::failure(error.to_string()))?;
-        Ok(Connected {
-            session,
-            _helper: None,
-        })
+        Ok(Connected { session })
     }
 
     /// Opens one byte link without authenticating.
     ///
     /// `probe` is the only caller: it sends exactly one `01/01` request and closes the link. The
-    /// helper child process travels with the transport so it cannot die underneath it.
+    /// transport owns the helper child, so closing or dropping the link terminates it.
     ///
     /// # Errors
     ///
@@ -415,20 +427,20 @@ impl Backend {
                         .map_err(|error| CliError::failure(error.to_string()))?;
                 Ok(Link {
                     transport: huawei_transport::boxed(transport),
-                    _helper: None,
                 })
             }
             Kind::Live => {
                 let helper = SwiftHelper::spawn_resolved()
                     .await
                     .map_err(|error| CliError::failure(error.to_string()))?;
+                // The transport keeps the helper process alive; dropping the handle is enough and
+                // must not terminate the child now.
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
                     .await
                     .map_err(|error| CliError::failure(error.to_string()))?;
                 Ok(Link {
                     transport: huawei_transport::boxed(transport),
-                    _helper: Some(helper),
                 })
             }
         }
@@ -466,22 +478,17 @@ impl Backend {
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
                     connect_with(transport, profile, &self.store, account, options).await?;
-                Ok(Connected {
-                    session,
-                    _helper: None,
-                })
+                Ok(Connected { session })
             }
             Kind::Live => {
                 let helper = SwiftHelper::spawn_resolved().await?;
+                // The transport owns the child; it terminates it when the session closes.
                 let transport = helper
                     .open(OpenOptions::new(self.address.clone(), self.timeout))
                     .await?;
                 let session =
                     connect_with(transport, profile, &self.store, account, options).await?;
-                Ok(Connected {
-                    session,
-                    _helper: Some(helper),
-                })
+                Ok(Connected { session })
             }
         }
     }
@@ -510,24 +517,20 @@ impl Backend {
                 account,
                 device_name: self.device_name.clone(),
                 timeout: self.timeout,
-                _helpers: Vec::new(),
             })),
         }
     }
 }
 
-/// An authenticated session plus whatever keeps its transport alive.
+/// An authenticated session.
 pub struct Connected {
-    /// The authenticated session.
+    /// The authenticated session; its transport owns the link, including a live helper child.
     pub session: AuthenticatedSession,
-    /// The helper child process on the live path; dropping it closes the link.
-    pub(crate) _helper: Option<SwiftHelper>,
 }
 
-/// One pairing link: a boxed transport and, live, the helper process that owns it.
+/// One pairing link, boxed so `pair_recovering` can retry it.
 struct PairTransport {
     transport: DynTransport,
-    _helper: Option<SwiftHelper>,
 }
 
 impl Transport for PairTransport {
@@ -560,10 +563,11 @@ async fn open_pair_link(
         }
         Kind::Live => {
             let helper = SwiftHelper::spawn_resolved().await?;
+            // The transport keeps the child alive and terminates it on close; the handle is no
+            // longer needed once the channel is open.
             let transport = helper.open(OpenOptions::new(address, timeout)).await?;
             Ok(huawei_transport::boxed(PairTransport {
                 transport: huawei_transport::boxed(transport),
-                _helper: Some(helper),
             }))
         }
     }
@@ -610,12 +614,10 @@ impl PairConnect for CliPairConnect<'_> {
     }
 }
 
-/// One open byte link and the helper process that owns it, when there is one.
+/// One open byte link. The transport owns the link, including a live helper child.
 pub struct Link {
     /// The transport the channel frames over.
     pub transport: huawei_transport::DynTransport,
-    /// Kept alive for as long as the link is used.
-    pub(crate) _helper: Option<SwiftHelper>,
 }
 
 /// The per-area `SessionOpener` for either transport.
@@ -697,7 +699,7 @@ impl SessionOpener for SimOpener {
     }
 }
 
-/// One helper child process per area.
+/// One helper child process per area, owned by that area's transport.
 pub struct LiveOpener {
     profile: DeviceProfile,
     address: String,
@@ -706,8 +708,6 @@ pub struct LiveOpener {
     /// The watch name the main-device experiment's `01/3e` carries.
     device_name: String,
     timeout: Duration,
-    /// Kept alive so the transport's helper child process outlives each area read.
-    _helpers: Vec<SwiftHelper>,
 }
 
 impl SessionOpener for LiveOpener {
@@ -718,6 +718,8 @@ impl SessionOpener for LiveOpener {
         let helper = SwiftHelper::spawn_resolved()
             .await
             .map_err(ConnectError::Transport)?;
+        // `SwiftHelper::open` terminates the child when the open fails or times out, so a pending
+        // open can never be completed later by a helper that stayed alive.
         let transport = helper
             .open(OpenOptions::new(self.address.clone(), self.timeout))
             .await
@@ -734,8 +736,16 @@ impl SessionOpener for LiveOpener {
                 .with_overall_timeout(overall_timeout(self.timeout))
                 .with_request_spacing(LIVE_REQUEST_SPACING),
         )
-        .await?;
-        self._helpers.push(helper);
+        .await;
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                // The failed connection dropped its transport, which kills the child; awaiting the
+                // exit here keeps a failed area from leaving a process behind.
+                helper.shutdown().await;
+                return Err(error);
+            }
+        };
         Ok(session)
     }
 }

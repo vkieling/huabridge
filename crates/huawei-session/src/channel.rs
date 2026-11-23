@@ -257,6 +257,7 @@ pub struct Channel {
     allows_repeated_requests: bool,
     ignores_unhandled_pushes: bool,
     ignored_pushes: Vec<(u8, u8)>,
+    ignored_undecodable: usize,
     closed: bool,
     min_request_interval: Duration,
     last_send: Option<Instant>,
@@ -344,6 +345,7 @@ impl Channel {
             allows_repeated_requests: false,
             ignores_unhandled_pushes: false,
             ignored_pushes: Vec::new(),
+            ignored_undecodable: 0,
             closed: false,
             min_request_interval: Duration::ZERO,
             last_send: None,
@@ -458,6 +460,15 @@ impl Channel {
     /// [`Self::set_ignores_unhandled_pushes`], which only covers [`Self::request`].
     pub fn record_ignored_push(&mut self, service: u8, command: u8) {
         self.ignored_pushes.push((service, command));
+    }
+
+    /// Messages whose frames could not be decoded and were dropped before the session key existed.
+    ///
+    /// Such a message has no service/command, so it cannot go into [`Self::ignored_pushes`]. It is
+    /// counted towards the same skip limit.
+    #[must_use]
+    pub const fn ignored_undecodable(&self) -> usize {
+        self.ignored_undecodable
     }
 
     /// Sets the negotiated slice size.
@@ -621,7 +632,22 @@ impl Channel {
             return Ok(false);
         };
         let payload = if is_encrypted_envelope(&message.payload) {
-            envelope.open(&message.payload)?
+            match envelope.open(&message.payload) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    // A push the session cipher cannot open is not a reply. Gadgetbridge logs the
+                    // parse failure and drops the packet without ending the connection
+                    // (`AsynchronousResponse.handleResponse`), so the message falls through to the
+                    // ordinary push path instead of failing the stage.
+                    tracing::debug!(
+                        service = message.service,
+                        command = message.command,
+                        %error,
+                        "skipped an undecryptable push"
+                    );
+                    return Ok(false);
+                }
+            }
         } else {
             message.payload.clone()
         };
@@ -675,7 +701,21 @@ impl Channel {
             return Ok(false);
         };
         let payload = if is_encrypted_envelope(&message.payload) {
-            envelope.open(&message.payload)?
+            match envelope.open(&message.payload) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    // Same rule as the phone-info hook: an undecryptable push is dropped and
+                    // logged, never fatal. This is the `37/01` the watch sends before the host has
+                    // a key the watch agrees with (2026-11-23).
+                    tracing::debug!(
+                        service = message.service,
+                        command = message.command,
+                        %error,
+                        "skipped an undecryptable push"
+                    );
+                    return Ok(false);
+                }
+            }
         } else {
             message.payload.clone()
         };
@@ -775,10 +815,37 @@ impl Channel {
         let mut response: Option<Message> = None;
         let mut unmatched = 0_usize;
         while Instant::now() < deadline {
-            let messages = self.next_messages(deadline).await?;
+            let messages = match self.next_messages(deadline).await {
+                Ok(messages) => messages,
+                // Before the session key exists, a frame that does not decode is an asynchronous
+                // push the host has no key for yet. Gadgetbridge logs the parse failure, drops the
+                // packet and keeps the connection (`ResponseManager.handleData`), so the stage must
+                // not fail here. The reassembly state cannot be trusted after a bad frame, so it is
+                // dropped like Gadgetbridge's per-channel buffer.
+                Err(ChannelError::Frame(error)) if self.envelope.is_none() => {
+                    self.decoder = FrameDecoder::new();
+                    count_unmatched(&mut unmatched)?;
+                    self.ignored_undecodable = self.ignored_undecodable.saturating_add(1);
+                    tracing::debug!(%error, "skipped an undecodable message before the session key");
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             trace_received(&messages);
             for message in messages {
-                if message.service != request.service || message.command != request.command {
+                let expected =
+                    message.service == request.service && message.command == request.command;
+                if !expected && self.envelope.is_none() {
+                    // Gadgetbridge ignores **every** asynchronous message until the secret key is
+                    // set (`AsynchronousResponse.handleResponse`: "Ignore messages if the key isn't
+                    // set yet"); it does not parse, decrypt or answer them during the handshake.
+                    // The Fit 4 interleaves DataSync `37/01`/`37/02` pushes between HiChain steps
+                    // once it treats this host as its phone (2026-11-23).
+                    count_unmatched(&mut unmatched)?;
+                    self.record_ignored_push(message.service, message.command);
+                    continue;
+                }
+                if !expected {
                     // A watch-initiated request this session answers itself never counts as the
                     // awaited reply.
                     if self.answer_watch_request(&message, deadline).await? {
@@ -788,10 +855,7 @@ impl Channel {
                         continue;
                     }
                     if request.ignore_unsolicited || self.is_ignorable(&message) {
-                        unmatched += 1;
-                        if unmatched > MAX_UNMATCHED_MESSAGES {
-                            return Err(ChannelError::TooManyUnmatchedMessages);
-                        }
+                        count_unmatched(&mut unmatched)?;
                         continue;
                     }
                     return Err(ChannelError::UnexpectedMessage {
@@ -802,10 +866,7 @@ impl Channel {
                 if let Some(matcher) = request.matcher
                     && !matcher.matches(&message)?
                 {
-                    unmatched += 1;
-                    if unmatched > MAX_UNMATCHED_MESSAGES {
-                        return Err(ChannelError::TooManyUnmatchedMessages);
-                    }
+                    count_unmatched(&mut unmatched)?;
                     continue;
                 }
                 if response.is_some() {
@@ -938,6 +999,17 @@ fn trace_received(messages: &[Message]) {
     for message in messages {
         trace::emit(Direction::WatchToHost, message);
     }
+}
+
+/// Counts one skipped message and enforces [`MAX_UNMATCHED_MESSAGES`].
+///
+/// Port of the `discardedStaleResponses` guard in `HuaweiCommandSession.request`.
+fn count_unmatched(unmatched: &mut usize) -> Result<(), ChannelError> {
+    *unmatched += 1;
+    if *unmatched > MAX_UNMATCHED_MESSAGES {
+        return Err(ChannelError::TooManyUnmatchedMessages);
+    }
+    Ok(())
 }
 
 /// One request over the transaction-envelope channel.
@@ -1395,15 +1467,69 @@ mod tests {
         assert_eq!(response.expect("reply").payload, vec![0x01, 0x01, 0x02]);
     }
 
+    /// Before the session key exists, every asynchronous message is skipped, whatever its
+    /// service/command: Gadgetbridge's `AsynchronousResponse.handleResponse` returns immediately
+    /// while `getSecretKey()` is null. The Fit 4 sends `37/01`/`37/02` between HiChain steps once
+    /// it treats this host as its phone (2026-11-23).
     #[tokio::test]
-    async fn other_unexpected_messages_stop_the_session() {
+    async fn asynchronous_messages_before_the_session_key_are_skipped_and_counted() {
         let (transport, mut watch) = MemoryLink::pair();
         let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
         let responder = async move {
             let _ = watch.read().await.expect("request");
-            let stray = Message::new(0x01, 0x77, Vec::new());
-            for frame in encode_frames(&stray, 244).expect("encode") {
-                watch.write(&frame).await.expect("stray");
+            let mut bytes = Vec::new();
+            // A DataSync event, a DataSync config push (both sent by the Fit 4 at connect time)
+            // and a message no intent lists: all are ignored while no key exists.
+            for (service, command) in [(0x37, 0x02), (0x37, 0x01), (0x01, 0x77)] {
+                let push = Message::new(service, command, vec![0x7c, 0x01, 0x01]);
+                for frame in encode_frames(&push, 244).expect("encode push") {
+                    bytes.extend_from_slice(&frame);
+                }
+            }
+            let reply = Message::new(0x01, 0x01, vec![0x01, 0x01, 0x02]);
+            for frame in encode_frames(&reply, 244).expect("encode reply") {
+                bytes.extend_from_slice(&frame);
+            }
+            watch.write(&bytes).await.expect("batch");
+        };
+        let payload = link_request();
+        let (response, ()) = tokio::join!(
+            channel.request(Request::new(0x01, 0x01, &payload)),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x01, 0x01, 0x02]
+        );
+        assert_eq!(
+            channel.ignored_pushes(),
+            &[(0x37, 0x02), (0x37, 0x01), (0x01, 0x77)]
+        );
+        assert!(
+            !channel.is_closed(),
+            "auth-time pushes never fail the stage"
+        );
+    }
+
+    /// The skip limit still stops a watch that floods pushes before the key exists.
+    #[tokio::test]
+    async fn the_skip_limit_applies_before_the_session_key() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        let responder = async move {
+            let _ = watch.read().await.expect("request");
+            // Two batches keep each read under `MAX_MESSAGES_PER_READ`, so the per-request skip
+            // limit is what stops the channel.
+            for _ in 0..2 {
+                let mut bytes = Vec::new();
+                for _ in 0..40 {
+                    for frame in encode_frames(&Message::new(0x37, 0x02, vec![0x00]), 244)
+                        .expect("encode push")
+                    {
+                        bytes.extend_from_slice(&frame);
+                    }
+                }
+                watch.write(&bytes).await.expect("flood batch");
             }
         };
         let payload = link_request();
@@ -1413,12 +1539,82 @@ mod tests {
         );
         assert_eq!(
             response.map(|_| ()),
+            Err(ChannelError::TooManyUnmatchedMessages)
+        );
+        assert_eq!(channel.ignored_pushes().len(), MAX_UNMATCHED_MESSAGES);
+    }
+
+    /// A frame that does not decode before the key exists is dropped like Gadgetbridge drops a
+    /// packet it cannot parse, and the awaited reply still arrives.
+    #[tokio::test]
+    async fn an_undecodable_frame_before_the_session_key_does_not_fail_the_stage() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        let responder = async move {
+            let _ = watch.read().await.expect("request");
+            // A frame with a bad CRC, then the awaited reply in the next write.
+            let mut broken = link_request();
+            let last = broken.len() - 1;
+            broken[last] ^= 0xff;
+            watch.write(&broken).await.expect("broken frame");
+            let reply = Message::new(0x01, 0x01, vec![0x01, 0x01, 0x02]);
+            let mut bytes = Vec::new();
+            for frame in encode_frames(&reply, 244).expect("encode reply") {
+                bytes.extend_from_slice(&frame);
+            }
+            watch.write(&bytes).await.expect("reply");
+        };
+        let payload = link_request();
+        let (response, ()) = tokio::join!(
+            channel.request(Request::new(0x01, 0x01, &payload)),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x01, 0x01, 0x02]
+        );
+        assert_eq!(channel.ignored_undecodable(), 1);
+        assert!(channel.ignored_pushes().is_empty());
+    }
+
+    /// A session with the cipher set, for the rules that only apply after the key exists.
+    fn encrypted_pair_channel(transport: MemoryLink) -> EncryptedChannel {
+        let wire = Channel::new(transport, Duration::from_secs(1), Intent::Pair);
+        EncryptedChannel::new(
+            wire,
+            vec![0x42_u8; 32],
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel")
+    }
+
+    #[tokio::test]
+    async fn other_unexpected_messages_stop_the_session_after_the_key_exists() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = encrypted_pair_channel(transport);
+        let responder = async move {
+            let _ = watch.read().await.expect("request");
+            let stray = Message::new(0x01, 0x77, Vec::new());
+            for frame in encode_frames(&stray, 244).expect("encode") {
+                watch.write(&frame).await.expect("stray");
+            }
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x01, &[])),
+            responder
+        );
+        assert_eq!(
+            response,
             Err(ChannelError::UnexpectedMessage {
                 service: 0x01,
                 command: 0x77
             })
         );
-        assert!(channel.is_closed());
+        assert!(channel.wire().is_closed());
     }
 
     /// A link whose peer accepts the write and then ends without answering.
@@ -1748,6 +1944,109 @@ mod tests {
         );
         // The three copies were the same request, so the trace's copy count is 3.
         assert_eq!(channel.wire().datasync_request_copies(), vec![3]);
+    }
+
+    /// A `37/01` the session cipher cannot open is a push, not a reply: it is logged and skipped,
+    /// and the awaited reply still arrives. This is the shape the watch sent during the 2026-11-23
+    /// `device` area, where the push was sealed for a key this host did not hold.
+    #[tokio::test]
+    async fn an_undecryptable_datasync_push_is_skipped_after_the_key_exists() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let (mut channel, key) = encrypted_device_channel(transport);
+        let responder = async move {
+            let _ = watch.read().await.expect("host request");
+            // Sealed with another key, so the session cipher fails to open it.
+            let foreign = {
+                let mut cipher =
+                    EnvelopeCipher::new(vec![0x24_u8; 32], 0x01, 0x04, 0).expect("foreign cipher");
+                cipher
+                    .seal(
+                        &config_request("example.source", "example.sink", 900_000_001, 2, &[]),
+                        &SeededRandom::from_u64(3),
+                    )
+                    .expect("seal foreign push")
+            };
+            let mut bytes = Vec::new();
+            for frame in encode_frames(&Message::new(0x37, 0x01, foreign), 244).expect("encode") {
+                bytes.extend_from_slice(&frame);
+            }
+            // The awaited reply, sealed with the session key.
+            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("session cipher");
+            let sealed = cipher
+                .seal(&[0x03, 0x01, 0xaa], &SeededRandom::from_u64(11))
+                .expect("seal reply");
+            for frame in encode_frames(&Message::new(0x01, 0x07, sealed), 244).expect("encode") {
+                bytes.extend_from_slice(&frame);
+            }
+            watch.write(&bytes).await.expect("batch");
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
+        );
+        assert!(!channel.wire().is_closed(), "the push is never fatal");
+        // The push was skipped, not answered: no `37/01` reply reached the watch.
+        assert_eq!(channel.wire().datasync_request_copies(), Vec::<u32>::new());
+    }
+
+    /// The same rule for the `01/10` phone-info hook under the main-device experiment: an
+    /// undecryptable request is skipped instead of failing the stage.
+    #[tokio::test]
+    async fn an_undecryptable_phone_info_is_skipped_after_the_key_exists() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut wire = Channel::new(
+            transport,
+            Duration::from_secs(1),
+            Intent::Fetch(huawei_proto::policy::Area::Device),
+        );
+        wire.set_experiment(policy::Experiment::MAIN_DEVICE);
+        wire.set_ignores_unhandled_pushes(true);
+        let key = vec![0x42_u8; 32];
+        let mut channel = EncryptedChannel::new(
+            wire,
+            key.clone(),
+            0x01,
+            0x04,
+            0,
+            Arc::new(SeededRandom::from_u64(7)),
+            Duration::from_secs(1),
+        )
+        .expect("encrypted channel");
+
+        let responder = async move {
+            let _ = watch.read().await.expect("host request");
+            let foreign = {
+                let mut cipher =
+                    EnvelopeCipher::new(vec![0x24_u8; 32], 0x01, 0x04, 0).expect("foreign cipher");
+                cipher
+                    .seal(&[0x08, 0x00], &SeededRandom::from_u64(3))
+                    .expect("seal foreign request")
+            };
+            let mut bytes = Vec::new();
+            for frame in encode_frames(&Message::new(0x01, 0x10, foreign), 244).expect("encode") {
+                bytes.extend_from_slice(&frame);
+            }
+            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("session cipher");
+            let sealed = cipher
+                .seal(&[0x03, 0x01, 0xaa], &SeededRandom::from_u64(11))
+                .expect("seal reply");
+            for frame in encode_frames(&Message::new(0x01, 0x07, sealed), 244).expect("encode") {
+                bytes.extend_from_slice(&frame);
+            }
+            watch.write(&bytes).await.expect("batch");
+        };
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
+            responder
+        );
+        assert_eq!(
+            response.expect("the awaited reply").payload,
+            vec![0x03, 0x01, 0xaa]
+        );
     }
 
     #[tokio::test]

@@ -106,6 +106,12 @@ impl SimWatchHandle {
         self.lock().account_submitted()
     }
 
+    /// DataSync pushes this connection sent with its handshake replies.
+    #[must_use]
+    pub fn auth_pushes_sent(&self) -> u32 {
+        self.lock().auth_pushes_sent()
+    }
+
     /// Commands the policy refused; expected to stay empty.
     #[must_use]
     pub fn violations(&self) -> Vec<Violation> {

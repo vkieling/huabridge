@@ -71,6 +71,26 @@ In-process tests can also inject unsolicited `37/01` pushes into a music upload 
 between chunks, before `25/09`, while the host waits) or `with_upload_push_flood` (more than the
 skip limit). Both are off by default, so exported fixtures are unchanged.
 
+### Authentication pushes (`SimConfig::with_auth_pushes`)
+
+`SimConfig::with_auth_pushes(AuthPushes)` models the watch that sends DataSync pushes before the
+session key exists (`docs/data/fit4-observed.md` quirk 14). It is off by default.
+
+- **Where.** Every handshake reply batch (link parameters, device status, negotiation and each
+  HiChain step) carries the configured number of `37/01` and `37/02` pushes. They are appended before
+  the sim opens its own envelope, so they are pre-key for the client as well.
+- **Shape.** Each push is a well-formed transaction envelope (`7c` marker `01`, a 12-byte IV and
+  synthetic ciphertext) that no client key can open, with roughly the live sizes (96 and 128 bytes
+  of ciphertext). The bytes are deterministic and fake; the real pushes were sealed for the phone's
+  key and their body was never captured.
+- **Counts.** `AuthPushes::FIT4` sends one copy of each per step, the 2026-11-23 shape;
+  `AuthPushes::FLOOD` sends 70 `37/01` copies per batch, more than a client may skip, so the session
+  must stop with `TooManyUnmatchedMessages` instead of reading pushes for ever.
+- **Observation.** `SimWatch::auth_pushes_sent()` / `SimWatchHandle::auth_pushes_sent()` report how
+  many pushes the connection sent, so a test can prove they really were on the wire.
+
+Nothing here changes the fixture export while the option is off (`SimConfig::default()`).
+
 ### Main-device model (`SimConfig::with_main_device`)
 
 `SimConfig::with_main_device(MainDeviceModel)` models the main-device experiment

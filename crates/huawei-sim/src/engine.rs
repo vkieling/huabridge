@@ -435,6 +435,64 @@ impl UploadCarry {
     }
 }
 
+/// The unsolicited DataSync pushes a watch interleaves with its handshake replies.
+///
+/// The Fit 4 starts sending `37/01`/`37/02` from the connection start once it treats this host as
+/// its phone, before the session key exists (`docs/data/fit4-observed.md` quirk 14). The pushes are
+/// sealed for a key the host does not hold yet, so they can only be recognised by their envelope
+/// marker and skipped. Off by default, so every other scenario and the fixture export stay
+/// byte-identical.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthPushes {
+    /// `37/01` DataSync config copies in every handshake reply batch.
+    pub config: u32,
+    /// `37/02` DataSync event copies in every handshake reply batch.
+    pub event: u32,
+}
+
+impl AuthPushes {
+    /// One copy of each push per handshake step, the shape the 2026-11-23 run saw.
+    pub const FIT4: Self = Self {
+        config: 1,
+        event: 1,
+    };
+
+    /// A flood: more pushes per batch than a client may skip, so the session must stop safely.
+    pub const FLOOD: Self = Self {
+        config: 70,
+        event: 0,
+    };
+}
+
+/// Builds one encrypted-looking DataSync push.
+///
+/// The body is a well-formed transaction envelope (`7c` marker `01`, a 12-byte IV, ciphertext) whose
+/// ciphertext no client key can open. The bytes are synthetic and deterministic: the real pushes
+/// were sealed for the watch's phone key and their body was never captured.
+fn auth_push_payload(command: u8, seed: u64) -> Vec<u8> {
+    let length = if command == DATASYNC_EVENT_COMMAND {
+        96
+    } else {
+        128
+    };
+    let ciphertext: Vec<u8> = (0..length)
+        .map(|index| {
+            let mixed = seed
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                .wrapping_add(u64::try_from(index).unwrap_or(0));
+            (mixed >> 8) as u8
+        })
+        .collect();
+    let iv: Vec<u8> = (0..12_u8)
+        .map(|index| index.wrapping_add(command))
+        .collect();
+    Tlv::encode(&[
+        TlvField::new(0x7c, vec![0x01]),
+        TlvField::new(0x7d, iv),
+        TlvField::new(0x7e, ciphertext),
+    ])
+}
+
 /// How a virtual watch resumes an upload, and where it keeps the bytes between connections.
 #[derive(Debug, Clone)]
 pub struct UploadResume {
@@ -573,6 +631,11 @@ pub struct SimConfig {
     /// Models the Fit 4 ignoring a request it does not implement (Gadgetbridge's init chain moves
     /// on after `initTimeout`). `None` answers everything, the default.
     pub ignore_command: Option<(u8, u8)>,
+    /// Unsolicited `37/01`/`37/02` pushes injected into every handshake reply batch.
+    ///
+    /// Models the watch that sends DataSync pushes before the session key exists
+    /// (`docs/data/fit4-observed.md` quirk 14). `None` sends none, the default.
+    pub auth_pushes: Option<AuthPushes>,
 }
 
 impl Default for SimConfig {
@@ -595,6 +658,7 @@ impl Default for SimConfig {
             experiment_gb_init: false,
             session_limit: None,
             ignore_command: None,
+            auth_pushes: None,
         }
     }
 }
@@ -620,6 +684,7 @@ impl std::fmt::Debug for SimConfig {
             .field("experiment_gb_init", &self.experiment_gb_init)
             .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
+            .field("auth_pushes", &self.auth_pushes)
             .finish()
     }
 }
@@ -697,6 +762,14 @@ impl SimConfig {
     #[must_use]
     pub fn without_answer(mut self, service: u8, command: u8) -> Self {
         self.ignore_command = Some((service, command));
+        self
+    }
+
+    /// Injects `37/01`/`37/02` pushes into every handshake reply batch (see
+    /// [`SimConfig::auth_pushes`]).
+    #[must_use]
+    pub fn with_auth_pushes(mut self, pushes: AuthPushes) -> Self {
+        self.auth_pushes = Some(pushes);
         self
     }
 
@@ -844,6 +917,9 @@ pub struct SimWatch {
     datasync_answers: Vec<DataSyncAnswer>,
     /// True once this connection received the `1a/05` account submission.
     account_submitted: bool,
+    /// DataSync pushes sent with the handshake replies, for the tests that arm
+    /// [`SimConfig::auth_pushes`].
+    auth_pushes_sent: u32,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -936,6 +1012,7 @@ impl SimWatch {
             datasync,
             datasync_answers: Vec::new(),
             account_submitted: false,
+            auth_pushes_sent: 0,
         }
     }
 
@@ -1036,6 +1113,14 @@ impl SimWatch {
     #[must_use]
     pub fn account_submitted(&self) -> bool {
         self.account_submitted
+    }
+
+    /// DataSync pushes this connection sent with its handshake replies.
+    ///
+    /// Zero unless the test armed [`SimConfig::auth_pushes`].
+    #[must_use]
+    pub fn auth_pushes_sent(&self) -> u32 {
+        self.auth_pushes_sent
     }
 
     /// Post-authentication commands the engine answered, in arrival order.
@@ -1221,16 +1306,43 @@ impl SimWatch {
 
     /// The HiChain classic handshake.
     fn dispatch_auth(&mut self, request: &Message) -> Result<Batch, EngineError> {
-        let replies = self.peer.handle(request)?;
+        let mut replies = self.peer.handle(request)?;
         // The link reply fixes the slice size every later reply is framed at.
         if request.command == crate::auth::LINK_PARAMETERS {
             self.slice_size = self.config.link_parameters.slice_size;
         }
+        // The pushes travel with the step reply, before the session key exists on the host side.
+        replies.extend(self.auth_push_batch());
         self.open_envelope()?;
         Ok(Batch {
             messages: replies,
             close: false,
         })
+    }
+
+    /// The DataSync pushes this virtual watch interleaves with its handshake replies.
+    fn auth_push_batch(&mut self) -> Vec<Message> {
+        let Some(pushes) = self.config.auth_pushes else {
+            return Vec::new();
+        };
+        let mut messages = Vec::new();
+        for (command, count) in [
+            (DATASYNC_CONFIG_COMMAND, pushes.config),
+            (DATASYNC_EVENT_COMMAND, pushes.event),
+        ] {
+            for copy in 0..count {
+                let seed = 0x5eed_f17a_u64
+                    .wrapping_add(u64::from(self.auth_pushes_sent))
+                    .wrapping_add(u64::from(copy));
+                messages.push(Message::new(
+                    DATASYNC_SERVICE,
+                    command,
+                    auth_push_payload(command, seed),
+                ));
+                self.auth_pushes_sent = self.auth_pushes_sent.saturating_add(1);
+            }
+        }
+        messages
     }
 
     /// Opens the transaction envelope once the peer has a session credential.

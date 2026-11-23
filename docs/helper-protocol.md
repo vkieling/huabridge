@@ -13,6 +13,9 @@ simulator.
 - The helper writes **nothing else** to stdout.
 - stderr carries only error codes, never addresses or bytes.
 - One open channel at a time. stdin EOF closes the channel and exits with status 0.
+- One helper serves one connection. The client terminates the process after `close`, and also when
+  an `open` it gave up on could still complete: the helper must not keep an RFCOMM channel for a
+  session nobody waits for (see `docs/fit4-connection-flow.md`, "Helper lifetime").
 
 ## Handshake and results
 

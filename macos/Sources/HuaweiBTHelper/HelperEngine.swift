@@ -101,7 +101,7 @@ final class HelperEngine {
                 fail(request.id, .busy)
                 return
             }
-            run(request.id) {
+            do {
                 let mtu = try backend.open(
                     address: address,
                     serviceUUIDBytes: serviceUUIDBytes,
@@ -109,7 +109,15 @@ final class HelperEngine {
                     timeout: timeout
                 )
                 isOpen = true
-                return ["mtu": mtu]
+                succeed(request.id, payload: ["mtu": mtu])
+            } catch {
+                // An open that failed (a deadline in particular) may still have connected the
+                // channel. Close it now so the process does not hold RFCOMM for a session the host
+                // has given up on; a late IOBluetooth callback closes its own channel as well
+                // (`HuaweiBluetoothSession.rfcommChannelOpenComplete`).
+                if backend.isOpen { backend.close() }
+                isOpen = false
+                fail(request.id, failure(for: error))
             }
 
         case let .write(data):

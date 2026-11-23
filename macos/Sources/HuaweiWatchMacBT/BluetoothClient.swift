@@ -434,6 +434,15 @@ public final class HuaweiBluetoothSession: NSObject {
     }
 
     @objc func rfcommChannelOpenComplete(_ channel: IOBluetoothRFCOMMChannel, status: IOReturn) {
+        // The host can give up on an open (the helper's deadline, a timeout on the client side, or
+        // a close) while IOBluetooth still completes it. A late completion must not install a
+        // channel on a session nobody waits for: close it at once so this process never holds
+        // RFCOMM for an abandoned open. On 2026-11-23 a stray helper did exactly that, and every
+        // later open failed with `RFCOMM Channel connected: result: 0x38f`.
+        guard !isClosed else {
+            if channel.isOpen() { _ = channel.close() }
+            return
+        }
         self.channel = channel
         channelOpenStatus = status
         channelOpenCompleted = true
