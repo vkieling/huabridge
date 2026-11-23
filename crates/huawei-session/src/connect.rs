@@ -308,9 +308,11 @@ pub enum ConnectError {
     CredentialRequired,
     /// A reconnect used a verified credential the watch no longer accepts.
     ///
-    /// The stored record is left untouched; `pair` backs it up and starts a first bind.
+    /// Two live causes: the watch was reset or re-paired, or Huawei Health on the phone reconnected
+    /// and the watch dropped this Mac's token (`docs/fit4-connection-flow.md`, credential
+    /// lifecycle). The stored record is left untouched; `pair` backs it up and starts a first bind.
     #[error(
-        "The watch no longer accepts this computer's stored pairing (it was probably reset or re-paired). Run `huawei-fit pair --confirm-same-account-pair`; it backs up the old record and pairs again."
+        "The watch no longer accepts this computer's stored pairing (it was probably reset, or Huawei Health on your phone reconnected). Run `huawei-fit pair --confirm-same-account-pair`; it backs up the old record and pairs again."
     )]
     StoredCredentialRejected {
         /// Stage that rejected the credential.
@@ -641,11 +643,12 @@ pub trait PairConnect {
 
 /// Pairs once, recovering from a watch that no longer accepts the stored credential.
 ///
-/// The first attempt runs the normal confirmed `pair`. Only when it fails with exactly the
-/// classic HiChain peer-proof mismatch **and** a verified credential is still stored does this
-/// back up the store, retire the verified and pending records for this watch, close the failed
-/// link (by dropping its transport) and open one fresh transport for a first bind. A second
-/// failure is returned as-is; there is never a third attempt. The backup stays either way.
+/// The first attempt runs the normal confirmed `pair`. Only when it fails with one of the two
+/// classic HiChain stale-pairing signatures ([`is_stale_pairing_rejection`]) **and** a verified
+/// credential is still stored does this back up the store, retire the verified and pending records
+/// for this watch, close the failed link (by dropping its transport) and open one fresh transport
+/// for a first bind. A second failure is returned as-is; there is never a third attempt. The backup
+/// stays either way.
 ///
 /// The caller owns both link creation and option building, because `ConnectOptions` borrows the
 /// progress sink for the lifetime of one attempt; boxing the attempt keeps those borrows out of
@@ -706,11 +709,25 @@ where
     attempt.connect(open().await?, &mut *progress).await
 }
 
-/// True for the exact classic HiChain peer-proof mismatch a forgotten token produces.
+/// True for the classic HiChain signatures a watch with a forgotten token produces.
+///
+/// Two signatures are known, both with a verified credential stored for this watch:
+///
+/// - [`ClassicError::PeerProofRejected`], a later op-2 step (the 2026-11-22 stale pairing);
+/// - [`ClassicError::PeerRefused`] at step 1 (the 2026-11-23 stale pairing: after Huawei Health on
+///   the phone reconnected, the Fit 4 refused the first op-2 step with `errorCode` `-1`).
+///
+/// The step-1 rule is narrow because a verified credential always selects `Reconnect`, i.e. op 2;
+/// an op-1 first bind has no verified credential and is excluded by the credential check the
+/// callers apply before treating a rejection as stale.
 fn is_stale_pairing_rejection(error: &ConnectError) -> bool {
     matches!(
         error,
         ConnectError::Authentication(AuthError::Classic(ClassicError::PeerProofRejected))
+            | ConnectError::Authentication(AuthError::Classic(ClassicError::PeerRefused {
+                step: 1,
+                ..
+            }))
     )
 }
 
@@ -779,9 +796,9 @@ pub async fn connect_with<T: Transport + 'static>(
 /// Maps a verified credential the watch rejected to [`ConnectError::StoredCredentialRejected`].
 ///
 /// All three conditions must hold: the run did not ask for `pair`, a verified (persistent)
-/// credential is still stored for this watch, and the failure is exactly the classic HiChain peer
-/// proof mismatch a forgotten token produces. Timeouts, transport errors, other auth errors and a
-/// pending-only credential keep their own variant.
+/// credential is still stored for this watch, and the failure is one of the classic HiChain
+/// stale-pairing signatures ([`is_stale_pairing_rejection`]). Timeouts, transport errors, other
+/// auth errors and a pending-only credential keep their own variant.
 fn stored_credential_rejection(
     intent: SessionIntent,
     store: &dyn CredentialStore,
@@ -792,10 +809,7 @@ fn stored_credential_rejection(
     if matches!(intent, SessionIntent::Pair(_)) {
         return error;
     }
-    if !matches!(
-        error,
-        ConnectError::Authentication(AuthError::Classic(ClassicError::PeerProofRejected))
-    ) {
+    if !is_stale_pairing_rejection(&error) {
         return error;
     }
     let lifecycle = CredentialLifecycle::new(store);
@@ -1737,5 +1751,171 @@ impl std::fmt::Debug for AuthenticatedSession {
             .field("capabilities", &self.capabilities)
             .field("account_report", &self.account_report)
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod stale_pairing_tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::credentials::CredentialError;
+
+    const ACCOUNT: &str = "12345678901234567890";
+    const ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
+
+    /// Minimal in-memory store: the classifiers only read the credential slots.
+    type RecordKey = (String, Option<String>);
+
+    #[derive(Default)]
+    struct Records(Mutex<HashMap<RecordKey, Vec<u8>>>);
+
+    impl CredentialStore for Records {
+        fn read(
+            &self,
+            slot: crate::credentials::CredentialSlot,
+            device_address: Option<&str>,
+        ) -> Result<Option<Vec<u8>>, CredentialError> {
+            Ok(self
+                .0
+                .lock()
+                .expect("records")
+                .get(&(slot.as_str().to_owned(), device_address.map(str::to_owned)))
+                .cloned())
+        }
+
+        fn write(
+            &self,
+            slot: crate::credentials::CredentialSlot,
+            device_address: Option<&str>,
+            value: &[u8],
+        ) -> Result<(), CredentialError> {
+            self.0.lock().expect("records").insert(
+                (slot.as_str().to_owned(), device_address.map(str::to_owned)),
+                value.to_vec(),
+            );
+            Ok(())
+        }
+
+        fn delete(
+            &self,
+            slot: crate::credentials::CredentialSlot,
+            device_address: Option<&str>,
+        ) -> Result<(), CredentialError> {
+            self.0
+                .lock()
+                .expect("records")
+                .remove(&(slot.as_str().to_owned(), device_address.map(str::to_owned)));
+            Ok(())
+        }
+
+        fn backup(&self, _label: &str) -> Result<Option<String>, CredentialError> {
+            Ok(None)
+        }
+    }
+
+    fn fit4_mode() -> AuthenticationMode {
+        AuthenticationMode {
+            path: AuthPath::HiChain,
+            support_type: 4,
+            authentication_mode: 4,
+        }
+    }
+
+    /// A store with a verified classic HiChain credential for `ADDRESS`.
+    fn verified_store() -> Records {
+        let store = Records::default();
+        let lifecycle = CredentialLifecycle::new(&store);
+        lifecycle
+            .begin_registration(
+                &AuthToken::new(vec![0x11; 32]),
+                ACCOUNT,
+                Some(ADDRESS),
+                Some(&fit4_mode()),
+            )
+            .expect("register");
+        lifecycle
+            .promote_pending(
+                ACCOUNT,
+                Some(ADDRESS),
+                PromotionEvidence::ClassicHiChainBindProofsVerified,
+            )
+            .expect("promote");
+        store
+    }
+
+    fn account() -> Account {
+        Account::new(ACCOUNT).expect("valid account")
+    }
+
+    fn refused(step: u8) -> ConnectError {
+        ConnectError::Authentication(AuthError::Classic(ClassicError::PeerRefused {
+            step,
+            code: -1,
+            reason: None,
+        }))
+    }
+
+    #[test]
+    fn a_step_one_refusal_with_a_verified_credential_is_stale() {
+        let store = verified_store();
+        let error = stored_credential_rejection(
+            SessionIntent::Fetch(Area::Capabilities),
+            &store,
+            &account(),
+            Some(ADDRESS),
+            refused(1),
+        );
+        assert_eq!(
+            error,
+            ConnectError::StoredCredentialRejected {
+                stage: ConnectStage::Authenticating
+            }
+        );
+        assert!(is_stale_pairing_rejection(&refused(1)));
+        assert!(is_stale_pairing_rejection(&ConnectError::Authentication(
+            AuthError::Classic(ClassicError::PeerProofRejected)
+        )));
+    }
+
+    #[test]
+    fn a_later_step_refusal_is_never_stale() {
+        assert!(!is_stale_pairing_rejection(&refused(2)));
+        let store = verified_store();
+        let error = stored_credential_rejection(
+            SessionIntent::Fetch(Area::Capabilities),
+            &store,
+            &account(),
+            Some(ADDRESS),
+            refused(2),
+        );
+        assert_eq!(error, refused(2), "a later step keeps its own error");
+    }
+
+    #[test]
+    fn a_step_one_refusal_without_a_verified_credential_is_never_stale() {
+        let store = Records::default();
+        let error = stored_credential_rejection(
+            SessionIntent::Fetch(Area::Capabilities),
+            &store,
+            &account(),
+            Some(ADDRESS),
+            refused(1),
+        );
+        assert_eq!(error, refused(1));
+    }
+
+    #[test]
+    fn a_pair_attempt_keeps_its_own_error() {
+        let store = verified_store();
+        let error = stored_credential_rejection(
+            SessionIntent::Pair(BindConsent::Confirmed),
+            &store,
+            &account(),
+            Some(ADDRESS),
+            refused(1),
+        );
+        assert_eq!(error, refused(1));
     }
 }

@@ -745,6 +745,194 @@ async fn a_stale_verified_token_is_a_typed_rejection_on_fetch() {
     assert!(watch.violations().is_empty());
 }
 
+/// Live 2026-11-23: after the phone reconnected, the watch answered the first op-2 step with
+/// `errorCode` -1. A read must report a stale pairing, not a malformed reply, and leave the store.
+#[tokio::test]
+async fn a_step_one_refusal_on_fetch_is_a_stored_credential_rejection() {
+    let (transport, watch) = simulator(Scenario::ForgottenStep1, Intent::Fetch(Area::Capabilities));
+    let store = store_with_verified();
+    CredentialLifecycle::new(&store)
+        .save_client_identity(&client_identity(), Some(SIM_ADDRESS))
+        .expect("save identity");
+    let before = store.snapshot();
+    let error = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::Fetch(Area::Capabilities)),
+    )
+    .await
+    .expect_err("the watch refused the first op-2 step");
+
+    assert_eq!(
+        error,
+        ConnectError::StoredCredentialRejected {
+            stage: ConnectStage::Authenticating
+        }
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("Huawei Health on your phone reconnected"),
+        "{error}"
+    );
+    // A read never repairs the store: same bytes, no backup, credential still verified.
+    assert_eq!(store.snapshot(), before);
+    assert!(store.backups().is_empty());
+    // The virtual watch forgot the token, as the live one did.
+    assert_eq!(watch.state(), PeerState::Unbound);
+    assert!(watch.violations().is_empty());
+}
+
+/// The new signature recovers exactly like the peer-proof one: back up, retire, one first bind.
+#[tokio::test]
+async fn pair_recovers_from_a_step_one_refusal() {
+    let store = store_with_verified();
+    CredentialLifecycle::new(&store)
+        .save_client_identity(&client_identity(), Some(SIM_ADDRESS))
+        .expect("save identity");
+    let handles = Arc::new(Mutex::new(Vec::<SimWatchHandle>::new()));
+    let opens = Arc::new(AtomicU32::new(0));
+    let handles_for_open = Arc::clone(&handles);
+    let opens_for_open = Arc::clone(&opens);
+    let mut open = move || {
+        let attempt = opens_for_open.fetch_add(1, Ordering::SeqCst) + 1;
+        let scenario = if attempt == 1 {
+            Scenario::ForgottenStep1
+        } else {
+            Scenario::FirstBind
+        };
+        let handles = Arc::clone(&handles_for_open);
+        async move {
+            let (transport, handle) =
+                SimTransport::start(SimConfig::for_scenario(scenario).with_intent(Intent::Pair))?;
+            handles.lock().expect("handles").push(handle);
+            Ok(huawei_transport::boxed(transport))
+        }
+    };
+    let profile = DeviceProfile::watch_fit_4();
+    let account = account();
+    let mut progress = Vec::new();
+    let mut notices = Vec::new();
+    let mut attempt = TestPairConnect {
+        profile: &profile,
+        store: &store,
+        account: &account,
+    };
+    let mut announce = |message: &str| notices.push(message.to_owned());
+
+    let mut session = pair_recovering(
+        &mut open,
+        &store,
+        &account,
+        Some(SIM_ADDRESS),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
+    )
+    .await
+    .expect("the one rebind succeeds");
+
+    assert_eq!(opens.load(Ordering::SeqCst), 2, "never a third attempt");
+    assert_eq!(store.backups(), vec!["stale".to_owned()]);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("backing up the old record"));
+    assert_eq!(session.pairing_intent_name(), "firstBind");
+    assert!(watch_is_bound(&handles, 1));
+    assert_eq!(
+        handles.lock().expect("handles")[0].state(),
+        PeerState::Unbound,
+        "the first watch refused and forgot the token"
+    );
+
+    let lifecycle = CredentialLifecycle::new(&store);
+    let verified = lifecycle
+        .verified_credential(ACCOUNT, Some(SIM_ADDRESS))
+        .expect("verified")
+        .expect("a new verified credential");
+    assert_ne!(verified, AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()));
+    assert_eq!(verified.as_bytes().len(), 32);
+    assert!(
+        lifecycle
+            .pending_credential(ACCOUNT, Some(SIM_ADDRESS))
+            .expect("pending")
+            .is_none()
+    );
+    assert_eq!(
+        lifecycle
+            .client_identity(Some(SIM_ADDRESS))
+            .expect("identity"),
+        Some(client_identity()),
+        "the recovery keeps the client identity"
+    );
+    session.close().await;
+}
+
+/// Without a verified credential the same refusal is not a stale pairing: nothing is backed up.
+#[tokio::test]
+async fn a_step_one_refusal_with_a_pending_credential_is_not_stale() {
+    let store = store_with_pending();
+    let before = store
+        .read(CredentialSlot::PendingAuthCredential, Some(SIM_ADDRESS))
+        .expect("read pending");
+    let opens = Arc::new(AtomicU32::new(0));
+    let opens_for_open = Arc::clone(&opens);
+    let mut open = move || {
+        opens_for_open.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let (transport, _watch) = SimTransport::start(
+                SimConfig::for_scenario(Scenario::ForgottenStep1).with_intent(Intent::Pair),
+            )?;
+            Ok(huawei_transport::boxed(transport))
+        }
+    };
+    let profile = DeviceProfile::watch_fit_4();
+    let account = account();
+    let mut progress = Vec::new();
+    let mut attempt = TestPairConnect {
+        profile: &profile,
+        store: &store,
+        account: &account,
+    };
+    let mut announce = |_message: &str| {};
+
+    let error = pair_recovering(
+        &mut open,
+        &store,
+        &account,
+        Some(SIM_ADDRESS),
+        &mut progress,
+        &mut attempt,
+        &mut announce,
+    )
+    .await
+    .expect_err("the watch refused the pending token");
+
+    assert_eq!(
+        error,
+        ConnectError::Authentication(huawei_session::connect::AuthError::Classic(
+            huawei_proto::auth::hichain_classic::ClassicError::PeerRefused {
+                step: 1,
+                code: -1,
+                reason: None,
+            }
+        ))
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        1,
+        "pending-only never retries"
+    );
+    assert!(store.backups().is_empty());
+    assert_eq!(
+        store
+            .read(CredentialSlot::PendingAuthCredential, Some(SIM_ADDRESS))
+            .expect("read pending"),
+        before
+    );
+}
+
 #[tokio::test]
 async fn pair_backs_up_and_rebinds_a_watch_that_forgot_the_token() {
     let store = store_with_stale_verified_token();
