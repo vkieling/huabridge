@@ -40,7 +40,7 @@ use huawei_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
     TRU_SLEEP_RECORD_COUNT,
 };
-use huawei_sim::engine::SimConfig;
+use huawei_sim::engine::{MainDeviceModel, SimConfig};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_sim::{Scenario, SimDataset as ReexportedDataset};
 use huawei_transport::{Transport, TransportError};
@@ -372,6 +372,8 @@ struct SimOpener {
     timeout: Duration,
     drop_first_files_link: bool,
     experiment_configure: bool,
+    experiment_main_device: bool,
+    main_device: Option<MainDeviceModel>,
 }
 
 impl SimOpener {
@@ -387,12 +389,26 @@ impl SimOpener {
             timeout: Duration::from_secs(5),
             drop_first_files_link: false,
             experiment_configure: false,
+            experiment_main_device: false,
+            main_device: None,
         }
     }
 
     /// Runs the approved post-auth configure experiment on every connection.
     fn with_experiment_configure(mut self, configure: bool) -> Self {
         self.experiment_configure = configure;
+        self
+    }
+
+    /// Runs the approved main-device declaration experiment on every connection.
+    fn with_experiment_main_device(mut self, main_device: bool) -> Self {
+        self.experiment_main_device = main_device;
+        self
+    }
+
+    /// Arms the simulator's main-device model: bits 109/182 and the `01/3f`/`01/3e` policy rows.
+    fn with_main_device(mut self, model: MainDeviceModel) -> Self {
+        self.main_device = Some(model);
         self
     }
 
@@ -438,12 +454,13 @@ impl SessionOpener for SimOpener {
         } else {
             self.scenario
         };
-        let (transport, watch) = SimTransport::start(
-            SimConfig::for_scenario(scenario)
-                .with_intent(Intent::Fetch(area))
-                .with_experiment_configure(self.experiment_configure),
-        )
-        .expect("start the virtual watch");
+        let mut config = SimConfig::for_scenario(scenario)
+            .with_intent(Intent::Fetch(area))
+            .with_experiment_configure(self.experiment_configure);
+        if let Some(model) = self.main_device {
+            config = config.with_main_device(model);
+        }
+        let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
         self.handles.push(watch);
         self.opened.push(area);
         let poison = if self.poison.is_some_and(|(target, _)| target == area) {
@@ -461,7 +478,8 @@ impl SessionOpener for SimOpener {
             ConnectOptions::new(SessionIntent::Fetch(area), clock())
                 .with_device_address(SIM_ADDRESS)
                 .with_timeout(self.timeout)
-                .with_experiment_configure(self.experiment_configure),
+                .with_experiment_configure(self.experiment_configure)
+                .with_experiment_main_device(self.experiment_main_device),
         )
         .await
     }
@@ -1534,6 +1552,78 @@ async fn a_session_refusal_on_the_dictionary_init_stays_resumable() {
         "the refusal must be retried on a fresh connection"
     );
     assert_no_violations(&opener);
+}
+
+/// The approved main-device experiment on `fetch`: the two declarations follow capability
+/// discovery, precede the area's first command, and the area is still read.
+#[tokio::test]
+async fn the_main_device_declaration_runs_before_the_area_commands() {
+    let mut opener = SimOpener::new(Scenario::Default)
+        .with_main_device(MainDeviceModel::FIT4)
+        .with_experiment_main_device(true);
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity],
+        &options(window(30, 200)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert!(
+        report.area(Area::Activity).is_some_and(AreaOutcome::is_ok),
+        "the area must still be read with the experiment on"
+    );
+    assert_no_violations(&opener);
+    for handle in &opener.handles {
+        let served = handle.served_commands();
+        let declaration = handle
+            .main_device_declaration()
+            .expect("the declaration reached the watch");
+        assert_eq!(declaration.relationship, 1);
+        let reverse = served
+            .iter()
+            .position(|command| *command == (0x01, 0x3f))
+            .unwrap_or_else(|| panic!("01/3f missing: {served:?}"));
+        let declare = served
+            .iter()
+            .position(|command| *command == (0x01, 0x3e))
+            .unwrap_or_else(|| panic!("01/3e missing: {served:?}"));
+        let area = served
+            .iter()
+            .position(|command| *command == (0x07, 0x03))
+            .expect("the activity read starts with 07/03");
+        assert!(
+            served[..reverse].contains(&(0x01, 0x37)),
+            "discovery first: {served:?}"
+        );
+        assert!(reverse < declare, "reverse capabilities come first");
+        assert!(declare < area, "the declaration precedes the area read");
+    }
+
+    // Switch off: the same watch receives neither declaration.
+    let mut plain = SimOpener::new(Scenario::Default).with_main_device(MainDeviceModel::FIT4);
+    let baseline = fetch_areas(
+        &mut plain,
+        &[Area::Activity],
+        &options(window(30, 200)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert!(
+        baseline
+            .area(Area::Activity)
+            .is_some_and(AreaOutcome::is_ok)
+    );
+    assert_no_violations(&plain);
+    for handle in &plain.handles {
+        let served = handle.served_commands();
+        for step in [(0x01, 0x3f), (0x01, 0x3e)] {
+            assert!(
+                !served.contains(&step),
+                "switch off sent {step:?}: {served:?}"
+            );
+        }
+    }
 }
 
 /// The approved post-auth configure experiment, from `docs/fit4-connection-flow.md`.

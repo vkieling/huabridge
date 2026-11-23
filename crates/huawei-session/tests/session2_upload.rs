@@ -32,7 +32,8 @@ use huawei_session::music_upload::{
     UploadStage, UploadStep, upload_music,
 };
 use huawei_sim::engine::{
-    SimConfig, UploadCarry, UploadCutoff, UploadPushPoint, UploadResume, UploadResumeMode,
+    MainDeviceModel, SimConfig, UploadCarry, UploadCutoff, UploadPushPoint, UploadResume,
+    UploadResumeMode,
 };
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_transport::{Transport, TransportError};
@@ -168,6 +169,10 @@ struct SimSessions {
     stall_after_a_chunk: bool,
     /// Runs the approved post-auth configure experiment on every connection.
     experiment_configure: bool,
+    /// Runs the approved main-device declaration experiment on every connection.
+    experiment_main_device: bool,
+    /// Arms the simulator's main-device model on every virtual watch.
+    main_device: Option<MainDeviceModel>,
 }
 
 impl SimSessions {
@@ -180,12 +185,27 @@ impl SimSessions {
             session: None,
             stall_after_a_chunk: false,
             experiment_configure: false,
+            experiment_main_device: false,
+            main_device: None,
         }
     }
 
     /// Runs the post-auth configure experiment on every upload connection.
     fn with_experiment_configure(mut self, configure: bool) -> Self {
         self.experiment_configure = configure;
+        self
+    }
+
+    /// Runs the main-device declaration experiment on every upload connection.
+    fn with_experiment_main_device(mut self, main_device: bool) -> Self {
+        self.experiment_main_device = main_device;
+        self
+    }
+
+    /// Arms the simulator's main-device model, so the watch advertises bits 109/182 and can end an
+    /// undeclared upload at the model's window.
+    fn with_main_device(mut self, model: MainDeviceModel) -> Self {
+        self.main_device = Some(model);
         self
     }
 
@@ -207,11 +227,13 @@ impl UploadSessions for SimSessions {
     }
 
     async fn connect(&mut self) -> Result<(), ConnectError> {
-        let config = if self.experiment_configure {
-            self.config.clone().with_experiment_configure(true)
-        } else {
-            self.config.clone()
-        };
+        let mut config = self.config.clone();
+        if self.experiment_configure {
+            config = config.with_experiment_configure(true);
+        }
+        if let Some(model) = self.main_device {
+            config = config.with_main_device(model);
+        }
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         let session = if self.stall_after_a_chunk {
             connect_with(
@@ -219,7 +241,9 @@ impl UploadSessions for SimSessions {
                 &DeviceProfile::watch_fit_4(),
                 &self.store,
                 &self.account,
-                upload_connect_options().with_experiment_configure(self.experiment_configure),
+                upload_connect_options()
+                    .with_experiment_configure(self.experiment_configure)
+                    .with_experiment_main_device(self.experiment_main_device),
             )
             .await?
         } else {
@@ -228,7 +252,9 @@ impl UploadSessions for SimSessions {
                 &DeviceProfile::watch_fit_4(),
                 &self.store,
                 &self.account,
-                upload_connect_options().with_experiment_configure(self.experiment_configure),
+                upload_connect_options()
+                    .with_experiment_configure(self.experiment_configure)
+                    .with_experiment_main_device(self.experiment_main_device),
             )
             .await?
         };
@@ -868,6 +894,138 @@ async fn the_upload_carry_keeps_the_partial_file_across_connections() {
         None,
         "a finished upload clears the kept bytes"
     );
+}
+
+/// The approved main-device experiment on an upload connection.
+///
+/// Gadgetbridge declares the host the watch's main device after capability discovery
+/// (`01/3f` reverse capabilities, then `01/3e` set-up device status with relationship `1`), and
+/// the Fit 4 advertises both gates. The declaration must precede the upload's own `28/02` and the
+/// upload must still finish, byte for byte, on one connection.
+#[tokio::test]
+async fn the_main_device_declaration_precedes_the_upload_commands() {
+    let file = track();
+    let metadata = metadata();
+    let mut sessions = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_main_device(MainDeviceModel::FIT4)
+    .with_experiment_main_device(true);
+    sessions.connect().await.expect("first connection");
+    let mut events = Vec::new();
+    let outcome = upload_music(
+        &mut sessions,
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+        &mut |progress| events.push(progress),
+    )
+    .await
+    .expect("the upload still finishes with the declaration");
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(outcome.connections, 1);
+    assert_eq!(
+        events.last().map(|event| event.stage),
+        Some(UploadStage::Complete)
+    );
+
+    let watch = sessions.last_watch();
+    assert!(
+        watch.violations().is_empty(),
+        "the declaration must not trip the policy: {:?}",
+        watch.violations()
+    );
+    assert_eq!(
+        watch
+            .main_device_declaration()
+            .map(|declaration| declaration.relationship),
+        Some(1)
+    );
+    assert_eq!(
+        watch.uploaded_music().map(|upload| upload.bytes.clone()),
+        Some(file.clone())
+    );
+
+    let served = watch.served_commands();
+    let reverse = served
+        .iter()
+        .position(|command| *command == (0x01, 0x3f))
+        .unwrap_or_else(|| panic!("01/3f missing: {served:?}"));
+    let declaration = served
+        .iter()
+        .position(|command| *command == (0x01, 0x3e))
+        .unwrap_or_else(|| panic!("01/3e missing: {served:?}"));
+    let file_info = served
+        .iter()
+        .position(|command| *command == (0x28, 0x02))
+        .expect("the upload announces the file");
+    assert!(reverse < declaration, "reverse capabilities come first");
+    assert!(declaration < file_info, "28/02 must follow the declaration");
+    assert!(
+        served[..reverse].contains(&(0x01, 0x37)),
+        "capability discovery must precede the declaration: {served:?}"
+    );
+}
+
+/// With the declaration and a virtual 26 s window, the file still fits one connection; without
+/// the declaration the same watch ends the connection at the window, like the Fit 4 does.
+#[tokio::test]
+async fn the_main_device_declaration_keeps_an_upload_inside_one_connection() {
+    let file = track();
+    let metadata = metadata();
+    let window = MainDeviceModel::FIT4.with_upload_window(4_096);
+
+    let mut declared = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_main_device(window)
+    .with_experiment_main_device(true);
+    declared.connect().await.expect("first connection");
+    let outcome = upload_music(
+        &mut declared,
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+        &mut |_progress| {},
+    )
+    .await
+    .expect("the declared host completes the upload");
+    assert_eq!(outcome.connections, 1);
+    assert_eq!(outcome.bytes_sent, file.len() as u64);
+    assert_eq!(
+        declared
+            .last_watch()
+            .main_device_declaration()
+            .map(|d| d.relationship),
+        Some(1)
+    );
+    assert!(declared.last_watch().violations().is_empty());
+
+    let mut undeclared = SimSessions::new(
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic),
+    )
+    .with_main_device(window);
+    undeclared.connect().await.expect("first connection");
+    let error = upload_music(
+        &mut undeclared,
+        &UploadOptions::new(),
+        &file,
+        &metadata,
+        &mut |_progress| {},
+    )
+    .await
+    .expect_err("the undeclared host is cut at the window");
+    match error {
+        MusicUploadError::Cut(status) => {
+            assert!(
+                status.sent >= 4_096 && status.sent < file.len() as u64,
+                "cut after the window, before the file finished: {status:?}"
+            );
+        }
+        other => panic!("expected the cut-off error, got {other:?}"),
+    }
+    assert!(undeclared.last_watch().main_device_declaration().is_none());
+    assert!(undeclared.last_watch().violations().is_empty());
 }
 
 /// The approved post-auth configure experiment runs on an upload connection too.
