@@ -20,7 +20,7 @@ use huawei_proto::codec::encoding::WatchError;
 use huawei_proto::crypto::primitives::AuthToken;
 use huawei_proto::frame::{FrameDecoder, encode as encode_frames};
 use huawei_proto::message::Message;
-use huawei_proto::policy::{Area, Intent};
+use huawei_proto::policy::{Area, DataSyncReply, Intent};
 use huawei_proto::tlv::{Tlv, TlvField};
 use huawei_session::account::Account;
 use huawei_session::clock::Clock;
@@ -40,7 +40,7 @@ use huawei_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
     TRU_SLEEP_RECORD_COUNT,
 };
-use huawei_sim::engine::{MainDeviceModel, SimConfig};
+use huawei_sim::engine::{DataSyncConfigModel, MainDeviceModel, SimConfig};
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huawei_sim::{Scenario, SimDataset as ReexportedDataset};
 use huawei_transport::{Transport, TransportError};
@@ -374,6 +374,8 @@ struct SimOpener {
     experiment_configure: bool,
     experiment_main_device: bool,
     main_device: Option<MainDeviceModel>,
+    experiment_datasync_reply: DataSyncReply,
+    datasync_config: Option<DataSyncConfigModel>,
 }
 
 impl SimOpener {
@@ -391,6 +393,8 @@ impl SimOpener {
             experiment_configure: false,
             experiment_main_device: false,
             main_device: None,
+            experiment_datasync_reply: DataSyncReply::Off,
+            datasync_config: None,
         }
     }
 
@@ -409,6 +413,18 @@ impl SimOpener {
     /// Arms the simulator's main-device model: bits 109/182 and the `01/3f`/`01/3e` policy rows.
     fn with_main_device(mut self, model: MainDeviceModel) -> Self {
         self.main_device = Some(model);
+        self
+    }
+
+    /// Runs the approved DataSync config reply on every connection.
+    fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
+        self.experiment_datasync_reply = reply;
+        self
+    }
+
+    /// Arms the simulator's repeated `37/01` config request on every connection.
+    fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
+        self.datasync_config = Some(model);
         self
     }
 
@@ -460,6 +476,9 @@ impl SessionOpener for SimOpener {
         if let Some(model) = self.main_device {
             config = config.with_main_device(model);
         }
+        if let Some(model) = self.datasync_config {
+            config = config.with_datasync_config(model);
+        }
         let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
         self.handles.push(watch);
         self.opened.push(area);
@@ -479,7 +498,8 @@ impl SessionOpener for SimOpener {
                 .with_device_address(SIM_ADDRESS)
                 .with_timeout(self.timeout)
                 .with_experiment_configure(self.experiment_configure)
-                .with_experiment_main_device(self.experiment_main_device),
+                .with_experiment_main_device(self.experiment_main_device)
+                .with_experiment_datasync_reply(self.experiment_datasync_reply),
         )
         .await
     }
@@ -1707,4 +1727,98 @@ async fn the_configure_experiment_sends_three_commands_before_capability_discove
             );
         }
     }
+}
+
+/// The watch's repeated `37/01` config request, answered, keeps a long read on one connection.
+///
+/// The virtual watch sends three copies at served-command 3, 4 and 5 and closes the connection
+/// one command after the third when none was answered (`docs/data/fit4-observed.md` quirk 13). The
+/// workouts area needs more commands than that, so with the reply experiment off the read fails and
+/// with it on the same read finishes on the first connection.
+#[tokio::test]
+async fn the_datasync_reply_keeps_a_long_fetch_on_one_connection() {
+    let opts = options(window(7, 2_000));
+
+    let mut plain = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut plain,
+        &[Area::Workouts],
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert!(
+        baseline
+            .area(Area::Workouts)
+            .is_some_and(AreaOutcome::is_ok),
+        "the baseline read must finish"
+    );
+
+    let mut answered = SimOpener::new(Scenario::Default)
+        .with_datasync_config(DataSyncConfigModel::at([3, 4, 5], 1))
+        .with_experiment_datasync_reply(DataSyncReply::Ack);
+    let report = fetch_areas(
+        &mut answered,
+        &[Area::Workouts],
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_json(&report, Area::Workouts),
+        area_json(&baseline, Area::Workouts),
+        "the answered read must return the same data"
+    );
+    assert_eq!(
+        opened_for(&answered, Area::Workouts),
+        1,
+        "one connection must be enough"
+    );
+    let watch = answered.handles.first().expect("one watch");
+    assert!(
+        !watch.datasync_answers().is_empty(),
+        "the host answered the config request"
+    );
+    assert_no_violations(&answered);
+}
+
+/// The same watch without the experiment keeps cutting the read, which then needs many
+/// connections (fetch resumes at the next item; an upload cannot).
+#[tokio::test]
+async fn without_the_datasync_reply_a_long_fetch_needs_many_connections() {
+    let mut opener = SimOpener::new(Scenario::Default)
+        .with_datasync_config(DataSyncConfigModel::at([3, 4, 5], 1));
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Workouts],
+        &options(window(7, 2_000)),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    // The data still arrives, but only because every cut is resumed on a fresh connection.
+    let opened = opened_for(&opener, Area::Workouts);
+    assert!(
+        report.area(Area::Workouts).is_some_and(AreaOutcome::is_ok),
+        "the resumed read must still finish, got {:?}",
+        report.area(Area::Workouts)
+    );
+    assert!(
+        opened > 1,
+        "the unanswered copies must cut at least one connection, opened={opened}"
+    );
+    for handle in &opener.handles {
+        assert!(
+            handle.datasync_answers().is_empty(),
+            "the switch is off, so the host never answers"
+        );
+    }
+    assert!(
+        opener
+            .handles
+            .iter()
+            .any(huawei_sim::transport::SimWatchHandle::is_closed),
+        "at least one connection was cut by the watch"
+    );
 }

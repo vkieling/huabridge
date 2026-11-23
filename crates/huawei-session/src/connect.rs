@@ -2171,4 +2171,21 @@ mod stale_pairing_tests {
         );
         assert_eq!(error, refused(1));
     }
+
+    #[test]
+    fn an_explicit_datasync_reply_option_wins_over_the_environment() {
+        // The CLI passes no option and reads the environment; tests and the desktop pass one.
+        assert_eq!(
+            effective_datasync_reply(Some(DataSyncReply::Ack)),
+            DataSyncReply::Ack
+        );
+        assert_eq!(
+            effective_datasync_reply(Some(DataSyncReply::Off)),
+            DataSyncReply::Off
+        );
+        assert_eq!(
+            effective_datasync_reply(Some(DataSyncReply::Gadgetbridge)),
+            DataSyncReply::Gadgetbridge
+        );
+    }
 }
