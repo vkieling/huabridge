@@ -67,8 +67,6 @@ const ACCOUNT_COMMAND: u8 = 0x05;
 const UPLOAD_SERVICE: u8 = 0x28;
 /// `28/02` file info.
 const FILE_INFO: u8 = 0x02;
-/// `28/03` file hash.
-const FILE_HASH: u8 = 0x03;
 /// `28/05` next-chunk request.
 const NEXT_CHUNK: u8 = 0x05;
 /// `28/06` chunk payload.
@@ -513,6 +511,40 @@ impl UploadResume {
     }
 }
 
+/// When a virtual watch asks for the uploaded track's title and artist (`25/09`).
+///
+/// The 2026-11-23 live upload completed its transfer, and the host closed the connection right
+/// after acknowledging `28/07`; **no `25/09` ever arrived** and the watch stored the file under its
+/// own UUID name with that name as title and no artist (`docs/data/music-upload.md`, "Track
+/// metadata"). Gadgetbridge answers a `25/09` at any point because its connection stays open and
+/// its music manager keeps `currentMusicInfo` after the file upload state is cleared, so both
+/// orders are possible; the model starts with the observed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MusicMetadataTiming {
+    /// After the host acknowledged the completed file (`28/07`), the live default.
+    #[default]
+    AfterCompletion,
+    /// Between the file hash (`28/03`) and the upload consult (`28/04`).
+    BeforeCompletion,
+    /// Never, so the watch stores the track with its own defaults.
+    Never,
+}
+
+/// What a virtual watch calls the file it stored, which it reports in `25/09` tag `02`.
+///
+/// Gadgetbridge sends the original display name in `28/02` and matches the request's name against
+/// exactly that (`HuaweiMusicManager.uploadMusicInfo`). The Fit 4 renamed the uploaded file to a
+/// UUID (`fetch music` on 2026-11-23 listed `file = <uuid>.mp3`), so a watch can report a name the
+/// host never sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MusicStoredName {
+    /// The name the host sent in `28/02`.
+    Announced,
+    /// The watch's own UUID name, the live observation.
+    #[default]
+    Uuid,
+}
+
 /// Where the virtual watch injects its unsolicited `37/01` upload pushes.
 ///
 /// Mirrors the points a real Fit 4 was seen pushing at during a long session: while the host waits
@@ -596,6 +628,17 @@ pub struct SimConfig {
     /// How a second `28/02` for a cut upload is answered; `None` behaves like a watch that
     /// forgot the partial file.
     pub upload_resume: Option<UploadResume>,
+    /// When the watch asks for the uploaded track's metadata (`25/09`).
+    ///
+    /// [MusicMetadataTiming::AfterCompletion] is the 2026-11-23 live observation; a test that wants
+    /// the request before the consult or not at all sets the other values
+    /// (`docs/data/music-upload.md`, "Track metadata").
+    pub music_metadata_timing: MusicMetadataTiming,
+    /// What the watch calls the file it stored, and reports in `25/09` tag `02`.
+    ///
+    /// [MusicStoredName::Uuid] is the live observation: the Fit 4 stored the track under its own
+    /// UUID name, not the name the host announced.
+    pub music_stored_name: MusicStoredName,
     /// Accepts the post-auth configure experiment's `01/07`, `01/05` and `01/08`.
     ///
     /// Off by default, like the client switch: a virtual watch that is not part of the experiment
@@ -652,6 +695,8 @@ impl Default for SimConfig {
             upload_pushes: None,
             upload_cutoff: None,
             upload_resume: None,
+            music_metadata_timing: MusicMetadataTiming::default(),
+            music_stored_name: MusicStoredName::default(),
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
@@ -678,6 +723,8 @@ impl std::fmt::Debug for SimConfig {
             .field("upload_pushes", &self.upload_pushes)
             .field("upload_cutoff", &self.upload_cutoff)
             .field("upload_resume", &self.upload_resume)
+            .field("music_metadata_timing", &self.music_metadata_timing)
+            .field("music_stored_name", &self.music_stored_name)
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
@@ -811,6 +858,21 @@ impl SimConfig {
     #[must_use]
     pub fn with_upload_resume(mut self, resume: UploadResume) -> Self {
         self.upload_resume = Some(resume);
+        self
+    }
+
+    /// Sets when the virtual watch asks for the track metadata (`25/09`), see
+    /// [`SimConfig::music_metadata_timing`].
+    #[must_use]
+    pub const fn with_music_metadata_timing(mut self, timing: MusicMetadataTiming) -> Self {
+        self.music_metadata_timing = timing;
+        self
+    }
+
+    /// Sets what the virtual watch calls the file it stored, see [`SimConfig::music_stored_name`].
+    #[must_use]
+    pub const fn with_music_stored_name(mut self, name: MusicStoredName) -> Self {
+        self.music_stored_name = name;
         self
     }
 
@@ -962,15 +1024,7 @@ impl SimWatch {
         let dataset = Arc::new(dataset);
         let peer =
             HiChainClassicPeer::new(peer_config(&config), SeededRandom::from_u64(config.seed));
-        let responders = responders(
-            Arc::clone(&dataset),
-            config.link_parameters.slice_size,
-            config.replay.clone(),
-            config.upload_cutoff,
-            config.upload_resume.clone(),
-            config.main_device,
-            config.datasync_config,
-        );
+        let responders = responders(Arc::clone(&dataset), &config);
         let slice_size = config.link_parameters.slice_size;
         let reply_random = SeededRandom::from_u64(config.seed ^ 0xa5a5_a5a5_a5a5_a5a5);
         let context = SimContext {
@@ -1720,8 +1774,9 @@ impl SimWatch {
             {
                 insert_pushes(replies, 0, pushes);
             }
-            // Immediately ahead of the `25/09` metadata request.
-            UploadPushPoint::BeforeMetadata if request.command == FILE_HASH => {
+            // Immediately ahead of the `25/09` metadata request, whether the watch asks for it
+            // before the consult or after the `28/07` completion.
+            UploadPushPoint::BeforeMetadata => {
                 if let Some(index) = replies.iter().position(|reply| {
                     reply.service == MUSIC_SERVICE && reply.command == MUSIC_FILE_INFO
                 }) {
@@ -1804,12 +1859,7 @@ fn peer_config(config: &SimConfig) -> HiChainClassicConfig {
 /// Area responders in dispatch order.
 fn responders(
     dataset: Arc<SimDataset>,
-    slice_size: u16,
-    replay: Option<Arc<ReplayStore>>,
-    upload_cutoff: Option<UploadCutoff>,
-    upload_resume: Option<UploadResume>,
-    main_device: Option<MainDeviceModel>,
-    datasync_config: Option<DataSyncConfigModel>,
+    config: &SimConfig,
 ) -> (
     CapabilitiesResponder,
     DeviceResponder,
@@ -1821,8 +1871,9 @@ fn responders(
     OtherResponder,
 ) {
     let ecg = dataset.capabilities.expanded.contains(&106);
-    let mut files = FilesResponder::new(Arc::clone(&dataset), slice_size).with_ecg(ecg);
-    if let Some(replay) = replay {
+    let mut files =
+        FilesResponder::new(Arc::clone(&dataset), config.link_parameters.slice_size).with_ecg(ecg);
+    if let Some(replay) = config.replay.clone() {
         files = files.with_replay(replay);
     }
     (
@@ -1834,8 +1885,9 @@ fn responders(
         files,
         P2pResponder::new(),
         OtherResponder::new(dataset)
-            .with_upload(upload_cutoff, upload_resume)
-            .with_main_device(main_device)
-            .with_datasync_config(datasync_config),
+            .with_upload(config.upload_cutoff, config.upload_resume.clone())
+            .with_music_metadata(config.music_metadata_timing, config.music_stored_name)
+            .with_main_device(config.main_device)
+            .with_datasync_config(config.datasync_config),
     )
 }

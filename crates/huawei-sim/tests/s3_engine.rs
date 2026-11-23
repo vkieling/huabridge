@@ -15,7 +15,10 @@ use huawei_proto::message::Message;
 use huawei_proto::policy::{Area, Intent};
 use huawei_proto::tlv::{Tlv, TlvField};
 use huawei_sim::dataset::{KNOWN_SERVICES, TRU_SLEEP_DICT_ID};
-use huawei_sim::engine::{DEFAULT_PIN, MainDeviceModel, SimConfig, UploadPushPoint, Violation};
+use huawei_sim::engine::{
+    DEFAULT_PIN, MainDeviceModel, MusicMetadataTiming, MusicStoredName, SimConfig, UploadPushPoint,
+    Violation,
+};
 use huawei_sim::scenario::UNKNOWN_MODEL_DEVICE_NAME;
 use huawei_sim::transport::{
     SIM_ADDRESS, SIM_RFCOMM_CHANNEL, SimDiscovery, SimTransport, SimWatchHandle,
@@ -649,9 +652,10 @@ async fn upload_push_fault_injects_37_01_at_every_documented_point() {
         vec![(0x28, 0x02), (0x28, 0x03), (0x37, 0x01)]
     );
 
-    // Immediately before `25/09`.
+    // Immediately before `25/09`, with the metadata asked for before the consult.
     let batches = upload_batches(
         SimConfig::for_scenario(Scenario::Default)
+            .with_music_metadata_timing(MusicMetadataTiming::BeforeCompletion)
             .with_upload_pushes(UploadPushPoint::BeforeMetadata),
     )
     .await;
@@ -688,6 +692,185 @@ async fn upload_push_fault_injects_37_01_at_every_documented_point() {
             pairs(&batch)
         );
     }
+}
+
+/// Drives one complete upload to its `28/07` ack and returns the ack's reply batch.
+///
+/// The track is four bytes (`abcd`), so one `28/06` completes it and the hash check passes.
+/// `expect_reply` is false for a watch that never asks for metadata: its completion ack is answered
+/// with nothing at all, and waiting for a batch would block.
+async fn upload_to_completion(
+    config: SimConfig,
+    expect_reply: bool,
+) -> (Client<SimTransport>, SimWatchHandle, Vec<Message>) {
+    let token = config.stored_token;
+    let (transport, handle) = SimTransport::start(config).expect("start simulator");
+    let mut client = Client::new(transport);
+    client.reconnect(&token).await.expect("reconnect handshake");
+
+    let content = b"abcd";
+    let info = Tlv::encode(&[
+        TlvField::new(0x01, b"glass_harbour.mp3".to_vec()),
+        TlvField::new(
+            0x02,
+            u32::try_from(content.len()).unwrap().to_be_bytes().to_vec(),
+        ),
+        TlvField::new(0x03, vec![0x02]),
+    ]);
+    client.encrypted(0x28, 0x02, info).await.expect("file info");
+
+    let hash = Tlv::encode(&[
+        TlvField::new(0x01, vec![1]),
+        TlvField::new(
+            0x03,
+            huawei_proto::crypto::primitives::sha256(content).to_vec(),
+        ),
+    ]);
+    client.encrypted(0x28, 0x03, hash).await.expect("file hash");
+
+    let ack = Tlv::encode(&[
+        TlvField::new(0x7f, 0x0001_86a0_u32.to_be_bytes().to_vec()),
+        TlvField::new(0x01, vec![1]),
+    ]);
+    client
+        .encrypted(0x28, 0x04, ack)
+        .await
+        .expect("consult ack");
+
+    let mut chunk = vec![1, 0, 0, 0, 0, 0];
+    chunk.extend_from_slice(content);
+    let completion = client.encrypted(0x28, 0x06, chunk).await.expect("chunk");
+    assert_eq!(
+        pairs(&completion),
+        vec![(0x28, 0x07)],
+        "the file is complete"
+    );
+
+    let batches = if expect_reply {
+        client
+            .encrypted(0x28, 0x07, Tlv::encode(&[]))
+            .await
+            .expect("completion ack")
+    } else {
+        client
+            .encrypted_send(0x28, 0x07, Tlv::encode(&[]))
+            .await
+            .expect("completion ack");
+        Vec::new()
+    };
+    (client, handle, batches)
+}
+
+/// A read that forces the engine to have processed every earlier write.
+///
+/// A message the watch answers with nothing (`25/09`) is written without a reply, so the state it
+/// changes is only visible once the engine task has served it; the `25/04` music parameters read is
+/// the cheap round trip that establishes that order.
+async fn settle(client: &mut Client<SimTransport>) {
+    let reply = client
+        .encrypted(0x25, 0x04, Vec::new())
+        .await
+        .expect("music parameters");
+    assert_eq!(pairs(&reply), vec![(0x25, 0x04)]);
+}
+
+#[tokio::test]
+async fn the_metadata_request_follows_the_28_07_ack_with_the_watchs_own_name() {
+    // The 2026-11-23 live order: the watch stored the file under a UUID name and asked for the
+    // title and artist only after the transfer completed.
+    let (mut client, handle, batches) =
+        upload_to_completion(SimConfig::for_scenario(Scenario::Default), true).await;
+    assert_eq!(pairs(&batches), vec![(0x25, 0x09)]);
+    let request = parse(&batches[0]);
+    assert_eq!(
+        request.first(0x02),
+        Some(huawei_sim::areas::other::UPLOAD_STORED_NAME.as_bytes())
+    );
+    assert_eq!(
+        request.first(0x01),
+        Some(
+            huawei_sim::areas::other::UPLOAD_SONG_INDEX
+                .to_be_bytes()
+                .as_slice()
+        )
+    );
+
+    let answer = Tlv::encode(&[
+        TlvField::new(
+            0x01,
+            huawei_sim::areas::other::UPLOAD_SONG_INDEX
+                .to_be_bytes()
+                .to_vec(),
+        ),
+        TlvField::new(0x03, b"Glass Harbour".to_vec()),
+        TlvField::new(0x04, b"Neon Ferry".to_vec()),
+    ]);
+    // The watch answers a metadata request with nothing at all.
+    client
+        .encrypted_send(0x25, 0x09, answer)
+        .await
+        .expect("metadata answer");
+
+    settle(&mut client).await;
+    let uploaded = handle.uploaded_music().expect("the watch stored the track");
+    assert_eq!(uploaded.file_name, "glass_harbour.mp3");
+    assert_eq!(
+        uploaded.stored_name,
+        huawei_sim::areas::other::UPLOAD_STORED_NAME
+    );
+    assert_eq!(uploaded.title, "Glass Harbour");
+    assert_eq!(uploaded.artist, "Neon Ferry");
+    assert_eq!(
+        uploaded.song_index,
+        Some(huawei_sim::areas::other::UPLOAD_SONG_INDEX)
+    );
+    assert_eq!(uploaded.bytes, b"abcd");
+    assert!(handle.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_watch_that_never_asks_for_metadata_keeps_its_own_defaults() {
+    let (mut client, handle, batches) = upload_to_completion(
+        SimConfig::for_scenario(Scenario::Default)
+            .with_music_metadata_timing(MusicMetadataTiming::Never)
+            .with_music_stored_name(MusicStoredName::Announced),
+        false,
+    )
+    .await;
+    assert!(
+        batches.is_empty(),
+        "no metadata request after the completion"
+    );
+
+    settle(&mut client).await;
+    let uploaded = handle.uploaded_music().expect("the watch stored the track");
+    assert_eq!(uploaded.file_name, "glass_harbour.mp3");
+    assert_eq!(uploaded.stored_name, "glass_harbour.mp3");
+    assert_eq!(
+        uploaded.title, "glass_harbour",
+        "the watch defaults the title to the stored name without its extension"
+    );
+    assert_eq!(
+        uploaded.artist,
+        huawei_sim::areas::other::UPLOAD_UNKNOWN_ARTIST
+    );
+    assert_eq!(uploaded.song_index, None);
+
+    // Answering out of order changes nothing: the upload is already recorded.
+    let stray = Tlv::encode(&[
+        TlvField::new(0x01, 1_u16.to_be_bytes().to_vec()),
+        TlvField::new(0x03, b"Stray".to_vec()),
+        TlvField::new(0x04, b"Stray".to_vec()),
+    ]);
+    client
+        .encrypted_send(0x25, 0x09, stray)
+        .await
+        .expect("stray metadata");
+    settle(&mut client).await;
+    assert_eq!(
+        handle.uploaded_music().expect("stored track").title,
+        "glass_harbour"
+    );
 }
 
 #[tokio::test]
