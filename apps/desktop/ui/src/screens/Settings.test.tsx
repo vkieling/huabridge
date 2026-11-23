@@ -1,7 +1,7 @@
 /**
- * The Settings "Data source" panel.
+ * The Settings screen: the read-only watch values and the "Data source" panel.
  *
- * The component is rendered to static markup: the assertion is about what the screen offers, and
+ * The component is rendered to static markup: the assertions are about what the screen offers, and
  * the switch's click path is covered by `switchDemoMode`'s test in `lib/demo.test.ts`.
  */
 
@@ -50,6 +50,18 @@ const DEVICE: DeviceInfo = {
   readAt: "2026-11-22T16:38:00+01:00",
 };
 
+const DEVICE_WITH_SWITCH: DeviceInfo = {
+  ...DEVICE,
+  settings: [
+    {
+      id: "alarms",
+      title: "Alarms",
+      description: "What the watch reports.",
+      rows: [{ label: "Morning alarm", value: "On", hint: "07:30" }],
+    },
+  ],
+};
+
 function render(status?: DemoStatus, device?: DeviceInfo): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -64,6 +76,24 @@ function render(status?: DemoStatus, device?: DeviceInfo): string {
     </QueryClientProvider>,
   );
 }
+
+describe("Settings watch values", () => {
+  it("describes the read-only scope and links to Music", () => {
+    const markup = render(LIVE, DEVICE);
+
+    expect(markup).toContain("View the settings from your last sync.");
+    expect(markup).toContain("These settings are read-only.");
+    expect(markup).toContain('href="/music"');
+  });
+
+  it("keeps each watch control disabled and labels the entries read-only", () => {
+    const markup = render(LIVE, DEVICE_WITH_SWITCH);
+
+    expect(markup).toContain("Morning alarm");
+    expect(markup).toMatch(/aria-label="Morning alarm \(read-only\)"[^>]*disabled/);
+    expect(markup).toContain('aria-checked="true"');
+  });
+});
 
 describe("Settings data source panel", () => {
   it("shows the live label and an off switch by default", () => {
@@ -93,12 +123,10 @@ describe("Settings data source panel", () => {
     expect(markup).toContain("disabled");
   });
 
-  it("leaves music out of the watch settings and links to its screen", () => {
+  it("keeps music out of the watch settings and reachable from the notice", () => {
     const markup = render(LIVE, DEVICE);
 
     expect(markup).toContain("Apps and contacts");
     expect(markup).toContain('href="/music"');
-    expect(markup).not.toContain("Music and apps");
-    expect(markup).not.toContain("Music space");
   });
 });

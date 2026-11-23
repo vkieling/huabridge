@@ -1,9 +1,9 @@
 /**
- * Watch settings: the current values the reads expose, read-only.
+ * Watch settings: the values from the last sync, read-only.
  *
- * Every watch control is disabled and the reason is visible once at the top of the screen and again
- * in each group's description. The app's own preferences (data source, theme, map tiles) live at the
- * bottom and are the only controls on this screen that change anything.
+ * Every watch control is disabled and the notice points at Music for the one supported write. The
+ * app's own preferences (data source, theme, map tiles) live at the bottom and are the only controls
+ * on this screen that change anything.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -42,15 +42,15 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader
-        title="Watch settings"
-        subtitle="What the watch reports, not an editor. Settings changes are out of scope for this model."
-      />
+      <PageHeader title="Watch settings" subtitle="View the settings from your last sync." />
 
       <div className="notice notice-warning" style={{ marginBottom: 20 }}>
         <div>
-          <strong>Writes not yet supported for this model.</strong> Every watch control below is disabled. The app can show an alarm,
-          a watchface and the apps installed, but cannot change them.
+          <strong>These settings are read-only.</strong> To add an audio file to your watch, open{" "}
+          <Link className="link" to="/music">
+            Music
+          </Link>
+          .
         </div>
       </div>
 
@@ -87,11 +87,6 @@ export default function Settings() {
                   {group.id === "apps" ? (
                     <p className="settings-desc">
                       Installed: {device.data.apps.map((app) => `${app.name} ${app.version}`).join(", ") || "none read"}
-                      <br />
-                      Music storage has its own screen:{" "}
-                      <Link className="link" to="/music">
-                        Open Music
-                      </Link>
                     </p>
                   ) : null}
                 </div>
@@ -116,7 +111,7 @@ export default function Settings() {
                             <Switch
                               checked={state}
                               onChange={() => {}}
-                              label={`${row.label} (writes not supported)`}
+                              label={`${row.label} (read-only)`}
                               disabled
                               describedBy={describedBy}
                             />
@@ -125,7 +120,7 @@ export default function Settings() {
                       </div>
                     );
                   })}
-                  <p className="settings-write-note">Writes not yet supported for this model.</p>
+                  <p className="settings-write-note">Read-only.</p>
                 </fieldset>
               </section>
             );
