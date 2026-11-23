@@ -33,6 +33,22 @@ pub fn now_iso() -> String {
     Local::now().format("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
+/// Formats an epoch-millisecond instant in the machine's local offset, with milliseconds.
+///
+/// The Music snapshot time uses this so two successful reads in the same second are still
+/// distinguishable; a screen can then tell a fresh read from the one an upload followed.
+#[must_use]
+pub fn local_iso_millis(timestamp_millis: i64) -> String {
+    DateTime::<Utc>::from_timestamp_millis(timestamp_millis)
+        .map(|instant| {
+            instant
+                .with_timezone(&Local)
+                .format("%Y-%m-%dT%H:%M:%S%.3f%:z")
+                .to_string()
+        })
+        .unwrap_or_else(|| "1970-01-01T00:00:00.000+00:00".to_owned())
+}
+
 /// The current UTC instant.
 #[must_use]
 pub fn now_utc() -> DateTime<Utc> {

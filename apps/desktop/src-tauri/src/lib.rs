@@ -796,6 +796,7 @@ mod tests {
             frame_count: 0,
             synced: true,
             read_at: "2026-11-22T16:38:00+01:00".to_owned(),
+            incomplete: false,
         }
     }
 

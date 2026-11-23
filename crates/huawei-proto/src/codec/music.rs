@@ -161,6 +161,34 @@ pub struct MusicRead {
     pub tracks: Vec<Track>,
     /// `playlists`: up to [`MAX_PLAYLISTS`] playlists.
     pub playlists: Vec<Playlist>,
+    /// True when `frameCount` announced more pages than [`page_limit`] allowed.
+    ///
+    /// The track list is then a prefix, not the watch's whole library, so a view must not call it
+    /// empty or complete. Omitted from JSON when false, which keeps the Swift fixture output and
+    /// older cache documents unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pages_truncated: bool,
+}
+
+/// The page count a read may ask for, and whether `frame_count` exceeds it.
+///
+/// Port of the `min(frameCount, expanded ? 250 : frameCount, 2000)` expression in
+/// `HuaweiMusicReader.read` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); the
+/// second value is this port's own signal that the list is a prefix.
+#[must_use]
+pub fn page_limit(frame_count: u64, more_music: bool) -> (u64, bool) {
+    let cap = if more_music {
+        EXPANDED_FRAME_LIMIT
+    } else {
+        frame_count
+    };
+    let limit = frame_count.min(cap).min(MAX_FRAMES);
+    (limit, frame_count > limit)
+}
+
+/// `serde` predicate for a field that older documents do not carry.
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Everything that can go wrong while reading music.
@@ -360,12 +388,7 @@ where
 
     // Gadgetbridge caps the list at 250 when expanded capability bit 122 is set; the Swift reader
     // never asks for more than 2000 pages.
-    let cap = if expanded(EXPANDED_MORE_MUSIC) {
-        EXPANDED_FRAME_LIMIT
-    } else {
-        frame_count
-    };
-    let limit = frame_count.min(cap).min(MAX_FRAMES);
+    let (limit, pages_truncated) = page_limit(frame_count, expanded(EXPANDED_MORE_MUSIC));
 
     let mut tracks = Vec::new();
     let mut frame = 0_u64;
@@ -394,6 +417,7 @@ where
         frame_count,
         tracks,
         playlists,
+        pages_truncated,
     })
 }
 
@@ -616,6 +640,7 @@ mod tests {
         assert_eq!(result.tracks.len(), 3);
         assert_eq!(result.tracks[2].title.as_deref(), Some("three"));
         assert!(result.playlists.is_empty());
+        assert!(!result.pages_truncated);
     }
 
     #[test]
@@ -639,6 +664,98 @@ mod tests {
         assert_eq!(result.tracks, Vec::new());
         // frame_count is 1, so min(1, 250, 2000) is still 1: the cap only raises the ceiling.
         assert_eq!(list_requests, 1);
+        assert!(!result.pages_truncated);
+    }
+
+    #[test]
+    fn a_playlist_is_reported_next_to_its_tracks() {
+        // The shape of `fixtures/data/music.json`: one page with one track and one playlist. The
+        // playlist's frame count is independent of the track list, so both must survive the read.
+        let info = Tlv::encode(&[
+            TlvField::new(0x01, vec![0x01]),
+            TlvField::new(0x04, vec![0x00, 0x64]),
+            TlvField::new(0x05, vec![0x00, 0x02]),
+        ]);
+        let page = Tlv::encode(&[
+            TlvField::new(0x04, vec![0x00, 0x02]),
+            TlvField::new(
+                0x82,
+                Tlv::encode(&[TlvField::new(
+                    0x83,
+                    Tlv::encode(&[
+                        TlvField::new(0x04, vec![0x00]),
+                        TlvField::new(0x05, b"Synthetic Song".to_vec()),
+                        TlvField::new(0x06, b"Synthetic Artist".to_vec()),
+                        TlvField::new(0x07, b"song001.mp3".to_vec()),
+                    ]),
+                )]),
+            ),
+        ]);
+        let playlists = Tlv::encode(&[TlvField::new(
+            0x81,
+            Tlv::encode(&[TlvField::new(
+                0x82,
+                Tlv::encode(&[
+                    TlvField::new(0x03, vec![0x01]),
+                    TlvField::new(0x04, b"Favourites".to_vec()),
+                    TlvField::new(0x05, vec![0x00, 0x02]),
+                ]),
+            )]),
+        )]);
+        let result = read(
+            |_| false,
+            |message| match message.command {
+                0x04 => Ok(info.clone()),
+                0x05 => Ok(page.clone()),
+                0x06 => Ok(playlists.clone()),
+                _ => Err(MusicError::Malformed("unexpected request".to_owned())),
+            },
+        )
+        .expect("one page, one playlist");
+        assert_eq!(result.frame_count, 1);
+        assert_eq!(result.tracks.len(), 1);
+        assert_eq!(result.tracks[0].title.as_deref(), Some("Synthetic Song"));
+        assert_eq!(result.tracks[0].artist.as_deref(), Some("Synthetic Artist"));
+        assert_eq!(result.tracks[0].file.as_deref(), Some("song001.mp3"));
+        assert_eq!(result.playlists.len(), 1);
+        assert_eq!(result.playlists[0].name.as_deref(), Some("Favourites"));
+        assert_eq!(result.playlists[0].frame_count, Some(2));
+        assert!(!result.pages_truncated);
+    }
+
+    #[test]
+    fn page_limit_names_a_list_that_stops_at_the_cap() {
+        assert_eq!(page_limit(0, false), (0, false));
+        assert_eq!(page_limit(1, true), (1, false));
+        // Without the expanded bit the announced count is its own ceiling.
+        assert_eq!(page_limit(300, false), (300, false));
+        // The expanded bit caps the walk at 250, so the list is a prefix.
+        assert_eq!(page_limit(300, true), (EXPANDED_FRAME_LIMIT, true));
+        // The hard cap applies even without the expanded bit.
+        assert_eq!(page_limit(2_001, false), (MAX_FRAMES, true));
+    }
+
+    #[test]
+    fn a_capped_read_is_marked_truncated() {
+        // The expanded bit caps a 300-page announcement at 250 pages. Every page can be empty; the
+        // point is that the read reports a prefix instead of an authoritative list.
+        let info = Tlv::encode(&[TlvField::new(0x01, vec![0x01, 0x2c])]);
+        let mut list_requests = 0_u64;
+        let result = read(
+            |bit| bit == EXPANDED_MORE_MUSIC,
+            |message| match message.command {
+                0x04 => Ok(info.clone()),
+                0x05 => {
+                    list_requests += 1;
+                    Ok(Vec::new())
+                }
+                0x06 => Ok(Vec::new()),
+                _ => Err(MusicError::Malformed("unexpected request".to_owned())),
+            },
+        )
+        .expect("capped pages");
+        assert_eq!(list_requests, EXPANDED_FRAME_LIMIT);
+        assert!(result.pages_truncated);
     }
 
     #[test]

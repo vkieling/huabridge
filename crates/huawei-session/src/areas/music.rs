@@ -5,8 +5,9 @@
 //! `devices/huawei/packets/MusicControl.java` and `docs/data/other.md`.
 //!
 //! This is the music stored on the watch, not phone playback. The page cap follows the Swift
-//! expression `min(frameCount, expandedCapability122 ? 250 : frameCount, 2000)`, and the paging
-//! reuses the second item's index as the next `endIndex`.
+//! expression `min(frameCount, expandedCapability122 ? 250 : frameCount, 2000)` (shared with the
+//! codec as [`music::page_limit`], which also reports when the announcement exceeds the cap), and
+//! the paging reuses the second item's index as the next `endIndex`.
 
 use huawei_proto::codec::music::{self, MusicRead};
 
@@ -36,12 +37,7 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<MusicRead, AreaE
     let payload = exchange(session, request.service, request.command, &request.payload).await?;
     let (frame_count, capabilities) = music::parse_info(&payload)?;
 
-    let cap = if more_music {
-        music::EXPANDED_FRAME_LIMIT
-    } else {
-        frame_count
-    };
-    let limit = frame_count.min(cap).min(music::MAX_FRAMES);
+    let (limit, pages_truncated) = music::page_limit(frame_count, more_music);
 
     let mut tracks = Vec::new();
     let mut frame = 0_u64;
@@ -72,5 +68,6 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<MusicRead, AreaE
         frame_count,
         tracks,
         playlists,
+        pages_truncated,
     })
 }

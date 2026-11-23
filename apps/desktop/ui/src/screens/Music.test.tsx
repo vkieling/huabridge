@@ -1,7 +1,7 @@
 /**
- * The Music screen: the stored list, and the two empty states.
+ * The Music screen: the stored list, the refresh affordance and the three empty states.
  *
- * Rendered to static markup with the query cache pre-filled, like `Settings.test.tsx`, so the
+ * Rendered to static markup with the query caches pre-filled, like `Settings.test.tsx`, so the
  * assertions are about what the screen offers rather than about the mock's latency.
  */
 
@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { MusicLibrary } from "../data/types";
+import type { AreaSyncStatus, ConnectionSnapshot, DemoStatus, MusicLibrary } from "../data/types";
 import { keys } from "../lib/keys";
 import Music, { formatSpace } from "./Music";
 
@@ -28,11 +28,47 @@ const LIBRARY: MusicLibrary = {
   readAt: "2026-11-22T16:38:00+01:00",
 };
 
-function render(library: MusicLibrary): string {
+const OK: AreaSyncStatus = {
+  area: "music",
+  label: "Music",
+  finishedAt: "2026-11-22T16:38:00+01:00",
+  outcome: "ok",
+  records: 2,
+  message: null,
+};
+
+const FAILED: AreaSyncStatus = {
+  ...OK,
+  outcome: "error",
+  records: 0,
+  message: "the watch closed the connection",
+};
+
+const LINK: ConnectionSnapshot = {
+  phase: "connected",
+  deviceId: "AA:BB:CC:DD:EE:FF",
+  deviceName: "HUAWEI WATCH FIT 4-EXAMPLE",
+  since: "2026-11-22T16:00:00+01:00",
+  detail: "",
+  batteryPercent: 80,
+  charging: false,
+};
+
+const DEMO_OFF: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
+
+/** Counts one accessible label, so a duplicate refresh control fails the screen tests. */
+function occurrences(markup: string, needle: string): number {
+  return markup.split(needle).length - 1;
+}
+
+function render(library: MusicLibrary, status: AreaSyncStatus[] = [OK]): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.music, library);
+  client.setQueryData(keys.syncStatus, status);
+  client.setQueryData(keys.connection, LINK);
+  client.setQueryData(keys.demo, DEMO_OFF);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -55,8 +91,20 @@ describe("Music screen", () => {
     expect(markup).toContain("4.1 GB");
   });
 
-  it("offers a sync when the music area has not been read", () => {
-    const markup = render({
+  it("offers exactly one obvious music refresh even when the snapshot has data", () => {
+    const markup = render(LIBRARY);
+
+    expect(markup).toContain('aria-label="Refresh music"');
+    expect(markup).toContain(">Refresh music</button>");
+    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
+    expect(markup).not.toContain("Sync music");
+    expect(markup).not.toContain("Refresh this screen");
+    expect(markup).not.toContain("The last music refresh failed");
+    expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("offers the same refresh when the music area has not been read", () => {
+    const empty = {
       ...LIBRARY,
       tracks: [],
       playlists: [],
@@ -65,25 +113,82 @@ describe("Music screen", () => {
       availableSpaceMb: null,
       frameCount: 0,
       synced: false,
-    });
+      readAt: "",
+    };
+
+    const markup = render(empty, []);
 
     expect(markup).toContain("Music has not been read");
-    expect(markup).toContain("Sync music");
+    expect(markup).toContain("Refresh music reads the capabilities");
+    expect(markup).toContain(">Refresh music</button>");
+    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
+    expect(markup).not.toContain("Sync music");
     expect(markup).toContain("Sync the watch&#x27;s music before uploading");
     expect(markup).not.toContain("No tracks on the watch");
   });
 
-  it("says the watch is empty when a read returned no tracks", () => {
-    const markup = render({
-      ...LIBRARY,
-      tracks: [],
-      playlists: [],
-      frameCount: 0,
-    });
+  it("says the watch is empty only when a successful read returned no tracks", () => {
+    const empty = { ...LIBRARY, tracks: [], playlists: [], frameCount: 0 };
+    const markup = render(empty, [OK]);
 
     expect(markup).toContain("No tracks on the watch");
     expect(markup).toContain("No playlists");
     expect(markup).not.toContain("Music has not been read");
+    expect(markup).not.toContain("No tracks in the snapshot");
+  });
+
+  it("calls a cached empty list a snapshot, not a confirmed empty watch", () => {
+    const empty = { ...LIBRARY, tracks: [], playlists: [], frameCount: 0 };
+    const markup = render(empty, []);
+
+    expect(markup).toContain("No tracks in this snapshot");
+    expect(markup).toContain("No successful music read is recorded");
+    expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("keeps the prior snapshot and calls it stale when the last refresh failed", () => {
+    const markup = render(LIBRARY, [FAILED]);
+
+    expect(markup).toContain("The last music refresh failed");
+    expect(markup).toContain("the watch closed the connection");
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).toContain("Refresh music to try again");
+    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
+    expect(markup).not.toContain("Sync music");
+    expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("does not call a failed first read an empty watch", () => {
+    const markup = render(
+      {
+        ...LIBRARY,
+        tracks: [],
+        playlists: [],
+        formats: [],
+        maxTracks: null,
+        availableSpaceMb: null,
+        frameCount: 0,
+        synced: false,
+        readAt: "",
+      },
+      [FAILED],
+    );
+
+    expect(markup).toContain("The music read failed");
+    expect(markup).toContain("unknown rather than empty");
+    expect(markup).toContain("Refresh music to try again");
+    expect(occurrences(markup, 'aria-label="Refresh music"')).toBe(1);
+    expect(markup).not.toContain("Music has not been read");
+    expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("says a capped track list is part of the library without quoting protocol caps", () => {
+    const markup = render({ ...LIBRARY, tracks: [], playlists: [], incomplete: true }, [OK]);
+
+    expect(markup).toContain("Showing part of the library");
+    expect(markup).not.toContain("250");
+    expect(markup).not.toContain("2000");
+    expect(markup).not.toContain("No tracks on the watch");
   });
 });
 

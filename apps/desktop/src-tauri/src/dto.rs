@@ -735,8 +735,14 @@ pub struct MusicLibrary {
     pub frame_count: i64,
     /// Whether the music area has been read. False means "not synced", not "empty".
     pub synced: bool,
-    /// When the music area was read.
+    /// When the music area was last read successfully, as the cache document's write time.
+    ///
+    /// Empty when the cache predates this field or the filesystem did not report a time; a screen
+    /// must then say the time is unknown rather than show "just now".
     pub read_at: String,
+    /// True when the watch announced more pages than the reader's cap allowed, so `tracks` is a
+    /// prefix of the stored library rather than the whole list.
+    pub incomplete: bool,
 }
 
 /// Progress of one music upload, emitted as it advances.

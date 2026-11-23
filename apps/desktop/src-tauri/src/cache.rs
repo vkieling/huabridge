@@ -14,6 +14,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -84,6 +85,27 @@ impl AreaCache {
         })?;
         set_mode(&path, 0o600);
         Ok(())
+    }
+
+    /// When the area document was last written, in epoch milliseconds.
+    ///
+    /// [`write`](Self::write) is the only writer, and a failed area is never persisted, so this is
+    /// the time of the last successful read of that area — not the time a screen asks for it. It is
+    /// `None` when the document is absent or the filesystem does not report a modification time.
+    #[must_use]
+    pub fn modified(&self, area: &str) -> Option<i64> {
+        let path = self.root.join(format!("{}.json", sanitize(area)));
+        let modified = fs::metadata(path).ok()?.modified().ok()?;
+        modified
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    /// The file one area document lives in, for tests that need to touch it.
+    #[cfg(test)]
+    pub(crate) fn document_path(&self, area: &str) -> PathBuf {
+        self.root.join(format!("{}.json", sanitize(area)))
     }
 
     /// Reads the sync history, oldest first.
@@ -163,3 +185,29 @@ fn set_mode(path: &Path, mode: u32) {
 /// Permissions are not modelled on non-Unix platforms.
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) {}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::*;
+
+    #[test]
+    fn modified_reports_when_a_document_was_written() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = AreaCache::new(directory.path(), "AA:BB:CC:DD:EE:FF");
+        cache
+            .write("music", &serde_json::json!({ "tracks": [] }))
+            .expect("write");
+        let path = cache.document_path("music");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open document");
+        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .expect("set mtime");
+
+        assert_eq!(cache.modified("music"), Some(1_700_000_000_000));
+        assert_eq!(cache.modified("sleep"), None, "no document, no time");
+    }
+}

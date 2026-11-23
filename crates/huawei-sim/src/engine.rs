@@ -639,6 +639,11 @@ pub struct SimConfig {
     /// [MusicStoredName::Uuid] is the live observation: the Fit 4 stored the track under its own
     /// UUID name, not the name the host announced.
     pub music_stored_name: MusicStoredName,
+    /// The stored library `25/04`, `25/05` and `25/06` report.
+    ///
+    /// The default is the observed empty Fit 4 library; a test that needs tracks sets a
+    /// [`MusicLibraryModel`](crate::areas::other::MusicLibraryModel).
+    pub music_library: crate::areas::other::MusicLibraryModel,
     /// Accepts the post-auth configure experiment's `01/07`, `01/05` and `01/08`.
     ///
     /// Off by default, like the client switch: a virtual watch that is not part of the experiment
@@ -697,6 +702,7 @@ impl Default for SimConfig {
             upload_resume: None,
             music_metadata_timing: MusicMetadataTiming::default(),
             music_stored_name: MusicStoredName::default(),
+            music_library: crate::areas::other::MusicLibraryModel::default(),
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
@@ -725,6 +731,7 @@ impl std::fmt::Debug for SimConfig {
             .field("upload_resume", &self.upload_resume)
             .field("music_metadata_timing", &self.music_metadata_timing)
             .field("music_stored_name", &self.music_stored_name)
+            .field("music_library", &self.music_library)
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
@@ -873,6 +880,14 @@ impl SimConfig {
     #[must_use]
     pub const fn with_music_stored_name(mut self, name: MusicStoredName) -> Self {
         self.music_stored_name = name;
+        self
+    }
+
+    /// Sets the stored library the virtual watch reports (`25/04`–`25/06`), see
+    /// [`SimConfig::music_library`].
+    #[must_use]
+    pub fn with_music_library(mut self, library: crate::areas::other::MusicLibraryModel) -> Self {
+        self.music_library = library;
         self
     }
 
@@ -1887,6 +1902,7 @@ fn responders(
         OtherResponder::new(dataset)
             .with_upload(config.upload_cutoff, config.upload_resume.clone())
             .with_music_metadata(config.music_metadata_timing, config.music_stored_name)
+            .with_music_library(config.music_library.clone())
             .with_main_device(config.main_device)
             .with_datasync_config(config.datasync_config),
     )

@@ -84,6 +84,63 @@ pub const PLAYLIST_ID: u16 = 1;
 /// Playlist display name.
 pub const PLAYLIST_NAME: &str = "Favourites";
 
+/// One track the virtual watch reports through `25/05`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicTrackModel {
+    /// Tag `04`: track index on the watch.
+    pub index: u16,
+    /// Tag `05`: title.
+    pub title: String,
+    /// Tag `06`: artist.
+    pub artist: String,
+    /// Tag `07`: file name on the watch.
+    pub file: String,
+}
+
+/// One playlist the virtual watch reports through `25/06`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicPlaylistModel {
+    /// Tag `03`: playlist id.
+    pub id: u16,
+    /// Tag `04`: playlist name.
+    pub name: String,
+    /// Tag `05`: number of frames in the playlist.
+    pub frame_count: u16,
+}
+
+/// What the virtual watch's music storage reports through `25/04`, `25/05` and `25/06`.
+///
+/// The default is the observed Fit 4 (`frameCount = 0`, no tracks, one empty playlist). Tests that
+/// need a non-empty library set `SimConfig::with_music_library`; the track page always serves every
+/// model track, so keep [`frame_count`](Self::frame_count) at one page for those tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicLibraryModel {
+    /// Tag `01` of `25/04`: number of track pages.
+    pub frame_count: u16,
+    /// Tag `05` of `25/04`: the count the watch reports (Gadgetbridge calls it
+    /// `currentMusicCount` and marks it as not fully understood).
+    pub current_music_count: u16,
+    /// Tracks returned in the `25/05` page.
+    pub tracks: Vec<MusicTrackModel>,
+    /// Playlists returned by `25/06`.
+    pub playlists: Vec<MusicPlaylistModel>,
+}
+
+impl Default for MusicLibraryModel {
+    fn default() -> Self {
+        Self {
+            frame_count: MUSIC_FRAME_COUNT,
+            current_music_count: MUSIC_CURRENT_COUNT,
+            tracks: Vec::new(),
+            playlists: vec![MusicPlaylistModel {
+                id: PLAYLIST_ID,
+                name: PLAYLIST_NAME.to_owned(),
+                frame_count: MUSIC_FRAME_COUNT,
+            }],
+        }
+    }
+}
+
 /// Contact capacity returned by `03/02` on a watch that advertises the service.
 ///
 /// The observed Fit 4 does not (`0x03` is absent), so this branch is unreachable for the default
@@ -160,6 +217,8 @@ pub struct OtherResponder {
     datasync_window: Option<u32>,
     /// Set once the host answered the watch's `37/01` on this connection.
     datasync_answered: bool,
+    /// What `25/04`, `25/05` and `25/06` report.
+    music_library: MusicLibraryModel,
 }
 
 /// In-flight `28` upload state.
@@ -222,6 +281,7 @@ impl OtherResponder {
             main_device_declared: false,
             datasync_window: None,
             datasync_answered: false,
+            music_library: MusicLibraryModel::default(),
         }
     }
 
@@ -274,6 +334,16 @@ impl OtherResponder {
     /// The host answered the watch's `37/01` on this connection.
     pub fn answer_datasync_config(&mut self) {
         self.datasync_answered = true;
+    }
+
+    /// Replaces what `25/04`, `25/05` and `25/06` report.
+    ///
+    /// The default is the observed empty Fit 4 library; a test sets a non-empty model to check the
+    /// reader, persistence and view model against tracks that really came over the simulated wire.
+    #[must_use]
+    pub fn with_music_library(mut self, library: MusicLibraryModel) -> Self {
+        self.music_library = library;
+        self
     }
 
     /// Pushes the engine appends to the `1a/05` reply's batch.
@@ -426,9 +496,9 @@ impl Responder for OtherResponder {
             (0x27, 0x06) => self.watchface_names(request),
             (0x2a, 0x06) => app_parameters(),
             (0x2a, 0x03) => installed_apps(&self.dataset),
-            (0x25, 0x04) => music_parameters(),
-            (0x25, 0x05) => music_tracks(),
-            (0x25, 0x06) => playlists(),
+            (0x25, 0x04) => self.music_parameters(),
+            (0x25, 0x05) => self.music_tracks(),
+            (0x25, 0x06) => self.playlists(),
             // The extended music parameters are a read; the observed watch answers with its
             // capabilities and this host only logs whether it answered, so the virtual watch
             // sends the generic OK (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue
@@ -976,37 +1046,62 @@ fn installed_apps(dataset: &SimDataset) -> Message {
     Message::new(0x2a, 0x03, Tlv::encode(&[container(0x81, &entries)]))
 }
 
-/// `25/04`: `frameCount = 0`, the format bits and the slot counts.
-fn music_parameters() -> Message {
-    Message::new(
-        0x25,
-        0x04,
-        Tlv::encode(&[
-            TlvField::new(0x01, be16(MUSIC_FRAME_COUNT)),
-            TlvField::new(0x02, be32(MUSIC_AVAILABLE_SPACE)),
-            TlvField::new(0x03, [MUSIC_FORMAT_BITS]),
-            TlvField::new(0x04, be16(MUSIC_MAX_COUNT)),
-            TlvField::new(0x05, be16(MUSIC_CURRENT_COUNT)),
-        ]),
-    )
-}
+impl OtherResponder {
+    /// `25/04`: the format bits, the slot counts and this model's page count.
+    fn music_parameters(&self) -> Message {
+        Message::new(
+            0x25,
+            0x04,
+            Tlv::encode(&[
+                TlvField::new(0x01, be16(self.music_library.frame_count)),
+                TlvField::new(0x02, be32(MUSIC_AVAILABLE_SPACE)),
+                TlvField::new(0x03, [MUSIC_FORMAT_BITS]),
+                TlvField::new(0x04, be16(MUSIC_MAX_COUNT)),
+                TlvField::new(0x05, be16(self.music_library.current_music_count)),
+            ]),
+        )
+    }
 
-/// `25/05`: no tracks, so the `82` list container is empty.
-fn music_tracks() -> Message {
-    Message::new(0x25, 0x05, Tlv::encode(&[container(0x82, &[])]))
-}
+    /// `25/05`: the model's tracks in one `82 { 83 { … } … }` page.
+    fn music_tracks(&self) -> Message {
+        let items: Vec<TlvField> = self
+            .music_library
+            .tracks
+            .iter()
+            .map(|track| {
+                container(
+                    0x83,
+                    &[
+                        TlvField::new(0x04, be16(track.index)),
+                        TlvField::new(0x05, track.title.as_bytes().to_vec()),
+                        TlvField::new(0x06, track.artist.as_bytes().to_vec()),
+                        TlvField::new(0x07, track.file.as_bytes().to_vec()),
+                    ],
+                )
+            })
+            .collect();
+        Message::new(0x25, 0x05, Tlv::encode(&[container(0x82, &items)]))
+    }
 
-/// `25/06`: one empty playlist.
-fn playlists() -> Message {
-    let item = container(
-        0x82,
-        &[
-            TlvField::new(0x03, be16(PLAYLIST_ID)),
-            TlvField::new(0x04, PLAYLIST_NAME.as_bytes().to_vec()),
-            TlvField::new(0x05, be16(MUSIC_FRAME_COUNT)),
-        ],
-    );
-    Message::new(0x25, 0x06, Tlv::encode(&[container(0x81, &[item])]))
+    /// `25/06`: the model's playlists.
+    fn playlists(&self) -> Message {
+        let items: Vec<TlvField> = self
+            .music_library
+            .playlists
+            .iter()
+            .map(|playlist| {
+                container(
+                    0x82,
+                    &[
+                        TlvField::new(0x03, be16(playlist.id)),
+                        TlvField::new(0x04, playlist.name.as_bytes().to_vec()),
+                        TlvField::new(0x05, be16(playlist.frame_count)),
+                    ],
+                )
+            })
+            .collect();
+        Message::new(0x25, 0x06, Tlv::encode(&[container(0x81, &items)]))
+    }
 }
 
 /// `03/02`: the contact capacity. Only reachable when the watch advertises `0x03`.

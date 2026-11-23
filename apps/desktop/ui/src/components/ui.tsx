@@ -241,14 +241,36 @@ export function PanelLink({ to, children }: { to: string; children: ReactNode })
   );
 }
 
-export function Freshness({ label, onRefresh }: { label: string; onRefresh?: () => void }) {
+export function Freshness({
+  label,
+  onRefresh,
+  refreshLabel = "Refresh this screen",
+  refreshText,
+}: {
+  label: string;
+  onRefresh?: () => void;
+  refreshLabel?: string;
+  /** Opt-in visible button text; when absent the control stays the icon-only button. */
+  refreshText?: string;
+}) {
   return (
     <div className="freshness">
       <span>{label}</span>
       {onRefresh ? (
-        <button type="button" className="icon-button" aria-label="Refresh this screen" onClick={onRefresh}>
-          <IconRefresh />
-        </button>
+        refreshText ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label={refreshLabel}
+            onClick={onRefresh}
+          >
+            {refreshText}
+          </button>
+        ) : (
+          <button type="button" className="icon-button" aria-label={refreshLabel} onClick={onRefresh}>
+            <IconRefresh />
+          </button>
+        )
       ) : null}
     </div>
   );
