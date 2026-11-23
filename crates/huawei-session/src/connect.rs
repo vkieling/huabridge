@@ -1371,22 +1371,10 @@ async fn run_main_device_experiment(
         .capabilities
         .has_bit(ExpandedCapability::MULTI_DEVICE)
     {
-        let payload = device_codec::set_up_device_status_payload(
-            device_codec::MAIN_DEVICE_RELATIONSHIP,
-            watch_name,
-        );
         // Fire-and-forget: the watch answers by acting as if this host were its phone, not with a
         // `01/3e` reply. A late reply, if any, is skipped like a push. Sending cannot time out, so
         // nothing here can close the channel.
-        match channel
-            .send(
-                device_codec::SERVICE,
-                device_codec::SET_UP_DEVICE_STATUS_COMMAND,
-                &payload,
-                true,
-            )
-            .await
-        {
+        match send_set_up_device_status(channel, watch_name).await {
             Ok(()) => tracing::debug!("main-device step=01/3e sent (no reply expected)"),
             Err(error) => {
                 tracing::debug!(step = %"01/3e", ok = false, %error, "main-device");
@@ -1399,6 +1387,32 @@ async fn run_main_device_experiment(
             "main-device"
         );
     }
+}
+
+/// Sends the `01/3e` main-device declaration without waiting for a reply.
+///
+/// Port of `DeviceConfig.SetUpDeviceStatusRequest` as `SendSetUpDeviceStatusRequest` builds it
+/// (`devices/huawei/packets/DeviceConfig.java:2150-2164`,
+/// `service/devices/huawei/requests/SendSetUpDeviceStatusRequest.java:45-46`): relationship `1`
+/// ("mainDevice"), the watch's name, and a single `00`. Both approved experiments that queue it
+/// (the main-device declaration and the Gadgetbridge init chain) call this one function, so the
+/// wire bytes cannot drift between them.
+async fn send_set_up_device_status(
+    channel: &mut EncryptedChannel,
+    watch_name: &str,
+) -> Result<(), ChannelError> {
+    let payload = device_codec::set_up_device_status_payload(
+        device_codec::MAIN_DEVICE_RELATIONSHIP,
+        watch_name,
+    );
+    channel
+        .send(
+            device_codec::SERVICE,
+            device_codec::SET_UP_DEVICE_STATUS_COMMAND,
+            &payload,
+            true,
+        )
+        .await
 }
 
 /// Sends the `01/3f` request and logs only the step name and whether it was answered.
@@ -1608,21 +1622,9 @@ async fn run_gb_init_experiment(
             gb_init_skip("01/3f", "expanded bit 182 is not set");
         }
         if context.bit(ExpandedCapability::MULTI_DEVICE) {
-            let payload = device_codec::set_up_device_status_payload(
-                device_codec::MAIN_DEVICE_RELATIONSHIP,
-                context.watch_name,
-            );
             // Fire-and-forget, like the main-device experiment: the watch reacts by asking for
             // phone information instead of answering `01/3e`.
-            match channel
-                .send(
-                    device_codec::SERVICE,
-                    device_codec::SET_UP_DEVICE_STATUS_COMMAND,
-                    &payload,
-                    true,
-                )
-                .await
-            {
+            match send_set_up_device_status(channel, context.watch_name).await {
                 Ok(()) => tracing::debug!("gb-init step=01/3e sent (no reply expected)"),
                 Err(error) => {
                     tracing::debug!(step = %"01/3e", ok = false, %error, "gb-init");
