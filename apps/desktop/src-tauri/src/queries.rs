@@ -18,7 +18,7 @@ use chrono::Timelike as _;
 use serde::Deserialize;
 use serde_json::Value;
 
-use huawei_devices::{DeviceProfile, Registry};
+use huawei_devices::Registry;
 use huawei_proto::codec::alarms::{AlarmsRead, EventAlarm};
 use huawei_proto::codec::apps::AppsRead;
 use huawei_proto::codec::contacts::ContactCapacity;
@@ -1789,33 +1789,17 @@ pub fn model_name(device_name: &str) -> String {
 
 /// The advertised name to pass to the model registry, kept apart from the cosmetic display name.
 ///
-/// Only a real learned name may become a profile input. `Huawei watch`, a registry label and an
-/// address are display fallbacks and must not widen a capability profile; when neither input is a
-/// real name this returns `None` and the caller uses the stored model or the verified default.
+/// Only an address, `No watch`, `Huawei watch` and an empty string are rejected. A genuine
+/// Bluetooth name is evidence even when it is identical to a registry label, so callers pass it
+/// through; whether it selects a wire profile is decided by the registry's original matching rules.
 #[must_use]
 pub fn profile_input_name(advertised: Option<&str>, stored: Option<&str>) -> Option<String> {
     [advertised, stored]
         .into_iter()
         .flatten()
         .map(str::trim)
-        .find(|name| is_usable_device_name(name) && !is_cosmetic_label(name))
+        .find(|name| is_usable_device_name(name))
         .map(str::to_owned)
-}
-
-/// The registry profile for a learned name or a stored model identity.
-///
-/// Accepts an advertised name (the registry's own matching rules), a registry id or exact display
-/// label, and the documented hardware product alias. It does not guess at arbitrary Huawei-looking
-/// strings: an unknown value returns `None`, so the caller keeps the stored model or the verified
-/// default instead of inventing support.
-#[must_use]
-pub fn registry_profile(value: &str) -> Option<&'static DeviceProfile> {
-    let label = model_label(value)?;
-    Registry::global()
-        .entries()
-        .iter()
-        .find(|entry| entry.profile.display_name == label)
-        .map(|entry| &entry.profile)
 }
 
 #[cfg(test)]
@@ -1959,7 +1943,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_input_is_a_learned_name_not_a_cosmetic_label() {
+    fn profile_input_keeps_a_genuine_name_even_when_it_matches_a_label() {
         assert_eq!(
             profile_input_name(Some("HUAWEI WATCH FIT 3-EXAMPLE"), None).as_deref(),
             Some("HUAWEI WATCH FIT 3-EXAMPLE")
@@ -1968,29 +1952,19 @@ mod tests {
             profile_input_name(Some("AA:BB:CC:xx:xx:xx"), Some("Saved Fit 4")).as_deref(),
             Some("Saved Fit 4")
         );
-        // A display fallback never becomes a profile input, even if a model label looks similar.
-        assert_eq!(profile_input_name(Some("HUAWEI WATCH FIT 4"), None), None);
+        // A Bluetooth name that happens to equal a registry label is still evidence; the registry's
+        // original matching rules decide whether it names a wire profile.
+        assert_eq!(
+            profile_input_name(Some("Huawei Watch Fit 3"), None).as_deref(),
+            Some("Huawei Watch Fit 3")
+        );
+        assert_eq!(
+            profile_input_name(Some("HUAWEI WATCH FIT 4"), None).as_deref(),
+            Some("HUAWEI WATCH FIT 4")
+        );
         assert_eq!(profile_input_name(Some("Huawei watch"), None), None);
         assert_eq!(profile_input_name(None, Some("No watch")), None);
-    }
-
-    #[test]
-    fn registry_profiles_are_exact_models_not_any_huawei_label() {
-        assert_eq!(
-            registry_profile("HUAWEI WATCH FIT 3-EXAMPLE").map(|profile| profile.id.as_str()),
-            Some("huawei-watch-fit-3")
-        );
-        assert_eq!(
-            registry_profile("HUAWEI WATCH FIT 4-EXAMPLE").map(|profile| profile.id.as_str()),
-            Some("watch-fit-4")
-        );
-        assert_eq!(
-            registry_profile("SYA-B19").map(|profile| profile.id.as_str()),
-            Some("watch-fit-4"),
-            "the one documented product alias maps to the verified model"
-        );
-        assert_eq!(registry_profile("HUAWEI WATCH FIT 9-EXAMPLE"), None);
-        assert_eq!(registry_profile("HUAWEI WATCH"), None);
+        assert_eq!(profile_input_name(Some(""), None), None);
     }
 
     #[test]

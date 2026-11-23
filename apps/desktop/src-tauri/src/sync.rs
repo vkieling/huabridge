@@ -116,6 +116,9 @@ pub async fn start_sync(
     } else {
         paired_device_name(&address).await
     };
+    if let Some(advertised) = paired.as_deref() {
+        state.remember_discovered_name(&address, advertised);
+    }
     let identity = if demo {
         None
     } else {

@@ -400,15 +400,13 @@ impl AppState {
     /// Remembers the Bluetooth name the system list reported for one address.
     ///
     /// This is the one discovery fact pairing cannot derive from the store: a freshly listed watch
-    /// has no record and no selection yet. Only a real name is kept, never an address, the model
-    /// or a registry label, so the remembered value can be used as a profile hint without turning
-    /// a cosmetic fallback into a capability decision.
+    /// has no record and no selection yet. A genuine Bluetooth name is evidence even when it is
+    /// identical to a registry label, so only addresses and the shell's placeholders are rejected
+    /// here. Whether the name selects a wire profile is decided later by the registry's original
+    /// matching rules, not by this cache.
     pub fn remember_discovered_name(&self, address: &str, name: &str) {
         let name = name.trim();
-        if address.trim().is_empty()
-            || !queries::is_usable_device_name(name)
-            || queries::is_cosmetic_label(name)
-        {
+        if address.trim().is_empty() || !queries::is_usable_device_name(name) {
             return;
         }
         self.lock()
@@ -419,8 +417,9 @@ impl AppState {
     /// The advertised name to use as the profile input for one address, if one was discovered or
     /// stored.
     ///
-    /// Kept separate from the display name: `Huawei watch` and a registry label are cosmetic and
-    /// must never widen a capability profile.
+    /// Kept separate from the display name so a display fallback is never mistaken for discovery.
+    /// A genuine name that equals a registry label is still passed through; `profile_for` then uses
+    /// the registry's original matching rules, not a display alias.
     #[must_use]
     pub fn profile_name_for(&self, address: &str) -> String {
         let discovered = self
@@ -445,8 +444,10 @@ impl AppState {
     /// Settles a candidate name for one address against what is already known about it.
     ///
     /// A registry label is a cosmetic fallback, not a learned name: it never outranks a stored last
-    /// known name. It is still kept when nothing better exists, so a selected model does not lose
-    /// its label just because the address has no record yet.
+    /// known name. A name the system list actually reported for this address is different evidence,
+    /// even when it is textually identical to a registry label, so that one is not stripped. The
+    /// label is still kept when nothing better exists, so a selected model does not lose its label
+    /// just because the address has no record yet.
     fn settled_identity(&self, address: &str, candidate: &str) -> queries::DisplayName {
         let record = self
             .with_database(|database| Ok(database.device(address)?))
@@ -454,8 +455,16 @@ impl AppState {
             .flatten();
         let stored_name = record.as_ref().and_then(|record| record.name.as_deref());
         let stored_model = record.as_ref().and_then(|record| record.model.as_deref());
-        let cosmetic =
-            queries::is_cosmetic_label(candidate) && queries::is_usable_device_name(candidate);
+        let discovered = {
+            let inner = self.lock();
+            inner
+                .discovered_names
+                .get(&address_key(address))
+                .is_some_and(|remembered| remembered.eq_ignore_ascii_case(candidate.trim()))
+        };
+        let cosmetic = !discovered
+            && queries::is_cosmetic_label(candidate)
+            && queries::is_usable_device_name(candidate);
         let identity = queries::resolve_device_name(
             (!cosmetic).then_some(candidate),
             stored_name,
@@ -474,12 +483,14 @@ impl AppState {
 
     /// True when `identity` is a better name than the one the sidebar already shows.
     ///
-    /// A fresh advertised name always wins. A last known stored name upgrades a cosmetic label or
-    /// a placeholder but never replaces another real name. A registry label or the neutral fallback
-    /// is adopted only when the current value is not even usable.
+    /// A fresh advertised name always wins, including one textually equal to a registry label. A
+    /// last known stored name upgrades a cosmetic label or a placeholder but never replaces another
+    /// real name. A registry label or the neutral fallback is adopted only when the current value is
+    /// not even usable.
     fn should_adopt_identity(current: &str, identity: &queries::DisplayName) -> bool {
         let resolved_real = queries::is_usable_device_name(&identity.text)
-            && !queries::is_cosmetic_label(&identity.text);
+            && (identity.source == queries::NameSource::Bluetooth
+                || !queries::is_cosmetic_label(&identity.text));
         let current_real =
             queries::is_usable_device_name(current) && !queries::is_cosmetic_label(current);
         match identity.source {
@@ -821,16 +832,16 @@ impl AppState {
         ))
     }
 
-    /// The model profile for one live watch: the registry match for a real advertised name, the
+    /// The model profile for one live watch: the registry match for the advertised name, the
     /// stored model, else the verified Fit 4.
     ///
-    /// The profile input is a learned name (`HUAWEI WATCH FIT 3-EXAMPLE`), never a cosmetic display
-    /// label such as `Huawei watch` or `HUAWEI WATCH FIT 4`; callers pass it separately. The stored
-    /// model is read from this exact address, so a profile for a watch that has not been selected
-    /// yet cannot come from the previously selected watch.
+    /// Protocol-facing matching uses only [`huawei_devices::Registry::lookup`] (the original wire
+    /// rules). Exact display labels and the display-only `SYA-B19` alias are not session decisions.
+    /// The stored model is read from this exact address, so a profile for a watch that has not been
+    /// selected yet cannot come from the previously selected watch.
     fn profile_for(&self, device_address: &str, profile_name: &str) -> DeviceProfile {
         if !profile_name.trim().is_empty()
-            && let Some(profile) = queries::registry_profile(profile_name)
+            && let Some(profile) = huawei_devices::Registry::global().lookup(profile_name)
         {
             return profile.clone();
         }
@@ -840,7 +851,7 @@ impl AppState {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .device(device_address)
             && let Some(model) = record.model
-            && let Some(profile) = queries::registry_profile(&model)
+            && let Some(profile) = huawei_devices::Registry::global().lookup(&model)
         {
             return profile.clone();
         }
@@ -1356,16 +1367,50 @@ mod tests {
             "the advertised model keeps its own registry profile instead of the Fit 4 default"
         );
 
-        // Address-like and cosmetic values are never remembered as a discovered name.
+        // An address is never remembered as a discovered name.
         state.remember_discovered_name("FF:FF:FF:00:00:02", "AA:BB:CC:xx:xx:xx");
-        state.remember_discovered_name("FF:FF:FF:00:00:03", "HUAWEI WATCH FIT 4");
         assert_eq!(state.display_name_for("FF:FF:FF:00:00:02"), "Huawei watch");
-        assert_eq!(state.display_name_for("FF:FF:FF:00:00:03"), "Huawei watch");
-        assert_eq!(state.profile_name_for("FF:FF:FF:00:00:03"), "");
+        assert_eq!(state.profile_name_for("FF:FF:FF:00:00:02"), "");
     }
 
     #[test]
-    fn a_stored_model_identity_keeps_its_profile_but_a_cosmetic_label_does_not() {
+    fn a_display_exact_name_is_kept_but_original_registry_matching_decides_the_profile() {
+        let state = AppState::demo().expect("demo state");
+
+        // A genuine Bluetooth name may be textually identical to a registry label. It stays in the
+        // display/identity even with no stored model.
+        state.remember_discovered_name("FF:FF:FF:00:00:03", "Huawei Watch Fit 3");
+        assert_eq!(
+            state.display_name_for("FF:FF:FF:00:00:03"),
+            "Huawei Watch Fit 3"
+        );
+        let exact_name = state.profile_name_for("FF:FF:FF:00:00:03");
+        assert_eq!(exact_name, "Huawei Watch Fit 3");
+        assert_eq!(
+            state.profile_for("FF:FF:FF:00:00:03", &exact_name).id,
+            "watch-fit-4",
+            "the display alias is not a wire profile; only the original registry lookup matches"
+        );
+
+        // A real advertised name with the registry's own suffix is still interpreted by that lookup.
+        state.remember_discovered_name("FF:FF:FF:00:00:04", "HUAWEI WATCH FIT 3-EXAMPLE");
+        assert_eq!(
+            state.display_name_for("FF:FF:FF:00:00:04"),
+            "HUAWEI WATCH FIT 3-EXAMPLE"
+        );
+        assert_eq!(
+            state
+                .profile_for(
+                    "FF:FF:FF:00:00:04",
+                    &state.profile_name_for("FF:FF:FF:00:00:04"),
+                )
+                .id,
+            "huawei-watch-fit-3"
+        );
+    }
+
+    #[test]
+    fn a_stored_display_label_does_not_select_a_wire_profile() {
         let state = AppState::demo().expect("demo state");
         let mut record = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
         record.model = Some("Huawei Watch Fit 3".to_owned());
@@ -1375,13 +1420,22 @@ mod tests {
 
         assert_eq!(
             state.profile_for("FF:FF:FF:00:00:01", "").id,
+            "watch-fit-4",
+            "a stored display label keeps the pre-lane Registry::lookup-only behaviour"
+        );
+
+        // A stored genuine advertised name is still read with the original registry rules.
+        let mut named = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:02");
+        named.name = Some("HUAWEI WATCH FIT 3-EXAMPLE".to_owned());
+        state
+            .with_database(|database| Ok(database.upsert_device(&named)?))
+            .expect("named record");
+        let profile_name = state.profile_name_for("FF:FF:FF:00:00:02");
+        assert_eq!(profile_name, "HUAWEI WATCH FIT 3-EXAMPLE");
+        assert_eq!(
+            state.profile_for("FF:FF:FF:00:00:02", &profile_name).id,
             "huawei-watch-fit-3"
         );
-        // The cosmetic display label is not a profile input; without another identity the verified
-        // default stays in place.
-        state.select_device("FF:FF:FF:00:00:02", "HUAWEI WATCH FIT 3");
-        assert_eq!(state.profile_name_for("FF:FF:FF:00:00:02"), "");
-        assert_eq!(state.profile_for("FF:FF:FF:00:00:02", "").id, "watch-fit-4");
     }
 
     #[test]
