@@ -30,7 +30,6 @@ function gate(overrides: Partial<Parameters<typeof canCancelSync>[0]> = {}) {
     accepted: true,
     commandSettled: false,
     cancelling: false,
-    cancelCommandSettled: false,
     allAreasSettled: false,
     ...overrides,
   };
@@ -73,12 +72,12 @@ describe("cancel gate", () => {
     expect(allAreasSettled(progress(["done", "running"]))).toBe(false);
   });
 
-  it("stays closed while a cancel is in flight and after the cancel command returns", () => {
+  it("stays closed while a cancel is in flight", () => {
     expect(cancelControl(gate({ cancelling: true }))).toMatchObject({
       enabled: false,
       label: "Cancelling…",
     });
-    expect(canCancelSync(gate({ cancelCommandSettled: true }))).toBe(false);
+    expect(canCancelSync(gate({ cancelling: true }))).toBe(false);
   });
 
   it("reopens after a failed cancel releases the in-flight state, and not before", () => {

@@ -16,10 +16,8 @@ export interface CancelGate {
   accepted: boolean;
   /** `startSync` returned or rejected; the final refresh may still be running. */
   commandSettled: boolean;
-  /** The cancel command is in flight. */
+  /** The cancel command is in flight; keep it disabled until the run closes. */
   cancelling: boolean;
-  /** The cancel command returned Ok; do not offer a second one. */
-  cancelCommandSettled: boolean;
   /** Every requested area is done, failed or skipped, with no boundary left to stop at. */
   allAreasSettled: boolean;
 }
@@ -49,7 +47,6 @@ export function canCancelSync(gate: CancelGate): boolean {
     gate.accepted &&
     !gate.commandSettled &&
     !gate.cancelling &&
-    !gate.cancelCommandSettled &&
     !gate.allAreasSettled
   );
 }
@@ -76,7 +73,7 @@ export function cancelControl(gate: CancelGate): CancelControl {
       hint: "Stopping the sync; previously saved data is unchanged.",
     };
   }
-  if (gate.commandSettled || gate.cancelCommandSettled || gate.allAreasSettled) {
+  if (gate.commandSettled || gate.allAreasSettled) {
     return {
       enabled: false,
       label: "Finishing…",

@@ -22,3 +22,24 @@ export function claimSyncStart(guard: SyncStartGuard): boolean {
 export function releaseSyncStart(guard: SyncStartGuard): void {
   guard.current = false;
 }
+
+/** A monotonically increasing token, so late async callbacks can tell their run is gone. */
+export interface SyncRunFence {
+  current: number;
+}
+
+/** Starts a new run and returns the token its callbacks must carry. */
+export function beginSyncRun(fence: SyncRunFence): number {
+  fence.current += 1;
+  return fence.current;
+}
+
+/** Invalidates every callback still holding this run's token. */
+export function endSyncRun(fence: SyncRunFence): void {
+  fence.current += 1;
+}
+
+/** True only while the token still belongs to the run that started it. */
+export function isSyncRunCurrent(fence: SyncRunFence, token: number): boolean {
+  return fence.current === token && token > 0;
+}

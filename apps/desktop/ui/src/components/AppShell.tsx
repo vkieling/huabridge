@@ -18,7 +18,13 @@ import { keys } from "../lib/keys";
 import { startWatchReadSession } from "../lib/refresh";
 import type { WatchReadSession } from "../lib/refresh";
 import { allAreasSettled, cancelControl, canCancelSync, syncAccepted } from "../lib/sync-cancel";
-import { claimSyncStart, releaseSyncStart } from "../lib/sync-guard";
+import {
+  beginSyncRun,
+  claimSyncStart,
+  endSyncRun,
+  isSyncRunCurrent,
+  releaseSyncStart,
+} from "../lib/sync-guard";
 import { syncScope, valueForScope } from "../lib/sync-scope";
 import type { ScopedValue } from "../lib/sync-scope";
 import { syncStatusView } from "../lib/sync-status";
@@ -158,15 +164,14 @@ export default function AppShell() {
   // and only until the command settles or every area is terminal.
   const [backendAccepted, setBackendAccepted] = useState(false);
   const [commandSettled, setCommandSettled] = useState(false);
-  const [cancelCommandSettled, setCancelCommandSettled] = useState(false);
-  // State updates land on the next render; the refs make double clicks in one tick harmless and
-  // keep the async cancel gate and a second cancel from reading stale state.
+  // State updates land on the next render; the refs make double clicks in one tick harmless,
+  // keep the async cancel gate from reading stale state, and fence late cancel callbacks by run.
   const syncRef = useRef(false);
   const cancelRequestedRef = useRef(false);
   const cancellingRef = useRef(false);
   const backendAcceptedRef = useRef(false);
   const commandSettledRef = useRef(false);
-  const cancelCommandSettledRef = useRef(false);
+  const runFenceRef = useRef({ current: 0 });
 
   const connection = useQuery({
     queryKey: keys.connection,
@@ -230,7 +235,6 @@ export default function AppShell() {
     accepted: backendAccepted,
     commandSettled,
     cancelling,
-    cancelCommandSettled,
     allAreasSettled: allAreasSettled(progress),
   });
   const syncStatus = syncStatusView({
@@ -258,15 +262,14 @@ export default function AppShell() {
         return;
       }
       const activeScope = syncScope(request.deviceId, demoOn);
+      beginSyncRun(runFenceRef.current);
       cancelRequestedRef.current = false;
       cancellingRef.current = false;
       backendAcceptedRef.current = false;
       commandSettledRef.current = false;
-      cancelCommandSettledRef.current = false;
       setCancelling(false);
       setBackendAccepted(false);
       setCommandSettled(false);
-      setCancelCommandSettled(false);
       setCancelError(null);
       setProgress(null);
       setRunResult(null);
@@ -299,11 +302,11 @@ export default function AppShell() {
       cancelRequestedRef.current = false;
       cancellingRef.current = false;
       backendAcceptedRef.current = false;
+      endSyncRun(runFenceRef.current);
       releaseSyncStart(syncRef);
       setSyncBusy(false);
       setCancelling(false);
       setBackendAccepted(false);
-      setCancelCommandSettled(false);
       if (closeAfterCancel) setSyncOpen(false);
     }
   }
@@ -315,34 +318,28 @@ export default function AppShell() {
         accepted: backendAcceptedRef.current,
         commandSettled: commandSettledRef.current,
         cancelling: cancellingRef.current,
-        cancelCommandSettled: cancelCommandSettledRef.current,
         allAreasSettled: allAreasSettled(progress),
       })
     ) {
       return;
     }
     // A cancel is a request, not the end of the run: the link and the final refresh still have to
-    // close, so busy stays set until `startSync`'s `finally` above.
+    // close, so busy stays set until `startSync`'s `finally` above. The token keeps a late
+    // rejection from run A from touching run B's state.
+    const runToken = runFenceRef.current.current;
     setCancelError(null);
     cancelRequestedRef.current = true;
     cancellingRef.current = true;
     setCancelling(true);
-    void dataSource
-      .cancelSync()
-      .then(() => {
-        // The signal was delivered. Keep saying "Cancelling" and keep the control disabled until
-        // the run closes; the command returning does not mean the session has torn down.
-        cancelCommandSettledRef.current = true;
-        setCancelCommandSettled(true);
-      })
-      .catch((error) => {
-        // The cancel did not take; let the user try once more in this run, and say why. Never
-        // retry on their behalf.
-        cancellingRef.current = false;
-        cancelRequestedRef.current = false;
-        setCancelling(false);
-        setCancelError(errorMessage(error));
-      });
+    void dataSource.cancelSync().catch((error) => {
+      if (!isSyncRunCurrent(runFenceRef.current, runToken) || !syncRef.current) return;
+      // The cancel did not take; let the user try once more in this run, and say why. Never
+      // retry on their behalf.
+      cancellingRef.current = false;
+      cancelRequestedRef.current = false;
+      setCancelling(false);
+      setCancelError(errorMessage(error));
+    });
   }
 
   const actions = useMemo<AppActions>(
@@ -354,7 +351,7 @@ export default function AppShell() {
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [syncBusy, link?.deviceId, navigate],
+    [syncBusy, link?.deviceId, demoOn, navigate],
   );
 
   const nav = (
