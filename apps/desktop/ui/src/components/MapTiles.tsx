@@ -7,21 +7,9 @@
  * cannot describe.
  */
 
-import type { MouseEvent } from "react";
-
 import { OSM_COPYRIGHT_URL, OSM_FIX_THE_MAP_URL, type TileProvider } from "../lib/map-tiles";
 
 export type UsableTileProvider = Exclude<TileProvider, { kind: "invalid" }>;
-
-/**
- * Keep external links from navigating the app's own webview. `window.open` is a no-op in a Tauri
- * window without an opener plugin, but a plain anchor would replace the app; the href stays
- * visible and the URL is in the link's title for copying.
- */
-function openInBrowser(event: MouseEvent<HTMLAnchorElement>): void {
-  event.preventDefault();
-  window.open(event.currentTarget.href, "_blank", "noopener,noreferrer");
-}
 
 export function TileAttribution({ provider }: { provider: UsableTileProvider }) {
   if (provider.kind === "osm") {
@@ -32,7 +20,6 @@ export function TileAttribution({ provider }: { provider: UsableTileProvider }) 
         target="_blank"
         rel="noopener noreferrer"
         title={OSM_COPYRIGHT_URL}
-        onClick={openInBrowser}
       >
         © OpenStreetMap contributors
       </a>
@@ -78,7 +65,6 @@ export function MapTilesWarning({
               target="_blank"
               rel="noopener noreferrer"
               title="https://operations.osmfoundation.org/policies/tiles/"
-              onClick={openInBrowser}
             >
               OSM tile usage policy
             </a>
@@ -89,7 +75,6 @@ export function MapTilesWarning({
               target="_blank"
               rel="noopener noreferrer"
               title={OSM_FIX_THE_MAP_URL}
-              onClick={openInBrowser}
             >
               Report a map issue
             </a>

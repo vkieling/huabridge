@@ -11,6 +11,9 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkoutDetail } from "../data/types";
 import { keys } from "../lib/keys";
+import { OSM_TILE_URL } from "../lib/map-tiles";
+import type { Prefs } from "../lib/prefs";
+import { WorkoutRoutePanel } from "../components/WorkoutRoutePanel";
 import WorkoutDetailScreen from "./WorkoutDetail";
 
 const DETAIL: WorkoutDetail = {
@@ -87,5 +90,42 @@ describe("WorkoutDetail route tiles", () => {
 
     expect(markup).toContain("No track for this session.");
     expect(markup).not.toContain("Show map tiles");
+  });
+});
+
+function renderPanel(prefs: Prefs): string {
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <WorkoutRoutePanel detail={DETAIL} prefs={prefs} onPrefsChange={() => {}} />
+    </MemoryRouter>,
+  );
+}
+
+describe("WorkoutRoutePanel provider states", () => {
+  it("gives an unusable stored URL a reset action and a Settings path", () => {
+    const markup = renderPanel({ mapTiles: false, tileUrl: "not a tile url" });
+
+    expect(markup).toContain("The saved tile URL is not usable");
+    expect(markup).toContain("Reset tile URL");
+    expect(markup).toContain('href="/settings"');
+    expect(markup).not.toContain("Show map tiles");
+  });
+
+  it("shows the provider and a direct off switch when tiles are on", () => {
+    const markup = renderPanel({ mapTiles: true, tileUrl: OSM_TILE_URL });
+
+    expect(markup).toContain("Map tiles on");
+    expect(markup).toContain("© OpenStreetMap contributors");
+    expect(markup).toContain("https://www.openstreetmap.org/copyright");
+    expect(markup).toContain("Turn off map tiles");
+    expect(markup).not.toContain("Load tiles from OpenStreetMap?");
+  });
+
+  it("names the reset as turning tiles off when the stored URL is invalid and on", () => {
+    const markup = renderPanel({ mapTiles: true, tileUrl: "not a tile url" });
+
+    expect(markup).toContain("Tiles are switched on, but the tile URL is not usable");
+    expect(markup).toContain("Resetting turns tiles off until you opt in again.");
+    expect(markup).toContain("Reset tile URL");
   });
 });

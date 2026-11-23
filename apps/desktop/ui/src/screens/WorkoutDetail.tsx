@@ -8,7 +8,6 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
@@ -25,9 +24,9 @@ import {
 } from "../data/format";
 import type { WorkoutDetail as WorkoutDetailModel, WorkoutSplit } from "../data/types";
 import { keys } from "../lib/keys";
-import { describeTileProvider } from "../lib/map-tiles";
 import { usePrefs } from "../lib/prefs";
-import { MapTilesWarning, TileAttribution } from "../components/MapTiles";
+import { routePanelKey } from "../lib/route-map-state";
+import { WorkoutRoutePanel } from "../components/WorkoutRoutePanel";
 import { TimeSeriesChart } from "../components/charts/TimeSeriesChart";
 import {
   EmptyState,
@@ -37,9 +36,6 @@ import {
   Panel,
   PanelLink,
 } from "../components/ui";
-
-// The map library is only needed when a route is on screen.
-const RouteMap = lazy(() => import("../components/RouteMap").then((module) => ({ default: module.RouteMap })));
 
 const ZONE_FILLS = [
   "var(--chart-1-20)",
@@ -54,9 +50,6 @@ export default function WorkoutDetail() {
   const id = params.id ?? "";
   const [prefs, setPrefs] = usePrefs();
   const workout = useQuery({ queryKey: keys.workout(id), queryFn: () => dataSource.workout(id) });
-  const [confirmTiles, setConfirmTiles] = useState(false);
-  const [tileFailure, setTileFailure] = useState(false);
-  const [tileRetry, setTileRetry] = useState(0);
 
   if (workout.isPending) {
     return (
@@ -94,36 +87,6 @@ export default function WorkoutDetail() {
   }
 
   const hasSamples = detail.samples.some((sample) => sample.heartRate !== null);
-  const tileProvider = describeTileProvider(prefs.tileUrl);
-  const tilesOn = prefs.mapTiles && tileProvider.kind !== "invalid";
-  const tilesFailed = tilesOn && tileFailure;
-
-  function setMapTiles(next: boolean): void {
-    setPrefs({ mapTiles: next });
-    setConfirmTiles(false);
-    setTileFailure(false);
-    setTileRetry(0);
-  }
-
-  let routeNote: ReactNode;
-  if (!detail.hasRoute) {
-    routeNote = "No track for this session.";
-  } else if (tilesFailed) {
-    routeNote = "Tiles did not load. The route is drawn on a plain ground.";
-  } else if (tileProvider.kind === "invalid") {
-    routeNote = prefs.mapTiles
-      ? `Tiles are switched on, but the tile URL is not usable: ${tileProvider.reason} The route is drawn on a plain ground.`
-      : "No tiles loaded. The route is drawn on a plain ground.";
-  } else if (prefs.mapTiles) {
-    routeNote = (
-      <>
-        Map tiles on: <TileAttribution provider={tileProvider} />. The provider sees the map area
-        you view.
-      </>
-    );
-  } else {
-    routeNote = "No tiles loaded. The route is drawn on a plain ground.";
-  }
 
   return (
     <>
@@ -243,80 +206,12 @@ export default function WorkoutDetail() {
       </div>
 
       <div className="section row cols-2-1">
-        <Panel
-          title="Route"
-          note={routeNote}
-          actions={
-            detail.hasRoute ? (
-              prefs.mapTiles ? (
-                <button type="button" className="btn btn-sm" onClick={() => setMapTiles(false)}>
-                  Turn off map tiles
-                </button>
-              ) : tileProvider.kind !== "invalid" ? (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-expanded={confirmTiles}
-                  onClick={() => setConfirmTiles((open) => !open)}
-                >
-                  Show map tiles
-                </button>
-              ) : (
-                <Link className="btn btn-sm" to="/settings">
-                  Fix tile URL
-                </Link>
-              )
-            ) : undefined
-          }
-          footer={detail.hasRoute ? <PanelLink to="/settings">Tile provider and map settings</PanelLink> : undefined}
-        >
-          {confirmTiles && !prefs.mapTiles && tileProvider.kind !== "invalid" ? (
-            <div style={{ marginBottom: 12 }}>
-              <MapTilesWarning
-                provider={tileProvider}
-                onLoad={() => setMapTiles(true)}
-                onCancel={() => setConfirmTiles(false)}
-              />
-            </div>
-          ) : null}
-
-          {tilesFailed ? (
-            <div className="notice notice-warning" role="status" style={{ marginBottom: 12 }}>
-              <div className="inline" style={{ gap: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
-                <span>
-                  <strong>Map tiles did not load.</strong> The route below is drawn without a map.
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setTileFailure(false);
-                    setTileRetry((retry) => retry + 1);
-                  }}
-                >
-                  Try again
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {detail.route.length >= 2 ? (
-            <Suspense fallback={<div className="skeleton" style={{ height: 320 }} />}>
-              <RouteMap
-                key={`${detail.id}-${tileRetry}`}
-                route={detail.route}
-                tileUrl={tilesOn && !tilesFailed ? prefs.tileUrl : undefined}
-                height={320}
-                ariaLabel={`Route of the ${detail.kindLabel.toLowerCase()} on ${formatDay(isoDateOf(detail.start))}`}
-                onTileFailure={() => setTileFailure(true)}
-              />
-            </Suspense>
-          ) : (
-            <EmptyState title="No route for this workout">
-              The watch stores a route only for sessions that recorded one.
-            </EmptyState>
-          )}
-        </Panel>
+        <WorkoutRoutePanel
+          key={routePanelKey(detail.id, prefs.tileUrl, prefs.mapTiles)}
+          detail={detail}
+          prefs={prefs}
+          onPrefsChange={setPrefs}
+        />
 
         <Panel title="Session notes" note="From the summary and the sample series">
           <div className="stack-sm">

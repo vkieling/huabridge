@@ -18,15 +18,17 @@ verify offline.
   self-hosted or commercial provider can replace it without a new build (also recommended by the
   OSM policy). A URL is used only if it parses, uses `https://` (plain `http://` is allowed only
   for loopback), contains `{z}`, `{x}` and `{y}`, and carries no credentials. An unusable stored
-  URL falls back to route-only and the panel offers a link to fix it; it never reaches MapLibre.
+  URL falls back to route-only, explains why, and offers **Reset tile URL** (back to the OSM
+  default, tiles left off until opted in again) plus a link to Settings; it never reaches MapLibre.
 
 ## What is sent
 
 With tiles on, MapLibre requests the raster tiles for the visible viewport and zoom level from the
-configured host. The request contains the tile path plus the webview's standard headers; the GPS
-track is not posted anywhere. The provider can infer the area around the route from the requested
-tiles, which is why the warning precedes the first request. Tiles are held only by the webview's
-normal HTTP cache; the app does not prefetch, pre-seed or save areas for offline use.
+configured host. The request contains the tile path plus the app's request headers, including the
+app-identifying User-Agent; the GPS track is not posted anywhere. The provider can infer the area
+around the route from the requested tiles, which is why the warning precedes the first request.
+Tiles are held only by the webview's normal HTTP cache; the app does not prefetch, pre-seed or save
+areas for offline use.
 
 ## Provider naming and attribution
 
@@ -38,10 +40,11 @@ normal HTTP cache; the app does not prefetch, pre-seed or save areas for offline
 - Attribution is never collapsed: MapLibre's attribution control is created with
   `compact: false`, and the warning/active note names the provider before and after opt-in. This
   matches the OSM policy requirement not to hide attribution behind a toggle.
-- External links are intercepted so they cannot replace the app's webview; the `href` is correct
-  and the URL is in the link title. The Tauri shell currently has no opener plugin, so a packaged
-  build cannot hand the URL to the system browser; the visible link text and title are the
-  fallback. Wiring an opener is a separate change.
+- External links are ordinary anchors with the correct `href`, `target="_blank"` and
+  `rel="noopener noreferrer"`; the URL is also in the link title. There is no injected
+  `window.open` handler or click interception. The Tauri shell has no opener plugin, so whether a
+  packaged build hands these links to the system browser is still a runtime check; the app never
+  navigates its own webview to them.
 
 ## Public OpenStreetMap service expectations
 
@@ -108,11 +111,17 @@ if the app is distributed beyond personal use. See the policy at
 
 ## Failure fallback
 
-When a tile request errors, the app removes the raster layer and its source (so MapLibre stops
-asking), leaves the route line and the SVG sketch in place, and the route panel shows “Map tiles
-did not load” with **Try again** and the normal off switch. A map constructor failure (for example
-no WebGL) shows the sketch with a “no map canvas” legend. Nothing is retried automatically; the
-user opts in to another attempt.
+A MapLibre error — a failed tile, a failed style, or a canvas/WebGL construction failure — is
+reported once to the route panel. The canvas is cleared from the container immediately so a
+half-initialised map cannot cover the SVG sketch, any raster source/layer is dropped so no further
+tiles are requested, and the panel replaces the map with the route sketch. The banner distinguishes
+“Map tiles did not load” from “The map canvas could not start”, and the note no longer claims tiles
+are on when they are not.
+
+Nothing is retried automatically: the retry counter is bumped only by **Try again**, which mounts a
+new MapLibre instance. The route panel is keyed by workout ID, provider URL and tile preference, so
+a warning, failure or retry from one workout cannot carry over when the router reuses the screen
+for the next one.
 
 ## Tests and validation limits
 
@@ -121,8 +130,15 @@ user opts in to another attempt.
   credential-bearing URLs, and that the Tauri main window keeps an app-identifying User-Agent.
 - `MapTiles.test.tsx` checks the warning text, the “nothing has been requested yet” claim, the OSM
   policy/attribution links, and that a custom provider is never labelled OpenStreetMap.
+- `route-map-instance.test.ts` drives a mocked MapLibre `Map` with synthetic coordinates: no tile
+  source without a URL, the raster source/attribution with one, one-shot tile failure that hides
+  the canvas and stops requests, constructor failure, and no automatic remount.
+- `route-map-state.test.ts` covers the warning/failure/retry state machine and asserts that a
+  failure never increments retry and that the panel key changes with workout, provider or toggle.
 - `RouteSketch.test.tsx` and `WorkoutDetail.test.tsx` use synthetic coordinates and assert the
-  default route-only screen contains no tile host.
+  default route-only screen contains no tile host, plus the invalid-URL reset and tiles-on states.
+- The UI harness has no jsdom or WebGL, so no test mounts the React map component or clicks the
+  live warning; those paths are covered by the mocked MapLibre instance and the SSR state tests.
 - No test contacts a tile service, opens a GUI, or reads a watch/sample. The packaged app, the
   actual WKWebView headers, CORS and OSM acceptance cannot be validated offline; that remains a
   manual check with a synthetic route and tiles explicitly enabled.
