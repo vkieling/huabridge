@@ -39,7 +39,7 @@ selected before the screen renders, and neither tab introduces a separate data p
 | `screens/music/FilesSource.tsx` | The working Files source (pick, metadata, checks, estimate, confirmation) |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
 | `screens/music/UploadDialog.tsx` | The one confirmation dialog, for one file or a provider batch |
-| `screens/music/useTransferQueue.ts` | React adapter over `lib/transfer-queue.ts` |
+| `lib/music-queue.ts` | The app-wide queue singleton, its scope key and the React binding |
 | `lib/music-sources.ts` | Provider types, `checkTrackFit`, `estimateTransferSeconds`, `extensionOf` |
 | `lib/transfer-queue.ts` | The sequential queue class, independent of React and the DOM |
 
@@ -113,6 +113,8 @@ A connector should:
 A job's `run` must call the `uploadMusic` prop it was given, never `dataSource.uploadMusic`
 directly. That wrapper is what keeps `withWatchWrite` and the upload marker working. The queue then
 runs the jobs one at a time, so a batch is a series of ordinary one-file uploads, not a new protocol.
+Add music stamps every job with the current watch/data-source scope; a connector must not build its
+own upload loop around the queue.
 
 The job ID must be unique per queued item: the queue ignores a duplicate ID, which is what makes a
 double click harmless. A connector that re-uses an episode ID after a download should add a suffix or
@@ -159,27 +161,57 @@ item at a time and why no source may open a second connection.
 
 ## Transfer queue
 
-`lib/transfer-queue.ts` is a small external-store class:
+`lib/transfer-queue.ts` is a small external-store class. `lib/music-queue.ts` owns the app's one
+instance; the Music screen only renders it.
 
 - `enqueue(jobs)` appends confirmed jobs and starts the first pending one; duplicate IDs are ignored;
 - jobs run strictly one at a time and each `run` is called exactly once;
-- a failure marks the row failed and the queue moves to the next confirmed item — it never retries
-  the failed one, and it has no timer or reconnect logic;
-- `cancelPending()` marks only items that have not started as cancelled; the running upload is left
-  to finish because the watch owns that connection;
-- `clearFinished()` removes done/failed/cancelled rows while running and pending items stay;
-- `whenIdle()` resolves when nothing is running or waiting (used by the tests).
+- **a failure stops the batch**: the failed row stays visible and every remaining pending item is
+  marked cancelled with “Stopped after a failed upload.” The queue never retries the failed item,
+  and it has no timer or reconnect logic, so a stale pairing or a dead link cannot open N more
+  connections;
+- `cancelPending(scope?)` marks only waiting items as cancelled; the running upload is left to finish
+  because the watch owns that connection;
+- `cancelPendingOutsideScope(scope, reason)` drops waiting items from another watch after a selection
+  change;
+- `clearFinished(scope?)` removes done/failed/cancelled rows while running and pending items stay;
+- `whenIdle()` resolves when nothing is running or waiting (used by the tests);
+- `isBusy()` is true while anything runs or waits, and drives the shell's sync guard.
 
-The Music screen mounts one queue, so switching source or tab does not interrupt an upload, and the
-queue is dropped on leaving the screen. The Rust upload already running still finishes on its own
-connection. Progress comes from the existing `MusicUploadProgress` event; the queue stores the last
-progress event per item only while it runs and keeps the `MusicUploadResult` after it finishes.
+### Lifetime and scope
+
+The queue lives for the app window, not the Music screen. Navigating away keeps the pending batch,
+the running progress and its result; the Rust upload in flight finishes on its own connection. The
+Add music tab subscribes to the singleton and renders the same rows when the user returns.
+
+Each job records a scope, `live:<Bluetooth address>` or `demo:<synthetic id>`, the same split as sync
+results (`lib/sync-scope.ts`). Add music displays only the current scope's rows. If the selection
+changes while items are waiting, the shell cancels those waiting items with “The selected watch
+changed before this upload started, so it was cancelled.” A running item keeps the watch it started
+with and finishes there; its result is not shown as the new watch's upload. This is the minimal
+correct behaviour: no queued job can ever upload to the newly selected watch, and the shell still
+knows an operation owns the connection.
+
+### One watch operation at a time
+
+A sync and a music upload must not open two Bluetooth connections. The protection exists on both
+sides:
+
+- **UI.** `AppActions` exposes `uploadBusy` next to `syncBusy`. The top bar's `Sync now`, every
+  screen's `openSync` refresh button and the shell's `openSync` guard are disabled while the queue
+  runs or waits. The shell's status slot shows “Uploading music” (or “Music queued”) instead of the
+  last sync state, and Add music's confirm button stays disabled while `syncBusy`. A second upload
+  is allowed to queue because the queue itself is the serialiser.
+- **Backend.** `AppState` has one watch-operation slot (`ActiveOperation`, kind `Sync` or `Upload`).
+  `begin_sync` still owns the slot for a run and keeps its cancel receiver; `upload_music` claims the
+  same slot with `begin_upload`, whose RAII lease releases it on every return path, including a
+  failed connect. A sync while an upload runs returns `CommandError::UploadAlreadyRunning`; an upload
+  while a sync runs returns `CommandError::SyncAlreadyRunning`. The demo/simulator upload takes the
+  same claim, so tests cover the simulated path too. Cancelling still applies only to a sync.
 
 Files enqueues exactly one job today. A provider may enqueue a checked batch; the confirmation
 dialog lists every item, its byte count and the total estimate, and the confirm button is the only
-place `confirmed: true` is set. A sync owns the one Bluetooth connection, so Add music shows a
-notice and disables uploads while `useAppActions().syncBusy` is true; the dialog cannot be confirmed
-during a sync either.
+place `confirmed: true` is set.
 
 ## Privacy and consent
 
@@ -226,7 +258,13 @@ Recorded while designing the registry, not verified against a live account in th
 - `lib/music-sources.test.ts` covers every `checkTrackFit` reason and the estimate, including the
   observed 880,266-byte upload.
 - `lib/transfer-queue.test.ts` covers sequential order, one-at-a-time progress, cancelling waiting
-  items, a failure that is never retried, stale-pairing detection, duplicate IDs and clearing rows.
+  items, a failure that stops the rest of the batch without retrying, scope cancellation,
+  stale-pairing detection, duplicate IDs and clearing rows.
+- `components/AppShell.test.tsx` covers the shell's “Uploading music” status and disabled `Sync now`
+  while a queue item runs.
+- `apps/desktop/src-tauri/src/state.rs` and `sync.rs` test both orders of the operation slot:
+  a sync claim refuses an upload and a sync start, an upload claim refuses another upload and a
+  sync, and dropping the upload lease frees the slot.
 
 No test performs a network request, reads a provider token or contacts a watch. The visual check uses
 the production build against the mock source only.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MusicUploadProgress, MusicUploadResult } from "../data/types";
-import { TransferQueue } from "./transfer-queue";
+import { STOPPED_AFTER_FAILURE, TransferQueue } from "./transfer-queue";
 import type { TransferJob } from "./transfer-queue";
 
 function result(fileName: string): MusicUploadResult {
@@ -123,7 +123,7 @@ describe("TransferQueue", () => {
     expect(queue.getSnapshot().items.map((item) => item.status)).toEqual(["done", "cancelled"]);
   });
 
-  it("marks a failed job and never retries it, then continues with the next one", async () => {
+  it("stops the batch after a failed job and never retries it", async () => {
     let attempts = 0;
     let nextStarted = false;
     const queue = new TransferQueue();
@@ -142,9 +142,13 @@ describe("TransferQueue", () => {
     await queue.whenIdle();
 
     expect(attempts).toBe(1);
-    expect(nextStarted).toBe(true);
-    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual(["failed", "done"]);
+    expect(nextStarted).toBe(false);
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual([
+      "failed",
+      "cancelled",
+    ]);
     expect(queue.getSnapshot().items[0].error).toBe("the watch closed the connection");
+    expect(queue.getSnapshot().items[1].cancelReason).toBe(STOPPED_AFTER_FAILURE);
   });
 
   it("flags a stale-pairing failure for its own notice", async () => {
@@ -178,6 +182,77 @@ describe("TransferQueue", () => {
 
     expect(runs).toBe(1);
     expect(queue.getSnapshot().items).toHaveLength(1);
+  });
+
+  it("cancels waiting items from another watch but keeps the current scope's queue", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = new TransferQueue();
+
+    queue.enqueue([
+      { ...job("a", async () => {
+        await gate;
+        return result("a.mp3");
+      }), scope: "live:A" },
+      { ...job("b", async () => result("b.mp3")), scope: "live:A" },
+      { ...job("c", async () => result("c.mp3")), scope: "live:B" },
+    ]);
+
+    queue.cancelPendingOutsideScope("live:B", "The selected watch changed.");
+
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual([
+      "running",
+      "cancelled",
+      "pending",
+    ]);
+    expect(queue.getSnapshot().items[1].cancelReason).toBe("The selected watch changed.");
+
+    release();
+    await queue.whenIdle();
+    expect(queue.getSnapshot().items.map((item) => item.status)).toEqual([
+      "done",
+      "cancelled",
+      "done",
+    ]);
+  });
+
+  it("ignores an empty scope so the first link snapshot cannot cancel a queue", async () => {
+    const queue = new TransferQueue();
+    queue.enqueue([{ ...job("a", async () => result("a.mp3")), scope: "" }]);
+
+    queue.cancelPendingOutsideScope("", "The selected watch changed.");
+
+    expect(queue.getSnapshot().items[0].status).toBe("running");
+    await queue.whenIdle();
+  });
+
+  it("clears and cancels only the requested scope", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = new TransferQueue();
+    queue.enqueue([
+      { ...job("a", async () => {
+        await gate;
+        return result("a.mp3");
+      }), scope: "live:A" },
+      { ...job("b", async () => result("b.mp3")), scope: "live:B" },
+    ]);
+
+    queue.cancelPending("live:B");
+    expect(queue.getSnapshot().items[1].cancelReason).toBe(
+      "Cancelled before it started. Nothing was sent.",
+    );
+    queue.clearFinished("live:A");
+    expect(queue.getSnapshot().items).toHaveLength(2);
+
+    release();
+    await queue.whenIdle();
+    queue.clearFinished("live:A");
+    expect(queue.getSnapshot().items.map((item) => item.id)).toEqual(["b"]);
   });
 
   it("clears finished rows but keeps waiting ones", async () => {

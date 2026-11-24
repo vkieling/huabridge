@@ -1076,6 +1076,40 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn an_upload_claim_blocks_a_sync_before_it_touches_the_watch() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        state.select_device("FF:FF:FF:00:00:01", "Another watch");
+        let before = state.current_device();
+        let _upload = state.begin_upload().expect("upload claim");
+        let observer: Arc<dyn SyncObserver> = Arc::new(Recorder::new());
+
+        let result = start_sync(
+            Arc::clone(&state),
+            observer,
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec!["activity".to_owned()],
+                since_days: 7,
+            },
+            SyncTrigger::Manual,
+        )
+        .await;
+
+        assert!(matches!(result, Err(CommandError::UploadAlreadyRunning)));
+        assert_eq!(
+            state.current_device(),
+            before,
+            "the refused sync must not change the watch the upload is using"
+        );
+        drop(_upload);
+        assert!(
+            state.begin_sync().is_ok(),
+            "the upload lease released the slot"
+        );
+        state.finish_sync();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_preflight_error_does_not_claim_the_sync_slot() {
         let state = Arc::new(AppState::demo().expect("demo state"));
         let observer: Arc<dyn SyncObserver> = Arc::new(Recorder::new());

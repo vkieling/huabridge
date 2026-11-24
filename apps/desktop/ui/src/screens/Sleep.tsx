@@ -38,7 +38,7 @@ import {
 
 export default function Sleep() {
   const params = useParams();
-  const { openSync, syncBusy } = useAppActions();
+  const { openSync, syncBusy, uploadBusy } = useAppActions();
   const nights = useQuery({ queryKey: keys.nights(30), queryFn: () => dataSource.sleepNights(30) });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const filesStatus = syncStatus.data?.find((row) => row.area === "files");
@@ -88,7 +88,7 @@ export default function Sleep() {
                   type="button"
                   className="btn btn-sm"
                   onClick={() => openSync(["files"])}
-                  disabled={syncBusy}
+                  disabled={syncBusy || uploadBusy}
                 >
                   Sync files
                 </button>
@@ -109,7 +109,7 @@ export default function Sleep() {
                     type="button"
                     className="btn btn-sm"
                     onClick={() => openSync(["files"])}
-                    disabled={syncBusy}
+                    disabled={syncBusy || uploadBusy}
                   >
                     Sync files
                   </button>
@@ -126,7 +126,7 @@ export default function Sleep() {
                     type="button"
                     className="btn btn-sm"
                     onClick={() => openSync()}
-                    disabled={syncBusy}
+                    disabled={syncBusy || uploadBusy}
                   >
                     Sync the watch
                   </button>

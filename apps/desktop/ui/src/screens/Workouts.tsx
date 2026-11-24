@@ -61,7 +61,7 @@ function sum(workouts: WorkoutSummary[], pick: (workout: WorkoutSummary) => numb
 }
 
 export default function Workouts() {
-  const { openSync, syncBusy } = useAppActions();
+  const { openSync, syncBusy, uploadBusy } = useAppActions();
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("newest");
   const navigate = useNavigate();
@@ -145,7 +145,7 @@ export default function Workouts() {
                   type="button"
                   className="btn btn-sm"
                   onClick={() => openSync(["workouts"])}
-                  disabled={syncBusy}
+                  disabled={syncBusy || uploadBusy}
                 >
                   Sync workouts
                 </button>
@@ -162,7 +162,7 @@ export default function Workouts() {
                   type="button"
                   className="btn btn-sm"
                   onClick={() => openSync()}
-                  disabled={syncBusy}
+                  disabled={syncBusy || uploadBusy}
                 >
                   Sync the watch
                 </button>

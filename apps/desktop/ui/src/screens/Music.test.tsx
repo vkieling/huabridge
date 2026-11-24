@@ -84,7 +84,7 @@ function render(
   prepare?.(client);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy }}>
+      <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy, uploadBusy: false }}>
         <MemoryRouter initialEntries={[path]}>
           <Music />
         </MemoryRouter>

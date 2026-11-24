@@ -53,6 +53,11 @@ pub enum CommandError {
     /// A sync is already running.
     #[error("A sync is already running. Wait for it to finish or cancel it.")]
     SyncAlreadyRunning,
+    /// A music upload is already running.
+    #[error(
+        "A music upload is already running. Wait for it to finish before starting a sync or another upload."
+    )]
+    UploadAlreadyRunning,
     /// The requested area is not one the session knows.
     #[error("Unknown area `{0}`.")]
     UnknownArea(String),

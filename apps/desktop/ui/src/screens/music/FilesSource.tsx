@@ -135,7 +135,7 @@ export default function FilesSource({
   return (
     <Panel
       title="Files"
-      note="One audio file from this Mac. The watch asks for the title, artist and chunks; it confirms the finish."
+      note="Upload one audio file from this Mac. The watch confirms when the transfer finishes."
     >
       <div className="stack">
         {chosen ? (

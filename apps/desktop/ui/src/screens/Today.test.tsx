@@ -61,7 +61,7 @@ async function renderToday(busy = false): Promise<string> {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy }}>
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false }}>
           <Today />
         </AppActionsContext.Provider>
       </MemoryRouter>

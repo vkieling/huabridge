@@ -139,7 +139,9 @@ export default function TransferQueue({
             ) : null}
 
             {item.status === "cancelled" ? (
-              <p className="small muted">Cancelled before it started. Nothing was sent.</p>
+              <p className="small muted">
+                {item.cancelReason ?? "Cancelled before it started. Nothing was sent."}
+              </p>
             ) : null}
           </li>
         ))}

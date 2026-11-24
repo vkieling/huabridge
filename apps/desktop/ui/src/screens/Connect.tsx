@@ -153,7 +153,7 @@ export function WatchPicker({
 
 export default function Connect() {
   const queryClient = useQueryClient();
-  const { openSync, syncBusy } = useAppActions();
+  const { openSync, syncBusy, uploadBusy } = useAppActions();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [selected, setSelected] = useState<string | null>(null);
@@ -344,7 +344,7 @@ export default function Connect() {
                   type="button"
                   className="btn btn-primary"
                   onClick={() => openSync(FIRST_SYNC_AREAS)}
-                  disabled={syncBusy}
+                  disabled={syncBusy || uploadBusy}
                 >
                   Sync now
                 </button>

@@ -6,10 +6,11 @@
  * lives in `?source=` so a reload keeps the pane open, and a disabled entry is a real `aria-disabled`
  * button with its reason beside it, not a clickable placeholder.
  *
- * The upload path is the single existing command: a source builds a job, the shared queue runs one
- * job at a time through `uploadMusic`, and that wrapper keeps `withWatchWrite` and the upload marker
- * exactly as the old panel did. A sync owns the one Bluetooth connection, so controls say so and
- * the confirmation button is disabled while `syncBusy`.
+ * The upload path is the single existing command: a source builds a job, the app-wide queue runs
+ * one job at a time through `uploadMusic`, and that wrapper keeps `withWatchWrite` and the upload
+ * marker exactly as the old panel did. The queue belongs to this watch and data source, so the tab
+ * renders only items with its own scope. A sync owns the one Bluetooth connection, so controls say
+ * so and the confirmation button is disabled while `syncBusy`.
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,30 +19,40 @@ import { useSearchParams } from "react-router-dom";
 import { useAppActions } from "../../app-context";
 import { dataSource } from "../../data";
 import type { MusicLibrary } from "../../data/types";
+import { musicQueue, useMusicQueue } from "../../lib/music-queue";
 import { withWatchWrite } from "../../lib/refresh";
 import { findMusicSource, MUSIC_SOURCES } from "./sources";
 import type { MusicSourceId, MusicSourceProps, UploadMusicFn } from "./sources";
 import { searchWithSource } from "./tab-state";
 import TransferQueue from "./TransferQueue";
-import { useTransferQueue } from "./useTransferQueue";
 
 export default function AddMusic({
   library,
   unsupported,
   staleAfterUpload,
+  uploadScope,
   onUploaded,
 }: {
   library: MusicLibrary;
   unsupported: boolean;
   staleAfterUpload: boolean;
+  /** `live:<address>` or `demo:<id>` for the selected watch; items from another scope are hidden. */
+  uploadScope: string;
   onUploaded: () => void;
 }) {
   const [search, setSearch] = useSearchParams();
   const { syncBusy } = useAppActions();
   const queryClient = useQueryClient();
-  const queue = useTransferQueue();
+  const queue = useMusicQueue();
   const source = findMusicSource(search.get("source"));
   const Source = source.component;
+  const items = queue.items.filter((item) => item.scope === uploadScope);
+  const visible = {
+    items,
+    running: items.some((item) => item.status === "running"),
+    pending: items.filter((item) => item.status === "pending").length,
+    settled: items.filter((item) => item.status !== "pending" && item.status !== "running").length,
+  };
 
   const uploadMusic: UploadMusicFn = async (request, onProgress) => {
     const result = await withWatchWrite(queryClient, () =>
@@ -62,7 +73,8 @@ export default function AddMusic({
     unsupported,
     syncBusy,
     uploadMusic,
-    enqueue: queue.enqueue,
+    enqueue: (jobs) =>
+      musicQueue.enqueue(jobs.map((job) => ({ ...job, scope: uploadScope }))),
   };
 
   return (
@@ -109,13 +121,13 @@ export default function AddMusic({
         </div>
       </div>
 
-      {queue.state.items.length > 0 ? (
+      {visible.items.length > 0 ? (
         <div className="section">
           <TransferQueue
-            state={queue.state}
+            state={visible}
             staleAfterUpload={staleAfterUpload}
-            onCancelPending={queue.cancelPending}
-            onClearFinished={queue.clearFinished}
+            onCancelPending={() => musicQueue.cancelPending(uploadScope)}
+            onClearFinished={() => musicQueue.clearFinished(uploadScope)}
           />
         </div>
       ) : null}

@@ -4,15 +4,21 @@
  * The watch takes one Bluetooth connection for a music upload and restarts an interrupted transfer
  * from zero (`docs/data/music-upload.md`, "Cut-off and resume"), so the queue never overlaps two
  * jobs and never retries a failed one. It is a plain class, not a hook, so the ordering rules can be
- * tested without a DOM; `screens/music/useTransferQueue.ts` is the React adapter.
+ * tested without a DOM; `lib/music-queue.ts` owns the app-wide instance and the React adapter.
  *
  * A job only exists after the user confirmed a batch. The class never asks for confirmation and
- * none of its state is persisted: leaving the screen drops the queue, while the Rust upload that is
- * already running finishes on its own connection.
+ * none of its state is persisted: the queue's memory lasts as long as the app window, while the Rust
+ * upload that is already running finishes on its own connection.
  */
 
 import type { MusicUploadProgress, MusicUploadResult } from "../data/types";
 import { isStalePairingMessage } from "./stale-pairing";
+
+/** Why a waiting item was cancelled before the watch saw it. */
+export const CANCELLED_BEFORE_START = "Cancelled before it started. Nothing was sent.";
+
+/** Why the rest of a batch stops after one failed connection. */
+export const STOPPED_AFTER_FAILURE = "Stopped after a failed upload.";
 
 /** One confirmed upload. `run` is called exactly once, after the preceding job finishes. */
 export interface TransferJob {
@@ -20,6 +26,13 @@ export interface TransferJob {
   label: string;
   detail?: string;
   bytes: number;
+  /**
+   * The watch and data source the upload belongs to, from `musicUploadScope`.
+   *
+   * An item is displayed only while its scope is selected, and a scope change cancels waiting items
+   * from the old scope so they cannot upload to the newly selected watch.
+   */
+  scope?: string;
   run: (onProgress: (progress: MusicUploadProgress) => void) => Promise<MusicUploadResult>;
 }
 
@@ -31,10 +44,13 @@ export interface TransferItem {
   label: string;
   detail?: string;
   bytes: number;
+  scope: string;
   status: TransferItemStatus;
   progress: MusicUploadProgress | null;
   result: MusicUploadResult | null;
   error: string | null;
+  /** Why a cancelled item stopped, e.g. the previous upload failed or the watch changed. */
+  cancelReason: string | null;
   /** The failed upload looks like a stale pairing; show its own notice instead of a generic error. */
   stalePairing: boolean;
   startedAt: number | null;
@@ -92,10 +108,12 @@ export class TransferQueue {
         label: job.label,
         ...(job.detail === undefined ? {} : { detail: job.detail }),
         bytes: job.bytes,
+        scope: job.scope ?? "",
         status: "pending",
         progress: null,
         result: null,
         error: null,
+        cancelReason: null,
         stalePairing: false,
         startedAt: null,
         finishedAt: null,
@@ -108,27 +126,47 @@ export class TransferQueue {
   };
 
   /**
-   * Cancels every item that has not started. The running upload cannot be stopped: the watch owns
-   * that connection, and interrupting it would only make the watch start over.
+   * Cancels waiting items, all or only one scope. The running upload cannot be stopped: the watch
+   * owns that connection, and interrupting it would only make the watch start over.
    */
-  cancelPending = (): void => {
-    let changed = false;
-    for (const item of this.items) {
-      if (item.status !== "pending") continue;
-      item.status = "cancelled";
-      item.finishedAt = this.now();
-      changed = true;
-    }
+  cancelPending = (scope?: string, reason: string = CANCELLED_BEFORE_START): void => {
+    const changed = this.cancelWhere(
+      (item) => item.status === "pending" && (scope === undefined || item.scope === scope),
+      reason,
+    );
     if (changed) {
       this.emit();
       this.resolveIdleIfDone();
     }
   };
 
-  /** Removes done, failed and cancelled rows; pending and running items stay. */
-  clearFinished = (): void => {
+  /**
+   * Cancels waiting items that belong to another watch or data source.
+   *
+   * An empty scope means no watch is selected yet, which is not evidence of a switch, so it leaves
+   * the queue alone. Once a real scope arrives, waiting items without one are stale too: their
+   * target was unknown when they were confirmed. A running upload always belongs to the watch it
+   * started with and is not touched; only work that has not opened a connection is dropped.
+   */
+  cancelPendingOutsideScope = (scope: string, reason: string): void => {
+    if (scope === "") return;
+    const changed = this.cancelWhere(
+      (item) => item.status === "pending" && item.scope !== scope,
+      reason,
+    );
+    if (changed) {
+      this.emit();
+      this.resolveIdleIfDone();
+    }
+  };
+
+  /** Removes done, failed and cancelled rows; all of them or only one scope's. */
+  clearFinished = (scope?: string): void => {
     const keep = this.items.filter(
-      (item) => item.status === "pending" || item.status === "running",
+      (item) =>
+        item.status === "pending" ||
+        item.status === "running" ||
+        (scope !== undefined && item.scope !== scope),
     );
     if (keep.length === this.items.length) return;
     for (const item of this.items) {
@@ -147,6 +185,9 @@ export class TransferQueue {
 
   getSnapshot = (): TransferQueueState => this.snapshotValue;
 
+  /** True while an upload is running or waiting; the sync controls use this. */
+  isBusy = (): boolean => this.hasWork();
+
   /** Resolves when no job is running or waiting. Used by tests and by callers that must wait. */
   whenIdle = (): Promise<void> => {
     if (!this.pumping && !this.hasWork()) return Promise.resolve();
@@ -155,8 +196,34 @@ export class TransferQueue {
     });
   };
 
+  /**
+   * Drops every row and job. Only for tests and for a deliberate reset while nothing is in flight;
+   * a running connection keeps its ownership and is left untouched.
+   */
+  reset = (): void => {
+    if (this.pumping) return;
+    this.jobs.clear();
+    this.items = [];
+    this.emit();
+  };
+
   private hasWork(): boolean {
     return this.items.some((item) => item.status === "pending" || item.status === "running");
+  }
+
+  private cancelWhere(
+    predicate: (item: TransferItem) => boolean,
+    reason: string,
+  ): boolean {
+    let changed = false;
+    for (const item of this.items) {
+      if (!predicate(item)) continue;
+      item.status = "cancelled";
+      item.cancelReason = reason;
+      item.finishedAt = this.now();
+      changed = true;
+    }
+    return changed;
   }
 
   private async pump(): Promise<void> {
@@ -169,6 +236,7 @@ export class TransferQueue {
         const job = this.jobs.get(item.id);
         if (!job) {
           item.status = "cancelled";
+          item.cancelReason = CANCELLED_BEFORE_START;
           item.finishedAt = this.now();
           this.emit();
           continue;
@@ -190,6 +258,9 @@ export class TransferQueue {
           item.status = "failed";
           item.error = message;
           item.stalePairing = isStalePairingMessage(message);
+          // The project's one-attempt rule: a failed connection is not followed by the rest of the
+          // batch, which would open N more connections for the same transport or pairing failure.
+          this.cancelWhere((candidate) => candidate.status === "pending", STOPPED_AFTER_FAILURE);
         } finally {
           item.progress = null;
           item.finishedAt = this.now();

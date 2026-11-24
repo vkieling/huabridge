@@ -23,6 +23,7 @@ import {
   rememberMusicUpload,
   subscribeMusicUpload,
 } from "../lib/music-refresh";
+import { musicUploadScope } from "../lib/music-queue";
 import AddMusic from "./music/AddMusic";
 import MusicLibrary, { formatSpace } from "./music/MusicLibrary";
 import { musicTabFromParam, searchWithTab } from "./music/tab-state";
@@ -132,6 +133,10 @@ export default function Music() {
     : "Read time unknown";
   const incomplete = library.incomplete === true;
   const trackCount = library.tracks.length;
+  const uploadScope = musicUploadScope(
+    connection.data?.deviceId,
+    demo.data?.enabled === true,
+  );
 
   const summary = library.synced ? (
     <span className="music-header-summary">
@@ -227,6 +232,7 @@ export default function Music() {
           library={library}
           unsupported={watchReadSkipped}
           staleAfterUpload={uploadUnreflected}
+          uploadScope={uploadScope}
           onUploaded={rememberUpload}
         />
       </MusicTabPanel>

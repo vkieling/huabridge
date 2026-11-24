@@ -66,13 +66,50 @@ pub struct TraceLine<'a> {
     pub keys: Vec<String>,
 }
 
-/// One run's ownership of the sync slot.
+/// The kind of work that owns the watch's single operation slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchOperationKind {
+    /// A read run, which also carries the cancel receiver.
+    Sync,
+    /// One music upload.
+    Upload,
+}
+
+/// One operation's ownership of the single watch-operation slot.
 ///
 /// The marker outlives [`AppState::cancel_sync`]: cancelling only drops the sender, so a replacement
-/// run cannot start while the old one is still tearing down. [`AppState::finish_sync`] clears it.
-struct ActiveSync {
-    /// Present until the user cancels. A cancelled run keeps the marker without a sender.
+/// run cannot start while the old one is still tearing down. [`AppState::finish_sync`] clears a
+/// sync; an upload's [`WatchOperationLease`] clears its own marker on every return path.
+struct ActiveOperation {
+    kind: WatchOperationKind,
+    /// Present only for a sync until the user cancels. A cancelled run keeps the marker without a
+    /// sender.
     cancel: Option<oneshot::Sender<()>>,
+}
+
+/// Releases an upload's operation slot when the command returns, however it returns.
+///
+/// The upload command has many early returns between opening a session and returning its result;
+/// holding a lease means a failed connect, a refused file or a finished transfer all free the slot
+/// for the next sync or upload without a hand-written `finish` on each path.
+pub struct WatchOperationLease {
+    state: Arc<AppState>,
+    kind: WatchOperationKind,
+}
+
+impl Drop for WatchOperationLease {
+    fn drop(&mut self) {
+        self.state.finish_operation(self.kind);
+    }
+}
+
+/// Refuses a second operation while one owns the watch.
+fn ensure_operation_slot(inner: &Inner) -> CommandResult<()> {
+    match inner.active_operation.as_ref().map(|active| active.kind) {
+        None => Ok(()),
+        Some(WatchOperationKind::Upload) => Err(CommandError::UploadAlreadyRunning),
+        Some(WatchOperationKind::Sync) => Err(CommandError::SyncAlreadyRunning),
+    }
 }
 
 /// Shared app state.
@@ -95,7 +132,7 @@ struct Inner {
     last_sync: Option<LastSyncStatus>,
     trace: VecDeque<TraceEvent>,
     trace_seq: u64,
-    active_sync: Option<ActiveSync>,
+    active_operation: Option<ActiveOperation>,
     battery: Option<u32>,
     charging: bool,
 }
@@ -129,7 +166,7 @@ impl AppState {
                     last_sync: None,
                     trace: VecDeque::new(),
                     trace_seq: 0,
-                    active_sync: None,
+                    active_operation: None,
                     battery: None,
                     charging: false,
                 }),
@@ -181,7 +218,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
-                active_sync: None,
+                active_operation: None,
                 battery: None,
                 charging: false,
             }),
@@ -211,7 +248,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
-                active_sync: None,
+                active_operation: None,
                 battery: None,
                 charging: false,
             }),
@@ -755,17 +792,42 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// [`CommandError::SyncAlreadyRunning`] when another run owns the app.
+    /// [`CommandError::SyncAlreadyRunning`] when another sync owns the app, and
+    /// [`CommandError::UploadAlreadyRunning`] when a music upload does.
     pub fn begin_sync(&self) -> CommandResult<oneshot::Receiver<()>> {
         let mut inner = self.lock();
-        if inner.active_sync.is_some() {
-            return Err(CommandError::SyncAlreadyRunning);
-        }
+        ensure_operation_slot(&inner)?;
         let (sender, receiver) = oneshot::channel();
-        inner.active_sync = Some(ActiveSync {
+        inner.active_operation = Some(ActiveOperation {
+            kind: WatchOperationKind::Sync,
             cancel: Some(sender),
         });
         Ok(receiver)
+    }
+
+    /// Claims the watch's one operation slot for a music upload.
+    ///
+    /// The returned lease releases the slot when it is dropped, so every early return in the command
+    /// frees it. A sync that is already reading or another upload keeps the caller out before a
+    /// Bluetooth connection is opened.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::SyncAlreadyRunning`] when a sync owns the app, and
+    /// [`CommandError::UploadAlreadyRunning`] when another upload does.
+    pub fn begin_upload(self: &Arc<Self>) -> CommandResult<WatchOperationLease> {
+        {
+            let mut inner = self.lock();
+            ensure_operation_slot(&inner)?;
+            inner.active_operation = Some(ActiveOperation {
+                kind: WatchOperationKind::Upload,
+                cancel: None,
+            });
+        }
+        Ok(WatchOperationLease {
+            state: Arc::clone(self),
+            kind: WatchOperationKind::Upload,
+        })
     }
 
     /// Signals the running sync to stop between areas.
@@ -778,7 +840,8 @@ impl AppState {
     /// Never in this build; an already-cancelled or absent run is a no-op.
     pub fn cancel_sync(&self) -> CommandResult<()> {
         let mut inner = self.lock();
-        if let Some(active) = inner.active_sync.as_mut()
+        if let Some(active) = inner.active_operation.as_mut()
+            && active.kind == WatchOperationKind::Sync
             && let Some(sender) = active.cancel.take()
         {
             let _ = sender.send(());
@@ -788,7 +851,18 @@ impl AppState {
 
     /// Releases the sync ownership marker after a run.
     pub fn finish_sync(&self) {
-        self.lock().active_sync = None;
+        self.finish_operation(WatchOperationKind::Sync);
+    }
+
+    fn finish_operation(&self, kind: WatchOperationKind) {
+        let mut inner = self.lock();
+        if inner
+            .active_operation
+            .as_ref()
+            .is_some_and(|active| active.kind == kind)
+        {
+            inner.active_operation = None;
+        }
     }
 
     /// Builds the session setup for one watch.
@@ -1171,6 +1245,40 @@ mod tests {
         let last = state.connection().last_sync.expect("the stored run");
         assert_eq!(last.finished_at, history.finished_at);
         assert_eq!(last.outcome, LastSyncOutcome::Ok);
+    }
+
+    #[test]
+    fn a_sync_and_an_upload_exclude_each_other() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+
+        let _sync = state.begin_sync().expect("a sync claims the slot");
+        assert!(matches!(
+            state.begin_upload(),
+            Err(CommandError::SyncAlreadyRunning)
+        ));
+        assert!(matches!(
+            state.begin_sync(),
+            Err(CommandError::SyncAlreadyRunning)
+        ));
+        state.finish_sync();
+
+        let upload = state
+            .begin_upload()
+            .expect("an upload claims the free slot");
+        assert!(matches!(
+            state.begin_sync(),
+            Err(CommandError::UploadAlreadyRunning)
+        ));
+        assert!(matches!(
+            state.begin_upload(),
+            Err(CommandError::UploadAlreadyRunning)
+        ));
+        drop(upload);
+
+        let _sync = state
+            .begin_sync()
+            .expect("the finished upload released the slot");
+        state.finish_sync();
     }
 
     #[test]

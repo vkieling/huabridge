@@ -422,8 +422,9 @@ fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary)
 /// # Errors
 ///
 /// [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
-/// [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the upload's own
-/// failure.
+/// [`CommandError::SyncAlreadyRunning`] or [`CommandError::UploadAlreadyRunning`] when the watch is
+/// already busy, [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the
+/// upload's own failure.
 #[tauri::command]
 #[specta::specta]
 async fn upload_music(
@@ -472,6 +473,10 @@ async fn upload_music(
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
     let profile_name = state.profile_name_for(&address);
     let setup = state.session_setup(&address, &profile_name)?;
+    // A sync or another upload that already owns the watch blocks this one before a Bluetooth
+    // connection opens. The lease releases the slot on every return path, including a failed
+    // connect and a refused file.
+    let _operation = shared(&state).begin_upload()?;
     // The upload reports into the Diagnostics trace ring like a sync does: one line for the
     // session, one per connect stage, one per progress event and one for the failure or finish.
     let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));

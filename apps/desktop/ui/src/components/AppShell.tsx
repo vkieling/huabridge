@@ -15,6 +15,12 @@ import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
+import {
+  musicQueue,
+  musicUploadScope,
+  SCOPE_CHANGED_CANCELLED,
+  useMusicQueue,
+} from "../lib/music-queue";
 import { refreshAfterWatchRead } from "../lib/refresh";
 import { allAreasSettled, cancelControl, canCancelSync, syncAccepted } from "../lib/sync-cancel";
 import {
@@ -27,6 +33,7 @@ import {
 import { syncScope, valueForScope } from "../lib/sync-scope";
 import type { ScopedValue } from "../lib/sync-scope";
 import { syncStatusView } from "../lib/sync-status";
+import type { SyncStatusView } from "../lib/sync-status";
 import { useTheme } from "../lib/theme";
 import {
   BrandMark,
@@ -179,6 +186,11 @@ export default function AppShell() {
   });
   const demoOn = demo.data?.enabled === true;
 
+  // The queue is app-wide (lib/music-queue.ts), so its busy state survives leaving Music. The shell
+  // is the only subscriber that always exists; it uses it to refuse and disable a second operation.
+  const uploadQueue = useMusicQueue();
+  const uploadBusy = uploadQueue.running || uploadQueue.pending > 0;
+
   const screenTitle = useMemo(
     () => TITLES.find((entry) => entry.match.test(location.pathname))?.title ?? "Fit Reader",
     [location.pathname],
@@ -212,6 +224,12 @@ export default function AppShell() {
 
   const link = connection.data;
   const now = dataSource.now();
+  const uploadScope = musicUploadScope(link?.deviceId, demoOn);
+  // A queued upload belongs to the watch it was confirmed for. If the selection changes before it
+  // starts, drop it with a reason instead of letting it upload to the newly selected watch.
+  useEffect(() => {
+    musicQueue.cancelPendingOutsideScope(uploadScope, SCOPE_CHANGED_CANCELLED);
+  }, [uploadScope]);
   const currentScope = syncScope(link?.deviceId, demoOn);
   const currentScopeKey = currentScope
     ? `${currentScope.demo ? "demo" : "live"}:${currentScope.deviceId}`
@@ -244,7 +262,27 @@ export default function AppShell() {
     now,
   });
 
+  // The pill has one status slot. An upload owns the watch's one connection just as a sync does, so
+  // it takes that slot while the queue is busy; the two states cannot overlap in normal use.
+  const uploadStatus: SyncStatusView | null = uploadBusy
+    ? {
+        label: uploadQueue.running ? "Uploading music" : "Music queued",
+        detail: uploadQueue.running
+          ? "A music upload is running over the watch's one Bluetooth connection. Sync now waits."
+          : "Music uploads are waiting in the queue. Sync now waits.",
+        context: uploadQueue.pending > 0 ? `${uploadQueue.pending} waiting` : null,
+        tone: "busy",
+        busy: true,
+        source: "live",
+        progress: null,
+      }
+    : null;
+  const shellSyncStatus = uploadStatus ?? syncStatus;
+
   async function startSync(areas: AreaId[]) {
+    // The backend also refuses a second operation; this keeps the button and direct callers from
+    // even trying while a confirmed music upload owns the watch.
+    if (musicQueue.isBusy()) return;
     // Claimed before the first `await`, so a second click in the same tick cannot also start.
     if (!claimSyncStart(syncRef)) return;
     try {
@@ -341,13 +379,14 @@ export default function AppShell() {
   const actions = useMemo<AppActions>(
     () => ({
       syncBusy,
+      uploadBusy,
       openSync: (areas?: AreaId[]) => {
-        if (syncRef.current) return;
+        if (syncRef.current || musicQueue.isBusy()) return;
         void startSync(areas ?? DEFAULT_SYNC_AREAS);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [syncBusy, link?.deviceId, demoOn, navigate],
+    [syncBusy, uploadBusy, link?.deviceId, demoOn, navigate],
   );
 
   const nav = (
@@ -395,7 +434,7 @@ export default function AppShell() {
                 <Pill tone="accent">Demo data</Pill>
               </Link>
             ) : null}
-            <WatchIdentity link={link} now={now} sync={syncStatus} />
+            <WatchIdentity link={link} now={now} sync={shellSyncStatus} />
             <p className="sidebar-note">
               {demoOn
                 ? "Synthetic data from the simulator · no watch is contacted."
@@ -417,7 +456,7 @@ export default function AppShell() {
             <span className="topbar-title">{screenTitle}</span>
             <span className="topbar-spacer" />
             <div className="topbar-group">
-              <ConnectionPill link={link} now={now} sync={syncStatus} />
+              <ConnectionPill link={link} now={now} sync={shellSyncStatus} />
               <button
                 type="button"
                 className="icon-button"
@@ -430,11 +469,19 @@ export default function AppShell() {
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={() => void startSync(DEFAULT_SYNC_AREAS)}
-                disabled={syncBusy}
-                aria-label={syncBusy ? "Syncing the watch" : "Sync the watch now"}
+                disabled={syncBusy || uploadBusy}
+                aria-label={
+                  uploadBusy
+                    ? "A music upload is running; wait for it to finish before syncing"
+                    : syncBusy
+                      ? "Syncing the watch"
+                      : "Sync the watch now"
+                }
               >
-                <IconRefresh className={syncBusy ? "spin" : undefined} />
-                <span className="btn-label">{syncBusy ? "Syncing" : "Sync now"}</span>
+                <IconRefresh className={syncBusy || uploadBusy ? "spin" : undefined} />
+                <span className="btn-label">
+                  {syncBusy ? "Syncing" : uploadBusy ? "Uploading" : "Sync now"}
+                </span>
               </button>
             </div>
           </header>
@@ -471,7 +518,7 @@ export default function AppShell() {
               </Dialog.Close>
             </div>
             <div className="sheet">{nav}</div>
-            <WatchIdentity link={link} now={now} sync={syncStatus} />
+            <WatchIdentity link={link} now={now} sync={shellSyncStatus} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
