@@ -1991,3 +1991,115 @@ async fn the_account_submission_keeps_a_long_fetch_alive() {
     );
     assert_no_violations(&cut);
 }
+
+/// The desktop's standard sync asks for `device` but not `capabilities`. Capturing the map from
+/// the device session must add the document without one wire command or one extra connection.
+#[tokio::test]
+async fn capturing_capabilities_from_the_device_session_sends_nothing_extra() {
+    let fetch_window = window(7, 2_000);
+
+    let mut off = SimOpener::new(Scenario::Default);
+    let mut off_progress = Vec::new();
+    let without = fetch_areas(
+        &mut off,
+        &[Area::Device],
+        &options(fetch_window.clone()),
+        &mut off_progress,
+    )
+    .await;
+    assert!(
+        without.area(Area::Capabilities).is_none(),
+        "the capture is opt-in"
+    );
+
+    let mut on = SimOpener::new(Scenario::Default);
+    let mut on_progress = Vec::new();
+    let report = fetch_areas(
+        &mut on,
+        &[Area::Device],
+        &options(fetch_window.clone()).with_capture_capabilities(true),
+        &mut on_progress,
+    )
+    .await;
+
+    // The device document itself is untouched.
+    assert_eq!(
+        area_json(&report, Area::Device),
+        area_json(&without, Area::Device)
+    );
+    // The map is the one the handshake already held.
+    let capabilities = area_json(&report, Area::Capabilities);
+    assert_eq!(capabilities["services"].as_array().map(Vec::len), Some(27));
+    assert_eq!(capabilities["expandedCapabilities"]["dictSleepSync"], true);
+    assert_eq!(capabilities["expandedCapabilities"]["bedTime"], true);
+
+    // One connection, identical wire traffic: the capture is in-memory only.
+    assert_eq!(on.handles.len(), 1, "one device connection");
+    assert_eq!(
+        on.handles[0].served_commands(),
+        off.handles[0].served_commands(),
+        "the flag adds no command"
+    );
+    assert_eq!(opened_for(&on, Area::Device), 1);
+    assert_no_violations(&on);
+
+    // No progress event either: the dialog's area list is the requested areas, unchanged.
+    assert_eq!(on_progress, off_progress);
+
+    // And the captured document equals a dedicated `fetch capabilities` read.
+    let mut dedicated = SimOpener::new(Scenario::Default);
+    let mut dedicated_progress = Vec::new();
+    let dedicated_report = fetch_areas(
+        &mut dedicated,
+        &[Area::Capabilities],
+        &options(fetch_window),
+        &mut dedicated_progress,
+    )
+    .await;
+    assert_eq!(
+        capabilities,
+        area_json(&dedicated_report, Area::Capabilities)
+    );
+}
+
+/// Without a `device` area there is no session to capture from, so nothing is recorded.
+#[tokio::test]
+async fn capturing_capabilities_without_a_device_area_records_nothing() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let mut progress = Vec::new();
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Alarms],
+        &options(window(7, 2_000)).with_capture_capabilities(true),
+        &mut progress,
+    )
+    .await;
+
+    assert!(report.area(Area::Alarms).is_some_and(AreaOutcome::is_ok));
+    assert!(report.area(Area::Capabilities).is_none());
+    assert_eq!(opened_for(&opener, Area::Capabilities), 0);
+    assert_no_violations(&opener);
+}
+
+/// A run that requests `capabilities` keeps its own connection and does not capture a duplicate.
+#[tokio::test]
+async fn capturing_capabilities_defers_to_a_requested_capabilities_area() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let mut progress = Vec::new();
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Device, Area::Capabilities],
+        &options(window(7, 2_000)).with_capture_capabilities(true),
+        &mut progress,
+    )
+    .await;
+
+    assert!(
+        report
+            .area(Area::Capabilities)
+            .is_some_and(AreaOutcome::is_ok)
+    );
+    assert_eq!(opened_for(&opener, Area::Capabilities), 1);
+    assert_eq!(opened_for(&opener, Area::Device), 1);
+    assert_no_violations(&opener);
+}

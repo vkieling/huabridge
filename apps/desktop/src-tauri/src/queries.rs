@@ -1467,6 +1467,10 @@ pub fn capability_report(cache: &AreaCache) -> CommandResult<CapabilityReport> {
         ("sleepApnea", "Sleep apnea", 107),
         ("arrhythmia", "Arrhythmia", 113),
         ("dualSocket", "Dual RFCOMM channel", 56),
+        // The two bits that gate the files area's sleep reads. They used to live in the Device
+        // screen's separate "Expanded capabilities" panel; the rows are the same facts.
+        ("dictSleepSync", "Dictionary sleep sync", 143),
+        ("bedTime", "Bed-time support", 199),
     ] {
         let set = doc
             .expanded_capabilities

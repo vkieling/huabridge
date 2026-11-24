@@ -695,6 +695,8 @@ const CAPABILITIES: CapabilityReport = {
     { id: "hrv", label: "Heart-rate variability", gate: "expanded bit 235", status: "not-verified", note: "Acknowledged, but the dictionary returned no data." },
     { id: "emotion", label: "Emotion", gate: "expanded bit 206", status: "not-verified", note: "Acknowledged, but the dictionary returned no data." },
     { id: "sleep-apnea", label: "Sleep apnea", gate: "expanded bit 107", status: "not-verified", note: "Acknowledged, but the dictionary returned no data." },
+    { id: "dictionary-sleep-sync", label: "Dictionary sleep sync", gate: "expanded bit 143", status: "not-verified", note: "Advertised; the files area uses this bit for the TruSleep dictionary." },
+    { id: "bed-time-support", label: "Bed-time support", gate: "expanded bit 199", status: "not-verified", note: "Advertised; the files area uses this bit for sleep stage timing." },
     { id: "arrhythmia", label: "Arrhythmia", gate: "bits 113 / 168 / 255", status: "not-verified", note: "Advertised, not read by any command yet." },
     { id: "dual-rfcomm", label: "Dual RFCOMM channel", gate: "expanded bit 56", status: "not-supported", note: "2C answers on the main channel only." },
   ],
@@ -836,6 +838,63 @@ const SYNC_LOG: SyncRun[] = [
       { area: "sleep", state: "done", records: 1 },
       { area: "workouts", state: "done", records: 3 },
       { area: "files", state: "done", records: 297 },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+  {
+    id: "sync-1962",
+    startedAt: "2026-11-20T07:35:00+01:00",
+    finishedAt: "2026-11-20T07:38:40+01:00",
+    ok: true,
+    trigger: "scheduled",
+    deviceName: "Watch Fit 4",
+    records: 264,
+    durationMs: 220_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 138 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 0 },
+      { area: "files", state: "done", records: 124 },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+  {
+    id: "sync-1921",
+    startedAt: "2026-11-19T18:02:00+01:00",
+    finishedAt: "2026-11-19T18:07:10+01:00",
+    ok: true,
+    trigger: "manual",
+    deviceName: "Watch Fit 4",
+    records: 581,
+    durationMs: 310_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 296 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 3 },
+      { area: "files", state: "done", records: 280 },
+      { area: "p2p", state: "done", records: 0 },
+    ]),
+  },
+  {
+    id: "sync-1880",
+    startedAt: "2026-11-19T07:31:00+01:00",
+    finishedAt: "2026-11-19T07:35:02+01:00",
+    ok: true,
+    trigger: "scheduled",
+    deviceName: "Watch Fit 4",
+    records: 255,
+    durationMs: 242_000,
+    note: null,
+    areas: areaRows([
+      { area: "device", state: "done", records: 1 },
+      { area: "activity", state: "done", records: 132 },
+      { area: "sleep", state: "done", records: 1 },
+      { area: "workouts", state: "done", records: 0 },
+      { area: "files", state: "done", records: 121 },
       { area: "p2p", state: "done", records: 0 },
     ]),
   },
@@ -1314,7 +1373,9 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The capability map");
     if (emptyIfAsked()) {
-      return { ...CAPABILITIES, rows: [], services: [], expandedBits: [] };
+      // The real state before the first sync: the command rejects with `CommandError::NotRead`,
+      // which the Device screen turns into its "not read yet" empty states rather than an error.
+      throw new MockDataError("The capabilities read has not been made for this watch.");
     }
     return CAPABILITIES;
   },

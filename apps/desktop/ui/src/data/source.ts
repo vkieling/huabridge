@@ -116,3 +116,15 @@ export function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim().length > 0) return error.message;
   return "The read failed without a message.";
 }
+
+/**
+ * True for the command boundary's `CommandError::NotRead` sentence.
+ *
+ * The Rust error reaches the webview as its message string only (`src-tauri/src/error.rs`
+ * serializes `Display`): `The <area> read has not been made for this watch.` A screen uses this to
+ * show the "not read yet" empty state instead of an error, because nothing failed — the watch was
+ * simply never asked. The phrase is the one stable part of that sentence.
+ */
+export function isNotReadError(error: unknown): boolean {
+  return errorMessage(error).includes("read has not been made for this watch");
+}

@@ -34,7 +34,7 @@ const SCREEN_KEYS = [
   keys.device,
   keys.capabilities,
   keys.music,
-  keys.syncLog(8),
+  keys.syncLog(20),
   keys.syncStatus,
 ] as const;
 
