@@ -24,6 +24,7 @@ function filesStatus(outcome: AreaSyncStatus["outcome"]): AreaSyncStatus {
     outcome,
     records: null,
     message: null,
+    lastOkAt: outcome === "ok" ? "2026-11-22T16:32:04+01:00" : null,
   };
 }
 

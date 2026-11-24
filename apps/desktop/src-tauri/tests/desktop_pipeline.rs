@@ -30,7 +30,8 @@ use huawei_session::connect::{
 };
 use huawei_session::credentials::{CredentialLifecycle, PromotionEvidence};
 use huawei_session::fetch::{
-    AreaOutcome, FetchOptions, FetchWindow, NullFetchProgress, SessionOpener, fetch_areas,
+    AreaOutcome, FetchOptions, FetchReport, FetchStop, FetchWindow, NullFetchProgress,
+    SessionOpener, UNREACHABLE_AREA_SKIP, fetch_areas,
 };
 use huawei_sim::Scenario;
 use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
@@ -578,4 +579,108 @@ async fn a_sync_without_the_device_area_leaves_capabilities_not_read() {
         error.to_string().contains("has not been made"),
         "the panel sees NotRead: {error}"
     );
+}
+
+/// Opens one fresh virtual watch per area, with `dead` never accepting the link.
+struct StopOpener {
+    store: FileCredentialStore,
+    account: Account,
+    dead: Vec<Area>,
+    opened: Vec<Area>,
+}
+
+impl SessionOpener for StopOpener {
+    async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        self.opened.push(area);
+        let scenario = if self.dead.contains(&area) {
+            Scenario::PhoneBusy
+        } else {
+            Scenario::Default
+        };
+        let config = SimConfig::for_scenario(scenario).with_intent(Intent::Fetch(area));
+        let (transport, _watch) = SimTransport::start(config).expect("start the virtual watch");
+        connect_with(
+            transport,
+            &DeviceProfile::watch_fit_4(),
+            &self.store,
+            &self.account,
+            ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+                .with_device_address(SIM_ADDRESS),
+        )
+        .await
+    }
+}
+
+/// The 10:00 live shape: the device read, then the watch stopped accepting the link.
+///
+/// The desktop's opt-in stop means the run does not open the remaining areas, and the database
+/// keeps what the device area already produced. The report says which area was dead and why the
+/// others are unread, which is what the dialog and the sync log render.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let store = verified_music_store(directory.path());
+    let mut opener = StopOpener {
+        store,
+        account: Account::new(TEST_ACCOUNT).expect("valid account id"),
+        dead: vec![Area::Activity, Area::Sleep],
+        opened: Vec::new(),
+    };
+
+    let now = SimConfig::default().now;
+    let window = FetchWindow::new(now - chrono::Duration::days(7), now, 2_000).expect("window");
+    let options = FetchOptions::new(window)
+        .with_pause(Duration::ZERO)
+        .with_stop_when_unreachable(true);
+    let mut progress = NullFetchProgress;
+    let requested = [Area::Device, Area::Activity, Area::Sleep, Area::Files];
+    let report: FetchReport = fetch_areas(&mut opener, &requested, &options, &mut progress).await;
+
+    assert!(report.area(Area::Device).is_some_and(AreaOutcome::is_ok));
+    for area in [Area::Activity, Area::Sleep] {
+        assert!(
+            matches!(report.area(area), Some(AreaOutcome::Error(_))),
+            "{area:?} failed on its own attempt"
+        );
+    }
+    {
+        let area = Area::Files;
+        assert_eq!(
+            report.area(area),
+            Some(&AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned())),
+            "{area:?}"
+        );
+    }
+    assert_eq!(
+        report.stopped,
+        Some(FetchStop::Unreachable {
+            area: Area::Sleep.name().to_owned()
+        })
+    );
+    assert_eq!(
+        report.unreachable_areas,
+        vec![
+            Area::Activity.name().to_owned(),
+            Area::Sleep.name().to_owned()
+        ]
+    );
+    // No open after the second dead area: the run is bounded to the two attempts that failed.
+    assert_eq!(
+        opener.opened,
+        vec![Area::Device, Area::Activity, Area::Sleep],
+        "the run must not try the remaining areas"
+    );
+
+    let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+    let cache = AreaCache::new(directory.path(), SIM_ADDRESS);
+    let persisted =
+        persist_report(&database, &cache, SIM_ADDRESS, now.timestamp(), &report).expect("persist");
+    assert!(persisted.areas >= 1);
+    // The device document is stored; the areas that were never read keep no cache entry.
+    assert!(cache.read("device").expect("device cache").is_some());
+    assert!(cache.read("activity").expect("activity cache").is_none());
+    assert!(cache.read("sleep").expect("sleep cache").is_none());
+    let device =
+        queries::device_info(&database, &cache, SIM_ADDRESS, "Watch Fit 4").expect("device info");
+    assert!(!device.product_model.is_empty());
 }

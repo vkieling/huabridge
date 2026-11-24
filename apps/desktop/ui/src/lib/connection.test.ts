@@ -20,7 +20,13 @@ function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
     batteryPercent: null,
     charging: false,
     pairing: "paired",
-    lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "ok", failedAreas: 0 },
+    lastSync: {
+      finishedAt: "2026-11-23T11:58:00+01:00",
+      outcome: "ok",
+      failedAreas: 0,
+      readAreas: 6,
+      totalAreas: 6,
+    },
     ...overrides,
   };
 }
@@ -51,15 +57,27 @@ describe("connection status words", () => {
   it("keeps a transport failure distinct from a partial sync", () => {
     const transport = link({
       phase: "failed",
-      lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "failed", failedAreas: 2 },
+      lastSync: {
+        finishedAt: "2026-11-23T11:58:00+01:00",
+        outcome: "failed",
+        failedAreas: 2,
+        readAreas: 0,
+        totalAreas: 2,
+      },
     });
     const partial = link({
-      lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "partial", failedAreas: 1 },
+      lastSync: {
+        finishedAt: "2026-11-23T11:58:00+01:00",
+        outcome: "partial",
+        failedAreas: 1,
+        readAreas: 2,
+        totalAreas: 3,
+      },
     });
 
     expect(connectionStatusLabel(transport)).toBe("Session failed");
     expect(connectionStatusLabel(partial)).toBe("Paired · idle");
-    expect(lastSyncText(partial.lastSync, NOW)).toContain("1 area failed");
+    expect(lastSyncText(partial.lastSync, NOW)).toContain("2 of 3 areas read");
     expect(lastSyncText(transport.lastSync, NOW)).toContain("failed");
   });
 
@@ -70,10 +88,22 @@ describe("connection status words", () => {
 
   it("keeps cancellation and storage failure out of the synced wording", () => {
     const cancelled = link({
-      lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "cancelled", failedAreas: 0 },
+      lastSync: {
+        finishedAt: "2026-11-23T11:58:00+01:00",
+        outcome: "cancelled",
+        failedAreas: 0,
+        readAreas: 1,
+        totalAreas: 3,
+      },
     });
     const storeFailed = link({
-      lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "storeFailed", failedAreas: 0 },
+      lastSync: {
+        finishedAt: "2026-11-23T11:58:00+01:00",
+        outcome: "storeFailed",
+        failedAreas: 0,
+        readAreas: 3,
+        totalAreas: 3,
+      },
     });
 
     expect(lastSyncText(cancelled.lastSync, NOW)).toContain("cancelled");

@@ -199,3 +199,33 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     `HID handshake … Failed to set protocol with error 2604 — disconnecting`. Nothing in this tool
     opens or uses HID, and the RFCOMM session is unaffected. Recorded, not a bug; no action.
 
+16. **Runs after the phone reconnected: every area `transport timed out` (2026-11-24, hypothesis,
+    not a finding).** Four desktop syncs in a row, with no re-pairing in between:
+
+    | run | result |
+    |---|---|
+    | first, 70 s | all six areas read (before the watch was paired with the phone again) |
+    | second, 88 s | device, activity and workouts read; sleep, music and files failed `transport timed out` |
+    | third, ~75 s | every area failed with the same message, zero records, about 12 s each |
+    | fourth, 15 s, cancelled | device failed; the rest were never started |
+
+    `transport timed out` is the helper's `ErrorCode::Timeout` (`TransportError::Timeout`): RFCOMM
+    could not be opened or answered before the desktop's 12 s deadline. It is **not** a pairing
+    rejection: the same Mac's stored credential was accepted by the second run's areas, and a
+    rejected credential has its own message (`StoredCredentialRejected`).
+
+    **Hypothesis:** the Fit 4 keeps one usable Bluetooth Classic link, Huawei Health on the phone
+    reconnected to the watch, and the phone takes the link between the desktop's per-area
+    connections; the 1.5 s pause between areas is enough for the phone to win it. The run note in
+    the app therefore says the phone *may* be holding the link, never that it is. No trace captured
+    the phone's side, and the watch was not reset: a `pair` would tell the two apart only because it
+    would force a first bind.
+
+    Because the failure is typed (`ConnectError::is_unreachable`), the desktop rides out a single
+    dead open and stops after two consecutive ones (`UNREACHABLE_AREAS_BEFORE_STOP`), then marks
+    the rest `Not read: the watch did not accept a connection.`; records from areas read before the
+    stop stay stored. That is what keeps the second run's workouts: sleep's open timed out and the
+    next area answered, so the counter reset instead of ending the run. The CLI's behaviour is
+    unchanged. See
+    [`../debugging.md`](../debugging.md), "Unreachable watch / Huawei Health holding the link".
+

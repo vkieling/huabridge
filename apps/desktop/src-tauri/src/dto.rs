@@ -52,6 +52,19 @@ pub enum PairingStatus {
 /// Note a cancelled run stores, so the persisted history and the derived status cannot drift.
 pub const CANCELLED_SYNC_NOTE: &str = "The sync was cancelled between areas.";
 
+/// Why a cancelled run leaves areas it never started unread.
+pub const CANCELLED_AREA_SKIP: &str = "Not read: the sync was cancelled.";
+
+/// The in-progress area's message when the run is stopped underneath it.
+pub const CANCELLED_READING_AREA: &str = "Cancelled while this area was being read.";
+
+/// The note a run stores when the watch never accepted a connection.
+///
+/// It names the working hypothesis as a possibility, never as a fact: Huawei Health on the phone
+/// competing for the watch's single Bluetooth link is the likely cause of `transport timed out` on
+/// every area after the phone reconnected (`docs/debugging.md`), not a proven one.
+pub const UNREACHABLE_SYNC_NOTE: &str = "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then sync again.";
+
 /// Outcome of the last finished sync, from the stored sync history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +94,17 @@ pub struct LastSyncStatus {
     pub outcome: LastSyncOutcome,
     /// Areas that failed in that run.
     pub failed_areas: u32,
+    /// Areas that were read in that run.
+    pub read_areas: u32,
+    /// Areas the run requested.
+    pub total_areas: u32,
+    /// At least one area's link never opened in this run.
+    ///
+    /// Typed rather than parsed from [`SyncRun::note`], so the shell can show the Huawei-Health
+    /// hint without matching prose. A single dead open that the run rode out still counts: it is
+    /// the same intermittent link. Old cached runs default to `false`.
+    #[serde(default)]
+    pub unreachable: bool,
 }
 
 /// One snapshot of the link. Also the `connection-change` event payload.
@@ -1004,7 +1028,7 @@ pub struct SyncRun {
     pub started_at: String,
     /// Finish, ISO 8601.
     pub finished_at: String,
-    /// False when any area failed.
+    /// False when any area failed; never true for a cancelled run.
     pub ok: bool,
     /// What started the run.
     pub trigger: SyncTrigger,
@@ -1020,6 +1044,12 @@ pub struct SyncRun {
     pub duration_ms: i64,
     /// Optional note.
     pub note: Option<String>,
+    /// At least one area's link never opened in this run.
+    ///
+    /// `fetch`'s typed [`huawei_session::fetch::FetchReport::unreachable_areas`] translated once,
+    /// in `sync.rs`; the shell never matches the note's prose. Old cached runs default to `false`.
+    #[serde(default)]
+    pub unreachable: bool,
 }
 
 /// The last finished run of one area, from the store.
@@ -1042,6 +1072,19 @@ pub struct AreaSyncStatus {
     pub records: Option<i64>,
     /// Error or skip reason of the last run.
     pub message: Option<String>,
+    /// True when the last run skipped this area without attempting it.
+    ///
+    /// A dead link or a cancelled run leaves later areas `skipped` with
+    /// [`huawei_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
+    /// screens must not say "the watch does not support this area".
+    #[serde(default)]
+    pub not_read: bool,
+    /// Finish of the last run that read the area (`ok`), ISO 8601.
+    ///
+    /// `finished_at` is the newest attempt, successful or not. A later failed run must not make
+    /// the screens forget that data from an earlier successful read exists, so this field answers
+    /// "has this area ever been read?" separately.
+    pub last_ok_at: Option<String>,
 }
 
 /* --------------------------------------------------------------------- trace */

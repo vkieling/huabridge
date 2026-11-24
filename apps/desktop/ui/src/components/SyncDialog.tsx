@@ -11,7 +11,7 @@ import { formatDuration } from "../data/format";
 import { sanitizeWatchName } from "../lib/identity";
 import { isStalePairingMessage } from "../lib/stale-pairing";
 import type { CancelControl } from "../lib/sync-cancel";
-import { CANCELLED_SYNC_NOTE } from "../lib/sync-status";
+import { syncRunSummary } from "../lib/sync-status";
 import { IconClose } from "./icons";
 import { StalePairingNotice } from "./StalePairingNotice";
 import { Pill } from "./ui";
@@ -31,6 +31,41 @@ const STATE_LABEL = {
   failed: "Failed",
   skipped: "Skipped",
 } as const;
+
+/** The dialog's title for a finished run, or the live phase sentence before one exists. */
+export function syncDialogTitle(run: SyncRun | null, cancelling: boolean): string {
+  if (!run) return cancelling ? "Cancelling the sync" : "Syncing the watch";
+  const summary = syncRunSummary(run);
+  switch (summary.kind) {
+    case "cancelled":
+      return "Sync cancelled";
+    case "ok":
+      return "Sync finished";
+    case "unreachable":
+      return "The watch did not answer";
+    case "failed":
+      return "Sync failed; no area answered";
+    case "storeFailed":
+      return "Sync finished; not saved";
+    case "partial":
+      return `Sync finished · ${summary.read} of ${summary.total} read`;
+  }
+}
+
+/**
+ * The pill word for one area.
+ *
+ * A skipped area whose message starts with "Not read:" was never attempted (an unreachable watch
+ * or a cancelled run), which is different from a capability gate skip.
+ */
+export function syncAreaStateLabel(area: {
+  state: keyof typeof STATE_LABEL;
+  message: string | null;
+}): string {
+  return area.state === "skipped" && area.message?.startsWith("Not read:")
+    ? "Not read"
+    : STATE_LABEL[area.state];
+}
 
 export function SyncDialog({
   open,
@@ -60,23 +95,11 @@ export function SyncDialog({
 }) {
   const areas = run?.areas ?? progress?.areas ?? [];
   const fraction = run ? 1 : progress?.fraction ?? 0;
-  const failedAreas = run?.areas.filter((area) => area.state === "failed") ?? [];
-  // A run where nothing answered is a session/transport failure; a run with some areas read is a
-  // partial sync. The RFCOMM link is closed after either, so only the first is a failed session.
-  const noAreaAnswered =
-    run !== null && run.areas.length > 0 && failedAreas.length === run.areas.length;
-  const cancelled = run?.note === CANCELLED_SYNC_NOTE;
-  const title = run
-    ? cancelled
-      ? "Sync cancelled"
-      : run.ok
-        ? "Sync finished"
-        : noAreaAnswered
-          ? "Sync failed; no area answered"
-          : "Sync finished with failed areas"
-    : cancelling
-      ? "Cancelling the sync"
-      : "Syncing the watch";
+  const summary = run ? syncRunSummary(run) : null;
+  const cancelled = summary?.kind === "cancelled";
+  // A run with no area read is a dead link, not a partial sync. `unreachable` says the link never
+  // opened (the typed `FetchStop`), which is a different repair from a session that failed later.
+  const title = syncDialogTitle(run, cancelling);
   // A stale pairing has one repair (pair again), so it replaces the session's technical sentence.
   const stalePairing = isStalePairingMessage(error) || isStalePairingMessage(run?.note);
 
@@ -92,7 +115,9 @@ export function SyncDialog({
                 {run
                   ? cancelled
                     ? `${formatDuration(run.durationMs / 1000)} · not saved · ${sanitizeWatchName(run.deviceName)}`
-                    : `${formatDuration(run.durationMs / 1000)} · ${run.records} records · ${sanitizeWatchName(run.deviceName)}`
+                    : summary?.kind === "unreachable"
+                      ? `${formatDuration(run.durationMs / 1000)} · no area read · ${sanitizeWatchName(run.deviceName)}`
+                      : `${formatDuration(run.durationMs / 1000)} · ${summary?.read ?? 0} of ${summary?.total ?? 0} read · ${run.records} records · ${sanitizeWatchName(run.deviceName)}`
                   : progress
                     ? progress.stage
                     : "Opening a session and reading the selected areas."}
@@ -117,7 +142,7 @@ export function SyncDialog({
                   <span className="small muted num">{area.records} records</span>
                 ) : null}
                 {area.message ? <span className="small muted">{area.message}</span> : null}
-                <Pill tone={STATE_TONE[area.state]}>{STATE_LABEL[area.state]}</Pill>
+                <Pill tone={STATE_TONE[area.state]}>{syncAreaStateLabel(area)}</Pill>
               </div>
             ))}
             {areas.length === 0 && !run ? (
@@ -132,19 +157,13 @@ export function SyncDialog({
 
           {run ? (
             <div className="inline" style={{ marginTop: 16 }}>
-              <Pill tone={cancelled ? "warning" : run.ok ? "positive" : "warning"}>
+              <Pill tone={summary?.tone === "error" ? "negative" : summary?.tone === "warning" ? "warning" : "positive"}>
                 {cancelled ? "Not saved" : `${run.records} records`}
               </Pill>
               <span className="small muted">
-                {cancelled
-                  ? "The sync was cancelled before the areas were saved; previously saved data is unchanged."
-                  : stalePairing
-                    ? "The saved pairing is no longer accepted; pair again to read the watch."
-                    : run.ok
-                      ? "Every area answered."
-                      : noAreaAnswered
-                        ? "No area answered; the session or transport failed."
-                        : `${failedAreas.length} ${failedAreas.length === 1 ? "area" : "areas"} failed; the rest were read.`}
+                {stalePairing
+                  ? "The saved pairing is no longer accepted; pair again to read the watch."
+                  : (summary?.detail ?? "")}
               </span>
             </div>
           ) : null}

@@ -151,6 +151,8 @@ describe("AppShell connection status", () => {
       finishedAt: "2026-11-22T16:38:00+01:00",
       outcome: "ok" as const,
       failedAreas: 0,
+      readAreas: 6,
+      totalAreas: 6,
     },
   };
 

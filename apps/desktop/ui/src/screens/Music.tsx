@@ -47,21 +47,29 @@ export default function Music() {
   // A failed read never replaces the cache, so a snapshot can be older than the failure. Keep the
   // watch's own outcome separate from a local query failure: the latter says nothing about the
   // watch. A skipped area means the watch does not advertise music storage, so asking for another
-  // sync cannot help.
+  // sync cannot help; a "not read" skip (dead link or cancelled run) is different and is reported
+  // like a failed attempt, because another sync can help.
   const musicReadError = music.isError ? errorMessage(music.error) : null;
   const watchReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
   const watchReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
-  const watchReadSkipped = syncStatus.isSuccess && musicStatus?.outcome === "skipped";
+  const watchReadNotRead = syncStatus.isSuccess && musicStatus?.notRead === true;
+  const watchReadSkipped = syncStatus.isSuccess && musicStatus?.outcome === "skipped" && !watchReadNotRead;
+  // A failed run does not erase an earlier successful read of the area: `lastOkAt` is the evidence
+  // that the cached list came from a real read, and the upload marker only clears on a read after
+  // the upload.
+  const watchReadAt = musicStatus?.lastOkAt ?? musicStatus?.finishedAt ?? null;
+  const watchEverRead = watchReadOk || (musicStatus?.lastOkAt ?? null) !== null;
   const localReadError = musicReadError !== null && !watchReadFailed;
-  const lastReadFailed = !watchReadSkipped && (watchReadFailed || localReadError);
+  const lastReadFailed = !watchReadSkipped && (watchReadFailed || watchReadNotRead || localReadError);
   const lastReadOk = musicReadError === null && watchReadOk;
   const statusMessage =
     musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
-  const lastReadMessage = watchReadFailed
-    ? statusMessage ?? musicReadError
-    : localReadError
-      ? musicReadError
-      : statusMessage;
+  const lastReadMessage =
+    watchReadFailed || watchReadNotRead
+      ? statusMessage ?? musicReadError
+      : localReadError
+        ? musicReadError
+        : statusMessage;
 
   // The marker is device- and mode-scoped and outlives screen navigation (this module's memory,
   // not persistent storage). It is cleared only once a successful music read is strictly after the
@@ -77,8 +85,8 @@ export default function Music() {
     musicReadReflected(
       uploadMarker,
       music.data.readAt,
-      musicStatus?.finishedAt ?? null,
-      lastReadOk,
+      watchReadAt,
+      watchEverRead,
     );
   useEffect(() => {
     if (uploadMarker !== null && reflected) forgetMusicUpload(scope);

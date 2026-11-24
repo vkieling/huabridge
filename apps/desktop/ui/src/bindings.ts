@@ -240,6 +240,22 @@ export type AreaSyncStatus = {
 	records: number | null,
 	/**  Error or skip reason of the last run. */
 	message: string | null,
+	/**
+	 *  True when the last run skipped this area without attempting it.
+	 *
+	 *  A dead link or a cancelled run leaves later areas `skipped` with
+	 *  [`huawei_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
+	 *  screens must not say "the watch does not support this area".
+	 */
+	notRead?: boolean,
+	/**
+	 *  Finish of the last run that read the area (`ok`), ISO 8601.
+	 *
+	 *  `finished_at` is the newest attempt, successful or not. A later failed run must not make
+	 *  the screens forget that data from an earlier successful read exists, so this field answers
+	 *  "has this area ever been read?" separately.
+	 */
+	lastOkAt: string | null,
 };
 
 /**  The capability screen's report. */
@@ -609,6 +625,18 @@ export type LastSyncStatus = {
 	outcome: LastSyncOutcome,
 	/**  Areas that failed in that run. */
 	failedAreas: number,
+	/**  Areas that were read in that run. */
+	readAreas: number,
+	/**  Areas the run requested. */
+	totalAreas: number,
+	/**
+	 *  At least one area's link never opened in this run.
+	 *
+	 *  Typed rather than parsed from [`SyncRun::note`], so the shell can show the Huawei-Health
+	 *  hint without matching prose. A single dead open that the run rode out still counts: it is
+	 *  the same intermittent link. Old cached runs default to `false`.
+	 */
+	unreachable?: boolean,
 };
 
 /**  Everything the Music screen prints. */
@@ -898,7 +926,7 @@ export type SyncRun = {
 	startedAt: string,
 	/**  Finish, ISO 8601. */
 	finishedAt: string,
-	/**  False when any area failed. */
+	/**  False when any area failed; never true for a cancelled run. */
 	ok: boolean,
 	/**  What started the run. */
 	trigger: SyncTrigger,
@@ -912,6 +940,13 @@ export type SyncRun = {
 	durationMs: number,
 	/**  Optional note. */
 	note: string | null,
+	/**
+	 *  At least one area's link never opened in this run.
+	 *
+	 *  `fetch`'s typed [`huawei_session::fetch::FetchReport::unreachable_areas`] translated once,
+	 *  in `sync.rs`; the shell never matches the note's prose. Old cached runs default to `false`.
+	 */
+	unreachable?: boolean,
 };
 
 /**  What started a sync. */

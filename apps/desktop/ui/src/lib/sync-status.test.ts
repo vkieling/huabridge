@@ -8,8 +8,10 @@ import { describe, expect, it } from "vitest";
 import type { AreaProgress, LastSyncStatus, SyncProgress, SyncRun } from "../data/types";
 import {
   CANCELLED_SYNC_NOTE,
+  UNREACHABLE_SYNC_NOTE,
   syncProgressSummary,
   syncRunOutcome,
+  syncRunSummary,
   syncStatusView,
 } from "./sync-status";
 
@@ -56,6 +58,8 @@ function last(overrides: Partial<LastSyncStatus> = {}): LastSyncStatus {
     finishedAt: "2026-11-23T11:58:00+01:00",
     outcome: "ok",
     failedAreas: 0,
+    readAreas: 6,
+    totalAreas: 6,
     ...overrides,
   };
 }
@@ -158,11 +162,45 @@ describe("syncStatusView", () => {
       }),
     });
 
-    expect(partial.label).toBe("Partly synced");
+    expect(partial.label).toBe("Partial · 1 of 2 read");
     expect(partial.tone).toBe("warning");
-    expect(partial.detail).toContain("1 area failed");
+    expect(partial.detail).toContain("1 of 2 areas read");
     expect(failed.label).toBe("Sync failed");
     expect(failed.tone).toBe("error");
+  });
+
+  it("counts read areas over the whole run, not only the failed ones", () => {
+    const areas = [
+      area("done"),
+      area("done"),
+      area("done"),
+      area("failed"),
+      area("skipped"),
+      area("skipped"),
+    ];
+    const status = view({ run: run({ ok: false, areas }) });
+
+    expect(status.label).toBe("Partial · 3 of 6 read");
+    expect(status.detail).toContain("3 of 6 areas read");
+    expect(status.detail).toContain("1 failed");
+  });
+
+  it("calls a link that never opened unreachable, not partially synced", () => {
+    const areas = [
+      area("failed"),
+      area("skipped"),
+      area("skipped"),
+      area("skipped"),
+    ];
+    const status = view({
+      run: run({ ok: false, unreachable: true, areas, note: UNREACHABLE_SYNC_NOTE }),
+    });
+
+    expect(status.label).toBe("Watch unreachable");
+    expect(status.tone).toBe("error");
+    expect(status.detail).toContain("Huawei Health");
+    expect(status.detail).toContain("may be holding the link");
+    expect(status.detail).not.toContain("none");
   });
 
   it("recognises the Rust app's cancellation note instead of calling it a failure", () => {
@@ -206,8 +244,10 @@ describe("syncStatusView", () => {
       context: "2 min ago",
       source: "history",
     });
-    expect(view({ last: last({ outcome: "partial", failedAreas: 2 }) })).toMatchObject({
-      label: "Partly synced",
+    expect(
+      view({ last: last({ outcome: "partial", failedAreas: 2, readAreas: 4, totalAreas: 6 }) }),
+    ).toMatchObject({
+      label: "Partial · 4 of 6 read",
       tone: "warning",
     });
     expect(view({ last: last({ outcome: "failed", failedAreas: 5 }) })).toMatchObject({
@@ -233,5 +273,86 @@ describe("syncStatusView", () => {
       source: "none",
       detail: "No sync history on this Mac yet.",
     });
+  });
+
+  it("carries 'watch unreachable' into the history fallback", () => {
+    const status = view({
+      last: last({
+        outcome: "failed",
+        failedAreas: 1,
+        readAreas: 0,
+        totalAreas: 6,
+        unreachable: true,
+      }),
+    });
+
+    expect(status.label).toBe("Watch unreachable");
+    expect(status.tone).toBe("error");
+    expect(status.detail).toContain("watch did not answer");
+  });
+});
+
+describe("syncRunSummary", () => {
+  it("summarizes the areas the run read, failed and never started", () => {
+    const areas = [
+      area("done"),
+      area("done"),
+      area("done"),
+      area("failed"),
+      { ...area("skipped"), message: "Not read: the watch did not accept a connection." },
+      { ...area("skipped"), message: "Not read: the watch did not accept a connection." },
+    ];
+    const summary = syncRunSummary(run({ ok: false, unreachable: true, areas, records: 24 }));
+
+    expect(summary).toMatchObject({
+      kind: "partial",
+      label: "Partial · 3 of 6 read",
+      tone: "warning",
+      read: 3,
+      total: 6,
+      failed: 1,
+      skipped: 2,
+      unreachable: true,
+    });
+    // The typed stop explains a partial run too, as a possibility rather than a fact.
+    expect(summary.detail).toContain("Huawei Health");
+  });
+
+  it("never counts a cancelled run as read or failed", () => {
+    const summary = syncRunSummary(
+      run({ note: CANCELLED_SYNC_NOTE, areas: [area("done"), area("failed"), area("skipped")] }),
+    );
+
+    expect(summary.kind).toBe("cancelled");
+    expect(summary.label).toBe("Sync cancelled");
+    expect(summary.detail).toContain("previously saved data is unchanged");
+  });
+
+  it("shows the Huawei-Health hint only when an area's link never opened", () => {
+    const ordinary = view({
+      run: run({ ok: false, areas: [area("done"), area("failed")] }),
+    });
+    expect(ordinary.label).toBe("Partial · 1 of 2 read");
+    expect(ordinary.detail).not.toContain("Huawei Health");
+
+    // One dead open that the run rode out still points at the phone: sleep failed and workouts,
+    // the next area, arrived.
+    const intermittent = view({
+      run: run({
+        ok: false,
+        unreachable: true,
+        areas: [
+          area("done"),
+          area("done"),
+          area("failed"),
+          area("done"),
+          area("failed"),
+          area("failed"),
+        ],
+      }),
+    });
+    expect(intermittent.label).toBe("Partial · 3 of 6 read");
+    expect(intermittent.detail).toContain("Huawei Health");
+    expect(intermittent.detail).toContain("may be holding the link");
   });
 });

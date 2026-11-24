@@ -20,7 +20,13 @@ const LINK: ConnectionSnapshot = {
   batteryPercent: 71,
   charging: false,
   pairing: "paired",
-  lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "ok", failedAreas: 0 },
+  lastSync: {
+    finishedAt: "2026-11-23T11:58:00+01:00",
+    outcome: "ok",
+    failedAreas: 0,
+    readAreas: 6,
+    totalAreas: 6,
+  },
 };
 
 function progress(): SyncProgress {

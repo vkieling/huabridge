@@ -614,6 +614,35 @@ impl Database {
             .optional()?)
     }
 
+    /// The last finished run of `area` that actually read it.
+    ///
+    /// `last_sync` returns the newest attempt even when it failed, which is what the screens need
+    /// to report a failure. This one answers the separate question "has this area ever been read
+    /// on this Mac?": a later failed run must not hide data from an earlier successful one.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn last_ok_sync(
+        &self,
+        device_address: &str,
+        area: Area,
+    ) -> Result<Option<SyncRun>, RecordError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT id, area, started_at, finished_at, outcome, message, record_count
+                 FROM sync_runs
+                 WHERE device_address = ?1 AND area = ?2 AND finished_at IS NOT NULL
+                   AND outcome = 'ok'
+                 ORDER BY started_at DESC, id DESC
+                 LIMIT 1",
+                params![device_address, area.name()],
+                sync_run_row,
+            )
+            .optional()?)
+    }
+
     /// Stores the `07/03` daily totals for one UTC day.
     ///
     /// # Errors
@@ -2240,6 +2269,21 @@ mod tests {
         assert_eq!(last.message.as_deref(), Some("timed out"));
         assert_eq!(last.record_count, Some(0));
         assert_eq!(last.finished_at, Some(1_700_001_100));
+        // The failed attempt is the newest run, but the earlier success is still the last read:
+        // screens use this to keep the data from a failed run's shadow.
+        let last_ok = database
+            .last_ok_sync(DEVICE, Area::Activity)
+            .expect("last ok")
+            .expect("the first run");
+        assert_eq!(last_ok.id, first);
+        assert_eq!(last_ok.outcome, SyncOutcome::Ok);
+        assert_eq!(last_ok.record_count, Some(4));
+        assert!(
+            database
+                .last_ok_sync(DEVICE, Area::Sleep)
+                .expect("other area")
+                .is_none()
+        );
         assert!(
             database
                 .last_sync(DEVICE, Area::Sleep)

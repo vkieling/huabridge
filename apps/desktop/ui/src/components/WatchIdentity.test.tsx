@@ -21,7 +21,13 @@ function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
     batteryPercent: 71,
     charging: false,
     pairing: "paired",
-    lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "ok", failedAreas: 0 },
+    lastSync: {
+      finishedAt: "2026-11-23T11:58:00+01:00",
+      outcome: "ok",
+      failedAreas: 0,
+      readAreas: 6,
+      totalAreas: 6,
+    },
     ...overrides,
   };
 }
@@ -160,7 +166,7 @@ describe("WatchIdentity", () => {
       />,
     );
 
-    expect(markup).toContain("Partly synced");
+    expect(markup).toContain("Partial · 1 of 2 read");
     expect(markup).toContain('data-sync-state="warning"');
     expect(markup).toContain("Paired · idle");
   });
