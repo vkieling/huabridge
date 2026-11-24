@@ -268,8 +268,12 @@ export default function AppShell() {
     ? {
         label: uploadQueue.running ? "Uploading music" : "Music queued",
         detail: uploadQueue.running
-          ? "A music upload is running over the watch's one Bluetooth connection. Sync now waits."
-          : "Music uploads are waiting in the queue. Sync now waits.",
+          ? demoOn
+            ? "A music upload is running in the simulator. Sync now waits."
+            : "A music upload is running over the watch's one Bluetooth connection. Sync now waits."
+          : demoOn
+            ? "Music uploads are waiting in the simulator queue. Sync now waits."
+            : "Music uploads are waiting in the queue. Sync now waits.",
         context: uploadQueue.pending > 0 ? `${uploadQueue.pending} waiting` : null,
         tone: "busy",
         busy: true,

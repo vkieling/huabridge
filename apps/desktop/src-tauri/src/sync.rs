@@ -82,8 +82,9 @@ impl ProgressThrottle {
 ///
 /// # Errors
 ///
-/// [`CommandError::SyncAlreadyRunning`], [`CommandError::UnknownArea`], an account or store
-/// error. A per-area failure is reported in the returned run, never as an error.
+/// [`CommandError::SyncAlreadyRunning`], [`CommandError::UploadAlreadyRunning`],
+/// [`CommandError::UnknownArea`], an account or store error. A per-area failure is reported in the
+/// returned run, never as an error.
 pub async fn start_sync(
     state: Arc<AppState>,
     observer: Arc<dyn SyncObserver>,
