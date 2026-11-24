@@ -92,6 +92,28 @@ the start on the next connection.
 See [fit4-observed.md](fit4-observed.md) for what the development Fit 4 actually returned, and
 the firmware-specific deviations found while testing.
 
+## Desktop sync selection
+
+The desktop app's top bar has a split **Sync now** button. The main half runs the user's saved
+selection; the chevron opens a menu of watch areas with a one-line description of the screen each
+one feeds. The menu's checkboxes are saved immediately as the default on this Mac
+(`fit-reader.sync-selection.v1` in localStorage), so there is no separate save step.
+
+- The six standard areas — `device`, `activity`, `sleep`, `workouts`, `music`, `files` — are
+  selected by default and behave like the old full run.
+- `alarms`, `watchfaces` and `apps` are opt-in: only the Watch settings screen consumes them, and
+  each costs one short connection. `p2p` is not offered because no desktop screen renders its
+  dictionary.
+- A screen's own sync (`openSync(["files"])`, Connect's first sync) passes an explicit area list
+  and bypasses the saved selection. The post-pairing first sync reads all six standard areas.
+- The menu never allows an empty selection; a corrupt or empty saved value falls back to all six.
+- The capability map is captured from the `device` session. Deselecting Device therefore leaves the
+  capability list as of the last read: nothing else refreshes it.
+
+`SyncDialog` counts only the areas the run requested, because the Rust app builds its per-area
+report from the request. See [../desktop-sync-selection.md](../desktop-sync-selection.md) for the
+model, the UX decisions and the tests.
+
 ## What Gadgetbridge covers, and what is missing
 
 Gadgetbridge is the reference implementation (`HuaweiSupportProvider`, `HuaweiWorkoutSyncManager`,

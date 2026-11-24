@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 
 import type { AreaId } from "./data/types";
+import { STANDARD_SYNC_AREAS } from "./lib/sync-selection";
 
 /** Actions and shared state the shell owns but a screen's controls may need. */
 export interface AppActions {
@@ -29,20 +30,13 @@ export interface AppActions {
 }
 
 /**
- * The areas the top bar's `Sync now` and the post-pairing first sync read.
+ * The areas a full run reads: the six standard areas, and the post-pairing first sync.
  *
- * Music is included so the Music screen is read by the ordinary sync rather than by a scoped
- * refresh; a caller that asks for specific areas (for example `openSync(["music"])`) still gets
- * exactly those areas, not this list.
+ * The top bar's `Sync now` uses the user's saved selection (`lib/sync-selection.ts`), which starts
+ * as this list. An explicit caller list — this constant, or `openSync(["music"])` — bypasses the
+ * saved selection and reads exactly what it names.
  */
-export const DEFAULT_SYNC_AREAS: AreaId[] = [
-  "device",
-  "activity",
-  "sleep",
-  "workouts",
-  "music",
-  "files",
-];
+export const DEFAULT_SYNC_AREAS: AreaId[] = [...STANDARD_SYNC_AREAS];
 
 export const AppActionsContext = createContext<AppActions>({
   openSync: () => {},
