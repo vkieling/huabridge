@@ -582,3 +582,6 @@ These are gaps in the sources, not guessed behaviour:
   to the same ring a sync uses. The upload never opens a second connection afterwards; the Music
   screen reports that the list predates the file until a later successful music read, and points to
   the top bar's `Sync now`, whose standard areas include music (see [`other.md`](other.md)).
+  [`../desktop-music-sources.md`](../desktop-music-sources.md) covers the screen's tabs, provider
+  registry, compatibility check and sequential transfer queue; the `~18 KB/s` estimate there cites
+  the 17.8 KB/s measurement above.

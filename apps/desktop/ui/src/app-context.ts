@@ -10,6 +10,14 @@ export interface AppActions {
    * Screens disable their sync controls on it; it says nothing about the Bluetooth link.
    */
   syncBusy: boolean;
+  /**
+   * True while the app's music queue is uploading or has confirmed items waiting.
+   *
+   * The watch accepts one operation at a time, so a sync control must be disabled while this is set
+   * just as an upload is disabled while `syncBusy` is set. The shell's `openSync` refuses in either
+   * direction even if a caller misses the flag.
+   */
+  uploadBusy: boolean;
 }
 
 /**
@@ -31,6 +39,7 @@ export const DEFAULT_SYNC_AREAS: AreaId[] = [
 export const AppActionsContext = createContext<AppActions>({
   openSync: () => {},
   syncBusy: false,
+  uploadBusy: false,
 });
 
 export function useAppActions(): AppActions {

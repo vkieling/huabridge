@@ -148,8 +148,9 @@ export const commands = {
 	 *  # Errors
 	 *
 	 *  [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
-	 *  [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the upload's own
-	 *  failure.
+	 *  [`CommandError::SyncAlreadyRunning`] or [`CommandError::UploadAlreadyRunning`] when the watch is
+	 *  already busy, [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the
+	 *  upload's own failure.
 	 */
 	uploadMusic: (fileName: string, data: number[], title: string | null, artist: string | null, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_music", { fileName, data, title, artist, confirmed }, options),
 	/**  Trace lines newer than `after_seq`. */
@@ -305,6 +306,8 @@ export type CommandError =
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
 "SyncAlreadyRunning" |
+/**  A music upload is already running. */
+"UploadAlreadyRunning" |
 /**  The requested area is not one the session knows. */
 ({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
 /**  The device address is not the one this app is set up for. */

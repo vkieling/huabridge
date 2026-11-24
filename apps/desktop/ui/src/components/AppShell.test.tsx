@@ -5,11 +5,18 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import type { ConnectionSnapshot, DemoStatus, SyncRequest, SyncRun } from "../data/types";
+import type {
+  ConnectionSnapshot,
+  DemoStatus,
+  MusicUploadResult,
+  SyncRequest,
+  SyncRun,
+} from "../data/types";
 import { DEFAULT_SYNC_AREAS } from "../app-context";
 import { keys } from "../lib/keys";
+import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
 import AppShell, { hashTargetId, startSyncWithRefresh, syncRequestFor } from "./AppShell";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
@@ -184,6 +191,64 @@ describe("AppShell connection status", () => {
     expect(never).toContain("Not paired");
     expect(idle).toContain("Paired · idle");
     expect(never).not.toContain("Paired · idle");
+  });
+});
+
+describe("AppShell music queue status", () => {
+  afterEach(async () => {
+    musicQueue.cancelPending();
+    await musicQueue.whenIdle();
+    resetMusicQueueForTests();
+  });
+
+  it("shows Uploading music and disables Sync now while a queued upload runs", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const result: MusicUploadResult = {
+      fileName: "episode.mp3",
+      title: "Episode",
+      artist: "Show",
+      fileId: 1,
+      songIndex: 1,
+      metadataSent: true,
+      watchFileName: "episode.mp3",
+      bytesSent: 1_024,
+    };
+    const paired = {
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HUAWEI WATCH FIT 4-EXAMPLE",
+      pairing: "paired" as const,
+    };
+
+    musicQueue.enqueue([
+      {
+        id: "shell-upload",
+        label: "episode.mp3",
+        bytes: 1_024,
+        scope: "live:AA:BB:CC:DD:EE:FF",
+        run: async () => {
+          await gate;
+          return result;
+        },
+      },
+    ]);
+
+    try {
+      const markup = render(LIVE, paired);
+
+      expect(markup).toContain("Uploading music");
+      expect(markup).toContain(
+        "A music upload is running; wait for it to finish before syncing",
+      );
+      expect(markup).toContain('disabled=""');
+      expect(markup).toContain("A music upload is running over the watch");
+    } finally {
+      release();
+      await musicQueue.whenIdle();
+    }
   });
 });
 

@@ -35,7 +35,7 @@ function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], bus
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/workouts"]}>
-        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy }}>
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false }}>
           <Workouts />
         </AppActionsContext.Provider>
       </MemoryRouter>

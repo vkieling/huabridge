@@ -58,7 +58,7 @@ const STATUS_TONE = {
 
 export default function Device() {
   const now = dataSource.now();
-  const { openSync, syncBusy } = useAppActions();
+  const { openSync, syncBusy, uploadBusy } = useAppActions();
   const [filter, setFilter] = useState<CapabilityFilter>("all");
   const [showAllSyncs, setShowAllSyncs] = useState(false);
   const device = useQuery({ queryKey: keys.device, queryFn: () => dataSource.deviceInfo() });
@@ -90,7 +90,7 @@ export default function Device() {
           ? `The latest ${SYNC_PREVIEW_COUNT} sessions, newest first.`
           : "The most recent sessions, newest first.";
   const syncAction = (
-    <button type="button" className="btn btn-sm" onClick={() => openSync()} disabled={syncBusy}>
+    <button type="button" className="btn btn-sm" onClick={() => openSync()} disabled={syncBusy || uploadBusy}>
       Sync the watch
     </button>
   );
