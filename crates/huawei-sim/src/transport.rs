@@ -124,6 +124,12 @@ impl SimWatchHandle {
         self.lock().uploaded_music().cloned()
     }
 
+    /// The library this connection holds after any `25/08` deletes.
+    #[must_use]
+    pub fn music_library(&self) -> crate::areas::other::MusicLibraryModel {
+        self.lock().music_library().clone()
+    }
+
     /// Whether the engine closed the link.
     #[must_use]
     pub fn is_closed(&self) -> bool {

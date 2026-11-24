@@ -41,7 +41,8 @@ export default function AddMusic({
   onUploaded: () => void;
 }) {
   const [search, setSearch] = useSearchParams();
-  const { syncBusy } = useAppActions();
+  const { syncBusy, manageBusy } = useAppActions();
+  const watchBusy = syncBusy || manageBusy;
   const queryClient = useQueryClient();
   const queue = useMusicQueue();
   const source = findMusicSource(search.get("source"));
@@ -71,7 +72,7 @@ export default function AddMusic({
   const sourceProps: MusicSourceProps = {
     library,
     unsupported,
-    syncBusy,
+    syncBusy: watchBusy,
     uploadMusic,
     enqueue: (jobs) =>
       musicQueue.enqueue(jobs.map((job) => ({ ...job, scope: uploadScope }))),
@@ -79,11 +80,12 @@ export default function AddMusic({
 
   return (
     <>
-      {syncBusy ? (
+      {watchBusy ? (
         <div className="section">
           <div className="notice notice-warning" role="status">
             <div>
-              A sync is running and owns the watch's connection. Uploads wait until it finishes.
+              A sync or a music delete is running and owns the watch's connection. Uploads wait
+              until it finishes.
             </div>
           </div>
         </div>

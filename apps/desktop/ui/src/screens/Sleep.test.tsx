@@ -58,7 +58,7 @@ function render(status: AreaSyncStatus, nights: SleepNight[], busy = false): str
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/sleep"]}>
-        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false }}>
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false, manageBusy: false }}>
           <Sleep />
         </AppActionsContext.Provider>
       </MemoryRouter>

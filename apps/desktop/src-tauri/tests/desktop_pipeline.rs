@@ -11,9 +11,11 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use huawei_desktop_lib::cache::AreaCache;
+use huawei_desktop_lib::demo::DemoWorkspace;
 use huawei_desktop_lib::dto::{
     ConnectionPhase, PairStage, SyncRequest, SyncTrigger, TraceDirection,
 };
+use huawei_desktop_lib::opener::{SessionSetup, WatchOpener};
 use huawei_desktop_lib::pair::{PairObserver, pair};
 use huawei_desktop_lib::persist::persist_report;
 use huawei_desktop_lib::queries;
@@ -33,6 +35,7 @@ use huawei_session::fetch::{
     AreaOutcome, FetchOptions, FetchReport, FetchStop, FetchWindow, NullFetchProgress,
     SessionOpener, UNREACHABLE_AREA_SKIP, fetch_areas,
 };
+use huawei_session::music_manage::{DeleteMusicRequest, delete_music};
 use huawei_sim::Scenario;
 use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
 use huawei_sim::engine::SimConfig;
@@ -683,4 +686,33 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
     let device =
         queries::device_info(&database, &cache, SIM_ADDRESS, "Watch Fit 4").expect("device info");
     assert!(!device.product_model.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_desktop_manage_session_deletes_a_playlist_from_the_simulator() {
+    // The desktop's `delete_music` opens one session through `WatchOpener::open_manage`; this walks
+    // the same opener in demo mode and proves the `Intent::MusicManage` session reaches the watch.
+    let workspace = DemoWorkspace::open().expect("demo workspace");
+    let setup = SessionSetup::demo(&workspace).expect("demo setup");
+    let mut opener = WatchOpener::new(setup);
+    let mut session = opener.open_manage().await.expect("manage session");
+
+    // The default virtual Fit 4 stores one empty playlist with id 1.
+    let outcome = delete_music(
+        &mut session,
+        &DeleteMusicRequest {
+            track_ids: Vec::new(),
+            playlist_ids: vec![1],
+        },
+    )
+    .await
+    .expect("delete the playlist");
+    session.close().await;
+
+    assert!(outcome.deleted_track_ids.is_empty());
+    assert_eq!(outcome.deleted_playlist_ids, vec![1]);
+    assert!(
+        !opener.take_credential_rejected(),
+        "the simulator keeps the stored credential"
+    );
 }

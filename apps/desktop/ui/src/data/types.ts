@@ -331,7 +331,11 @@ export interface WatchAppInfo {
 
 /** One track stored on the watch. */
 export interface MusicTrackInfo {
-  /** Index the watch assigned the track. */
+  /**
+   * Index the watch assigned the track, and the music id a delete sends (the `25/05` tag `04`
+   * value Gadgetbridge passes to `GBDeviceMusic` and back in `25/08` tag `04`). A track without
+   * one cannot be selected for deletion.
+   */
   index: number | null;
   title: string;
   artist: string;
@@ -339,10 +343,19 @@ export interface MusicTrackInfo {
   file: string;
 }
 
+/** One playlist stored on the watch. */
+export interface MusicPlaylistInfo {
+  /** `25/06` tag `03`, the id a delete sends. Absent when the watch sent none. */
+  id: number | null;
+  name: string;
+  /** Number of tracks in it. */
+  tracks: number;
+}
+
 /** Everything the Music screen prints. */
 export interface MusicLibrary {
   tracks: MusicTrackInfo[];
-  playlists: { name: string; tracks: number }[];
+  playlists: MusicPlaylistInfo[];
   /** Audio formats the watch accepts, named from the capability bitmap. */
   formats: string[];
   /** Maximum number of tracks the watch accepts. */
@@ -397,7 +410,7 @@ export interface DeviceInfo {
   serviceCount: number;
   watchfaces: WatchfaceInfo[];
   apps: WatchAppInfo[];
-  music: { tracks: number; playlists: { name: string; tracks: number }[]; availableSpaceMb: number };
+  music: { tracks: number; playlists: MusicPlaylistInfo[]; availableSpaceMb: number };
   contacts: { supported: boolean; capacity: number | null };
   alarms: AlarmInfo[];
   smartAlarmSupported: boolean;
@@ -466,6 +479,23 @@ export interface MusicUploadResult {
   /** The name the watch asked about in `25/09`; the Fit 4 uses its own UUID name. */
   watchFileName: string | null;
   bytesSent: number;
+}
+
+/** What the On watch screen sends to a delete. */
+export interface MusicDeleteRequest {
+  /** Music ids from the cached track list's `index`. */
+  trackIds: number[];
+  /** Playlist ids from the cached playlist list's `id`. */
+  playlistIds: number[];
+  /** True only after the confirmation dialog; the simulator accepts it either way. */
+  confirmed: boolean;
+}
+
+/** What one successful music delete acknowledged. */
+export interface MusicDeleteResult {
+  trackIds: number[];
+  playlistIds: number[];
+  elapsedMs: number;
 }
 
 /* -------------------------------------------------------------------- sync */

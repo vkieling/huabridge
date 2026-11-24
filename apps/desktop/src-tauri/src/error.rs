@@ -45,6 +45,12 @@ pub enum CommandError {
     /// The music upload failed.
     #[error("The music upload failed: {0}")]
     Upload(String),
+    /// Deleting music from a real watch needs the explicit confirmation the dialog provides.
+    #[error("Deleting music from a real watch needs the confirmation dialog.")]
+    MusicDeleteConfirmationRequired,
+    /// The music delete failed or its selection is unusable.
+    #[error("The music delete failed: {0}")]
+    MusicDelete(String),
     /// Pairing is unavailable in demo mode.
     #[error(
         "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."
@@ -58,6 +64,11 @@ pub enum CommandError {
         "A music upload is already running. Wait for it to finish before starting a sync or another upload."
     )]
     UploadAlreadyRunning,
+    /// A music delete is already running.
+    #[error(
+        "A music delete is already running. Wait for it to finish before starting a sync, an upload or another delete."
+    )]
+    MusicDeleteAlreadyRunning,
     /// The requested area is not one the session knows.
     #[error("Unknown area `{0}`.")]
     UnknownArea(String),

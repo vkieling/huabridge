@@ -1,9 +1,19 @@
-//! Stored music capabilities, tracks and playlists (`25/04`, `25/05`, `25/06`). Lane C4.
+//! Stored music capabilities, tracks and playlists (`25/04`, `25/05`, `25/06`) and the
+//! delete operations (`25/08`). Lane C4.
 //!
-//! Read-only port of `HuaweiMusicReader` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`);
+//! Read port of `HuaweiMusicReader` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`);
 //! spec: `devices/huawei/packets/MusicControl.java` (`MusicInfoParams`, `MusicList`,
 //! `MusicPlaylists`) and `docs/data/other.md`. This is the music stored on the watch, not phone
 //! playback state. Uploads (`25/09`) and playlist membership (`25/07`) stay out of scope.
+//!
+//! `25/08` is `MusicControl.MusicOperation`. Gadgetbridge parses all five operations; this port
+//! builds only the two this build may send: delete a playlist (`1`) and delete songs (`4`, with
+//! playlist id `0` meaning "All songs", which removes them from the watch). The request tags are
+//! `01` operation, `02` playlist id (ops 1–4), `03` playlist name (ops 0 and 2) and `04` music ids
+//! as consecutive big-endian `u16` (ops 3 and 4); the reply echoes `7f` result, `01` operation,
+//! `02` playlist id, `03` name and `04` ids. The music id is the `25/05` tag `04` index, which
+//! Gadgetbridge passes to `GBDeviceMusic(id, …)` and sends back in `25/08` tag `04`
+//! (`MusicManagerActivity.deleteMusicFromDevice`).
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -23,6 +33,25 @@ pub const LIST: u8 = 0x05;
 
 /// Command id of the playlist list.
 pub const PLAYLISTS: u8 = 0x06;
+
+/// Command id of the music operations (`MusicControl.MusicOperation.id`).
+///
+/// One command carries create/delete/rename playlist and add/remove songs; this build sends only
+/// the two delete operations. Source: `devices/huawei/packets/MusicControl.java`,
+/// `MusicControl.MusicOperation`; `docs/data/other.md`, "Music operations".
+pub const OPERATION: u8 = 0x08;
+
+/// The `0x7f` code `HuaweiMusicManager.onMusicOperationResponse` treats as success.
+///
+/// Port of the `0x000186A0` comparison in `HuaweiMusicManager.java:292`.
+pub const OPERATION_SUCCESS: u32 = 100_000;
+
+/// The "All songs" playlist id Gadgetbridge keeps locally.
+///
+/// Port of `new GBDeviceMusicPlaylist(0, …)` in `MusicManagerActivity.initPlaylists`: deleting
+/// songs from playlist `0` removes them from the watch, while any other id would only remove them
+/// from that playlist.
+pub const ALL_SONGS_PLAYLIST: u16 = 0;
 
 /// Expanded-capability bit that raises the track page cap from `frameCount` to 250.
 ///
@@ -101,7 +130,12 @@ pub struct MusicCapabilities {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
-    /// Tag `04`: track index on the watch.
+    /// Tag `04`: track index on the watch, which is also its music id.
+    ///
+    /// Gadgetbridge builds `GBDeviceMusic(index, …)` from this tag
+    /// (`MusicControl.MusicList.Response.parseTlv`) and sends `getId()` in `25/08` tag `04`
+    /// (`MusicManagerActivity.deleteMusicFromDevice`), so a delete needs this value, not the
+    /// track's position in the page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<u64>,
     /// Tag `05`: title.
@@ -371,6 +405,171 @@ pub fn parse_playlists(payload: &[u8]) -> Result<Vec<Playlist>, MusicError> {
     Ok(playlists)
 }
 
+/// One `25/08` operation this build may send.
+///
+/// Port of the request half of `MusicControl.MusicOperation.Request`
+/// (`devices/huawei/packets/MusicControl.java`), restricted to the delete operations the desktop
+/// exposes: `MusicManagerActivity.deletePlaylistFromDevice` (operation `1`) and
+/// `MusicManagerActivity.deleteMusicFromDevice` (operation `4`). Create (`0`), rename (`2`) and
+/// add songs (`3`) are not implemented.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MusicOperation {
+    /// Operation `1`: delete the playlist with this id.
+    ///
+    /// The songs in it stay on the watch; Gadgetbridge's local list removes only the playlist
+    /// (`MusicManagerActivity.musicOperationResponse`, operation `1`).
+    DeletePlaylist {
+        /// Playlist id from `25/06` tag `03`.
+        playlist_id: u16,
+    },
+    /// Operation `4`: delete these songs from the watch.
+    ///
+    /// Playlist id [`ALL_SONGS_PLAYLIST`] removes the songs from the watch; any other id would
+    /// remove them from that playlist only. This build only offers the former because the reader
+    /// never fetches playlist membership (`25/07`).
+    DeleteSongs {
+        /// Playlist id: [`ALL_SONGS_PLAYLIST`] for a real delete.
+        playlist_id: u16,
+        /// Music ids from `25/05` tag `04`, sent as consecutive big-endian `u16`.
+        music_ids: Vec<u16>,
+    },
+}
+
+impl MusicOperation {
+    /// The wire operation byte (`25/08` tag `01`).
+    #[must_use]
+    pub const fn code(&self) -> u8 {
+        match self {
+            Self::DeletePlaylist { .. } => 1,
+            Self::DeleteSongs { .. } => 4,
+        }
+    }
+
+    /// Short name used by progress lines and errors.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::DeletePlaylist { .. } => "delete playlist",
+            Self::DeleteSongs { .. } => "delete songs",
+        }
+    }
+
+    /// The playlist id the request carries in tag `02`.
+    #[must_use]
+    pub const fn playlist_id(&self) -> u16 {
+        match self {
+            Self::DeletePlaylist { playlist_id } | Self::DeleteSongs { playlist_id, .. } => {
+                *playlist_id
+            }
+        }
+    }
+
+    /// Builds the request exactly as `MusicControl.MusicOperation.Request` does.
+    ///
+    /// Tags: `01` operation (one byte), `02` playlist id (big-endian `u16`) and, for
+    /// [`Self::DeleteSongs`], `04` the ids as consecutive big-endian `u16`.
+    #[must_use]
+    pub fn request(&self) -> Message {
+        let mut fields = vec![TlvField::new(0x01, vec![self.code()])];
+        fields.push(TlvField::new(
+            0x02,
+            self.playlist_id().to_be_bytes().to_vec(),
+        ));
+        if let Self::DeleteSongs { music_ids, .. } = self {
+            let mut bytes = Vec::with_capacity(music_ids.len() * 2);
+            for id in music_ids {
+                bytes.extend_from_slice(&id.to_be_bytes());
+            }
+            fields.push(TlvField::new(0x04, bytes));
+        }
+        Message::new(SERVICE, OPERATION, Tlv::encode(&fields))
+    }
+}
+
+/// The watch's `25/08` reply.
+///
+/// Port of the response half of `MusicControl.MusicOperation.Response`
+/// (`devices/huawei/packets/MusicControl.java:469-501`): `7f` result code, `01` operation,
+/// `02` playlist id, `03` playlist name and `04` music ids as consecutive big-endian `u16`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicOperationReply {
+    /// Tag `7f`: the result code. An absent code is **not** success for an operation: Gadgetbridge
+    /// starts at `-1` and only accepts `0x000186A0`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_code: Option<u32>,
+    /// Tag `01`: the operation the watch echoed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<u8>,
+    /// Tag `02`: the playlist id the watch echoed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playlist_id: Option<u16>,
+    /// Tag `03`: the playlist name, present for create and rename replies only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playlist_name: Option<String>,
+    /// Tag `04`: the music ids the watch echoed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub music_ids: Vec<u16>,
+}
+
+impl MusicOperationReply {
+    /// True only when the reply carries the documented success code.
+    ///
+    /// `HuaweiMusicManager.onMusicOperationResponse` starts `resultCode` at `-1` and treats every
+    /// value other than [`OPERATION_SUCCESS`] as a failure, so an absent `7f` is not proof that a
+    /// destructive request was accepted. The other music readers are read-only and may treat a
+    /// missing code as success; this one deliberately does not.
+    #[must_use]
+    pub fn succeeded(&self) -> bool {
+        self.result_code == Some(OPERATION_SUCCESS)
+    }
+}
+
+/// Parses the watch's `25/08` reply.
+///
+/// Port of `MusicControl.MusicOperation.Response.parseTlv`; an odd-length tag `04` is malformed
+/// because Gadgetbridge reads it as shorts in a loop.
+///
+/// # Errors
+///
+/// [`MusicError::Malformed`] for an odd id list and [`MusicError::Protocol`] for a payload that
+/// is not TLV.
+pub fn parse_operation_reply(payload: &[u8]) -> Result<MusicOperationReply, MusicError> {
+    let tlv = Tlv::parse(payload)?;
+    let result_code = tlv
+        .first(0x7f)
+        .and_then(value_u64)
+        .map(|code| u32::try_from(code).unwrap_or(u32::MAX));
+    let operation = tlv.first(0x01).and_then(|value| value.first().copied());
+    let playlist_id = tlv
+        .first(0x02)
+        .and_then(value_u64)
+        .map(|value| u16::try_from(value).unwrap_or(u16::MAX));
+    let playlist_name = tlv.first(0x03).and_then(value_string);
+    let music_ids = match tlv.first(0x04) {
+        Some(value) if value.len() % 2 == 0 => value
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes(*pair))
+            .collect(),
+        Some(_) => {
+            return Err(MusicError::Malformed(
+                "25/08 tag 04 has an odd number of bytes".to_owned(),
+            ));
+        }
+        None => Vec::new(),
+    };
+    Ok(MusicOperationReply {
+        result_code,
+        operation,
+        playlist_id,
+        playlist_name,
+        music_ids,
+    })
+}
+
 /// Reads capabilities, every track page and the playlist list.
 ///
 /// Port of `HuaweiMusicReader.read(using:capabilities:)`
@@ -530,6 +729,98 @@ mod tests {
         );
         // MusicPlaylists.Request: a single empty 01.
         assert_eq!(playlists_request().payload, vec![0x01, 0x00]);
+    }
+
+    #[test]
+    fn music_operation_requests_match_the_gadgetbridge_layout() {
+        // MusicControl.MusicOperation.Request: 01 operation, 02 playlist index.
+        let delete_playlist = MusicOperation::DeletePlaylist { playlist_id: 3 };
+        assert_eq!(delete_playlist.code(), 1);
+        assert_eq!(
+            delete_playlist.request().payload,
+            vec![0x01, 0x01, 0x01, 0x02, 0x02, 0x00, 0x03]
+        );
+        assert_eq!(delete_playlist.request().service, SERVICE);
+        assert_eq!(delete_playlist.request().command, OPERATION);
+
+        // Operation 4 adds 04 with one big-endian u16 per id; playlist 0 is All songs.
+        let delete_songs = MusicOperation::DeleteSongs {
+            playlist_id: ALL_SONGS_PLAYLIST,
+            music_ids: vec![1, 258],
+        };
+        assert_eq!(delete_songs.code(), 4);
+        assert_eq!(
+            delete_songs.request().payload,
+            vec![
+                0x01, 0x01, 0x04, 0x02, 0x02, 0x00, 0x00, 0x04, 0x04, 0x00, 0x01, 0x01, 0x02
+            ]
+        );
+        assert_eq!(delete_songs.name(), "delete songs");
+        assert_eq!(delete_songs.playlist_id(), ALL_SONGS_PLAYLIST);
+    }
+
+    #[test]
+    fn music_operation_reply_reads_every_tag_gadgetbridge_parses() {
+        // MusicControl.MusicOperation.Response: 7f = 100000, 01 = 4, 02 = 0, 04 = [1, 258].
+        let payload = vec![
+            0x7f, 0x04, 0x00, 0x01, 0x86, 0xa0, 0x01, 0x01, 0x04, 0x02, 0x02, 0x00, 0x00, 0x04,
+            0x04, 0x00, 0x01, 0x01, 0x02,
+        ];
+        let reply = parse_operation_reply(&payload).expect("valid reply");
+        assert_eq!(reply.result_code, Some(OPERATION_SUCCESS));
+        assert!(reply.succeeded());
+        assert_eq!(reply.operation, Some(4));
+        assert_eq!(reply.playlist_id, Some(ALL_SONGS_PLAYLIST));
+        assert_eq!(reply.playlist_name, None);
+        assert_eq!(reply.music_ids, vec![1, 258]);
+
+        // A rename reply is the one that carries a name; the parser reads it unchanged.
+        let named = Tlv::encode(&[
+            TlvField::new(0x7f, OPERATION_SUCCESS.to_be_bytes().to_vec()),
+            TlvField::new(0x01, vec![2]),
+            TlvField::new(0x02, vec![0x00, 0x07]),
+            TlvField::new(0x03, b"Morning".to_vec()),
+        ]);
+        let reply = parse_operation_reply(&named).expect("valid reply");
+        assert_eq!(reply.operation, Some(2));
+        assert_eq!(reply.playlist_id, Some(7));
+        assert_eq!(reply.playlist_name.as_deref(), Some("Morning"));
+        assert!(reply.music_ids.is_empty());
+    }
+
+    #[test]
+    fn a_music_operation_reply_without_a_result_code_is_not_success() {
+        let reply = parse_operation_reply(&[0x01, 0x01, 0x01]).expect("valid reply");
+        assert_eq!(reply.result_code, None);
+        assert!(
+            !reply.succeeded(),
+            "a destructive request needs the watch's explicit success code"
+        );
+        assert_eq!(reply.operation, Some(1));
+    }
+
+    #[test]
+    fn a_refused_music_operation_names_its_code() {
+        let payload = Tlv::encode(&[
+            TlvField::new(0x7f, 0x0001_e079_u32.to_be_bytes().to_vec()),
+            TlvField::new(0x01, vec![1]),
+        ]);
+        let reply = parse_operation_reply(&payload).expect("valid reply");
+        assert_eq!(reply.result_code, Some(0x0001_e079));
+        assert!(!reply.succeeded());
+    }
+
+    #[test]
+    fn an_odd_music_id_list_is_malformed() {
+        let payload = Tlv::encode(&[TlvField::new(0x04, vec![0x00, 0x01, 0x02])]);
+        assert!(matches!(
+            parse_operation_reply(&payload),
+            Err(MusicError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse_operation_reply(&[0xff, 0xff, 0xff]),
+            Err(MusicError::Protocol(_))
+        ));
     }
 
     #[test]

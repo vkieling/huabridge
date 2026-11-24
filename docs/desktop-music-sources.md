@@ -26,22 +26,63 @@ panels stay mounted and the inactive one is `hidden`, so the transfer queue and 
 a tab switch while only one panel is visible.
 
 `?mock=normal|empty|error|loading|slow` continues to work for both tabs: the mock data source is
-selected before the screen renders, and neither tab introduces a separate data path.
+selected before the screen renders, and neither tab introduces a separate data path. `?mock=normal`
+also remembers a delete in its in-memory library, so the On watch tab can be exercised end to end
+without a watch.
 
 ### Modules
 
 | Path | Role |
 |---|---|
 | `screens/Music.tsx` | Route entry: queries, read-state computation, header, notices, tab switch |
-| `screens/music/MusicLibrary.tsx` | On watch: Storage and formats, Playlists, Tracks, every empty/stale state; exports `formatSpace` |
+| `screens/music/MusicLibrary.tsx` | On watch: Storage and formats, Playlists, Tracks, every empty/stale state, row selection and the delete flow; exports `formatSpace` |
+| `screens/music/MusicDeleteDialog.tsx` | The delete confirmation: what will be removed, the undo warning and the destructive action |
 | `screens/music/AddMusic.tsx` | Add music: source list, the selected source panel, the shared queue and the upload wrapper |
 | `screens/music/sources.tsx` | `MusicSource` registry and the four placeholder panels |
 | `screens/music/FilesSource.tsx` | The working Files source (pick, metadata, checks, estimate, confirmation) |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
 | `screens/music/UploadDialog.tsx` | The one confirmation dialog, for one file or a provider batch |
 | `lib/music-queue.ts` | The app-wide queue singleton, its scope key and the React binding |
+| `lib/music-manage.ts` | The in-flight delete flag the shell and Add music use as a watch-write busy signal |
 | `lib/music-sources.ts` | Provider types, `checkTrackFit`, `estimateTransferSeconds`, `extensionOf` |
 | `lib/transfer-queue.ts` | The sequential queue class, independent of React and the DOM |
+
+## On watch management
+
+The On watch tab can delete stored tracks and playlists. It is a write like an upload, so it obeys
+the same one-connection rule and the same confirmation contract.
+
+- **Selection.** Every track row and playlist row has a checkbox, and each table has a select-all
+  whose mixed state is visible. Selection is disabled unless the snapshot came from a successful
+  music read and is complete (`incomplete`/`showing part of the library` is false): a partial or
+  failed list must never be the basis of a delete. A row without a watch id cannot be selected,
+  because the command has nothing to send for it.
+- **What the ids are.** A track's `index` from `25/05` tag `04` is its music id; a playlist's `id`
+  from `25/06` tag `03` is the playlist id. The DTO carries both.
+- **One confirmation.** `MusicDeleteDialog` lists the checked tracks by title/file and the checked
+  playlists by name, says the delete cannot be undone and that the watch connection takes a moment,
+  and notes that deleting a playlist keeps its songs on the watch (Gadgetbridge's operation `1`
+  removes only the playlist). Its destructive button reads `Delete N items` and is the only place
+  `confirmed: true` is set. Cancelling sends nothing.
+- **Progress and result.** While the command runs the bar says `Deleting N items…` and the button is
+  disabled. A success notice names the acknowledged counts; a failure shows the watch's message and
+  leaves the list unchanged, with `StalePairingNotice` when the saved pairing was rejected.
+- **No second connection.** The command opens one session with `Intent::MusicManage`, sends one
+  operation `4` for every selected song and one operation `1` per playlist, for at most 10 s per
+  reply, and closes the link. It never re-reads the library. The screen removes the acknowledged
+  rows from its cached snapshot and keeps the "changed after the last read" marker, including the
+  acknowledged ids, so a refetch of the unchanged cache cannot bring the rows back and the next
+  `Sync now` is the authoritative read. A partial batch reports what was already deleted and stops
+  at the first refusal; nothing is retried.
+- **One operation at a time.** The Rust command claims the same watch-operation slot as a sync or
+  an upload (kind `Manage`), so a sync or upload running already refuses the delete and the delete
+  refuses both. The webview exposes the in-flight delete as `manageBusy` in `AppActions`; `Sync now`
+  is disabled and Add music's controls wait while it is set.
+
+`?mock=normal` supports the whole flow against its in-memory library. Live behaviour is **NOT YET
+VERIFIED** on the Fit 4: availability follows `25/04` like Gadgetbridge's music-management screen,
+and the request echo, success code and on-watch result are unobserved (`docs/data/other.md`,
+"Music operations").
 
 ## Source registry and states
 
@@ -62,7 +103,7 @@ interface MusicSource {
 interface MusicSourceProps {
   library: MusicLibrary;
   unsupported: boolean;    // the last sync skipped music
-  syncBusy: boolean;       // the shell's one sync owns the connection
+  syncBusy: boolean;       // the shell's sync or a music delete owns the connection
   uploadMusic: UploadMusicFn;      // the existing single-file command
   enqueue: (jobs: TransferJob[]) => void;
 }
@@ -197,17 +238,21 @@ knows an operation owns the connection.
 A sync and a music upload must not open two Bluetooth connections. The protection exists on both
 sides:
 
-- **UI.** `AppActions` exposes `uploadBusy` next to `syncBusy`. The top bar's `Sync now`, every
-  screen's `openSync` refresh button and the shell's `openSync` guard are disabled while the queue
-  runs or waits. The shell's status slot shows “Uploading music” (or “Music queued”) instead of the
-  last sync state, and Add music's confirm button stays disabled while `syncBusy`. A second upload
+- **UI.** `AppActions` exposes `uploadBusy` next to `syncBusy` and `manageBusy`. The top bar's
+  `Sync now`, every screen's `openSync` refresh button and the shell's `openSync` guard are disabled
+  while the queue runs or waits or a delete runs. The shell's status slot shows “Uploading music”
+  (or “Music queued”), or “Deleting music” while a delete runs, instead of the last sync state, and
+  Add music's confirm button stays disabled while `syncBusy` or `manageBusy`. A second upload
   is allowed to queue because the queue itself is the serialiser.
-- **Backend.** `AppState` has one watch-operation slot (`ActiveOperation`, kind `Sync` or `Upload`).
-  `begin_sync` still owns the slot for a run and keeps its cancel receiver; `upload_music` claims the
-  same slot with `begin_upload`, whose RAII lease releases it on every return path, including a
-  failed connect. A sync while an upload runs returns `CommandError::UploadAlreadyRunning`; an upload
-  while a sync runs returns `CommandError::SyncAlreadyRunning`. The demo/simulator upload takes the
-  same claim, so tests cover the simulated path too. Cancelling still applies only to a sync.
+- **Backend.** `AppState` has one watch-operation slot (`ActiveOperation`, kind `Sync`, `Upload` or
+  `Manage`). `begin_sync` still owns the slot for a run and keeps its cancel receiver;
+  `upload_music` claims the same slot with `begin_upload`, and `delete_music` with `begin_manage`;
+  both leases release it on every return path, including a failed connect. The error names the
+  operation that already owns the slot: a sync while an upload runs returns
+  `CommandError::UploadAlreadyRunning`, an upload while a sync runs returns
+  `CommandError::SyncAlreadyRunning`, and either while a delete runs returns
+  `CommandError::MusicDeleteAlreadyRunning`. The demo/simulator path takes the same claim, so tests
+  cover it too. Cancelling still applies only to a sync.
 
 Files enqueues exactly one job today. A provider may enqueue a checked batch; the confirmation
 dialog lists every item, its byte count and the total estimate, and the confirm button is the only
@@ -250,7 +295,10 @@ Recorded while designing the registry, not verified against a live account in th
 
 - `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the
   accessible tablist, `?tab=add`, the source list with its four disabled placeholders, a deep link
-  to a coming-later source, the not-read/unsupported add-tab copy and the busy-sync notice.
+  to a coming-later source, the not-read/unsupported add-tab copy, the busy-sync notice and the
+  delete selection (present after a successful read, disabled for a partial or failed snapshot).
+- `lib/music-refresh.test.ts` covers the write marker's scope and the read evidence, including a
+  delete marker (the same rules as an upload).
 - `screens/music/tab-state.test.ts` covers URL mapping, parameter preservation and arrow/Home/End
   movement; `screens/music/sources.test.ts` covers registry order, states and fallback.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished

@@ -1012,6 +1012,17 @@ a.kpi:hover {
   filter: brightness(1.12);
 }
 
+.btn-danger {
+  background: var(--pill-negative-bg);
+  border-color: color-mix(in srgb, var(--negative) 40%, var(--surface));
+  color: var(--negative);
+  font-weight: 600;
+}
+
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--pill-negative-bg) 82%, var(--negative));
+}
+
 .btn-ghost {
   border-color: transparent;
   background: transparent;
@@ -1516,6 +1527,39 @@ select.input {
 .table td.grow {
   white-space: normal;
   width: 100%;
+}
+
+.table th.check,
+.table td.check {
+  width: 32px;
+  padding-right: 0;
+}
+
+.row-check {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.row-check:disabled {
+  cursor: not-allowed;
+}
+
+.music-select-row {
+  align-items: center;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.music-selection-bar {
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
 
 .table tbody tr:hover {

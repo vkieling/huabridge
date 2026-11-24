@@ -73,6 +73,8 @@ pub enum WatchOperationKind {
     Sync,
     /// One music upload.
     Upload,
+    /// One music delete batch.
+    Manage,
 }
 
 /// One operation's ownership of the single watch-operation slot.
@@ -104,10 +106,14 @@ impl Drop for WatchOperationLease {
 }
 
 /// Refuses a second operation while one owns the watch.
+///
+/// The error names the operation that already holds the slot, so a sync, an upload and a delete
+/// all report the honest owner instead of a generic "busy".
 fn ensure_operation_slot(inner: &Inner) -> CommandResult<()> {
     match inner.active_operation.as_ref().map(|active| active.kind) {
         None => Ok(()),
         Some(WatchOperationKind::Upload) => Err(CommandError::UploadAlreadyRunning),
+        Some(WatchOperationKind::Manage) => Err(CommandError::MusicDeleteAlreadyRunning),
         Some(WatchOperationKind::Sync) => Err(CommandError::SyncAlreadyRunning),
     }
 }
@@ -905,20 +911,38 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// [`CommandError::SyncAlreadyRunning`] when a sync owns the app, and
-    /// [`CommandError::UploadAlreadyRunning`] when another upload does.
+    /// [`CommandError::SyncAlreadyRunning`] when a sync owns the app,
+    /// [`CommandError::UploadAlreadyRunning`] when another upload does, and
+    /// [`CommandError::MusicDeleteAlreadyRunning`] when a music delete does.
     pub fn begin_upload(self: &Arc<Self>) -> CommandResult<WatchOperationLease> {
+        self.begin_watch_operation(WatchOperationKind::Upload)
+    }
+
+    /// Claims the watch's one operation slot for one music delete batch.
+    ///
+    /// Same lease semantics as [`Self::begin_upload`]: every return path frees the slot, and the
+    /// claim happens before a Bluetooth connection opens.
+    ///
+    /// # Errors
+    ///
+    /// The error of the operation that already owns the slot: [`CommandError::SyncAlreadyRunning`],
+    /// [`CommandError::UploadAlreadyRunning`] or [`CommandError::MusicDeleteAlreadyRunning`].
+    pub fn begin_manage(self: &Arc<Self>) -> CommandResult<WatchOperationLease> {
+        self.begin_watch_operation(WatchOperationKind::Manage)
+    }
+
+    fn begin_watch_operation(
+        self: &Arc<Self>,
+        kind: WatchOperationKind,
+    ) -> CommandResult<WatchOperationLease> {
         {
             let mut inner = self.lock();
             ensure_operation_slot(&inner)?;
-            inner.active_operation = Some(ActiveOperation {
-                kind: WatchOperationKind::Upload,
-                cancel: None,
-            });
+            inner.active_operation = Some(ActiveOperation { kind, cancel: None });
         }
         Ok(WatchOperationLease {
             state: Arc::clone(self),
-            kind: WatchOperationKind::Upload,
+            kind,
         })
     }
 
@@ -1492,6 +1516,31 @@ mod tests {
             .begin_sync()
             .expect("the finished upload released the slot");
         state.finish_sync();
+
+        let manage = state.begin_manage().expect("a delete claims the free slot");
+        assert!(matches!(
+            state.begin_sync(),
+            Err(CommandError::MusicDeleteAlreadyRunning)
+        ));
+        assert!(matches!(
+            state.begin_upload(),
+            Err(CommandError::MusicDeleteAlreadyRunning)
+        ));
+        assert!(matches!(
+            state.begin_manage(),
+            Err(CommandError::MusicDeleteAlreadyRunning)
+        ));
+        drop(manage);
+
+        let upload = state
+            .begin_upload()
+            .expect("the delete lease released the slot");
+        assert!(matches!(
+            state.begin_manage(),
+            Err(CommandError::UploadAlreadyRunning)
+        ));
+        drop(upload);
+        let _manage = state.begin_manage().expect("an upload released the slot");
     }
 
     #[test]

@@ -153,7 +153,7 @@ async function render(seed: Seed = {}): Promise<string> {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/device"]}>
-        <AppActionsContext.Provider value={{ openSync, syncBusy: seed.busy ?? false, uploadBusy: false }}>
+        <AppActionsContext.Provider value={{ openSync, syncBusy: seed.busy ?? false, uploadBusy: false, manageBusy: false }}>
           <Device />
         </AppActionsContext.Provider>
       </MemoryRouter>

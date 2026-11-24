@@ -36,9 +36,9 @@ use huawei_transport::Discovery as _;
 
 use dto::{
     AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus,
-    DeviceInfo, DeviceSummary, MusicLibrary, MusicUploadProgress, MusicUploadResult, PairOutcome,
-    PairProgress, PairingStatus, SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger,
-    TraceEvent, WorkoutDetailPayload, WorkoutSummary,
+    DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
+    MusicUploadResult, PairOutcome, PairProgress, PairingStatus, SleepNight, SyncProgress,
+    SyncRequest, SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
@@ -366,9 +366,9 @@ fn music(state: State<'_, Arc<AppState>>) -> CommandResult<MusicLibrary> {
     queries::music_library(&cache)
 }
 
-/// Whether an upload may start: the simulator needs no confirmation, a real watch does.
+/// Whether a watch write may start: the simulator needs no confirmation, a real watch does.
 #[must_use]
-fn upload_allowed(demo: bool, confirmed: bool) -> bool {
+fn watch_write_confirmed(demo: bool, confirmed: bool) -> bool {
     demo || confirmed
 }
 
@@ -438,7 +438,7 @@ async fn upload_music(
     confirmed: bool,
 ) -> CommandResult<MusicUploadResult> {
     let demo = state.is_demo();
-    if !upload_allowed(demo, confirmed) {
+    if !watch_write_confirmed(demo, confirmed) {
         return Err(CommandError::UploadConfirmationRequired);
     }
     let file_name = file_name.trim().to_owned();
@@ -593,8 +593,184 @@ async fn upload_music(
     })
 }
 
-/* --------------------------------------------------------------- diagnostics */
+/// Turns the screen's selection into the ids a delete sends, refusing a snapshot it cannot trust.
+///
+/// The Music screen disables selection when the snapshot is not from a successful read or is
+/// incomplete; this repeats the rule at the command boundary so a stale or partial list can never
+/// be acted on. Every id must still be present in the cached snapshot, which catches a list that
+/// changed after the screen rendered. Playlist `0` is the local "All songs" pseudo-playlist and is
+/// never a deletable playlist.
+fn music_delete_request(
+    library: &MusicLibrary,
+    track_ids: &[u32],
+    playlist_ids: &[u32],
+) -> CommandResult<huawei_session::music_manage::DeleteMusicRequest> {
+    if !library.synced {
+        return Err(CommandError::MusicDelete(MUSIC_NOT_READ.to_owned()));
+    }
+    if library.incomplete {
+        return Err(CommandError::MusicDelete(
+            "The saved music list is only part of the watch's library, so a delete could miss tracks. Use Sync now to read it again.".to_owned(),
+        ));
+    }
+    if track_ids.is_empty() && playlist_ids.is_empty() {
+        return Err(CommandError::MusicDelete(
+            "Nothing was selected to delete.".to_owned(),
+        ));
+    }
+    let mut tracks = Vec::with_capacity(track_ids.len());
+    for id in track_ids {
+        let id = u16::try_from(*id).map_err(|_| {
+            CommandError::MusicDelete(format!("Track id {id} does not fit the watch's id field."))
+        })?;
+        if !library
+            .tracks
+            .iter()
+            .any(|track| track.index == Some(i64::from(id)))
+        {
+            return Err(CommandError::MusicDelete(
+                "A selected track is no longer in the saved list. Use Sync now to read the watch again.".to_owned(),
+            ));
+        }
+        if !tracks.contains(&id) {
+            tracks.push(id);
+        }
+    }
+    let mut playlists = Vec::with_capacity(playlist_ids.len());
+    for id in playlist_ids {
+        let id = u16::try_from(*id).map_err(|_| {
+            CommandError::MusicDelete(format!(
+                "Playlist id {id} does not fit the watch's id field."
+            ))
+        })?;
+        if id == huawei_proto::codec::music::ALL_SONGS_PLAYLIST {
+            return Err(CommandError::MusicDelete(
+                "'All songs' is not a playlist that can be deleted.".to_owned(),
+            ));
+        }
+        if !library
+            .playlists
+            .iter()
+            .any(|playlist| playlist.id == Some(i64::from(id)))
+        {
+            return Err(CommandError::MusicDelete(
+                "A selected playlist is no longer in the saved list. Use Sync now to read the watch again.".to_owned(),
+            ));
+        }
+        if !playlists.contains(&id) {
+            playlists.push(id);
+        }
+    }
+    Ok(huawei_session::music_manage::DeleteMusicRequest {
+        track_ids: tracks,
+        playlist_ids: playlists,
+    })
+}
 
+/// Deletes the selected songs and playlists from the watch, or from the simulator in demo mode.
+///
+/// A real watch needs `confirmed` from the screen's "This deletes from your watch" dialog. Demo
+/// mode targets the in-process simulator and needs no confirmation. The selection is checked
+/// against the cached music snapshot before anything opens: a missing, failed or partial read can
+/// never be deleted against. One session with `Intent::MusicManage` sends every operation, and the
+/// link is closed afterwards; nothing re-reads the watch, so the screen removes the acknowledged
+/// rows locally and the next `Sync now` is the authoritative read.
+///
+/// # Errors
+///
+/// [`CommandError::MusicDeleteConfirmationRequired`] for an unconfirmed live delete, the operation
+/// errors of the watch's slot ([`CommandError::SyncAlreadyRunning`],
+/// [`CommandError::UploadAlreadyRunning`], [`CommandError::MusicDeleteAlreadyRunning`]),
+/// [`CommandError::UnknownDevice`] when no watch is selected, [`CommandError::MusicDelete`] for an
+/// unusable selection, a session error, or the delete's own failure.
+#[tauri::command]
+#[specta::specta]
+async fn delete_music(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    track_ids: Vec<u32>,
+    playlist_ids: Vec<u32>,
+    confirmed: bool,
+) -> CommandResult<MusicDeleteResult> {
+    let demo = state.is_demo();
+    if !watch_write_confirmed(demo, confirmed) {
+        return Err(CommandError::MusicDeleteConfirmationRequired);
+    }
+    let (address, _) = state.current_device();
+    if address.is_empty() {
+        return Err(CommandError::UnknownDevice);
+    }
+    let cache = state.cache(&address)?;
+    let library = queries::music_library(&cache)?;
+    let request = music_delete_request(&library, &track_ids, &playlist_ids)?;
+    let item_count = request.item_count();
+    let profile_name = state.profile_name_for(&address);
+    let setup = state.session_setup(&address, &profile_name)?;
+    // A sync, an upload or another delete that already owns the watch blocks this before a
+    // Bluetooth connection opens. The lease frees the slot on every return path.
+    let _operation = shared(&state).begin_manage()?;
+    // The trace ring gets the session and the outcome, never a title, address or file name.
+    let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));
+    trace.event("music", "delete session requested");
+    let mut opener = WatchOpener::new(setup);
+    let mut session = match opener.open_manage().await {
+        Ok(session) => session,
+        Err(error) => {
+            if opener.take_credential_rejected() {
+                shared(&state).mark_credential_rejected(&address);
+            }
+            trace.event("music", "the delete session could not be opened");
+            return Err(error.into());
+        }
+    };
+    for line in opener.take_traces() {
+        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+    }
+    let result = huawei_session::music_manage::delete_music(&mut session, &request).await;
+    session.close().await;
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            trace.event(
+                "music",
+                format!("delete failed for {item_count} selected item(s)"),
+            );
+            if opener.take_credential_rejected() {
+                shared(&state).mark_credential_rejected(&address);
+            }
+            return Err(CommandError::MusicDelete(error.description()));
+        }
+    };
+    // A completed delete proves the saved credential still works.
+    shared(&state).mark_credential_accepted(&address);
+    for line in opener.take_traces() {
+        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+    }
+    trace.event(
+        "music",
+        format!(
+            "delete complete: {} song(s), {} playlist(s) in {} ms",
+            outcome.deleted_track_ids.len(),
+            outcome.deleted_playlist_ids.len(),
+            u32::try_from(outcome.elapsed.as_millis()).unwrap_or(u32::MAX)
+        ),
+    );
+    Ok(MusicDeleteResult {
+        track_ids: outcome
+            .deleted_track_ids
+            .iter()
+            .map(|id| i64::from(*id))
+            .collect(),
+        playlist_ids: outcome
+            .deleted_playlist_ids
+            .iter()
+            .map(|id| i64::from(*id))
+            .collect(),
+        elapsed_ms: u32::try_from(outcome.elapsed.as_millis()).unwrap_or(u32::MAX),
+    })
+}
+
+/* --------------------------------------------------------------- diagnostics */
 /// Trace lines newer than `after_seq`.
 #[tauri::command]
 #[specta::specta]
@@ -690,6 +866,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             capabilities,
             music,
             upload_music,
+            delete_music,
             trace_events,
             pair,
         ])
@@ -737,7 +914,7 @@ fn init_trace() {
     }
     use tracing_subscriber::filter::EnvFilter;
     let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_transport::swift_helper=debug",
+        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_session::music_manage=debug,huawei_transport::swift_helper=debug",
     );
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -807,6 +984,7 @@ fn export_bindings(builder: &mut Builder<tauri::Wry>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dto::{MusicTrackInfo, PlaylistInfo};
 
     fn library() -> MusicLibrary {
         MusicLibrary {
@@ -824,14 +1002,110 @@ mod tests {
 
     #[test]
     fn a_live_upload_needs_the_confirmation_dialog() {
-        assert!(!upload_allowed(false, false));
-        assert!(upload_allowed(false, true));
+        assert!(!watch_write_confirmed(false, false));
+        assert!(watch_write_confirmed(false, true));
     }
 
     #[test]
     fn the_simulator_needs_no_confirmation() {
-        assert!(upload_allowed(true, false));
-        assert!(upload_allowed(true, true));
+        assert!(watch_write_confirmed(true, false));
+        assert!(watch_write_confirmed(true, true));
+    }
+
+    fn delete_library() -> MusicLibrary {
+        MusicLibrary {
+            tracks: vec![
+                MusicTrackInfo {
+                    index: Some(1),
+                    title: "One".to_owned(),
+                    artist: "Artist".to_owned(),
+                    file: "one.mp3".to_owned(),
+                },
+                MusicTrackInfo {
+                    index: Some(7),
+                    title: "Seven".to_owned(),
+                    artist: "Artist".to_owned(),
+                    file: "seven.mp3".to_owned(),
+                },
+                MusicTrackInfo {
+                    index: None,
+                    title: "No id".to_owned(),
+                    artist: "Artist".to_owned(),
+                    file: "no_id.mp3".to_owned(),
+                },
+            ],
+            playlists: vec![
+                PlaylistInfo {
+                    id: Some(2),
+                    name: "Morning".to_owned(),
+                    tracks: 2,
+                },
+                PlaylistInfo {
+                    id: None,
+                    name: "No id".to_owned(),
+                    tracks: 0,
+                },
+            ],
+            ..library()
+        }
+    }
+
+    #[test]
+    fn a_delete_selection_uses_the_watch_ids_from_the_snapshot() {
+        let request =
+            music_delete_request(&delete_library(), &[7, 1, 7], &[2]).expect("valid selection");
+        assert_eq!(request.track_ids, vec![7, 1]);
+        assert_eq!(request.playlist_ids, vec![2]);
+        assert_eq!(request.item_count(), 3);
+    }
+
+    #[test]
+    fn a_delete_selection_must_match_the_saved_snapshot() {
+        let error =
+            music_delete_request(&delete_library(), &[99], &[]).expect_err("an unknown track");
+        assert!(error.to_string().contains("no longer in the saved list"));
+        let error =
+            music_delete_request(&delete_library(), &[], &[99]).expect_err("an unknown playlist");
+        assert!(error.to_string().contains("no longer in the saved list"));
+        // The two rows without an id cannot be addressed and are not selectable in the screen.
+        assert_eq!(delete_library().tracks[2].index, None);
+        assert_eq!(delete_library().playlists[1].id, None);
+    }
+
+    #[test]
+    fn all_songs_is_not_a_playlist_and_an_empty_selection_is_refused() {
+        assert!(
+            music_delete_request(&delete_library(), &[], &[0])
+                .expect_err("all songs")
+                .to_string()
+                .contains("not a playlist")
+        );
+        assert!(
+            music_delete_request(&delete_library(), &[], &[])
+                .expect_err("empty")
+                .to_string()
+                .contains("Nothing was selected")
+        );
+    }
+
+    #[test]
+    fn an_unread_or_partial_snapshot_cannot_be_deleted_against() {
+        let mut unread = delete_library();
+        unread.synced = false;
+        assert_eq!(
+            music_delete_request(&unread, &[1], &[])
+                .expect_err("unread")
+                .to_string(),
+            format!("The music delete failed: {MUSIC_NOT_READ}")
+        );
+        let mut partial = delete_library();
+        partial.incomplete = true;
+        assert!(
+            music_delete_request(&partial, &[1], &[])
+                .expect_err("partial")
+                .to_string()
+                .contains("only part of the watch's library")
+        );
     }
 
     #[test]
