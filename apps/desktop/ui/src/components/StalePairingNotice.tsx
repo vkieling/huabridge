@@ -3,8 +3,9 @@
  *
  * Shown when a sync or an upload ends with `StoredCredentialRejected`: the watch explicitly
  * refused the token this Mac stored. Pairing is the only repair, so the button opens the Connect
- * screen where `pair` already backs up the old record and rebinds. Reused by the sync dialog and
- * the music screen so both say the same thing; the notice does not guess why the token was lost.
+ * screen with `?repair=1`, which opens its confirmation dialog on arrival; `pair` already backs up
+ * the old record and rebinds. Reused by the sync dialog and the music screen so both say the same
+ * thing; the notice does not guess why the token was lost.
  */
 
 import { Link } from "react-router-dom";
@@ -19,7 +20,7 @@ export function StalePairingNotice({ onClose }: { onClose?: () => void }) {
           {STALE_PAIRING_MESSAGE}
         </p>
         <div style={{ marginTop: 10 }}>
-          <Link className="btn btn-sm" to="/connect" onClick={onClose}>
+          <Link className="btn btn-sm" to="/connect?repair=1" onClick={onClose}>
             Pair again
           </Link>
         </div>

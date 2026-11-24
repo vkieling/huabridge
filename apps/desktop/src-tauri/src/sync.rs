@@ -175,10 +175,19 @@ pub async fn start_sync(
     // One connection per area with no host-imposed budget: every connection submits the account,
     // which is what keeps the Fit 4 from cutting it at about 26 s (`docs/data/fit4-observed.md`
     // quirk 8). The resume path stays for a genuine link drop.
+    //
+    // The standard sync lists `device` but not `capabilities` (the UI's `DEFAULT_SYNC_AREAS`), so
+    // the capability panel would stay unread forever. The session already discovers the map while
+    // it authenticates the device connection; this copies it into the report with no request and
+    // no second connection.
     let options = if demo {
-        FetchOptions::new(window).with_pause(std::time::Duration::ZERO)
+        FetchOptions::new(window)
+            .with_pause(std::time::Duration::ZERO)
+            .with_capture_capabilities(true)
     } else {
-        FetchOptions::new(window).with_pause(LIVE_AREA_PAUSE)
+        FetchOptions::new(window)
+            .with_pause(LIVE_AREA_PAUSE)
+            .with_capture_capabilities(true)
     };
     let trace = Arc::new(TraceEmitter::new(Arc::clone(&state), Arc::clone(&observer)));
 
@@ -257,6 +266,13 @@ pub async fn start_sync(
         }
         for (name, outcome) in &report.results {
             if let Some(area) = Area::from_name(name) {
+                // `FetchOptions::capture_capabilities` adds a capability document taken from the
+                // device session. `persist_report` caches it (the Device screen reads it), but it
+                // is not an area this run requested: without this guard it would create a dialog
+                // row and a `sync_runs` entry for an area the user never asked for.
+                if area == Area::Capabilities && !areas.contains(&Area::Capabilities) {
+                    continue;
+                }
                 let (state_kind, records, message) = outcome_summary(outcome);
                 {
                     let mut areas = lock(&areas_state);

@@ -476,3 +476,106 @@ async fn the_standard_sync_reads_music_into_the_view_model() {
         "the default simulator reports no stored tracks"
     );
 }
+
+/// The Device screen's capability panel after the standard sync.
+///
+/// `DEFAULT_SYNC_AREAS` in the UI lists `device` but not `capabilities`, which used to leave
+/// `capability_report` at `NotRead` forever. The sync now captures the map from the device
+/// session's own handshake, so the panel fills without a second connection, and the run's area
+/// list stays exactly the requested areas.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_standard_sync_captures_the_capability_map() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let areas = ["device", "activity", "sleep", "workouts", "music", "files"]
+        .iter()
+        .map(|area| (*area).to_owned())
+        .collect::<Vec<_>>();
+
+    let run = start_sync(
+        Arc::clone(&state),
+        Arc::new(Quiet),
+        SyncRequest {
+            device_id: SIM_ADDRESS.to_owned(),
+            areas,
+            since_days: 7,
+        },
+        SyncTrigger::Manual,
+    )
+    .await
+    .expect("standard sync");
+
+    assert!(run.ok, "the standard sync must succeed: {run:?}");
+    assert_eq!(run.areas.len(), 6, "the requested areas only");
+    assert!(
+        run.areas
+            .iter()
+            .all(|area| area.area != Area::Capabilities.name()),
+        "the captured map must not become a dialog row: {:?}",
+        run.areas
+    );
+
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+    let capabilities = queries::capability_report(&cache).expect("the capability map was captured");
+    assert!(
+        capabilities.services.len() > 20,
+        "{} services",
+        capabilities.services.len()
+    );
+    assert!(!capabilities.rows.is_empty());
+    for id in ["expanded-dictSleepSync", "expanded-bedTime"] {
+        assert!(
+            capabilities.rows.iter().any(|row| row.id == id),
+            "the capability rows include {id}"
+        );
+    }
+
+    // The device document and the header's service count come from the same cache entry.
+    let name = state.current_device().1;
+    let device = state
+        .with_database(|database| queries::device_info(database, &cache, &address, &name))
+        .expect("device info");
+    assert_eq!(
+        usize::try_from(device.service_count).expect("a service count"),
+        capabilities.services.len(),
+        "the header count matches the panel"
+    );
+
+    // No `sync_runs` row for an area the run did not request.
+    let status = state
+        .with_database(|database| queries::area_sync_status(database, &address))
+        .expect("area status");
+    assert!(
+        status
+            .iter()
+            .all(|row| row.area != Area::Capabilities.name() || row.outcome.is_none()),
+        "the capture must not write a capabilities sync row"
+    );
+}
+
+/// Without a `device` area the sync has nothing to capture from, so the panel stays not-read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_without_the_device_area_leaves_capabilities_not_read() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let run = start_sync(
+        Arc::clone(&state),
+        Arc::new(Quiet),
+        SyncRequest {
+            device_id: SIM_ADDRESS.to_owned(),
+            areas: vec!["activity".to_owned()],
+            since_days: 7,
+        },
+        SyncTrigger::Manual,
+    )
+    .await
+    .expect("partial sync");
+
+    assert!(run.ok);
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+    let error = queries::capability_report(&cache).expect_err("nothing was captured");
+    assert!(
+        error.to_string().contains("has not been made"),
+        "the panel sees NotRead: {error}"
+    );
+}

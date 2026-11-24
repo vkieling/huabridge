@@ -1,0 +1,253 @@
+/**
+ * The Device screen's explicit states.
+ *
+ * The capability map arrives from the device area's session (Rust `FetchOptions::capture_capabilities`),
+ * so before the first sync the command rejects with `CommandError::NotRead`. That is not a failure
+ * and must never render as a skeleton or a raw error; the same rule applies to the advertised
+ * services. The Sync log shows the newest five sessions until the user expands it.
+ *
+ * Rendered to static markup with the queries seeded through the React Query cache, like the other
+ * screen tests. A query's error state is seeded with `prefetchQuery`, because `setQueryData` can
+ * only hold data.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+
+import { AppActionsContext } from "../app-context";
+import type {
+  CapabilityReport,
+  ConnectionSnapshot,
+  DeviceInfo,
+  ServiceInfo,
+  SyncRun,
+} from "../data/types";
+import { keys } from "../lib/keys";
+import Device, { SYNC_PREVIEW_COUNT, SyncSessions, previewSyncRuns } from "./Device";
+
+const NOT_READ = "The capabilities read has not been made for this watch.";
+
+const DEVICE: DeviceInfo = {
+  deviceId: "dev-fit4-01",
+  productModel: "Watch Fit 4",
+  firmware: "20.0.0.58",
+  hardware: "FT4-A",
+  packageName: "com.huawei.health.watch.fit4",
+  region: "Europe",
+  serialMasked: "FF:FF:FF:xx:xx:xx",
+  batteryPercent: 93,
+  charging: false,
+  serviceCount: 7,
+  watchfaces: [],
+  apps: [],
+  music: { tracks: 0, playlists: [], availableSpaceMb: 0 },
+  contacts: { supported: false, capacity: null },
+  alarms: [],
+  smartAlarmSupported: false,
+  wearStatus: "On the wrist",
+  settings: [],
+  readAt: "2026-11-22T16:38:00+01:00",
+};
+
+const SERVICES: ServiceInfo[] = [
+  { id: "0x01", name: "device", commands: 12 },
+  { id: "0x07", name: "fitness", commands: 9 },
+];
+
+const CAPABILITIES: CapabilityReport = {
+  readAt: "2026-11-22T16:38:00+01:00",
+  rows: [
+    {
+      id: "activity",
+      label: "Activity",
+      gate: "service 0x07",
+      status: "supported",
+      note: "Per-minute steps.",
+    },
+    {
+      id: "expanded-dictSleepSync",
+      label: "Dictionary sleep sync",
+      gate: "expanded bit 143",
+      status: "not-verified",
+      note: "Advertised, but no read of this feature has returned data.",
+    },
+    {
+      id: "expanded-bedTime",
+      label: "Bed-time support",
+      gate: "expanded bit 199",
+      status: "not-verified",
+      note: "Advertised, but no read of this feature has returned data.",
+    },
+  ],
+  services: SERVICES,
+  expandedBits: [{ bit: 143, name: "dictionary sleep sync", set: true }],
+};
+
+const CONNECTION: ConnectionSnapshot = {
+  phase: "connected",
+  deviceId: "dev-fit4-01",
+  deviceName: "Watch Fit 4",
+  since: "2026-11-22T16:30:00+01:00",
+  detail: "Bluetooth link",
+  batteryPercent: 93,
+  charging: false,
+  pairing: "paired",
+  lastSync: null,
+};
+
+/** `count` complete sync runs, newest first. */
+function runs(count: number): SyncRun[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `sync-${index}`,
+    startedAt: `2026-11-22T1${index % 10}:00:00+01:00`,
+    finishedAt: `2026-11-22T1${index % 10}:01:00+01:00`,
+    ok: true,
+    trigger: "manual",
+    deviceName: "Watch Fit 4",
+    areas: [
+      { area: "device", label: "Device", state: "done", records: 1, message: null },
+    ],
+    records: index + 1,
+    durationMs: 61_000,
+    note: null,
+  }));
+}
+
+interface Seed {
+  capabilities?: CapabilityReport;
+  capabilitiesError?: string;
+  /** Replaces the query entirely; used for the pending state. */
+  capabilitiesPending?: boolean;
+  runs?: SyncRun[];
+  busy?: boolean;
+}
+
+async function render(seed: Seed = {}): Promise<string> {
+  const client = new QueryClient({
+    // `retryOnMount: false` keeps an errored, data-less query in its error state during the
+    // server render; without it React Query reports the optimistic pending result instead.
+    defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.device, DEVICE);
+  client.setQueryData(keys.connection, CONNECTION);
+  client.setQueryData(keys.syncLog(20), seed.runs ?? []);
+  if (seed.capabilitiesError) {
+    // `prefetchQuery` drops a failed, observer-less query from the cache; `fetchQuery` keeps the
+    // error state that the screen renders as `isError`.
+    await client
+      .fetchQuery({
+        queryKey: keys.capabilities,
+        queryFn: async () => {
+          throw new Error(seed.capabilitiesError);
+        },
+      })
+      .catch(() => undefined);
+  } else if (!seed.capabilitiesPending) {
+    client.setQueryData(keys.capabilities, seed.capabilities ?? CAPABILITIES);
+  }
+  const openSync = vi.fn();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/device"]}>
+        <AppActionsContext.Provider value={{ openSync, syncBusy: seed.busy ?? false, uploadBusy: false }}>
+          <Device />
+        </AppActionsContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Device capabilities", () => {
+  it("shows not-read empty states instead of a skeleton or a raw error", async () => {
+    const markup = await render({ capabilitiesError: NOT_READ });
+
+    expect(markup).not.toContain("aria-busy");
+    expect(markup).not.toContain("skeleton");
+    expect(markup).not.toContain("This read failed");
+    expect(markup).toContain("Capabilities have not been read yet");
+    expect(markup).toContain("Services have not been read yet");
+    expect(markup).toContain("Not read yet. A sync reads the watch");
+    expect(markup).toMatch(/<button[^>]*>Sync the watch<\/button>/);
+    expect(markup).not.toContain("0 services advertised");
+    expect(markup).toContain("capabilities not read yet");
+  });
+
+  it("disables the sync action while the shell's sync is running", async () => {
+    const markup = await render({ capabilitiesError: NOT_READ, busy: true });
+
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Sync the watch<\/button>/);
+  });
+
+  it("keeps a real read failure an error with a retry", async () => {
+    const markup = await render({
+      capabilitiesError: "The capability map could not be read: the helper timed out.",
+    });
+
+    expect(markup).toContain("The capability map could not be read");
+    expect(markup).toContain("The services could not be read");
+    expect(markup).toContain("Retry");
+    expect(markup).not.toContain("Capabilities have not been read yet");
+    expect(markup).not.toContain("skeleton");
+  });
+
+  it("loads only while the query is pending", async () => {
+    const markup = await render({ capabilitiesPending: true });
+
+    expect(markup).toContain('aria-busy="true"');
+    expect(markup).not.toContain("Capabilities have not been read yet");
+  });
+
+  it("drops the separate Expanded capabilities panel and lists its bits as rows", async () => {
+    const markup = await render();
+
+    expect(markup).not.toContain("Expanded capabilities");
+    expect(markup).toContain("Dictionary sleep sync");
+    expect(markup).toContain("Bed-time support");
+    expect(markup).toContain("expanded bit 143");
+    expect(markup).toContain("expanded bit 199");
+  });
+
+  it("names the services the watch reported", async () => {
+    const markup = await render();
+
+    expect(markup).toContain("device · 12 commands");
+    expect(markup).toContain("fitness · 9 commands");
+    expect(markup).not.toContain("The watch reported no services.");
+  });
+
+  it("says so when the watch reported no services", async () => {
+    const markup = await render({ capabilities: { ...CAPABILITIES, services: [] } });
+
+    expect(markup).toContain("The watch reported no services.");
+  });
+});
+
+describe("Device sync log", () => {
+  it("shows the newest five and offers the full twenty", async () => {
+    const markup = await render({ runs: runs(8) });
+
+    expect(markup).toContain("The latest 5 sessions, newest first.");
+    expect(markup.match(/class="sync-card"/g)).toHaveLength(SYNC_PREVIEW_COUNT);
+    expect(markup).toContain("Show all (8)");
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).not.toContain("Show fewer");
+  });
+
+  it("renders every session once expanded, in both layouts", () => {
+    const all = runs(8);
+    expect(previewSyncRuns(all, false)).toHaveLength(SYNC_PREVIEW_COUNT);
+    expect(previewSyncRuns(all, true)).toHaveLength(8);
+
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={previewSyncRuns(all, true)} />
+      </MemoryRouter>,
+    );
+
+    expect(markup.match(/class="sync-card"/g)).toHaveLength(8);
+    // The table renders one body row per session too.
+    expect(markup.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1].match(/<tr>/g)).toHaveLength(8);
+  });
+});

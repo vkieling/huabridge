@@ -12,6 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import { AppActionsContext } from "../app-context";
+import { sportSymbolFor } from "../components/WorkoutKindIcon";
 import { MOCK_TODAY, mockSource } from "../data/mock";
 import { keys } from "../lib/keys";
 import Today from "./Today";
@@ -49,15 +50,17 @@ function pageBlocks(markup: string): string[] {
 }
 
 async function renderToday(busy = false): Promise<string> {
-  const [day, month] = await Promise.all([
+  const [day, month, workouts] = await Promise.all([
     mockSource.daySummary(MOCK_TODAY),
     mockSource.metricSeries("steps", "month"),
+    mockSource.workouts(),
   ]);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.today(MOCK_TODAY), day);
   client.setQueryData(keys.series("steps", "month"), month);
+  client.setQueryData(keys.workouts, workouts);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -87,5 +90,18 @@ describe("Today layout", () => {
     const markup = await renderToday(true);
 
     expect(markup).toMatch(/<button[^>]*aria-label="Refresh this screen"[^>]*disabled/);
+  });
+
+  it("shows each recent workout's sport symbol beside its label", async () => {
+    const workouts = await mockSource.workouts();
+    const recent = workouts.slice(0, 3);
+    const markup = await renderToday();
+
+    expect(recent.length).toBeGreaterThan(0);
+    expect(markup.match(/data-sport=/g)?.length).toBe(recent.length);
+    for (const workout of recent) {
+      expect(markup, workout.kindLabel).toContain(workout.kindLabel);
+      expect(markup, workout.kindLabel).toContain(`data-sport="${sportSymbolFor(workout.kind)}"`);
+    }
   });
 });

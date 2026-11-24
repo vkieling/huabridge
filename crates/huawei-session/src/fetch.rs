@@ -229,6 +229,21 @@ pub struct FetchOptions {
     /// A live run leaves it `None` and reads each area in one connection. Tests and a diagnostic
     /// bisect may pass `Some(LIVE_SESSION_BUDGET)` to exercise the reconnect-and-resume path.
     pub session_budget: Option<Duration>,
+    /// Copy the capability map out of the `device` area's own session.
+    ///
+    /// Every authenticated session already discovers the map (`01/02`, `01/03`, `01/37`), and
+    /// [`Area::Capabilities`] only shapes that in-memory handshake data — it sends nothing. With
+    /// this flag, a run that opens a `device` session but does not request `capabilities` records
+    /// [`areas::capabilities::summarize`] as `results["capabilities"]` as soon as that session
+    /// opens, so a caller that reads `device` (the desktop's standard sync) gets the map without a
+    /// second connection and without one extra wire command. The capture also happens when the
+    /// `device` read then fails, because the handshake data is already valid.
+    ///
+    /// A run that requests `capabilities` itself ignores the flag and uses that area's result. A
+    /// run without a `device` area captures nothing. The CLI leaves it off, so its output is
+    /// unchanged; the desktop sync turns it on. Progress events are unchanged: the capture has no
+    /// [`FetchEvent`] and no area row of its own.
+    pub capture_capabilities: bool,
 }
 
 impl FetchOptions {
@@ -240,6 +255,7 @@ impl FetchOptions {
             reader: ReaderOptions::default(),
             pause_between_areas: DEFAULT_PAUSE_BETWEEN_AREAS,
             session_budget: None,
+            capture_capabilities: false,
         }
     }
 
@@ -268,6 +284,13 @@ impl FetchOptions {
     #[must_use]
     pub fn with_session_budget(mut self, budget: Option<Duration>) -> Self {
         self.session_budget = budget;
+        self
+    }
+
+    /// Copies the capability map out of the `device` area's session (see the field's docs).
+    #[must_use]
+    pub fn with_capture_capabilities(mut self, capture: bool) -> Self {
+        self.capture_capabilities = capture;
         self
     }
 }
@@ -359,6 +382,10 @@ pub async fn fetch_all<O: SessionOpener>(
 /// cached for the files area, so `fetch all` does not ask for it twice; a `fetch files` run opens
 /// one extra read-only workouts connection to list the trajectories, because the files intent may
 /// not send `17/07` (`huawei_proto::policy`).
+///
+/// With [`FetchOptions::capture_capabilities`] on and `capabilities` absent from `areas`, the
+/// `device` session's already-discovered map is added to the report under `capabilities` without
+/// a request or an extra connection. The returned map has no [`FetchEvent`] of its own.
 pub async fn fetch_areas<O: SessionOpener>(
     opener: &mut O,
     areas: &[Area],
@@ -367,19 +394,36 @@ pub async fn fetch_areas<O: SessionOpener>(
 ) -> FetchReport {
     let mut report = FetchReport::new(&options.window);
     let mut workout_numbers: Option<Vec<WorkoutNumbers>> = None;
+    // A requested `capabilities` area is a real read; only an unrequested one is captured from
+    // the `device` session (see `FetchOptions::capture_capabilities`).
+    let capture = options.capture_capabilities && !areas.contains(&Area::Capabilities);
+    let mut captured_capabilities = None;
     for (position, area) in order_areas(areas).into_iter().enumerate() {
         if position > 0 && !options.pause_between_areas.is_zero() {
             sleep(options.pause_between_areas).await;
         }
         progress.event(FetchEvent::AreaStarted(area));
-        let (outcome, raw_files) =
-            run_area(opener, area, options, progress, &mut workout_numbers).await;
+        let (outcome, raw_files) = run_area(
+            opener,
+            area,
+            options,
+            progress,
+            &mut workout_numbers,
+            capture,
+            &mut captured_capabilities,
+        )
+        .await;
         progress.event(FetchEvent::AreaFinished {
             area,
             status: outcome.status(),
         });
         report.raw_files.extend(raw_files);
         report.results.insert(area.name().to_owned(), outcome);
+    }
+    if let Some(value) = captured_capabilities {
+        report
+            .results
+            .insert(Area::Capabilities.name().to_owned(), AreaOutcome::Ok(value));
     }
     report
 }
@@ -454,6 +498,8 @@ async fn run_area<O: SessionOpener>(
     options: &FetchOptions,
     progress: &mut dyn FetchProgressSink,
     workout_numbers: &mut Option<Vec<WorkoutNumbers>>,
+    capture_capabilities: bool,
+    captured_capabilities: &mut Option<serde_json::Value>,
 ) -> (AreaOutcome<serde_json::Value>, Vec<areas::files::RawFile>) {
     // `fetch all` hands the files area the workout list it already read; a standalone
     // `fetch files` lists the workouts on its own connection inside the files reader.
@@ -484,6 +530,8 @@ async fn run_area<O: SessionOpener>(
             &mut resume,
             deadline,
             &mut raw_files,
+            capture_capabilities,
+            captured_capabilities,
         )
         .await;
         match attempt {
@@ -552,6 +600,8 @@ async fn attempt_area<O: SessionOpener>(
     resume: &mut ResumeState,
     deadline: Option<tokio::time::Instant>,
     raw_files: &mut Vec<areas::files::RawFile>,
+    capture_capabilities: bool,
+    captured_capabilities: &mut Option<serde_json::Value>,
 ) -> Attempt {
     // The budget starts before `open()` so authentication is inside it.
     let mut budget = match deadline {
@@ -565,6 +615,13 @@ async fn attempt_area<O: SessionOpener>(
     if session.request_intent() != SessionIntent::Fetch(area) {
         session.close().await;
         return Attempt::Failed("fetch requires a read-only session (it never binds)".to_owned());
+    }
+    // The device session already discovered the map during authentication. Shaping that
+    // in-memory data sends nothing and opens no connection; the first successful device session
+    // wins, so a reconnect never replaces a document the caller already has.
+    if capture_capabilities && area == Area::Device && captured_capabilities.is_none() {
+        *captured_capabilities =
+            serialize(areas::capabilities::summarize(session.capabilities())).ok();
     }
     // Data sessions repeat `07/0B`, `2C/04`, …; the framing channel refuses a repeated key unless
     // the session allows it (`HuaweiCommandSession.allowsRepeatedRequests`).

@@ -6,11 +6,17 @@
  * state is keyed by the watch it belongs to, so a device-list refresh cannot move an old progress
  * line, result or confirmation onto the newly selected row. When the app is live and no listed
  * watch is one the registry knows, the empty panel offers the demo simulator as a secondary action.
+ *
+ * A watch with a saved credential gets a settled panel (disabled "Already paired", sync and device
+ * links) instead of a ready-to-click Pair button. Re-pairing stays reachable behind a confirmation
+ * dialog because it is the only repair when the watch rejects that credential; the dialog carries
+ * the phone-disconnected checkbox and the on-watch warning, which the settled panel hides.
  */
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
 import { dataSource, errorMessage } from "../data";
@@ -19,6 +25,7 @@ import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { GENERIC_WATCH_NAME, sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
+import { IconClose } from "../components/icons";
 import {
   EmptyState,
   ErrorBlock,
@@ -27,6 +34,13 @@ import {
   Panel,
   Pill,
 } from "../components/ui";
+
+/** The phone-side requirement both the normal flow and the repair dialog ask the user to confirm. */
+export const PHONE_DISCONNECTED_LABEL = "Huawei Health is disconnected on the phone.";
+
+/** The on-watch instruction that applies to every pairing attempt, first bind or repair. */
+export const PAIRING_WATCH_WARNING =
+  "On the watch, accept the pairing confirmation and decline any reset or restore prompt.";
 
 /**
  * The areas the post-pairing "Sync now" button reads.
@@ -106,6 +120,163 @@ export function pairView(
   };
 }
 
+/** The subset of `pairView` the settled panel and the repair dialog branch on. */
+export type PairView = ReturnType<typeof pairView>;
+
+/**
+ * Whether to show the settled "Already paired" panel rather than the ready-to-pair flow.
+ *
+ * A saved credential on its own is not enough: an attempt started on this screen (running, failed
+ * or successful) belongs to the walkthrough the user is in, so it keeps the ordinary progress,
+ * failure and retry controls visible. Only a watch with no attempt at all is settled.
+ */
+export function showsAlreadyPaired(device: DeviceSummary | null, view: PairView): boolean {
+  return device?.paired === true && view.active === null;
+}
+
+/**
+ * Where the stale-pairing notice lands. `?repair=1` asks for the confirmation dialog; whether it
+ * actually opens is then decided per selected watch. The URL is the only dialog state, so a link
+ * followed while this screen is already mounted works and closing leaves no stale parameter.
+ */
+export function repairRequested(search: URLSearchParams): boolean {
+  return search.get("repair") === "1";
+}
+
+/** The same search params without a repair request, or null when there was nothing to remove. */
+export function withoutRepairRequest(search: URLSearchParams): URLSearchParams | null {
+  if (!search.has("repair")) return null;
+  const next = new URLSearchParams(search);
+  next.delete("repair");
+  return next;
+}
+
+/** The same search params with an explicit repair request, keeping unrelated flags such as mock. */
+export function withRepairRequest(search: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(search);
+  next.set("repair", "1");
+  return next;
+}
+
+/**
+ * The repair dialog's body: the explanation, the reused phone confirmation and the one confirm
+ * action. Kept outside the Radix wrapper so the copy and the disabled state can be tested without
+ * a browser; the dialog itself supplies focus trapping and Escape.
+ */
+export function RepairPairingBody({
+  watchName,
+  confirmed,
+  busy,
+  canConfirm,
+  onConfirmedChange,
+  onConfirm,
+  onClose,
+}: {
+  watchName: string;
+  confirmed: boolean;
+  busy: boolean;
+  canConfirm: boolean;
+  onConfirmedChange: (checked: boolean) => void;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="stack-sm">
+      <p className="note-text" style={{ margin: 0 }}>
+        Pairing again replaces the saved credential for {watchName} on this Mac. The old one is
+        backed up first.
+      </p>
+      <p className="note-text" style={{ margin: 0 }}>
+        Use this when a sync or upload reports that the watch rejected the saved pairing.
+      </p>
+
+      <label className="checkline">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(event) => onConfirmedChange(event.target.checked)}
+          disabled={busy}
+        />
+        <span>{PHONE_DISCONNECTED_LABEL}</span>
+      </label>
+
+      <div className="notice notice-warning">
+        <div>
+          <strong>{PAIRING_WATCH_WARNING}</strong>
+        </div>
+      </div>
+
+      <div className="inline" style={{ marginTop: 6, justifyContent: "flex-end" }}>
+        <button type="button" className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={!canConfirm}>
+          Pair again
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The confirmation dialog around `RepairPairingBody`; Radix owns focus, Escape and the overlay. */
+export function RepairPairingDialog({
+  open,
+  watchName,
+  confirmed,
+  busy,
+  canConfirm,
+  onConfirmedChange,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  watchName: string;
+  confirmed: boolean;
+  busy: boolean;
+  canConfirm: boolean;
+  onConfirmedChange: (checked: boolean) => void;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content
+          className="dialog"
+          aria-labelledby="repair-pairing-title"
+          aria-describedby="repair-pairing-sub"
+        >
+          <div className="dialog-head">
+            <div>
+              <h2 className="dialog-title" id="repair-pairing-title">
+                Pair {watchName} again?
+              </h2>
+              <p className="dialog-sub" id="repair-pairing-sub">
+                This Mac already has a credential for {watchName}.
+              </p>
+            </div>
+            <Dialog.Close asChild>
+              <button type="button" className="icon-button" aria-label="Close">
+                <IconClose />
+              </button>
+            </Dialog.Close>
+          </div>
+          <RepairPairingBody
+            watchName={watchName}
+            confirmed={confirmed}
+            busy={busy}
+            canConfirm={canConfirm}
+            onConfirmedChange={onConfirmedChange}
+            onConfirm={onConfirm}
+            onClose={onClose}
+          />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 /** One native radio row per watch: the label is the click target and the input is the control. */
 export function WatchPicker({
   devices,
@@ -154,6 +325,7 @@ export function WatchPicker({
 export default function Connect() {
   const queryClient = useQueryClient();
   const { openSync, syncBusy, uploadBusy } = useAppActions();
+  const [search, setSearch] = useSearchParams();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [selected, setSelected] = useState<string | null>(null);
@@ -168,6 +340,11 @@ export default function Connect() {
   const chosen = resolveDevice(devices.data, selected);
   const selectedId = chosen?.id ?? null;
   const view = pairView(attempt, selectedId, confirmedId);
+  // A saved credential settles the panel unless this session already has an attempt for this watch.
+  const pairedAlready = showsAlreadyPaired(chosen, view);
+  // The search param is the dialog's only state: a stale-notice link followed on this screen opens
+  // it on the next render, and closing removes the param so a later visit stays closed.
+  const repairOpen = repairRequested(search) && pairedAlready;
   // The saved credential belongs to the watch that completed pairing; mark that row even before
   // the device list is refetched, and never mark a different row from an old result.
   const pickerDevices = (devices.data ?? []).map((device) =>
@@ -179,12 +356,34 @@ export default function Connect() {
   // action only appears when the app is live and no listed watch is one the registry knows.
   const offerDemo = demo.data?.enabled === false && !hasKnownWatch(devices.data);
 
+  function closeRepair() {
+    const next = withoutRepairRequest(search);
+    if (next) setSearch(next, { replace: true });
+  }
+
+  function openRepair() {
+    setSearch(withRepairRequest(search), { replace: true });
+  }
+
   function chooseDevice(deviceId: string) {
     if (deviceId === selectedId) return;
     setSelected(deviceId);
     // The confirmation was about the previous watch. The attempt stays keyed to its own device, so
-    // it can never surface on this one.
+    // it can never surface on this one. The repair prompt is about this watch too.
     setConfirmedId(null);
+    closeRepair();
+  }
+
+  function setPhoneConfirmed(checked: boolean) {
+    setConfirmedId(checked && selectedId ? selectedId : null);
+  }
+
+  function confirmRepair() {
+    // The dialog closes first; `pair` runs the same flow and its synchronous ref still guards a
+    // double submit. The panel behind it switches to the ordinary progress view.
+    if (!view.canPair) return;
+    closeRepair();
+    void pair();
   }
 
   async function exploreDemo() {
@@ -305,44 +504,18 @@ export default function Connect() {
             <ErrorBlock title="Demo mode did not start" message={demoFailure} />
           ) : null}
 
-          <label className="checkline">
-            <input
-              type="checkbox"
-              checked={view.confirmed}
-              onChange={(event) =>
-                setConfirmedId(event.target.checked && selectedId ? selectedId : null)
-              }
-              disabled={view.busy || view.success !== null || selectedId === null}
-            />
-            <span>Huawei Health is disconnected on the phone.</span>
-          </label>
-
-          <div className="notice notice-warning">
-            <div>
-              <strong>
-                On the watch, accept the pairing confirmation and decline any reset or restore prompt.
-              </strong>
-            </div>
-          </div>
-
-          {view.failureMessage ? (
-            <ErrorBlock title="Pairing failed" message={view.failureMessage} />
-          ) : null}
-
-          {view.success ? (
-            <div className="notice notice-accent" role="status">
-              <div>
-                <strong>{successName} is paired.</strong> Sync to read the first day.
-              </div>
-            </div>
-          ) : null}
-
-          <div className="inline">
-            {view.success ? (
-              <>
+          {pairedAlready ? (
+            <>
+              <p className="note-text" style={{ margin: 0 }}>
+                This Mac already has a credential for {watchName}.
+              </p>
+              <div className="inline">
+                <button type="button" className="btn btn-primary" disabled>
+                  Already paired
+                </button>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn"
                   onClick={() => openSync(FIRST_SYNC_AREAS)}
                   disabled={syncBusy || uploadBusy}
                 >
@@ -351,18 +524,74 @@ export default function Connect() {
                 <Link className="btn" to="/device">
                   Open device
                 </Link>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void pair()}
-                disabled={!view.canPair}
-              >
-                {view.busy ? "Pairing…" : `Pair ${watchName}`}
-              </button>
-            )}
-          </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={openRepair}
+                  disabled={view.busy}
+                >
+                  Pair again…
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="checkline">
+                <input
+                  type="checkbox"
+                  checked={view.confirmed}
+                  onChange={(event) => setPhoneConfirmed(event.target.checked)}
+                  disabled={view.busy || view.success !== null || selectedId === null}
+                />
+                <span>{PHONE_DISCONNECTED_LABEL}</span>
+              </label>
+
+              <div className="notice notice-warning">
+                <div>
+                  <strong>{PAIRING_WATCH_WARNING}</strong>
+                </div>
+              </div>
+
+              {view.failureMessage ? (
+                <ErrorBlock title="Pairing failed" message={view.failureMessage} />
+              ) : null}
+
+              {view.success ? (
+                <div className="notice notice-accent" role="status">
+                  <div>
+                    <strong>{successName} is paired.</strong> Sync to read the first day.
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="inline">
+                {view.success ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => openSync(FIRST_SYNC_AREAS)}
+                      disabled={syncBusy || uploadBusy}
+                    >
+                      Sync now
+                    </button>
+                    <Link className="btn" to="/device">
+                      Open device
+                    </Link>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void pair()}
+                    disabled={!view.canPair}
+                  >
+                    {view.busy ? "Pairing…" : `Pair ${watchName}`}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
 
           {view.busy ? (
             <p className="note-text" role="status" aria-live="polite" style={{ margin: 0 }}>
@@ -375,6 +604,17 @@ export default function Connect() {
           ) : null}
         </div>
       </Panel>
+
+      <RepairPairingDialog
+        open={repairOpen}
+        watchName={watchName}
+        confirmed={view.confirmed}
+        busy={view.busy}
+        canConfirm={view.canPair}
+        onConfirmedChange={setPhoneConfirmed}
+        onConfirm={confirmRepair}
+        onClose={closeRepair}
+      />
     </>
   );
 }
