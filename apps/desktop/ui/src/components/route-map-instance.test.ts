@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OSM_COPYRIGHT_URL, OSM_TILE_URL } from "../lib/map-tiles";
-import type { GeoPoint } from "../data/types";
+import type { GeoPoint, WorkoutSplit } from "../data/types";
 import { mountRouteMap } from "./route-map-instance";
 
 const mapLibre = vi.hoisted(() => {
@@ -19,6 +19,8 @@ const mapLibre = vi.hoisted(() => {
     options: Record<string, unknown>;
     handlers = new Map<string, Array<(event?: unknown) => void>>();
     layers = new Set<string>();
+    /** Layer order, which the style spec depends on: the casing must precede the line. */
+    order: string[] = [];
     sources = new Set<string>();
     paint = new Map<string, unknown>();
     removed = false;
@@ -27,6 +29,7 @@ const mapLibre = vi.hoisted(() => {
       if (state.failNext) throw new Error("no WebGL context");
       this.options = options;
       this.layers.add("ground");
+      this.order.push("ground");
       FakeMap.instances.push(this);
     }
 
@@ -57,8 +60,12 @@ const mapLibre = vi.hoisted(() => {
       this.sources.delete(id);
     }
 
-    addLayer(layer: { id: string }): void {
+    addLayer(layer: { id: string; paint?: Record<string, unknown> }): void {
       this.layers.add(layer.id);
+      this.order.push(layer.id);
+      for (const [property, value] of Object.entries(layer.paint ?? {})) {
+        this.paint.set(`${layer.id}.${property}`, value);
+      }
     }
 
     getLayer(id: string): object | undefined {
@@ -80,10 +87,41 @@ const mapLibre = vi.hoisted(() => {
     }
   }
 
-  return { state, FakeMap };
+  class FakeMarker {
+    static instances: FakeMarker[] = [];
+
+    element: HTMLElement;
+    options: Record<string, unknown>;
+    lngLat: [number, number] | null = null;
+    map: unknown = null;
+    removed = false;
+
+    constructor(options: Record<string, unknown>) {
+      this.element = options.element as HTMLElement;
+      this.options = options;
+    }
+
+    setLngLat(lngLat: [number, number]): this {
+      this.lngLat = lngLat;
+      return this;
+    }
+
+    addTo(map: unknown): this {
+      this.map = map;
+      FakeMarker.instances.push(this);
+      return this;
+    }
+
+    remove(): void {
+      this.removed = true;
+      this.map = null;
+    }
+  }
+
+  return { state, FakeMap, FakeMarker };
 });
 
-vi.mock("maplibre-gl", () => ({ Map: mapLibre.FakeMap }));
+vi.mock("maplibre-gl", () => ({ Map: mapLibre.FakeMap, Marker: mapLibre.FakeMarker }));
 
 const ROUTE: GeoPoint[] = [
   { lat: 0, lon: 0, t: 0 },
@@ -101,6 +139,27 @@ interface StyleLike {
   layers: Array<{ id: string; type: string }>;
 }
 
+function fakeElement(tag: string): {
+  tagName: string;
+  className: string;
+  textContent: string;
+  title: string;
+  attributes: Map<string, string>;
+  setAttribute: (name: string, value: string) => void;
+  getAttribute: (name: string) => string | null;
+} {
+  const attributes = new Map<string, string>();
+  return {
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    title: "",
+    attributes,
+    setAttribute: (name, value) => attributes.set(name, value),
+    getAttribute: (name) => attributes.get(name) ?? null,
+  };
+}
+
 function container(layout?: { width: number; height: number }): {
   element: HTMLElement;
   style: { display: string };
@@ -108,6 +167,7 @@ function container(layout?: { width: number; height: number }): {
   const style = { display: "" };
   const element = {
     style,
+    ownerDocument: { createElement: (tag: string) => fakeElement(tag) },
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     clientWidth: layout?.width,
@@ -119,15 +179,22 @@ function container(layout?: { width: number; height: number }): {
 function mount(
   tileUrl: string | undefined,
   onFailure: (kind: "tiles" | "canvas") => void,
-  extra: { onTilesReady?: () => void; layout?: { width: number; height: number } } = {},
+  extra: {
+    onTilesReady?: () => void;
+    layout?: { width: number; height: number };
+    route?: GeoPoint[];
+    splits?: WorkoutSplit[];
+  } = {},
 ) {
   const { element, style } = container(extra.layout);
   const mounted = mountRouteMap({
     container: element,
-    route: ROUTE,
+    route: extra.route ?? ROUTE,
+    splits: extra.splits,
     tileUrl,
     ground: "#e9ece6",
-    routeColor: "#1b6c80",
+    routeColor: "#d1196a",
+    casingColor: "#ffffff",
     onFailure,
     onTilesReady: extra.onTilesReady,
   });
@@ -143,6 +210,7 @@ function latest(): InstanceType<typeof mapLibre.FakeMap> {
 beforeEach(() => {
   mapLibre.state.failNext = false;
   mapLibre.FakeMap.instances.length = 0;
+  mapLibre.FakeMarker.instances.length = 0;
 });
 
 afterEach(() => {
@@ -307,17 +375,134 @@ describe("basemap readiness", () => {
   it("recolours the same instance for a theme change", () => {
     const mounted = mount(OSM_TILE_URL, vi.fn()).mounted;
     const map = latest();
+    map.layers.add("route-casing");
     map.layers.add("route-line");
     map.layers.add("route-ends");
 
-    mounted?.setTheme("#101010", "#f0f0f0");
+    mounted?.setTheme("#101010", "#f0f0f0", "#0a0a0a");
 
     expect(mapLibre.FakeMap.instances).toHaveLength(1);
     expect(map.paint.get("ground.background-color")).toBe("#101010");
+    expect(map.paint.get("route-casing.line-color")).toBe("#0a0a0a");
     expect(map.paint.get("route-line.line-color")).toBe("#f0f0f0");
     expect(map.paint.get("route-ends.circle-stroke-color")).toBe("#f0f0f0");
+    expect(map.paint.get("route-ends.circle-color")).toEqual([
+      "match",
+      ["get", "kind"],
+      "start",
+      "#f0f0f0",
+      "#0a0a0a",
+    ]);
   });
 });
+
+describe("route colour and split markers", () => {
+  // Gaps stay under the 60 s interpolation bound, like a one-second GPS track.
+  const LONG_ROUTE: GeoPoint[] = [
+    { lat: 0, lon: 0, t: 0 },
+    { lat: 0.01, lon: 0.02, t: 50 },
+    { lat: 0.02, lon: 0.04, t: 100 },
+  ];
+
+  function split(index: number, endSeconds: number, distanceMeters: number): WorkoutSplit {
+    return {
+      index,
+      endSeconds,
+      distanceMeters,
+      seconds: endSeconds,
+      paceSecondsPerKm: 300,
+      elevationGainMeters: 0,
+      avgHeartRate: 150,
+    };
+  }
+
+  it("puts the casing layer under the line and draws the route at the map colour", () => {
+    mount(undefined, vi.fn(), { route: LONG_ROUTE, splits: [split(1, 50, 1_000)] });
+    const map = latest();
+    map.emit("load");
+
+    expect(map.order).toEqual(["ground", "route-casing", "route-line", "route-ends"]);
+    expect(map.paint.get("route-casing.line-color")).toBe("#ffffff");
+    expect(map.paint.get("route-casing.line-width")).toBe(5.5);
+    expect(map.paint.get("route-line.line-color")).toBe("#d1196a");
+    expect(map.paint.get("route-line.line-width")).toBe(3.5);
+    const style = map.options.style as unknown as { glyphs?: unknown; sources: Record<string, unknown> };
+    // No glyph URL and no tile source: labels are HTML, so the map requests nothing beyond CSS.
+    expect(style.glyphs).toBeUndefined();
+    expect(style.sources).toEqual({});
+  });
+
+  it("adds one numbered marker per split, labelled for a screen reader", () => {
+    mount(undefined, vi.fn(), {
+      route: LONG_ROUTE,
+      splits: [split(1, 50, 1_000), split(2, 100, 500)],
+    });
+    latest().emit("load");
+
+    // The final split ends with the track, so its marker stays off the finish dot.
+    expect(mapLibre.FakeMarker.instances).toHaveLength(1);
+    const marker = mapLibre.FakeMarker.instances[0];
+    expect(marker.element.textContent).toBe("1");
+    expect(marker.element.className).toBe("route-split-marker");
+    expect(marker.element.getAttribute("role")).toBe("img");
+    expect(marker.element.getAttribute("aria-label")).toBe("Split 1, km 1");
+    expect(marker.lngLat).toEqual([0.02, 0.01]);
+  });
+
+  it("names a final partial split by its distance", () => {
+    mount(undefined, vi.fn(), {
+      route: LONG_ROUTE,
+      splits: [split(1, 50, 1_000), split(2, 70, 300)],
+    });
+    latest().emit("load");
+
+    const labels = mapLibre.FakeMarker.instances.map((marker) =>
+      marker.element.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual(["Split 1, km 1", "Split 2, final 0.30 km"]);
+  });
+
+  it("recolours the casing and line without recreating markers on a theme change", () => {
+    const mounted = mount(undefined, vi.fn(), {
+      route: LONG_ROUTE,
+      splits: [split(1, 50, 1_000), split(2, 70, 300)],
+    }).mounted;
+    const map = latest();
+    map.emit("load");
+    const markers = [...mapLibre.FakeMarker.instances];
+
+    mounted?.setTheme("#1b1d1e", "#df1470", "#14161a");
+
+    expect(mapLibre.FakeMap.instances).toHaveLength(1);
+    expect(mapLibre.FakeMarker.instances).toEqual(markers);
+    expect(markers.every((marker) => !marker.removed)).toBe(true);
+    expect(map.paint.get("route-casing.line-color")).toBe("#14161a");
+    expect(map.paint.get("route-line.line-color")).toBe("#df1470");
+    // Class-based CSS variables are the marker's colour source; no inline colour is written.
+    expect(markers[0].element.className).toBe("route-split-marker");
+  });
+
+  it("removes every marker when the instance is destroyed", () => {
+    const mounted = mount(undefined, vi.fn(), {
+      route: LONG_ROUTE,
+      splits: [split(1, 50, 1_000), split(2, 70, 300)],
+    }).mounted;
+    latest().emit("load");
+    const markers = [...mapLibre.FakeMarker.instances];
+    expect(markers).toHaveLength(2);
+
+    mounted?.destroy();
+
+    expect(markers.every((marker) => marker.removed)).toBe(true);
+  });
+
+  it("draws no markers when splits are absent or the route cannot hold them", () => {
+    mount(undefined, vi.fn(), { route: LONG_ROUTE });
+    latest().emit("load");
+    expect(mapLibre.FakeMarker.instances).toHaveLength(0);
+  });
+});
+
 
 describe("failure fallback", () => {
   it("reports one tile failure, drops the raster layer and hides the canvas", () => {

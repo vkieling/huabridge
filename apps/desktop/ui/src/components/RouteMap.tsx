@@ -19,7 +19,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 
 setWorkerUrl(mapWorkerUrl);
 
-import type { GeoPoint } from "../data/types";
+import type { GeoPoint, WorkoutSplit } from "../data/types";
 import { describeTileProvider } from "../lib/map-tiles";
 import type { MapFailure } from "../lib/route-map-state";
 import { useTheme } from "../lib/theme";
@@ -29,6 +29,7 @@ import { readCssVar } from "./charts/scale";
 
 export function RouteMap({
   route,
+  splits = [],
   tileUrl,
   height = 340,
   ariaLabel,
@@ -39,6 +40,8 @@ export function RouteMap({
   onFailure,
 }: {
   route: GeoPoint[];
+  /** Kilometre splits, placed on the route by time; none are drawn without them. */
+  splits?: WorkoutSplit[];
   /** Absent means route-only: no network request and no attribution control. */
   tileUrl?: string;
   height?: number;
@@ -83,9 +86,11 @@ export function RouteMap({
     const map = mountRouteMap({
       container: element,
       route,
+      splits,
       tileUrl: tiles,
       ground: readCssVar("--map-ground", "#e9ece6"),
-      routeColor: readCssVar("--route", "#1b6c80"),
+      routeColor: readCssVar("--map-route", "#d1196a"),
+      casingColor: readCssVar("--map-route-casing", "#ffffff"),
       onFailure: (kind) => failureCallback.current(kind),
       onTilesReady: () => readyCallback.current?.(),
     });
@@ -95,14 +100,15 @@ export function RouteMap({
       mounted.current = null;
       map?.destroy();
     };
-    // A route or tile-source change needs a new instance; theme changes recolour in place below.
-    // The callbacks are read through refs so inline parent callbacks cannot rebuild the map.
-  }, [route, tiles, failure]);
+    // A route, split or tile-source change needs a new instance; theme changes recolour in place
+    // below. The callbacks are read through refs so inline parent callbacks cannot rebuild the map.
+  }, [route, splits, tiles, failure]);
 
   useEffect(() => {
     mounted.current?.setTheme(
       readCssVar("--map-ground", "#e9ece6"),
-      readCssVar("--route", "#1b6c80"),
+      readCssVar("--map-route", "#d1196a"),
+      readCssVar("--map-route-casing", "#ffffff"),
     );
   }, [resolved]);
 
@@ -133,6 +139,7 @@ export function RouteMap({
   return (
     <RouteMapFrame
       route={route}
+      splits={splits}
       height={height}
       ariaLabel={ariaLabel}
       legend={legend}

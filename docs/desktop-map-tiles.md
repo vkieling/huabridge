@@ -21,6 +21,43 @@ verify offline.
   URL falls back to route-only, explains why, and offers **Reset tile URL** (back to the OSM
   default, tiles left off until opted in again) plus a link to Settings; it never reaches MapLibre.
 
+## Route colour, casing and split markers
+
+- The map line is a vivid magenta-red tuned for cartography, never the chart teal: `--map-route`
+  is `#d1196a` in the light theme and `#df1470` in the dark theme. Teal sits too close to OSM's
+  water and desaturated road greys, especially when tiles are drawn at 0.82 opacity and −0.25
+  saturation.
+- The line is 3.5 px over a roughly 5.5 px casing, `--map-route-casing`: white `#ffffff` in the
+  light theme and near-black `#14161a` in the dark theme. A dark casing gives the magenta a clean
+  edge on light raster tiles and fades into the dark ground; a white one would vanish on the
+  tiles. White marker numbers stay above 4.5:1 on both fills, and the line itself stays above
+  3:1 against the ground and the light OSM water tone.
+- The start/end dots use the same two tokens (start filled with the route colour, finish filled
+  with the casing and outlined with the route). The sketch-first legend swatch also names the map
+  line, so it uses `--map-route` with the casing ring.
+- A theme change recolours the existing MapLibre style — ground, casing, line and both dots — in
+  place. It does not remount the map, recreate the camera or drop loaded tiles.
+- Kilometre splits are placed from `WorkoutSplit.endSeconds`, which is the same workout-relative
+  second count as `GeoPoint.t` (both are seconds from the workout start). A boundary inside the
+  sample interval is fractional; the marker is where the straight line between the two route
+  points bracketing that time puts it.
+- A split with an end time outside the route's range is skipped, as is one whose bracketing route
+  points are more than 60 seconds apart: that is a GPS pause or loss, and interpolation across it
+  would invent a place. The route is sorted by time on a copy; the caller's array is untouched.
+- The last split is skipped when its marker would land within 10 m of the finish dot, which is the
+  usual case for the final full remainder. It is still drawn when the track ends elsewhere.
+- Markers are HTML elements (an 18 px numbered disc, route fill, white number, casing ring) added
+  through MapLibre's marker API. They use `role="img"` and labels such as `Split 3, km 3` or
+  `Split 4, final 0.30 km`, have `pointer-events: none` so they cannot swallow a drag, and are
+  removed when the map is destroyed or fails. Their colours come from CSS variables, so a theme
+  change needs no marker rebuild. Because they are HTML, MapLibre requests no glyphs or fonts for
+  them and no network request is added.
+- The no-tile/failed sketch draws the same casing, line, dots and numbered discs at the same
+  interpolated positions with the same token-driven CSS. A 21+ split run shows every disc at every
+  zoom; at 18 px they remain legible without thinning.
+- Long map overlays keep the markers inside the frame: they live in the MapLibre canvas container,
+  which the frame clips in both its collapsed and expanded states.
+
 ## What is sent
 
 With tiles on, MapLibre requests the raster tiles for the visible viewport and zoom level from the
@@ -178,12 +215,20 @@ for the next one.
   credential-bearing URLs, and that the Tauri main window keeps an app-identifying User-Agent.
 - `MapTiles.test.tsx` checks the warning text, the “nothing has been requested yet” claim, the OSM
   policy/attribution links, and that a custom provider is never labelled OpenStreetMap.
-- `route-map-instance.test.ts` drives a mocked MapLibre `Map` with synthetic coordinates: no tile
-  source without a URL, attribution with one, a loaded tile with a GPU texture as the only
-  readiness signal (style load and requests do not count), one missing tile tolerated, several
-  failures before any texture falling back, the bounded no-texture wait, a zero-sized frame,
-  constructor failure, no readiness after destroy, in-place theme recolouring, and no automatic
-  remount.
+- `route-map-instance.test.ts` drives a mocked MapLibre `Map` (and `Marker`) with synthetic
+  coordinates: no tile source without a URL, attribution with one, a loaded tile with a GPU
+  texture as the only readiness signal (style load and requests do not count), one missing tile
+  tolerated, several failures before any texture falling back, the bounded no-texture wait, a
+  zero-sized frame, constructor failure, no readiness after destroy, in-place theme recolouring,
+  casing-before-line layer order, numbered marker count/labels, marker removal on destroy, and no
+  automatic remount.
+- `route-splits.test.ts` covers exact interpolation, out-of-range and over-60-second gaps, a
+  reversed route that must not be mutated, the 10 m finish rule for the last split, a 21-split
+  long run, zero splits and the partial-split label.
+- `derive.test.ts` keeps the existing split distances, pace, elevation and heart-rate numbers and
+  adds the workout-relative `endSeconds` values, including the partial final split.
+- `RouteSketch.test.tsx` checks the casing and token classes and that split discs appear at the
+  projected positions.
 - `route-map-state.test.ts` covers the warning/readiness/failure/retry state machine and asserts
   that a failure never increments retry and that readiness is dropped by failure, a new preference
   or a retry.

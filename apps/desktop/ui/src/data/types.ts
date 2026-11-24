@@ -271,6 +271,12 @@ export interface WorkoutSplit {
   index: number;
   distanceMeters: number;
   seconds: number;
+  /**
+   * Time from the workout start when this split ends, in seconds. Same origin as `GeoPoint.t`
+   * and `WorkoutSample.t`, so a split can be placed on the route; a kilometre boundary between
+   * two samples is fractional.
+   */
+  endSeconds: number;
   paceSecondsPerKm: number;
   elevationGainMeters: number;
   avgHeartRate: number | null;

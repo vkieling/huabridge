@@ -24,6 +24,30 @@ function declarations(selector: string): string {
   return match?.[1] ?? "";
 }
 
+describe("route map tokens", () => {
+  it("keeps the map magenta separate from the chart teal, light and dark", () => {
+    const light = declarations(":root");
+    const dark = declarations(':root[data-theme="dark"]');
+
+    expect(light).toMatch(/--map-route:\s*#d1196a/);
+    expect(light).toMatch(/--map-route-casing:\s*#ffffff/);
+    expect(dark).toMatch(/--map-route:\s*#df1470/);
+    expect(dark).toMatch(/--map-route-casing:\s*#14161a/);
+    // The chart family is untouched; the map only adds tokens.
+    expect(light).toMatch(/--chart-1:\s*#1b6c80/);
+    expect(dark).toMatch(/--chart-1:\s*#65bccd/);
+  });
+
+  it("colours marker discs and rings from tokens without intercepting the map", () => {
+    const marker = declarations(".route-split-marker");
+
+    expect(marker).toMatch(/background:\s*var\(--map-route\)/);
+    expect(marker).toMatch(/border:\s*2px solid var\(--map-route-casing\)/);
+    expect(marker).toMatch(/pointer-events:\s*none/);
+    expect(marker).toMatch(/width:\s*18px/);
+  });
+});
+
 describe("page scroll ownership", () => {
   it("keeps the sheet the containing block for its absolutely positioned children", () => {
     const sheet = declarations(".sheet");

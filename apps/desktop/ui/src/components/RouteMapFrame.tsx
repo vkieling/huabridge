@@ -12,13 +12,14 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import type { GeoPoint } from "../data/types";
+import type { GeoPoint, WorkoutSplit } from "../data/types";
 import { RouteSketch } from "./RouteSketch";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function RouteMapFrame({
   route,
+  splits = [],
   height,
   ariaLabel,
   legend,
@@ -26,6 +27,8 @@ export function RouteMapFrame({
   mapControls,
 }: {
   route: GeoPoint[];
+  /** Kilometre splits drawn on both the sketch and the live canvas. */
+  splits?: WorkoutSplit[];
   height: number;
   ariaLabel: string;
   legend: string;
@@ -108,7 +111,7 @@ export function RouteMapFrame({
       aria-label={expanded ? `${ariaLabel}, expanded` : ariaLabel}
       tabIndex={-1}
     >
-      <RouteSketch route={route} />
+      <RouteSketch route={route} splits={splits} />
       {canvas}
       {mapControls ? (
         <div className="map-nav" role="group" aria-label="Map controls">
