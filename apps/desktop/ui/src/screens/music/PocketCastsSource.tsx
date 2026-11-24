@@ -611,7 +611,7 @@ function ProviderBrowser({
           </button>
           <span className="small muted">
             {syncBusy
-              ? "A sync is running. Wait for it to finish before uploading."
+              ? "A sync or music delete is running. Wait for it to finish before uploading."
               : "One confirmation covers the checked batch."}
           </span>
         </div>

@@ -54,7 +54,7 @@ export interface MusicSourceProps {
   library: MusicLibrary;
   /** The last sync skipped music, so no upload can be accepted. */
   unsupported: boolean;
-  /** A sync is running; the shell's one connection belongs to it. */
+  /** A sync or music delete is running; the shell's one connection belongs to it. */
   syncBusy: boolean;
   /** The confirmed upload path; it closes its connection before returning. */
   uploadMusic: UploadMusicFn;
