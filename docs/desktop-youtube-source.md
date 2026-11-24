@@ -5,11 +5,13 @@ Homebrew-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `f
 in an app-local library, and sends a chosen track to the watch through the existing transfer queue.
 It is desktop-only: the CLI has no YouTube command and no new crate is added for it.
 
-**Status:** Phase 0 contract. The types, commands, module skeleton, mock data and this document
-exist; lane Y1 implements tool discovery and `yt-dlp`, lane Y2 the library, lane Y3 the panel. The
-live playlist, download and library paths answer *The YouTube source is not implemented in this
-build yet.* (tool status reports the stub, the notice flag can already be stored, cancellation is
-final), so the panel can be written against the mock without waiting.
+**Status:** Phase 0 contract plus the lane Y2 library. The types, commands, module skeleton, mock
+data and this document exist; lane Y1 implements tool discovery and `yt-dlp` and lane Y3 the panel.
+The library, delete, upload preparation and on-watch matching are implemented and tested offline
+(manifest, files, simulator upload). The live playlist and download paths still answer *The YouTube
+source is not implemented in this build yet.* (tool status reports the stub, the notice flag can
+already be stored, cancellation is final), so the panel can be written against the mock without
+waiting.
 
 This source changes the earlier "YouTube is a placeholder" decision recorded in
 [`desktop-music-sources.md`](desktop-music-sources.md). The reason is the tool: the app does not
@@ -258,19 +260,44 @@ Directory 0700, files 0600. `manifest.json` is the index:
 }
 ```
 
-- **Atomic writes.** Serialize to a unique sibling `manifest.json.<pid>-<n>.tmp`, `sync_all`,
+- **Atomic writes.** Serialize to a unique sibling `manifest.json.<pid>-<n>.tmp` (0600), `sync_all`,
   `rename` over `manifest.json`, remove the temporary on failure. A reader never sees half a file;
   a failed write leaves the previous index in place.
+- **Tolerant read.** A missing index is an empty library. A document that is not JSON, or names a
+  version this build does not know, is renamed to a `manifest.json.corrupt-<millis>-<n>.json`
+  sibling and the library starts empty; one warning records the reason, never a path. A read error
+  from the filesystem (for example, a permission problem) is still an error, not an empty library.
 - **Dedup by video id.** `youtube_download` replaces an existing row (and file) instead of adding a
-  second one; the playlist's `inLibrary` uses the same id.
+  second one; the playlist's `inLibrary` uses the same id. Replacing a row whose format changed
+  removes the old-format file, so one id keeps one file.
+- **Ids only become paths.** An id must match `[A-Za-z0-9_-]{1,64}` before it touches the
+  filesystem. The download path validates it again; `library_delete`, `prepare_upload` and
+  `mark_uploaded` read ids from the webview and repeat the same check. An invalid delete id is
+  ignored; an invalid upload id is refused. A title never becomes a path.
+- **Install.** The runner hands a finished file to `manifest::add_track(paths, finished, track)`,
+  which checks it is a regular, non-empty file of at most 128 MiB, renames it to
+  `files/<videoId>.<format>` on the same volume, sets 0600 and reads the real size. `insert` records
+  metadata only and is kept for callers that already installed the file.
 - **Files without rows** are orphans and are ignored; **rows without files** are shown as broken
   and can be deleted. `library_tracks` never invents a size: it reads the row.
 - **Order.** `downloadedAt` descending.
 - **Delete.** `library_delete` removes the file first, then the row, then writes the manifest. An
-  unknown id is ignored. A file that cannot be removed fails the whole command and leaves the index
-  unchanged.
+  unknown or malformed id is ignored, and an already-missing file is tolerated. A file that cannot
+  be removed fails the whole command and leaves the index unchanged.
 - **Demo format.** A demo row uses `format: "wav"` and the shared one-second silence fixture; no MP3
-  encoder is pretended to have run.
+  encoder is pretended to have run. The demo library lives in the demo workspace's own data
+  directory and is seeded with that two-track fixture once, when `manifest.json` does not exist
+  yet; deleting a demo row sticks, and a demo upload sends the WAV to the simulator.
+
+### Library API (lane seams)
+
+Lane Y1 installs a finished download with
+`manifest::add_track(paths: &LibraryPaths, finished: &Path, track: LibraryTrack) -> Result<LibrarySummary, YoutubeError>`
+(validate, move into `files/`, record the real size, replace a same-id row). The other entry points
+are `manifest::{load, save, insert, delete, mark_uploaded, reconcile_on_watch}` and
+`upload::{prepare, prepare_for_watch, mark_uploaded}`; `library::is_valid_id` is the shared id check.
+`prepare` returns the `PreparedUpload` (row, absolute path, ASCII watch name, real size) that the
+command hands to `music_upload_problem` with the cached `25/04` snapshot before it takes the lease.
 
 ### On-watch matching
 
@@ -281,9 +308,11 @@ The watch never hears the words "YouTube": it receives an ordinary `28/02` uploa
    name, returned in `MusicUploadResult.watchFileName`), then
 2. `title` **and** `artist` equality against the cached `MusicTrackInfo` rows.
 
-A match sets `onWatch` and records the watch file name. `library_tracks` reconciles against the
-cached snapshot only; it never opens a connection. An unsynced music area leaves the rows as they
-were.
+A match sets `onWatch` and records the watch file name (exact title and artist are compared
+after trimming, collapsing whitespace and case-folding). A row that no longer matches becomes
+off-watch but keeps its recorded name, so a later exact match still works. `library_tracks`
+reconciles against the cached snapshot only, persists a changed row and never opens a connection.
+An unsynced music area leaves the rows as they were.
 
 ## Watch limits
 
@@ -395,7 +424,7 @@ Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts 
 |---|---|---|
 | **Y0** (done) | `providers/youtube/{mod.rs,types.rs}`, `providers/youtube/library/mod.rs`, commands in `src-tauri/src/lib.rs`, `error.rs` variants, `providers/store.rs` notice file, `data/{types,source,tauri,mock}.ts`, `screens/music/{sources.tsx,YoutubeSource.tsx}`, `lib/keys.ts`, this doc, bindings, the bindings test | contract, stubs, mock |
 | **Y1** | `providers/youtube/tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; in `mod.rs`: `status`, `accept_notice`, `resolve_playlist`, `download`, `require_notice`/`require_tools`; `tests/fixtures/yt-dlp-stub.sh` | discovery, versions, URL rules, playlist JSON, download, progress, cancel |
-| **Y2** | `providers/youtube/library/manifest.rs`, `library/upload.rs`; in `mod.rs`: `library`, `delete`, `prepare_upload`, `mark_uploaded` | manifest and atomic write, files, dedup, delete, on-watch matching, upload preparation |
+| **Y2** (done) | `providers/youtube/library/{mod,manifest,upload}.rs`; in `mod.rs`: `library`, `delete`, `prepare_upload`, `mark_uploaded` | manifest and atomic write, files, dedup, delete, on-watch matching, upload preparation |
 | **Y3** | `screens/music/YoutubeSource.tsx` and its test; the YouTube panel body in `screens/music/sources.tsx` if a badge/state is needed | notice, tools, URL, playlist rows, selection, download progress + cancel, library rows, delete, send-to-watch dialog, queue job |
 
 Shared, coordinator-owned: `lib.rs` command bodies, `types.rs`, the DTOs and every command
@@ -414,7 +443,8 @@ Merge order: Y0 is the base. Y1 and Y2 can run in parallel (different files, dif
 | `screens/music/sources.test.ts` | the one YouTube entry, availability, Spotify still coming later, fallback |
 | `screens/Music.test.tsx` | the Add music list with three available sources and one placeholder |
 | Y1 tests (planned) | host/URL refusals, version parsing, stub-script playlist parse, progress mapping, timeout, cancel kills the group, no shell |
-| Y2 tests (planned) | atomic manifest write, duplicate id replacement, delete removes the file, broken row, watch-file and title/artist matching |
+| `providers/youtube/library/{manifest,upload}.rs` unit tests | round-trip and dedup, atomic write leaves the old index, no temporary after a failed rename, corrupt/unknown-version backup, 0700/0600 modes, id validation and traversal refusal, oversized/empty/unsupported install refusal, delete with a missing file and an unknown id, recorded-name then normalized title/artist matching, unsynced snapshot unchanged, prepare refusals (format, free space, missing file) |
+| `tests/youtube_library.rs` | the pipeline: install a synthetic track, the cached watch check, the operation lease, upload through the simulator, recorded watch file name, and on-watch after a simulated music read (and off-watch after the track disappears) |
 | Y3 tests (planned) | notice gate, missing-tool states, playlist rows + fit reasons, batch job building, library upload job |
 
 No test starts `yt-dlp` for real, contacts YouTube or the watch, or reads a user's library.
