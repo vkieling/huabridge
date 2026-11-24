@@ -1,8 +1,8 @@
 # Fit Reader desktop UI
 
 The Tauri app's webview UI: React 19, TypeScript (strict), Vite, Tailwind 4, TanStack Query, React
-Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation and
-sync sheet.
+Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation, the
+sync sheet and the sync-area menu.
 
 Every screen runs on `src/data/source.ts`'s `DataSource` interface. Phase H ships
 `src/data/mock.ts` behind it (`src/data/index.ts` is the one selection point); lane W adds a

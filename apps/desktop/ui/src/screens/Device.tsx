@@ -14,6 +14,7 @@ import { dataSource, errorMessage, isNotReadError } from "../data";
 import { formatDuration, formatInt, formatRelative, isoClock } from "../data/format";
 import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
+import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import { syncRunSummary, UNREACHABLE_SYNC_NOTE } from "../lib/sync-status";
 import { IconBattery, IconClock, IconRefresh } from "../components/icons";
 import {
@@ -101,10 +102,14 @@ export default function Device() {
           ? `The latest ${SYNC_PREVIEW_COUNT} sessions, newest first.`
           : "The most recent sessions, newest first.";
   const syncAction = (
-    <button type="button" className="btn btn-sm" onClick={() => openSync()} disabled={syncBusy || uploadBusy}>
-      Sync the watch
+    <button type="button" className="btn btn-sm" onClick={() => openSync(["device"])} disabled={syncBusy || uploadBusy}>
+      Sync the device area
     </button>
   );
+  // Capabilities and services ride on the device connection. If the saved selection leaves Device
+  // out, the empty state must not promise that the top bar's Sync now will read them.
+  const [syncSelection] = useSyncSelection();
+  const deviceIncluded = selectionIncludes(syncSelection, "device");
 
   if (device.isPending) {
     return (
@@ -290,8 +295,9 @@ export default function Device() {
               <LoadingRows rows={8} label="Loading capabilities" />
             ) : capabilitiesNotRead ? (
               <EmptyState title="Capabilities have not been read yet" action={syncAction}>
-                A sync reads the watch&rsquo;s capability map on the same connection it uses for the device
-                information, so no extra request is sent and nothing on the watch changes.
+                {deviceIncluded
+                  ? "A sync reads the watch’s capability map on the same connection it uses for the device information, so no extra request is sent and nothing on the watch changes."
+                  : "The Device area is not in your sync selection, so the capability map has never been read on this Mac. This button reads the device area once; you can also add Device in the top bar’s Sync now."}
               </EmptyState>
             ) : (
               <ErrorBlock
@@ -394,8 +400,9 @@ export default function Device() {
               <LoadingRows rows={2} label="Loading the services" />
             ) : capabilitiesNotRead ? (
               <EmptyState title="Services have not been read yet" action={syncAction}>
-                Not read yet. A sync reads the watch&rsquo;s services on the same connection it uses for the
-                device information, so no extra request is sent.
+                {deviceIncluded
+                  ? "Not read yet. A sync reads the watch’s services on the same connection it uses for the device information, so no extra request is sent."
+                  : "The Device area is not in your sync selection, so the service list has never been read on this Mac. This button reads the device area once; you can also add Device in the top bar’s Sync now."}
               </EmptyState>
             ) : (
               <ErrorBlock

@@ -180,9 +180,9 @@ export default function MusicLibrary({
             </EmptyState>
           ) : (
             <EmptyState title="Music has not been read">
-              The watch's music area has not been synced in this store. Sync now reads the
-              capabilities, playlists and track list along with the other standard areas; it
-              changes nothing on the watch.
+              The watch's music area has not been synced in this store. A sync reads the areas in
+              your selection, including music when Music is selected; it changes nothing on the
+              watch.
             </EmptyState>
           )}
         </Panel>

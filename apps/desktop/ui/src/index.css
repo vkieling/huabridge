@@ -538,6 +538,135 @@ button {
   gap: 8px;
 }
 
+/* The sync split control: one primary run plus a chevron that opens the area menu. */
+.sync-split {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.sync-split .sync-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.sync-split .sync-toggle {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left-color: color-mix(in srgb, var(--primary-ink) 24%, transparent);
+  padding: 0 6px;
+}
+
+.sync-split .sync-toggle svg {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+}
+
+.sync-split[data-partial="true"] .sync-toggle {
+  position: relative;
+}
+
+.sync-split[data-partial="true"] .sync-toggle::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.dialog.sync-menu {
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(86vh, 760px);
+  overflow: hidden;
+}
+
+.sync-menu-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 4px 2px 0;
+  margin-right: -4px;
+}
+
+.sync-menu-section {
+  margin-top: 12px;
+}
+
+.sync-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sync-menu-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sync-menu-note {
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+.sync-area-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sync-area {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  cursor: pointer;
+}
+
+.sync-area input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0 0;
+  accent-color: var(--accent);
+}
+
+.sync-area[data-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.sync-area-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sync-area-desc {
+  display: block;
+  margin-top: 1px;
+  line-height: 1.35;
+}
+
+.sync-menu-actions {
+  flex: none;
+  flex-wrap: wrap;
+  row-gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  align-items: center;
+  gap: 8px;
+}
+
 .icon-button {
   display: inline-grid;
   place-items: center;
@@ -2611,6 +2740,16 @@ select.input {
 
   .topbar .btn-sm .btn-label {
     display: none;
+  }
+
+  .topbar .sync-split .sync-main {
+    width: 32px;
+    padding: 0;
+  }
+
+  .topbar .sync-split .sync-toggle {
+    width: 24px;
+    padding: 0;
   }
 
   .connection-sync {

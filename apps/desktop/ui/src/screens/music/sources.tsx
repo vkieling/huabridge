@@ -2,9 +2,9 @@
  * The Add music source registry.
  *
  * Every panel in the left-hand list is one entry here: an id, a label, a state and the component
- * that fills the right-hand side. "Files" and "Pocket Casts" are available; Spotify, YouTube Music
- * and YouTube stay disabled "coming later" placeholders because their official APIs do not provide
- * downloadable audio.
+ * that fills the right-hand side. "Files", "Pocket Casts" and "YouTube" are available; Spotify stays
+ * a disabled "coming later" placeholder because its API provides no downloadable audio. One YouTube
+ * entry covers normal YouTube, `youtu.be` and YouTube Music links.
  *
  * A source receives the same library snapshot and the same upload function the Files panel uses, so
  * a provider cannot invent a second transfer path. Its downloads are local work; the watch only
@@ -26,13 +26,9 @@ import type { TransferJob } from "../../lib/transfer-queue";
 
 import FilesSource from "./FilesSource";
 import PocketCastsSource from "./PocketCastsSource";
+import YoutubeSource from "./YoutubeSource";
 
-export type MusicSourceId =
-  | "files"
-  | "pocket-casts"
-  | "spotify"
-  | "youtube-music"
-  | "youtube";
+export type MusicSourceId = "files" | "pocket-casts" | "spotify" | "youtube";
 
 export type MusicSourceStatus = "available" | "coming-later";
 
@@ -118,6 +114,13 @@ export const MUSIC_SOURCES: MusicSource[] = [
     component: PocketCastsSource,
   },
   {
+    id: "youtube",
+    label: "YouTube",
+    status: "available",
+    note: "Paste a public playlist link; your own yt-dlp downloads it here. YouTube Music links work too.",
+    component: YoutubeSource,
+  },
+  {
     id: "spotify",
     label: "Spotify",
     status: "coming-later",
@@ -129,36 +132,6 @@ export const MUSIC_SOURCES: MusicSource[] = [
         badge="Coming later"
         explanation="Spotify's Web API provides metadata, search and playback control, but not audio files. Playback is DRM-protected and the developer terms forbid downloading or re-recording tracks."
         detail="A future integration could only show what you have and control playback on another device; it cannot put a Spotify track on the watch."
-      />
-    ),
-  },
-  {
-    id: "youtube-music",
-    label: "YouTube Music",
-    status: "coming-later",
-    badge: "Coming later",
-    note: "No official download API; downloads are against its terms.",
-    component: () => (
-      <ComingLaterSource
-        title="YouTube Music"
-        badge="Coming later"
-        explanation="YouTube Music has no official API that returns downloadable audio. Its terms do not allow downloading tracks, so this build has no connector."
-        detail="Only metadata and playback links could be offered, and neither becomes a file the watch can store."
-      />
-    ),
-  },
-  {
-    id: "youtube",
-    label: "YouTube",
-    status: "coming-later",
-    badge: "Coming later",
-    note: "Its API offers metadata and embeds, not audio files.",
-    component: () => (
-      <ComingLaterSource
-        title="YouTube"
-        badge="Coming later"
-        explanation="YouTube's official API offers metadata, thumbnails and embedded playback, not audio files. Downloading a video's audio is against YouTube's terms of service."
-        detail="This build will not extract audio from YouTube, so the panel stays a placeholder rather than offering a download that could not be kept within the terms."
       />
     ),
   },

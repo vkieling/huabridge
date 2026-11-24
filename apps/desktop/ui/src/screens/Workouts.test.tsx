@@ -8,11 +8,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { AppActionsContext } from "../app-context";
 import type { AreaSyncStatus, WorkoutKind, WorkoutSummary } from "../data/types";
 import { keys } from "../lib/keys";
+import { resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
 import Workouts from "./Workouts";
 
 function status(area: AreaSyncStatus["area"], outcome: AreaSyncStatus["outcome"]): AreaSyncStatus {
@@ -45,12 +46,25 @@ function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], bus
 }
 
 describe("Workouts empty state", () => {
+  afterEach(() => resetSyncSelectionForTests());
+
   it("offers a workouts-only sync when the area has no successful run", () => {
     const markup = render([status("workouts", null)]);
 
     expect(markup).toContain("Workouts have not been synced yet");
     expect(markup).toContain("Sync workouts");
     expect(markup).not.toContain("No workouts in the window");
+  });
+
+  it("says the area is excluded when the saved selection leaves workouts out", () => {
+    setSyncSelection(["sleep", "music"]);
+
+    const markup = render([status("workouts", null)]);
+
+    expect(markup).toContain("Workouts are not in your sync selection");
+    expect(markup).toContain("Your saved sync selection leaves out the workouts area");
+    expect(markup).not.toContain("Workouts have not been synced yet");
+    expect(markup).toContain("Sync workouts");
   });
 
   it("keeps the window text once a workouts sync succeeded with no sessions", () => {

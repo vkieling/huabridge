@@ -29,6 +29,15 @@ export const keys = {
     ["provider", provider, "list", list] as const,
   providerEpisodes: (provider: string, podcastId: string) =>
     ["provider", provider, "episodes", podcastId] as const,
+  /**
+   * The YouTube source namespace: tool state, the one resolved playlist and the app-local library.
+   * A watch read can change the library's `onWatch`, so these stay in the default refresh path.
+   * The playlist key is not parameterised by the URL: one panel shows one playlist at a time.
+   */
+  youtube: ["youtube"] as const,
+  youtubeToolStatus: ["youtube", "tools"] as const,
+  youtubePlaylist: ["youtube", "playlist"] as const,
+  youtubeLibrary: ["youtube", "library"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,

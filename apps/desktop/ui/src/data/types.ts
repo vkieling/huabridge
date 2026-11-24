@@ -581,6 +581,126 @@ export interface MusicDeleteResult {
   elapsedMs: number;
 }
 
+/* ------------------------------------------------------------------ youtube */
+
+/**
+ * Which YouTube front end a playlist came from. One source covers both; a `music.youtube.com`
+ * link keeps its badge.
+ */
+export type YoutubeSource = "youtube" | "youtubeMusic";
+
+/** One local executable the YouTube source depends on. */
+export interface YoutubeToolInfo {
+  found: boolean;
+  /** Absolute path on this Mac; shown so a wrong Homebrew prefix is obvious. Never a secret. */
+  path: string | null;
+  /** Version string the tool printed, when it could be read. */
+  version: string | null;
+  /** What is wrong and what to do, when the tool is missing or its version failed. */
+  problem: string | null;
+}
+
+/** Tool discovery and the one-time notice flag. Never a URL, cookie or token. */
+export interface YoutubeToolStatus {
+  ytDlp: YoutubeToolInfo;
+  ffmpeg: YoutubeToolInfo;
+  noticeAccepted: boolean;
+}
+
+/** One row of a resolved public playlist. */
+export interface YoutubePlaylistItem {
+  /** YouTube video id; also the library id and the file stem. */
+  videoId: string;
+  title: string;
+  /** Channel, uploader or artist; the watch stores this as the artist. */
+  artist: string;
+  durationSeconds: number | null;
+  /** Size at the fixed 128 kbps MP3 bitrate: 16,000 bytes per second. */
+  estimatedBytes: number | null;
+  inLibrary: boolean;
+  available: boolean;
+}
+
+/** A public playlist read with `yt-dlp --flat-playlist -J`. */
+export interface YoutubePlaylist {
+  playlistId: string;
+  title: string;
+  uploader: string | null;
+  source: YoutubeSource;
+  items: YoutubePlaylistItem[];
+  unavailableCount: number;
+}
+
+/** One MP3 in the app-local library. */
+export interface LibraryTrack {
+  /** YouTube video id; also the file stem. */
+  id: string;
+  title: string;
+  artist: string;
+  durationSeconds: number | null;
+  sizeBytes: number;
+  /** Lower-case extension; always `mp3` on the live path. */
+  format: string;
+  source: YoutubeSource;
+  playlistTitle: string | null;
+  /** Local ISO 8601 instant. */
+  downloadedAt: IsoInstant;
+  /** The last known match in the watch's music library. */
+  onWatch: boolean;
+  /** Name the watch stored the file under, when it reported one. */
+  watchFile: string | null;
+}
+
+/** Everything the app has downloaded from YouTube. */
+export interface LibrarySummary {
+  tracks: LibraryTrack[];
+  totalBytes: number;
+}
+
+/** Stage of one YouTube download. */
+export type YoutubeDownloadStage = "downloading" | "converting" | "done" | "failed";
+
+/**
+ * Progress of one video in a download batch (`youtubeDownloadProgress` event).
+ *
+ * It carries the video id, a stage, an optional fraction and byte count, and a short message;
+ * never the URL, the title or a file path.
+ */
+export interface YoutubeDownloadProgress {
+  videoId: string;
+  stage: YoutubeDownloadStage;
+  fraction: number | null;
+  bytes: number | null;
+  message: string | null;
+}
+
+/** Display metadata for a download batch; never the playlist URL. */
+export interface YoutubePlaylistContext {
+  playlistId: string;
+  title: string;
+  source: YoutubeSource;
+}
+
+/** What the YouTube panel sends to start a download batch. */
+export interface YoutubeDownloadRequest {
+  videoIds: string[];
+  playlist: YoutubePlaylistContext | null;
+}
+
+/** What happened to one requested video. */
+export interface YoutubeDownloadItem {
+  videoId: string;
+  ok: boolean;
+  track: LibraryTrack | null;
+  error: string | null;
+}
+
+/** The result of one download batch. */
+export interface YoutubeDownloadResult {
+  items: YoutubeDownloadItem[];
+  cancelled: boolean;
+}
+
 /* -------------------------------------------------------------------- sync */
 
 export type AreaState = "pending" | "running" | "done" | "failed" | "skipped";
