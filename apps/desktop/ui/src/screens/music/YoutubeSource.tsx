@@ -8,7 +8,8 @@
  * even when the tools are missing or the watch has never been read.
  *
  * The download is local network work and never takes the watch lease. Only "Send to watch" does,
- * through `withWatchWrite`, exactly like the Files and Pocket Casts panels.
+ * through the Add music `uploadLibraryTrack` path, which keeps `withWatchWrite` and the Music
+ * screen's upload marker exactly like Files and Pocket Casts.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +28,6 @@ import type {
 } from "../../data/types";
 import { keys } from "../../lib/keys";
 import { useMusicQueue } from "../../lib/music-queue";
-import { withWatchWrite } from "../../lib/refresh";
 import type { MusicSourceProps } from "./sources";
 import UploadDialog from "./UploadDialog";
 import type { PendingUpload } from "./UploadDialog";
@@ -51,7 +51,13 @@ const DEMO_PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLdemoPlaylist0
 const LIBRARY_BUSY_REASON =
   "A sync or another watch operation is running. Wait for it to finish before sending or deleting.";
 
-export default function YoutubeSource({ library, unsupported, syncBusy, enqueue }: MusicSourceProps) {
+export default function YoutubeSource({
+  library,
+  unsupported,
+  syncBusy,
+  enqueue,
+  uploadLibraryTrack,
+}: MusicSourceProps) {
   const queryClient = useQueryClient();
   const actions = useAppActions();
   const [search] = useSearchParams();
@@ -253,16 +259,6 @@ export default function YoutubeSource({ library, unsupported, syncBusy, enqueue 
       setCancelling(false);
       setDownloadError(errorMessage(error));
     }
-  }
-
-  async function uploadLibraryTrack(
-    id: string,
-    confirmed: boolean,
-    onProgress: Parameters<MusicSourceProps["uploadMusic"]>[1],
-  ) {
-    return withWatchWrite(queryClient, () =>
-      dataSource.uploadLibraryTrack(id, confirmed, onProgress),
-    );
   }
 
   function sendToWatch() {

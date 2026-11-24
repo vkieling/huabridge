@@ -158,6 +158,7 @@ function props(overrides: Partial<MusicSourceProps> = {}): MusicSourceProps {
     syncBusy: false,
     uploadMusic: () => Promise.reject(new Error("not used")),
     uploadProviderEpisode: () => Promise.reject(new Error("not used")),
+    uploadLibraryTrack: () => Promise.reject(new Error("not used")),
     enqueue: () => {},
     ...overrides,
   };
