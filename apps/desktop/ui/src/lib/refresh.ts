@@ -28,16 +28,29 @@ import { keys } from "./keys";
  * `onTraceEvent`, so nothing is gained by refetching its first page. Provider lists come from
  * Pocket Casts rather than the watch, so a watch read cannot change them either; a new episode is
  * found by the provider's own refresh, not by a sync.
+ *
+ * The YouTube tool status and the resolved playlist are local/network state, not watch state; only
+ * `youtube/library` depends on the watch, because its `onWatch` is matched against the cached music
+ * snapshot. A prefix match keeps the library in the refresh path while the other two stay put.
  */
 export const NOT_WATCH_DATA_KEYS: readonly (readonly unknown[])[] = [
   keys.demo,
   keys.trace,
   keys.providers,
+  keys.youtubeToolStatus,
+  keys.youtubePlaylist,
 ];
+
+function keyStartsWith(queryKey: readonly unknown[], prefix: readonly unknown[]): boolean {
+  return (
+    prefix.length <= queryKey.length &&
+    prefix.every((part, index) => part === queryKey[index])
+  );
+}
 
 /** True when the query's data comes from the watch's store, and so may have changed after a read. */
 export function isWatchDataQuery(queryKey: readonly unknown[]): boolean {
-  return !NOT_WATCH_DATA_KEYS.some((excluded) => excluded[0] === queryKey[0]);
+  return !NOT_WATCH_DATA_KEYS.some((excluded) => keyStartsWith(queryKey, excluded));
 }
 
 /**

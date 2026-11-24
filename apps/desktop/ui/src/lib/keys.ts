@@ -30,8 +30,9 @@ export const keys = {
     ["provider", provider, "episodes", podcastId] as const,
   /**
    * The YouTube source namespace: tool state, the one resolved playlist and the app-local library.
-   * A watch read can change the library's `onWatch`, so these stay in the default refresh path.
-   * The playlist key is not parameterised by the URL: one panel shows one playlist at a time.
+   * A watch read can change the library's `onWatch`, so only that key stays in the default refresh
+   * path; tool state and the playlist are not watch data (`lib/refresh.ts`). The playlist key is not
+   * parameterised by the URL: one panel shows one playlist at a time.
    */
   youtube: ["youtube"] as const,
   youtubeToolStatus: ["youtube", "tools"] as const,
