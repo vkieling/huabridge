@@ -98,7 +98,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             model: state.demo_model().to_owned(),
             firmware: demo::DEMO_FIRMWARE.to_owned(),
             address_masked: time::mask_address(&address),
-            paired: true,
+            pairing: PairingStatus::Paired,
             last_seen,
         }]);
     }
@@ -128,8 +128,9 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             .or_else(|| paired_name.as_deref().map(queries::model_name))
             .unwrap_or_else(|| "Unknown".to_owned());
         // The helper lists macOS-paired devices. Only a saved, verified Huawei credential makes
-        // one "paired" here; a Bluetooth pairing alone would overstate what this app can read.
-        let paired = state.pairing_for_listing(&device.address) == PairingStatus::Paired;
+        // one paired here; a Bluetooth pairing alone would overstate what this app can read.
+        // A recorded rejection turns that into "pairing rejected" instead of claiming Paired.
+        let pairing = state.pairing_for_listing(&device.address);
         summaries.push(DeviceSummary {
             address_masked: time::mask_address(&device.address),
             id: device.address,
@@ -139,7 +140,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
                 .as_ref()
                 .and_then(|record| record.firmware.clone())
                 .unwrap_or_default(),
-            paired,
+            pairing,
             last_seen: record
                 .and_then(|record| record.last_seen)
                 .map(time::local_iso),
@@ -485,6 +486,9 @@ async fn upload_music(
     let session = match opener.open_upload().await {
         Ok(session) => session,
         Err(error) => {
+            if opener.take_credential_rejected() {
+                shared(&state).mark_credential_rejected(&address);
+            }
             trace.event("music", "the upload session could not be opened");
             return Err(error.into());
         }
@@ -532,20 +536,29 @@ async fn upload_music(
         .emit(&app);
     };
     let mut sessions = OpenerUpload::new(&mut opener, session);
-    let outcome = huawei_session::music_upload::upload_music(
+    let uploaded = huawei_session::music_upload::upload_music(
         &mut sessions,
         &options,
         &data,
         &metadata,
         &mut progress,
     )
-    .await
-    .map_err(|error| {
-        trace.event("music", format!("upload failed: {error}"));
-        CommandError::Upload(error.description())
-    })?;
+    .await;
+    let outcome = match uploaded {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            trace.event("music", format!("upload failed: {error}"));
+            if opener.take_credential_rejected() {
+                shared(&state).mark_credential_rejected(&address);
+            }
+            return Err(CommandError::Upload(error.description()));
+        }
+    };
     sessions.session().close().await;
     drop(sessions);
+    // A completed transfer proves the saved credential still works; clear a marker a previous
+    // sync or upload left for this watch.
+    shared(&state).mark_credential_accepted(&address);
     // A reconnect opened its own session and collected its own connect lines.
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);

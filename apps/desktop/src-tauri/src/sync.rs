@@ -358,11 +358,11 @@ pub async fn start_sync(
     // snapshot's `since`, so an attempt that never produced a run leaves the previous sync intact.
     state.set_last_sync_from_run(&run);
     if credential_rejected {
-        state.set_pairing(PairingStatus::Attention);
+        state.mark_credential_rejected(&address);
     } else if done_areas > 0 {
         // A successful area proves the stored credential is still accepted; clear a previous
         // "needs attention" without inventing a state the credential file does not support.
-        state.refresh_pairing(&address);
+        state.mark_credential_accepted(&address);
     }
 
     let final_connection = if demo {

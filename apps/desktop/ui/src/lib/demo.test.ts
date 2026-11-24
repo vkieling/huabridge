@@ -21,7 +21,7 @@ function watch(model: string): DeviceSummary {
     model,
     firmware: "",
     addressMasked: "AA:BB:CC:DD:EE:FF",
-    paired: true,
+    pairing: "paired",
     lastSeen: null,
   };
 }

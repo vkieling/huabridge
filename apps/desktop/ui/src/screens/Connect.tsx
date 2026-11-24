@@ -7,10 +7,12 @@
  * line, result or confirmation onto the newly selected row. When the app is live and no listed
  * watch is one the registry knows, the empty panel offers the demo simulator as a secondary action.
  *
- * A watch with a saved credential gets a settled panel (disabled "Already paired", sync and device
- * links) instead of a ready-to-click Pair button. Re-pairing stays reachable behind a confirmation
- * dialog because it is the only repair when the watch rejects that credential; the dialog carries
- * the phone-disconnected checkbox and the on-watch warning, which the settled panel hides.
+ * A watch with a saved credential gets a settled panel (Sync now, Pair again… and Open device)
+ * instead of a ready-to-click Pair button. Re-pairing stays visible as an ordinary secondary action
+ * because it is the only repair when the watch rejects that credential; the confirmation dialog
+ * carries the phone-disconnected checkbox and the on-watch warning, which the settled panel hides.
+ * A watch that already rejected the saved pairing gets the ordinary pairing flow with a warning:
+ * it must not look settled or connected.
  */
 
 import * as Dialog from "@radix-ui/react-dialog";
@@ -20,7 +22,13 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
 import { dataSource, errorMessage } from "../data";
-import type { AreaId, DeviceSummary, PairOutcome, PairProgress } from "../data/types";
+import type {
+  AreaId,
+  DeviceSummary,
+  PairOutcome,
+  PairProgress,
+  PairingStatus,
+} from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
 import { GENERIC_WATCH_NAME, sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
@@ -124,14 +132,15 @@ export function pairView(
 export type PairView = ReturnType<typeof pairView>;
 
 /**
- * Whether to show the settled "Already paired" panel rather than the ready-to-pair flow.
+ * Whether to show the settled panel for a saved pairing rather than the ready-to-pair flow.
  *
- * A saved credential on its own is not enough: an attempt started on this screen (running, failed
- * or successful) belongs to the walkthrough the user is in, so it keeps the ordinary progress,
- * failure and retry controls visible. Only a watch with no attempt at all is settled.
+ * Only an accepted (`paired`) state settles. A recorded rejection (`attention`) keeps the ordinary
+ * flow so the user sees the warning and the one repair. An attempt started on this screen (running,
+ * failed or successful) belongs to the walkthrough the user is in, so it keeps the ordinary
+ * progress, failure and retry controls visible.
  */
-export function showsAlreadyPaired(device: DeviceSummary | null, view: PairView): boolean {
-  return device?.paired === true && view.active === null;
+export function showsSavedPairing(device: DeviceSummary | null, view: PairView): boolean {
+  return device?.pairing === "paired" && view.active === null;
 }
 
 /**
@@ -156,6 +165,20 @@ export function withRepairRequest(search: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(search);
   next.set("repair", "1");
   return next;
+}
+
+/**
+ * Whether the stale-notice link opens the repair dialog for the current watch.
+ *
+ * Only a saved pairing has a dialog to open. A watch that already rejected the credential gets the
+ * ordinary pairing flow with its warning, so the link must not hide that behind another dialog.
+ */
+export function repairDialogOpen(
+  search: URLSearchParams,
+  device: DeviceSummary | null,
+  view: PairView,
+): boolean {
+  return repairRequested(search) && showsSavedPairing(device, view);
 }
 
 /**
@@ -277,6 +300,29 @@ export function RepairPairingDialog({
   );
 }
 
+/**
+ * The picker pill for one watch's saved pairing.
+ *
+ * "Saved pairing" is deliberately not "Connected": the pill describes this Mac's credential, not a
+ * live Bluetooth link. A rejection is a warning, not a neutral "not paired": the credential is
+ * still on disk, and pairing again is the repair.
+ */
+export function pairingPill(pairing: PairingStatus): {
+  label: string;
+  tone: "positive" | "warning" | "neutral";
+} {
+  switch (pairing) {
+    case "paired":
+      return { label: "Saved pairing", tone: "positive" };
+    case "attention":
+      return { label: "Pairing rejected", tone: "warning" };
+    case "pending":
+      return { label: "Pairing incomplete", tone: "neutral" };
+    case "unpaired":
+      return { label: "Not paired", tone: "neutral" };
+  }
+}
+
 /** One native radio row per watch: the label is the click target and the input is the control. */
 export function WatchPicker({
   devices,
@@ -295,6 +341,7 @@ export function WatchPicker({
       <div className="watch-picker-options">
         {devices.map((device) => {
           const checked = device.id === selectedId;
+          const pill = pairingPill(device.pairing);
           return (
             <label
               key={device.id}
@@ -311,9 +358,7 @@ export function WatchPicker({
               <span className="grow">
                 <span className="list-title radio-card-title">{deviceDisplayName(device)}</span>
               </span>
-              <Pill tone={device.paired ? "positive" : "neutral"}>
-                {device.paired ? "Paired" : "Not paired"}
-              </Pill>
+              <Pill tone={pill.tone}>{pill.label}</Pill>
             </label>
           );
         })}
@@ -340,16 +385,19 @@ export default function Connect() {
   const chosen = resolveDevice(devices.data, selected);
   const selectedId = chosen?.id ?? null;
   const view = pairView(attempt, selectedId, confirmedId);
-  // A saved credential settles the panel unless this session already has an attempt for this watch.
-  const pairedAlready = showsAlreadyPaired(chosen, view);
+  // An accepted saved pairing settles the panel unless this session already has an attempt for
+  // this watch. A rejection keeps the ordinary flow and adds its warning.
+  const savedPairing = showsSavedPairing(chosen, view);
+  const rejected = chosen?.pairing === "attention";
   // The search param is the dialog's only state: a stale-notice link followed on this screen opens
-  // it on the next render, and closing removes the param so a later visit stays closed.
-  const repairOpen = repairRequested(search) && pairedAlready;
+  // it on the next render, and closing removes the param so a later visit stays closed. A rejected
+  // watch gets the ordinary flow instead, so the dialog does not open for it.
+  const repairOpen = repairDialogOpen(search, chosen, view);
   // The saved credential belongs to the watch that completed pairing; mark that row even before
   // the device list is refetched, and never mark a different row from an old result.
   const pickerDevices = (devices.data ?? []).map((device) =>
     device.id === attempt?.deviceId && attempt.outcome?.ok === true
-      ? { ...device, paired: true }
+      ? { ...device, pairing: "paired" as const }
       : device,
   );
   // First run on a Mac without a watch: the simulator gives the screens something to show. The
@@ -486,7 +534,8 @@ export default function Connect() {
                 onSelect={chooseDevice}
               />
               <p className="note-text" style={{ margin: 0 }}>
-                <strong>Paired</strong> means a credential is saved on this Mac.
+                <strong>Saved pairing</strong> means this Mac has a credential for the watch. It
+                does not mean the watch is connected.
               </p>
               {offerDemo ? (
                 <div className="notice notice-accent">
@@ -504,38 +553,48 @@ export default function Connect() {
             <ErrorBlock title="Demo mode did not start" message={demoFailure} />
           ) : null}
 
-          {pairedAlready ? (
+          {savedPairing ? (
             <>
               <p className="note-text" style={{ margin: 0 }}>
-                This Mac already has a credential for {watchName}.
+                This Mac has a saved pairing for {watchName}. It is not connected now.
               </p>
               <div className="inline">
-                <button type="button" className="btn btn-primary" disabled>
-                  Already paired
-                </button>
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-primary"
                   onClick={() => openSync(FIRST_SYNC_AREAS)}
                   disabled={syncBusy || uploadBusy}
                 >
                   Sync now
                 </button>
-                <Link className="btn" to="/device">
-                  Open device
-                </Link>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
+                  className="btn"
                   onClick={openRepair}
                   disabled={view.busy}
                 >
                   Pair again…
                 </button>
+                <Link className="btn" to="/device">
+                  Open device
+                </Link>
               </div>
+              <p className="note-text" style={{ margin: 0 }}>
+                Paired the watch with your phone again? The saved pairing may no longer work. Sync
+                to check, or pair again.
+              </p>
             </>
           ) : (
             <>
+              {rejected ? (
+                <div className="notice notice-warning" role="alert">
+                  <div>
+                    <strong>The watch rejected the saved pairing.</strong> Pair again to restore
+                    access.
+                  </div>
+                </div>
+              ) : null}
+
               <label className="checkline">
                 <input
                   type="checkbox"

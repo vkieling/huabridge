@@ -25,6 +25,8 @@ use crate::dto::SyncRun;
 const CACHE_DIRECTORY: &str = "desktop-cache";
 /// File holding the recent sync runs.
 const SYNC_LOG_FILE: &str = "sync-log";
+/// File holding the watch's answer to this Mac's saved pairing.
+const PAIRING_FILE: &str = "pairing";
 /// How many runs the log keeps.
 pub const SYNC_LOG_LIMIT: usize = 20;
 
@@ -32,6 +34,19 @@ pub const SYNC_LOG_LIMIT: usize = 20;
 #[derive(Debug, Clone)]
 pub struct AreaCache {
     root: PathBuf,
+}
+
+/// The watch's explicit rejection of this Mac's saved pairing.
+///
+/// The credential file only proves that a verified credential exists, not that the watch still
+/// accepts it. This marker records the rejection a sync, upload or pair saw, so the device list and
+/// the shell can keep saying "pairing rejected" after a relaunch. It holds no credential, account
+/// or address data: the file name is already keyed by the device directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingRejection {
+    /// When the rejection was observed, ISO 8601 with the machine's offset.
+    pub rejected_at: String,
 }
 
 impl AreaCache {
@@ -129,6 +144,46 @@ impl AreaCache {
         runs.truncate(SYNC_LOG_LIMIT);
         self.write(SYNC_LOG_FILE, &runs)
     }
+
+    /// The saved pairing rejection for this watch, when one was recorded.
+    ///
+    /// An unreadable or malformed marker reads as "no rejection": the credential file remains the
+    /// authority for whether a pairing is saved, and a corrupt flag must not invent a problem.
+    #[must_use]
+    pub fn pairing_rejection(&self) -> Option<PairingRejection> {
+        let value = self.read(PAIRING_FILE).ok()??;
+        serde_json::from_value(value).ok()
+    }
+
+    /// Records that the watch rejected this Mac's saved pairing at `rejected_at`.
+    ///
+    /// # Errors
+    ///
+    /// [`CacheError::Io`] or [`CacheError::Json`].
+    pub fn record_pairing_rejection(&self, rejected_at: &str) -> Result<(), CacheError> {
+        self.write(
+            PAIRING_FILE,
+            &PairingRejection {
+                rejected_at: rejected_at.to_owned(),
+            },
+        )
+    }
+
+    /// Forgets a recorded rejection, after the pairing was accepted again.
+    ///
+    /// A missing file is already the desired state and is not an error.
+    ///
+    /// # Errors
+    ///
+    /// [`CacheError::Io`] when the file exists but cannot be removed.
+    pub fn clear_pairing_rejection(&self) -> Result<(), CacheError> {
+        let path = self.root.join(format!("{}.json", sanitize(PAIRING_FILE)));
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(CacheError::Io { path, source }),
+        }
+    }
 }
 
 /// A cache file failed.
@@ -209,5 +264,46 @@ mod tests {
 
         assert_eq!(cache.modified("music"), Some(1_700_000_000_000));
         assert_eq!(cache.modified("sleep"), None, "no document, no time");
+    }
+
+    #[test]
+    fn a_pairing_rejection_round_trips_and_clears() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = AreaCache::new(directory.path(), "AA:BB:CC:DD:EE:FF");
+        assert_eq!(cache.pairing_rejection(), None);
+
+        cache
+            .record_pairing_rejection("2026-11-24T09:30:00+01:00")
+            .expect("record rejection");
+        assert_eq!(
+            cache.pairing_rejection(),
+            Some(PairingRejection {
+                rejected_at: "2026-11-24T09:30:00+01:00".to_owned(),
+            })
+        );
+
+        cache.clear_pairing_rejection().expect("clear rejection");
+        assert_eq!(cache.pairing_rejection(), None);
+        cache
+            .clear_pairing_rejection()
+            .expect("clearing an absent marker is not an error");
+    }
+
+    #[test]
+    fn a_pairing_rejection_belongs_to_one_watch_only() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let rejected = AreaCache::new(directory.path(), "AA:BB:CC:DD:EE:FF");
+        let healthy = AreaCache::new(directory.path(), "11:22:33:44:55:66");
+
+        rejected
+            .record_pairing_rejection("2026-11-24T09:30:00+01:00")
+            .expect("record rejection");
+
+        assert!(rejected.pairing_rejection().is_some());
+        assert_eq!(
+            healthy.pairing_rejection(),
+            None,
+            "another watch's marker is not borrowed"
+        );
     }
 }

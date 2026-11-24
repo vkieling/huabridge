@@ -23,9 +23,11 @@ import Connect, {
   WatchPicker,
   deviceDisplayName,
   pairView,
+  pairingPill,
+  repairDialogOpen,
   repairRequested,
   resolveDevice,
-  showsAlreadyPaired,
+  showsSavedPairing,
   withRepairRequest,
   withoutRepairRequest,
   type PairAttempt,
@@ -40,7 +42,7 @@ const FIRST: DeviceSummary = {
   model: "HUAWEI WATCH FIT 4",
   firmware: "20.0.0.99",
   addressMasked: "FF:EE:DD:CC:BB:AA",
-  paired: false,
+  pairing: "unpaired",
   lastSeen: "2026-11-21T09:15:00+01:00",
 };
 
@@ -50,8 +52,18 @@ const SECOND: DeviceSummary = {
   model: "HUAWEI WATCH FIT 4",
   firmware: "20.0.0.52",
   addressMasked: "11:22:33:44:55:66",
-  paired: true,
+  pairing: "paired",
   lastSeen: null,
+};
+
+const THIRD: DeviceSummary = {
+  id: "dev-third",
+  name: "HUAWEI WATCH FIT 4 (phone again)",
+  model: "HUAWEI WATCH FIT 4",
+  firmware: "20.0.0.58",
+  addressMasked: "22:33:44:55:66:77",
+  pairing: "attention",
+  lastSeen: "2026-11-19T08:10:00+01:00",
 };
 
 function render(status: DemoStatus, devices: DeviceSummary[], path = "/connect"): string {
@@ -152,16 +164,32 @@ describe("Connect watch picker", () => {
   });
 
   it("shows the display name and saved pairing status, not identifiers", () => {
-    const markup = render(LIVE, [FIRST, SECOND]);
+    const markup = render(LIVE, [FIRST, SECOND, THIRD]);
 
     expect(markup).toContain(FIRST.name);
     expect(markup).toContain(SECOND.name);
-    expect(markup).toContain("Paired");
+    expect(markup).toContain(THIRD.name);
+    expect(markup).toContain("Saved pairing");
+    expect(markup).toContain("Pairing rejected");
     expect(markup).toContain("Not paired");
     expect(markup).not.toContain(FIRST.addressMasked);
     expect(markup).not.toContain(SECOND.addressMasked);
     expect(markup).not.toContain(FIRST.firmware);
     expect(markup).not.toContain("seen ");
+  });
+
+  it("labels the three pairing states and never says Connected", () => {
+    expect(pairingPill("paired")).toEqual({ label: "Saved pairing", tone: "positive" });
+    expect(pairingPill("attention")).toEqual({ label: "Pairing rejected", tone: "warning" });
+    expect(pairingPill("unpaired")).toEqual({ label: "Not paired", tone: "neutral" });
+    expect(pairingPill("pending").tone).toBe("neutral");
+
+    const markup = renderToStaticMarkup(
+      <WatchPicker devices={[FIRST, SECOND, THIRD]} selectedId={FIRST.id} onSelect={() => {}} />,
+    );
+    expect(markup).toContain("pill-positive");
+    expect(markup).toContain("pill-warning");
+    expect(markup).not.toContain("Connected");
   });
 
   it("resolves the current choice, then the first listed watch, as a stable fallback", () => {
@@ -280,28 +308,33 @@ describe("Connect preflight", () => {
     expect(markup).not.toContain("almost always one of three things");
   });
 
-  it("marks only a saved verified credential as Paired", () => {
+  it("explains a saved pairing without implying a connection", () => {
     const markup = render(LIVE, [FIRST, SECOND]);
 
     expect(markup).toContain("Not paired");
-    expect(markup).toContain("Paired");
-    expect(markup).toContain("means a credential is saved on this Mac");
+    expect(markup).toContain("Saved pairing");
+    expect(markup).toContain(
+      "means this Mac has a credential for the watch. It does not mean the watch is connected.",
+    );
   });
 });
 
-describe("Connect already paired", () => {
-  it("settles a saved credential behind a disabled primary action and useful links", () => {
+describe("Connect saved pairing", () => {
+  it("settles a saved credential with Sync now, Pair again and Open device", () => {
     const markup = render(LIVE, [SECOND, FIRST]);
 
-    expect(markup).toContain("Already paired");
-    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Already paired<\/button>/);
+    expect(markup).not.toContain("Already paired");
     expect(markup).toContain(
-      "This Mac already has a credential for HUAWEI WATCH FIT 4 (second).",
+      "This Mac has a saved pairing for HUAWEI WATCH FIT 4 (second). It is not connected now.",
     );
-    expect(markup).toContain("Sync now");
+    expect(markup).toMatch(/btn btn-primary[^>]*>Sync now<\/button>/);
+    expect(markup).toMatch(/class="btn"[^>]*>Pair again…<\/button>/);
+    expect(markup).not.toContain("btn-ghost");
     expect(markup).toContain('href="/device"');
-    expect(markup).toContain("Pair again…");
-    // No ready-to-click pairing action for a watch that already has a credential.
+    expect(markup).toContain(
+      "Paired the watch with your phone again? The saved pairing may no longer work. Sync to check, or pair again.",
+    );
+    // No ready-to-click pairing action for a watch that still has a working credential.
     expect(markup).not.toContain(`Pair ${SECOND.name}</button>`);
     // The phone confirmation and the on-watch warning move into the dialog.
     expect(markup).not.toContain(PHONE_DISCONNECTED_LABEL);
@@ -319,13 +352,44 @@ describe("Connect already paired", () => {
     expect(markup).not.toContain("Pair again…");
   });
 
+  it("shows the ordinary pairing flow with a warning for a rejected pairing", () => {
+    const markup = render(LIVE, [THIRD, FIRST]);
+
+    expect(markup).toContain("Pairing rejected");
+    expect(markup).toContain("The watch rejected the saved pairing.");
+    expect(markup).toContain("Pair again to restore access.");
+    expect(markup).toContain(PHONE_DISCONNECTED_LABEL);
+    expect(markup).toContain(PAIRING_WATCH_WARNING);
+    expect(markup).toContain(`Pair ${THIRD.name}</button>`);
+    expect(markup).not.toContain("Already paired");
+    expect(markup).not.toContain("It is not connected now.");
+    expect(markup).not.toContain("Sync now");
+    expect(markup).not.toContain("Pair again…");
+  });
+
+  it("opens the repair dialog for a saved pairing but not for a rejected one", () => {
+    const requested = new URLSearchParams("repair=1");
+    expect(repairDialogOpen(requested, SECOND, pairView(null, SECOND.id, null))).toBe(true);
+    expect(repairDialogOpen(requested, THIRD, pairView(null, THIRD.id, null))).toBe(false);
+    expect(repairDialogOpen(new URLSearchParams(), SECOND, pairView(null, SECOND.id, null))).toBe(
+      false,
+    );
+
+    const rejected = render(LIVE, [THIRD], "/connect?repair=1");
+    expect(rejected).toContain("The watch rejected the saved pairing.");
+    expect(rejected).toContain(PHONE_DISCONNECTED_LABEL);
+    expect(rejected).toContain(`Pair ${THIRD.name}</button>`);
+  });
+
   it("switches the panel with the selected watch", () => {
-    const devices = [FIRST, SECOND];
+    const devices = [FIRST, SECOND, THIRD];
     const unpaired = resolveDevice(devices, FIRST.id);
     const paired = resolveDevice(devices, SECOND.id);
+    const rejected = resolveDevice(devices, THIRD.id);
 
-    expect(showsAlreadyPaired(unpaired, pairView(null, unpaired?.id ?? null, null))).toBe(false);
-    expect(showsAlreadyPaired(paired, pairView(null, paired?.id ?? null, null))).toBe(true);
+    expect(showsSavedPairing(unpaired, pairView(null, unpaired?.id ?? null, null))).toBe(false);
+    expect(showsSavedPairing(paired, pairView(null, paired?.id ?? null, null))).toBe(true);
+    expect(showsSavedPairing(rejected, pairView(null, rejected?.id ?? null, null))).toBe(false);
   });
 
   it("keeps an attempt's flow on its own watch, paired or not", () => {
@@ -338,11 +402,11 @@ describe("Connect already paired", () => {
     const unpaired = resolveDevice([FIRST, SECOND], FIRST.id);
 
     // A running or finished attempt for this watch keeps the ordinary progress and result view.
-    expect(showsAlreadyPaired(paired, pairView(runningSecond, SECOND.id, null))).toBe(false);
-    expect(showsAlreadyPaired(paired, pairView(successSecond, SECOND.id, null))).toBe(false);
+    expect(showsSavedPairing(paired, pairView(runningSecond, SECOND.id, null))).toBe(false);
+    expect(showsSavedPairing(paired, pairView(successSecond, SECOND.id, null))).toBe(false);
     // An attempt for another watch never settles (or unsets) this row's panel.
-    expect(showsAlreadyPaired(paired, pairView(runningSecond, FIRST.id, null))).toBe(true);
-    expect(showsAlreadyPaired(unpaired, pairView(runningSecond, FIRST.id, null))).toBe(false);
+    expect(showsSavedPairing(paired, pairView(runningSecond, FIRST.id, null))).toBe(true);
+    expect(showsSavedPairing(unpaired, pairView(runningSecond, FIRST.id, null))).toBe(false);
   });
 
   it("derives and clears the repair request without losing other flags", () => {
