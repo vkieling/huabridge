@@ -368,10 +368,14 @@ export default function Music() {
 
       <div className="section">
         <MusicTabs value={tab} onChange={changeTab} activeCount={activeUploads.length} />
-        <UploadStatus
-          active={activeUploads}
-          to={`?${searchWithTab(search, "transfers").toString()}`}
-        />
+        {/* The queue and its progress are already on the Transfers tab; a second copy there would
+            only point at itself. Every other tab keeps the live one-line status. */}
+        {tab === "transfers" ? null : (
+          <UploadStatus
+            active={activeUploads}
+            to={`?${searchWithTab(search, "transfers").toString()}`}
+          />
+        )}
       </div>
 
       {/* Every panel element stays in the DOM so each tab's aria-controls target exists. A panel's

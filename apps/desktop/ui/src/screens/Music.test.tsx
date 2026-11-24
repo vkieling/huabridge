@@ -188,6 +188,7 @@ describe("Music screen", () => {
     expect(markup).not.toContain("Music sources");
     expect(markup).toContain("Glass Harbour");
     expect(markup).toMatch(/id="music-panel-files"[^>]*hidden/);
+    expect(markup.match(/class="music-tab-panel"/g)?.length).toBe(6);
   });
 
   it("keeps every tab icon decorative and the labels as text", () => {
@@ -286,6 +287,26 @@ describe("Music screen", () => {
     expect(markup).toContain('aria-live="polite"');
     expect(markup).toContain('href="/music?tab=transfers"');
     expect(markup).toContain("View Transfers");
+  });
+
+  it("does not repeat the status line on Transfers, where the queue shows progress", async () => {
+    musicQueue.enqueue([
+      {
+        id: "music-transfers-status-test",
+        label: "demo.mp3",
+        bytes: 100,
+        scope: "live:AA:BB:CC:DD:EE:FF",
+        run: async () => UPLOAD_RESULT,
+      },
+    ]);
+
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=transfers");
+
+    expect(markup).toMatch(/id="music-tab-transfers"[^>]*aria-selected="true"/);
+    expect(markup).toContain("Transfers · 1");
+    expect(markup).toContain("Transfer queue");
+    expect(markup).not.toContain("View Transfers");
+    expect(markup).not.toContain("Sending 1 of 1");
   });
 
   it("still offers Files before the library has been read and explains the missing checks", () => {

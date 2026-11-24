@@ -1354,6 +1354,15 @@ a.kpi:hover {
   color: var(--muted);
 }
 
+/* One gap below the tab bar for every panel, whether or not the status line is above it. */
+.music-tab-panel {
+  padding-top: var(--space-section);
+}
+
+.music-tab-panel > .section:first-child {
+  margin-top: 0;
+}
+
 .queue-list {
   list-style: none;
   margin: 0;

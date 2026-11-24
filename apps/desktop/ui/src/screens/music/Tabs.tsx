@@ -84,6 +84,7 @@ export function MusicTabPanel({
   return (
     <div
       role="tabpanel"
+      className="music-tab-panel"
       id={`music-panel-${tab}`}
       aria-labelledby={`music-tab-${tab}`}
       hidden={!active}
