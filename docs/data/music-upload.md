@@ -556,6 +556,10 @@ These are gaps in the sources, not guessed behaviour:
 
 ## In this repository
 
+- `apps/desktop/src-tauri/src/providers/` holds the Pocket Casts client, the consent/token store,
+  the download guard and the demo fixtures. `upload_provider_episode` ends in the same
+  `perform_music_upload` body as `upload_music`; see [`../desktop-music-sources.md`](../desktop-music-sources.md),
+  "Pocket Casts (proof of concept)".
 - `crates/huawei-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
 - `crates/huawei-session/src/music_upload.rs`: the watch-driven loop, the one-connection live
   default and the opt-in resume path (`UploadSessions`, `UploadOptions`), the shared pre-upload

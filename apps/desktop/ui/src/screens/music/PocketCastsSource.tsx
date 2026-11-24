@@ -1,0 +1,632 @@
+/**
+ * The Pocket Casts source: consent, sign-in, episode lists, downloads and the existing upload.
+ *
+ * Pocket Casts has no official API. The Rust provider module talks to the community-documented
+ * endpoints and downloads each episode's publisher enclosure to a temporary file; this panel only
+ * shows lists and starts the confirmed batch. The token never reaches the webview: the panel sees
+ * `signedIn`, `consentAccepted` and a note, nothing else.
+ *
+ * Privacy choices in this file:
+ * - the one-time network notice is shown before the sign-in form, and the backend refuses every
+ *   network command until it is stored;
+ * - the e-mail and password live in uncontrolled inputs and are read only in the submit handler;
+ *   the password field is cleared before the request is awaited, and neither value is logged or
+ *   stored;
+ * - episode rows show public feed metadata only. The enclosure URL is handed to the backend but
+ *   never displayed.
+ */
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+
+import { ErrorBlock, LoadingBlock, LoadingRows, Panel, Pill, Segmented } from "../../components/ui";
+import { dataSource, errorMessage, usingMockSource } from "../../data";
+import { formatDate, formatDuration, formatInt } from "../../data/format";
+import type { ProviderItem } from "../../data/types";import { keys } from "../../lib/keys";
+import { MUSIC_NOT_READ, MUSIC_UNSUPPORTED } from "../../lib/music";
+import {
+  checkTrackFit,
+  downloadAsUploadProgress,
+  estimateTransferSeconds,
+  providerFileName,
+} from "../../lib/music-sources";
+import type { TransferJob } from "../../lib/transfer-queue";
+import type { MusicSourceProps, UploadProviderEpisodeFn } from "./sources";
+import UploadDialog from "./UploadDialog";
+import type { PendingUpload } from "./UploadDialog";
+
+const PROVIDER = "pocket-casts" as const;
+const LIST_OPTIONS = [
+  { value: "up-next" as const, label: "Up Next" },
+  { value: "new-releases" as const, label: "New releases" },
+  { value: "podcasts" as const, label: "Podcasts" },
+];
+
+/** One checked episode and the file name the dialog and queue row show. */
+export interface SelectedProviderEpisode {
+  item: ProviderItem;
+  fileName: string;
+}
+
+let nextProviderJob = 0;
+
+/**
+ * Builds the confirmed queue jobs for a Pocket Casts batch.
+ *
+ * Every job sets `confirmed: true`; the dialog is the only caller. The job ID carries a counter as
+ * well as the episode ID, so selecting the same episode again after a finished batch is not
+ * silently ignored by the queue's duplicate-ID rule.
+ */
+export function buildProviderJobs(
+  items: SelectedProviderEpisode[],
+  upload: UploadProviderEpisodeFn,
+): TransferJob[] {
+  return items.map(({ item, fileName }) => {
+    const started = Date.now();
+    nextProviderJob += 1;
+    return {
+      id: `pocket-casts-${item.id}-${nextProviderJob}`,
+      label: fileName,
+      detail: `${item.title} · ${item.artist}`,
+      bytes: item.sizeBytes ?? 0,
+      run: (onProgress) =>
+        upload(
+          {
+            provider: PROVIDER,
+            episodeId: item.id,
+            url: item.url,
+            title: item.title,
+            artist: item.artist,
+            expectedSizeBytes: item.sizeBytes,
+            expectedFormat: item.format,
+            confirmed: true,
+          },
+          (download) =>
+            onProgress(downloadAsUploadProgress(download, Date.now() - started)),
+          onProgress,
+        ),
+    };
+  });
+}
+
+function fileNameOf(item: ProviderItem): string {
+  return providerFileName(item.artist, item.title, item.format ?? "");
+}
+
+export default function PocketCastsSource(props: MusicSourceProps) {
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: keys.providerStatus(PROVIDER),
+    queryFn: () => dataSource.providerStatus(PROVIDER),
+  });
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  function refreshAll() {
+    void queryClient.invalidateQueries({ queryKey: [keys.providers[0], PROVIDER] });
+  }
+
+  async function acceptNotice() {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await dataSource.acceptProviderNotice(PROVIDER);
+      refreshAll();
+    } catch (error) {
+      setFailure(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await dataSource.providerSignOut(PROVIDER);
+      refreshAll();
+    } catch (error) {
+      setFailure(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (status.isPending) {
+    return (
+      <Panel title="Pocket Casts">
+        <LoadingBlock label="Reading the Pocket Casts account" />
+      </Panel>
+    );
+  }
+
+  if (status.isError) {
+    return (
+      <Panel title="Pocket Casts">
+        <ErrorBlock
+          title="The Pocket Casts account could not be read"
+          message={errorMessage(status.error)}
+        />
+        <div className="inline" style={{ marginTop: 12 }}>
+          <button type="button" className="btn" onClick={() => void status.refetch()}>
+            Try again
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+
+  const account = status.data;
+
+  if (!account.consentAccepted) {
+    return <ConsentNotice busy={busy} failure={failure} onAccept={() => void acceptNotice()} />;
+  }
+
+  if (!account.signedIn) {
+    return (
+      <SignInPanel
+        busy={busy}
+        failure={failure}
+        onSubmit={async (email, password) => {
+          setBusy(true);
+          setFailure(null);
+          try {
+            await dataSource.pocketCastsSignIn(email, password);
+            refreshAll();
+          } catch (error) {
+            setFailure(errorMessage(error));
+            // The backend has already cleared an expired token; refresh so the panel can show
+            // the sign-in form rather than a stale signed-in header.
+            refreshAll();
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <ProviderBrowser
+      {...props}
+      demo={account.demo}
+      note={account.note}
+      signingOut={busy}
+      failure={failure}
+      onSignOut={() => void signOut()}
+      onExpired={signOut}
+    />
+  );
+}
+
+function ConsentNotice({
+  busy,
+  failure,
+  onAccept,
+}: {
+  busy: boolean;
+  failure: string | null;
+  onAccept: () => void;
+}) {
+  return (
+    <Panel title="Pocket Casts" note="One-time network notice">
+      <div className="stack">
+        <div className="notice">
+          <div>
+            <strong>Pocket Casts needs network access.</strong> Before this panel can sign in or
+            list anything, the app will contact <span className="mono">api.pocketcasts.com</span>{" "}
+            with the e-mail and password you enter, and{" "}
+            <span className="mono">podcast-api.pocketcasts.com</span> for public show and episode
+            lists. Downloading an episode requests the audio from that publisher's own server,
+            which can see this Mac's IP address and the request. Pocket Casts has no official
+            public API, so these community-documented endpoints can change without notice.
+          </div>
+        </div>
+        <ul className="stack-sm note-text">
+          <li>Only the session token is stored, in a mode-0600 file under this Mac's config.</li>
+          <li>The password is used once for sign-in and is never stored or logged.</li>
+          <li>
+            Accounts created with Google or Apple sign-in have no Pocket Casts password, so this
+            panel cannot sign them in.
+          </li>
+          <li>Nothing is requested from Pocket Casts until you accept this notice.</li>
+        </ul>
+        {failure ? <ErrorBlock title="The notice could not be saved" message={failure} /> : null}
+        <div className="inline">
+          <button type="button" className="btn btn-primary" onClick={onAccept} disabled={busy}>
+            {busy ? "Saving…" : "I understand, enable Pocket Casts"}
+          </button>
+          <span className="small muted">You can keep using Files without this.</span>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function SignInPanel({
+  busy,
+  failure,
+  onSubmit,
+}: {
+  busy: boolean;
+  failure: string | null;
+  onSubmit: (email: string, password: string) => Promise<void>;
+}) {
+  const email = useRef<HTMLInputElement>(null);
+  const password = useRef<HTMLInputElement>(null);
+
+  return (
+    <Panel title="Pocket Casts" note="Sign in to your own account">
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const emailValue = email.current?.value.trim() ?? "";
+          const passwordValue = password.current?.value ?? "";
+          // Clear the password before the request is awaited: it is never a React value and never
+          // survives the submit handler.
+          if (password.current) password.current.value = "";
+          void onSubmit(emailValue, passwordValue);
+        }}
+      >
+        <p className="note-text">
+          Use the e-mail and password you sign in to the Pocket Casts web player with. Accounts
+          created with Google or Apple sign-in have no Pocket Casts password, so they cannot sign
+          in here.
+        </p>
+        <label className="field">
+          <span className="field-label">E-mail</span>
+          <input
+            ref={email}
+            className="input"
+            type="email"
+            name="pocketcasts-email"
+            autoComplete="username"
+            spellCheck={false}
+            required
+            disabled={busy}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Password</span>
+          <input
+            ref={password}
+            className="input"
+            type="password"
+            name="pocketcasts-password"
+            autoComplete="current-password"
+            required
+            disabled={busy}
+          />
+        </label>
+        <p className="small muted">
+          The password is sent once to api.pocketcasts.com. This app stores only the returned
+          session token and never writes the password to disk, a log or a trace.
+        </p>
+        {failure ? <ErrorBlock title="Sign-in failed" message={failure} /> : null}
+        <div className="inline">
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in to Pocket Casts"}
+          </button>
+          <span className="small muted">The account stays on this Mac until you sign out.</span>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+type ListView = "up-next" | "new-releases" | "podcasts";
+
+function ProviderBrowser({
+  library,
+  unsupported,
+  syncBusy,
+  uploadProviderEpisode,
+  enqueue,
+  demo,
+  note,
+  signingOut,
+  failure,
+  onSignOut,
+  onExpired,
+}: MusicSourceProps & {
+  demo: boolean;
+  note: string | null;
+  signingOut: boolean;
+  failure: string | null;
+  onSignOut: () => void;
+  onExpired: () => Promise<void>;
+}) {
+  const [search] = useSearchParams();
+  const screenshotConfirm = usingMockSource && search.get("provider") === "confirm";
+  const [view, setView] = useState<ListView>("up-next");
+  const [podcastId, setPodcastId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [screenshotDismissed, setScreenshotDismissed] = useState(false);
+
+  const upNext = useQuery({
+    queryKey: keys.providerList(PROVIDER, "up-next"),
+    queryFn: () => dataSource.providerUpNext(PROVIDER),
+    enabled: view === "up-next",
+  });
+  const newReleases = useQuery({
+    queryKey: keys.providerList(PROVIDER, "new-releases"),
+    queryFn: () => dataSource.providerNewReleases(PROVIDER),
+    enabled: view === "new-releases",
+  });
+  const podcasts = useQuery({
+    queryKey: keys.providerList(PROVIDER, "podcasts"),
+    queryFn: () => dataSource.providerSubscriptions(PROVIDER),
+    enabled: view === "podcasts",
+  });
+  const episodes = useQuery({
+    queryKey: keys.providerEpisodes(PROVIDER, podcastId ?? ""),
+    queryFn: () => dataSource.providerPodcastEpisodes(PROVIDER, podcastId ?? ""),
+    enabled: view === "podcasts" && podcastId !== null,
+  });
+
+  const list =
+    view === "podcasts"
+      ? podcastId === null
+        ? podcasts
+        : episodes
+      : view === "up-next"
+        ? upNext
+        : newReleases;
+  const items = list.data ?? [];
+  const listError = list.isError ? errorMessage(list.error) : null;
+  const expired = listError?.includes("Sign in to Pocket Casts again.") === true;
+
+  function changeView(next: ListView) {
+    setView(next);
+    setPodcastId(null);
+    setSelected([]);
+    setConfirmOpen(false);
+  }
+
+  function openPodcast(id: string) {
+    setPodcastId(id);
+    setSelected([]);
+  }
+
+  const fitFor = (item: ProviderItem) =>
+    checkTrackFit(
+      { sizeBytes: item.sizeBytes ?? undefined, format: item.format ?? undefined },
+      library,
+    );
+  // The mock-only screenshot state starts with the first fitting Up Next episode checked and the
+  // batch dialog open. It is derived rather than set from an effect, and it is inert in the Tauri
+  // build (`usingMockSource` is false there).
+  const screenshotFirst =
+    screenshotConfirm && !screenshotDismissed && view === "up-next"
+      ? items.find((item) => fitFor(item).ok)
+      : undefined;
+  const activeIds =
+    selected.length > 0 ? selected : screenshotFirst ? [screenshotFirst.id] : [];
+  const checked = items.filter((item) => activeIds.includes(item.id));
+  const selections: SelectedProviderEpisode[] = checked.map((item) => ({
+    item,
+    fileName: fileNameOf(item),
+  }));
+  const allFit = checked.every((item) => fitFor(item).ok);
+  const canAdd =
+    !unsupported &&
+    !syncBusy &&
+    selections.length > 0 &&
+    allFit &&
+    checked.every((item) => item.url !== "");
+
+  const pending: PendingUpload[] = selections.map(({ item, fileName }) => ({
+    fileName,
+    title: item.title,
+    artist: item.artist,
+    bytes: item.sizeBytes ?? 0,
+  }));
+
+  function addToWatch() {
+    if (!canAdd) return;
+    enqueue(buildProviderJobs(selections, uploadProviderEpisode));
+    setSelected([]);
+    setConfirmOpen(false);
+  }
+
+  return (
+    <Panel
+      title="Pocket Casts"
+      note="Your subscriptions, Up Next and new releases. Downloads go to this Mac first."
+      actions={
+        <button type="button" className="btn btn-sm" onClick={onSignOut} disabled={signingOut}>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
+      }
+    >
+      <div className="stack">
+        {demo ? (
+          <div className="notice notice-accent" role="status">
+            <div>
+              <strong>Demo mode.</strong>{" "}
+              {note ?? "These are synthetic episodes; no request leaves this Mac."} Uploads go to
+              the simulator with a generated one-second silence.
+            </div>
+          </div>
+        ) : null}
+
+        {failure ? <ErrorBlock title="Pocket Casts could not sign out" message={failure} /> : null}
+        {unsupported ? (
+          <div className="notice notice-warning" role="alert">
+            <div>{MUSIC_UNSUPPORTED}</div>
+          </div>
+        ) : !library.synced ? (
+          <div className="notice notice-warning" role="alert">
+            <div>{MUSIC_NOT_READ} You can still browse episodes here.</div>
+          </div>
+        ) : null}
+
+        <div className="spread">
+          <Segmented label="Pocket Casts lists" value={view} options={LIST_OPTIONS} onChange={changeView} />
+          {view === "podcasts" && podcastId !== null ? (
+            <button type="button" className="btn btn-sm" onClick={() => setPodcastId(null)}>
+              All podcasts
+            </button>
+          ) : null}
+        </div>
+
+        {list.isPending ? <LoadingRows label="Loading Pocket Casts" /> : null}
+
+        {expired ? (
+          <div className="stack-sm">
+            <ErrorBlock title="Your Pocket Casts session expired" message={listError ?? ""} />
+            <div className="inline">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void onExpired()}
+              >
+                Sign in again
+              </button>
+            </div>
+          </div>
+        ) : listError !== null ? (
+          <ErrorBlock
+            title="The Pocket Casts list could not be read"
+            message={listError}
+            onRetry={() => void list.refetch()}
+          />
+        ) : null}
+
+        {list.isSuccess && view === "podcasts" && podcastId === null ? (
+          items.length === 0 ? (
+            <p className="note-text">No subscribed podcasts were returned.</p>
+          ) : (
+            <ul className="stack-sm queue-confirm-list">
+              {items.map((podcast) => (
+                <li key={podcast.id} className="spread">
+                  <div>
+                    <div className="list-title">{podcast.title}</div>
+                    <div className="list-sub">{podcast.artist || "Author not reported"}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openPodcast(podcast.id)}
+                  >
+                    Episodes
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : null}
+
+        {view !== "podcasts" || podcastId !== null ? (
+          list.isSuccess ? (
+            items.length === 0 ? (
+              <p className="note-text">
+                {view === "up-next"
+                  ? "The Up Next queue is empty."
+                  : view === "new-releases"
+                    ? "No new releases were returned."
+                    : "This podcast returned no episodes."}
+              </p>
+            ) : (
+              <ul className="stack-sm queue-confirm-list">
+                {items.map((item) => {
+                  const fit = fitFor(item);
+                  const disabled = !fit.ok || unsupported;
+                  return (
+                    <li key={item.id}>
+                      <label className="spread" style={{ alignItems: "flex-start" }}>
+                        <span className="inline" style={{ alignItems: "flex-start" }}>
+                          <input
+                            type="checkbox"
+                            checked={activeIds.includes(item.id)}
+                            disabled={disabled}
+                            aria-label={`Select ${item.title}`}
+                            onChange={(event) =>
+                              setSelected((current) =>
+                                event.target.checked
+                                  ? [...current, item.id]
+                                  : current.filter((id) => id !== item.id),
+                              )
+                            }
+                          />
+                          <span>
+                            <span className="list-title" style={{ display: "block" }}>
+                              {item.title}
+                            </span>
+                            <span className="list-sub" style={{ display: "block" }}>
+                              {item.artist}
+                              {item.publishedAt ? ` · ${formatDate(item.publishedAt.slice(0, 10))}` : ""}
+                              {item.durationSeconds !== null
+                                ? ` · ${formatDuration(item.durationSeconds)}`
+                                : ""}
+                              {item.sizeBytes !== null
+                                ? ` · ${formatInt(item.sizeBytes)} bytes`
+                                : " · size not reported"}
+                            </span>
+                            <span className="inline" style={{ marginTop: 4 }}>
+                              {item.format ? (
+                                <Pill tone="outline">{item.format.toUpperCase()}</Pill>
+                              ) : (
+                                <Pill tone="warning">Format unknown</Pill>
+                              )}
+                              {fit.ok && item.sizeBytes !== null ? (
+                                <span className="small muted">
+                                  About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
+                                  the watch
+                                </span>
+                              ) : null}
+                            </span>
+                            {fit.ok ? null : (
+                              <span className="small" role="note">
+                                {fit.reasons.map((reason) => (
+                                  <span key={reason.code} className="small muted" style={{ display: "block" }}>
+                                    {reason.message}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          ) : null
+        ) : null}
+
+        <div className="inline">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setConfirmOpen(true)}
+            disabled={!canAdd}
+          >
+            Add {selections.length === 0 ? "episodes" : selections.length === 1 ? "1 episode" : `${selections.length} episodes`} to watch
+          </button>
+          <span className="small muted">
+            {syncBusy
+              ? "A sync is running. Wait for it to finish before uploading."
+              : "One confirmation covers the checked batch."}
+          </span>
+        </div>
+      </div>
+
+      <UploadDialog
+        open={confirmOpen || (screenshotFirst !== undefined && !screenshotDismissed)}
+        onOpenChange={(open) => {
+          setConfirmOpen(open);
+          if (!open) setScreenshotDismissed(true);
+        }}
+        uploads={pending}
+        demoOn={demo}
+        syncBusy={syncBusy}
+        onConfirm={addToWatch}
+      />
+    </Panel>
+  );
+}

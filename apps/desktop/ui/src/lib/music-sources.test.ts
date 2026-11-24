@@ -4,8 +4,10 @@ import type { MusicLibrary } from "../data/types";
 import {
   MUSIC_UPLOAD_BYTES_PER_SECOND,
   checkTrackFit,
+  downloadAsUploadProgress,
   estimateTransferSeconds,
   extensionOf,
+  providerFileName,
 } from "./music-sources";
 
 function library(overrides: Partial<MusicLibrary> = {}): MusicLibrary {
@@ -145,5 +147,58 @@ describe("extensionOf", () => {
     expect(extensionOf("show-42.MP3")).toBe("mp3");
     expect(extensionOf("archive.tar.gz")).toBe("gz");
     expect(extensionOf("no-extension")).toBe("");
+  });
+});
+
+describe("providerFileName", () => {
+  it("builds an ASCII show - episode name with the format", () => {
+    expect(providerFileName("The Synthetic Signal", "A one-second silence", "mp3")).toBe(
+      "The Synthetic Signal - A one second silence.mp3",
+    );
+    expect(providerFileName("Über Café", "Episödé №5", "m4a")).toBe("Uber Cafe - Episode 5.m4a");
+  });
+
+  it("falls back to a usable name when the fields are empty", () => {
+    expect(providerFileName("", "", "")).toBe("episode.audio");
+  });
+});
+
+describe("downloadAsUploadProgress", () => {
+  it("describes a publisher download without borrowing the watch estimate", () => {
+    expect(
+      downloadAsUploadProgress(
+        {
+          provider: "pocket-casts",
+          episodeId: "episode-example",
+          received: 500,
+          total: 1_000,
+          fraction: 0.5,
+        },
+        2_000,
+      ),
+    ).toEqual({
+      stage: "downloading",
+      sent: 500,
+      total: 1_000,
+      elapsedMs: 2_000,
+      connection: 1,
+      maxConnections: 1,
+      fraction: 0.5,
+    });
+  });
+
+  it("handles an unknown total", () => {
+    const progress = downloadAsUploadProgress(
+      {
+        provider: "pocket-casts",
+        episodeId: "episode-example",
+        received: 500,
+        total: null,
+        fraction: 0,
+      },
+      10,
+    );
+    expect(progress.total).toBe(500);
+    expect(progress.fraction).toBe(1);
   });
 });

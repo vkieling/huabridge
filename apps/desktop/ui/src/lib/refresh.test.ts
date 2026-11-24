@@ -38,10 +38,18 @@ const SCREEN_KEYS = [
   keys.syncStatus,
 ] as const;
 
+/** Provider keys: Pocket Casts data, not watch data, so a watch read leaves them alone. */
+const PROVIDER_KEYS = [
+  keys.providerStatus("pocket-casts"),
+  keys.providerList("pocket-casts", "up-next"),
+  keys.providerEpisodes("pocket-casts", "show-example"),
+] as const;
+
 /** A client holding data for every screen key plus the two the watch cannot change. */
 function seededClient(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   for (const key of SCREEN_KEYS) client.setQueryData(key, { seeded: true });
+  for (const key of PROVIDER_KEYS) client.setQueryData(key, { seeded: true });
   for (const key of NOT_WATCH_DATA_KEYS) client.setQueryData(key, { seeded: true });
   return client;
 }
@@ -60,13 +68,16 @@ describe("refreshAfterWatchRead", () => {
     for (const key of SCREEN_KEYS) expect(invalidated(client, key)).toBe(true);
   });
 
-  it("leaves the demo switch and the separately streamed trace alone", async () => {
+  it("leaves the demo switch, the separately streamed trace and provider lists alone", async () => {
     const client = seededClient();
 
     await refreshAfterWatchRead(client);
 
     expect(invalidated(client, keys.demo)).toBe(false);
     expect(invalidated(client, keys.trace)).toBe(false);
+    for (const key of PROVIDER_KEYS) {
+      expect(invalidated(client, key), `provider key ${key.join("/")}`).toBe(false);
+    }
   });
 
   it("refreshes a key no screen has used yet, so a new screen needs no change here", async () => {
@@ -79,8 +90,8 @@ describe("refreshAfterWatchRead", () => {
     expect(invalidated(client, fresh)).toBe(true);
   });
 
-  it("keeps demo-status and trace as the only exclusions", () => {
-    expect(NOT_WATCH_DATA_KEYS).toEqual([keys.demo, keys.trace]);
+  it("keeps demo-status, trace and the provider namespace as the only exclusions", () => {
+    expect(NOT_WATCH_DATA_KEYS).toEqual([keys.demo, keys.trace, keys.providers]);
   });
 });
 

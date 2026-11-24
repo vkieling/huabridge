@@ -15,6 +15,7 @@ import { MUSIC_UPLOAD_BYTES_PER_SECOND, estimateTransferSeconds } from "../../li
 import type { TransferItem, TransferQueueState } from "../../lib/transfer-queue";
 
 const STAGE_LABEL: Record<MusicUploadProgress["stage"], string> = {
+  downloading: "Downloading the episode",
   announced: "File announced",
   identified: "File id and hash accepted",
   metadata: "Title and artist sent",
@@ -155,9 +156,12 @@ function RunningProgress({ item }: { item: TransferItem }) {
   const total = progress?.total ?? item.bytes;
   const sent = progress?.sent ?? 0;
   const fraction = progress?.fraction ?? 0;
-  const rate = progress ? uploadRateKbPerSecond(progress.sent, progress.elapsedMs) : 0;
+  const downloading = progress?.stage === "downloading";
+  // The ~18 KB/s rate is the watch's Bluetooth rate. A publisher download runs on this Mac's
+  // network and must not borrow that estimate.
+  const rate = progress && !downloading ? uploadRateKbPerSecond(progress.sent, progress.elapsedMs) : 0;
   const stage = progress ? STAGE_LABEL[progress.stage] : "Starting";
-  const left = estimateTransferSeconds(Math.max(total - sent, 0));
+  const left = downloading ? 0 : estimateTransferSeconds(Math.max(total - sent, 0));
 
   return (
     <div className="stack-sm">
@@ -179,11 +183,11 @@ function RunningProgress({ item }: { item: TransferItem }) {
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(fraction * 100)}
-        aria-label={`Upload progress for ${item.label}`}
+        aria-label={`Transfer progress for ${item.label}`}
       >
         <div className="progress-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
       </div>
-      {fraction < 1 && left > 0 ? (
+      {!downloading && fraction < 1 && left > 0 ? (
         <p className="small muted">About {formatDuration(left)} left at the observed rate.</p>
       ) : null}
     </div>

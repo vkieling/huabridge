@@ -37,6 +37,7 @@ selected before the screen renders, and neither tab introduces a separate data p
 | `screens/music/AddMusic.tsx` | Add music: source list, the selected source panel, the shared queue and the upload wrapper |
 | `screens/music/sources.tsx` | `MusicSource` registry and the four placeholder panels |
 | `screens/music/FilesSource.tsx` | The working Files source (pick, metadata, checks, estimate, confirmation) |
+| `screens/music/PocketCastsSource.tsx` | Consent, sign-in, Up Next / New releases / Podcasts, multi-select and the confirmed batch |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
 | `screens/music/UploadDialog.tsx` | The one confirmation dialog, for one file or a provider batch |
 | `lib/music-queue.ts` | The app-wide queue singleton, its scope key and the React binding |
@@ -68,11 +69,8 @@ interface MusicSourceProps {
 }
 ```
 
-Files is `available` and is the only source with a working panel. Pocket Casts is registered as
-`coming-later` with the badge "Coming soon": the next lane flips its `status` to `available` and
-replaces its placeholder component; no other file has to change. Spotify, YouTube Music and YouTube
-stay `coming-later` with "Coming later", because their official APIs do not provide downloadable
-audio (see below).
+Files and Pocket Casts are `available`. Spotify, YouTube Music and YouTube stay `coming-later`
+with "Coming later", because their official APIs do not provide downloadable audio (see below).
 
 The list is a row of buttons. An unavailable entry is `aria-disabled`, has no click handler, and its
 note is both visible and referenced by `aria-describedby`; it is still reachable by keyboard and
@@ -80,7 +78,7 @@ screen reader so the reason can be read. A `?source=` deep link to an unavailabl
 placeholder panel, which repeats the reason and points at Files. Available sources change the URL
 with `replace: true`, so Back does not walk through every source click.
 
-## Provider seam (for the Pocket Casts POC)
+## Provider seam (Pocket Casts)
 
 `lib/music-sources.ts` defines the shapes a connector fills. Nothing here performs I/O.
 
@@ -117,18 +115,121 @@ Add music stamps every job with the current watch/data-source scope; a connector
 own upload loop around the queue.
 
 The job ID must be unique per queued item: the queue ignores a duplicate ID, which is what makes a
-double click harmless. A connector that re-uses an episode ID after a download should add a suffix or
-clear the finished rows first.
+double click harmless. Pocket Casts adds a per-batch counter to `pocket-casts-<episode>-<n>`, so
+selecting the same episode again after a finished batch is not silently ignored.
 
 ### Backend seam
 
-The current `upload_music` command takes the file's bytes through the Tauri IPC call. That is fine
-for a hand-picked file, but an episode of tens of megabytes would be copied through the webview
-twice. If the Pocket Casts POC downloads audio to a path, the clean backend addition is a
-`upload_music_path` command that takes that path, reads the file in Rust and returns the same
-`MusicUploadResult`; the UI seam then only changes the `uploadMusic` prop passed to sources. This
-lane does not add the command, and the provider module, its token store and its network calls are
-the next lane's work.
+`upload_music` takes the file's bytes through the Tauri IPC call, which is fine for a hand-picked
+file. Pocket Casts adds `upload_provider_episode`: it claims the watch-operation lease **before** the
+download, downloads the publisher enclosure to a temporary file under the app data directory, checks
+the real size against the watch, reads the file and calls the same Rust upload body as `upload_music`
+(`perform_music_upload` in `src-tauri/src/lib.rs`). The UI only chooses the source; both paths emit
+the same `MusicUploadProgress` events and return the same `MusicUploadResult`.
+
+## Pocket Casts (proof of concept)
+
+Pocket Casts has no official public API. This build uses the community-documented web-player
+endpoints and accepts their two field spellings. The module is
+`apps/desktop/src-tauri/src/providers/` (`mod.rs`, `pocketcasts.rs`, `download.rs`, `store.rs`,
+`demo.rs`).
+
+### Endpoints and field sources
+
+| Request | Response used here | Source of the field names |
+|---|---|---|
+| `POST https://api.pocketcasts.com/user/login` with `{email, password, scope: "webplayer"}` | `token` (only field read) | `madisonrickert/pocketcasts-api` (`src/client.ts`, `src/types.ts`), `essoen/PocketCasts-mcp` (`src/api-client.ts`) |
+| `POST https://api.pocketcasts.com/user/podcast/list` with `{v: 1}` | `podcasts[]`: `uuid`, `title`, `author` | `essoen/PocketCasts-mcp`, `music-assistant/server` (`pocketcasts/api_client.py`) |
+| `POST https://api.pocketcasts.com/user/new_releases` | `episodes[]`: `uuid`, `title`, `url`, `podcastUuid`/`podcast_uuid`, `podcastTitle`/`podcast_title`, `duration`, `fileType`/`file_type`, `fileSize`/`file_size`, `published`/`published_at` | `madisonrickert/pocketcasts-api` (accepts both spellings), `music-assistant/server` |
+| `POST https://api.pocketcasts.com/up_next/list` | `episodes` as an array **or** a uuid-keyed object | `music-assistant/server` (`get_up_next_episodes`) |
+| `GET https://podcast-api.pocketcasts.com/podcast/full/<uuid>` (no token) | `podcast.title` and `podcast.episodes[]` in snake_case (`file_type`, `file_size`, `published`, `url`, `duration`) | `music-assistant/server` (`get_podcast`, `get_podcast_episodes`) |
+
+Authenticated requests send `Authorization: Bearer <token>` and `Content-Type: application/json`.
+The publisher enclosure is `url`; it is a normal public HTTP(S) file and redirects are followed.
+
+Parsing is deliberately tolerant: the camelCase and snake_case episode keys are both accepted, an
+Up Next object is normalised to a list, a missing size/duration/date becomes `None`, and an episode
+without a `uuid` is skipped rather than failing the whole listing. A podcast id is filtered to
+`[A-Za-z0-9-]` before it is put in the cache path. Every field the reader depends on is listed
+above; a response that disagrees with this table is an API change, not a parser bug to paper over.
+
+The format comes from `fileType`/`file_type` (`audio/mpeg` → `mp3`, `audio/mp4`/`x-m4a` → `m4a`,
+`audio/aac` → `aac`, `audio/wav` → `wav`, `audio/flac` → `flac`, `audio/ogg` → `ogg`,
+`audio/opus` → `opus`, `audio/amr` → `amr`). A `video/*` type yields no audio format and is refused.
+When the MIME type is absent the URL's extension is used, limited to the watch's known audio
+extensions. The UI shows the same name in the dialog (`providerFileName`); the Rust
+`episode_file_name` is authoritative for `28/02`: non-ASCII letters are folded, other characters
+become spaces, and the stem is capped at 120 characters.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `provider_status(provider)` | `{provider, label, available, demo, consentAccepted, signedIn, displayName, note}`. No request, never a token. |
+| `provider_accept_notice(provider)` | Stores the one-time network consent. |
+| `pocketcasts_sign_in(email, password)` | Signs in and stores only the token. Refuses before consent and in demo mode. |
+| `provider_sign_out(provider)` | Clears the token, keeps the consent. |
+| `provider_subscriptions(provider)` | Subscribed podcasts as provider rows (`artist` = author). |
+| `provider_podcast_episodes(provider, podcastId)` | One show's episodes from the cache host. |
+| `provider_new_releases(provider)` / `provider_up_next(provider)` | The two mixed episode lists. |
+| `upload_provider_episode(request)` | Downloads one enclosure, validates it, and runs the ordinary watch upload. |
+
+`ProviderItem` is `{id, title, artist, url, durationSeconds, sizeBytes, format, publishedAt}`.
+`url` is public feed data, used only for the download and never shown or logged.
+
+### Consent, account and storage
+
+- Before the first request the panel shows a one-time notice naming `api.pocketcasts.com`,
+  `podcast-api.pocketcasts.com` and the publisher servers, and stating that the e-mail and password
+  are sent to Pocket Casts and that a download tells the publisher this Mac's address. The Rust
+  commands refuse every network operation until the consent is stored, so the UI gate is not the
+  only check.
+- The consent and the session token live in `~/.config/huawei-fit/providers/pocketcasts.json`
+  (mode 0600 in a 0700 directory), written atomically like `credentials.json`:
+  `{"token":"…","consent":true}`. `HUAWEI_FIT_PROVIDERS_DIR` overrides the directory for tests.
+- The e-mail, password and any account name are never stored. The password uses uncontrolled inputs
+  and is cleared before the request is awaited. The token is never returned to the webview, put in
+  a URL or written to a trace.
+- A 401/403 on any request clears the token (keeping consent) and returns exactly
+  `Sign in to Pocket Casts again.`; the panel then shows the sign-in form again.
+- Trace output (`HUAWEI_FIT_TRACE=1`) names only the endpoint path, the HTTP status and top-level
+  JSON key names. Publisher URLs, credentials and response values are not logged.
+- Accounts created with Google or Apple sign-in have no Pocket Casts password. The panel says so in
+  its help text, and the provider's refusal message repeats it; there is no password to try.
+
+### Download and watch limits
+
+- The operation lease is claimed **before** the first publisher byte. While the file is arriving a
+  sync is refused with `UploadAlreadyRunning`, so the later Bluetooth upload can never race a sync
+  for the watch.
+- The size cap is `min(watch free space, 128 MiB)`. The watch's `25/04` tag `02` is megabytes, so it
+  is scaled to bytes. A listing size above the cap is refused before the request; a stream that
+  crosses it is aborted mid-download.
+- The extension is checked against the cached `25/04` bitmap before the request (via
+  `music_upload_problem` with size 0, which also catches an unread music area and a full track list),
+  and the real downloaded size is checked again before the upload.
+- The temporary file lives under `<app data>/provider-cache/`, is created in a 0700 directory and is
+  deleted by a drop guard on success, refusal, HTTP failure and a partial download. The bytes are
+  then read into memory and handed to the same `perform_music_upload` as Files; there is no second
+  upload path and no retry.
+- The upload keeps the watch rules above: format, free space, one connection, ~18 KB/s estimate and
+  one confirmation for the whole checked batch.
+
+### Demo mode
+
+The provider commands answer from `providers/demo.rs` with obviously synthetic shows and episodes
+(`1111…` IDs, example show names) and make no request. A demo upload sends a generated one-second
+silence WAV (8,044 bytes, 8 kHz mono) to the in-process simulator and labels the panel "Demo mode".
+The browser mock (`?mock=normal`) mirrors the same fixtures for the visual check; its
+`?provider=consent|signin|in|confirm` state is ignored by a Tauri build.
+
+### Unofficial API risk
+
+The endpoints are reverse-engineered and can change without notice. The failure modes are explicit:
+an unexpected status is `Pocket Casts answered HTTP <status> for <path>`, an unreadable body is `This
+app could not read the response`, and a rejected session is the sign-in-again sentence. This build
+does not scrape HTML, does not retry automatically and never sends a write operation (subscribe,
+played status, Up Next changes) to Pocket Casts.
 
 ## Watch limits
 
@@ -218,25 +319,30 @@ place `confirmed: true` is set.
 - A source's network work belongs in Rust behind a command, not in the webview. Provider sign-in
   tokens live in a mode-0600 file owned by that module and are never returned to the UI, never put
   in a URL, and never written to a trace. The account type exposes only `signedIn` and an optional
-  display name.
+  display name. Pocket Casts stores the token and the consent flag and nothing else; its password
+  exists only in the sign-in call.
 - The first network request for a provider needs an explicit consent notice that names the provider
-  and what leaves the Mac (sign-in credentials, the item-list request). This is the same rule the
-  route-tile opt-in follows: nothing is requested before the person agrees.
+  and what leaves the Mac (sign-in credentials, the item-list request, the publisher download). This
+  is the same rule the route-tile opt-in follows: nothing is requested before the person agrees. For
+  Pocket Casts the backend also checks the stored consent, so a UI mistake cannot open a request.
 - Downloads land on this Mac; the watch sees only the finished audio through the existing upload.
   The Files panel's promise is unchanged: a hand-picked file never leaves the machine except over
-  Bluetooth to the watch (or to the simulator in demo mode).
+  Bluetooth to the watch (or to the simulator in demo mode). A provider episode is fetched from its
+  publisher first and then follows the same rule; the temporary file is deleted afterwards.
 - Trace output keeps tags, lengths and key names only. Provider responses are not pasted into
   diagnostics. The example IDs and addresses in docs stay obviously fake.
 
 ## Provider feasibility
 
-Recorded while designing the registry, not verified against a live account in this lane:
+Recorded while designing the registry and for the Pocket Casts proof of concept, not verified
+against a live Pocket Casts account in this lane:
 
-- **Pocket Casts — POC next.** The app talks to an unofficial private API and podcast feeds expose
-  public publisher enclosure URLs. Sign-in is required for a user's subscriptions; the audio itself
-  is a normal publisher file. The connector can list episodes, download the selected enclosure and
-  queue the file. Keep the sign-in token in the Rust side's 0600 file, do not log it, and treat the
-  unofficial API as changeable.
+- **Pocket Casts — implemented POC.** The app talks to an unofficial private API and podcast feeds
+  expose public publisher enclosure URLs. Sign-in is required for a user's subscriptions; the audio
+  itself is a normal publisher file. The connector lists episodes, downloads the selected enclosure
+  and queues the file. The token lives in the Rust side's 0600 file, is never logged, and the
+  unofficial API is treated as changeable. Only password accounts work; Google/Apple SSO accounts
+  are refused with an explanation.
 - **Spotify — placeholder.** The Web API offers metadata, search and playback control, not audio
   files. Playback is DRM-protected and the developer terms forbid downloading or re-recording
   tracks, so a connector could only show what you have or control another device. It cannot put a
@@ -249,8 +355,9 @@ Recorded while designing the registry, not verified against a live account in th
 ## Tests
 
 - `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the
-  accessible tablist, `?tab=add`, the source list with its four disabled placeholders, a deep link
-  to a coming-later source, the not-read/unsupported add-tab copy and the busy-sync notice.
+  accessible tablist, `?tab=add`, the source list with its disabled placeholders, a deep link to a
+  coming-later source, the Pocket Casts consent screen, the not-read/unsupported add-tab copy and
+  the busy-sync notice.
 - `screens/music/tab-state.test.ts` covers URL mapping, parameter preservation and arrow/Home/End
   movement; `screens/music/sources.test.ts` covers registry order, states and fallback.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished
@@ -265,6 +372,16 @@ Recorded while designing the registry, not verified against a live account in th
 - `apps/desktop/src-tauri/src/state.rs` and `sync.rs` test both orders of the operation slot:
   a sync claim refuses an upload and a sync start, an upload claim refuses another upload and a
   sync, and dropping the upload lease frees the slot.
+- `apps/desktop/src-tauri/src/providers/tests.rs` runs against a hand-rolled `tokio::TcpListener`
+  mock server on `127.0.0.1`: login success (and that no e-mail/password reaches the file), a 401
+  login, a list 401 that clears the token, tolerant camel/snake/map parsing, consent refusal before
+  any request, the download cap and its deleted temporary file, an empty download, the demo path
+  making no request, and the upload lease held across a slow download.
+- `apps/desktop/ui/src/screens/music/PocketCastsSource.test.tsx` covers the consent gate, the
+  password input, list rows with fit reasons and the estimate, the empty and demo states, and
+  `buildProviderJobs` producing one confirmed job per episode that the real queue runs.
+- `lib/music-sources.test.ts` covers `providerFileName` and the download-to-queue progress mapping;
+  `lib/refresh.test.ts` asserts the provider namespace survives a watch read.
 
-No test performs a network request, reads a provider token or contacts a watch. The visual check uses
-the production build against the mock source only.
+No test performs a network request outside the local mock server, reads a real provider token or
+contacts a watch. The visual check uses the production build against the mock source only.

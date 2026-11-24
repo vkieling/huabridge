@@ -45,6 +45,17 @@ pub enum CommandError {
     /// The music upload failed.
     #[error("The music upload failed: {0}")]
     Upload(String),
+    /// A provider network command ran before the one-time notice was accepted.
+    #[error(
+        "Pocket Casts network access is off. Read and accept the network notice before signing in."
+    )]
+    ProviderConsentRequired,
+    /// A provider session expired or was refused; the next step is a new sign-in.
+    #[error("{0}")]
+    ProviderAuth(String),
+    /// A provider request or download failed.
+    #[error("{0}")]
+    Provider(String),
     /// Pairing is unavailable in demo mode.
     #[error(
         "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."
