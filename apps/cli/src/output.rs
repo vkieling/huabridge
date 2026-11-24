@@ -109,6 +109,7 @@ Usage:
   huawei-fit services --device <address> [--timeout seconds] [--json]
   huawei-fit probe --device <address> [--timeout seconds] [--capture path] [--json]
   huawei-fit music upload <file> --device <address> --confirm-upload [--title title] [--artist artist] [--json]
+  huawei-fit music delete --device <address> --track-id <id> [--track-id <id>] [--playlist-id <id>] [--yes] [--json]
 
 Offline:
   --sim <scenario>       use the virtual Watch Fit 4 (default: default)
@@ -123,6 +124,7 @@ pair authenticates (first bind, resume or reconnect) and sends the account ID; n
 diagnose reads only state macOS already has. HUAWEI_FIT_TRACE=1 prints a redacted wire trace.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.
 music upload writes one audio file to the watch's music storage; nothing else is written.
+music delete sends only the 25/08 deletes named by --track-id/--playlist-id; without --yes it lists them and does not connect.
 Dates accept YYYY-MM-DD, ISO 8601, or a day offset such as 7d.
 Cancel any unexpected pairing/transfer/reset prompt.
 ",
@@ -149,6 +151,7 @@ mod tests {
             "services",
             "probe",
             "music upload",
+            "music delete",
         ] {
             assert!(text.contains(command), "missing {command}");
         }

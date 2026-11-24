@@ -14,6 +14,7 @@ use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
 use serde_json::{Map, Value};
 
 use huawei_proto::codec::link;
+use huawei_proto::codec::music::{ALL_SONGS_PLAYLIST, OPERATION_SUCCESS};
 use huawei_proto::frame;
 use huawei_proto::policy::{Area, Intent};
 use huawei_proto::tlv::Tlv;
@@ -25,6 +26,7 @@ use huawei_session::fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
     fetch_areas,
 };
+use huawei_session::music_manage::DeleteMusicRequest;
 use huawei_session::music_upload::{UPLOAD_METADATA_WAIT, UploadOptions, UploadSessions};
 use huawei_store::credential_file::FileCredentialStore;
 
@@ -724,6 +726,211 @@ pub async fn music_upload(
         }
     });
     Ok(())
+}
+
+/// Options of one `music delete` command.
+#[derive(Debug, Clone)]
+pub struct MusicDeleteArgs {
+    /// `--track-id`, the `25/05` tag `04` index.
+    pub track_ids: Vec<u16>,
+    /// `--playlist-id`, the `25/06` tag `03` id.
+    pub playlist_ids: Vec<u16>,
+    /// `--yes`: actually send the `25/08` operations.
+    pub yes: bool,
+}
+
+/// `music delete`: remove selected songs and playlists with `25/08`.
+///
+/// Without `--yes` this never connects: it echoes the ids it would send and exits. With `--yes` it
+/// checks the stored credential, opens one [`huawei_session::connect::SessionIntent::MusicManage`]
+/// session through [`Backend::open_manage`] and runs
+/// [`huawei_session::music_manage::delete_music`] once. Songs travel together in operation `4` with
+/// playlist `0` ("All songs"); each playlist is one operation `1`. Nothing is retried, and there is
+/// no follow-up read: `fetch music` is the authoritative list after a delete.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for an empty selection or playlist `0`; [`CliError::Failure`] when the
+/// account or credential is missing, the session cannot open, or the watch refuses an operation.
+pub async fn music_delete(
+    backend: &mut Backend,
+    args: &MusicDeleteArgs,
+    json: bool,
+) -> Result<(), CliError> {
+    let request = DeleteMusicRequest {
+        track_ids: unique_ids(&args.track_ids),
+        playlist_ids: unique_ids(&args.playlist_ids),
+    };
+    if request.is_empty() {
+        return Err(CliError::usage(
+            "music delete needs at least one --track-id or --playlist-id",
+        ));
+    }
+    if request.playlist_ids.contains(&ALL_SONGS_PLAYLIST) {
+        return Err(CliError::usage(
+            "'All songs' is not a playlist that can be deleted",
+        ));
+    }
+
+    if !args.yes {
+        let mut result = Map::new();
+        result.insert("ok".to_owned(), Value::Bool(false));
+        result.insert("dryRun".to_owned(), Value::Bool(true));
+        result.insert("trackIds".to_owned(), id_values(&request.track_ids));
+        result.insert("playlistIds".to_owned(), id_values(&request.playlist_ids));
+        result.insert(
+            "operations".to_owned(),
+            Value::Array(delete_operations(&request, None)),
+        );
+        emit(&result, json, || {
+            println!("Dry run: the watch is not contacted.");
+            println!(
+                "Would delete {} track{} from All songs and {} playlist{}.",
+                request.track_ids.len(),
+                plural(request.track_ids.len()),
+                request.playlist_ids.len(),
+                plural(request.playlist_ids.len())
+            );
+            if !request.track_ids.is_empty() {
+                println!("  track ids: {}", join_ids(&request.track_ids));
+            }
+            if !request.playlist_ids.is_empty() {
+                println!("  playlist ids: {}", join_ids(&request.playlist_ids));
+            }
+            println!("Re-run with --yes to send the 25/08 operation(s).");
+        });
+        return Ok(());
+    }
+
+    // Deleting needs an authenticated session; like `fetch`, this never binds or finishes a bind.
+    let resolved = resolve_account()?;
+    let lifecycle = CredentialLifecycle::new(backend.store());
+    match lifecycle.verified_credential(resolved.account.id(), Some(backend.address())) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(credential_required()),
+        Err(error) => return Err(CliError::failure(error.to_string())),
+    }
+
+    let profile = backend.prepare_session().await?;
+    eprintln!(
+        "This writes to your watch: deletes {} track{} and {} playlist{}.",
+        request.track_ids.len(),
+        plural(request.track_ids.len()),
+        request.playlist_ids.len(),
+        plural(request.playlist_ids.len())
+    );
+    let mut connected = backend
+        .open_manage(&resolved.account, &profile)
+        .await
+        .map_err(|error| CliError::failure(error.to_string()))?;
+    let outcome =
+        huawei_session::music_manage::delete_music(&mut connected.session, &request).await;
+    connected.session.close().await;
+    let outcome = outcome.map_err(|error| CliError::failure(error.description()))?;
+
+    let mut result = Map::new();
+    result.insert("ok".to_owned(), Value::Bool(true));
+    result.insert("dryRun".to_owned(), Value::Bool(false));
+    result.insert(
+        "deletedTrackIds".to_owned(),
+        id_values(&outcome.deleted_track_ids),
+    );
+    result.insert(
+        "deletedPlaylistIds".to_owned(),
+        id_values(&outcome.deleted_playlist_ids),
+    );
+    result.insert(
+        "operations".to_owned(),
+        Value::Array(delete_operations(&request, Some(OPERATION_SUCCESS))),
+    );
+    result.insert(
+        "elapsedMs".to_owned(),
+        Value::from(u64::try_from(outcome.elapsed.as_millis()).unwrap_or(u64::MAX)),
+    );
+    emit(&result, json, || {
+        println!(
+            "Deleted {} track{} and {} playlist{} from the watch.",
+            outcome.deleted_track_ids.len(),
+            plural(outcome.deleted_track_ids.len()),
+            outcome.deleted_playlist_ids.len(),
+            plural(outcome.deleted_playlist_ids.len())
+        );
+        if !outcome.deleted_track_ids.is_empty() {
+            println!("  track ids: {}", join_ids(&outcome.deleted_track_ids));
+        }
+        if !outcome.deleted_playlist_ids.is_empty() {
+            println!(
+                "  playlist ids: {}",
+                join_ids(&outcome.deleted_playlist_ids)
+            );
+        }
+        println!("Run `fetch music` to read the watch's list again.");
+    });
+    Ok(())
+}
+
+/// One JSON object per operation the request sends.
+///
+/// `result_code` is `None` for the dry run, because nothing was sent. A completed run reports the
+/// watch's success code for every operation: `delete_music` only returns `Ok` after each reply
+/// carried it.
+fn delete_operations(request: &DeleteMusicRequest, result_code: Option<u32>) -> Vec<Value> {
+    let mut operations = Vec::new();
+    if !request.track_ids.is_empty() {
+        let mut operation = Map::new();
+        operation.insert(
+            "operation".to_owned(),
+            Value::String("deleteSongs".to_owned()),
+        );
+        operation.insert("playlistId".to_owned(), Value::from(ALL_SONGS_PLAYLIST));
+        operation.insert("trackIds".to_owned(), id_values(&request.track_ids));
+        if let Some(code) = result_code {
+            operation.insert("resultCode".to_owned(), Value::from(code));
+        }
+        operations.push(Value::Object(operation));
+    }
+    for playlist_id in &request.playlist_ids {
+        let mut operation = Map::new();
+        operation.insert(
+            "operation".to_owned(),
+            Value::String("deletePlaylist".to_owned()),
+        );
+        operation.insert("playlistId".to_owned(), Value::from(*playlist_id));
+        if let Some(code) = result_code {
+            operation.insert("resultCode".to_owned(), Value::from(code));
+        }
+        operations.push(Value::Object(operation));
+    }
+    operations
+}
+
+/// Preserves the caller's order while dropping a repeated id, as the session does before sending.
+fn unique_ids(ids: &[u16]) -> Vec<u16> {
+    let mut unique = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !unique.contains(id) {
+            unique.push(*id);
+        }
+    }
+    unique
+}
+
+/// A JSON array of numeric ids.
+fn id_values(ids: &[u16]) -> Value {
+    Value::Array(ids.iter().map(|id| Value::from(*id)).collect())
+}
+
+/// `"s"` for any count other than one.
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+/// The ids as a comma-separated list.
+fn join_ids(ids: &[u16]) -> String {
+    ids.iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The sessions `music upload` runs on: one fresh connection per attempt, through the same
