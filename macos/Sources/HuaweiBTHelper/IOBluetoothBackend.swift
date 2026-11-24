@@ -9,6 +9,15 @@ import IOBluetooth
 /// `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`. Receive, write and close events come
 /// from the session's IOBluetooth callbacks; this backend owns no polling. No Huawei protocol
 /// knowledge lives here: it moves bytes and connection state only.
+///
+/// Threading: the helper opens the RFCOMM channel on its owner thread and runs the only run loop
+/// there; `IOBluetoothRFCOMMChannel` is an `NSPortDelegate`/`NSStreamDelegate` whose data-available
+/// port is serviced by that loop (local SDK `IOBluetoothRFCOMMChannel.h`). The SDK headers document
+/// the delegate methods and that an async open does not complete until the channel's data listener
+/// is registered, but do not state a callback thread. This backend therefore assumes, as the
+/// existing live path does, that delegate callbacks arrive on that owner thread and does not hop;
+/// if that assumption ever fails, callbacks must be enqueued in order (after copying borrowed data)
+/// and the queue woken, never mutated from the callback thread.
 final class IOBluetoothBackend: BluetoothBackend {
     private var session: HuaweiBluetoothSession?
     /// Incremented for every open and close. Callbacks from an earlier session compare stale and

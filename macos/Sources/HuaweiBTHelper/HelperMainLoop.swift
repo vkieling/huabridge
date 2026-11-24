@@ -69,10 +69,20 @@ final class RunLoopWakeSource {
     private var source: CFRunLoopSource?
     private var runLoop: CFRunLoop?
 
-    func install(on runLoop: RunLoop = .current) {
+    /// Installs once. Returns false if the source could not be created; callers must not block in
+    /// a run loop that has no wake source.
+    @discardableResult
+    func install(on runLoop: RunLoop = .current) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard source == nil else { return true }
+
+        // The perform callback has no work: signal + wake makes the blocked loop return, and the
+        // owner drains the mailbox afterwards. With no captured `self`, the source holds no
+        // unretained pointer and needs no retain/release callbacks.
         var context = CFRunLoopSourceContext(
             version: 0,
-            info: Unmanaged.passUnretained(self).toOpaque(),
+            info: nil,
             retain: nil,
             release: nil,
             copyDescription: nil,
@@ -80,19 +90,15 @@ final class RunLoopWakeSource {
             hash: nil,
             schedule: nil,
             cancel: nil,
-            perform: { info in
-                guard let info else { return }
-                // The source exists only to wake the loop; the owner drains afterwards.
-                _ = Unmanaged<RunLoopWakeSource>.fromOpaque(info).takeUnretainedValue()
-            }
+            perform: { _ in }
         )
-        guard let source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context) else { return }
+        guard let source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context) else {
+            return false
+        }
         CFRunLoopAddSource(runLoop.getCFRunLoop(), source, .commonModes)
-
-        lock.lock()
         self.source = source
         self.runLoop = runLoop.getCFRunLoop()
-        lock.unlock()
+        return true
     }
 
     func signal() {
@@ -117,6 +123,7 @@ final class HelperMainLoop {
     private let source = RunLoopWakeSource()
     private let onLines: ([String]) -> Void
     private let onEOF: () -> Void
+    private var installed = false
 
     init(
         mailbox: StdinMailbox,
@@ -130,13 +137,18 @@ final class HelperMainLoop {
         mailbox.setWakeHandler { [weak wakeSource] in wakeSource?.signal() }
     }
 
-    /// Must run on the thread that will call `run`.
-    func install() {
-        source.install(on: .current)
+    /// Must run on the thread that will call `run`. Returns false when the wake source could not
+    /// be created; the loop must not block in that case.
+    @discardableResult
+    func install() -> Bool {
+        installed = source.install(on: .current)
+        return installed
     }
 
-    /// Runs until stdin EOF or a caller-supplied stop, then returns the process status.
+    /// Runs until stdin EOF, then returns the process status. 1 means the wake source was never
+    /// installed, so no request can be woken and nothing is processed.
     func run() -> Int32 {
+        guard installed else { return 1 }
         while true {
             let pending = mailbox.drain()
             if !pending.lines.isEmpty {

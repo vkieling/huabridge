@@ -103,6 +103,11 @@ final class FakeBackend: BluetoothBackend {
     func write(_ data: Data, timeout: TimeInterval, completion: @escaping (Result<Void, HelperBackendError>) -> Void) {
         writes.append(data)
         writeTimeouts.append(timeout)
+        // The real session answers an empty command synchronously, without a fragment.
+        if data.isEmpty {
+            completion(.success(()))
+            return
+        }
         if let writeError {
             if writeFailureClosesChannel { isOpen = false }
             completion(.failure(writeError))

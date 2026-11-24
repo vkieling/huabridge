@@ -26,6 +26,10 @@ final class HelperEngine {
     /// request id (for example a late callback after close and a new open).
     private var writeToken: UInt64 = 0
     private var activeWriteToken: UInt64?
+    /// `advanceWrites` re-enters when a backend completes a write synchronously (empty payload,
+    /// immediate queue failure, deadline already passed). The guard turns that into a single
+    /// iterative drain instead of recursion proportional to the queued request count.
+    private var advancingWrites = false
 
     init(
         backend: BluetoothBackend,
@@ -190,26 +194,39 @@ final class HelperEngine {
 
     // MARK: - Writes
 
+    /// Drains queued writes iteratively.
+    ///
+    /// A backend may complete synchronously: an empty command and an immediate queue failure do
+    /// so, and an expired queued request is answered without reaching the backend at all. When
+    /// that happens `completedWrite` only clears the active slot; this loop then continues with
+    /// the next queued request. The stack stays constant regardless of how many requests are
+    /// queued, and `advancingWrites` makes a nested call a no-op. If the channel stopped being
+    /// usable, this returns and `backendClosed`/`close` answer the remaining requests.
     private func advanceWrites() {
-        guard !eofReached, activeWriteID == nil, !pendingWrites.isEmpty else { return }
-        let write = pendingWrites.removeFirst()
-        guard isOpen else {
-            fail(write.id, .notOpen)
-            advanceWrites()
-            return
-        }
-        // The deadline starts when the request is accepted, not when a queued write is submitted.
-        guard now() < write.deadline else {
-            fail(write.id, .timeout)
-            advanceWrites()
-            return
-        }
-        writeToken += 1
-        let token = writeToken
-        activeWriteID = write.id
-        activeWriteToken = token
-        backend.write(write.data, timeout: max(0, write.deadline - now())) { [weak self] result in
-            self?.completedWrite(token: token, id: write.id, result: result)
+        guard !advancingWrites else { return }
+        advancingWrites = true
+        defer { advancingWrites = false }
+
+        while !eofReached, isOpen, backend.isOpen, activeWriteID == nil, !pendingWrites.isEmpty {
+            let write = pendingWrites.removeFirst()
+            // The deadline starts when the request is accepted, not when a queued write is
+            // submitted.
+            guard now() < write.deadline else {
+                fail(write.id, .timeout)
+                continue
+            }
+            writeToken += 1
+            let token = writeToken
+            activeWriteID = write.id
+            activeWriteToken = token
+            backend.write(write.data, timeout: max(0, write.deadline - now())) { [weak self] result in
+                self?.completedWrite(token: token, id: write.id, result: result)
+            }
+            if activeWriteID != nil {
+                // Deferred completion; `completedWrite` resumes the drain.
+                return
+            }
+            // Synchronous completion already answered this request; take the next one.
         }
     }
 

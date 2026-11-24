@@ -67,13 +67,18 @@ One `write` request is one command. The helper splits it at the negotiated RFCOM
 fragment at a time and advances on the IOBluetooth write callback. The `result` is written only
 after the last fragment completes, so the frame is on the wire before the client sends the next one.
 The request's `timeout_ms` (default 12000) is one deadline for the whole command; fragments do not
-get fresh deadlines.
+get fresh deadlines. The monotonic deadline is checked before each fragment and again when its
+completion arrives, so a late final callback cannot turn an expired command into a success even if
+the wake-up timer has not run yet.
 
 If a fragment fails or the deadline passes after any fragment was queued, the command may have left
 a prefix on the stream. The helper reports that one `result` (and, when the stream is torn down,
 `closed` with reason `error`) and does not start another write on the same channel. A failure
 before any fragment is queued, and an empty `b64`, do not close or poison the channel. A `close`
 or remote close aborts an in-flight write with one `result` before the close result/event.
+
+Writes are answered in request order. A queued write keeps the deadline from when its request was
+accepted, so it can time out before it is ever submitted; that result does not touch the stream.
 
 ## Error codes
 

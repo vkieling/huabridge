@@ -54,6 +54,77 @@ final class RFCOMMWriteQueueTests: XCTestCase {
         XCTAssertEqual(completion[0].failureValue?.streamUsable, false)
     }
 
+    func testAFinalCallbackAfterTheDeadlineFailsEvenWhenTheTimerHasNotFired() {
+        let harness = QueueHarness(mtu: 2)
+        let completion = harness.write(Data([0, 1, 2, 3]), timeout: 5)
+        harness.writer.complete(0)
+
+        // The accepted deadline was 105. The run loop's one-shot timer has not run yet, but the
+        // final callback arrives after the monotonic deadline.
+        harness.scheduler.now = 105
+        harness.writer.complete(1)
+
+        XCTAssertEqual(completion.count, 1)
+        XCTAssertEqual(completion[0].failureValue?.error, .timeout)
+        XCTAssertEqual(completion[0].failureValue?.streamUsable, false)
+        XCTAssertEqual(harness.writer.submitted.count, 2)
+    }
+
+    func testInlineFragmentCompletionsDoNotRecursePerFragment() {
+        let scheduler = ManualWriteScheduler()
+        var submitted = 0
+        let queue = RFCOMMWriteQueue(mtu: 1, scheduler: scheduler) { _, completion in
+            submitted += 1
+            completion(kIOReturnSuccess)
+            return kIOReturnSuccess
+        }
+        var result: Result<Void, RFCOMMWriteFailure>?
+
+        queue.write(Data(repeating: 0x5a, count: 4_096), timeout: 5) { result = $0 }
+
+        XCTAssertEqual(submitted, 4_096)
+        XCTAssertEqual(result?.isSuccess, true)
+        XCTAssertEqual(scheduler.scheduled.count, 1, "one deadline for the whole command")
+    }
+
+    func testAnInlineCompletionFailureAfterAnAcceptedFragmentIsNotStreamUsable() {
+        let scheduler = ManualWriteScheduler()
+        let queue = RFCOMMWriteQueue(mtu: 2, scheduler: scheduler) { _, completion in
+            completion(kIOReturnError)
+            return kIOReturnSuccess
+        }
+        var result: Result<Void, RFCOMMWriteFailure>?
+
+        queue.write(Data([0, 1, 2, 3]), timeout: 5) { result = $0 }
+
+        XCTAssertEqual(result?.failureValue?.error, .channel(kIOReturnError))
+        XCTAssertEqual(result?.failureValue?.streamUsable, false, "the fragment was accepted")
+
+        var later: Result<Void, RFCOMMWriteFailure>?
+        queue.write(Data([4]), timeout: 5) { later = $0 }
+        XCTAssertEqual(later?.failureValue?.error, .closed)
+    }
+
+    func testInlineFinalCompletionAfterTheDeadlineFails() {
+        let scheduler = ManualWriteScheduler()
+        var submitted = 0
+        let queue = RFCOMMWriteQueue(mtu: 2, scheduler: scheduler) { _, completion in
+            submitted += 1
+            if submitted == 2 {
+                scheduler.now = 106
+            }
+            completion(kIOReturnSuccess)
+            return kIOReturnSuccess
+        }
+        var result: Result<Void, RFCOMMWriteFailure>?
+
+        queue.write(Data([0, 1, 2, 3]), timeout: 5) { result = $0 }
+
+        XCTAssertEqual(submitted, 2)
+        XCTAssertEqual(result?.failureValue?.error, .timeout)
+        XCTAssertEqual(result?.failureValue?.streamUsable, false)
+    }
+
     func testTimeoutAfterAPartiallyWrittenCommandPoisonsTheQueueAndIgnoresTheLateCallback() {
         let harness = QueueHarness(mtu: 2)
         let completion = harness.write(Data([0, 1, 2, 3]), timeout: 5)

@@ -49,6 +49,18 @@ final class HelperMainLoopTests: XCTestCase {
         XCTAssertEqual(snapshot, ["one", "two", "three"])
     }
 
+    func testAnUninstalledLoopFailsInsteadOfBlocking() {
+        let mailbox = StdinMailbox()
+        mailbox.push(#"{"request":"paired_devices","id":1}"#)
+        let loop = HelperMainLoop(
+            mailbox: mailbox,
+            onLines: { _ in XCTFail("an uninstalled loop must not dispatch") },
+            onEOF: { XCTFail("an uninstalled loop must not reach EOF") }
+        )
+
+        XCTAssertEqual(loop.run(), 1)
+    }
+
     func testEOFWithAWriteInFlightExitsWithoutWritingAnythingAfterShutdown() {
         let harness = Harness()
         harness.engine.sendHello()

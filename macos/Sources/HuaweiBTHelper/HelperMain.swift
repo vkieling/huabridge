@@ -30,7 +30,10 @@ struct HuaweiBTHelperMain {
             }
         )
 
-        loop.install()
+        guard loop.install() else {
+            // Without a wake source the loop would block forever and never answer the client.
+            exit(1)
+        }
         // First protocol line, before the reader can hand over any request.
         engine.sendHello()
 

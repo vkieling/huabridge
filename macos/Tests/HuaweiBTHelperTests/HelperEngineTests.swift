@@ -349,6 +349,66 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertTrue(ok)
     }
 
+    func testManySynchronousWriteCompletionsDrainIteratively() {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        for id in 3...202 {
+            harness.send("write", id: id, fields: ["b64": "AQID"])
+        }
+        harness.backend.writeError = .timeout
+
+        harness.backend.completeHeldWrite(.success(()))
+
+        XCTAssertTrue(try! XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
+        for id in 3...202 {
+            XCTAssertEqual(resultCount(harness.events, id: id), 1, "id \(id)")
+            XCTAssertEqual(resultEvent(harness.events, id: id)?.failure?.code, .timeout)
+        }
+        XCTAssertEqual(harness.backend.writes.count, 201)
+        XCTAssertTrue(harness.engine.isOpen)
+    }
+
+    func testManyEmptyWritesDrainIterativelyAfterTheActiveWriteCompletes() {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        for id in 3...102 {
+            harness.send("write", id: id, fields: ["b64": ""])
+        }
+
+        harness.backend.completeHeldWrite(.success(()))
+
+        XCTAssertTrue(try! XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
+        for id in 3...102 {
+            XCTAssertEqual(resultCount(harness.events, id: id), 1, "id \(id)")
+            XCTAssertTrue(resultEvent(harness.events, id: id)?.ok == true)
+        }
+        XCTAssertEqual(harness.backend.writes.count, 101)
+    }
+
+    func testManyExpiredQueuedWritesDrainIterativelyAfterTheActiveWriteCompletes() {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        for id in 3...102 {
+            harness.send("write", id: id, fields: ["b64": "AQID"])
+        }
+
+        harness.now += 10
+        harness.backend.completeHeldWrite(.success(()))
+
+        XCTAssertTrue(try! XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
+        for id in 3...102 {
+            XCTAssertEqual(resultCount(harness.events, id: id), 1, "id \(id)")
+            XCTAssertEqual(resultEvent(harness.events, id: id)?.failure?.code, .timeout)
+        }
+        XCTAssertEqual(harness.backend.writes.count, 1, "the expired queue never reaches the backend")
+    }
+
     func testEmptyWriteSucceedsWithoutWaitingForAFragment() throws {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])

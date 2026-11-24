@@ -13,7 +13,9 @@ import IOBluetooth
 public final class RFCOMMWriteQueue {
     /// Queues one fragment for IOBluetooth and returns the immediate `IOReturn`.
     ///
-    /// `completion` must be called exactly once after IOBluetooth no longer uses the buffer.
+    /// `completion` must be called exactly once after IOBluetooth no longer uses the buffer. It
+    /// may be called before this method returns; the queue records that inline completion and
+    /// consumes it without recursion.
     public typealias SubmitFragment = (_ bytes: Data, _ completion: @escaping (IOReturn) -> Void) -> IOReturn
 
     private let mtu: Int
@@ -79,7 +81,7 @@ public final class RFCOMMWriteQueue {
             guard let self, let attempt else { return }
             self.deadlineReached(attempt)
         }
-        submitNextFragment(attempt)
+        pump(attempt)
     }
 
     /// Aborts the current write (if any) and refuses later ones. Used by `close()`.
@@ -92,38 +94,71 @@ public final class RFCOMMWriteQueue {
 
     // MARK: - State machine
 
-    private func submitNextFragment(_ attempt: Attempt) {
-        guard !attempt.finished, self.attempt === attempt, !attempt.hasOutstandingFragment else {
-            return
-        }
-        if scheduler.now >= attempt.deadline {
-            fail(.timeout, streamUsable: attempt.fragmentsQueued == 0, attempt: attempt)
-            return
-        }
+    /// Advances the command without recursion.
+    ///
+    /// `submitFragment` may call its completion inline (the tests exercise that, and the contract
+    /// does not forbid it), so an inline completion is recorded while the submit call is on the
+    /// stack and consumed below. Each loop iteration submits at most one fragment; an inline
+    /// success loops, a deferred completion is handled by `fragmentCompleted` and re-enters here
+    /// after the callback returns. Fragment count therefore does not grow the stack.
+    private func pump(_ attempt: Attempt) {
+        guard !attempt.pumping else { return }
+        attempt.pumping = true
+        defer { attempt.pumping = false }
 
-        let length = min(mtu, attempt.data.count - attempt.offset)
-        guard length > 0 else {
-            finish(attempt, .success(()))
-            return
-        }
-        let bytes = attempt.data.subdata(in: attempt.offset..<(attempt.offset + length))
-        attempt.outstandingLength = length
-        attempt.hasOutstandingFragment = true
-        let queuedBefore = attempt.fragmentsQueued
-        let status = submitFragment(bytes) { [weak self, weak attempt] status in
-            guard let self, let attempt else { return }
-            self.fragmentCompleted(attempt, status: status)
-        }
+        while !attempt.finished, self.attempt === attempt {
+            if attempt.hasOutstandingFragment { return }
+            if scheduler.now >= attempt.deadline {
+                fail(.timeout, streamUsable: attempt.acceptedFragments == 0, attempt: attempt)
+                return
+            }
 
-        guard !attempt.finished else { return }
-        guard status == kIOReturnSuccess else {
-            // The fragment never reached IOBluetooth, so no bytes of it are on the wire.
-            attempt.hasOutstandingFragment = false
-            attempt.outstandingLength = 0
-            fail(.channel(status), streamUsable: queuedBefore == 0, attempt: attempt)
+            let length = min(mtu, attempt.data.count - attempt.offset)
+            guard length > 0 else {
+                finish(attempt, .success(()))
+                return
+            }
+            let bytes = attempt.data.subdata(in: attempt.offset..<(attempt.offset + length))
+            attempt.outstandingLength = length
+            attempt.hasOutstandingFragment = true
+            attempt.inlineCompletion = nil
+            attempt.submissionInProgress = true
+            let status = submitFragment(bytes) { [weak self, weak attempt] status in
+                guard let self, let attempt else { return }
+                if attempt.submissionInProgress {
+                    attempt.inlineCompletion = status
+                } else {
+                    self.fragmentCompleted(attempt, status: status)
+                }
+            }
+            attempt.submissionInProgress = false
+
+            if let inlineStatus = attempt.inlineCompletion {
+                attempt.inlineCompletion = nil
+                if status == kIOReturnSuccess {
+                    attempt.acceptedFragments += 1
+                    if !applyCompletion(attempt, status: inlineStatus) { return }
+                    continue
+                }
+                // A completion for a fragment the submit call says it did not accept violates
+                // the fragment contract. Do not trust it; report the immediate failure.
+                attempt.hasOutstandingFragment = false
+                attempt.outstandingLength = 0
+                fail(.channel(status), streamUsable: attempt.acceptedFragments == 0, attempt: attempt)
+                return
+            }
+
+            guard status == kIOReturnSuccess else {
+                // The fragment never reached IOBluetooth, so no bytes of it are on the wire.
+                attempt.hasOutstandingFragment = false
+                attempt.outstandingLength = 0
+                fail(.channel(status), streamUsable: attempt.acceptedFragments == 0, attempt: attempt)
+                return
+            }
+            attempt.acceptedFragments += 1
+            // Deferred completion: `fragmentCompleted` resumes the pump.
             return
         }
-        attempt.fragmentsQueued += 1
     }
 
     private func fragmentCompleted(_ attempt: Attempt, status: IOReturn) {
@@ -132,25 +167,38 @@ public final class RFCOMMWriteQueue {
             // aborted. It must not complete anything a second time.
             return
         }
+        guard applyCompletion(attempt, status: status) else { return }
+        pump(attempt)
+    }
+
+    /// Applies a fragment completion and returns whether another fragment should be submitted.
+    private func applyCompletion(_ attempt: Attempt, status: IOReturn) -> Bool {
         attempt.hasOutstandingFragment = false
         let length = attempt.outstandingLength
         attempt.outstandingLength = 0
 
         guard status == kIOReturnSuccess else {
-            fail(.channel(status), streamUsable: attempt.fragmentsQueued == 0, attempt: attempt)
-            return
+            fail(.channel(status), streamUsable: attempt.acceptedFragments == 0, attempt: attempt)
+            return false
+        }
+        // The one-shot timer only wakes the owner loop. The monotonic deadline is authoritative:
+        // a final callback served after it must fail the command, even when the timer has not run
+        // yet. At this point at least this fragment was accepted, so the stream is not reusable.
+        if scheduler.now >= attempt.deadline {
+            fail(.timeout, streamUsable: attempt.acceptedFragments == 0, attempt: attempt)
+            return false
         }
         attempt.offset += length
         if attempt.offset >= attempt.data.count {
             finish(attempt, .success(()))
-        } else {
-            submitNextFragment(attempt)
+            return false
         }
+        return true
     }
 
     private func deadlineReached(_ attempt: Attempt) {
         guard !attempt.finished, self.attempt === attempt else { return }
-        fail(.timeout, streamUsable: attempt.fragmentsQueued == 0, attempt: attempt)
+        fail(.timeout, streamUsable: attempt.acceptedFragments == 0, attempt: attempt)
     }
 
     private func fail(_ error: RFCOMMWriteFailure.Reason, streamUsable: Bool, attempt: Attempt) {
@@ -184,7 +232,12 @@ public final class RFCOMMWriteQueue {
         var offset = 0
         var outstandingLength = 0
         var hasOutstandingFragment = false
-        var fragmentsQueued = 0
+        /// Fragments for which `submitFragment` returned success. They may already be on the
+        /// stream, so any later failure poisons it.
+        var acceptedFragments = 0
+        var pumping = false
+        var submissionInProgress = false
+        var inlineCompletion: IOReturn?
         var finished = false
 
         init(
