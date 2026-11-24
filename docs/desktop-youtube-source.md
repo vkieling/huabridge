@@ -75,8 +75,9 @@ Out of scope, deliberately:
    `On watch` becomes true.
 9. **On watch tab.** The uploaded track is the watch's ordinary music row. The app does not re-read
    the watch after the upload; the On watch tab keeps its "changed after the last read" marker and
-   the next Sync now is authoritative. While anything runs or waits, every Music tab shows the
-   compact `Sending 1 of 2 · 40%` status that links to Transfers.
+   the next Sync now is authoritative. While anything runs or waits, the other Music tabs show the
+   compact `Sending 1 of 2 · 40%` status that links to Transfers; Transfers itself shows the queue
+   progress instead, without a second copy of the line.
 
 The Spotify tab stays visible but disabled, with a `Coming later` tooltip; `?tab=spotify` still
 renders its explanation. Its API still provides no downloadable audio.

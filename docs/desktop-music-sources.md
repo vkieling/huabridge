@@ -44,7 +44,8 @@ geometry and `components/TABLER_ICONS_LICENSE.md` the licences.
 
 When an upload is running or waiting in the current scope, a compact one-line status under the tabs
 says `Sending 1 of 2 · 40%`, `Downloading the episode` or `2 uploads waiting`, links to Transfers,
-and is an `aria-live="polite"` status. The Transfers tab label adds the running-plus-waiting count
+and is an `aria-live="polite"` status. It is hidden on the Transfers tab itself, where the queue
+already shows the same progress. The Transfers tab label still adds the running-plus-waiting count
 (`Transfers · 2`).
 
 `?mock=normal|empty|error|loading|slow` continues to work for every tab: the mock data source is
@@ -365,7 +366,7 @@ instance; the Music screen only renders it.
 The queue lives for the app window, not the Music screen. Navigating away keeps the pending batch,
 the running progress and its result; the Rust upload in flight finishes on its own connection. The
 Transfers tab subscribes to the singleton and renders the same rows when the user returns, and every
-Music tab shows the compact status line while the queue has work.
+Music tab except Transfers shows the compact status line while the queue has work.
 
 Each job records a scope, `live:<Bluetooth address>` or `demo:<synthetic id>`, the same split as sync
 results (`lib/sync-scope.ts`). Transfers, the status line and the tab count display only the current
