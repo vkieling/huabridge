@@ -2391,7 +2391,9 @@ select.input {
   border-bottom: 1px solid var(--rule);
 }
 
-.settings-field:last-of-type {
+/* The last field in a panel draws no rule, even when a button row or note (also a `div`) follows
+   it: `:last-of-type` matched by element type and left a stray line above those buttons. */
+.settings-field:not(:has(~ .settings-field)) {
   border-bottom: 0;
 }
 
