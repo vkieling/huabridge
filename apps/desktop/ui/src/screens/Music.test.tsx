@@ -144,7 +144,7 @@ describe("Music screen", () => {
     expect(markup).toMatch(/id="music-panel-add"[^>]*hidden/);
   });
 
-  it("opens Add music from ?tab=add and lists two available sources and three placeholders", () => {
+  it("opens Add music from ?tab=add and lists three available sources and one placeholder", () => {
     const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=files");
 
     expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="true"/);
@@ -152,10 +152,10 @@ describe("Music screen", () => {
     expect(markup).toContain("Choose a file");
     expect(markup).toContain("Pocket Casts");
     expect(markup).toContain("Spotify");
-    expect(markup).toContain("YouTube Music");
+    expect(markup).toContain("YouTube");
     expect(markup).toContain("Coming later");
     expect(markup).not.toContain("Coming soon");
-    expect(markup.match(/aria-disabled="true"/g)?.length).toBe(3);
+    expect(markup.match(/aria-disabled="true"/g)?.length).toBe(1);
     expect(markup).toMatch(/id="music-panel-library"[^>]*hidden/);
     expect(markup).not.toMatch(/id="music-panel-add"[^>]*hidden/);
   });

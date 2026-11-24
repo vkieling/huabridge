@@ -35,7 +35,10 @@ import type {
   HourlySample,
   IsoDate,
   IsoInstant,
+  LibrarySummary,
+  LibraryTrack,
   MetricId,
+  MusicUploadResult,
   MusicLibrary,
   MusicDeleteRequest,
   MusicUploadProgress,
@@ -59,6 +62,12 @@ import type {
   WorkoutKind,
   WorkoutSample,
   WorkoutSummary,
+  YoutubeDownloadProgress,
+  YoutubeDownloadRequest,
+  YoutubeDownloadResult,
+  YoutubePlaylist,
+  YoutubePlaylistItem,
+  YoutubeToolStatus,
 } from "./types";
 import type { DataSource } from "./source";
 import { providerFileName } from "../lib/music-sources";
@@ -1110,6 +1119,171 @@ class MockDataError extends Error {
   }
 }
 
+/* ------------------------------------------------------------------ youtube */
+
+/**
+ * The YouTube source's screenshot state: `?youtube=notice|missing-yt-dlp|missing-ffmpeg`.
+ *
+ * The default is ready: both tools found, the notice accepted, a three-item playlist and a
+ * two-track library. `?mock=empty` empties the library and `?mock=error` fails the reads. Only the
+ * mock honours this parameter; a Tauri build ignores it.
+ */
+type MockYoutubeView = "ready" | "notice" | "missing-yt-dlp" | "missing-ffmpeg";
+
+function readYoutubeView(): MockYoutubeView {
+  if (typeof window === "undefined") return "ready";
+  const fromSearch = new URLSearchParams(window.location.search).get("youtube");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("youtube");
+  const value = fromHash ?? fromSearch;
+  if (value === "notice" || value === "missing-yt-dlp" || value === "missing-ffmpeg") {
+    return value;
+  }
+  return "ready";
+}
+
+export const MOCK_YT_DLP_MISSING =
+  "yt-dlp was not found. Install it with `brew install yt-dlp`, then check again.";
+export const MOCK_FFMPEG_MISSING =
+  "ffmpeg was not found. Install it with `brew install ffmpeg`, then check again.";
+
+const mockYoutubeView = readYoutubeView();
+let youtubeNoticeAccepted = mockYoutubeView !== "notice";
+
+const YOUTUBE_PLAYLIST_ID = "PLdemoPlaylist00000000000000000001";
+const YOUTUBE_PLAYLIST_TITLE = "Example Playlist";
+const YOUTUBE_UPLOADER = "Demo Channel";
+
+const YOUTUBE_ITEMS: Omit<YoutubePlaylistItem, "inLibrary">[] = [
+  {
+    videoId: "demoTrack01",
+    title: "Example Session One",
+    artist: YOUTUBE_UPLOADER,
+    durationSeconds: 214,
+    estimatedBytes: 214 * 16_000,
+    available: true,
+  },
+  {
+    videoId: "demoTrack02",
+    title: "Example Session Two",
+    artist: YOUTUBE_UPLOADER,
+    durationSeconds: 187,
+    estimatedBytes: 187 * 16_000,
+    available: true,
+  },
+  {
+    videoId: "demoTrack03",
+    title: "Example Session Three",
+    artist: YOUTUBE_UPLOADER,
+    durationSeconds: 245,
+    estimatedBytes: 245 * 16_000,
+    available: true,
+  },
+];
+
+function youtubeLibraryTrack(
+  item: Omit<YoutubePlaylistItem, "inLibrary">,
+  onWatch: boolean,
+  watchFile: string | null,
+): LibraryTrack {
+  return {
+    id: item.videoId,
+    title: item.title,
+    artist: item.artist,
+    durationSeconds: item.durationSeconds,
+    sizeBytes: item.estimatedBytes ?? 1_000_000,
+    format: "mp3",
+    source: "youtube",
+    playlistTitle: YOUTUBE_PLAYLIST_TITLE,
+    downloadedAt: MOCK_NOW,
+    onWatch,
+    watchFile,
+  };
+}
+
+let youtubeLibrary: LibraryTrack[] = [
+  youtubeLibraryTrack(YOUTUBE_ITEMS[0], true, "00000000-0000-4000-8000-000000000001.mp3"),
+  youtubeLibraryTrack(YOUTUBE_ITEMS[1], false, null),
+];
+
+function youtubePlaylistValue(): YoutubePlaylist {
+  return {
+    playlistId: YOUTUBE_PLAYLIST_ID,
+    title: YOUTUBE_PLAYLIST_TITLE,
+    uploader: YOUTUBE_UPLOADER,
+    source: "youtube",
+    items: YOUTUBE_ITEMS.map((item) => ({
+      ...item,
+      inLibrary: youtubeLibrary.some((track) => track.id === item.videoId),
+    })),
+    unavailableCount: 0,
+  };
+}
+
+function youtubeToolStatusValue(): YoutubeToolStatus {
+  const installed = (path: string, version: string) => ({
+    found: true,
+    path,
+    version,
+    problem: null,
+  });
+  const missing = (problem: string) => ({
+    found: false,
+    path: null,
+    version: null,
+    problem,
+  });
+  return {
+    ytDlp:
+      mockYoutubeView === "missing-yt-dlp"
+        ? missing(MOCK_YT_DLP_MISSING)
+        : installed("/opt/homebrew/bin/yt-dlp", "2026.11.23"),
+    ffmpeg:
+      mockYoutubeView === "missing-ffmpeg"
+        ? missing(MOCK_FFMPEG_MISSING)
+        : installed("/opt/homebrew/bin/ffmpeg", "8.0.1"),
+    noticeAccepted: youtubeNoticeAccepted,
+  };
+}
+
+function youtubeLibraryValue(): LibrarySummary {
+  if (emptyIfAsked()) return { tracks: [], totalBytes: 0 };
+  return {
+    tracks: youtubeLibrary.map((track) => ({ ...track })),
+    totalBytes: youtubeLibrary.reduce((sum, track) => sum + track.sizeBytes, 0),
+  };
+}
+
+/** The upload stages shared with the Files mock, so every queue row looks the same. */
+function mockUploadStages(total: number): MusicUploadProgress[] {
+  return [
+    { stage: "announced", sent: 0, total, elapsedMs: 0, connection: 1, maxConnections: 1, fraction: 0 },
+    { stage: "identified", sent: 0, total, elapsedMs: 420, connection: 1, maxConnections: 1, fraction: 0.02 },
+    { stage: "transferring", sent: Math.round(total / 2), total, elapsedMs: 18_000, connection: 1, maxConnections: 1, fraction: 0.52 },
+    { stage: "transferring", sent: total, total, elapsedMs: 34_000, connection: 1, maxConnections: 1, fraction: 1 },
+    { stage: "metadata", sent: total, total, elapsedMs: 35_000, connection: 1, maxConnections: 1, fraction: 1 },
+    { stage: "complete", sent: total, total, elapsedMs: 35_200, connection: 1, maxConnections: 1, fraction: 1 },
+  ];
+}
+
+function mockUploadResult(
+  track: LibraryTrack,
+  fileId: number,
+): MusicUploadResult {
+  return {
+    fileName: `${track.artist} - ${track.title}.mp3`,
+    title: track.title,
+    artist: track.artist,
+    fileId,
+    songIndex: fileId,
+    metadataSent: true,
+    watchFileName: `00000000-0000-4000-8000-00000000000${fileId}.mp3`,
+    bytesSent: track.sizeBytes,
+  };
+}
+
+
 function latency(): Promise<void> {
   if (mockMode === "loading") return new Promise(() => {});
   const base = mockMode === "slow" ? 1_400 : 160;
@@ -1729,6 +1903,123 @@ export const mockSource: DataSource = {
       watchFileName: "3f6c1f9e-0000-4000-8000-000000000002.mp3",
       bytesSent: total,
     };
+  },
+
+  async youtubeToolStatus() {
+    await latency();
+    failIfAsked("The YouTube tools");
+    return youtubeToolStatusValue();
+  },
+
+  async youtubeAcceptNotice() {
+    await latency();
+    failIfAsked("The YouTube notice");
+    youtubeNoticeAccepted = true;
+    return youtubeToolStatusValue();
+  },
+
+  async youtubeResolvePlaylist(url) {
+    await latency();
+    failIfAsked("The YouTube playlist");
+    if (!url.includes("youtube") || !url.includes("list=")) {
+      throw new MockDataError("Paste a public YouTube or YouTube Music playlist link.");
+    }
+    if (mockYoutubeView === "missing-yt-dlp" || mockYoutubeView === "missing-ffmpeg") {
+      throw new MockDataError(
+        mockYoutubeView === "missing-yt-dlp" ? MOCK_YT_DLP_MISSING : MOCK_FFMPEG_MISSING,
+      );
+    }
+    if (!youtubeNoticeAccepted) {
+      throw new MockDataError(
+        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist.",
+      );
+    }
+    return youtubePlaylistValue();
+  },
+
+  async youtubeDownload(
+    request: YoutubeDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ) {
+    failIfAsked("The YouTube download");
+    if (!youtubeNoticeAccepted) {
+      throw new MockDataError(
+        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist.",
+      );
+    }
+    const items: YoutubeDownloadResult["items"] = [];
+    for (const videoId of request.videoIds) {
+      const existing = youtubeLibrary.find((track) => track.id === videoId);
+      const item = YOUTUBE_ITEMS.find((entry) => entry.videoId === videoId);
+      let track: LibraryTrack;
+      if (existing) {
+        track = existing;
+      } else if (item) {
+        track = youtubeLibraryTrack(item, false, null);
+      } else {
+        items.push({
+          videoId,
+          ok: false,
+          track: null,
+          error: "That video is not in the demo playlist.",
+        });
+        continue;
+      }
+      const total = track.sizeBytes;
+      const progress: YoutubeDownloadProgress[] = [
+        { videoId, stage: "downloading", fraction: 0, bytes: 0, message: null },
+        { videoId, stage: "downloading", fraction: 0.5, bytes: Math.round(total / 2), message: null },
+        { videoId, stage: "downloading", fraction: 1, bytes: total, message: null },
+        { videoId, stage: "converting", fraction: 1, bytes: total, message: null },
+        { videoId, stage: "done", fraction: 1, bytes: total, message: null },
+      ];
+      for (const event of progress) {
+        onProgress(event);
+        await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 500 : 90));
+      }
+      if (!existing) youtubeLibrary = [track, ...youtubeLibrary];
+      items.push({ videoId, ok: true, track, error: null });
+    }
+    return { items, cancelled: false };
+  },
+
+  async youtubeCancelDownload() {
+    // The mock batch runs between awaits; a screenshot cannot observe a mid-batch cancel.
+  },
+
+  async libraryTracks() {
+    await latency();
+    failIfAsked("The YouTube library");
+    return youtubeLibraryValue();
+  },
+
+  async libraryDelete(ids: string[]) {
+    await latency();
+    failIfAsked("The YouTube library delete");
+    const removed = new Set(ids);
+    youtubeLibrary = youtubeLibrary.filter((track) => !removed.has(track.id));
+    return youtubeLibraryValue();
+  },
+
+  async uploadLibraryTrack(
+    id: string,
+    _confirmed: boolean,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ) {
+    failIfAsked("The YouTube upload");
+    const track = youtubeLibrary.find((entry) => entry.id === id);
+    if (!track) {
+      throw new MockDataError("That library track is no longer available.");
+    }
+    for (const stage of mockUploadStages(track.sizeBytes)) {
+      onProgress(stage);
+      await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 900 : 220));
+    }
+    const result = mockUploadResult(track, 3);
+    youtubeLibrary = youtubeLibrary.map((entry) =>
+      entry.id === id ? { ...entry, onWatch: true, watchFile: result.watchFileName } : entry,
+    );
+    return result;
   },
 
   async traceEvents(afterSeq) {

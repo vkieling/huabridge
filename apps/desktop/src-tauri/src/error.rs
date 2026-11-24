@@ -56,6 +56,20 @@ pub enum CommandError {
     /// A provider request or download failed.
     #[error("{0}")]
     Provider(String),
+    /// The YouTube source needs a local tool that was not found.
+    #[error("{0}")]
+    YoutubeToolMissing(String),
+    /// The pasted link is not a public YouTube or YouTube Music playlist URL.
+    #[error("Paste a public YouTube or YouTube Music playlist link.")]
+    YoutubeInvalidUrl,
+    /// A YouTube network command ran before the one-time notice was accepted.
+    #[error(
+        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist."
+    )]
+    YoutubeNoticeRequired,
+    /// A YouTube command or the local library failed.
+    #[error("{0}")]
+    Youtube(String),
     /// Deleting music from a real watch needs the explicit confirmation the dialog provides.
     #[error("Deleting music from a real watch needs the confirmation dialog.")]
     MusicDeleteConfirmationRequired,

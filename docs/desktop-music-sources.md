@@ -38,9 +38,10 @@ without a watch.
 | `screens/music/MusicLibrary.tsx` | On watch: Storage and formats, Playlists, Tracks, every empty/stale state, row selection and the delete flow; exports `formatSpace` |
 | `screens/music/MusicDeleteDialog.tsx` | The delete confirmation: what will be removed, the undo warning and the destructive action |
 | `screens/music/AddMusic.tsx` | Add music: source list, the selected source panel, the shared queue and the upload wrapper |
-| `screens/music/sources.tsx` | `MusicSource` registry and the four placeholder panels |
+| `screens/music/sources.tsx` | `MusicSource` registry and the one remaining placeholder (Spotify) |
 | `screens/music/FilesSource.tsx` | The working Files source (pick, metadata, checks, estimate, confirmation) |
 | `screens/music/PocketCastsSource.tsx` | Consent, sign-in, Up Next / New releases / Podcasts, multi-select and the confirmed batch |
+| `screens/music/YoutubeSource.tsx` | The YouTube source panel (design: [`desktop-youtube-source.md`](desktop-youtube-source.md)) |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
 | `screens/music/UploadDialog.tsx` | The one confirmation dialog, for one file or a provider batch |
 | `lib/music-queue.ts` | The app-wide queue singleton, its scope key and the React binding |
@@ -93,7 +94,7 @@ A source is one `MusicSource` in `MUSIC_SOURCES`:
 type MusicSourceStatus = "available" | "coming-later";
 
 interface MusicSource {
-  id: "files" | "pocket-casts" | "spotify" | "youtube-music" | "youtube";
+  id: "files" | "pocket-casts" | "spotify" | "youtube";
   label: string;
   status: MusicSourceStatus;
   badge?: string;          // "Coming soon" / "Coming later"
@@ -110,8 +111,11 @@ interface MusicSourceProps {
 }
 ```
 
-Files and Pocket Casts are `available`. Spotify, YouTube Music and YouTube stay `coming-later`
-with "Coming later", because their official APIs do not provide downloadable audio (see below).
+Files, Pocket Casts and YouTube are `available`. Spotify stays `coming-later` with "Coming later",
+because its official API does not provide downloadable audio (see below). One YouTube entry covers
+`youtube.com`, `youtu.be` and `music.youtube.com` links: the app runs the user's own `yt-dlp`, so the
+"no official download API" objection does not apply. Its design, notice and limits are in
+[`desktop-youtube-source.md`](desktop-youtube-source.md).
 
 The list is a row of buttons. An unavailable entry is `aria-disabled`, has no click handler, and its
 note is both visible and referenced by `aria-describedby`; it is still reachable by keyboard and
@@ -393,10 +397,15 @@ against a live Pocket Casts account in this lane:
   files. Playback is DRM-protected and the developer terms forbid downloading or re-recording
   tracks, so a connector could only show what you have or control another device. It cannot put a
   Spotify track on the watch.
-- **YouTube Music — placeholder.** No official API returns downloadable audio, and its terms do not
-  allow downloads. Metadata and playback links do not become a file the watch can store.
-- **YouTube — placeholder.** The official API offers metadata, thumbnails and embedded playback, not
-  audio files. Extracting audio is against the terms, so this build does not offer it.
+- **YouTube — implemented source (desktop only).** The app does not call an official API and does
+  not bundle an extractor: it runs the user's own Homebrew-installed `yt-dlp` (+ `ffmpeg`) against a
+  **public** playlist link the user pastes, converts the checked items to MP3 128 kbps in an
+  app-local library, and sends a chosen track through the ordinary upload. A one-time notice names
+  YouTube as the third party, says downloading may be against its terms of service and puts the
+  responsibility on the user. Private/Liked playlists need cookies and stay unsupported. Read
+  [`desktop-youtube-source.md`](desktop-youtube-source.md) before touching this path.
+- **YouTube Music — covered by the YouTube source.** A `music.youtube.com` link is the same playlist
+  and the same `yt-dlp` path; the panel keeps a YouTube Music badge. It is not a second source.
 
 ## Tests
 

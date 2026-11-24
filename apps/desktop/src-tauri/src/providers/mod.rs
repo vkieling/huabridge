@@ -15,11 +15,16 @@
 //!   uploads send a generated 1-second silence WAV to the simulator.
 //!
 //! The API is unofficial and may change; [`pocketcasts`] documents the source of every field.
+//!
+//! [`youtube`] is the second source. It runs the user's own `yt-dlp` and `ffmpeg`, keeps its audio
+//! in an app-local library, and never opens a watch connection: a library track goes through the
+//! same upload body as a hand-picked file. Its design is `docs/desktop-youtube-source.md`.
 
 pub mod demo;
 pub mod download;
 pub mod pocketcasts;
 pub mod store;
+pub mod youtube;
 
 #[cfg(test)]
 mod tests;

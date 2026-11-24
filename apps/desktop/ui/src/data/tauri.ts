@@ -23,6 +23,7 @@ import type {
   DeviceSummary,
   IsoDate,
   IsoInstant,
+  LibrarySummary,
   MetricId,
   MetricSeries,
   MusicLibrary,
@@ -48,6 +49,11 @@ import type {
   WorkoutDetail,
   WorkoutSample,
   WorkoutSummary,
+  YoutubeDownloadProgress,
+  YoutubeDownloadRequest,
+  YoutubeDownloadResult,
+  YoutubePlaylist,
+  YoutubeToolStatus,
 } from "./types";
 import {
   aggregateMetric,
@@ -390,6 +396,57 @@ export const tauriSource: DataSource = {
     return call(
       commands.deleteMusic(request.trackIds, request.playlistIds, request.confirmed),
     );
+  },
+
+  async youtubeToolStatus(): Promise<YoutubeToolStatus> {
+    return call(commands.youtubeToolStatus());
+  },
+
+  async youtubeAcceptNotice(): Promise<YoutubeToolStatus> {
+    return call(commands.youtubeAcceptNotice());
+  },
+
+  async youtubeResolvePlaylist(url: string): Promise<YoutubePlaylist> {
+    return call(commands.youtubeResolvePlaylist(url));
+  },
+
+  async youtubeDownload(
+    request: YoutubeDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<YoutubeDownloadResult> {
+    const stop = subscribe(events.youtubeDownloadProgress.listen, onProgress);
+    try {
+      return await call(commands.youtubeDownload(request));
+    } finally {
+      stop();
+    }
+  },
+
+  async youtubeCancelDownload(): Promise<void> {
+    await call(commands.youtubeCancelDownload());
+  },
+
+  async libraryTracks(): Promise<LibrarySummary> {
+    return call(commands.libraryTracks());
+  },
+
+  async libraryDelete(ids: string[]): Promise<LibrarySummary> {
+    return call(commands.libraryDelete(ids));
+  },
+
+  async uploadLibraryTrack(
+    id: string,
+    confirmed: boolean,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ): Promise<MusicUploadResult> {
+    const stop = subscribe(events.musicUploadProgress.listen, (progress: WireUploadProgress) =>
+      onProgress(toUploadProgress(progress)),
+    );
+    try {
+      return await call(commands.uploadLibraryTrack(id, confirmed));
+    } finally {
+      stop();
+    }
   },
 
   async traceEvents(afterSeq: number): Promise<TraceEvent[]> {

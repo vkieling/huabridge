@@ -263,6 +263,95 @@ export const commands = {
 	 *  the upload's own failure.
 	 */
 	uploadProviderEpisode: (request: ProviderUploadRequest, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_provider_episode", { request }, options),
+	/**
+	 *  Tool discovery and the one-time notice state. Makes no request and starts no process.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Youtube`] when the notice file cannot be read.
+	 */
+	youtubeToolStatus: (options?: InvokeOptions) => __TAURI_INVOKE<YoutubeToolStatus>("youtube_tool_status", undefined, options),
+	/**
+	 *  Records the one-time YouTube notice and returns the new tool status.
+	 *
+	 *  The notice names YouTube as a third party, says that downloading may be against YouTube's terms
+	 *  of service and that the user is responsible for having the right to the content. The backend
+	 *  refuses every playlist read and download until it is stored, so a UI mistake is not enough.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Youtube`] when the notice file cannot be written.
+	 */
+	youtubeAcceptNotice: (options?: InvokeOptions) => __TAURI_INVOKE<YoutubeToolStatus>("youtube_accept_notice", undefined, options),
+	/**
+	 *  Reads one public playlist with the user's own `yt-dlp`.
+	 *
+	 *  The URL is validated and never passed to the process; the runner receives the playlist id.
+	 *  Demo mode answers from the synthetic fixture and starts no process.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::YoutubeInvalidUrl`] for a non-playlist or non-allow-listed link,
+	 *  [`CommandError::YoutubeNoticeRequired`] before the notice,
+	 *  [`CommandError::YoutubeToolMissing`] when `yt-dlp` or `ffmpeg` is missing, and
+	 *  [`CommandError::Youtube`] for a process or parse failure.
+	 */
+	youtubeResolvePlaylist: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<YoutubePlaylist>("youtube_resolve_playlist", { url }, options),
+	/**
+	 *  Downloads the checked videos into the app-local library, emitting progress per video.
+	 *
+	 *  The command returns when the batch is over, with one result per requested id. It does not touch
+	 *  the watch: a later `upload_library_track` sends the finished files. Only one batch may run; a
+	 *  second is refused until the first finishes or `youtube_cancel_download` stops it.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::YoutubeNoticeRequired`], [`CommandError::YoutubeToolMissing`], the download's
+	 *  own [`CommandError::Youtube`] failures, or the busy/rental refusal when a batch is already
+	 *  running.
+	 */
+	youtubeDownload: (request: YoutubeDownloadRequest, options?: InvokeOptions) => __TAURI_INVOKE<YoutubeDownloadResult>("youtube_download", { request }, options),
+	/**
+	 *  Asks the running download batch to stop.
+	 *
+	 *  # Errors
+	 *
+	 *  Never; a batch that already finished is a no-op.
+	 */
+	youtubeCancelDownload: (options?: InvokeOptions) => __TAURI_INVOKE<null>("youtube_cancel_download", undefined, options),
+	/**
+	 *  The app-local YouTube library, with `onWatch` reconciled against the cached watch list.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Youtube`] when the manifest cannot be read.
+	 */
+	libraryTracks: (options?: InvokeOptions) => __TAURI_INVOKE<LibrarySummary>("library_tracks", undefined, options),
+	/**
+	 *  Deletes library tracks and their files. This never touches the watch.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Youtube`] when the manifest or a file cannot be removed.
+	 */
+	libraryDelete: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibrarySummary>("library_delete", { ids }, options),
+	/**
+	 *  Sends one YouTube library track to the watch through the ordinary music upload.
+	 *
+	 *  This is the same body as Files: the cached `25/04` check, the one watch-operation lease, one
+	 *  Bluetooth connection and the same progress event. A real watch needs `confirmed` from the
+	 *  confirmation dialog; demo mode needs no confirmation. The library row records the watch file
+	 *  name after a successful upload, and a recording failure is logged rather than failing an upload
+	 *  the watch already has.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
+	 *  [`CommandError::UnknownDevice`] when no watch is selected, the watch-operation errors, the
+	 *  watch's own upload errors, or [`CommandError::Youtube`] when the library track or its file is
+	 *  missing.
+	 */
+	uploadLibraryTrack: (id: string, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_library_track", { id, confirmed }, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -286,6 +375,7 @@ export const events = {
 	providerDownloadProgress: makeEvent<ProviderDownloadProgress, ProviderDownloadProgress>("provider-download-progress"),
 	syncProgress: makeEvent<SyncProgress, SyncProgress>("sync-progress"),
 	traceEvent: makeEvent<TraceEvent, TraceEvent>("trace-event"),
+	youtubeDownloadProgress: makeEvent<YoutubeDownloadProgress, YoutubeDownloadProgress>("youtube-download-progress"),
 };
 
 /* Types */
@@ -407,38 +497,46 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The credential file could not be opened. */
-({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
 "UploadConfirmationRequired" |
 /**  The music upload failed. */
-({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A provider network command ran before the one-time notice was accepted. */
 "ProviderConsentRequired" |
 /**  A provider session expired or was refused; the next step is a new sign-in. */
-({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A provider request or download failed. */
-({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+/**  The YouTube source needs a local tool that was not found. */
+({ YoutubeToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never } |
+/**  The pasted link is not a public YouTube or YouTube Music playlist URL. */
+"YoutubeInvalidUrl" |
+/**  A YouTube network command ran before the one-time notice was accepted. */
+"YoutubeNoticeRequired" |
+/**  A YouTube command or the local library failed. */
+({ Youtube: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; YoutubeToolMissing?: never } |
 /**  Deleting music from a real watch needs the explicit confirmation the dialog provides. */
 "MusicDeleteConfirmationRequired" |
 /**  The music delete failed or its selection is unusable. */
-({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
@@ -448,17 +546,17 @@ export type CommandError =
 /**  A music delete is already running. */
 "MusicDeleteAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -760,6 +858,40 @@ export type LastSyncStatus = {
 	 *  the same intermittent link. Old cached runs default to `false`.
 	 */
 	unreachable?: boolean,
+};
+
+/**  Everything the app has downloaded from YouTube. */
+export type LibrarySummary = {
+	/**  Tracks, newest download first. */
+	tracks: LibraryTrack[],
+	/**  Sum of `tracks[].sizeBytes`. */
+	totalBytes: number,
+};
+
+/**  One MP3 in the app-local library (`<app data>/music-library/`). */
+export type LibraryTrack = {
+	/**  YouTube video id; also the file stem `<videoId>.mp3`. */
+	id: string,
+	/**  Stored title (the video title). */
+	title: string,
+	/**  Stored artist (the channel/uploader). */
+	artist: string,
+	/**  Duration in seconds, when known at download time. */
+	durationSeconds: number | null,
+	/**  Actual size of the MP3 on this Mac. */
+	sizeBytes: number,
+	/**  Lower-case audio extension. The YouTube path always writes `mp3`. */
+	format: string,
+	/**  Which front end the playlist came from. */
+	source: YoutubeSourceKind,
+	/**  Playlist title the track was downloaded from, when the caller supplied one. */
+	playlistTitle: string | null,
+	/**  When the download finished, as a local ISO 8601 instant. */
+	downloadedAt: string,
+	/**  Last known state: the track matches a row in the watch's music library. */
+	onWatch: boolean,
+	/**  The name the watch stored the file under (`25/09`, often a UUID on the Fit 4). */
+	watchFile: string | null,
 };
 
 /**
@@ -1204,6 +1336,24 @@ export type SyncTrigger =
 /**  A future scheduled run. */
 "scheduled";
 
+/**
+ *  One local executable the source depends on.
+ *
+ *  `path` is the absolute path that was found. It belongs to this Mac, contains no secret and is
+ *  shown in the panel so a wrong Homebrew prefix is obvious; the diagnostic trace still names only
+ *  the tool and the result, never the path.
+ */
+export type ToolInfo = {
+	/**  The executable exists, is a file and can be started. */
+	found: boolean,
+	/**  Absolute path of the executable, when found. */
+	path: string | null,
+	/**  Version string as the tool printed it (`yt-dlp --version`), when it could be read. */
+	version: string | null,
+	/**  What is wrong and what to do about it, when `found` is false or the version failed. */
+	problem: string | null,
+};
+
 /**  Direction of one trace line. */
 export type TraceDirection =
 /**  Sent to the watch. */
@@ -1428,6 +1578,136 @@ export type WorkoutSummary = {
 	anaerobicTe: number | null,
 	/**  Whether a GPS or PDR track was stored. */
 	hasRoute: boolean,
+};
+
+/**  What happened to one requested video. */
+export type YoutubeDownloadItem = {
+	/**  Video id the result belongs to. */
+	videoId: string,
+	/**  True when the MP3 is in the local library. */
+	ok: boolean,
+	/**  The library row after a successful download. */
+	track: LibraryTrack | null,
+	/**  A message safe to show, for a failed or cancelled item. */
+	error: string | null,
+};
+
+/**
+ *  Progress of one video in a download batch.
+ *
+ *  Emitted as `youtube-download-progress` (tauri-specta event name `youtubeDownloadProgress`).
+ *  It carries the video id, a stage, an optional fraction and byte count, and a short message;
+ *  never the URL, the title or a file path.
+ */
+export type YoutubeDownloadProgress = {
+	/**  Video the event belongs to, so a stale event can be ignored. */
+	videoId: string,
+	/**  What the batch is doing for this video. */
+	stage: YoutubeDownloadStage,
+	/**  0–1 while downloading or converting, when the tool reported enough to compute it. */
+	fraction: number | null,
+	/**  Bytes written for this video so far, when known. */
+	bytes: number | null,
+	/**  A short status or failure sentence; never a URL, title or local path. */
+	message: string | null,
+};
+
+/**  A download batch from the UI. */
+export type YoutubeDownloadRequest = {
+	/**  Video ids the user checked, in listing order. */
+	videoIds: string[],
+	/**  Playlist context, when the selection came from a resolved playlist. */
+	playlist: YoutubePlaylistContext | null,
+};
+
+/**  The result of one download batch. */
+export type YoutubeDownloadResult = {
+	/**  One entry per requested video id, in request order. */
+	items: YoutubeDownloadItem[],
+	/**  True when `youtube_cancel_download` stopped the batch before it finished. */
+	cancelled: boolean,
+};
+
+/**  Stage of one YouTube download, as the progress event reports it. */
+export type YoutubeDownloadStage =
+/**  `yt-dlp` is fetching the audio stream. */
+"downloading" |
+/**  `ffmpeg` is converting to MP3 128 kbps. */
+"converting" |
+/**  The MP3 is in the library. */
+"done" |
+/**  The item failed; `message` says why. */
+"failed";
+
+/**  A public playlist, read with `yt-dlp --flat-playlist -J`. */
+export type YoutubePlaylist = {
+	/**  YouTube playlist id, from the link's `list=` parameter or a `youtu.be` playlist path. */
+	playlistId: string,
+	/**  Playlist title as YouTube reports it. */
+	title: string,
+	/**  Channel or uploader, when reported. */
+	uploader: string | null,
+	/**  Which front end the link named. */
+	source: YoutubeSourceKind,
+	/**  Playable and unavailable entries, in listing order. */
+	items: YoutubePlaylistItem[],
+	/**  Entries the listing marked unavailable; they are not in `items` as selectable rows. */
+	unavailableCount: number,
+};
+
+/**
+ *  Optional playlist context for a download batch.
+ *
+ *  It is display metadata only; it never contains the URL. The library records the title so the
+ *  panel can group downloads, and the source so a YouTube Music download keeps its badge.
+ */
+export type YoutubePlaylistContext = {
+	/**  Playlist id the selection came from (already validated by `youtube_resolve_playlist`). */
+	playlistId: string,
+	/**  Playlist title for the library row. */
+	title: string,
+	/**  Which front end the playlist was read from. */
+	source: YoutubeSourceKind,
+};
+
+/**  One item of a resolved playlist. */
+export type YoutubePlaylistItem = {
+	/**  YouTube video id. It is the library id and the file stem. */
+	videoId: string,
+	/**  Video title as the playlist reports it. */
+	title: string,
+	/**  Channel, uploader or artist. The watch stores this as the track artist. */
+	artist: string,
+	/**  Duration in seconds, when the listing reported one. */
+	durationSeconds: number | null,
+	/**  Size at the fixed 128 kbps MP3 bitrate: `16_000 × duration_seconds` bytes. */
+	estimatedBytes: number | null,
+	/**  The video is already in this app's local library. */
+	inLibrary: boolean,
+	/**  The entry can be downloaded (not a deleted, private or members-only video). */
+	available: boolean,
+};
+
+/**
+ *  Which YouTube front end the link came from.
+ *
+ *  One source covers both: `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be` and
+ *  `music.youtube.com` links all become a [`Self::Youtube`] or [`Self::YoutubeMusic`] playlist.
+ */
+export type YoutubeSourceKind =
+/**  A normal YouTube playlist link. */
+"youtube" |
+/**  A `music.youtube.com` playlist link; the same download path, different display badge. */
+"youtubeMusic";
+
+/**  Tool discovery and the one-time notice, as the source panel sees them. */
+export type YoutubeToolStatus = {
+	/**  The `yt-dlp` used for playlist reads and downloads. */
+	ytDlp: ToolInfo,
+	/**  The `ffmpeg` yt-dlp is told about with `--ffmpeg-location`. */
+	ffmpeg: ToolInfo,
+	/**  The one-time notice about YouTube contact, the terms of service and responsibility. */
+	noticeAccepted: boolean,
 };
 
 /* Tauri Specta runtime */
