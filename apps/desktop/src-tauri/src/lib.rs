@@ -46,6 +46,10 @@ use dto::{
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
 use pair::{PairObserver, pair as run_pair};
+use providers::youtube::{
+    LibrarySummary, Youtube, YoutubeDownloadProgress, YoutubeDownloadRequest,
+    YoutubeDownloadResult, YoutubeDownloads, YoutubePlaylist, YoutubeToolStatus,
+};
 use providers::{
     DOWNLOAD_DIRECTORY, ProviderItem, ProviderKind, ProviderStatus, ProviderUploadRequest,
     Providers, TempDownload, demo as provider_demo, download, episode_file_name, extension_from,
@@ -927,6 +931,226 @@ async fn upload_provider_episode(
     perform_music_upload(state, app, file_name, data, title, artist).await
 }
 
+/* ------------------------------------------------------------------ youtube */
+
+/// The YouTube service for the current app data directory and demo mode.
+///
+/// The demo workspace has its own data directory, so the service is built per command instead of
+/// once at startup. Only the notice file and the process-wide download slot outlive a command.
+fn youtube_for(state: &Arc<AppState>) -> CommandResult<Youtube> {
+    let (library_root, cache_root) = state.with_database(|database| {
+        let root = database.data_dir();
+        Ok((
+            root.join(providers::youtube::LIBRARY_DIRECTORY),
+            root.join(providers::youtube::DOWNLOAD_CACHE_DIRECTORY),
+        ))
+    })?;
+    Ok(Youtube::new(
+        library_root,
+        cache_root,
+        providers::store::ProviderStore::default_youtube(),
+        state.is_demo(),
+    ))
+}
+
+/// Tool discovery and the one-time notice state. Makes no request and starts no process.
+///
+/// # Errors
+///
+/// [`CommandError::Youtube`] when the notice file cannot be read.
+#[tauri::command]
+#[specta::specta]
+fn youtube_tool_status(state: State<'_, Arc<AppState>>) -> CommandResult<YoutubeToolStatus> {
+    let state = shared(&state);
+    Ok(youtube_for(&state)?.status()?)
+}
+
+/// Records the one-time YouTube notice and returns the new tool status.
+///
+/// The notice names YouTube as a third party, says that downloading may be against YouTube's terms
+/// of service and that the user is responsible for having the right to the content. The backend
+/// refuses every playlist read and download until it is stored, so a UI mistake is not enough.
+///
+/// # Errors
+///
+/// [`CommandError::Youtube`] when the notice file cannot be written.
+#[tauri::command]
+#[specta::specta]
+fn youtube_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<YoutubeToolStatus> {
+    let state = shared(&state);
+    Ok(youtube_for(&state)?.accept_notice()?)
+}
+
+/// Reads one public playlist with the user's own `yt-dlp`.
+///
+/// The URL is validated and never passed to the process; the runner receives the playlist id.
+/// Demo mode answers from the synthetic fixture and starts no process.
+///
+/// # Errors
+///
+/// [`CommandError::YoutubeInvalidUrl`] for a non-playlist or non-allow-listed link,
+/// [`CommandError::YoutubeNoticeRequired`] before the notice,
+/// [`CommandError::YoutubeToolMissing`] when `yt-dlp` or `ffmpeg` is missing, and
+/// [`CommandError::Youtube`] for a process or parse failure.
+#[tauri::command]
+#[specta::specta]
+async fn youtube_resolve_playlist(
+    state: State<'_, Arc<AppState>>,
+    url: String,
+) -> CommandResult<YoutubePlaylist> {
+    let state = shared(&state);
+    Ok(youtube_for(&state)?.resolve_playlist(&url).await?)
+}
+
+/// Downloads the checked videos into the app-local library, emitting progress per video.
+///
+/// The command returns when the batch is over, with one result per requested id. It does not touch
+/// the watch: a later `upload_library_track` sends the finished files. Only one batch may run; a
+/// second is refused until the first finishes or `youtube_cancel_download` stops it.
+///
+/// # Errors
+///
+/// [`CommandError::YoutubeNoticeRequired`], [`CommandError::YoutubeToolMissing`], the download's
+/// own [`CommandError::Youtube`] failures, or the busy refusal when a batch is already running.
+#[tauri::command]
+#[specta::specta]
+async fn youtube_download(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    downloads: State<'_, Arc<YoutubeDownloads>>,
+    request: YoutubeDownloadRequest,
+) -> CommandResult<YoutubeDownloadResult> {
+    let state = shared(&state);
+    let youtube = youtube_for(&state)?;
+    let control = Arc::clone(downloads.inner());
+    let _guard = control.begin()?;
+    let result = youtube
+        .download(
+            &request,
+            &control,
+            &mut |progress: YoutubeDownloadProgress| {
+                let _ = progress.emit(&app);
+            },
+        )
+        .await?;
+    Ok(result)
+}
+
+/// Asks the running download batch to stop.
+///
+/// # Errors
+///
+/// Never; a batch that already finished is a no-op.
+#[tauri::command]
+#[specta::specta]
+fn youtube_cancel_download(downloads: State<'_, Arc<YoutubeDownloads>>) -> CommandResult<()> {
+    downloads.cancel();
+    Ok(())
+}
+
+/// The app-local YouTube library, with `onWatch` reconciled against the cached watch list.
+///
+/// # Errors
+///
+/// [`CommandError::Youtube`] when the manifest cannot be read.
+#[tauri::command]
+#[specta::specta]
+fn library_tracks(state: State<'_, Arc<AppState>>) -> CommandResult<LibrarySummary> {
+    let state = shared(&state);
+    let youtube = youtube_for(&state)?;
+    let (address, _) = state.current_device();
+    let watch = if address.is_empty() {
+        None
+    } else {
+        state
+            .cache(&address)
+            .ok()
+            .and_then(|cache| queries::music_library(&cache).ok())
+    };
+    Ok(youtube.library(watch.as_ref())?)
+}
+
+/// Deletes library tracks and their files. This never touches the watch.
+///
+/// # Errors
+///
+/// [`CommandError::Youtube`] when the manifest or a file cannot be removed.
+#[tauri::command]
+#[specta::specta]
+fn library_delete(
+    state: State<'_, Arc<AppState>>,
+    ids: Vec<String>,
+) -> CommandResult<LibrarySummary> {
+    let state = shared(&state);
+    Ok(youtube_for(&state)?.delete(&ids)?)
+}
+
+/// Sends one YouTube library track to the watch through the ordinary music upload.
+///
+/// This is the same body as Files: the cached `25/04` check, the one watch-operation lease, one
+/// Bluetooth connection and the same progress event. A real watch needs `confirmed` from the
+/// confirmation dialog; demo mode needs no confirmation. The library row records the watch file
+/// name after a successful upload, and a recording failure is logged rather than failing an upload
+/// the watch already has.
+///
+/// # Errors
+///
+/// [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
+/// [`CommandError::UnknownDevice`] when no watch is selected, the watch-operation errors, the
+/// watch's own upload errors, or [`CommandError::Youtube`] when the library track or its file is
+/// missing.
+#[tauri::command]
+#[specta::specta]
+async fn upload_library_track(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    id: String,
+    confirmed: bool,
+) -> CommandResult<MusicUploadResult> {
+    let demo = state.is_demo();
+    if !watch_write_confirmed(demo, confirmed) {
+        return Err(CommandError::UploadConfirmationRequired);
+    }
+    let id = id.trim().to_owned();
+    if id.is_empty() {
+        return Err(CommandError::Youtube(
+            "No YouTube library track was named.".to_owned(),
+        ));
+    }
+    let state = shared(&state);
+    let (address, _) = state.current_device();
+    if address.is_empty() {
+        return Err(CommandError::UnknownDevice);
+    }
+    let youtube = youtube_for(&state)?;
+    let prepared = youtube.prepare_upload(&id)?;
+    let cache = state.cache(&address)?;
+    let library = queries::music_library(&cache)?;
+    if let Some(problem) = music_upload_problem(&prepared.file_name, prepared.size_bytes, &library)
+    {
+        return Err(CommandError::Upload(problem));
+    }
+    let data = std::fs::read(&prepared.path).map_err(|_| {
+        CommandError::Youtube("The YouTube track could not be read back on this Mac.".to_owned())
+    })?;
+    let _operation = state.begin_upload()?;
+    let result = perform_music_upload(
+        Arc::clone(&state),
+        app,
+        prepared.file_name,
+        data,
+        prepared.track.title,
+        prepared.track.artist,
+    )
+    .await?;
+    if let Err(error) = youtube.mark_uploaded(&id, &result) {
+        // The watch already stored the file; a manifest write failure must not turn a finished
+        // upload into an error the queue would report as a failed transfer.
+        tracing::warn!(%error, "the YouTube library could not record the upload");
+    }
+    Ok(result)
+}
+
 /// Turns the screen's selection into the ids a delete sends, refusing a snapshot it cannot trust.
 ///
 /// The Music screen disables selection when the snapshot is not from a successful read or is
@@ -1224,6 +1448,14 @@ fn specta_builder() -> Builder<tauri::Wry> {
             provider_new_releases,
             provider_up_next,
             upload_provider_episode,
+            youtube_tool_status,
+            youtube_accept_notice,
+            youtube_resolve_playlist,
+            youtube_download,
+            youtube_cancel_download,
+            library_tracks,
+            library_delete,
+            upload_library_track,
             trace_events,
             pair,
         ])
@@ -1234,6 +1466,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             PairProgress,
             MusicUploadProgress,
             ProviderDownloadProgress,
+            YoutubeDownloadProgress,
         ])
 }
 
@@ -1301,6 +1534,7 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(state)
         .manage(providers)
+        .manage(Arc::new(YoutubeDownloads::new()))
         .invoke_handler(invoke_handler)
         .setup(move |app| {
             builder.mount_events(app);

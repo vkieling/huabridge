@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 pub const PROVIDERS_DIRECTORY: &str = "providers";
 /// The Pocket Casts record's file name.
 pub const POCKET_CASTS_FILE: &str = "pocketcasts.json";
+/// The YouTube record's file name. It holds only the one-time notice flag; no account or cookie.
+pub const YOUTUBE_FILE: &str = "youtube.json";
 /// Environment override, used by tests and by a developer who wants a throwaway store.
 pub const PROVIDERS_DIRECTORY_ENV: &str = "HUAWEI_FIT_PROVIDERS_DIR";
 
@@ -103,6 +105,17 @@ impl ProviderStore {
     pub fn default_pocketcasts() -> Self {
         Self {
             path: default_path(POCKET_CASTS_FILE),
+        }
+    }
+
+    /// The default YouTube notice store, honouring [`PROVIDERS_DIRECTORY_ENV`].
+    ///
+    /// Without that override the path is `<home>/.config/huawei-fit/providers/youtube.json`.
+    /// Only `consent` is ever written: YouTube needs no account, password, cookie or token here.
+    #[must_use]
+    pub fn default_youtube() -> Self {
+        Self {
+            path: default_path(YOUTUBE_FILE),
         }
     }
 

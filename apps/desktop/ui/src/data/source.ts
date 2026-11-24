@@ -17,6 +17,7 @@ import type {
   DeviceSummary,
   IsoDate,
   IsoInstant,
+  LibrarySummary,
   MetricId,
   MetricSeries,
   MusicLibrary,
@@ -41,6 +42,11 @@ import type {
   TraceEvent,
   WorkoutDetail,
   WorkoutSummary,
+  YoutubeDownloadProgress,
+  YoutubeDownloadRequest,
+  YoutubeDownloadResult,
+  YoutubePlaylist,
+  YoutubeToolStatus,
 } from "./types";
 
 export interface DataSource {
@@ -131,6 +137,43 @@ export interface DataSource {
   uploadProviderEpisode(
     request: ProviderUploadRequest,
     onDownloadProgress: (progress: ProviderDownloadProgress) => void,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ): Promise<MusicUploadResult>;
+
+  /* YouTube source (desktop only) */
+  /**
+   * Tool discovery and the one-time notice state. Makes no request and starts no process.
+   * The panel reads this first: a missing `yt-dlp`/`ffmpeg` is a state, not an error.
+   */
+  youtubeToolStatus(): Promise<YoutubeToolStatus>;
+  /** Records the one-time YouTube notice; every playlist read and download refuses before it. */
+  youtubeAcceptNotice(): Promise<YoutubeToolStatus>;
+  /**
+   * Validates and reads one public playlist with the user's own `yt-dlp`.
+   * Private/Liked playlists (cookies) are out of scope.
+   */
+  youtubeResolvePlaylist(url: string): Promise<YoutubePlaylist>;
+  /**
+   * Downloads the checked videos into the app-local library and reports one result per id.
+   * Progress arrives through `onProgress`; the watch is not touched until `uploadLibraryTrack`.
+   */
+  youtubeDownload(
+    request: YoutubeDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<YoutubeDownloadResult>;
+  /** Asks the running batch to stop; a finished batch is a no-op. */
+  youtubeCancelDownload(): Promise<void>;
+  /** The app-local library, with `onWatch` reconciled against the cached watch list. */
+  libraryTracks(): Promise<LibrarySummary>;
+  /** Deletes library tracks and their files. This never touches the watch. */
+  libraryDelete(ids: string[]): Promise<LibrarySummary>;
+  /**
+   * Sends one library track to the watch through the ordinary music upload: one confirmation,
+   * one connection, the same progress event and result as Files.
+   */
+  uploadLibraryTrack(
+    id: string,
+    confirmed: boolean,
     onProgress: (progress: MusicUploadProgress) => void,
   ): Promise<MusicUploadResult>;
 
