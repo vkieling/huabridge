@@ -14,6 +14,7 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 
 import { useAppActions } from "../../app-context";
@@ -25,11 +26,33 @@ import { findMusicSource, MUSIC_SOURCES } from "./sources";
 import type {
   MusicSourceId,
   MusicSourceProps,
+  UploadLibraryTrackFn,
   UploadMusicFn,
   UploadProviderEpisodeFn,
 } from "./sources";
 import { searchWithSource } from "./tab-state";
 import TransferQueue from "./TransferQueue";
+
+/**
+ * Builds YouTube's confirmed library upload.
+ *
+ * It is the same path as Files and Pocket Casts: `withWatchWrite` refreshes every watch-derived
+ * screen after the upload closes its connection, and `onUploaded` records that the On watch
+ * snapshot predates this file. Without the marker a YouTube upload would leave the Music screen
+ * showing the cached list as if it had been read after the write.
+ */
+export function createLibraryUpload(
+  queryClient: QueryClient,
+  onUploaded: () => void,
+): UploadLibraryTrackFn {
+  return async (id, confirmed, onProgress) => {
+    const result = await withWatchWrite(queryClient, () =>
+      dataSource.uploadLibraryTrack(id, confirmed, onProgress),
+    );
+    onUploaded();
+    return result;
+  };
+}
 
 export default function AddMusic({
   library,
@@ -82,6 +105,8 @@ export default function AddMusic({
     return result;
   };
 
+  const uploadLibraryTrack = createLibraryUpload(queryClient, onUploaded);
+
   function selectSource(id: MusicSourceId) {
     setSearch(searchWithSource(search, id), { replace: true });
   }
@@ -92,6 +117,7 @@ export default function AddMusic({
     syncBusy: watchBusy,
     uploadMusic,
     uploadProviderEpisode,
+    uploadLibraryTrack,
     enqueue: (jobs) =>
       musicQueue.enqueue(jobs.map((job) => ({ ...job, scope: uploadScope }))),
   };

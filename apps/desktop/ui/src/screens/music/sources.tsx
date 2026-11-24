@@ -45,6 +45,13 @@ export type UploadProviderEpisodeFn = (
   onProgress: (progress: MusicUploadProgress) => void,
 ) => Promise<MusicUploadResult>;
 
+/** One confirmed track from the YouTube library, through the existing watch upload. */
+export type UploadLibraryTrackFn = (
+  id: string,
+  confirmed: boolean,
+  onProgress: (progress: MusicUploadProgress) => void,
+) => Promise<MusicUploadResult>;
+
 /** What one source panel gets from the Add music tab. */
 export interface MusicSourceProps {
   library: MusicLibrary;
@@ -56,6 +63,8 @@ export interface MusicSourceProps {
   uploadMusic: UploadMusicFn;
   /** Pocket Casts' confirmed path: download, then the same watch upload. */
   uploadProviderEpisode: UploadProviderEpisodeFn;
+  /** YouTube's confirmed path: one library file on the same watch write and upload marker. */
+  uploadLibraryTrack: UploadLibraryTrackFn;
   /** Adds jobs to the shared queue. Nothing runs until the source has confirmation. */
   enqueue: (jobs: TransferJob[]) => void;
 }
