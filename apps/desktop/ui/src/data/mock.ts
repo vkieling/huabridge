@@ -1160,13 +1160,21 @@ class MockDataError extends Error {
 /* ------------------------------------------------------------------ youtube */
 
 /**
- * The YouTube source's screenshot state: `?youtube=notice|missing-yt-dlp|missing-ffmpeg`.
+ * The YouTube source's screenshot state:
+ * `?youtube=notice|missing-yt-dlp|missing-ffmpeg|playlist|downloading|send`.
  *
  * The default is ready: both tools found, the notice accepted, a three-item playlist and a
  * two-track library. `?mock=empty` empties the library and `?mock=error` fails the reads. Only the
  * mock honours this parameter; a Tauri build ignores it.
  */
-type MockYoutubeView = "ready" | "notice" | "missing-yt-dlp" | "missing-ffmpeg";
+type MockYoutubeView =
+  | "ready"
+  | "notice"
+  | "missing-yt-dlp"
+  | "missing-ffmpeg"
+  | "playlist"
+  | "downloading"
+  | "send";
 
 function readYoutubeView(): MockYoutubeView {
   if (typeof window === "undefined") return "ready";
@@ -1175,7 +1183,14 @@ function readYoutubeView(): MockYoutubeView {
   const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
   const fromHash = new URLSearchParams(hashQuery).get("youtube");
   const value = fromHash ?? fromSearch;
-  if (value === "notice" || value === "missing-yt-dlp" || value === "missing-ffmpeg") {
+  if (
+    value === "notice" ||
+    value === "missing-yt-dlp" ||
+    value === "missing-ffmpeg" ||
+    value === "playlist" ||
+    value === "downloading" ||
+    value === "send"
+  ) {
     return value;
   }
   return "ready";
@@ -2045,6 +2060,15 @@ export const mockSource: DataSource = {
       ];
       for (const event of progress) {
         onProgress(event);
+        if (
+          mockYoutubeView === "downloading" &&
+          videoId === request.videoIds[0] &&
+          event.fraction === 0.5
+        ) {
+          // Screenshot state: hold the first item mid-download so the progress bars and Cancel are
+          // visible. Virtual time stops before this timer; the app never takes this branch.
+          await new Promise((resolve) => setTimeout(resolve, 30_000));
+        }
         await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 500 : 90));
       }
       if (!existing) youtubeLibrary = [track, ...youtubeLibrary];

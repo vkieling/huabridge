@@ -34,9 +34,13 @@ const SCREEN_KEYS = [
   keys.device,
   keys.capabilities,
   keys.music,
+  keys.youtubeLibrary,
   keys.syncLog(20),
   keys.syncStatus,
 ] as const;
+
+/** Local YouTube state: a watch read cannot change the tools or the resolved playlist. */
+const YOUTUBE_LOCAL_KEYS = [keys.youtubeToolStatus, keys.youtubePlaylist] as const;
 
 /** Provider keys: Pocket Casts data, not watch data, so a watch read leaves them alone. */
 const PROVIDER_KEYS = [
@@ -50,6 +54,7 @@ function seededClient(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   for (const key of SCREEN_KEYS) client.setQueryData(key, { seeded: true });
   for (const key of PROVIDER_KEYS) client.setQueryData(key, { seeded: true });
+  for (const key of YOUTUBE_LOCAL_KEYS) client.setQueryData(key, { seeded: true });
   for (const key of NOT_WATCH_DATA_KEYS) client.setQueryData(key, { seeded: true });
   return client;
 }
@@ -80,6 +85,16 @@ describe("refreshAfterWatchRead", () => {
     }
   });
 
+  it("invalidates the YouTube library but not the tool status or the resolved playlist", async () => {
+    const client = seededClient();
+
+    await refreshAfterWatchRead(client);
+
+    expect(invalidated(client, keys.youtubeLibrary)).toBe(true);
+    expect(invalidated(client, keys.youtubeToolStatus)).toBe(false);
+    expect(invalidated(client, keys.youtubePlaylist)).toBe(false);
+  });
+
   it("refreshes a key no screen has used yet, so a new screen needs no change here", async () => {
     const client = seededClient();
     const fresh = ["a-screen-added-later", "detail"] as const;
@@ -90,8 +105,14 @@ describe("refreshAfterWatchRead", () => {
     expect(invalidated(client, fresh)).toBe(true);
   });
 
-  it("keeps demo-status, trace and the provider namespace as the only exclusions", () => {
-    expect(NOT_WATCH_DATA_KEYS).toEqual([keys.demo, keys.trace, keys.providers]);
+  it("keeps demo-status, trace, the provider namespace and the local YouTube keys as the only exclusions", () => {
+    expect(NOT_WATCH_DATA_KEYS).toEqual([
+      keys.demo,
+      keys.trace,
+      keys.providers,
+      keys.youtubeToolStatus,
+      keys.youtubePlaylist,
+    ]);
   });
 });
 
