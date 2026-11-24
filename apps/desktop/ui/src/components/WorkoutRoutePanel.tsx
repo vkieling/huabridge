@@ -153,6 +153,7 @@ export function WorkoutRoutePanel({
           <RouteMap
             key={state.retry}
             route={detail.route}
+            splits={detail.splits}
             tileUrl={tilesOn ? prefs.tileUrl : undefined}
             height={MAP_HEIGHT}
             ariaLabel={mapAriaLabel}

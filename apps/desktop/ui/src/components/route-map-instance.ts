@@ -12,11 +12,12 @@
  * textures; several failures with no texture, or no texture within the bounded wait, fall back.
  */
 
-import { Map as MapLibreMap, type StyleSpecification } from "maplibre-gl";
+import { Map as MapLibreMap, Marker, type StyleSpecification } from "maplibre-gl";
 
-import type { GeoPoint } from "../data/types";
+import type { GeoPoint, WorkoutSplit } from "../data/types";
 import { routeBounds } from "../data/derive";
 import { describeTileProvider } from "../lib/map-tiles";
+import { placeSplitsOnRoute, splitMarkerLabel } from "../lib/route-splits";
 import type { MapFailure } from "../lib/route-map-state";
 
 const TILE_SOURCE = "tiles";
@@ -29,10 +30,14 @@ const MAX_TILE_FAILURES_BEFORE_READY = 3;
 export interface RouteMapInstanceOptions {
   container: HTMLElement;
   route: GeoPoint[];
+  /** Kilometre splits drawn as numbered HTML markers; none are created without splits. */
+  splits?: WorkoutSplit[];
   /** Absent or invalid means route-only; no tile source or attribution control is created. */
   tileUrl?: string | null;
   ground: string;
   routeColor: string;
+  /** The light or dark ring under the route, also used for the marker ring and the end dot. */
+  casingColor: string;
   onFailure: (kind: MapFailure) => void;
   /** At least one configured raster tile has a loaded GPU texture. Fired at most once. */
   onTilesReady?: () => void;
@@ -45,15 +50,17 @@ export interface RouteMapInstance {
   zoomOut: () => void;
   fitRoute: () => void;
   /** Recolour the existing style in place so a theme change does not remount the map. */
-  setTheme: (ground: string, routeColor: string) => void;
+  setTheme: (ground: string, routeColor: string, casingColor: string) => void;
 }
 
 export function mountRouteMap({
   container,
   route,
+  splits = [],
   tileUrl,
   ground,
   routeColor,
+  casingColor,
   onFailure,
   onTilesReady,
 }: RouteMapInstanceOptions): RouteMapInstance | null {
@@ -68,11 +75,22 @@ export function mountRouteMap({
   let texturedTiles = 0;
   let tileFailures = 0;
   let readyTimer: ReturnType<typeof setTimeout> | null = null;
+  const splitMarkers: Marker[] = [];
 
   const clearReadyTimer = (): void => {
     if (readyTimer !== null) {
       clearTimeout(readyTimer);
       readyTimer = null;
+    }
+  };
+
+  const removeSplitMarkers = (): void => {
+    for (const marker of splitMarkers.splice(0)) {
+      try {
+        marker.remove();
+      } catch {
+        // A marker whose map is already gone has nothing left to detach.
+      }
     }
   };
 
@@ -132,6 +150,7 @@ export function mountRouteMap({
     if (failureReported || destroyed) return;
     failureReported = true;
     clearReadyTimer();
+    removeSplitMarkers();
     // Hide the canvas immediately so a half-initialised map cannot cover the SVG sketch while
     // React replaces this component.
     container.style.display = "none";
@@ -202,11 +221,18 @@ export function mountRouteMap({
       },
     });
     instance.addLayer({
+      id: "route-casing",
+      type: "line",
+      source: "route",
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": casingColor, "line-width": 5.5 },
+    });
+    instance.addLayer({
       id: "route-line",
       type: "line",
       source: "route",
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": routeColor, "line-width": 2.5 },
+      paint: { "line-color": routeColor, "line-width": 3.5 },
     });
     instance.addSource("route-ends", {
       type: "geojson",
@@ -231,19 +257,43 @@ export function mountRouteMap({
       type: "circle",
       source: "route-ends",
       paint: {
-        "circle-radius": 4,
-        "circle-color": ["match", ["get", "kind"], "start", routeColor, "#ffffff"],
+        "circle-radius": 4.5,
+        "circle-color": ["match", ["get", "kind"], "start", routeColor, casingColor],
         "circle-stroke-color": routeColor,
-        "circle-stroke-width": 1.5,
+        "circle-stroke-width": 2,
       },
     });
+    addSplitMarkers();
     fitRoute();
   });
+
+  function addSplitMarkers(): void {
+    const document = container.ownerDocument;
+    if (!document || splits.length === 0) return;
+    const markers = placeSplitsOnRoute(route, splits);
+    for (const position of markers) {
+      const element = document.createElement("div");
+      element.className = "route-split-marker";
+      element.textContent = String(position.index);
+      element.setAttribute("role", "img");
+      const label = splitMarkerLabel(position);
+      element.setAttribute("aria-label", label);
+      try {
+        const marker = new Marker({ element, anchor: "center" })
+          .setLngLat([position.lon, position.lat])
+          .addTo(instance);
+        splitMarkers.push(marker);
+      } catch {
+        // A marker that cannot be attached must not take the route line down with it.
+      }
+    }
+  }
 
   return {
     destroy: () => {
       destroyed = true;
       clearReadyTimer();
+      removeSplitMarkers();
       instance.off("data", handleData);
       instance.off("error", handleError);
       instance.remove();
@@ -258,10 +308,13 @@ export function mountRouteMap({
       if (!failureReported && !destroyed) instance.zoomOut();
     },
     fitRoute,
-    setTheme: (nextGround, nextRouteColor) => {
+    setTheme: (nextGround, nextRouteColor, nextCasingColor) => {
       if (failureReported || destroyed) return;
       try {
         instance.setPaintProperty("ground", "background-color", nextGround);
+        if (instance.getLayer("route-casing")) {
+          instance.setPaintProperty("route-casing", "line-color", nextCasingColor);
+        }
         if (instance.getLayer("route-line")) instance.setPaintProperty("route-line", "line-color", nextRouteColor);
         if (instance.getLayer("route-ends")) {
           instance.setPaintProperty("route-ends", "circle-stroke-color", nextRouteColor);
@@ -270,9 +323,11 @@ export function mountRouteMap({
             ["get", "kind"],
             "start",
             nextRouteColor,
-            "#ffffff",
+            nextCasingColor,
           ]);
         }
+        // Split markers are HTML with class-based CSS variables, so a theme change needs no
+        // marker rewrite: no marker is removed, recreated or remounted here.
       } catch {
         // A map between style chunks can reject a paint update; the next theme change retries.
       }
