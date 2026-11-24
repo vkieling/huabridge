@@ -544,13 +544,14 @@ function ProviderBrowser({
                             checked={activeIds.includes(item.id)}
                             disabled={disabled}
                             aria-label={`Select ${item.title}`}
-                            onChange={(event) =>
+                            onChange={(event) => {
+                              setScreenshotDismissed(true);
                               setSelected((current) =>
                                 event.target.checked
                                   ? [...current, item.id]
                                   : current.filter((id) => id !== item.id),
-                              )
-                            }
+                              );
+                            }}
                           />
                           <span>
                             <span className="list-title" style={{ display: "block" }}>

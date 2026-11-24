@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 
 use super::demo;
 use super::download::download_cap;
-use super::pocketcasts::PocketCastsClient;
+use super::pocketcasts::{PocketCastsClient, PocketCastsError};
 use super::store::ProviderStore;
 use super::{POCKET_CASTS_ID, ProviderError, Providers, TempDownload, episode_file_name};
 use crate::error::CommandError;
@@ -24,6 +24,8 @@ struct Route {
     status: u16,
     body: Vec<u8>,
     delay: Duration,
+    /// When false the mock omits `Content-Length`, like a chunked publisher response.
+    content_length: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,17 +64,28 @@ async fn mock_server(routes: Vec<Route>) -> MockServer {
                 let route = routes
                     .iter()
                     .find(|route| route.method == request.method && route.path == request.path);
-                let (status, body, delay) = route
-                    .map_or((404, b"{}".to_vec(), Duration::ZERO), |route| {
-                        (route.status, route.body.clone(), route.delay)
+                let (status, body, delay, content_length) =
+                    route.map_or((404, b"{}".to_vec(), Duration::ZERO, true), |route| {
+                        (
+                            route.status,
+                            route.body.clone(),
+                            route.delay,
+                            route.content_length,
+                        )
                     });
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
                 }
-                let head = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
+                let head = if content_length {
+                    format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                    )
+                };
                 let _ = socket.write_all(head.as_bytes()).await;
                 let _ = socket.write_all(&body).await;
                 let _ = socket.shutdown().await;
@@ -149,6 +162,7 @@ fn json_route(method: &'static str, path: &str, body: &str) -> Route {
         status: 200,
         body: body.as_bytes().to_vec(),
         delay: Duration::ZERO,
+        content_length: true,
     }
 }
 
@@ -159,6 +173,7 @@ fn status_route(method: &'static str, path: &str, status: u16) -> Route {
         status,
         body: b"{}".to_vec(),
         delay: Duration::ZERO,
+        content_length: true,
     }
 }
 
@@ -228,6 +243,25 @@ async fn a_rejected_login_is_a_clear_error_and_stores_nothing() {
         .await
         .expect_err("rejected");
     assert!(matches!(error, ProviderError::Rejected));
+    assert_eq!(providers.store().token().expect("token"), None);
+}
+
+#[tokio::test]
+async fn a_malformed_login_response_is_a_readable_error_without_a_body() {
+    let server = mock_server(vec![json_route("POST", "/user/login", "not json")]).await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+
+    let error = providers
+        .sign_in("demo@example.test", "password-example")
+        .await
+        .expect_err("malformed");
+    assert!(matches!(error, ProviderError::Api(PocketCastsError::Json)));
+    assert_eq!(
+        error.to_string(),
+        "Pocket Casts returned a response this app could not read."
+    );
     assert_eq!(providers.store().token().expect("token"), None);
 }
 
@@ -355,6 +389,8 @@ async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
         status: 200,
         body: vec![b'a'; 2_000],
         delay: Duration::ZERO,
+        // No Content-Length: the cap has to stop the stream mid-write.
+        content_length: false,
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
@@ -403,6 +439,7 @@ async fn an_empty_download_is_a_failure_and_removes_the_file() {
         status: 200,
         body: Vec::new(),
         delay: Duration::ZERO,
+        content_length: true,
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
@@ -448,6 +485,7 @@ async fn the_upload_lease_covers_the_download_window() {
         status: 200,
         body: vec![b'a'; 64],
         delay: Duration::from_millis(150),
+        content_length: true,
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
