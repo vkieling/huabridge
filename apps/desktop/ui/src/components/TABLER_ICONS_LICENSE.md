@@ -3,8 +3,8 @@
 `WorkoutKindIcon.tsx` vendors the `<path>` geometry of the following icons from
 [Tabler Icons](https://tabler.io/icons) v3.52.0, outline set:
 
-`activity`, `barbell`, `bike`, `flame`, `kayak`, `mountain`, `pool`, `run`, `stretching-2`,
-`swimming`, `treadmill`, `trekking`, `walk`, `yoga`.
+`activity`, `barbell`, `bike`, `flame`, `kayak`, `mountain`, `pool`, `pray`, `run`,
+`stretching-2`, `swimming`, `treadmill`, `trekking`, `walk`.
 
 The SVG wrapper and stroke attributes are local to this project. No npm package is installed.
 

@@ -159,13 +159,11 @@ const SHAPES: Record<SportSymbol, ReactNode> = {
       <path d="M22 12h-1" />
     </>
   ),
-  // tabler: yoga
+  // tabler: pray (seated with hands together; distinct from the striding run/walk outlines)
   yoga: (
     <>
-      <path d="M4 20h4l1.5 -3" />
-      <path d="M17 20l-1 -5h-5l1 -7" />
-      <path d="M4 10l4 -1l4 -1l4 1.5l4 1.5" />
-      <path d="M10.007 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" />
+      <path d="M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
+      <path d="M7 20h8l-4 -4v-7l4 3l2 -2" />
     </>
   ),
   // tabler: flame
