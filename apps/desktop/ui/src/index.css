@@ -2195,6 +2195,31 @@ select.input {
   padding-inline: 8px;
 }
 
+/* MapLibre's attribution strip is translucent white by default and inherits the page text colour.
+   In the dark theme that made light text sit on a light strip, nearly unreadable, and OSM requires
+   visible attribution. Give the control an opaque app surface and token colours, scoped to the
+   route map; `attributionControl: { compact: false }` keeps it uncollapsed. */
+.map .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.map .maplibregl-ctrl-attrib a {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+.map .maplibregl-ctrl-attrib a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 .map-legend {
   position: absolute;
   left: 12px;

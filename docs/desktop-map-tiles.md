@@ -104,6 +104,10 @@ is not readiness; the panel switches to "tiles on" only after a texture exists.
 - Attribution is never collapsed: MapLibre's attribution control is created with
   `compact: false`, and the warning/active note names the provider before and after opt-in. This
   matches the OSM policy requirement not to hide attribution behind a toggle.
+- The control is themed from app tokens rather than MapLibre's translucent white strip: an opaque
+  `--surface` background, `--muted` text and `--accent-ink` links in both themes. That keeps the
+  attribution readable in the dark theme (light text on the dark surface) and leaves the page's
+  own text colour out of the map's controls.
 - External links are ordinary anchors with the correct `href`, `target="_blank"` and
   `rel="noopener noreferrer"`; the URL is also in the link title. There is no injected
   `window.open` handler or click interception. The Tauri shell has no opener plugin, so whether a

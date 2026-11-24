@@ -24,6 +24,27 @@ function declarations(selector: string): string {
   return match?.[1] ?? "";
 }
 
+/** A six-digit hex token from a rule block. */
+function token(block: string, name: string): string {
+  const match = new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(block);
+  expect(match, `--${name} token`).not.toBeNull();
+  return match?.[1] ?? "#000000";
+}
+
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((index) => {
+    const value = Number.parseInt(hex.slice(index, index + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrast(first: string, second: string): number {
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 describe("route map tokens", () => {
   it("keeps the map magenta separate from the chart teal, light and dark", () => {
     const light = declarations(":root");
@@ -45,6 +66,23 @@ describe("route map tokens", () => {
     expect(marker).toMatch(/border:\s*2px solid var\(--map-route-casing\)/);
     expect(marker).toMatch(/pointer-events:\s*none/);
     expect(marker).toMatch(/width:\s*18px/);
+  });
+
+  it("themes MapLibre's attribution with app tokens at >=4.5:1 in both themes", () => {
+    const attribution = declarations(".map .maplibregl-ctrl.maplibregl-ctrl-attrib");
+    const link = declarations(".map .maplibregl-ctrl-attrib a");
+    const light = declarations(":root");
+    const dark = declarations(':root[data-theme="dark"]');
+
+    expect(attribution).toMatch(/background:\s*var\(--surface\)/);
+    expect(attribution).toMatch(/color:\s*var\(--muted\)/);
+    expect(link).toMatch(/color:\s*var\(--accent-ink\)/);
+
+    for (const block of [light, dark]) {
+      const surface = token(block, "surface");
+      expect(contrast(token(block, "muted"), surface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(token(block, "accent-ink"), surface)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 

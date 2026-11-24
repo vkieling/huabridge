@@ -278,7 +278,6 @@ export function mountRouteMap({
       element.setAttribute("role", "img");
       const label = splitMarkerLabel(position);
       element.setAttribute("aria-label", label);
-      element.title = label;
       try {
         const marker = new Marker({ element, anchor: "center" })
           .setLngLat([position.lon, position.lat])

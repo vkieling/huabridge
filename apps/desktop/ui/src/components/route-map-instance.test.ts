@@ -446,6 +446,9 @@ describe("route colour and split markers", () => {
     expect(marker.element.className).toBe("route-split-marker");
     expect(marker.element.getAttribute("role")).toBe("img");
     expect(marker.element.getAttribute("aria-label")).toBe("Split 1, km 1");
+    // The marker is pointer-events: none, so a title tooltip would be unreachable.
+    expect(marker.element.title).toBe("");
+    expect(marker.element.getAttribute("title")).toBeNull();
     expect(marker.lngLat).toEqual([0.02, 0.01]);
   });
 
