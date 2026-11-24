@@ -1,9 +1,10 @@
 /**
- * The Watch settings screen: the read-only values from the last sync, plus the Music link.
+ * The Watch settings screen: the read-only values from the last sync.
  *
- * The app's own preferences moved to App settings, so this test also keeps them off this screen.
- * The component is rendered to static markup; the screens' state paths are covered by their own
- * modules and the router test mounts the real route table.
+ * Every control is disabled and announces that itself, so the screen carries no visible read-only
+ * notice. The app's own preferences moved to App settings, so this test also keeps them off this
+ * screen. The component is rendered to static markup; the screens' state paths are covered by their
+ * own modules and the router test mounts the real route table.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -71,18 +72,19 @@ function render(device?: DeviceInfo): string {
 }
 
 describe("Watch settings", () => {
-  it("explains the read-only scope once and links to Music", () => {
+  it("keeps the subtitle and no read-only notice", () => {
     const markup = render(DEVICE);
 
     expect(markup).toContain("View the settings from your last sync.");
-    expect(markup).toContain("These settings are read-only.");
-    expect(markup).toContain('href="/music"');
+    expect(markup).not.toContain("These settings are read-only.");
+    expect(markup).not.toContain("settings-note");
+    expect(markup).not.toContain('href="/music"');
   });
 
-  it("states read-only once instead of on every group and field", () => {
+  it("prints no read-only copy since every control already says it is unavailable", () => {
     const markup = render(DEVICE_WITH_SWITCH);
 
-    expect(markup.match(/read-only/gi)).toHaveLength(1);
+    expect(markup).not.toMatch(/read-only/i);
     expect(markup).not.toContain("(read-only)");
     expect(markup).not.toContain("settings-write-note");
   });
@@ -100,7 +102,6 @@ describe("Watch settings", () => {
     const markup = render({ ...DEVICE, settings: [] });
 
     expect(markup).toContain("No settings were readable");
-    expect(markup).toContain('href="/music"');
   });
 
   it("leaves app preferences on App settings", () => {

@@ -439,11 +439,6 @@ export default function AppShell() {
               </Link>
             ) : null}
             <WatchIdentity link={link} now={now} sync={shellSyncStatus} />
-            <p className="sidebar-note">
-              {demoOn
-                ? "Synthetic data from the simulator · no watch is contacted."
-                : "Live watch · reads data; music upload is the only write, and it always asks first."}
-            </p>
           </div>
         </aside>
 

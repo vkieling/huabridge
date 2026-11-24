@@ -56,17 +56,17 @@ describe("AppShell demo indicator", () => {
     expect(markup).toContain("Demo data");
     expect(markup).toContain('href="/app-settings"');
     expect(markup).toContain("open App settings to switch back");
-    expect(markup).toContain("Synthetic data from the simulator");
+    expect(markup).not.toContain("Synthetic data from the simulator");
+    expect(markup).not.toContain("sidebar-note");
   });
 
-  it("shows no demo pill when live", () => {
+  it("shows no demo pill and no sidebar note when live", () => {
     const markup = render(LIVE);
 
     expect(markup).not.toContain("Demo data");
     expect(markup).not.toContain("Synthetic data from the simulator");
-    expect(markup).toContain(
-      "Live watch · reads data; music upload is the only write, and it always asks first.",
-    );
+    expect(markup).not.toContain("sidebar-note");
+    expect(markup).not.toContain("music upload is the only write");
   });
 });
 
