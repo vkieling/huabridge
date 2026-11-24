@@ -1128,7 +1128,6 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(1_024)).expect("fixture");
 
     let output = command(&home)
-        .env("HUAWEI_FIT_TRACE", "1")
         .env("HUAWEI_FIT_UPLOAD_TIMING", "1")
         .args([
             "music",
@@ -1180,14 +1179,22 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     assert!(!summary.contains("glass_harbour"), "{summary}");
     assert!(!summary.contains(ACCOUNT), "{summary}");
     assert!(!summary.contains(ADDRESS), "{summary}");
-    // The simulator helper sends no timing fields: the transport must stay quiet and compatible.
+    // Timing-only must not install the per-frame wire trace that would perturb the IPC cost.
     assert!(
-        !stderr.contains("helper write timing"),
-        "a helper without timing must not produce a helper summary: {stderr}"
+        !stderr.contains("huawei frame"),
+        "timing-only must not print per-frame trace: {stderr}"
+    );
+    assert!(!stderr.contains("gb-init"), "{stderr}");
+    assert!(!stderr.contains("connect stage"), "{stderr}");
+    // The simulator transport does not report helper write samples; no all-write line is expected.
+    assert!(
+        !stderr.contains("helper_samples="),
+        "no helper metrics means no all-write summary: {stderr}"
     );
     // The summary is gated: the same upload without the switch has no such line.
     let plain = command(&home)
-        .env("HUAWEI_FIT_TRACE", "1")
+        .env_remove("HUAWEI_FIT_UPLOAD_TIMING")
+        .env_remove("HUAWEI_FIT_TRACE")
         .args([
             "music",
             "upload",
@@ -1203,6 +1210,10 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     assert!(
         !plain_stderr.contains("upload timing "),
         "timing must be opt-in: {plain_stderr}"
+    );
+    assert!(
+        !plain_stderr.contains("huawei frame"),
+        "a normal run stays quiet: {plain_stderr}"
     );
 }
 
@@ -1232,6 +1243,10 @@ fn music_upload_traces_every_frame_without_identifiers() {
     assert!(stderr.contains("command=5"), "{stderr}");
     assert!(stderr.contains("command=6"), "{stderr}");
     assert!(stderr.contains("service=40"), "{stderr}");
+    assert!(
+        !stderr.contains("upload timing "),
+        "the wire trace alone must not turn on the timing summary: {stderr}"
+    );
     assert!(!stderr.contains(ACCOUNT), "{stderr}");
     assert!(!stderr.contains(ADDRESS), "{stderr}");
 }

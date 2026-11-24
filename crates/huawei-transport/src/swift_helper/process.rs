@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -177,12 +177,14 @@ struct Client {
 /// Bounded aggregate of the optional helper write timings for one connection.
 ///
 /// The helper attaches [`WriteTiming`] to a successful `write` result only when
-/// `HUAWEI_FIT_UPLOAD_TIMING=1` is set in its environment. This client keeps the sums and the
-/// maximum and logs them once when the channel closes, so a per-fragment trace stays quiet.
+/// `HUAWEI_FIT_UPLOAD_TIMING=1` is set in its environment. This covers **every successful write**
+/// on the connection (auth, setup, data and metadata), not just `28/06`; the Rust side records the
+/// same all-write scope in [`RustWriteAwaitTotals`]. This client keeps the sums and the maximum and
+/// logs them once when the channel closes, so a per-fragment trace stays quiet.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct WriteTimingTotals {
-    /// Write results that carried timing.
-    frames: u64,
+    /// Successful write results that carried timing (one sample per write).
+    samples: u64,
     /// Sum of the helper's handling-to-completion durations, in microseconds.
     command_us: u64,
     /// Longest single handling-to-completion duration, in microseconds.
@@ -199,7 +201,7 @@ impl WriteTimingTotals {
         if timing.is_empty() {
             return;
         }
-        self.frames = self.frames.saturating_add(1);
+        self.samples = self.samples.saturating_add(1);
         if let Some(command) = timing.command_us {
             self.command_us = self.command_us.saturating_add(command);
             self.command_max_us = self.command_max_us.max(command);
@@ -218,6 +220,40 @@ impl WriteTimingTotals {
         {
             micros as f64 / 1_000.0
         }
+    }
+}
+
+/// All-write Rust await totals for one transport, matching the helper's all-write scope.
+///
+/// One sample is one [`Transport::write`] call, whether it succeeded or failed. The successful
+/// total is the one comparable with the helper's successful-write `command_us`/`fragment_us`
+/// samples; failed writes never carry helper timings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct RustWriteAwaitTotals {
+    /// Every `write` call made through this transport.
+    writes: u64,
+    /// Calls whose helper result was `ok: true`.
+    ok: u64,
+    /// Calls that failed or timed out; never part of `ok_total_us`.
+    failed: u64,
+    /// Sum of the successful `write` awaits, in microseconds.
+    ok_total_us: u64,
+    /// Longest successful `write` await, in microseconds.
+    ok_max_us: u64,
+}
+
+impl RustWriteAwaitTotals {
+    /// Adds one finished write await.
+    fn record(&mut self, elapsed: Duration, ok: bool) {
+        self.writes = self.writes.saturating_add(1);
+        if !ok {
+            self.failed = self.failed.saturating_add(1);
+            return;
+        }
+        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        self.ok = self.ok.saturating_add(1);
+        self.ok_total_us = self.ok_total_us.saturating_add(micros);
+        self.ok_max_us = self.ok_max_us.max(micros);
     }
 }
 
@@ -416,7 +452,9 @@ fn handle_line(client: &Client, line: &str) -> Result<(), TransportError> {
             }
         }
         Event::Result(result) => {
-            if let Some(timing) = result.timing {
+            if result.ok
+                && let Some(timing) = result.timing
+            {
                 client.record_write_timing(&timing);
             }
             if let Some(sender) = lock(&client.pending).remove(&result.id) {
@@ -741,6 +779,10 @@ pub struct SwiftHelperTransport {
     closed: Option<oneshot::Receiver<()>>,
     mtu: u16,
     closed_locally: bool,
+    /// Opt-in: record the Rust await of every `write` so it matches the helper's all-write scope.
+    timing_enabled: bool,
+    /// All-write Rust await totals, bounded to counts and sums.
+    rust_write_await: RustWriteAwaitTotals,
 }
 
 impl SwiftHelperTransport {
@@ -816,6 +858,8 @@ impl SwiftHelperTransport {
             closed: Some(closed_receiver),
             mtu,
             closed_locally: false,
+            timing_enabled: protocol::upload_timing_enabled(),
+            rust_write_await: RustWriteAwaitTotals::default(),
         })
     }
 
@@ -831,7 +875,9 @@ impl Transport for SwiftHelperTransport {
             return Err(TransportError::Closed);
         }
         debug!(bytes = bytes.len(), "helper write");
-        self.client
+        let started = self.timing_enabled.then(Instant::now);
+        let result = self
+            .client
             .request(
                 RequestKind::Write {
                     bytes: Payload::new(bytes.to_vec()),
@@ -839,8 +885,12 @@ impl Transport for SwiftHelperTransport {
                 },
                 DEFAULT_RESULT_TIMEOUT,
             )
-            .await
-            .map(|_| debug!("helper write acknowledged"))
+            .await;
+        if let Some(started) = started {
+            self.rust_write_await
+                .record(started.elapsed(), result.is_ok());
+        }
+        result.map(|_| debug!("helper write acknowledged"))
     }
 
     async fn read(&mut self) -> Option<Vec<u8>> {
@@ -862,18 +912,26 @@ impl Transport for SwiftHelperTransport {
         if let Some(closed) = self.closed.take() {
             let _ = tokio::time::timeout(CLOSE_EVENT_TIMEOUT, closed).await;
         }
-        let timing = self.client.write_timing_totals();
-        if timing.frames > 0 {
-            // Durations and counts only: the matching session summary says how much of the data
-            // phase was the Rust `channel.send` await. Subtract the two durations to see the
-            // encode/seal, pipe and helper-dispatch share.
+        if self.timing_enabled {
+            // Both sides cover ALL successful writes on this connection: auth, upload setup, every
+            // `28/06` frame and metadata. This is deliberately not matched to the session summary's
+            // `chunk_send_total`, which covers `28/06` only. Compare `rust_ok_await_total_ms` with
+            // `helper_command_total_ms`; the sample counts show whether either side skipped writes.
+            let helper = self.client.write_timing_totals();
+            let rust = self.rust_write_await;
             debug!(
-                frames = timing.frames,
-                command_ms = WriteTimingTotals::millis(timing.command_us),
-                command_max_ms = WriteTimingTotals::millis(timing.command_max_us),
-                fragment_ms = WriteTimingTotals::millis(timing.fragment_us),
-                fragments = timing.fragments,
-                "helper write timing"
+                target: protocol::UPLOAD_TIMING_TARGET,
+                helper_samples = helper.samples,
+                helper_command_total_ms = WriteTimingTotals::millis(helper.command_us),
+                helper_command_max_ms = WriteTimingTotals::millis(helper.command_max_us),
+                helper_fragment_total_ms = WriteTimingTotals::millis(helper.fragment_us),
+                helper_fragments = helper.fragments,
+                rust_writes = rust.writes,
+                rust_ok = rust.ok,
+                rust_failed = rust.failed,
+                rust_ok_await_total_ms = WriteTimingTotals::millis(rust.ok_total_us),
+                rust_ok_await_max_ms = WriteTimingTotals::millis(rust.ok_max_us),
+                "write timing"
             );
         }
         // One helper serves one area. The child must not outlive its channel: a helper left running
@@ -1167,7 +1225,7 @@ mod tests {
         assert_eq!(
             totals,
             WriteTimingTotals {
-                frames: 2,
+                samples: 2,
                 command_us: 2_000,
                 command_max_us: 1_500,
                 fragment_us: 1_600,
@@ -1177,6 +1235,26 @@ mod tests {
         // The summary is a single line of durations and counts; no payload or name is carried.
         assert!((WriteTimingTotals::millis(totals.command_us) - 2.0).abs() < f64::EPSILON);
         assert!((WriteTimingTotals::millis(totals.fragment_us) - 1.6).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn rust_write_awaits_keep_successes_separate_from_failures() {
+        let mut totals = RustWriteAwaitTotals::default();
+        totals.record(Duration::from_micros(1_500), true);
+        totals.record(Duration::from_micros(500), true);
+        totals.record(Duration::from_micros(900), false);
+        assert_eq!(
+            totals,
+            RustWriteAwaitTotals {
+                writes: 3,
+                ok: 2,
+                failed: 1,
+                ok_total_us: 2_000,
+                ok_max_us: 1_500,
+            }
+        );
+        // The successful total is the only value comparable with helper command samples.
+        assert!((WriteTimingTotals::millis(totals.ok_total_us) - 2.0).abs() < f64::EPSILON);
     }
 
     fn device(address: &str, name: Option<&str>, kind: DeviceKind) -> DeviceRef {

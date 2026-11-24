@@ -121,19 +121,16 @@ pub const MAX_UPLOAD_STALL: Duration = Duration::from_secs(20);
 
 /// Environment variable that turns on the bounded upload timing summary.
 ///
-/// Diagnostic only: read once per upload, only the literal value `1` turns it on, and the summary
-/// goes through the redacted trace (so it needs `HUAWEI_FIT_TRACE=1` to be visible). It changes no
-/// command, deadline, frame or byte; it only records durations and counts.
-pub const UPLOAD_TIMING_ENV: &str = "HUAWEI_FIT_UPLOAD_TIMING";
-
-/// True when the timing environment value is the literal `1`.
-fn timing_requested(raw: Option<&str>) -> bool {
-    raw.is_some_and(|value| value.trim() == "1")
-}
+/// Diagnostic only: read once per upload, only the literal value `1` turns it on. The summary uses
+/// [`UPLOAD_TIMING_TARGET`], a dedicated target the CLI installs for a timing-only run, so it does
+/// not require the per-frame `HUAWEI_FIT_TRACE=1` output. It changes no command, deadline, frame or
+/// byte; it only records durations and counts.
+pub use huawei_transport::swift_helper::protocol::{UPLOAD_TIMING_ENV, UPLOAD_TIMING_TARGET};
 
 /// Reads [`UPLOAD_TIMING_ENV`] once for one upload.
-fn upload_timing_enabled() -> bool {
-    timing_requested(std::env::var(UPLOAD_TIMING_ENV).ok().as_deref())
+#[must_use]
+pub fn upload_timing_enabled() -> bool {
+    huawei_transport::swift_helper::protocol::upload_timing_enabled()
 }
 
 /// Bounded, per-connection accounting for the opt-in `HUAWEI_FIT_UPLOAD_TIMING=1` summary.
@@ -286,7 +283,7 @@ impl UploadTiming {
         if self.ended.is_none() {
             self.ended = Some(Instant::now());
         }
-        tracing::debug!("{}", self.summary());
+        tracing::debug!(target: UPLOAD_TIMING_TARGET, "{}", self.summary());
     }
 
     /// The privacy-safe summary: durations, counts and sizes, never a name, id or payload.
@@ -2036,6 +2033,7 @@ mod tests {
 
     #[test]
     fn the_upload_timing_switch_is_the_literal_one_only() {
+        use huawei_transport::swift_helper::protocol::timing_requested;
         assert!(timing_requested(Some("1")));
         assert!(timing_requested(Some(" 1 ")));
         assert!(!timing_requested(None));
@@ -2044,6 +2042,7 @@ mod tests {
         assert!(!timing_requested(Some("true")));
         assert!(!timing_requested(Some("2")));
         assert_eq!(UPLOAD_TIMING_ENV, "HUAWEI_FIT_UPLOAD_TIMING");
+        assert_eq!(UPLOAD_TIMING_TARGET, "huawei_upload_timing");
     }
 
     /// The summary's buckets add up to the measured phase, and the residual is explicit.

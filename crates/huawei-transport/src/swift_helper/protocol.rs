@@ -21,6 +21,31 @@ use thiserror::Error;
 /// Protocol version this client speaks. The helper's `hello` must match it.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Environment variable that turns on the opt-in write and upload timing summaries.
+///
+/// Read once when a helper transport opens and once per upload. It does not change the protocol,
+/// the write deadline or any command; it only makes both sides record durations and counts.
+pub const UPLOAD_TIMING_ENV: &str = "HUAWEI_FIT_UPLOAD_TIMING";
+
+/// Dedicated tracing target for the timing summaries.
+///
+/// The CLI installs only this target for a timing-only run, so the ordinary per-frame wire trace
+/// (`huawei_proto::trace`, `huawei_session::*`, `huawei_transport::swift_helper`) stays off and the
+/// stdio/IPC cost being measured is not perturbed.
+pub const UPLOAD_TIMING_TARGET: &str = "huawei_upload_timing";
+
+/// True when the timing environment value is the literal `1`.
+#[must_use]
+pub fn timing_requested(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| value.trim() == "1")
+}
+
+/// Reads [`UPLOAD_TIMING_ENV`] once.
+#[must_use]
+pub fn upload_timing_enabled() -> bool {
+    timing_requested(std::env::var(UPLOAD_TIMING_ENV).ok().as_deref())
+}
+
 /// Canonical Huawei RFCOMM service UUID used when `open` does not name another one.
 pub const HUAWEI_SERVICE_UUID: &str = "82FF3820-8411-400C-B85A-55BDB32CF060";
 
@@ -801,6 +826,17 @@ mod tests {
             }
             .is_empty()
         );
+    }
+
+    #[test]
+    fn the_timing_switch_and_its_dedicated_target_are_stable() {
+        assert_eq!(UPLOAD_TIMING_ENV, "HUAWEI_FIT_UPLOAD_TIMING");
+        assert_eq!(UPLOAD_TIMING_TARGET, "huawei_upload_timing");
+        assert!(timing_requested(Some("1")));
+        assert!(timing_requested(Some(" 1 ")));
+        assert!(!timing_requested(None));
+        assert!(!timing_requested(Some("0")));
+        assert!(!timing_requested(Some("true")));
     }
 
     #[test]

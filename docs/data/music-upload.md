@@ -502,15 +502,21 @@ connection into measured buckets without changing any command, deadline, frame, 
 behaviour. It is diagnostic only, read once per upload, and only the literal value `1` turns it on.
 There is no per-frame output and no query to the watch.
 
-Run it with the bundled CLI and the redacted trace (the summary is a debug line, so it needs the
-trace writer):
+Run it with the bundled CLI (the `--device` address is still required for a live upload):
 
 ```sh
-HUAWEI_FIT_UPLOAD_TIMING=1 HUAWEI_FIT_TRACE=1 \
-  target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+HUAWEI_FIT_UPLOAD_TIMING=1 \
+  target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> \
+  --device <ADDRESS> --confirm-upload
 ```
 
-The one summary line is:
+Timing-only output uses the dedicated `huawei_upload_timing` tracing target. The CLI installs only
+that target when `HUAWEI_FIT_UPLOAD_TIMING=1` is set alone, so the ordinary per-frame wire trace is
+**not** enabled and does not perturb the stdio/IPC cost being measured. `HUAWEI_FIT_TRACE=1` stays a
+separate switch for the sanitized wire tags; use it only when those tags are needed, and treat that
+run as a different measurement because it adds per-frame debug output.
+
+The session summary line is:
 
 ```
 upload timing conn=1 outcome=complete data_ms=… rounds=… frames=… bytes=… rate_kib_s=…
@@ -524,7 +530,7 @@ final_wait_ms=… local_residual_ms=… unit_size=… req_bytes_min=… req_byte
 | `rounds` | `28/05` requests in the data phase. |
 | `frames` / `bytes` | `28/06` messages and the file bytes they carried (the 6-byte chunk header and envelope excluded). |
 | `rate_kib_s` | `bytes` over `data_ms`, in binary kibibytes per second. It is a data-phase rate, not the old end-to-end connection average. |
-| `chunk_send_total_ms` / `chunk_send_max_ms` | Time inside the Rust `channel.send` await for every `28/06` frame: seal, framing, helper write result and stdio. This is the Rust-observed write cost, not the radio time. |
+| `chunk_send_total_ms` / `chunk_send_max_ms` | Time inside the Rust `channel.send` await for **`28/06` frames only**: seal, framing, helper write result and stdio. This is the Rust-observed chunk write cost, not the radio time. |
 | `gap_total_ms` / `gap_max_ms` / `gaps` | Sum and maximum of the tail from the last `28/06` completion of one round to the next `28/05`, plus the count of those intermediate tails. It includes receive, decode and dispatch, so it is **not** proof of watch processing time. |
 | `final_wait_ms` | Last `28/06` completion to the `28/07` receipt. The final wait is separate from the intermediate tails. `none` means the completion never arrived. |
 | `local_residual_ms` | `data_ms − chunk_send_total − gap_total − final_wait`: parse, chunk slicing, scheduling and the parts of dispatch outside the send await. It is labelled as a residual because it is measured by subtraction. |
@@ -533,35 +539,52 @@ final_wait_ms=… local_residual_ms=… unit_size=… req_bytes_min=… req_byte
 On the macOS helper the same switch also adds an optional `timing` object to a **successful**
 `write` result: `{"command_us":…,"fragment_us":…,"fragments":…}`. It is additive within helper
 protocol version 1; a client ignores unknown fields, and a helper that does not measure writes omits
-the object entirely (the simulator and an older helper are unchanged). When present, the client logs
-one transport summary at close:
+the object entirely (the simulator and an older helper are unchanged). At close the client logs one
+all-write transport line on the same dedicated target:
 
 ```
-helper write timing frames=… command_ms=… command_max_ms=… fragment_ms=… fragments=…
+write timing helper_samples=… helper_command_total_ms=… helper_command_max_ms=…
+helper_fragment_total_ms=… helper_fragments=… rust_writes=… rust_ok=… rust_failed=…
+rust_ok_await_total_ms=… rust_ok_await_max_ms=…
 ```
 
-- `command_ms` is from the helper engine accepting the write to its completion, including its queue.
-- `fragment_ms` is from the first RFCOMM fragment submission to the last completion; `fragments` is
-  the count. That callback proves IOBluetooth accepted the fragments, not that the watch received
-  them over the air.
+- The helper and the Rust transport both cover **all successful writes on the connection**: auth,
+  capability/upload setup, every `28/06` frame and the metadata exchange. This is deliberately not
+  the `28/06`-only scope of `chunk_send_total_ms`.
+- `helper_samples` counts successful writes that carried a timing object. `rust_writes` counts every
+  `Transport::write` attempt; `rust_ok` and `rust_failed` split successes from failures/timeouts.
+  `rust_ok_await_total_ms` sums only successes, so it is the value comparable with
+  `helper_command_total_ms`. If `helper_samples < rust_ok`, some successful writes lacked timing
+  (for example an older helper). A helper success that arrives after the host's write deadline can
+  make `helper_samples > rust_ok`. If the counts differ in either direction, the run had a skip,
+  timeout or desync and the totals are only partial.
+- `helper_command_total_ms`/`max` run from the helper engine accepting the write to its completion,
+  including its queue. `helper_fragment_total_ms` is the first-RFCOMM-fragment-to-last-completion
+  time nested inside that command time; `helper_fragments` counts those fragments. The callback
+  proves IOBluetooth accepted the fragments, not that the watch received them over the air.
 - The helper summary is per helper process, which is per connection. Compare durations, never
   absolute timestamps from the two processes.
 
 **What stays unmeasured.** The helper's stdin-arrival-to-dispatch wait has no timestamp (the
-mailbox stores lines only), and a write callback proves IOBluetooth accepted the fragments, not that
-the watch received them. The difference between `chunk_send_total_ms` and `command_ms` is one lump
-that contains Rust seal/framing, the stdio pipes and helper scheduling; the summary does not divide
-it further. The `gap_total_ms`/`final_wait_ms` tails include host receive and dispatch, so they do not
-isolate watch processing.
+mailbox stores lines only). The difference between `rust_ok_await_total_ms` and
+`helper_command_total_ms` is one matched all-write lump containing Rust seal/framing, the stdio pipes
+and helper scheduling; it is not a `28/06`-only number. There is no chunk-only helper attribution in
+this patch, so **do not subtract `chunk_send_total_ms` from any helper total**. The
+`gap_total_ms`/`final_wait_ms` tails include host receive and dispatch, so they do not isolate watch
+processing.
 
-**How to read it.** The measurements are layered, so the dominant bucket answers the next question:
+**How to read it.** Start with the data phase, then use the all-write line for the IPC/helper share:
 
-- `helper fragment_ms ≈ chunk_send_total_ms` and both dominate → RFCOMM fragment completion (watch
-  flow control or MTU fragmentation) is the limit.
-- `chunk_send_total_ms ≫ helper command_ms` → stdio/IPC, helper queueing or Rust seal/framing dominate.
+- `chunk_send_total_ms` dominates the data phase → the `28/06` write awaits are the limit. Then check
+  whether `rust_ok_await_total_ms` is close to `helper_command_total_ms` (helper/IPC accounts for the
+  writes) and whether `helper_fragment_total_ms` is close to `helper_command_total_ms` (RFCOMM
+  fragment completion dominates the helper writes). These are all-write comparisons; use the
+  `helper_samples`/`rust_ok` counts before trusting them.
 - `gap_total_ms`/`final_wait_ms` dominate → the watch's next-request wait dominates; this is still
   measured at the host and includes receive/dispatch, so it does not isolate watch processing.
 - Large `local_residual_ms` → local parse/slicing/scheduling.
+- Attribution of the helper times to `28/06` alone would need a chunk-write marker in the transport;
+  that is the next experiment if the all-write comparison shows helper/IPC dominates.
 
 Nothing here adds a command, a retry, a wait or a byte, and normal runs print nothing new. The
 2026-11-23 `17.8 KiB/s` connection average is an end-to-end baseline and is not comparable with
@@ -570,8 +593,8 @@ the 20/50 ms polling and is not a phase measurement either. An offline run again
 validates this plumbing only: its numbers are not Bluetooth throughput.
 
 The live benchmark stays a separate, explicitly approved run with the same file the coordinator used;
-it is not part of the offline gate. Record the summary line and the helper line (when present) before
-deciding the next experiment.
+it is not part of the offline gate. Record both lines (`upload timing` and, when the Swift helper is
+bundled, `write timing`) before deciding the next experiment.
 
 ### no_encrypt and speed
 
