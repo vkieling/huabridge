@@ -26,6 +26,8 @@ import Connect, {
   repairRequested,
   resolveDevice,
   showsAlreadyPaired,
+  withRepairRequest,
+  withoutRepairRequest,
   type PairAttempt,
 } from "./Connect";
 
@@ -343,6 +345,24 @@ describe("Connect already paired", () => {
     expect(showsAlreadyPaired(unpaired, pairView(runningSecond, FIRST.id, null))).toBe(false);
   });
 
+  it("derives and clears the repair request without losing other flags", () => {
+    const requested = new URLSearchParams("mock=normal&repair=1");
+    expect(repairRequested(requested)).toBe(true);
+
+    const cleared = withoutRepairRequest(requested);
+    expect(cleared?.get("repair")).toBeNull();
+    expect(cleared?.get("mock")).toBe("normal");
+    expect(repairRequested(cleared ?? new URLSearchParams())).toBe(false);
+
+    expect(withoutRepairRequest(new URLSearchParams("mock=normal"))).toBeNull();
+    expect(withoutRepairRequest(new URLSearchParams())).toBeNull();
+
+    const added = withRepairRequest(new URLSearchParams("mock=normal"));
+    expect(added.toString()).toBe("mock=normal&repair=1");
+    expect(repairRequested(added)).toBe(true);
+    expect(repairRequested(withRepairRequest(new URLSearchParams()))).toBe(true);
+  });
+
   it("opens the repair dialog only when the stale notice asks for it", () => {
     expect(repairRequested(new URLSearchParams("repair=1"))).toBe(true);
     expect(repairRequested(new URLSearchParams("mock=normal&repair=1"))).toBe(true);
@@ -377,8 +397,11 @@ describe("Connect repair dialog", () => {
 
     expect(markup).toContain(`Pairing again replaces the saved credential for ${SECOND.name}`);
     expect(markup).toContain("The old one is backed up first.");
-    expect(markup).toContain("Use this when the watch rejects the saved pairing");
-    expect(markup).toContain("Huawei Health on the phone reconnected.");
+    expect(markup).toContain(
+      "Use this when a sync or upload reports that the watch rejected the saved pairing.",
+    );
+    expect(markup).not.toContain("after a reset");
+    expect(markup).not.toContain("Huawei Health on the phone reconnected");
     expect(markup).toContain(PHONE_DISCONNECTED_LABEL);
     expect(markup).toContain(PAIRING_WATCH_WARNING);
     expect(markup).toContain("Cancel");

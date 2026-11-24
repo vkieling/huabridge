@@ -135,11 +135,27 @@ export function showsAlreadyPaired(device: DeviceSummary | null, view: PairView)
 }
 
 /**
- * Where the stale-pairing notice lands. `?repair=1` opens the confirmation dialog immediately;
- * selecting anything else in the picker closes it again.
+ * Where the stale-pairing notice lands. `?repair=1` asks for the confirmation dialog; whether it
+ * actually opens is then decided per selected watch. The URL is the only dialog state, so a link
+ * followed while this screen is already mounted works and closing leaves no stale parameter.
  */
 export function repairRequested(search: URLSearchParams): boolean {
   return search.get("repair") === "1";
+}
+
+/** The same search params without a repair request, or null when there was nothing to remove. */
+export function withoutRepairRequest(search: URLSearchParams): URLSearchParams | null {
+  if (!search.has("repair")) return null;
+  const next = new URLSearchParams(search);
+  next.delete("repair");
+  return next;
+}
+
+/** The same search params with an explicit repair request, keeping unrelated flags such as mock. */
+export function withRepairRequest(search: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(search);
+  next.set("repair", "1");
+  return next;
 }
 
 /**
@@ -171,8 +187,7 @@ export function RepairPairingBody({
         backed up first.
       </p>
       <p className="note-text" style={{ margin: 0 }}>
-        Use this when the watch rejects the saved pairing, for example after a reset or after
-        Huawei Health on the phone reconnected.
+        Use this when a sync or upload reports that the watch rejected the saved pairing.
       </p>
 
       <label className="checkline">
@@ -310,13 +325,12 @@ export function WatchPicker({
 export default function Connect() {
   const queryClient = useQueryClient();
   const { openSync, syncBusy } = useAppActions();
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<PairAttempt | null>(null);
-  const [repairOpen, setRepairOpen] = useState(() => repairRequested(search));
   const [demoSwitching, setDemoSwitching] = useState(false);
   const [demoFailure, setDemoFailure] = useState<string | null>(null);
   // `attempt.running` only becomes visible on the next render, so a double click in one tick would
@@ -328,6 +342,9 @@ export default function Connect() {
   const view = pairView(attempt, selectedId, confirmedId);
   // A saved credential settles the panel unless this session already has an attempt for this watch.
   const pairedAlready = showsAlreadyPaired(chosen, view);
+  // The search param is the dialog's only state: a stale-notice link followed on this screen opens
+  // it on the next render, and closing removes the param so a later visit stays closed.
+  const repairOpen = repairRequested(search) && pairedAlready;
   // The saved credential belongs to the watch that completed pairing; mark that row even before
   // the device list is refetched, and never mark a different row from an old result.
   const pickerDevices = (devices.data ?? []).map((device) =>
@@ -339,13 +356,22 @@ export default function Connect() {
   // action only appears when the app is live and no listed watch is one the registry knows.
   const offerDemo = demo.data?.enabled === false && !hasKnownWatch(devices.data);
 
+  function closeRepair() {
+    const next = withoutRepairRequest(search);
+    if (next) setSearch(next, { replace: true });
+  }
+
+  function openRepair() {
+    setSearch(withRepairRequest(search), { replace: true });
+  }
+
   function chooseDevice(deviceId: string) {
     if (deviceId === selectedId) return;
     setSelected(deviceId);
     // The confirmation was about the previous watch. The attempt stays keyed to its own device, so
     // it can never surface on this one. The repair prompt is about this watch too.
     setConfirmedId(null);
-    setRepairOpen(false);
+    closeRepair();
   }
 
   function setPhoneConfirmed(checked: boolean) {
@@ -356,7 +382,7 @@ export default function Connect() {
     // The dialog closes first; `pair` runs the same flow and its synchronous ref still guards a
     // double submit. The panel behind it switches to the ordinary progress view.
     if (!view.canPair) return;
-    setRepairOpen(false);
+    closeRepair();
     void pair();
   }
 
@@ -501,7 +527,7 @@ export default function Connect() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => setRepairOpen(true)}
+                  onClick={openRepair}
                   disabled={view.busy}
                 >
                   Pair again…
@@ -580,14 +606,14 @@ export default function Connect() {
       </Panel>
 
       <RepairPairingDialog
-        open={repairOpen && pairedAlready}
+        open={repairOpen}
         watchName={watchName}
         confirmed={view.confirmed}
         busy={view.busy}
         canConfirm={view.canPair}
         onConfirmedChange={setPhoneConfirmed}
         onConfirm={confirmRepair}
-        onClose={() => setRepairOpen(false)}
+        onClose={closeRepair}
       />
     </>
   );
