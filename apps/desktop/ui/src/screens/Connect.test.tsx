@@ -17,10 +17,17 @@ import { keys } from "../lib/keys";
 import { DEFAULT_SYNC_AREAS } from "../app-context";
 import Connect, {
   FIRST_SYNC_AREAS,
+  PAIRING_WATCH_WARNING,
+  PHONE_DISCONNECTED_LABEL,
+  RepairPairingBody,
   WatchPicker,
   deviceDisplayName,
   pairView,
+  repairRequested,
   resolveDevice,
+  showsAlreadyPaired,
+  withRepairRequest,
+  withoutRepairRequest,
   type PairAttempt,
 } from "./Connect";
 
@@ -47,7 +54,7 @@ const SECOND: DeviceSummary = {
   lastSeen: null,
 };
 
-function render(status: DemoStatus, devices: DeviceSummary[]): string {
+function render(status: DemoStatus, devices: DeviceSummary[], path = "/connect"): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -55,11 +62,22 @@ function render(status: DemoStatus, devices: DeviceSummary[]): string {
   client.setQueryData(keys.devices, devices);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/connect"]}>
+      <MemoryRouter initialEntries={[path]}>
         <Connect />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+function makeAttempt(overrides: Partial<PairAttempt> = {}): PairAttempt {
+  return {
+    deviceId: FIRST.id,
+    progress: null,
+    outcome: null,
+    failure: null,
+    running: false,
+    ...overrides,
+  };
 }
 
 describe("Connect demo offer", () => {
@@ -164,14 +182,7 @@ describe("Connect watch picker", () => {
 
 describe("Connect pairing identity", () => {
   function attempt(overrides: Partial<PairAttempt> = {}): PairAttempt {
-    return {
-      deviceId: FIRST.id,
-      progress: null,
-      outcome: null,
-      failure: null,
-      running: false,
-      ...overrides,
-    };
+    return makeAttempt(overrides);
   }
 
   it("keeps a running attempt's progress off another effective choice", () => {
@@ -275,6 +286,154 @@ describe("Connect preflight", () => {
     expect(markup).toContain("Not paired");
     expect(markup).toContain("Paired");
     expect(markup).toContain("means a credential is saved on this Mac");
+  });
+});
+
+describe("Connect already paired", () => {
+  it("settles a saved credential behind a disabled primary action and useful links", () => {
+    const markup = render(LIVE, [SECOND, FIRST]);
+
+    expect(markup).toContain("Already paired");
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Already paired<\/button>/);
+    expect(markup).toContain(
+      "This Mac already has a credential for HUAWEI WATCH FIT 4 (second).",
+    );
+    expect(markup).toContain("Sync now");
+    expect(markup).toContain('href="/device"');
+    expect(markup).toContain("Pair again…");
+    // No ready-to-click pairing action for a watch that already has a credential.
+    expect(markup).not.toContain(`Pair ${SECOND.name}</button>`);
+    // The phone confirmation and the on-watch warning move into the dialog.
+    expect(markup).not.toContain(PHONE_DISCONNECTED_LABEL);
+    expect(markup).not.toContain(PAIRING_WATCH_WARNING);
+    expect(markup).not.toContain(SECOND.addressMasked);
+  });
+
+  it("keeps the full preflight flow for an unpaired watch", () => {
+    const markup = render(LIVE, [FIRST, SECOND]);
+
+    expect(markup).toContain(`Pair ${FIRST.name}</button>`);
+    expect(markup).toContain(PHONE_DISCONNECTED_LABEL);
+    expect(markup).toContain(PAIRING_WATCH_WARNING);
+    expect(markup).not.toContain("Already paired");
+    expect(markup).not.toContain("Pair again…");
+  });
+
+  it("switches the panel with the selected watch", () => {
+    const devices = [FIRST, SECOND];
+    const unpaired = resolveDevice(devices, FIRST.id);
+    const paired = resolveDevice(devices, SECOND.id);
+
+    expect(showsAlreadyPaired(unpaired, pairView(null, unpaired?.id ?? null, null))).toBe(false);
+    expect(showsAlreadyPaired(paired, pairView(null, paired?.id ?? null, null))).toBe(true);
+  });
+
+  it("keeps an attempt's flow on its own watch, paired or not", () => {
+    const runningSecond = makeAttempt({ deviceId: SECOND.id, running: true });
+    const successSecond = makeAttempt({
+      deviceId: SECOND.id,
+      outcome: { ok: true, deviceName: SECOND.name, message: null },
+    });
+    const paired = resolveDevice([FIRST, SECOND], SECOND.id);
+    const unpaired = resolveDevice([FIRST, SECOND], FIRST.id);
+
+    // A running or finished attempt for this watch keeps the ordinary progress and result view.
+    expect(showsAlreadyPaired(paired, pairView(runningSecond, SECOND.id, null))).toBe(false);
+    expect(showsAlreadyPaired(paired, pairView(successSecond, SECOND.id, null))).toBe(false);
+    // An attempt for another watch never settles (or unsets) this row's panel.
+    expect(showsAlreadyPaired(paired, pairView(runningSecond, FIRST.id, null))).toBe(true);
+    expect(showsAlreadyPaired(unpaired, pairView(runningSecond, FIRST.id, null))).toBe(false);
+  });
+
+  it("derives and clears the repair request without losing other flags", () => {
+    const requested = new URLSearchParams("mock=normal&repair=1");
+    expect(repairRequested(requested)).toBe(true);
+
+    const cleared = withoutRepairRequest(requested);
+    expect(cleared?.get("repair")).toBeNull();
+    expect(cleared?.get("mock")).toBe("normal");
+    expect(repairRequested(cleared ?? new URLSearchParams())).toBe(false);
+
+    expect(withoutRepairRequest(new URLSearchParams("mock=normal"))).toBeNull();
+    expect(withoutRepairRequest(new URLSearchParams())).toBeNull();
+
+    const added = withRepairRequest(new URLSearchParams("mock=normal"));
+    expect(added.toString()).toBe("mock=normal&repair=1");
+    expect(repairRequested(added)).toBe(true);
+    expect(repairRequested(withRepairRequest(new URLSearchParams()))).toBe(true);
+  });
+
+  it("opens the repair dialog only when the stale notice asks for it", () => {
+    expect(repairRequested(new URLSearchParams("repair=1"))).toBe(true);
+    expect(repairRequested(new URLSearchParams("mock=normal&repair=1"))).toBe(true);
+    expect(repairRequested(new URLSearchParams("repair=0"))).toBe(false);
+    expect(repairRequested(new URLSearchParams("mock=normal"))).toBe(false);
+    expect(repairRequested(new URLSearchParams())).toBe(false);
+  });
+});
+
+describe("Connect repair dialog", () => {
+  function repairBody(overrides: {
+    confirmed: boolean;
+    busy?: boolean;
+    canConfirm: boolean;
+    onConfirm?: () => void;
+  }): string {
+    return renderToStaticMarkup(
+      <RepairPairingBody
+        watchName={SECOND.name}
+        confirmed={overrides.confirmed}
+        busy={overrides.busy ?? false}
+        canConfirm={overrides.canConfirm}
+        onConfirmedChange={() => {}}
+        onConfirm={overrides.onConfirm ?? (() => {})}
+        onClose={() => {}}
+      />,
+    );
+  }
+
+  it("explains the replacement, the backup and when to use it", () => {
+    const markup = repairBody({ confirmed: false, canConfirm: false });
+
+    expect(markup).toContain(`Pairing again replaces the saved credential for ${SECOND.name}`);
+    expect(markup).toContain("The old one is backed up first.");
+    expect(markup).toContain(
+      "Use this when a sync or upload reports that the watch rejected the saved pairing.",
+    );
+    expect(markup).not.toContain("after a reset");
+    expect(markup).not.toContain("Huawei Health on the phone reconnected");
+    expect(markup).toContain(PHONE_DISCONNECTED_LABEL);
+    expect(markup).toContain(PAIRING_WATCH_WARNING);
+    expect(markup).toContain("Cancel");
+    expect(markup).not.toContain(SECOND.addressMasked);
+  });
+
+  it("requires the phone confirmation before the Pair again action can run", () => {
+    const unchecked = repairBody({ confirmed: false, canConfirm: false });
+    expect(unchecked).toMatch(/<button[^>]*disabled[^>]*>Pair again<\/button>/);
+    expect(unchecked).not.toMatch(/<input[^>]*checked=""/);
+
+    const checked = repairBody({ confirmed: true, canConfirm: true });
+    expect(checked).toMatch(/<input[^>]*checked=""/);
+    expect(checked).toMatch(/<button[^>]*>Pair again<\/button>/);
+    expect(checked).not.toMatch(/<button[^>]*disabled[^>]*>Pair again<\/button>/);
+  });
+
+  it("cannot submit twice: one running or finished attempt blocks the same gate", () => {
+    const idle = pairView(null, FIRST.id, FIRST.id);
+    const running = pairView(makeAttempt({ running: true }), FIRST.id, FIRST.id);
+    const success = pairView(
+      makeAttempt({ outcome: { ok: true, deviceName: FIRST.name, message: null } }),
+      FIRST.id,
+      FIRST.id,
+    );
+
+    // The dialog passes `view.canPair` to its confirm button; the flow then re-checks the same
+    // state plus a synchronous ref, so a second click in the same tick is ignored.
+    expect(idle.canPair).toBe(true);
+    expect(running.canPair).toBe(false);
+    expect(success.canPair).toBe(false);
+    expect(pairView(null, FIRST.id, null).canPair).toBe(false);
   });
 });
 
