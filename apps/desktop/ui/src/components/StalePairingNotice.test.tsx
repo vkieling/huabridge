@@ -22,7 +22,7 @@ describe("StalePairingNotice", () => {
 
     expect(markup.replace(/&#x27;/g, "'")).toContain(STALE_PAIRING_MESSAGE);
     expect(markup).toContain("Pair again");
-    expect(markup).toContain('href="/connect"');
+    expect(markup).toContain('href="/connect?repair=1"');
     // The technical CLI guidance stays out of the screen.
     expect(markup).not.toContain("huawei-fit pair");
     // The rejection is the evidence; the app cannot prove Huawei Health caused it.
