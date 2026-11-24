@@ -25,6 +25,13 @@ export const MUSIC_NOT_READ =
   "Sync the watch's music before uploading so its formats and free space are known.";
 
 /**
+ * Message when the last sync skipped music: the watch does not advertise `25` with command `04`,
+ * so no upload can be accepted and repeating Sync now will not change that.
+ */
+export const MUSIC_UNSUPPORTED =
+  "This watch does not advertise music storage, so it cannot accept music uploads.";
+
+/**
  * Returns the text to disable the upload with, or null when the file passes.
  *
  * Keep the wording identical to the Rust command so the button and the command agree.

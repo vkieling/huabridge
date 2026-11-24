@@ -10,9 +10,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
+import { AppActionsContext } from "../app-context";
 import type { AreaSyncStatus, ConnectionSnapshot, DemoStatus, MusicLibrary } from "../data/types";
 import { keys } from "../lib/keys";
-import Music, { formatSpace } from "./Music";
+import Music from "./Music";
+import { formatSpace } from "./music/MusicLibrary";
 
 const LIBRARY: MusicLibrary = {
   tracks: [
@@ -69,6 +71,8 @@ function render(
   library: MusicLibrary,
   status: AreaSyncStatus[] = [OK],
   prepare?: (client: QueryClient) => void,
+  path = "/music",
+  syncBusy = false,
 ): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -80,9 +84,11 @@ function render(
   prepare?.(client);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <Music />
-      </MemoryRouter>
+      <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy }}>
+        <MemoryRouter initialEntries={[path]}>
+          <Music />
+        </MemoryRouter>
+      </AppActionsContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -111,6 +117,100 @@ describe("Music screen", () => {
     expect(markup).toContain("Free space");
     expect(markup).toContain("Reported by the watch");
     expect(markup).toContain("Accepted formats");
+  });
+
+  it("defaults to the On watch tab and exposes an accessible tablist", () => {
+    const markup = render(LIBRARY);
+
+    expect(markup).toContain('role="tablist"');
+    expect(markup).toContain('role="tab"');
+    expect(markup).toMatch(/id="music-tab-library"[^>]*aria-selected="true"/);
+    expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="false"/);
+    expect(markup).toContain('id="music-panel-library"');
+    expect(markup).toContain('role="tabpanel"');
+    expect(markup).toContain("On watch");
+    expect(markup).toContain("Add music");
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).toMatch(/id="music-panel-add"[^>]*hidden/);
+  });
+
+  it("opens Add music from ?tab=add and lists one available source and four placeholders", () => {
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=files");
+
+    expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="true"/);
+    expect(markup).toContain('id="music-panel-add"');
+    expect(markup).toContain("Choose a file");
+    expect(markup).toContain("Pocket Casts");
+    expect(markup).toContain("Spotify");
+    expect(markup).toContain("YouTube Music");
+    expect(markup).toContain("Coming later");
+    expect(markup).toContain("Coming soon");
+    expect(markup.match(/aria-disabled="true"/g)?.length).toBe(4);
+    expect(markup).toMatch(/id="music-panel-library"[^>]*hidden/);
+    expect(markup).not.toMatch(/id="music-panel-add"[^>]*hidden/);
+  });
+
+  it("renders a coming-later source from ?source= with its reason", () => {
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=spotify");
+
+    expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="true"/);
+    expect(markup).toContain("DRM-protected and the developer terms forbid downloading");
+    expect(markup).toContain("cannot put a Spotify track on the watch");
+    expect(markup).toContain("Use Files meanwhile");
+  });
+
+  it("opens the Pocket Casts placeholder without pretending it is usable", () => {
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=pocket-casts");
+
+    expect(markup).toContain("Pocket Casts is being added next");
+    expect(markup).toContain("Coming soon");
+    expect(markup).toContain("never write the sign-in token to a log");
+  });
+
+  it("still offers Files before the library has been read and explains the missing checks", () => {
+    const empty = {
+      ...LIBRARY,
+      tracks: [],
+      playlists: [],
+      formats: [],
+      maxTracks: null,
+      availableSpaceMb: null,
+      frameCount: 0,
+      synced: false,
+      readAt: "",
+    };
+
+    const markup = render(empty, [], undefined, "/music?tab=add");
+
+    expect(markup).toContain("Choose a file");
+    expect(markup).toContain("Sync the watch&#x27;s music before uploading");
+    expect(markup).not.toContain("No tracks on the watch");
+  });
+
+  it("says an unsupported watch cannot accept an upload in Add music", () => {
+    const unsupported = {
+      ...LIBRARY,
+      tracks: [],
+      playlists: [],
+      formats: [],
+      maxTracks: null,
+      availableSpaceMb: null,
+      frameCount: 0,
+      synced: false,
+      readAt: "",
+    };
+
+    const markup = render(unsupported, [SKIPPED], undefined, "/music?tab=add");
+
+    expect(markup).toContain("cannot accept music uploads");
+    expect(markup).toContain("does not advertise music storage");
+  });
+
+  it("blocks adding while the shell's sync is busy", () => {
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add", true);
+
+    expect(markup).toContain("A sync is running");
+    expect(markup).toContain("Uploads wait until it finishes");
   });
 
   it("does not display the protocol page count or the phone-library footer", () => {
@@ -154,7 +254,6 @@ describe("Music screen", () => {
     expect(markup).toContain("Sync now reads the capabilities");
     expect(markup).not.toContain('aria-label="Refresh music"');
     expect(markup).not.toContain("Refresh music");
-    expect(markup).toContain("Sync the watch&#x27;s music before uploading");
     expect(markup).not.toContain("No tracks on the watch");
   });
 
@@ -224,7 +323,6 @@ describe("Music screen", () => {
     expect(markup).toContain("Music is not supported on this watch");
     expect(markup).toContain("does not advertise music storage");
     expect(markup).toContain("Repeating Sync now will not change that");
-    expect(markup).toContain("cannot accept music uploads");
     expect(markup).not.toContain("Music has not been read");
     expect(markup).not.toContain("Sync now reads the capabilities");
     expect(markup).not.toContain('aria-label="Refresh music"');
@@ -264,8 +362,6 @@ describe("Music screen", () => {
     expect(markup).not.toContain("Music has not been read");
     expect(markup).not.toContain("No tracks on the watch");
   });
-
-
 
   it("says a capped track list is part of the library without quoting protocol caps", () => {
     const markup = render({ ...LIBRARY, tracks: [], playlists: [], incomplete: true }, [OK]);
