@@ -5,11 +5,12 @@ Homebrew-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `f
 in an app-local library, and sends a chosen track to the watch through the existing transfer queue.
 It is desktop-only: the CLI has no YouTube command and no new crate is added for it.
 
-**Status:** Phase 0 contract. The types, commands, module skeleton, mock data and this document
-exist; lane Y1 implements tool discovery and `yt-dlp`, lane Y2 the library, lane Y3 the panel. The
-live playlist, download and library paths answer *The YouTube source is not implemented in this
-build yet.* (tool status reports the stub, the notice flag can already be stored, cancellation is
-final), so the panel can be written against the mock without waiting.
+**Status:** Phase 0 contract plus lane Y1. The types, commands, module skeleton, mock data and this
+document exist; lane Y1 implements tool discovery, URL validation, `yt-dlp` playlist reads and the
+download runner. Lane Y2 (the library) and lane Y3 (the panel) follow. Until Y2 lands, the library
+commands and the manifest step of a download answer *The YouTube source is not implemented in this
+build yet.*; tool status, the notice flag, playlist resolution and the download process path are
+live. Cancellation is final, and demo mode stays fully offline.
 
 This source changes the earlier "YouTube is a placeholder" decision recorded in
 [`desktop-music-sources.md`](desktop-music-sources.md). The reason is the tool: the app does not
@@ -227,6 +228,49 @@ Progress mapping (`YoutubeDownloadProgress`):
 The callback is invoked at most once per output line, and at least on every stage change. The batch
 result repeats the outcome per id, so a panel that missed an event still learns the final state.
 
+## Y1 implementation notes
+
+What lane Y1 actually does, where the prose above leaves a choice. These are the places a later
+lane or a reviewer should look first.
+
+- **Test seams.** `HUAWEI_FIT_YT_DLP_OVERRIDE` and `HUAWEI_FIT_FFMPEG_OVERRIDE` name one
+  executable each (test-only, empty means unset). A set override is exclusive: the Homebrew
+  prefixes and `PATH` are not searched, so a test can also ask for the missing-tool state. The
+  app's unit tests call `tools::detect_with` with explicit candidates instead of changing the
+  process environment, which keeps them independent of what is installed on the machine. The
+  committed fixture also records its argument vector into `<cwd>/.yt-dlp-stub-args` when the
+  working directory holds a `.yt-dlp-stub-record` marker.
+- **Version probes.** The 5 s probe is a direct `std::process::Command` with a reader thread, so a
+  found tool whose version cannot be read still reports `found: true` with a `problem`. A date-based
+  `yt-dlp` version older than roughly a year adds the "update it" hint; it never blocks a command.
+- **Canonical URLs.** `url::playlist_url` always builds `https://www.youtube.com/playlist?list=…`
+  and `url::video_url` `https://www.youtube.com/watch?v=…`. `youtu.be` and `music.youtube.com`
+  links differ only in the `source` badge. The pasted string is dropped after validation.
+- **Canonical id in the response.** A playlist `id` that `yt-dlp` reports is used only when it
+  matches the public charset; otherwise the validated `list=` id from the link is kept. Unavailable
+  entries stay in `items` with `available: false` and are counted in `unavailableCount`; an entry
+  without an id is skipped and counted only when the listing marked it unavailable.
+- **`inLibrary`.** The runner has no library dependency, so `Youtube::resolve_playlist` marks rows
+  after the read with `library::manifest::load`. A manifest that cannot be read (including Y2's
+  stub) leaves every row `false`; a missing marker must never fail a network read.
+- **Cancellation is a leader kill.** Child processes are spawned with `process_group(0)`, but the
+  workspace has no `libc` and forbids unsafe code, so `killpg` is not available. A cancel or
+  timeout sends `SIGKILL` to the `yt-dlp` leader and documents that a child `ffmpeg` may outlive it
+  by the seconds it needs to notice. The spawn already carries the process group, so a future
+  platform helper can kill the whole group without changing the runner. Pipe readers are bounded
+  after a kill, so a grandchild holding the pipes cannot stall the command.
+- **Failure prose.** `stderr` is reduced to a fixed sentence by matching a short list of known
+  failure classes; the raw line, URL, path and title are discarded. Only counts, bytes, exit
+  outcomes and durations reach the trace.
+- **Install order.** The runner verifies `<cache>/<videoId>/<videoId>.mp3`, moves it into
+  `music-library/files/<videoId>.mp3` (0600) and returns the row; `mod.rs` inserts the row through
+  Y2's `library::manifest::insert`. The `youtube-cache/<videoId>/` directory is removed by a guard
+  on every return path.
+- **Demo download.** Demo mode never starts a process: `demo::write_download` writes the shared
+  one-second silence WAV as `files/<videoId>.wav` and the batch reports the same four progress
+  stages. Its manifest insert currently tolerates Y2's `NotImplemented` answer and returns every
+  other failure.
+
 ## Library
 
 ```text
@@ -413,7 +457,7 @@ Merge order: Y0 is the base. Y1 and Y2 can run in parallel (different files, dif
 | `data/mock.youtube.test.ts` | tool status, three-item playlist with `inLibrary`, two-track library, per-item failure, delete |
 | `screens/music/sources.test.ts` | the one YouTube entry, availability, Spotify still coming later, fallback |
 | `screens/Music.test.tsx` | the Add music list with three available sources and one placeholder |
-| Y1 tests (planned) | host/URL refusals, version parsing, stub-script playlist parse, progress mapping, timeout, cancel kills the group, no shell |
+| Y1 tests | host/URL refusals, version parsing, stub-script playlist parse, unavailable entries, progress mapping, timeout, stdout cap, cancel, argument vectors, demo download |
 | Y2 tests (planned) | atomic manifest write, duplicate id replacement, delete removes the file, broken row, watch-file and title/artist matching |
 | Y3 tests (planned) | notice gate, missing-tool states, playlist rows + fit reasons, batch job building, library upload job |
 
