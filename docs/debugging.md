@@ -75,6 +75,62 @@ capability discovery, as Gadgetbridge does. With `HUAWEI_FIT_TRACE=1` look for
 
   The trace includes every nearby device and its identifiers; keep it local.
 
+## Unreachable watch / Huawei Health holding the link
+
+The run fails every area with `transport timed out` and each area waits about 12 s (the desktop's
+`LIVE_TIMEOUT`) for a link that never opens:
+
+| run | what happened |
+|---|---|
+| first, 70 s | before the watch was paired with the phone again: every area read |
+| second, 88 s | `device`, `activity` and `workouts` read; `sleep`, `music` and `files` failed with `transport timed out` |
+| third, 75 s | every area failed with the same message, zero records, about 12 s each |
+| fourth, cancelled at 15 s | `device` had failed, the rest were never started |
+
+`transport timed out` is `huawei_transport::TransportError::Timeout`, mapped from the helper's
+`ErrorCode::Timeout` (`crates/huawei-transport/src/swift_helper/process.rs`, `map_helper_error`):
+the helper could not open (or get an answer on) the RFCOMM channel before its deadline. It is
+**not** a pairing rejection. A rejected stored credential reads `The watch no longer accepts this
+computer's stored pairing …` (`StoredCredentialRejected`), and the second run above proves the
+saved credential was still accepted.
+
+**Hypothesis (unproven).** The watch has one usable Bluetooth Classic link. With Huawei Health on
+the phone reconnected, the phone competes for that link; the desktop opens one connection per area
+with a 0.5 s pause (`LIVE_AREA_PAUSE`), the phone takes the link in between, and some or all opens
+time out. It is the most likely explanation for the last three runs above (the phone was paired
+again between the all-green first run and the second one), but no trace has captured the phone's
+traffic. It is recorded as a hypothesis in `docs/data/fit4-observed.md` (quirk 16), not as a
+finding.
+
+What the app does about it:
+
+- The failure is typed, not matched by text: `ConnectError::is_unreachable` is true for a transport
+  timeout/closed/busy/SDP failure or a pre-session stage timeout, and false for a rejected
+  credential, a protocol error or a read that timed out after the session was up.
+- The desktop sync turns on `FetchOptions::stop_when_unreachable`. After the first area whose link
+  never opens, it does not open the rest: those areas are recorded as skipped with
+  `Not read: the watch did not accept a connection.` and the run note is the Bluetooth/Huawei Health
+  sentence. A 75 s all-fail run becomes roughly one 12 s attempt. Already-read areas are still
+  persisted. The CLI keeps the old behaviour (the flag is off), so its output is unchanged.
+- A timeout during an area's **own reads** does not stop the run: the session was up and the watch
+  answered, so the area's resume path is the right response.
+- A cancelled run marks never-started areas `skipped` (`Not read: the sync was cancelled.`) and the
+  in-progress one `skipped` with its own message; nothing is stored for that run.
+
+The dialog and the Device log then read `Watch unreachable` when nothing was read, or
+`Partial · 3 of 6 read` when the run stopped after some areas answered. Screens keep the data an
+earlier successful run stored (`AreaSyncStatus::last_ok_at`), even when the newest attempt failed.
+
+What to try:
+
+1. Turn off Bluetooth on the phone (or force-quit Huawei Health) and sync again. This is the one
+   change the hypothesis predicts; if it works, the phone is competing for the link.
+2. `huawei-fit diagnose --device AA:BB:CC:DD:EE:FF` shows what macOS holds (`isConnected`,
+   `cachedServiceCount`); a link Huawei Health holds often shows as connected.
+3. `huawei-fit probe --device AA:BB:CC:DD:EE:FF` proves RFCOMM opens and the watch answers at all.
+4. If the area still times out with the phone's Bluetooth off, the link itself is the problem; the
+   trace (`HUAWEI_FIT_TRACE=1`) shows whether `opening RFCOMM` was followed by anything.
+
 ## Credential state
 
 Credentials are in a file, not Keychain:

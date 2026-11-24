@@ -997,6 +997,8 @@ const CONNECTION: ConnectionSnapshot = {
     finishedAt: "2026-11-22T16:29:00+01:00",
     outcome: "ok",
     failedAreas: 0,
+    readAreas: 6,
+    totalAreas: 6,
   },
 };
 
@@ -1207,9 +1209,15 @@ export const mockSource: DataSource = {
         outcome: null,
         records: null,
         message: null,
+        notRead: false,
+        lastOkAt: null,
       }));
     }
     return areas.map((area) => {
+      // The newest run decides the outcome; the newest run that read the area proves it was read.
+      const lastOkRun = SYNC_LOG.find((run) =>
+        run.areas.some((entry) => entry.area === area && entry.state === "done"),
+      );
       for (const run of SYNC_LOG) {
         const row = run.areas.find((entry) => entry.area === area);
         if (!row) continue;
@@ -1221,6 +1229,8 @@ export const mockSource: DataSource = {
             row.state === "done" ? "ok" : row.state === "skipped" ? "skipped" : row.state === "failed" ? "error" : null,
           records: row.records,
           message: row.message,
+          notRead: row.message?.startsWith("Not read:") ?? false,
+          lastOkAt: lastOkRun?.finishedAt ?? null,
         };
       }
       return {
@@ -1230,6 +1240,8 @@ export const mockSource: DataSource = {
         outcome: null,
         records: null,
         message: null,
+        notRead: false,
+        lastOkAt: null,
       };
     });
   },

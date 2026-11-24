@@ -159,6 +159,18 @@ impl ConnectStage {
             Self::AccountSubmission => "accountSubmitted",
         }
     }
+
+    /// True for the stages that run before the watch has accepted an authenticated session.
+    ///
+    /// Capability discovery and the account submission need the transaction key, so a failure
+    /// there proves the watch answered and authenticated.
+    #[must_use]
+    pub const fn is_before_session(self) -> bool {
+        matches!(
+            self,
+            Self::LinkParameters | Self::DeviceStatus | Self::Negotiation | Self::Authenticating
+        )
+    }
 }
 
 /// One structured progress event for the CLI and the desktop app.
@@ -361,6 +373,37 @@ impl ConnectError {
             Self::Account(_) | Self::AccountCommand(_) => ConnectStage::AccountSubmission,
             Self::Transport(_) | Self::IntentPathMismatch => ConnectStage::Authenticating,
             Self::BindNotConfirmed | Self::CredentialRequired => ConnectStage::Negotiation,
+        }
+    }
+
+    /// True when the watch never accepted a usable link.
+    ///
+    /// The two cases this separates are "the Bluetooth link was not opened, or nobody answered on
+    /// it" (true here) and "the watch answered and then something else failed" (false). The
+    /// desktop sync stops opening further areas after the first true: every later area would wait
+    /// for the same dead link. A rejected credential, a protocol error or a post-session failure is
+    /// deliberately **not** unreachable: the watch answered, and the repair is different (pair
+    /// again, or fix the area's read) rather than "the phone is holding the link".
+    ///
+    /// `Transport::Timeout` is what the macOS helper reports when RFCOMM could not be opened or
+    /// answered in time (`helpers` `ErrorCode::Timeout`), the live failure this rule was written
+    /// for (`docs/debugging.md`, "Unreachable watch / Huawei Health holding the link").
+    #[must_use]
+    pub const fn is_unreachable(&self) -> bool {
+        match self {
+            Self::Transport(
+                TransportError::Timeout
+                | TransportError::Closed
+                | TransportError::Busy
+                | TransportError::SdpFailed(_)
+                | TransportError::Failed(_),
+            ) => true,
+            Self::Timeout { stage } => stage.is_before_session(),
+            Self::Channel { stage, detail } => {
+                stage.is_before_session()
+                    && matches!(detail, ChannelError::Timeout | ChannelError::Closed)
+            }
+            _ => false,
         }
     }
 }
@@ -2834,6 +2877,65 @@ mod stale_pairing_tests {
         assert_eq!(
             effective_datasync_reply(Some(DataSyncReply::Gadgetbridge)),
             DataSyncReply::Gadgetbridge
+        );
+    }
+}
+
+#[cfg(test)]
+mod unreachable_tests {
+    use super::*;
+
+    #[test]
+    fn a_dead_link_is_unreachable_and_a_rejection_is_not() {
+        // The live failure: the helper could not open or answer the RFCOMM channel.
+        assert!(ConnectError::Transport(TransportError::Timeout).is_unreachable());
+        assert!(ConnectError::Transport(TransportError::Closed).is_unreachable());
+        assert!(
+            ConnectError::Transport(TransportError::Failed(
+                "RFCOMM Channel connected: result: 0x38f".to_owned()
+            ))
+            .is_unreachable()
+        );
+
+        // A silent watch before the transaction key exists.
+        for stage in [
+            ConnectStage::LinkParameters,
+            ConnectStage::DeviceStatus,
+            ConnectStage::Negotiation,
+            ConnectStage::Authenticating,
+        ] {
+            assert!(
+                ConnectError::Timeout { stage }.is_unreachable(),
+                "{stage} timed out before a session"
+            );
+        }
+
+        // A rejection proves the watch answered, and has its own repair ("pair again").
+        assert!(
+            !ConnectError::StoredCredentialRejected {
+                stage: ConnectStage::Authenticating
+            }
+            .is_unreachable()
+        );
+        // A post-session failure is not a link problem: the link reached the watch.
+        assert!(
+            !ConnectError::Timeout {
+                stage: ConnectStage::Capabilities
+            }
+            .is_unreachable()
+        );
+        assert!(
+            !ConnectError::Timeout {
+                stage: ConnectStage::AccountSubmission
+            }
+            .is_unreachable()
+        );
+        assert!(
+            !ConnectError::Transport(TransportError::PermissionDenied).is_unreachable(),
+            "a missing Bluetooth grant needs System Settings, not closing Huawei Health"
+        );
+        assert!(
+            !ConnectError::Transport(TransportError::NotFound("watch".to_owned())).is_unreachable()
         );
     }
 }

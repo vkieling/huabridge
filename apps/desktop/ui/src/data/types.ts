@@ -77,6 +77,12 @@ export interface LastSyncStatus {
   finishedAt: IsoInstant;
   outcome: LastSyncOutcome;
   failedAreas: number;
+  /** Areas that were read in that run. */
+  readAreas: number;
+  /** Areas the run requested. */
+  totalAreas: number;
+  /** The run stopped because the watch did not accept a connection. */
+  unreachable?: boolean;
 }
 
 export interface ConnectionSnapshot {
@@ -500,6 +506,8 @@ export interface SyncRun {
   records: number;
   durationMs: number;
   note: string | null;
+  /** The run stopped because the watch did not accept a connection. */
+  unreachable?: boolean;
 }
 
 /**
@@ -515,6 +523,10 @@ export interface AreaSyncStatus {
   outcome: "ok" | "skipped" | "error" | null;
   records: number | null;
   message: string | null;
+  /** True when the last run skipped the area without attempting it (dead link, cancelled run). */
+  notRead?: boolean;
+  /** Finish of the last run that read the area (`ok`), or null when it never was read. */
+  lastOkAt: IsoInstant | null;
 }
 
 /* ------------------------------------------------------------------- trace */

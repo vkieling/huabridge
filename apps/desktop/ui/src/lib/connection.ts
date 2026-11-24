@@ -40,10 +40,22 @@ export function lastSyncText(
   switch (last.outcome) {
     case "ok":
       return `synced ${when}`;
-    case "partial":
-      return `synced ${when}, ${last.failedAreas} ${last.failedAreas === 1 ? "area" : "areas"} failed`;
+    case "partial": {
+      if (last.unreachable && last.readAreas === 0) {
+        return `the watch did not answer the Bluetooth connection ${when}`;
+      }
+      const counts =
+        last.totalAreas > 0
+          ? `${last.readAreas} of ${last.totalAreas} areas read`
+          : `${last.failedAreas} ${last.failedAreas === 1 ? "area" : "areas"} failed`;
+      return last.unreachable
+        ? `synced ${when}, ${counts}; the watch stopped accepting connections`
+        : `synced ${when}, ${counts}, ${last.failedAreas} failed`;
+    }
     case "failed":
-      return `last sync failed ${when}`;
+      return last.unreachable
+        ? `the watch did not answer the Bluetooth connection ${when}`
+        : `last sync failed ${when}`;
     case "cancelled":
       return `last sync was cancelled ${when}`;
     case "storeFailed":

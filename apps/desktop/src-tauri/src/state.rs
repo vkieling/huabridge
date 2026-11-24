@@ -1111,6 +1111,11 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
         .iter()
         .filter(|area| area.state == AreaState::Failed)
         .count();
+    let read = run
+        .areas
+        .iter()
+        .filter(|area| area.state == AreaState::Done)
+        .count();
     let outcome = if run.note.as_deref() == Some(CANCELLED_SYNC_NOTE) {
         // A cancellation is not a failed session: the areas read before it stay stored.
         LastSyncOutcome::Cancelled
@@ -1119,6 +1124,10 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
     } else if failed == 0 {
         // The only run that answers every area and still fails is the store rejecting the write.
         LastSyncOutcome::StoreFailed
+    } else if read == 0 {
+        // Nothing was read: a dead link is a failed run even when the areas after it are skipped
+        // rather than failed (`unreachable` carries the typed reason for the shell).
+        LastSyncOutcome::Failed
     } else if failed == total {
         LastSyncOutcome::Failed
     } else {
@@ -1128,6 +1137,9 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
         finished_at: run.finished_at.clone(),
         outcome,
         failed_areas: u32::try_from(failed).unwrap_or(u32::MAX),
+        read_areas: u32::try_from(read).unwrap_or(u32::MAX),
+        total_areas: u32::try_from(total).unwrap_or(u32::MAX),
+        unreachable: run.unreachable,
     }
 }
 
@@ -1158,6 +1170,7 @@ mod tests {
             records: 0,
             duration_ms: 120_000,
             note: None,
+            unreachable: false,
         }
     }
 
@@ -1221,10 +1234,29 @@ mod tests {
         ));
         assert_eq!(partial.outcome, LastSyncOutcome::Partial);
         assert_eq!(partial.failed_areas, 1);
+        assert_eq!(partial.read_areas, 1);
+        assert_eq!(partial.total_areas, 3);
 
         let failed = last_sync_status(&run(false, &[AreaState::Failed, AreaState::Failed]));
         assert_eq!(failed.outcome, LastSyncOutcome::Failed);
         assert_eq!(failed.failed_areas, 2);
+
+        // The 10:03/10:05 shape: one area failed on a dead link, the rest were never started.
+        let mut unreachable = run(
+            false,
+            &[
+                AreaState::Failed,
+                AreaState::Skipped,
+                AreaState::Skipped,
+                AreaState::Skipped,
+            ],
+        );
+        unreachable.unreachable = true;
+        let unreachable = last_sync_status(&unreachable);
+        assert_eq!(unreachable.outcome, LastSyncOutcome::Failed);
+        assert_eq!(unreachable.read_areas, 0);
+        assert_eq!(unreachable.total_areas, 4);
+        assert!(unreachable.unreachable);
 
         let mut cancelled = run(false, &[AreaState::Done, AreaState::Failed]);
         cancelled.note = Some(CANCELLED_SYNC_NOTE.to_owned());

@@ -68,7 +68,10 @@ export default function Workouts() {
   const workouts = useQuery({ queryKey: keys.workouts, queryFn: () => dataSource.workouts() });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const workoutsStatus = syncStatus.data?.find((row) => row.area === "workouts");
-  const workoutsSynced = workoutsStatus?.outcome === "ok";
+  // `lastOkAt` asks "was this area ever read?": a later failed run must not send the screen back to
+  // "not synced" while the sessions it read are still stored.
+  const workoutsSynced =
+    workoutsStatus?.outcome === "ok" || (workoutsStatus?.lastOkAt ?? null) !== null;
   const workoutsNeverSynced = syncStatus.isSuccess && !workoutsSynced;
 
   const filtered = useMemo(() => {

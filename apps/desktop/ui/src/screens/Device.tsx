@@ -14,6 +14,7 @@ import { dataSource, errorMessage, isNotReadError } from "../data";
 import { formatDuration, formatInt, formatRelative, isoClock } from "../data/format";
 import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
+import { syncRunSummary } from "../lib/sync-status";
 import {
   EmptyState,
   EmptyTable,
@@ -54,6 +55,15 @@ const STATUS_TONE = {
   supported: "positive",
   "not-verified": "warning",
   "not-supported": "neutral",
+} as const;
+
+/** A sync result's tone as the pill spells it. */
+const PILL_TONE = {
+  idle: "neutral",
+  busy: "accent",
+  ok: "positive",
+  warning: "warning",
+  error: "negative",
 } as const;
 
 export default function Device() {
@@ -445,6 +455,7 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
     <>
       <div className="sync-cards">
         {runs.map((run) => {
+          const summary = syncRunSummary(run);
           const failed = run.areas.filter((area) => area.state === "failed");
           return (
             <div className="sync-card" key={run.id}>
@@ -452,9 +463,7 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
                 <span className="list-title">
                   {isoClock(run.startedAt)} · {run.trigger}
                 </span>
-                <Pill tone={run.ok ? "positive" : "negative"}>
-                  {run.ok ? "Complete" : `${failed.length} failed`}
-                </Pill>
+                <Pill tone={PILL_TONE[summary.tone]}>{summary.label}</Pill>
               </div>
               <div className="list-sub">
                 {formatInt(run.records)} records · {formatDuration(run.durationMs / 1000)} ·{" "}
@@ -464,6 +473,14 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
                 <div className="list-sub">
                   {failed.map((area) => `${area.label}: ${area.message ?? "failed"}`).join(" · ")}
                 </div>
+              ) : null}
+              {summary.skipped > 0 ? (
+                <div className="list-sub">{summary.skipped} not read</div>
+              ) : null}
+              {summary.unreachable && run.note ? (
+                <div className="list-sub">{run.note}</div>
+              ) : failed.length === 0 && summary.skipped === 0 && summary.kind !== "ok" ? (
+                <div className="list-sub">{summary.detail}</div>
               ) : null}
             </div>
           );
@@ -493,10 +510,11 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
 }
 
 function SyncRow({ run }: { run: SyncRun }) {
+  const summary = syncRunSummary(run);
   const failed = run.areas.filter((area) => area.state === "failed");
   const skipped = run.areas.filter((area) => area.state === "skipped");
   return (
-    <tr className={failed.length > 0 ? "failed" : undefined}>
+    <tr className={summary.tone === "error" ? "failed" : undefined}>
       <td>
         {isoClock(run.startedAt)}
         <div className="sub">{formatRelative(run.startedAt, dataSource.now())}</div>
@@ -505,16 +523,19 @@ function SyncRow({ run }: { run: SyncRun }) {
       <td className="num">{formatInt(run.records)}</td>
       <td className="num">{formatDuration(run.durationMs / 1000)}</td>
       <td style={{ whiteSpace: "normal" }}>
-        <Pill tone={run.ok ? "positive" : "negative"}>{run.ok ? "Complete" : `${failed.length} failed`}</Pill>
+        <Pill tone={PILL_TONE[summary.tone]}>{summary.label}</Pill>
         {failed.length > 0 ? (
           <div className="sub">
             {failed.map((area) => `${area.label}: ${area.message ?? "failed"}`).join(" · ")}
           </div>
         ) : skipped.length > 0 ? (
-          <div className="sub">{skipped.map((area) => `${area.label} skipped`).join(" · ")}</div>
-        ) : run.note ? (
+          <div className="sub">
+            {skipped.map((area) => `${area.label} not read`).join(" · ")}
+          </div>
+        ) : summary.kind !== "ok" && !summary.unreachable && run.note ? (
           <div className="sub">{run.note}</div>
         ) : null}
+        {summary.unreachable && run.note ? <div className="sub">{run.note}</div> : null}
       </td>
     </tr>
   );

@@ -42,11 +42,14 @@ export default function Sleep() {
   const nights = useQuery({ queryKey: keys.nights(30), queryFn: () => dataSource.sleepNights(30) });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const filesStatus = syncStatus.data?.find((row) => row.area === "files");
-  // A skipped files area means the watch has no files capability; only a missing or failed run is
-  // worth prompting a sync for.
+  // A skipped files area means the watch has no files capability; only a missing or never-successful
+  // read is worth prompting a sync for. A "not read" skip (dead link, cancelled run) is not the
+  // capability gate, and `lastOkAt` keeps a later failed run from hiding the nights an earlier
+  // successful files read stored.
+  const filesUnsupported = filesStatus?.outcome === "skipped" && filesStatus.notRead !== true;
   const filesNeverSynced =
     syncStatus.isSuccess &&
-    (filesStatus === undefined || filesStatus.outcome === null || filesStatus.outcome === "error");
+    (filesStatus === undefined || (!filesUnsupported && filesStatus.lastOkAt === null));
   const today = isoDateOf(dataSource.now());
   const latest = nights.data?.[0]?.date;
   const latestNight = nights.data?.[0];

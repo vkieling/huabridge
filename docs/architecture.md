@@ -251,11 +251,16 @@ pub enum CredentialSlot { ClientIdentity, PersistentAuthCredential,
                           PendingAuthCredential, PeerAuthIdentity }
 pub struct FetchWindow { pub since: DateTime<Utc>, pub until: DateTime<Utc>, pub max_records: usize }
 pub enum AreaOutcome<T> { Ok(T), Skipped(String), Error(String) }
+pub struct FetchReport { /* results, stopped: Option<FetchStop>, raw_files */ }
 ```
 
 `CredentialSlot` string values (`client-identity`, …) are the on-disk names in
 `~/.config/huawei-fit/credentials.json` and must not change. `AreaOutcome` lets one failing area
-report an error without stopping the rest of a run.
+report an error without stopping the rest of a run. `FetchStop` is the one typed exception: with
+`FetchOptions::stop_when_unreachable` (off for the CLI, on for the desktop sync) a link that never
+opens stops the run, the areas after it become `Skipped`, and `FetchReport::stopped` names the
+dead area — the shell never parses the error prose for that. `stopped` is omitted from the JSON
+when no run stopped, so the CLI's output is unchanged.
 
 ### Simulator (`huawei-sim`)
 

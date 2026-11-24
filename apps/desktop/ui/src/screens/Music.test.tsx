@@ -37,6 +37,7 @@ const OK: AreaSyncStatus = {
   outcome: "ok",
   records: 2,
   message: null,
+  lastOkAt: "2026-11-22T16:38:00+01:00",
 };
 
 const FAILED: AreaSyncStatus = {
@@ -51,6 +52,15 @@ const SKIPPED: AreaSyncStatus = {
   outcome: "skipped",
   records: 0,
   message: "service 0x25/0x10",
+};
+
+/** A dead link or a cancelled run: skipped without attempting the area. */
+const NOT_READ: AreaSyncStatus = {
+  ...OK,
+  outcome: "skipped",
+  records: 0,
+  message: "Not read: the watch did not accept a connection.",
+  notRead: true,
 };
 
 const LINK: ConnectionSnapshot = {
@@ -336,6 +346,17 @@ describe("Music screen", () => {
     expect(markup).toContain("Glass Harbour");
     expect(markup).not.toContain("The last music read failed");
     expect(markup).not.toContain("Use Sync now in the top bar to try again");
+  });
+
+  it("does not call an area the dead link skipped unsupported", () => {
+    const markup = render(LIBRARY, [NOT_READ]);
+
+    // The saved list from an earlier successful read is still shown.
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).not.toContain("Music is not supported on this watch");
+    expect(markup).not.toContain("Repeating Sync now will not change that");
+    // A dead link is worth retrying, unlike a missing capability.
+    expect(markup).toContain("Not read: the watch did not accept a connection.");
   });
 
   it("does not call a failed first read an empty watch", () => {

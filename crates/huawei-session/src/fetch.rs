@@ -20,6 +20,8 @@
 //!   [`run_area`] rejects a session whose [`SessionIntent`] is not the read-only intent for that
 //!   area.
 //! - One area's failure never stops the run; [`AreaOutcome`] carries `error` and `skipped` per area.
+//!   The one opt-in exception is [`FetchOptions::stop_when_unreachable`]: a link that never opens
+//!   fails every later area the same way, so the desktop stops there and marks the rest not read.
 //! - `files` runs last.
 //! - If an area still hits `0x000186A4`, a broken link or a spent budget, the fetcher closes the
 //!   connection, opens a fresh one and resumes the area. Non-resumable areas are retried once.
@@ -74,6 +76,24 @@ const MAX_CONNECTIONS_PER_AREA: usize = 40;
 /// (`CommandLine.swift`); keep it until a live trace shows a shorter pause is safe. Tests pass
 /// [`Duration::ZERO`].
 pub const DEFAULT_PAUSE_BETWEEN_AREAS: Duration = Duration::from_millis(1500);
+
+/// Why a run stopped before it reached every requested area.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "reason")]
+pub enum FetchStop {
+    /// The area's connection could not be opened and
+    /// [`FetchOptions::stop_when_unreachable`] was on.
+    Unreachable {
+        /// The area whose link never opened.
+        area: String,
+    },
+}
+
+/// The per-area outcome of a link that never opened.
+///
+/// Used for the areas a stopped run never started, instead of an error: nothing was read from
+/// them, so a failure would claim more than the run knows.
+pub const UNREACHABLE_AREA_SKIP: &str = "Not read: the watch did not accept a connection.";
 
 /// Time window and record cap for one `fetch` run.
 ///
@@ -244,6 +264,18 @@ pub struct FetchOptions {
     /// unchanged; the desktop sync turns it on. Progress events are unchanged: the capture has no
     /// [`FetchEvent`] and no area row of its own.
     pub capture_capabilities: bool,
+    /// Stop the run when an area's connection never opens, instead of trying every remaining area.
+    ///
+    /// A link the helper could not open (or that nobody answered before authentication;
+    /// [`ConnectError::is_unreachable`]) fails every later area the same way, so a run that keeps
+    /// going only spends one open timeout per area. With this flag, the failing area is reported as
+    /// an error, the areas after it as [`AreaOutcome::Skipped`] with
+    /// [`UNREACHABLE_AREA_SKIP`], and [`FetchReport::stopped`] names the area. A timeout during an
+    /// area's own reads does **not** stop the run: the session was up, the watch answered, and the
+    /// area's resume/retry path is the right response.
+    ///
+    /// Off by default, so the CLI's behaviour and output are unchanged.
+    pub stop_when_unreachable: bool,
 }
 
 impl FetchOptions {
@@ -256,6 +288,7 @@ impl FetchOptions {
             pause_between_areas: DEFAULT_PAUSE_BETWEEN_AREAS,
             session_budget: None,
             capture_capabilities: false,
+            stop_when_unreachable: false,
         }
     }
 
@@ -293,6 +326,13 @@ impl FetchOptions {
         self.capture_capabilities = capture;
         self
     }
+
+    /// Stops the run after the first area whose link never opens (see the field's docs).
+    #[must_use]
+    pub fn with_stop_when_unreachable(mut self, stop: bool) -> Self {
+        self.stop_when_unreachable = stop;
+        self
+    }
 }
 
 /// Report of one `fetch` run.
@@ -308,6 +348,12 @@ pub struct FetchReport {
     pub until: String,
     /// One outcome per requested area, keyed by [`Area::name`].
     pub results: BTreeMap<String, AreaOutcome<serde_json::Value>>,
+    /// Why the run stopped before every requested area, when it did.
+    ///
+    /// Absent from the serialized report when the run reached every area, so a caller that never
+    /// turns [`FetchOptions::stop_when_unreachable`] on (the CLI) sees the same JSON as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<FetchStop>,
     /// Verbatim files the files area downloaded; never serialized.
     #[serde(skip)]
     pub raw_files: Vec<areas::files::RawFile>,
@@ -321,6 +367,7 @@ impl FetchReport {
             since: areas::iso(window.since.timestamp()),
             until: areas::iso(window.until.timestamp()),
             results: BTreeMap::new(),
+            stopped: None,
             raw_files: Vec::new(),
         }
     }
@@ -386,6 +433,11 @@ pub async fn fetch_all<O: SessionOpener>(
 /// With [`FetchOptions::capture_capabilities`] on and `capabilities` absent from `areas`, the
 /// `device` session's already-discovered map is added to the report under `capabilities` without
 /// a request or an extra connection. The returned map has no [`FetchEvent`] of its own.
+///
+/// With [`FetchOptions::stop_when_unreachable`] on, a run whose area link never opens stops there:
+/// the failing area is reported as an error, every later area as skipped, and
+/// [`FetchReport::stopped`] says which area it was. The skipped areas get no [`FetchEvent`]: they
+/// were never started, and the report is what the caller reads for them.
 pub async fn fetch_areas<O: SessionOpener>(
     opener: &mut O,
     areas: &[Area],
@@ -398,12 +450,13 @@ pub async fn fetch_areas<O: SessionOpener>(
     // the `device` session (see `FetchOptions::capture_capabilities`).
     let capture = options.capture_capabilities && !areas.contains(&Area::Capabilities);
     let mut captured_capabilities = None;
-    for (position, area) in order_areas(areas).into_iter().enumerate() {
+    let ordered = order_areas(areas);
+    for (position, area) in ordered.iter().copied().enumerate() {
         if position > 0 && !options.pause_between_areas.is_zero() {
             sleep(options.pause_between_areas).await;
         }
         progress.event(FetchEvent::AreaStarted(area));
-        let (outcome, raw_files) = run_area(
+        let run = run_area(
             opener,
             area,
             options,
@@ -415,10 +468,25 @@ pub async fn fetch_areas<O: SessionOpener>(
         .await;
         progress.event(FetchEvent::AreaFinished {
             area,
-            status: outcome.status(),
+            status: run.outcome.status(),
         });
-        report.raw_files.extend(raw_files);
-        report.results.insert(area.name().to_owned(), outcome);
+        report.raw_files.extend(run.raw_files);
+        report.results.insert(area.name().to_owned(), run.outcome);
+        if run.stopped {
+            // The watch did not accept this link. Every later open would wait out the same
+            // timeout, so report the remaining areas as not read instead of failing them one by
+            // one. Areas already read above stay in the report and are persisted by the caller.
+            for remaining in &ordered[position + 1..] {
+                report.results.insert(
+                    remaining.name().to_owned(),
+                    AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned()),
+                );
+            }
+            report.stopped = Some(FetchStop::Unreachable {
+                area: area.name().to_owned(),
+            });
+            break;
+        }
     }
     if let Some(value) = captured_capabilities {
         report
@@ -451,6 +519,18 @@ enum Attempt {
     Retry(String),
     /// The area failed.
     Failed(String),
+    /// The area's link never opened and the caller asked to stop the run.
+    Unreachable(String),
+}
+
+/// What one area's whole read produced.
+struct AreaRun {
+    /// The per-area outcome the report carries.
+    outcome: AreaOutcome<serde_json::Value>,
+    /// Files that were stored before a later failure, if any.
+    raw_files: Vec<areas::files::RawFile>,
+    /// True when the link never opened and the run should not try another area.
+    stopped: bool,
 }
 
 /// Resume state kept across connections for the long areas.
@@ -500,7 +580,7 @@ async fn run_area<O: SessionOpener>(
     workout_numbers: &mut Option<Vec<WorkoutNumbers>>,
     capture_capabilities: bool,
     captured_capabilities: &mut Option<serde_json::Value>,
-) -> (AreaOutcome<serde_json::Value>, Vec<areas::files::RawFile>) {
+) -> AreaRun {
     // `fetch all` hands the files area the workout list it already read; a standalone
     // `fetch files` lists the workouts on its own connection inside the files reader.
     let numbers = workout_numbers.as_deref();
@@ -512,12 +592,13 @@ async fn run_area<O: SessionOpener>(
     let mut last_completed = resume.completed();
     loop {
         if attempts >= MAX_CONNECTIONS_PER_AREA {
-            return (
-                AreaOutcome::Error(format!(
+            return AreaRun {
+                outcome: AreaOutcome::Error(format!(
                     "the area needed more than {MAX_CONNECTIONS_PER_AREA} connections"
                 )),
                 raw_files,
-            );
+                stopped: false,
+            };
         }
         attempts += 1;
         let deadline = area_deadline(options, area);
@@ -541,10 +622,33 @@ async fn run_area<O: SessionOpener>(
                 {
                     *workout_numbers = Some(numbers);
                 }
-                return (AreaOutcome::Ok(value), raw_files);
+                return AreaRun {
+                    outcome: AreaOutcome::Ok(value),
+                    raw_files,
+                    stopped: false,
+                };
             }
-            Attempt::Skipped(reason) => return (AreaOutcome::Skipped(reason), raw_files),
-            Attempt::Failed(message) => return (AreaOutcome::Error(message), raw_files),
+            Attempt::Skipped(reason) => {
+                return AreaRun {
+                    outcome: AreaOutcome::Skipped(reason),
+                    raw_files,
+                    stopped: false,
+                };
+            }
+            Attempt::Failed(message) => {
+                return AreaRun {
+                    outcome: AreaOutcome::Error(message),
+                    raw_files,
+                    stopped: false,
+                };
+            }
+            Attempt::Unreachable(message) => {
+                return AreaRun {
+                    outcome: AreaOutcome::Error(message),
+                    raw_files,
+                    stopped: true,
+                };
+            }
             Attempt::Retry(reason) => {
                 let completed = resume.completed();
                 if completed > last_completed {
@@ -557,12 +661,13 @@ async fn run_area<O: SessionOpener>(
                     last_completed = completed;
                     stalled = false;
                 } else if stalled {
-                    return (
-                        AreaOutcome::Error(
+                    return AreaRun {
+                        outcome: AreaOutcome::Error(
                             "the watch refused further commands on a fresh session".to_owned(),
                         ),
                         raw_files,
-                    );
+                        stopped: false,
+                    };
                 } else {
                     progress.event(FetchEvent::Message(
                         "the watch refused further commands; reconnecting for this area".to_owned(),
@@ -610,7 +715,15 @@ async fn attempt_area<O: SessionOpener>(
     };
     let mut session = match opener.open(area).await {
         Ok(session) => session,
-        Err(error) => return Attempt::Failed(error.to_string()),
+        Err(error) => {
+            // The classification is typed, never parsed from the error's prose: an open that
+            // never reached an authenticated session is a dead link, not an area problem.
+            return if options.stop_when_unreachable && error.is_unreachable() {
+                Attempt::Unreachable(error.to_string())
+            } else {
+                Attempt::Failed(error.to_string())
+            };
+        }
     };
     if session.request_intent() != SessionIntent::Fetch(area) {
         session.close().await;
@@ -785,6 +898,39 @@ mod tests {
         assert!(json.contains("\"status\":\"skipped\""));
         assert_eq!(skipped.status(), AreaStatus::Skipped);
         assert_eq!(skipped.ok(), None);
+    }
+
+    #[test]
+    fn a_reached_report_serializes_without_a_stop_key() {
+        // The CLI never turns `stop_when_unreachable` on, so its JSON must not grow a field that
+        // only a stopped run can explain.
+        let window = FetchWindow::new(at(1_700_000_000), at(1_700_100_000), 10).expect("window");
+        let report = FetchReport::new(&window);
+        let json = serde_json::to_value(&report).expect("serializes");
+        assert!(
+            json.get("stopped").is_none(),
+            "no stop key on a full run: {json}"
+        );
+        assert!(json["since"].as_str().is_some());
+        assert!(json["rawFiles"].is_null(), "raw files stay out of the JSON");
+    }
+
+    #[test]
+    fn a_stopped_report_names_the_area_and_keeps_the_skip_message() {
+        let window = FetchWindow::new(at(1_700_000_000), at(1_700_100_000), 10).expect("window");
+        let mut report = FetchReport::new(&window);
+        report.stopped = Some(FetchStop::Unreachable {
+            area: Area::Activity.name().to_owned(),
+        });
+        report.results.insert(
+            Area::Sleep.name().to_owned(),
+            AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned()),
+        );
+        let json = serde_json::to_value(&report).expect("serializes");
+        assert_eq!(json["stopped"]["reason"], "unreachable");
+        assert_eq!(json["stopped"]["area"], "activity");
+        assert_eq!(json["results"]["sleep"]["status"], "skipped");
+        assert_eq!(json["results"]["sleep"]["detail"], UNREACHABLE_AREA_SKIP);
     }
 
     #[test]

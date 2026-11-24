@@ -250,4 +250,113 @@ describe("Device sync log", () => {
     // The table renders one body row per session too.
     expect(markup.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1].match(/<tr>/g)).toHaveLength(8);
   });
+
+  it("labels a partial run by the areas it read, not by the failures", () => {
+    const partial: SyncRun = {
+      ...runs(1)[0],
+      ok: false,
+      records: 42,
+      areas: [
+        { area: "device", label: "Device", state: "done", records: 1, message: null },
+        { area: "activity", label: "Activity", state: "done", records: 1, message: null },
+        { area: "sleep", label: "Sleep", state: "done", records: 1, message: null },
+        {
+          area: "workouts",
+          label: "Workouts",
+          state: "failed",
+          records: null,
+          message: "transport timed out",
+        },
+        {
+          area: "music",
+          label: "Music",
+          state: "skipped",
+          records: null,
+          message: "Not read: the watch did not accept a connection.",
+        },
+        {
+          area: "files",
+          label: "Files",
+          state: "skipped",
+          records: null,
+          message: "Not read: the watch did not accept a connection.",
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={[partial]} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Partial · 3 of 6 read");
+    expect(markup).not.toContain("1 failed");
+    expect(markup).toContain("2 not read");
+    expect(markup).toContain("Workouts: transport timed out");
+  });
+
+  it("shows an unreachable watch without calling the run a partial sync", () => {
+    const unreachable: SyncRun = {
+      ...runs(1)[0],
+      ok: false,
+      records: 0,
+      unreachable: true,
+      note:
+        "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then sync again.",
+      areas: [
+        {
+          area: "device",
+          label: "Device",
+          state: "failed",
+          records: null,
+          message: "transport timed out",
+        },
+        {
+          area: "activity",
+          label: "Activity",
+          state: "skipped",
+          records: null,
+          message: "Not read: the watch did not accept a connection.",
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={[unreachable]} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Watch unreachable");
+    expect(markup).not.toContain("Partial");
+    expect(markup).not.toContain("2 failed");
+    expect(markup).toContain("Huawei Health");
+  });
+
+  it("shows a cancelled run as cancelled with the skipped areas, never as failures", () => {
+    const cancelled: SyncRun = {
+      ...runs(1)[0],
+      ok: false,
+      records: 0,
+      note: "The sync was cancelled between areas.",
+      areas: [
+        { area: "device", label: "Device", state: "done", records: 1, message: null },
+        {
+          area: "activity",
+          label: "Activity",
+          state: "skipped",
+          records: null,
+          message: "Not read: the sync was cancelled.",
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={[cancelled]} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Sync cancelled");
+    expect(markup).toContain("Activity not read");
+    expect(markup).not.toContain("failed");
+  });
 });
