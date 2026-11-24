@@ -342,6 +342,32 @@ async fn default_scenario_reconnects_and_submits_the_account() {
 }
 
 #[tokio::test]
+async fn gadgetbridge_default_quirks_authenticate_and_stay_off() {
+    // An unverified model uses Quirks::NONE. The changed auth handling (NUL-tolerant JSON and
+    // operation-code matching for the result frame) is deliberately general, so the Gadgetbridge
+    // path still authenticates without any Fit 4 profile flag.
+    let (transport, watch) = simulator(Scenario::Default, Intent::Pair);
+    let store = store_with_verified();
+    let mut profile = DeviceProfile::watch_fit_4();
+    profile.quirks = huawei_devices::quirks::Quirks::NONE;
+    let session = huawei_session::connect::connect_with(
+        transport,
+        &profile,
+        &store,
+        &account(),
+        options(SessionIntent::Pair(BindConsent::Confirmed)),
+    )
+    .await
+    .expect("a Gadgetbridge-default profile authenticates");
+
+    assert_eq!(
+        session.capabilities().quirks,
+        huawei_devices::quirks::Quirks::NONE
+    );
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
 async fn first_bind_with_confirmation_uses_the_pin_and_promotes() {
     let (transport, watch) = simulator(Scenario::FirstBind, Intent::Pair);
     let store = MemoryStore::new();

@@ -1082,6 +1082,13 @@ impl<'a> EncryptedRequest<'a> {
         self
     }
 
+    /// True when the payload will be sealed in the transaction envelope.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn is_encrypted(&self) -> bool {
+        self.encrypted
+    }
+
     /// Rejects a plaintext reply even though the request was encrypted.
     #[must_use]
     pub fn require_encryption(mut self) -> Self {

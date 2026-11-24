@@ -191,8 +191,9 @@ whether the `25/09` request carries the announced name or the stored UUID name, 
 received none. This host answers **either**: it has exactly one upload in flight (one file per
 session, announced once per connection), so a `25/09` can only be about that file. The name from the
 request is recorded (`watch_file_name` in the outcome, `watchFileName` in the desktop result) and
-logged by length, never enforced. This is the one deliberate difference from Gadgetbridge, and it is
-what makes the Fit 4's rename harmless.
+logged by length, never enforced. This is the one deliberate difference from Gadgetbridge, gated by
+`Quirks::music_metadata_name_can_differ` so an unverified model keeps Gadgetbridge's strict match,
+and it is what makes the Fit 4's rename harmless.
 
 ### 6. Completion (`28/07`)
 

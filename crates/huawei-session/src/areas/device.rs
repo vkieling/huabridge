@@ -4,13 +4,16 @@
 //! (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`); spec:
 //! `devices/huawei/packets/DeviceConfig.java` and `docs/data/device.md`.
 //!
-//! Every request is sealed in the transaction envelope: the Fit 4 answers `01/07` and `01/08`
-//! with `7F = 0x000186AA` when they arrive as plaintext (`docs/data/fit4-observed.md` quirk 1).
-//! A failing sub-read becomes a `<name>Error` key and does not abort the area, exactly like the
-//! Swift `attempt` closure.
+//! `01/07` and `01/08` are sealed in the transaction envelope only for a profile whose
+//! `device_reads_must_be_encrypted` quirk is set: the Fit 4 answers them with
+//! `7F = 0x000186AA` when they arrive as plaintext (`docs/data/fit4-observed.md` quirk 1), while
+//! Gadgetbridge sends them unencrypted. Every other device read is always sealed. A failing
+//! sub-read becomes a `<name>Error` key and does not abort the area, exactly like the Swift
+//! `attempt` closure.
 
 use serde::Serialize;
 
+use huawei_devices::quirks::Quirks;
 use huawei_proto::codec::device::{
     self, Battery, ProductInformation, SettingRelated, TlvDescription,
 };
@@ -126,8 +129,10 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<DeviceRead, Area
 pub async fn product_information(
     session: &mut AuthenticatedSession,
 ) -> Result<ProductInformation, AreaError> {
+    let quirks = session.capabilities().quirks;
     let reply = session
-        .request(EncryptedRequest::new(
+        .request(read_request(
+            quirks,
             device::SERVICE,
             device::PRODUCT_INFORMATION_COMMAND,
             &device::product_information_request_payload(),
@@ -145,14 +150,35 @@ pub async fn product_information(
 ///
 /// Any channel failure or a reply that is not valid TLV.
 pub async fn battery(session: &mut AuthenticatedSession) -> Result<Battery, AreaError> {
+    let quirks = session.capabilities().quirks;
     let reply = session
-        .request(EncryptedRequest::new(
+        .request(read_request(
+            quirks,
             device::SERVICE,
             device::BATTERY_COMMAND,
             &device::battery_request_payload(),
         ))
         .await?;
     Ok(device::parse_battery(&reply.payload)?)
+}
+
+/// Builds a `01/07` or `01/08` request for the profile's documented device-read behaviour.
+///
+/// `device_reads_must_be_encrypted` is the Fit 4's deviation from Gadgetbridge; an unverified
+/// model keeps Gadgetbridge's plaintext request. Every other device command always uses
+/// [`exchange`], which seals regardless of the flag.
+fn read_request<'a>(
+    quirks: Quirks,
+    service: u8,
+    command: u8,
+    payload: &'a [u8],
+) -> EncryptedRequest<'a> {
+    let request = EncryptedRequest::new(service, command, payload);
+    if quirks.device_reads_must_be_encrypted {
+        request
+    } else {
+        request.plaintext()
+    }
 }
 
 /// `01/31`: the new-sync flags the files area uses to pick `2C` or `0A`.
@@ -214,4 +240,36 @@ pub async fn connect_status(
     )
     .await?;
     Ok(device::parse_connect_status(&payload)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit4_seals_product_info_and_battery_but_gadgetbridge_defaults_stay_plaintext() {
+        let payload = device::product_information_request_payload();
+        let fit4 = read_request(
+            Quirks::WATCH_FIT_4,
+            device::SERVICE,
+            device::PRODUCT_INFORMATION_COMMAND,
+            &payload,
+        );
+        assert!(fit4.is_encrypted());
+        let battery = read_request(
+            Quirks::WATCH_FIT_4,
+            device::SERVICE,
+            device::BATTERY_COMMAND,
+            &payload,
+        );
+        assert!(battery.is_encrypted());
+
+        let plain = read_request(
+            Quirks::NONE,
+            device::SERVICE,
+            device::PRODUCT_INFORMATION_COMMAND,
+            &payload,
+        );
+        assert!(!plain.is_encrypted());
+    }
 }

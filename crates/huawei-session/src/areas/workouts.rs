@@ -9,7 +9,9 @@
 //! Fit 4 quirk 3 (`docs/data/fit4-observed.md`): a wide `17/07` window is answered with
 //! `0x0001E079`; the reader splits the window and retries, at most five levels deep. The Swift
 //! `count` splits; `numberList` does not, but `docs/data/fit4-observed.md` says the list reader
-//! splits too and the lane requires it, so both do here.
+//! splits too and the lane requires it, so both do here. Gadgetbridge does the same on a count
+//! error (`HuaweiWorkoutSyncManager.syncSmallerTimeslot`), so the split is general behaviour, not a
+//! gated quirk: an unverified model gets the same retry instead of a false empty result.
 //!
 //! Long reads resume across connections (lane RR): [`read_resuming`] keeps the `17/15` answer, the
 //! count, the list and each completed workout in a [`WorkoutsResume`], plus the stage and page of

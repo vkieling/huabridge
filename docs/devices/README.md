@@ -68,8 +68,9 @@ on the development Watch Fit 4, see the connection-flow document).
 
 ## Quirks and verification
 
-Only the **Watch Fit 4** is `verified: true` and carries quirks (all eleven documented in the two
-Fit 4 documents). Every other row is `verified: false` with `Quirks::NONE`; a quirk stays off until
+Only the **Watch Fit 4** is `verified: true` and carries quirks (all twelve documented in the two
+Fit 4 documents and `docs/data/music-upload.md`). Every other row is `verified: false` with
+`Quirks::NONE`; a quirk stays off until
 a trace of that model shows it. Gadgetbridge has per-model capability overrides in
 `HuaweiCoordinator`, but capability gating in this workspace comes from the watch itself (`01/02`,
 `01/03`, `01/37`), so the registry does not repeat them.
