@@ -31,4 +31,4 @@ export const dataSource: DataSource = inTauri() && !wantsMock() ? tauriSource : 
 
 export { MOCK_NOW, MOCK_TODAY } from "./mock";
 export type { DataSource } from "./source";
-export { DataSourceError, errorMessage } from "./source";
+export { DataSourceError, errorMessage, isNotReadError } from "./source";

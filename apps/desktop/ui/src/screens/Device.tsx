@@ -9,7 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { dataSource, errorMessage } from "../data";
+import { useAppActions } from "../app-context";
+import { dataSource, errorMessage, isNotReadError } from "../data";
 import { formatDuration, formatInt, formatRelative, isoClock } from "../data/format";
 import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
@@ -34,6 +35,15 @@ const FILTERS: { value: CapabilityFilter; label: string }[] = [
   { value: "not-supported", label: "Not supported" },
 ];
 
+/** The sessions the Sync log panel reads and how many it shows before "Show all". */
+const SYNC_LOG_LIMIT = 20;
+export const SYNC_PREVIEW_COUNT = 5;
+
+/** The sessions the panel shows: the newest five, or every read session after "Show all". */
+export function previewSyncRuns(runs: SyncRun[], showAll: boolean): SyncRun[] {
+  return showAll ? runs : runs.slice(0, SYNC_PREVIEW_COUNT);
+}
+
 const STATUS_LABEL: Record<CapabilityStatus, string> = {
   supported: "Supported",
   "not-verified": "Not verified",
@@ -48,10 +58,15 @@ const STATUS_TONE = {
 
 export default function Device() {
   const now = dataSource.now();
+  const { openSync, syncBusy } = useAppActions();
   const [filter, setFilter] = useState<CapabilityFilter>("all");
+  const [showAllSyncs, setShowAllSyncs] = useState(false);
   const device = useQuery({ queryKey: keys.device, queryFn: () => dataSource.deviceInfo() });
   const capabilities = useQuery({ queryKey: keys.capabilities, queryFn: () => dataSource.capabilities() });
-  const syncLog = useQuery({ queryKey: keys.syncLog(8), queryFn: () => dataSource.syncLog(8) });
+  const syncLog = useQuery({
+    queryKey: keys.syncLog(SYNC_LOG_LIMIT),
+    queryFn: () => dataSource.syncLog(SYNC_LOG_LIMIT),
+  });
   const connection = useQuery({ queryKey: keys.connection, queryFn: () => dataSource.connection() });
 
   const rows = capabilities.data?.rows ?? [];
@@ -62,6 +77,23 @@ export default function Device() {
     "not-verified": rows.filter((row) => row.status === "not-verified").length,
     "not-supported": rows.filter((row) => row.status === "not-supported").length,
   };
+  // `CommandError::NotRead` is not a failure: the watch was never asked.
+  const capabilitiesNotRead = capabilities.isError && isNotReadError(capabilities.error);
+  const syncRuns = syncLog.data ?? [];
+  const previewed = previewSyncRuns(syncRuns, showAllSyncs);
+  const syncNote =
+    syncRuns.length === 0
+      ? "Newest first."
+      : showAllSyncs
+        ? `All ${formatInt(syncRuns.length)} sessions, newest first.`
+        : syncRuns.length > SYNC_PREVIEW_COUNT
+          ? `The latest ${SYNC_PREVIEW_COUNT} sessions, newest first.`
+          : "The most recent sessions, newest first.";
+  const syncAction = (
+    <button type="button" className="btn btn-sm" onClick={() => openSync()} disabled={syncBusy}>
+      Sync the watch
+    </button>
+  );
 
   if (device.isPending) {
     return (
@@ -138,8 +170,11 @@ export default function Device() {
         title="Device"
         subtitle={
           <>
-            {data.productModel} · firmware {data.firmware} · {data.serviceCount} services advertised ·{" "}
-            {data.wearStatus.toLowerCase()}
+            {data.productModel} · firmware {data.firmware} ·{" "}
+            {capabilities.data
+              ? `${formatInt(data.serviceCount)} services advertised`
+              : "capabilities not read yet"}{" "}
+            · {data.wearStatus.toLowerCase()}
           </>
         }
         freshness={<span className="freshness">Read {formatRelative(data.readAt, now)}</span>}
@@ -230,14 +265,33 @@ export default function Device() {
           note={
             capabilities.data
               ? `${counts.supported} supported · ${counts["not-verified"]} not verified · ${counts["not-supported"]} not supported`
-              : "Reading the watch's feature list."
+              : capabilities.isPending
+                ? "Reading the watch's feature list."
+                : capabilitiesNotRead
+                  ? "Not read yet."
+                  : "The capability map could not be read."
           }
-          actions={<Segmented label="Capability status" value={filter} options={FILTERS} onChange={setFilter} />}
+          actions={
+            capabilities.data ? (
+              <Segmented label="Capability status" value={filter} options={FILTERS} onChange={setFilter} />
+            ) : undefined
+          }
         >
-          {capabilities.isPending ? (
-            <LoadingRows rows={8} label="Loading capabilities" />
-          ) : capabilities.isError ? (
-            <ErrorBlock message={errorMessage(capabilities.error)} onRetry={() => void capabilities.refetch()} />
+          {capabilities.data === undefined ? (
+            capabilities.isPending ? (
+              <LoadingRows rows={8} label="Loading capabilities" />
+            ) : capabilitiesNotRead ? (
+              <EmptyState title="Capabilities have not been read yet" action={syncAction}>
+                A sync reads the watch&rsquo;s capability map on the same connection it uses for the device
+                information, so no extra request is sent and nothing on the watch changes.
+              </EmptyState>
+            ) : (
+              <ErrorBlock
+                title="The capability map could not be read"
+                message={errorMessage(capabilities.error)}
+                onRetry={() => void capabilities.refetch()}
+              />
+            )
           ) : rows.length === 0 ? (
             <EmptyState
               title="No capability map"
@@ -284,93 +338,67 @@ export default function Device() {
             </div>
             </>
           )}
-          <div className="table-foot">
-            <span>Not verified means the watch advertises it but no read has returned data yet.</span>
-            <span>{capabilities.data ? `${capabilities.data.services.length} services shown below` : ""}</span>
-          </div>
+          {capabilities.data ? (
+            <div className="table-foot">
+              <span>Not verified means the watch advertises it but no read has returned data yet.</span>
+              <span>{capabilities.data.services.length} services shown below</span>
+            </div>
+          ) : null}
         </Panel>
       </div>
 
-      <div className="section row cols-2-1">
-        <Panel title="Sync log" note="The last 8 sessions, newest first." footer={<Link className="panel-link" to="/diagnostics">Open the trace →</Link>}>
+      <div className="section">
+        <Panel
+          title="Sync log"
+          note={syncNote}
+          footer={
+            <div className="spread">
+              <Link className="panel-link" to="/diagnostics">Open the trace →</Link>
+              {syncRuns.length > SYNC_PREVIEW_COUNT ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-expanded={showAllSyncs}
+                  onClick={() => setShowAllSyncs((value) => !value)}
+                >
+                  {showAllSyncs ? "Show fewer" : `Show all (${formatInt(syncRuns.length)})`}
+                </button>
+              ) : null}
+            </div>
+          }
+        >
           {syncLog.isPending ? (
             <LoadingRows rows={6} label="Loading the sync log" />
           ) : syncLog.isError ? (
             <ErrorBlock message={errorMessage(syncLog.error)} onRetry={() => void syncLog.refetch()} />
-          ) : !syncLog.data || syncLog.data.length === 0 ? (
+          ) : syncRuns.length === 0 ? (
             <EmptyState title="No syncs yet">A sync writes one row per area; the first one appears here.</EmptyState>
           ) : (
-            <>
-            <div className="sync-cards">
-              {syncLog.data.map((run) => {
-                const failed = run.areas.filter((area) => area.state === "failed");
-                return (
-                  <div className="sync-card" key={run.id}>
-                    <div className="spread">
-                      <span className="list-title">
-                        {isoClock(run.startedAt)} · {run.trigger}
-                      </span>
-                      <Pill tone={run.ok ? "positive" : "negative"}>{run.ok ? "Complete" : `${failed.length} failed`}</Pill>
-                    </div>
-                    <div className="list-sub">
-                      {formatInt(run.records)} records · {formatDuration(run.durationMs / 1000)} ·{" "}
-                      {formatRelative(run.startedAt, dataSource.now())}
-                    </div>
-                    {failed.length > 0 ? (
-                      <div className="list-sub">{failed.map((area) => `${area.label}: ${area.message ?? "failed"}`).join(" · ")}</div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="table-wrap sync-table">
-              <table className="table">
-                <caption className="sr-only">Recent sync sessions</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Started</th>
-                    <th scope="col">Trigger</th>
-                    <th scope="col" className="num">Records</th>
-                    <th scope="col" className="num">Time</th>
-                    <th scope="col">Outcome</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {syncLog.data.map((run) => (
-                    <SyncRow key={run.id} run={run} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            </>
+            <SyncSessions runs={previewed} />
           )}
-        </Panel>
-
-        <Panel title="Expanded capabilities" note="Reported by the watch">
-          {capabilities.data ? (
-            <dl className="kv">
-              {capabilities.data.expandedBits.map((bit) => (
-                <div className="kv-row" key={bit.bit}>
-                  <dt>{bit.name}</dt>
-                  <dd>
-                    <Pill tone={bit.set ? "positive" : "neutral"}>{bit.set ? "Set" : "Clear"}</Pill>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <LoadingBlock rows={5} />
-          )}
-          <p className="note-text" style={{ marginTop: 12 }}>
-            When the watch does not advertise a feature, the app skips it rather than sending a request the watch
-            would reject.
-          </p>
         </Panel>
       </div>
 
       <div className="section">
         <Panel title="Advertised services" note="Names the watch reports">
-          {capabilities.data ? (
+          {capabilities.data === undefined ? (
+            capabilities.isPending ? (
+              <LoadingRows rows={2} label="Loading the services" />
+            ) : capabilitiesNotRead ? (
+              <EmptyState title="Services have not been read yet" action={syncAction}>
+                Not read yet. A sync reads the watch&rsquo;s services on the same connection it uses for the
+                device information, so no extra request is sent.
+              </EmptyState>
+            ) : (
+              <ErrorBlock
+                title="The services could not be read"
+                message={errorMessage(capabilities.error)}
+                onRetry={() => void capabilities.refetch()}
+              />
+            )
+          ) : capabilities.data.services.length === 0 ? (
+            <EmptyState title="No services reported">The watch reported no services.</EmptyState>
+          ) : (
             <div className="inline" style={{ gap: 8 }}>
               {capabilities.data.services.map((service) => (
                 <span key={service.id} className="pill pill-outline">
@@ -378,8 +406,6 @@ export default function Device() {
                 </span>
               ))}
             </div>
-          ) : (
-            <LoadingBlock rows={2} />
           )}
         </Panel>
       </div>
@@ -405,6 +431,64 @@ function CapabilityTableRow({ row }: { row: CapabilityRow }) {
         {row.note}
       </td>
     </tr>
+  );
+}
+
+/**
+ * The sync log's two layouts for the sessions it is given (newest first).
+ *
+ * Exported so the Device test can prove the "5, then all" preview in static markup: the toggle's
+ * state lives in the screen, and only the resulting slice reaches this component.
+ */
+export function SyncSessions({ runs }: { runs: SyncRun[] }) {
+  return (
+    <>
+      <div className="sync-cards">
+        {runs.map((run) => {
+          const failed = run.areas.filter((area) => area.state === "failed");
+          return (
+            <div className="sync-card" key={run.id}>
+              <div className="spread">
+                <span className="list-title">
+                  {isoClock(run.startedAt)} · {run.trigger}
+                </span>
+                <Pill tone={run.ok ? "positive" : "negative"}>
+                  {run.ok ? "Complete" : `${failed.length} failed`}
+                </Pill>
+              </div>
+              <div className="list-sub">
+                {formatInt(run.records)} records · {formatDuration(run.durationMs / 1000)} ·{" "}
+                {formatRelative(run.startedAt, dataSource.now())}
+              </div>
+              {failed.length > 0 ? (
+                <div className="list-sub">
+                  {failed.map((area) => `${area.label}: ${area.message ?? "failed"}`).join(" · ")}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <div className="table-wrap sync-table">
+        <table className="table">
+          <caption className="sr-only">Recent sync sessions</caption>
+          <thead>
+            <tr>
+              <th scope="col">Started</th>
+              <th scope="col">Trigger</th>
+              <th scope="col" className="num">Records</th>
+              <th scope="col" className="num">Time</th>
+              <th scope="col">Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((run) => (
+              <SyncRow key={run.id} run={run} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
