@@ -779,6 +779,28 @@ pub struct MusicLibrary {
     pub incomplete: bool,
 }
 
+/// Progress of one provider download, emitted before the watch upload starts.
+///
+/// The UI shows this in the transfer queue's running row, then switches to
+/// [`MusicUploadProgress`] once the watch connection opens. Neither the publisher URL nor the
+/// episode title is part of this event.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderDownloadProgress {
+    /// Provider id, e.g. `pocket-casts`.
+    pub provider: String,
+    /// Episode id the download belongs to, so a stale event can be ignored.
+    pub episode_id: String,
+    /// Bytes written so far.
+    #[specta(type = specta_typescript::Number)]
+    pub received: u32,
+    /// `Content-Length` when the publisher sent one.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub total: Option<u32>,
+    /// `received / total`, or 0 when the total is unknown.
+    pub fraction: f64,
+}
+
 /// Progress of one music upload, emitted as it advances.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]

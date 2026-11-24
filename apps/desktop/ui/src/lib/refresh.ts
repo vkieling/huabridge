@@ -25,9 +25,15 @@ import { keys } from "./keys";
  *
  * `demo-status` is the app's own switch (the data-source screen invalidates everything separately,
  * because switching store does change it), and `trace` streams its own events through
- * `onTraceEvent`, so nothing is gained by refetching its first page.
+ * `onTraceEvent`, so nothing is gained by refetching its first page. Provider lists come from
+ * Pocket Casts rather than the watch, so a watch read cannot change them either; a new episode is
+ * found by the provider's own refresh, not by a sync.
  */
-export const NOT_WATCH_DATA_KEYS: readonly (readonly unknown[])[] = [keys.demo, keys.trace];
+export const NOT_WATCH_DATA_KEYS: readonly (readonly unknown[])[] = [
+  keys.demo,
+  keys.trace,
+  keys.providers,
+];
 
 /** True when the query's data comes from the watch's store, and so may have changed after a read. */
 export function isWatchDataQuery(queryKey: readonly unknown[]): boolean {

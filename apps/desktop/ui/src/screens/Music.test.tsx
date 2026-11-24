@@ -144,7 +144,7 @@ describe("Music screen", () => {
     expect(markup).toMatch(/id="music-panel-add"[^>]*hidden/);
   });
 
-  it("opens Add music from ?tab=add and lists one available source and four placeholders", () => {
+  it("opens Add music from ?tab=add and lists two available sources and three placeholders", () => {
     const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=files");
 
     expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="true"/);
@@ -154,8 +154,8 @@ describe("Music screen", () => {
     expect(markup).toContain("Spotify");
     expect(markup).toContain("YouTube Music");
     expect(markup).toContain("Coming later");
-    expect(markup).toContain("Coming soon");
-    expect(markup.match(/aria-disabled="true"/g)?.length).toBe(4);
+    expect(markup).not.toContain("Coming soon");
+    expect(markup.match(/aria-disabled="true"/g)?.length).toBe(3);
     expect(markup).toMatch(/id="music-panel-library"[^>]*hidden/);
     expect(markup).not.toMatch(/id="music-panel-add"[^>]*hidden/);
   });
@@ -169,12 +169,28 @@ describe("Music screen", () => {
     expect(markup).toContain("Use Files meanwhile");
   });
 
-  it("opens the Pocket Casts placeholder without pretending it is usable", () => {
-    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=pocket-casts");
+  it("opens Pocket Casts on its one-time network notice", () => {
+    const markup = render(
+      LIBRARY,
+      [OK],
+      (client) =>
+        client.setQueryData(keys.providerStatus("pocket-casts"), {
+          provider: "pocket-casts",
+          label: "Pocket Casts",
+          available: true,
+          demo: false,
+          consentAccepted: false,
+          signedIn: false,
+          displayName: null,
+          note: null,
+        }),
+      "/music?tab=add&source=pocket-casts",
+    );
 
-    expect(markup).toContain("Pocket Casts is being added next");
-    expect(markup).toContain("Coming soon");
-    expect(markup).toContain("never write the sign-in token to a log");
+    expect(markup).toContain("Pocket Casts needs network access");
+    expect(markup).toContain("api.pocketcasts.com");
+    expect(markup).toContain("I understand, enable Pocket Casts");
+    expect(markup).not.toContain("Password");
   });
 
   it("still offers Files before the library has been read and explains the missing checks", () => {

@@ -10,7 +10,7 @@
  * of React so the checks can be tested on their own.
  */
 
-import type { IsoInstant, MusicLibrary } from "../data/types";
+import type { IsoInstant, MusicLibrary, MusicUploadProgress, ProviderDownloadProgress } from "../data/types";
 import { MUSIC_NOT_READ } from "./music";
 
 /** Signed-in state of one provider. A token is never part of this shape. */
@@ -100,8 +100,7 @@ export interface TrackFit {
 export function checkTrackFit(
   item: Pick<ProviderItem, "sizeBytes" | "format">,
   library: MusicLibrary,
-): TrackFit {
-  if (!library.synced) {
+): TrackFit {  if (!library.synced) {
     return { ok: false, reasons: [{ code: "not-synced", message: MUSIC_NOT_READ }] };
   }
 
@@ -145,4 +144,55 @@ export function checkTrackFit(
   }
 
   return { ok: reasons.length === 0, reasons };
+}
+
+/**
+ * A dialog label for `<show> - <episode>.<ext>`, mirroring the Rust `episode_file_name`.
+ *
+ * The backend recomputes and owns the name it announces to the watch; this copy is only for the
+ * confirmation dialog and the queue row. It folds accents, turns other punctuation into spaces,
+ * collapses runs and caps the stem, so the label the user confirms is the name they will see.
+ */
+export function providerFileName(show: string, episode: string, format: string): string {
+  const part = (value: string) =>
+    value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Za-z0-9]+/g, " ")
+      .trim()
+      .slice(0, 60)
+      .trim();
+  const showPart = part(show);
+  const episodePart = part(episode);
+  const stem = [showPart, episodePart].filter(Boolean).join(" - ") || "episode";
+  const extension = format.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "audio";
+  return `${stem.slice(0, 120).trimEnd()}.${extension}`;
+}
+
+/**
+ * The transfer queue's running-row view of a publisher download.
+ *
+ * The download is local network work, not a watch transfer: the row says "Downloading" and does
+ * not use the watch's ~18 KB/s estimate for it. Once the watch connection opens the backend emits
+ * the ordinary upload stages instead.
+ */
+export function downloadAsUploadProgress(
+  progress: ProviderDownloadProgress,
+  elapsedMs: number,
+): MusicUploadProgress {
+  const total = progress.total ?? progress.received;
+  return {
+    stage: "downloading",
+    sent: progress.received,
+    total,
+    elapsedMs,
+    connection: 1,
+    maxConnections: 1,
+    fraction:
+      progress.total !== null && progress.total > 0
+        ? progress.received / progress.total
+        : progress.received > 0
+          ? 1
+          : 0,
+  };
 }

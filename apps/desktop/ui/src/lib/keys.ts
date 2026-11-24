@@ -18,6 +18,16 @@ export const keys = {
   device: ["device"] as const,
   capabilities: ["capabilities"] as const,
   music: ["music"] as const,
+  /**
+   * The provider namespace root. Provider lists come from Pocket Casts, not the watch, so a sync
+   * and an upload must not invalidate them (`lib/refresh.ts`).
+   */
+  providers: ["provider"] as const,
+  providerStatus: (provider: string) => ["provider", provider, "status"] as const,
+  providerList: (provider: string, list: "up-next" | "new-releases" | "podcasts") =>
+    ["provider", provider, "list", list] as const,
+  providerEpisodes: (provider: string, podcastId: string) =>
+    ["provider", provider, "episodes", podcastId] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,

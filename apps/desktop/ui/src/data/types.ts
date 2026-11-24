@@ -444,10 +444,14 @@ export interface CapabilityReport {
 
 /** Progress of one music upload. */
 export interface MusicUploadProgress {
-  stage: "announced" | "identified" | "transferring" | "metadata" | "complete";
+  /**
+   * `downloading` is the provider's publisher download before the Bluetooth upload; the watch
+   * stages are `announced`, `identified`, `transferring`, `metadata` and `complete`.
+   */
+  stage: "downloading" | "announced" | "identified" | "transferring" | "metadata" | "complete";
   sent: number;
   total: number;
-  /** Milliseconds since the upload started; the screen derives the KB/s rate from this. */
+  /** Milliseconds since the phase started; the screen derives the KB/s rate from this. */
   elapsedMs: number;
   /** Connection this event belongs to, 1-based. */
   connection: number;
@@ -479,6 +483,66 @@ export interface MusicUploadResult {
   /** The name the watch asked about in `25/09`; the Fit 4 uses its own UUID name. */
   watchFileName: string | null;
   bytesSent: number;
+}
+
+/* ---------------------------------------------------------------- providers */
+
+/** The only provider this build connects to. Spotify and YouTube stay placeholders. */
+export type ProviderId = "pocket-casts";
+
+/** Account state and consent of one provider. A token is never part of this shape. */
+export interface ProviderStatus {
+  provider: string;
+  label: string;
+  available: boolean;
+  /** True on the simulator: the lists are synthetic and no request is made. */
+  demo: boolean;
+  consentAccepted: boolean;
+  signedIn: boolean;
+  displayName: string | null;
+  note: string | null;
+}
+
+/**
+ * One episode or podcast from a provider.
+ *
+ * Structurally the wire shape of `ProviderItem` in `lib/music-sources.ts`; the null fields are how
+ * the Rust `Option` arrives. Screens convert them to `undefined` for `checkTrackFit`.
+ */
+export interface ProviderItem {
+  id: string;
+  title: string;
+  /** Show title for an episode, author for a podcast. */
+  artist: string;
+  /** Publisher enclosure URL (empty for a podcast row). No token, never displayed. */
+  url: string;
+  durationSeconds: number | null;
+  sizeBytes: number | null;
+  format: string | null;
+  publishedAt: string | null;
+}
+
+/** Publisher-download progress, before the watch connection opens. */
+export interface ProviderDownloadProgress {
+  provider: string;
+  episodeId: string;
+  received: number;
+  total: number | null;
+  fraction: number;
+}
+
+/** What the Pocket Casts panel sends to the provider upload command. */
+export interface ProviderUploadRequest {
+  provider: ProviderId;
+  episodeId: string;
+  /** Publisher enclosure URL from the listing. */
+  url: string;
+  title: string;
+  artist: string;
+  expectedSizeBytes: number | null;
+  expectedFormat: string | null;
+  /** True only after the confirmation dialog. */
+  confirmed: boolean;
 }
 
 /** What the On watch screen sends to a delete. */

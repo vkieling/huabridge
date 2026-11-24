@@ -2,10 +2,9 @@
  * The Add music source registry.
  *
  * Every panel in the left-hand list is one entry here: an id, a label, a state and the component
- * that fills the right-hand side. "Files" is the only available source in this build. Pocket Casts
- * is registered as a disabled "coming soon" entry so the next connector only changes its state and
- * component; Spotify, YouTube Music and YouTube stay disabled "coming later" placeholders because
- * their official APIs do not provide downloadable audio.
+ * that fills the right-hand side. "Files" and "Pocket Casts" are available; Spotify, YouTube Music
+ * and YouTube stay disabled "coming later" placeholders because their official APIs do not provide
+ * downloadable audio.
  *
  * A source receives the same library snapshot and the same upload function the Files panel uses, so
  * a provider cannot invent a second transfer path. Its downloads are local work; the watch only
@@ -20,10 +19,13 @@ import type {
   MusicUploadProgress,
   MusicUploadRequest,
   MusicUploadResult,
+  ProviderDownloadProgress,
+  ProviderUploadRequest,
 } from "../../data/types";
 import type { TransferJob } from "../../lib/transfer-queue";
 
 import FilesSource from "./FilesSource";
+import PocketCastsSource from "./PocketCastsSource";
 
 export type MusicSourceId =
   | "files"
@@ -40,15 +42,24 @@ export type UploadMusicFn = (
   onProgress: (progress: MusicUploadProgress) => void,
 ) => Promise<MusicUploadResult>;
 
+/** The provider upload: publisher download first, then the same watch upload. */
+export type UploadProviderEpisodeFn = (
+  request: ProviderUploadRequest,
+  onDownloadProgress: (progress: ProviderDownloadProgress) => void,
+  onProgress: (progress: MusicUploadProgress) => void,
+) => Promise<MusicUploadResult>;
+
 /** What one source panel gets from the Add music tab. */
 export interface MusicSourceProps {
   library: MusicLibrary;
   /** The last sync skipped music, so no upload can be accepted. */
   unsupported: boolean;
-  /** A sync is running; the shell's one connection belongs to it. */
+  /** A sync or music delete is running; the shell's one connection belongs to it. */
   syncBusy: boolean;
   /** The confirmed upload path; it closes its connection before returning. */
   uploadMusic: UploadMusicFn;
+  /** Pocket Casts' confirmed path: download, then the same watch upload. */
+  uploadProviderEpisode: UploadProviderEpisodeFn;
   /** Adds jobs to the shared queue. Nothing runs until the source has confirmation. */
   enqueue: (jobs: TransferJob[]) => void;
 }
@@ -102,17 +113,9 @@ export const MUSIC_SOURCES: MusicSource[] = [
   {
     id: "pocket-casts",
     label: "Pocket Casts",
-    status: "coming-later",
-    badge: "Coming soon",
-    note: "Sign-in and episode downloads are being added next.",
-    component: () => (
-      <ComingLaterSource
-        title="Pocket Casts"
-        badge="Coming soon"
-        explanation="Pocket Casts is being added next. Its panel will sign in, list your episodes and download the audio to this Mac before the existing one-file upload runs."
-        detail="Podcast feeds publish public enclosure URLs; the app will still ask before any network request and will never write the sign-in token to a log."
-      />
-    ),
+    status: "available",
+    note: "Sign in, pick episodes, and download the publisher's audio.",
+    component: PocketCastsSource,
   },
   {
     id: "spotify",

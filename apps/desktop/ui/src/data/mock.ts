@@ -42,6 +42,10 @@ import type {
   MusicUploadRequest,
   PairOutcome,
   PairProgress,
+  ProviderDownloadProgress,
+  ProviderItem,
+  ProviderStatus,
+  ProviderUploadRequest,
   RangeKey,
   SleepNight,
   SleepStageRun,
@@ -57,6 +61,7 @@ import type {
   WorkoutSummary,
 } from "./types";
 import type { DataSource } from "./source";
+import { providerFileName } from "../lib/music-sources";
 
 /** The fixed "now" the whole mock is built around, so screenshots repeat exactly. */
 export const MOCK_NOW: IsoInstant = "2026-11-22T16:38:00+01:00";
@@ -645,6 +650,103 @@ const MUSIC: MusicLibrary = {
   readAt: MOCK_NOW,
 };
 
+/**
+ * Synthetic Pocket Casts data for the mock data source.
+ *
+ * These are example show names and UUID-shaped ids, not a real account. Sizes are plausible
+ * episode sizes so the 18 KB/s estimate and the fit checks show real numbers. `m4a` is deliberate:
+ * the mock watch accepts mp3, wav, aac and sbc, so that row demonstrates a refusal.
+ */
+const PROVIDER_PODCASTS: ProviderItem[] = [
+  {
+    id: "11111111-1111-4111-8111-111111111111",
+    title: "The Synthetic Signal",
+    url: "",
+    artist: "Example Studio",
+    durationSeconds: null,
+    sizeBytes: null,
+    format: null,
+    publishedAt: null,
+  },
+  {
+    id: "22222222-2222-4222-8222-222222222222",
+    title: "Demo Harbour",
+    url: "",
+    artist: "Sample Audio Co.",
+    durationSeconds: null,
+    sizeBytes: null,
+    format: null,
+    publishedAt: null,
+  },
+];
+
+const PROVIDER_UP_NEXT: ProviderItem[] = [
+  {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+    title: "A one-second silence",
+    url: "https://publisher.example/audio/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1.mp3",
+    artist: "The Synthetic Signal",
+    durationSeconds: 42,
+    sizeBytes: 780_000,
+    format: "mp3",
+    publishedAt: "2026-11-21T09:00:00Z",
+  },
+  {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+    title: "Two minutes about demo data",
+    url: "https://publisher.example/audio/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2.mp3",
+    artist: "The Synthetic Signal",
+    durationSeconds: 120,
+    sizeBytes: 2_100_000,
+    format: "mp3",
+    publishedAt: "2026-11-20T09:00:00Z",
+  },
+  {
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+    title: "Harbour lights",
+    url: "https://publisher.example/audio/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1.mp3",
+    artist: "Demo Harbour",
+    durationSeconds: 95,
+    sizeBytes: 1_540_000,
+    format: "m4a",
+    publishedAt: "2026-11-19T09:00:00Z",
+  },
+];
+
+const PROVIDER_NEW_RELEASES: ProviderItem[] = [
+  {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+    title: "Why fixtures beat live calls",
+    url: "https://publisher.example/audio/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3.mp3",
+    artist: "The Synthetic Signal",
+    durationSeconds: 180,
+    sizeBytes: 3_200_000,
+    format: "mp3",
+    publishedAt: "2026-11-22T09:00:00Z",
+  },
+  {
+    id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+    title: "The quiet pier",
+    url: "https://publisher.example/audio/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2.mp3",
+    artist: "Demo Harbour",
+    durationSeconds: 150,
+    sizeBytes: 2_600_000,
+    format: "aac",
+    publishedAt: "2026-11-22T08:00:00Z",
+  },
+];
+
+const PROVIDER_EPISODES: Record<string, ProviderItem[]> = {
+  "11111111-1111-4111-8111-111111111111": PROVIDER_UP_NEXT.filter(
+    (item) => item.artist === "The Synthetic Signal",
+  ).concat(
+    PROVIDER_NEW_RELEASES.filter((item) => item.artist === "The Synthetic Signal"),
+  ),
+  "22222222-2222-4222-8222-222222222222": PROVIDER_UP_NEXT.filter(
+    (item) => item.artist === "Demo Harbour",
+  ).concat(PROVIDER_NEW_RELEASES.filter((item) => item.artist === "Demo Harbour")),
+};
+
 /** The mock's mutable copy, so `?mock=normal` demonstrates a delete like the app does. */
 let mockMusic: MusicLibrary = {
   ...MUSIC,
@@ -961,6 +1063,45 @@ function readMockMode(): MockMode {
 }
 
 const mockMode = readMockMode();
+
+/**
+ * The provider panel's screenshot state: `?provider=consent|signin|in|confirm`.
+ *
+ * Only the mock honours it; a Tauri build ignores the parameter. `confirm` additionally opens the
+ * confirmation dialog from the Pocket Casts panel, so the batch dialog can be inspected without
+ * driving clicks.
+ */
+type MockProviderView = "consent" | "signin" | "in" | "confirm";
+
+function readProviderView(): MockProviderView | null {
+  if (typeof window === "undefined") return null;
+  const fromSearch = new URLSearchParams(window.location.search).get("provider");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("provider");
+  const value = fromHash ?? fromSearch;
+  if (value === "consent" || value === "signin" || value === "in" || value === "confirm") {
+    return value;
+  }
+  return null;
+}
+
+export const mockProviderView = readProviderView();
+let providerConsent = mockProviderView === "signin" || mockProviderView === "in" || mockProviderView === "confirm";
+let providerSignedIn = mockProviderView === "in" || mockProviderView === "confirm";
+
+function providerStatusValue(): ProviderStatus {
+  return {
+    provider: "pocket-casts",
+    label: "Pocket Casts",
+    available: true,
+    demo: false,
+    consentAccepted: providerConsent,
+    signedIn: providerSignedIn,
+    displayName: null,
+    note: null,
+  };
+}
 
 class MockDataError extends Error {
   constructor(message: string) {
@@ -1481,6 +1622,111 @@ export const mockSource: DataSource = {
       songIndex: 1,
       metadataSent: true,
       watchFileName: storedName,
+      bytesSent: total,
+    };
+  },
+
+  async providerStatus() {
+    await latency();
+    failIfAsked("The Pocket Casts account");
+    return providerStatusValue();
+  },
+
+  async acceptProviderNotice() {
+    await latency();
+    failIfAsked("The Pocket Casts notice");
+    providerConsent = true;
+    return providerStatusValue();
+  },
+
+  async pocketCastsSignIn(email, password) {
+    await latency();
+    failIfAsked("Pocket Casts sign-in");
+    if (email.trim() === "" || password.length === 0 || password === "wrong") {
+      throw new MockDataError(
+        "Pocket Casts did not accept that email and password. If this account uses Google or Apple sign-in, it has no Pocket Casts password to enter here.",
+      );
+    }
+    providerConsent = true;
+    providerSignedIn = true;
+    return providerStatusValue();
+  },
+
+  async providerSignOut() {
+    await latency();
+    failIfAsked("Pocket Casts sign-out");
+    providerSignedIn = false;
+    return providerStatusValue();
+  },
+
+  async providerSubscriptions() {
+    await latency();
+    failIfAsked("The Pocket Casts subscriptions");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    return emptyIfAsked() ? [] : PROVIDER_PODCASTS;
+  },
+
+  async providerPodcastEpisodes(_provider, podcastId) {
+    await latency();
+    failIfAsked("The Pocket Casts episodes");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    return emptyIfAsked() ? [] : (PROVIDER_EPISODES[podcastId] ?? []);
+  },
+
+  async providerNewReleases() {
+    await latency();
+    failIfAsked("The Pocket Casts new releases");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    return emptyIfAsked() ? [] : PROVIDER_NEW_RELEASES;
+  },
+
+  async providerUpNext() {
+    await latency();
+    failIfAsked("The Pocket Casts Up Next");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    return emptyIfAsked() ? [] : PROVIDER_UP_NEXT;
+  },
+
+  async uploadProviderEpisode(
+    request: ProviderUploadRequest,
+    onDownloadProgress: (progress: ProviderDownloadProgress) => void,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ) {
+    failIfAsked("The episode download");
+    const total = request.expectedSizeBytes ?? 1_000_000;
+    const download: ProviderDownloadProgress[] = [
+      { provider: request.provider, episodeId: request.episodeId, received: 0, total, fraction: 0 },
+      { provider: request.provider, episodeId: request.episodeId, received: Math.round(total / 2), total, fraction: 0.5 },
+      { provider: request.provider, episodeId: request.episodeId, received: total, total, fraction: 1 },
+    ];
+    for (const progress of download) {
+      onDownloadProgress(progress);
+      await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 700 : 180));
+    }
+    const stages: MusicUploadProgress[] = [
+      { stage: "announced", sent: 0, total, elapsedMs: 0, connection: 1, maxConnections: 1, fraction: 0 },
+      { stage: "identified", sent: 0, total, elapsedMs: 420, connection: 1, maxConnections: 1, fraction: 0.02 },
+      { stage: "transferring", sent: Math.round(total / 2), total, elapsedMs: 18_000, connection: 1, maxConnections: 1, fraction: 0.52 },
+      { stage: "transferring", sent: total, total, elapsedMs: 34_000, connection: 1, maxConnections: 1, fraction: 1 },
+      { stage: "metadata", sent: total, total, elapsedMs: 35_000, connection: 1, maxConnections: 1, fraction: 1 },
+      { stage: "complete", sent: total, total, elapsedMs: 35_200, connection: 1, maxConnections: 1, fraction: 1 },
+    ];
+    for (const stage of stages) {
+      onProgress(stage);
+      await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 900 : 220));
+    }
+    return {
+      fileName: providerFileName(
+        request.artist,
+        request.title,
+        request.expectedFormat ?? "mp3",
+      ),
+      title: request.title,
+      artist: request.artist,
+      fileId: 2,
+      songIndex: 2,
+      metadataSent: true,
+      watchFileName: "3f6c1f9e-0000-4000-8000-000000000002.mp3",
       bytesSent: total,
     };
   },

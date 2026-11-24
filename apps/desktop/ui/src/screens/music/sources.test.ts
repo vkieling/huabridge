@@ -13,13 +13,11 @@ describe("music source registry", () => {
     ]);
   });
 
-  it("keeps only Files available and marks Pocket Casts coming soon", () => {
-    expect(MUSIC_SOURCES.filter((source) => source.status === "available")).toHaveLength(1);
+  it("keeps Files available and makes Pocket Casts available as the proof of concept", () => {
+    expect(MUSIC_SOURCES.filter((source) => source.status === "available")).toHaveLength(2);
     expect(findMusicSource("files").status).toBe("available");
-
-    const pocketCasts = findMusicSource("pocket-casts");
-    expect(pocketCasts.status).toBe("coming-later");
-    expect(pocketCasts.badge).toBe("Coming soon");
+    expect(findMusicSource("pocket-casts").status).toBe("available");
+    expect(findMusicSource("pocket-casts").badge).toBeUndefined();
   });
 
   it("labels Spotify, YouTube Music and YouTube as coming later", () => {

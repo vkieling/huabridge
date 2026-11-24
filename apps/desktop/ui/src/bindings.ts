@@ -172,6 +172,97 @@ export const commands = {
 	 *  unusable selection, a session error, or the delete's own failure.
 	 */
 	deleteMusic: (trackIds: number[], playlistIds: number[], confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicDeleteResult>("delete_music", { trackIds, playlistIds, confirmed }, options),
+	/**
+	 *  The provider's account state. This makes no request.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, or the token file failing to read.
+	 */
+	providerStatus: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderStatus>("provider_status", { provider }, options),
+	/**
+	 *  Records the one-time network notice and returns the new account state.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, or the token file failing to write.
+	 */
+	providerAcceptNotice: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderStatus>("provider_accept_notice", { provider }, options),
+	/**
+	 *  Signs in to Pocket Casts and stores only the returned token.
+	 *
+	 *  The e-mail and password are consumed by this call and are never stored, returned or traced.
+	 *  Demo mode refuses: its synthetic episodes need no account.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::ProviderConsentRequired`] before the notice,
+	 *  [`CommandError::Provider`] for a refused credential (including a Google/Apple-only account), a
+	 *  network failure, or the token file failing to write.
+	 */
+	pocketcastsSignIn: (email: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderStatus>("pocketcasts_sign_in", { email, password }, options),
+	/**
+	 *  Signs out of a provider, keeping its one-time network consent.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, or the token file failing to write.
+	 */
+	providerSignOut: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderStatus>("provider_sign_out", { provider }, options),
+	/**
+	 *  The subscribed podcasts as provider rows.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent/sign-in, an expired token (which is cleared), or a network
+	 *  or parse failure.
+	 */
+	providerSubscriptions: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderItem[]>("provider_subscriptions", { provider }, options),
+	/**
+	 *  One podcast's episodes.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent, or a network/parse failure.
+	 */
+	providerPodcastEpisodes: (provider: string, podcastId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderItem[]>("provider_podcast_episodes", { provider, podcastId }, options),
+	/**
+	 *  New episodes from the subscriptions.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent/sign-in, an expired token (cleared), or a network failure.
+	 */
+	providerNewReleases: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderItem[]>("provider_new_releases", { provider }, options),
+	/**
+	 *  The Up Next queue.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent/sign-in, an expired token (cleared), or a network failure.
+	 */
+	providerUpNext: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderItem[]>("provider_up_next", { provider }, options),
+	/**
+	 *  Downloads one episode, then uploads it through the ordinary watch music path.
+	 *
+	 *  The watch-operation lease is claimed **before** the download, so a sync cannot start while the
+	 *  episode is still arriving and the later upload can never overlap one. The temporary file lives
+	 *  under the app's data directory and is deleted on every return path by [`TempDownload`].
+	 *
+	 *  The download is capped at the smaller of the watch's reported free space and
+	 *  [`providers::MAX_PROVIDER_DOWNLOAD_BYTES`]. The format is checked against the cached `25/04`
+	 *  bitmap before any request, and again with the real size after the download.
+	 *
+	 *  Demo mode makes no request and uploads a generated one-second silence WAV to the simulator.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
+	 *  [`CommandError::ProviderConsentRequired`] before the notice, [`CommandError::ProviderAuth`] for
+	 *  an expired token, a size/format/space refusal, a download failure, an occupied watch slot, or
+	 *  the upload's own failure.
+	 */
+	uploadProviderEpisode: (request: ProviderUploadRequest, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_provider_episode", { request }, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -192,6 +283,7 @@ export const events = {
 	connectionChange: makeEvent<ConnectionSnapshot, ConnectionSnapshot>("connection-change"),
 	musicUploadProgress: makeEvent<MusicUploadProgress, MusicUploadProgress>("music-upload-progress"),
 	pairProgress: makeEvent<PairProgress, PairProgress>("pair-progress"),
+	providerDownloadProgress: makeEvent<ProviderDownloadProgress, ProviderDownloadProgress>("provider-download-progress"),
 	syncProgress: makeEvent<SyncProgress, SyncProgress>("sync-progress"),
 	traceEvent: makeEvent<TraceEvent, TraceEvent>("trace-event"),
 };
@@ -315,32 +407,38 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The credential file could not be opened. */
-({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
 "UploadConfirmationRequired" |
 /**  The music upload failed. */
-({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+/**  A provider network command ran before the one-time notice was accepted. */
+"ProviderConsentRequired" |
+/**  A provider session expired or was refused; the next step is a new sign-in. */
+({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+/**  A provider request or download failed. */
+({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  Deleting music from a real watch needs the explicit confirmation the dialog provides. */
 "MusicDeleteConfirmationRequired" |
 /**  The music delete failed or its selection is unusable. */
-({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
@@ -350,17 +448,17 @@ export type CommandError =
 /**  A music delete is already running. */
 "MusicDeleteAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -854,6 +952,101 @@ export type Pong = {
 	ok: boolean,
 	/**  Build profile of the running backend. */
 	profile: string,
+};
+
+/**
+ *  Progress of one provider download, emitted before the watch upload starts.
+ *
+ *  The UI shows this in the transfer queue's running row, then switches to
+ *  [`MusicUploadProgress`] once the watch connection opens. Neither the publisher URL nor the
+ *  episode title is part of this event.
+ */
+export type ProviderDownloadProgress = {
+	/**  Provider id, e.g. `pocket-casts`. */
+	provider: string,
+	/**  Episode id the download belongs to, so a stale event can be ignored. */
+	episodeId: string,
+	/**  Bytes written so far. */
+	received: number,
+	/**  `Content-Length` when the publisher sent one. */
+	total: number | null,
+	/**  `received / total`, or 0 when the total is unknown. */
+	fraction: number | null,
+};
+
+/**
+ *  One episode or podcast the UI can list.
+ *
+ *  This is the wire shape of `ProviderItem` in `apps/desktop/ui/src/lib/music-sources.ts`.
+ *  `artist` is the show's author for a podcast row and the show's title for an episode row.
+ */
+export type ProviderItem = {
+	/**  Stable provider id; the transfer job id is derived from it. */
+	id: string,
+	/**  Episode or podcast title. */
+	title: string,
+	/**  Show title (episodes) or author (podcasts). The watch stores this as the artist. */
+	artist: string,
+	/**
+	 *  The publisher enclosure URL from the listing (empty for a podcast row).
+	 *
+	 *  This is public feed data, not a secret. It is used only by `upload_provider_episode` to
+	 *  download that episode; it is never logged, shown in the webview or sent anywhere else.
+	 */
+	url: string,
+	/**  Duration in seconds, when the provider reported one. */
+	durationSeconds: number | null,
+	/**  Encoded audio size in bytes, when reported before download. */
+	sizeBytes: number | null,
+	/**  Lower-case audio extension derived from `fileType`/`file_type` or the enclosure URL. */
+	format: string | null,
+	/**  Publication instant as the provider wrote it. */
+	publishedAt: string | null,
+};
+
+/**  Account state and consent, never the token. */
+export type ProviderStatus = {
+	/**  Provider id. */
+	provider: string,
+	/**  Display name. */
+	label: string,
+	/**  False for a provider this build has no connector for. */
+	available: boolean,
+	/**  True when the app runs on the simulator; the lists are synthetic and no request is made. */
+	demo: boolean,
+	/**  The one-time network notice was accepted. */
+	consentAccepted: boolean,
+	/**  A token is stored. */
+	signedIn: boolean,
+	/**  Optional non-identifying display name. This build leaves it empty. */
+	displayName: string | null,
+	/**  A short explanation for the panel's state. */
+	note: string | null,
+};
+
+/**
+ *  One requested episode upload from the UI.
+ *
+ *  The URL, title and artist came from a listing this app fetched; the command re-derives the
+ *  format, caps the download and checks the real size against the watch before uploading.
+ */
+export type ProviderUploadRequest = {
+	/**  Provider id. */
+	provider: string,
+	/**  Provider episode id, used for the download progress event and the trace. */
+	episodeId: string,
+	/**  Publisher enclosure URL from the listing. */
+	url: string,
+	/**  Episode title; becomes the watch's title. */
+	title: string,
+	/**  Show title; becomes the watch's artist. */
+	artist: string,
+	/**  Size the listing reported, when it did, for an early cap check. */
+	expectedSizeBytes: number | null,
+	/**  Audio extension or MIME type the listing reported. */
+	expectedFormat: string | null,
+	/**  Set only by the confirmation dialog, exactly as for `upload_music`. */
+	confirmed: boolean,
 };
 
 /**  One advertised service. */

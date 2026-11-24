@@ -33,6 +33,11 @@ import type {
   MusicUploadResult,
   PairOutcome,
   PairProgress,
+  ProviderDownloadProgress,
+  ProviderId,
+  ProviderItem,
+  ProviderStatus,
+  ProviderUploadRequest,
   RangeKey,
   SleepConsistency,
   SleepNight,
@@ -322,6 +327,62 @@ export const tauriSource: DataSource = {
       );
     } finally {
       stop();
+    }
+  },
+
+  async providerStatus(provider: ProviderId): Promise<ProviderStatus> {
+    return call(commands.providerStatus(provider));
+  },
+
+  async acceptProviderNotice(provider: ProviderId): Promise<ProviderStatus> {
+    return call(commands.providerAcceptNotice(provider));
+  },
+
+  async pocketCastsSignIn(email: string, password: string): Promise<ProviderStatus> {
+    return call(commands.pocketcastsSignIn(email, password));
+  },
+
+  async providerSignOut(provider: ProviderId): Promise<ProviderStatus> {
+    return call(commands.providerSignOut(provider));
+  },
+
+  async providerSubscriptions(provider: ProviderId): Promise<ProviderItem[]> {
+    return call(commands.providerSubscriptions(provider));
+  },
+
+  async providerPodcastEpisodes(
+    provider: ProviderId,
+    podcastId: string,
+  ): Promise<ProviderItem[]> {
+    return call(commands.providerPodcastEpisodes(provider, podcastId));
+  },
+
+  async providerNewReleases(provider: ProviderId): Promise<ProviderItem[]> {
+    return call(commands.providerNewReleases(provider));
+  },
+
+  async providerUpNext(provider: ProviderId): Promise<ProviderItem[]> {
+    return call(commands.providerUpNext(provider));
+  },
+
+  async uploadProviderEpisode(
+    request: ProviderUploadRequest,
+    onDownloadProgress: (progress: ProviderDownloadProgress) => void,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ): Promise<MusicUploadResult> {
+    const stopDownload = subscribe(events.providerDownloadProgress.listen, (progress) => {
+      if (progress.episodeId === request.episodeId) {
+        onDownloadProgress({ ...progress, fraction: progress.fraction ?? 0 });
+      }
+    });
+    const stopUpload = subscribe(events.musicUploadProgress.listen, (progress: WireUploadProgress) =>
+      onProgress(toUploadProgress(progress)),
+    );
+    try {
+      return await call(commands.uploadProviderEpisode(request));
+    } finally {
+      stopDownload();
+      stopUpload();
     }
   },
 

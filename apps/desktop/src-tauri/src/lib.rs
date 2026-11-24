@@ -19,6 +19,7 @@ pub mod error;
 pub mod opener;
 pub mod pair;
 pub mod persist;
+pub mod providers;
 pub mod queries;
 pub mod state;
 pub mod sync;
@@ -38,12 +39,18 @@ use huawei_transport::Discovery as _;
 use dto::{
     AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus,
     DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
-    MusicUploadResult, PairOutcome, PairProgress, PairingStatus, SleepNight, SyncProgress,
-    SyncRequest, SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload, WorkoutSummary,
+    MusicUploadResult, PairOutcome, PairProgress, PairingStatus, ProviderDownloadProgress,
+    SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload,
+    WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
 use pair::{PairObserver, pair as run_pair};
+use providers::{
+    DOWNLOAD_DIRECTORY, ProviderItem, ProviderKind, ProviderStatus, ProviderUploadRequest,
+    Providers, TempDownload, demo as provider_demo, download, episode_file_name, extension_from,
+    temporary_episode_path,
+};
 use state::AppState;
 use sync::{SyncObserver, TraceEmitter, demo_store_is_empty, seed_demo, start_sync as run_sync};
 
@@ -458,6 +465,7 @@ async fn upload_music(
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "Unknown artist".to_owned());
+    let state = shared(&state);
     let (address, _) = state.current_device();
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
@@ -471,24 +479,44 @@ async fn upload_music(
     ) {
         return Err(CommandError::Upload(problem));
     }
+    // A sync or another upload that already owns the watch blocks this one before a Bluetooth
+    // connection opens. The lease releases the slot on every return path, including a failed
+    // connect and a refused file.
+    let _operation = state.begin_upload()?;
+    perform_music_upload(state, app, file_name, data, title, artist).await
+}
+
+/// The shared upload body, run while the caller holds the watch-operation lease.
+///
+/// The Files command and the Pocket Casts command both end here, so the wire sequence, trace lines,
+/// progress events and result are identical. Callers have already checked the format, size and
+/// track limit and confirmed a live write.
+async fn perform_music_upload(
+    state: Arc<AppState>,
+    app: AppHandle,
+    file_name: String,
+    data: Vec<u8>,
+    title: String,
+    artist: String,
+) -> CommandResult<MusicUploadResult> {
+    let (address, _) = state.current_device();
     let total = u32::try_from(data.len())
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
     let profile_name = state.profile_name_for(&address);
     let setup = state.session_setup(&address, &profile_name)?;
-    // A sync or another upload that already owns the watch blocks this one before a Bluetooth
-    // connection opens. The lease releases the slot on every return path, including a failed
-    // connect and a refused file.
-    let _operation = shared(&state).begin_upload()?;
     // The upload reports into the Diagnostics trace ring like a sync does: one line for the
     // session, one per connect stage, one per progress event and one for the failure or finish.
-    let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));
+    let trace = TraceEmitter::new(
+        Arc::clone(&state),
+        Arc::new(AppObserver { app: app.clone() }),
+    );
     trace.event("music", "upload session requested");
     let mut opener = WatchOpener::new(setup);
     let session = match opener.open_upload().await {
         Ok(session) => session,
         Err(error) => {
             if opener.take_credential_rejected() {
-                shared(&state).mark_credential_rejected(&address);
+                state.mark_credential_rejected(&address);
             }
             trace.event("music", "the upload session could not be opened");
             return Err(error.into());
@@ -550,7 +578,7 @@ async fn upload_music(
         Err(error) => {
             trace.event("music", format!("upload failed: {error}"));
             if opener.take_credential_rejected() {
-                shared(&state).mark_credential_rejected(&address);
+                state.mark_credential_rejected(&address);
             }
             return Err(CommandError::Upload(error.description()));
         }
@@ -559,7 +587,7 @@ async fn upload_music(
     drop(sessions);
     // A completed transfer proves the saved credential still works; clear a marker a previous
     // sync or upload left for this watch.
-    shared(&state).mark_credential_accepted(&address);
+    state.mark_credential_accepted(&address);
     // A reconnect opened its own session and collected its own connect lines.
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
@@ -592,6 +620,311 @@ async fn upload_music(
         watch_file_name: outcome.watch_file_name,
         bytes_sent: u32::try_from(outcome.bytes_sent).unwrap_or(u32::MAX),
     })
+}
+
+/* ---------------------------------------------------------------- providers */
+
+/// Parses the provider id at the command boundary.
+fn provider_kind(provider: &str) -> CommandResult<ProviderKind> {
+    ProviderKind::parse(provider).map_err(CommandError::from)
+}
+
+/// The provider's account state. This makes no request.
+///
+/// # Errors
+///
+/// An unknown provider id, or the token file failing to read.
+#[tauri::command]
+#[specta::specta]
+fn provider_status(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<ProviderStatus> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::status());
+    }
+    Ok(providers.status()?)
+}
+
+/// Records the one-time network notice and returns the new account state.
+///
+/// # Errors
+///
+/// An unknown provider id, or the token file failing to write.
+#[tauri::command]
+#[specta::specta]
+fn provider_accept_notice(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<ProviderStatus> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::status());
+    }
+    Ok(providers.accept_notice()?)
+}
+
+/// Signs in to Pocket Casts and stores only the returned token.
+///
+/// The e-mail and password are consumed by this call and are never stored, returned or traced.
+/// Demo mode refuses: its synthetic episodes need no account.
+///
+/// # Errors
+///
+/// [`CommandError::ProviderConsentRequired`] before the notice,
+/// [`CommandError::Provider`] for a refused credential (including a Google/Apple-only account), a
+/// network failure, or the token file failing to write.
+#[tauri::command]
+#[specta::specta]
+async fn pocketcasts_sign_in(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    email: String,
+    password: String,
+) -> CommandResult<ProviderStatus> {
+    if state.is_demo() {
+        return Err(providers::ProviderError::DemoSignIn.into());
+    }
+    Ok(providers.sign_in(&email, &password).await?)
+}
+
+/// Signs out of a provider, keeping its one-time network consent.
+///
+/// # Errors
+///
+/// An unknown provider id, or the token file failing to write.
+#[tauri::command]
+#[specta::specta]
+fn provider_sign_out(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<ProviderStatus> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::status());
+    }
+    Ok(providers.sign_out()?)
+}
+
+/// The subscribed podcasts as provider rows.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent/sign-in, an expired token (which is cleared), or a network
+/// or parse failure.
+#[tauri::command]
+#[specta::specta]
+async fn provider_subscriptions(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<Vec<ProviderItem>> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::subscriptions());
+    }
+    Ok(providers.subscriptions().await?)
+}
+
+/// One podcast's episodes.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent, or a network/parse failure.
+#[tauri::command]
+#[specta::specta]
+async fn provider_podcast_episodes(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+    podcast_id: String,
+) -> CommandResult<Vec<ProviderItem>> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::podcast_episodes(&podcast_id));
+    }
+    Ok(providers.podcast_episodes(&podcast_id).await?)
+}
+
+/// New episodes from the subscriptions.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent/sign-in, an expired token (cleared), or a network failure.
+#[tauri::command]
+#[specta::specta]
+async fn provider_new_releases(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<Vec<ProviderItem>> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::new_releases());
+    }
+    Ok(providers.new_releases().await?)
+}
+
+/// The Up Next queue.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent/sign-in, an expired token (cleared), or a network failure.
+#[tauri::command]
+#[specta::specta]
+async fn provider_up_next(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<Vec<ProviderItem>> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::up_next());
+    }
+    Ok(providers.up_next().await?)
+}
+
+/// Downloads one episode, then uploads it through the ordinary watch music path.
+///
+/// The watch-operation lease is claimed **before** the download, so a sync cannot start while the
+/// episode is still arriving and the later upload can never overlap one. The temporary file lives
+/// under the app's data directory and is deleted on every return path by [`TempDownload`].
+///
+/// The download is capped at the smaller of the watch's reported free space and
+/// [`providers::MAX_PROVIDER_DOWNLOAD_BYTES`]. The format is checked against the cached `25/04`
+/// bitmap before any request, and again with the real size after the download.
+///
+/// Demo mode makes no request and uploads a generated one-second silence WAV to the simulator.
+///
+/// # Errors
+///
+/// [`CommandError::UploadConfirmationRequired`] for an unconfirmed live upload,
+/// [`CommandError::ProviderConsentRequired`] before the notice, [`CommandError::ProviderAuth`] for
+/// an expired token, a size/format/space refusal, a download failure, an occupied watch slot, or
+/// the upload's own failure.
+#[tauri::command]
+#[specta::specta]
+async fn upload_provider_episode(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    app: AppHandle,
+    request: ProviderUploadRequest,
+) -> CommandResult<MusicUploadResult> {
+    let kind = provider_kind(&request.provider)?;
+    let demo = state.is_demo();
+    if !watch_write_confirmed(demo, request.confirmed) {
+        return Err(CommandError::UploadConfirmationRequired);
+    }
+    let title = request.title.trim();
+    let title = if title.is_empty() { "Episode" } else { title }.to_owned();
+    let artist = request.artist.trim();
+    let artist = if artist.is_empty() {
+        "Unknown podcast".to_owned()
+    } else {
+        artist.to_owned()
+    };
+    let state = shared(&state);
+    let (address, _) = state.current_device();
+    if address.is_empty() {
+        return Err(CommandError::UnknownDevice);
+    }
+    let cache = state.cache(&address)?;
+    let library = queries::music_library(&cache)?;
+    let format = if let Some(declared) = request
+        .expected_format
+        .as_deref()
+        .filter(|format| !format.trim().is_empty())
+    {
+        extension_from(Some(declared), &request.url).ok_or_else(|| {
+            CommandError::Provider(
+                "This episode does not name an audio format the watch can check.".to_owned(),
+            )
+        })?
+    } else {
+        extension_from(None, &request.url).ok_or_else(|| {
+            CommandError::Provider(
+                "This episode does not name an audio format the watch can check.".to_owned(),
+            )
+        })?
+    };
+    let file_name = episode_file_name(&artist, &title, &format);
+    if let Some(problem) = music_upload_problem(&file_name, 0, &library) {
+        return Err(CommandError::Upload(problem));
+    }
+
+    if demo {
+        let payload = provider_demo::audio_payload();
+        if let Some(problem) = music_upload_problem(
+            &file_name,
+            u64::try_from(payload.len()).unwrap_or(u64::MAX),
+            &library,
+        ) {
+            return Err(CommandError::Upload(problem));
+        }
+        let _operation = state.begin_upload()?;
+        return perform_music_upload(state, app, file_name, payload, title, artist).await;
+    }
+
+    providers.ensure_consent()?;
+    if !providers.signed_in()? {
+        return Err(providers::ProviderError::SignInRequired.into());
+    }
+    let cap = download::download_cap(library.available_space_mb);
+    if let Some(expected) = request.expected_size_bytes
+        && u64::from(expected) > cap
+    {
+        return Err(
+            providers::ProviderError::Download(download::DownloadError::TooLarge { limit: cap })
+                .into(),
+        );
+    }
+    let cache_root =
+        state.with_database(|database| Ok(database.data_dir().join(DOWNLOAD_DIRECTORY)))?;
+    let path = temporary_episode_path(&cache_root, &format)?;
+
+    // The lease is claimed before the first publisher byte: a sync that starts mid-download would
+    // otherwise race this upload for the watch's single operation slot.
+    let _operation = state.begin_upload()?;
+    let guard = TempDownload::new(path);
+    let progress_provider = kind.id().to_owned();
+    let progress_episode = request.episode_id.clone();
+    let progress_app = app.clone();
+    let mut emitted = 0_u64;
+    let received = providers
+        .download_episode(&request.url, guard.path(), cap, |received, total| {
+            // One event per 64 KiB keeps the webview work proportional to the file, not to the
+            // socket's chunking; the last chunk always goes out.
+            if received.saturating_sub(emitted) < 64 * 1024 && total != Some(received) {
+                return;
+            }
+            emitted = received;
+            let _ = ProviderDownloadProgress {
+                provider: progress_provider.clone(),
+                episode_id: progress_episode.clone(),
+                received: u32::try_from(received).unwrap_or(u32::MAX),
+                total: total.and_then(|total| u32::try_from(total).ok()),
+                fraction: total
+                    .filter(|total| *total > 0)
+                    .map_or(0.0, |total| received as f64 / total as f64),
+            }
+            .emit(&progress_app);
+        })
+        .await?;
+
+    if let Some(problem) = music_upload_problem(&file_name, received, &library) {
+        return Err(CommandError::Upload(problem));
+    }
+    let data = std::fs::read(guard.path()).map_err(|_| {
+        CommandError::Provider(
+            "The downloaded episode could not be read back on this Mac.".to_owned(),
+        )
+    })?;
+    drop(guard);
+    perform_music_upload(state, app, file_name, data, title, artist).await
 }
 
 /// Turns the screen's selection into the ids a delete sends, refusing a snapshot it cannot trust.
@@ -732,7 +1065,7 @@ async fn delete_music(
         Ok(session) => session,
         Err(error) => {
             if opener.take_credential_rejected() {
-                shared(&state).mark_credential_rejected(&address);
+                state.mark_credential_rejected(&address);
             }
             trace.event("music", "the delete session could not be opened");
             return Err(music_delete_open_error(error));
@@ -751,13 +1084,13 @@ async fn delete_music(
                 format!("delete failed for {item_count} selected item(s)"),
             );
             if opener.take_credential_rejected() {
-                shared(&state).mark_credential_rejected(&address);
+                state.mark_credential_rejected(&address);
             }
             return Err(CommandError::MusicDelete(error.description()));
         }
     };
     // A completed delete proves the saved credential still works.
-    shared(&state).mark_credential_accepted(&address);
+    state.mark_credential_accepted(&address);
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
     }
@@ -882,6 +1215,15 @@ fn specta_builder() -> Builder<tauri::Wry> {
             music,
             upload_music,
             delete_music,
+            provider_status,
+            provider_accept_notice,
+            pocketcasts_sign_in,
+            provider_sign_out,
+            provider_subscriptions,
+            provider_podcast_episodes,
+            provider_new_releases,
+            provider_up_next,
+            upload_provider_episode,
             trace_events,
             pair,
         ])
@@ -891,6 +1233,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             TraceEvent,
             PairProgress,
             MusicUploadProgress,
+            ProviderDownloadProgress,
         ])
 }
 
@@ -929,7 +1272,7 @@ fn init_trace() {
     }
     use tracing_subscriber::filter::EnvFilter;
     let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_session::music_manage=debug,huawei_transport::swift_helper=debug",
+        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_session::music_manage=debug,huawei_transport::swift_helper=debug,huawei_desktop_lib::providers=debug",
     );
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -954,8 +1297,10 @@ pub fn run() {
     export_bindings(&mut builder);
 
     let invoke_handler = builder.invoke_handler();
+    let providers = Arc::new(Providers::live());
     let result = tauri::Builder::default()
         .manage(state)
+        .manage(providers)
         .invoke_handler(invoke_handler)
         .setup(move |app| {
             builder.mount_events(app);

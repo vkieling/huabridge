@@ -29,6 +29,9 @@ function wantsMock(): boolean {
 
 export const dataSource: DataSource = inTauri() && !wantsMock() ? tauriSource : mockSource;
 
+/** True when the screens run on the mock; the mock-only `?provider=` screenshot state uses it. */
+export const usingMockSource = dataSource === mockSource;
+
 export { MOCK_NOW, MOCK_TODAY } from "./mock";
 export type { DataSource } from "./source";
 export { DataSourceError, errorMessage, isNotReadError } from "./source";

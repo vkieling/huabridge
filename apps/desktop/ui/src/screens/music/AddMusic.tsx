@@ -1,7 +1,7 @@
 /**
  * The "Add music" tab: source list on the left, the chosen source on the right, one queue below.
  *
- * Files is the working source. Pocket Casts is registered but disabled until its connector lands;
+ * Files is the working source and Pocket Casts downloads episodes through the same backend upload;
  * Spotify, YouTube Music and YouTube stay explicit "Coming later" placeholders. The selected source
  * lives in `?source=` so a reload keeps the pane open, and a disabled entry is a real `aria-disabled`
  * button with its reason beside it, not a clickable placeholder.
@@ -22,7 +22,12 @@ import type { MusicLibrary } from "../../data/types";
 import { musicQueue, useMusicQueue } from "../../lib/music-queue";
 import { withWatchWrite } from "../../lib/refresh";
 import { findMusicSource, MUSIC_SOURCES } from "./sources";
-import type { MusicSourceId, MusicSourceProps, UploadMusicFn } from "./sources";
+import type {
+  MusicSourceId,
+  MusicSourceProps,
+  UploadMusicFn,
+  UploadProviderEpisodeFn,
+} from "./sources";
 import { searchWithSource } from "./tab-state";
 import TransferQueue from "./TransferQueue";
 
@@ -65,6 +70,18 @@ export default function AddMusic({
     return result;
   };
 
+  const uploadProviderEpisode: UploadProviderEpisodeFn = async (
+    request,
+    onDownloadProgress,
+    onProgress,
+  ) => {
+    const result = await withWatchWrite(queryClient, () =>
+      dataSource.uploadProviderEpisode(request, onDownloadProgress, onProgress),
+    );
+    onUploaded();
+    return result;
+  };
+
   function selectSource(id: MusicSourceId) {
     setSearch(searchWithSource(search, id), { replace: true });
   }
@@ -74,6 +91,7 @@ export default function AddMusic({
     unsupported,
     syncBusy: watchBusy,
     uploadMusic,
+    uploadProviderEpisode,
     enqueue: (jobs) =>
       musicQueue.enqueue(jobs.map((job) => ({ ...job, scope: uploadScope }))),
   };

@@ -65,6 +65,9 @@ rusqlite = { version = "0.41.0", features = ["bundled"] }
 rusqlite_migration = "2.7.0"
 directories = "6.0.0"
 
+# HTTP for the desktop music providers. rustls only: no native-tls and no OpenSSL.
+reqwest = { version = "0.12.24", default-features = false, features = ["json", "rustls-tls"] }
+
 # CLI, desktop and code generation.
 clap = { version = "4.6.9", features = ["derive"] }
 specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"] }

@@ -27,6 +27,11 @@ import type {
   MusicUploadResult,
   PairOutcome,
   PairProgress,
+  ProviderDownloadProgress,
+  ProviderId,
+  ProviderItem,
+  ProviderStatus,
+  ProviderUploadRequest,
   RangeKey,
   SleepConsistency,
   SleepNight,
@@ -105,6 +110,29 @@ export interface DataSource {
    * changed after the last read; this never opens a second connection to re-read the list.
    */
   deleteMusic(request: MusicDeleteRequest): Promise<MusicDeleteResult>;
+
+  /* music providers (Pocket Casts) */
+  /** Account state and the one-time network consent. Never a token. */
+  providerStatus(provider: ProviderId): Promise<ProviderStatus>;
+  /** Records the one-time network notice; no request is made before it. */
+  acceptProviderNotice(provider: ProviderId): Promise<ProviderStatus>;
+  /** Signs in with a password account. Google/Apple-only accounts have no password. */
+  pocketCastsSignIn(email: string, password: string): Promise<ProviderStatus>;
+  /** Forgets the saved token but keeps the consent. */
+  providerSignOut(provider: ProviderId): Promise<ProviderStatus>;
+  providerSubscriptions(provider: ProviderId): Promise<ProviderItem[]>;
+  providerPodcastEpisodes(provider: ProviderId, podcastId: string): Promise<ProviderItem[]>;
+  providerNewReleases(provider: ProviderId): Promise<ProviderItem[]>;
+  providerUpNext(provider: ProviderId): Promise<ProviderItem[]>;
+  /**
+   * Downloads one episode to a temporary file, then uploads it through the ordinary watch path.
+   * The backend claims the watch operation before the download starts.
+   */
+  uploadProviderEpisode(
+    request: ProviderUploadRequest,
+    onDownloadProgress: (progress: ProviderDownloadProgress) => void,
+    onProgress: (progress: MusicUploadProgress) => void,
+  ): Promise<MusicUploadResult>;
 
   /* diagnostics */
   traceEvents(afterSeq: number): Promise<TraceEvent[]>;

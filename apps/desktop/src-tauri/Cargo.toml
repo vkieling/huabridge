@@ -29,6 +29,7 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+reqwest.workspace = true
 huawei-proto.workspace = true
 huawei-devices.workspace = true
 huawei-transport.workspace = true
