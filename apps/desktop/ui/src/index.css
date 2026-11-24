@@ -640,7 +640,11 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* The sheet is both the clipping frame and the containing block for whatever a screen positions
+   absolutely. Without `position: relative`, a visually hidden caption or legend took the initial
+   containing block, escaped the sheet's overflow clip and extended the document's scroll height. */
 .sheet {
+  position: relative;
   flex: 1;
   min-height: 0;
   margin: 0 var(--sheet-inset) var(--sheet-inset) 0;
@@ -924,9 +928,20 @@ a.kpi:hover {
 }
 
 .stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   color: var(--muted);
   margin-bottom: 4px;
+}
+
+/* A stat's lead-in icon is decorative: the word beside it names the value. */
+.stat-label svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
 }
 
 .stat-value {
@@ -1448,7 +1463,12 @@ select.input {
 
 /* ------------------------------------------------------------------- tables */
 
+/* The wrapper is the containing block for the table's visually hidden caption. Without it the
+   absolutely positioned, 1px caption has the initial containing block and escapes the sheet's
+   clipping, extending the document's scroll height past the app frame (a Device-view bug: the
+   Sync log's caption alone made the whole app scroll into blank space). */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
 }
 

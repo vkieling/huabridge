@@ -15,6 +15,7 @@ import { formatDuration, formatInt, formatRelative, isoClock } from "../data/for
 import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
 import { syncRunSummary, UNREACHABLE_SYNC_NOTE } from "../lib/sync-status";
+import { IconBattery, IconClock, IconRefresh } from "../components/icons";
 import {
   EmptyState,
   EmptyTable,
@@ -196,14 +197,20 @@ export default function Device() {
           <div className="stack-sm">
             <div className="stat-row">
               <div className="stat">
-                <div className="stat-label">Since</div>
+                <div className="stat-label">
+                  <IconClock />
+                  Since
+                </div>
                 <div className="stat-value" style={{ fontSize: 18 }}>
                   {link ? `${isoClock(link.since)}` : "—"}
                 </div>
                 <div className="stat-sub">{link ? formatRelative(link.since, now) : "No session"}</div>
               </div>
               <div className="stat">
-                <div className="stat-label">Battery</div>
+                <div className="stat-label">
+                  <IconBattery level={battery} charging={data.charging} />
+                  Battery
+                </div>
                 <div className="stat-value">
                   {battery === null ? "—" : battery}
                   {battery !== null ? <span className="unit">%</span> : null}
@@ -211,25 +218,16 @@ export default function Device() {
                 <div className="stat-sub">{data.charging ? "Charging" : "On battery"}</div>
               </div>
               <div className="stat">
-                <div className="stat-label">Last sync</div>
+                <div className="stat-label">
+                  <IconRefresh />
+                  Last sync
+                </div>
                 <div className="stat-value" style={{ fontSize: 18 }}>
                   {syncLog.data?.[0] ? isoClock(syncLog.data[0].finishedAt) : "—"}
                 </div>
                 <div className="stat-sub">
                   {syncLog.data?.[0] ? formatRelative(syncLog.data[0].finishedAt, now) : "Never"}
                 </div>
-              </div>
-            </div>
-            <div>
-              <div className="small muted" style={{ marginBottom: 4 }}>
-                Battery level, 0–100
-              </div>
-              <div className="progress-track" role="img" aria-label={battery === null ? "Battery level unknown" : `Battery at ${battery} percent`}>
-                <div className="progress-fill" style={{ width: `${battery ?? 0}%` }} />
-              </div>
-              <div className="spread small muted" style={{ marginTop: 4 }}>
-                <span>0</span>
-                <span>100</span>
               </div>
             </div>
             <p className="note-text">
