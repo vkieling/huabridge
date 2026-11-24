@@ -1,6 +1,6 @@
 /**
  * The transfer queue panel's four honest states: waiting with an estimate, running with progress,
- * finished with the watch's metadata outcome, and failed without a retry button.
+ * finished with a compact status badge, and failed without a retry button.
  */
 
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,7 +60,6 @@ function render(state: TransferQueueState): string {
   return renderToStaticMarkup(
     <TransferQueue
       state={state}
-      staleAfterUpload={false}
       onCancelPending={() => {}}
       onClearFinished={() => {}}
     />,
@@ -98,12 +97,12 @@ describe("TransferQueue", () => {
     expect(markup).not.toContain("Cancel waiting");
   });
 
-  it("reports a finished upload and that the watch never asked for metadata", () => {
+  it.each([true, false])("shows only the Uploaded badge after success (metadataSent=%s)", (metadataSent) => {
     const markup = render({
       items: [
         item({
           status: "done",
-          result: result({ metadataSent: false, title: "", artist: "", songIndex: null }),
+          result: result({ metadataSent }),
         }),
       ],
       running: false,
@@ -111,9 +110,11 @@ describe("TransferQueue", () => {
       settled: 1,
     });
 
-    expect(markup).toContain("Uploaded sample-55s.mp3");
-    expect(markup).toContain("did not ask for the title and artist");
-    expect(markup).toContain("880,266 bytes transferred");
+    expect(markup).toContain(">Uploaded</span>");
+    expect(markup).toContain("sample-55s.mp3");
+    expect(markup).not.toContain("notice-accent");
+    expect(markup).not.toContain("bytes transferred");
+    expect(markup).not.toContain("Use Sync now");
     expect(markup).toContain("Clear finished");
   });
 

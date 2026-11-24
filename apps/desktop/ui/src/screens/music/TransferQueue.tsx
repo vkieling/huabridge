@@ -1,9 +1,9 @@
 /**
- * The transfer queue panel: one confirmed upload at a time, with its estimate and result.
+ * The transfer queue panel: one confirmed upload at a time, with its estimate and status.
  *
  * The queue is shared by every source in Add music, so a Pocket Casts batch and a Files upload line
  * up behind each other instead of opening two Bluetooth connections. Nothing here retries: a failed
- * row says what happened and the queue moves on to the next confirmed item.
+ * row says what happened and the queue stops the batch.
  */
 
 import { ErrorBlock, Panel, Pill } from "../../components/ui";
@@ -33,12 +33,10 @@ const STATUS_LABEL: Record<TransferItem["status"], string> = {
 
 export default function TransferQueue({
   state,
-  staleAfterUpload,
   onCancelPending,
   onClearFinished,
 }: {
   state: TransferQueueState;
-  staleAfterUpload: boolean;
   onCancelPending: () => void;
   onClearFinished: () => void;
 }) {
@@ -96,40 +94,6 @@ export default function TransferQueue({
             ) : null}
 
             {item.status === "running" ? <RunningProgress item={item} /> : null}
-
-            {item.status === "done" && item.result ? (
-              <div className="notice notice-accent" role="status">
-                <div>
-                  {item.result.metadataSent ? (
-                    <div>
-                      <strong>Uploaded {item.result.fileName}.</strong> The watch stored “
-                      {item.result.title}” by {item.result.artist}
-                      {item.result.songIndex === null
-                        ? ""
-                        : ` as track ${item.result.songIndex}`}
-                      . {formatInt(item.result.bytesSent)} bytes transferred.
-                      {item.result.watchFileName !== null &&
-                      item.result.watchFileName !== item.result.fileName ? (
-                        <> The watch lists the file under its own name {item.result.watchFileName}.</>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <div>
-                      <strong>Uploaded {item.result.fileName}.</strong> The watch did not ask for the
-                      title and artist, so it keeps its own name for the track.{" "}
-                      {formatInt(item.result.bytesSent)} bytes transferred.
-                    </div>
-                  )}
-                  {staleAfterUpload ? (
-                    <p className="note-text" style={{ margin: "8px 0 0" }}>
-                      The On watch list was read before this upload, so the new track is not in it
-                      yet. Use Sync now in the top bar to read the watch again; the upload itself
-                      already finished.
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
 
             {item.status === "failed" && item.error ? (
               item.stalePairing ? (

@@ -57,13 +57,11 @@ export function createLibraryUpload(
 export default function AddMusic({
   library,
   unsupported,
-  staleAfterUpload,
   uploadScope,
   onUploaded,
 }: {
   library: MusicLibrary;
   unsupported: boolean;
-  staleAfterUpload: boolean;
   /** `live:<address>` or `demo:<id>` for the selected watch; items from another scope are hidden. */
   uploadScope: string;
   onUploaded: () => void;
@@ -171,7 +169,6 @@ export default function AddMusic({
         <div className="section">
           <TransferQueue
             state={visible}
-            staleAfterUpload={staleAfterUpload}
             onCancelPending={() => musicQueue.cancelPending(uploadScope)}
             onClearFinished={() => musicQueue.clearFinished(uploadScope)}
           />

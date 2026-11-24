@@ -274,7 +274,6 @@ export default function Music() {
         <AddMusic
           library={library}
           unsupported={watchReadSkipped}
-          staleAfterUpload={uploadUnreflected && staleKind === "upload"}
           uploadScope={uploadScope}
           onUploaded={rememberUpload}
         />
