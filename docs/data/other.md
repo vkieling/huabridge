@@ -108,16 +108,19 @@ must advertise `25/04` (`HuaweiState.supportsMusicUploading()` =
 (`HuaweiCoordinator`); the desktop's cached music snapshot is that second half. Anything else is
 refused as unsupported. `25/08` is **not** queried during capability discovery — the `01/03`
 request for service `0x25` stays exactly Gadgetbridge's `02`, `04` and `0e` — so no additional
-command is sent on any connection. The delete path itself is **NOT YET VERIFIED** on the Fit 4:
-the request echo, success code, the effect on the watch's list and the on-watch Music app after a
-delete are all unobserved. No retry is attempted; a refusal stops the batch. On 2026-11-24 the
-first live `music delete` attempt (one music id) stopped at link open with `transport timed out`
-and sent no frame at all, so none of it was observed; `fit4-observed.md` quirk 17 records that run.
+command is sent on any connection. The delete path is **verified live on the Fit 4 for its reply and
+its list effect (2026-11-24)**: a one-song operation `4` was acknowledged with `7f` = 100000 and the
+watch's track list lost exactly that song, while the playlists stayed unchanged. The on-watch Music
+app after a delete was not observed, and the reply's echoed music-id value is not printed. No retry
+is attempted; a refusal stops the batch. An earlier attempt the same day stopped at link open with
+`transport timed out` and sent no frame; `fit4-observed.md` quirks 17 and 18 record both runs.
 The CLI command and the desktop both call `huawei_session::music_manage::delete_music` on one
-`MusicManage`-intent session. The redacted wire trace prints only the transaction envelope's tags
-(`7c`, `7d`, `7e`), because the inner `25/08` payload is sealed; the operation code, playlist id and
-result code therefore come from the session's own debug line, and the acknowledged ids from the
-command's JSON.
+`MusicManage`-intent session. The redacted wire trace prints the sealed envelope's tags (`7c`, `7d`,
+`7e`) and, next to it, the decrypted command's own tags and length: a one-song request is 11 bytes
+with tags `01`, `02`, `04`, and its reply 17 bytes with tags `01`, `02`, `04`, `7f`. The session also
+logs the operation, playlist id, music-id count and `7f` code. After a success code the client
+compares a present `02`/`04` echo with the request; a different echo is a typed failure, while a
+missing echo is accepted on the result code alone as Gadgetbridge does.
 
 In the desktop app, music is one of the standard sync areas, so the top bar's `Sync now` and the
 first sync after pairing read it along with device, activity, sleep, workouts and files. Asking for

@@ -234,7 +234,22 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     a minute later the first live `music delete` attempt (one music id, trace on) never reached
     authentication: the trace ended at `helper request request="open"`, and the CLI printed
     `transport timed out` after its 12 s deadline. No `huawei frame` line appeared in either
-    direction, so the watch received no frame and no `25/08` operation; the delete path stays
-    **NOT YET VERIFIED**. This is quirk 16's failure at the link stage on a different intent. No
+    direction, so the watch received no frame and no `25/08` operation; at that point the delete path
+    was still unverified. This is quirk 16's failure at the link stage on a different intent. No
     desktop process was running during the attempt, nothing was retried and nothing was re-paired.
+    A second attempt later the same day succeeded (quirk 18).
+18. **Music delete verified live (2026-11-24).** One read-only `fetch music` re-confirmed the
+    UUID-named test upload at music id 0 (three tracks, one playlist), then one
+    `music delete --track-id 0 --yes` opened a `MusicManage` session and completed in 589 ms. The
+    trace (tags and lengths only) showed the decrypted `25/08` request as 11 bytes with tags
+    `01, 02, 04` (operation 4, playlist 0, one music id) inside a 50-byte sealed envelope
+    (`7c`, `7d`, `7e`); the reply's sealed envelope was 56 bytes and the decrypted reply 17 bytes
+    with tags `01, 02, 04, 7f`. The session log read
+    `operation=4 playlist_id=0 music_ids=1 code=Some(100000)`, so the `7f` success code is 100000 and
+    the echoed operation and playlist id matched. The reply put `7f` **last**, unlike Gadgetbridge's
+    `7f`-first request builder; the parser is order-independent. A read more than 15 s later
+    reported two tracks (down from three), the UUID copy gone, `sample-55s.mp3` ("Sample 55s" by
+    "Fit Reader test") still present, and the same single playlist that was there before. The
+    on-watch Music app was not checked, so what it shows after a delete remains unobserved. One
+    write, one connection, no retry and no re-pair.
 

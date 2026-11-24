@@ -19,8 +19,9 @@
 //! coordinator exposes management after the music info parameters were read
 //! (`HuaweiCoordinator`). The desktop already has a music snapshot for the second half, so a watch
 //! without `25/04` is refused as unsupported. Discovery never asks for `25/08`, so the `01/03`
-//! request stays byte-identical to Gadgetbridge's. See `docs/data/other.md`, "Music operations";
-//! the live Fit 4 has **not** been verified for this path.
+//! request stays byte-identical to Gadgetbridge's. See `docs/data/other.md`, "Music operations".
+//! The Fit 4 accepted the one-song delete live on 2026-11-24 (`docs/data/fit4-observed.md` quirk 18):
+//! `7f` = 100000, the list lost the song, and the playlists stayed.
 
 use std::time::Duration;
 
