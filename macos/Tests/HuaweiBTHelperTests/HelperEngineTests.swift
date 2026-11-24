@@ -203,6 +203,56 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
     }
 
+    func testWriteResultWaitsForTheBackendCompletion() {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+
+        XCTAssertEqual(harness.backend.writes.count, 1)
+        XCTAssertNil(resultEvent(harness.events, id: 2), "no result before the fragments complete")
+        harness.backend.completeHeldWrite(.success(()))
+        XCTAssertTrue(resultEvent(harness.events, id: 2)?.ok == true)
+        XCTAssertEqual(resultCount(harness.events, id: 2), 1)
+    }
+
+    func testOverlappingWritesAreSerialisedInRequestOrder() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        harness.send("write", id: 3, fields: ["b64": "BAUG"])
+
+        XCTAssertEqual(harness.backend.writes, [Data([1, 2, 3])], "only one write is submitted")
+        XCTAssertNil(resultEvent(harness.events, id: 2))
+        XCTAssertNil(resultEvent(harness.events, id: 3))
+
+        harness.backend.completeHeldWrite(.success(()))
+        XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
+        XCTAssertEqual(harness.backend.writes, [Data([1, 2, 3]), Data([4, 5, 6])])
+        XCTAssertNil(resultEvent(harness.events, id: 3))
+
+        harness.backend.completeHeldWrite(.success(()))
+        XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 3)).ok)
+    }
+
+    func testQueuedWritePastItsAcceptanceDeadlineTimesOutWithoutTouchingTheBackend() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        harness.send("write", id: 3, fields: ["b64": "BAUG"])
+
+        harness.now += 4
+        harness.backend.completeHeldWrite(.success(()))
+
+        XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
+        XCTAssertEqual(try XCTUnwrap(resultEvent(harness.events, id: 3)).failure?.code, .timeout)
+        XCTAssertEqual(harness.backend.writes.count, 1, "the expired queued write is never submitted")
+    }
+
     func testWriteTimeoutIsReportedWithoutClosingTheChannel() throws {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
@@ -214,19 +264,99 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertFalse(result.ok)
         XCTAssertEqual(result.failure?.code, .timeout)
         XCTAssertTrue(harness.engine.isOpen)
+        XCTAssertFalse(harness.events.contains(.closed(reason: .error)))
     }
 
-    func testWriteAfterRemoteCloseReportsIoAndEmitsClosed() throws {
+    func testWriteAfterRemoteCloseReportsIoAndEmitsClosedOnce() throws {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
-        harness.backend.writeError = .closed
-        harness.backend.isOpen = false
-
+        harness.backend.holdsWrites = true
         harness.send("write", id: 2, fields: ["b64": "AQID"])
 
+        harness.backend.simulateRemoteClose()
+        harness.backend.simulateRemoteClose()
+
         XCTAssertEqual(try XCTUnwrap(resultEvent(harness.events, id: 2)).failure?.code, .io)
+        XCTAssertEqual(harness.events.filter { $0 == .closed(reason: .remote) }.count, 1)
         XCTAssertEqual(harness.events.last, .closed(reason: .remote))
         XCTAssertFalse(harness.engine.isOpen)
+    }
+
+    func testPartialWriteFailureReportsTheResultBeforeClosedError() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+
+        harness.backend.simulateFailureClose(.writeFailure(.io))
+
+        XCTAssertEqual(resultCount(harness.events, id: 2), 1)
+        let resultIndex = try XCTUnwrap(harness.events.firstIndex {
+            if case .result(let id, _, _, _) = $0 { return id == 2 }
+            return false
+        })
+        XCTAssertEqual(harness.events[resultIndex], .result(
+            id: 2,
+            ok: false,
+            payload: [:],
+            failure: HelperFailure(code: .io, message: "The channel closed")
+        ))
+        XCTAssertEqual(harness.events.suffix(1), [.closed(reason: .error)])
+        XCTAssertFalse(harness.events.contains(.error(.io)), "the write result is the failure signal")
+    }
+
+    func testCloseDuringAWriteAnswersTheWriteBeforeTheCloseResult() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+
+        harness.send("close", id: 3)
+
+        XCTAssertEqual(resultCount(harness.events, id: 2), 1)
+        XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 3)).ok)
+        let writeIndex = try XCTUnwrap(harness.events.firstIndex {
+            if case .result(let id, _, _, _) = $0 { return id == 2 }
+            return false
+        })
+        let closeIndex = try XCTUnwrap(harness.events.firstIndex {
+            if case .result(let id, _, _, _) = $0 { return id == 3 }
+            return false
+        })
+        XCTAssertLessThan(writeIndex, closeIndex)
+        XCTAssertEqual(harness.events.suffix(1), [.closed(reason: .local)])
+    }
+
+    func testALateCompletionFromAClosedSessionCannotFinishAReopenedWrite() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        harness.send("close", id: 3)
+
+        harness.send("open", id: 4, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.send("write", id: 2, fields: ["b64": "BAUG"])
+        XCTAssertEqual(resultCount(harness.events, id: 2), 1, "only the aborted write has answered")
+
+        harness.backend.completeAbandonedWrite(.success(()))
+        XCTAssertEqual(resultCount(harness.events, id: 2), 1, "the stale success is ignored")
+
+        harness.backend.completeHeldWrite(.success(()))
+        XCTAssertEqual(resultCount(harness.events, id: 2), 2)
+        guard case let .result(_, ok, _, _) = try XCTUnwrap(harness.results(2).last) else {
+            return XCTFail("expected a result")
+        }
+        XCTAssertTrue(ok)
+    }
+
+    func testEmptyWriteSucceedsWithoutWaitingForAFragment() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+
+        harness.send("write", id: 2, fields: ["b64": ""])
+
+        XCTAssertEqual(harness.backend.writes, [Data()])
+        XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
     }
 
     func testCloseEmitsResultThenClosedLocalAndIsIdempotent() throws {
@@ -246,68 +376,107 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertEqual(harness.events.last, .closed(reason: .local))
     }
 
-    func testPumpEmitsDataForEveryChunk() {
+    func testEarlyDataFollowsTheSuccessfulOpenResultInArrivalOrder() {
         let harness = Harness()
+        harness.backend.earlyData = [Data([0x01]), Data([0x02, 0x03])]
+
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
-        harness.backend.readResults = [
-            .success(Data([0x01])),
-            .success(Data([0x02, 0x03])),
-            .success(nil),
-        ]
 
-        harness.engine.pump()
-        harness.engine.pump()
-        harness.engine.pump()
-
-        XCTAssertEqual(harness.events.filter {
-            if case .data = $0 { return true }
-            return false
-        }, [.data(Data([0x01])), .data(Data([0x02, 0x03]))])
-        XCTAssertEqual(harness.backend.readDeadlines, [1_000.05, 1_000.05, 1_000.05])
+        XCTAssertEqual(harness.backend.startStreamingCalls, 1)
+        XCTAssertEqual(harness.events.count, 3)
+        XCTAssertEqual(harness.events[0], .result(id: 1, ok: true, payload: ["mtu": 244], failure: nil))
+        XCTAssertEqual(harness.events[1], .data(Data([0x01])))
+        XCTAssertEqual(harness.events[2], .data(Data([0x02, 0x03])))
     }
 
-    func testPumpReportsRemoteClose() {
+    func testEarlyDataIsDiscardedWhenTheOpenFails() {
+        let harness = Harness()
+        harness.backend.earlyData = [Data([0x01])]
+        harness.backend.openResult = .failure(.timeout)
+        harness.backend.openFailureLeavesChannelOpen = true
+
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+
+        XCTAssertFalse(try! XCTUnwrap(resultEvent(harness.events, id: 1)).ok)
+        XCTAssertFalse(harness.events.contains(.data(Data([0x01]))))
+        XCTAssertEqual(harness.backend.startStreamingCalls, 0)
+        XCTAssertEqual(harness.backend.closeCalls, 1)
+    }
+
+    func testDataAfterOpenIsEmittedInArrivalOrderWithoutPolling() {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
-        harness.backend.readResults = [.failure(.closed)]
+        harness.backend.receive(Data([0x10]))
+        harness.backend.receive(Data([0x11, 0x12]))
 
-        harness.engine.pump()
+        XCTAssertEqual(harness.events.suffix(2), [.data(Data([0x10])), .data(Data([0x11, 0x12]))])
+    }
 
+    func testRemoteCloseIsEmittedOnceAndStopsLaterData() {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+
+        harness.backend.simulateRemoteClose()
+        harness.backend.simulateRemoteClose()
+        harness.backend.receive(Data([0x01]))
+
+        XCTAssertEqual(harness.events.filter { $0 == .closed(reason: .remote) }.count, 1)
         XCTAssertEqual(harness.events.last, .closed(reason: .remote))
         XCTAssertFalse(harness.engine.isOpen)
-        XCTAssertEqual(harness.events.filter {
-            if case .error = $0 { return true }
-            return false
-        }.count, 0)
     }
 
-    func testPumpReportsIoErrorThenClosedError() {
+    func testReceiveFailureEmitsErrorThenClosedErrorOnce() {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
-        harness.backend.readResults = [.failure(.io)]
 
-        harness.engine.pump()
+        harness.backend.simulateFailureClose(.error(.io))
+        harness.backend.simulateFailureClose(.error(.io))
 
         XCTAssertEqual(harness.events.suffix(2), [.error(.io), .closed(reason: .error)])
+        XCTAssertEqual(harness.events.filter { $0 == .error(.io) }.count, 1)
+        XCTAssertEqual(harness.events.filter { $0 == .closed(reason: .error) }.count, 1)
         XCTAssertFalse(harness.engine.isOpen)
     }
 
-    func testPumpDoesNothingWhileClosed() {
+    func testEarlyRemoteCloseFlushesBufferedDataBeforeTheCloseEvent() {
         let harness = Harness()
-        harness.engine.pump()
-        XCTAssertTrue(harness.events.isEmpty)
-        XCTAssertTrue(harness.backend.readDeadlines.isEmpty)
+        harness.backend.earlyData = [Data([0x01])]
+        harness.backend.earlyClose = .remote
+
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+
+        XCTAssertEqual(harness.events.suffix(3), [
+            .result(id: 1, ok: true, payload: ["mtu": 244], failure: nil),
+            .data(Data([0x01])),
+            .closed(reason: .remote),
+        ])
     }
 
-    func testReadDeadlineUsesTheInjectedClockPlusTheWindow() {
+    func testShutdownWithAWriteInFlightEmitsNothingElse() {
         let harness = Harness()
-        harness.now = 42
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
-        harness.backend.readResults = [.success(nil)]
+        harness.backend.holdsWrites = true
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+        let before = harness.events
 
-        harness.engine.pump()
+        harness.engine.shutdown()
+        harness.backend.simulateRemoteClose()
+        harness.backend.receive(Data([0x01]))
 
-        XCTAssertEqual(harness.backend.readDeadlines, [42.05])
+        XCTAssertEqual(harness.events, before, "no result, data or closed event after EOF")
+        XCTAssertTrue(harness.engine.eofReached)
+        XCTAssertFalse(harness.engine.isOpen)
+        XCTAssertEqual(harness.backend.closeCalls, 1)
+    }
+
+    func testRequestsAfterShutdownAreIgnored() {
+        let harness = Harness()
+        harness.engine.shutdown()
+
+        harness.send("paired_devices", id: 9)
+        harness.send("close", id: 10)
+
+        XCTAssertTrue(harness.events.isEmpty)
     }
 
     func testUnknownRequestIsBadRequestAndTheEngineKeepsRunning() throws {

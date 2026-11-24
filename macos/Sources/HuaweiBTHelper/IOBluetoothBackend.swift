@@ -6,11 +6,17 @@ import IOBluetooth
 /// IOBluetooth implementation of `BluetoothBackend`.
 ///
 /// Port of the transport and discovery calls in
-/// `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift` and the run-loop pumping in
-/// `HuaweiBluetoothSession.read(until:)`. No Huawei protocol knowledge lives here: it moves bytes
-/// and connection state only.
+/// `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`. Receive, write and close events come
+/// from the session's IOBluetooth callbacks; this backend owns no polling. No Huawei protocol
+/// knowledge lives here: it moves bytes and connection state only.
 final class IOBluetoothBackend: BluetoothBackend {
     private var session: HuaweiBluetoothSession?
+    /// Incremented for every open and close. Callbacks from an earlier session compare stale and
+    /// are ignored, so a late data/close event cannot act on the session that replaced it.
+    private var generation = 0
+
+    var onData: ((Data) -> Void)?
+    var onClosed: ((HelperBackendClose) -> Void)?
 
     var isOpen: Bool {
         session?.isOpen == true
@@ -61,9 +67,11 @@ final class IOBluetoothBackend: BluetoothBackend {
     /// any other UUID uses the same cached-first discovery for that service.
     func open(address: String, serviceUUIDBytes: [UInt8], channel: UInt8?, timeout: TimeInterval) throws -> Int {
         guard session == nil else { throw HelperBackendError.busy }
+        var opened: HuaweiBluetoothSession?
         do {
             let device = try BluetoothClient.resolveDevice(address)
             let session = HuaweiBluetoothSession(device: device, timeout: timeout)
+            opened = session
             if let channel {
                 try session.connect(usingChannelID: channel)
             } else if serviceUUIDBytes == BluetoothClient.huaweiServiceUUIDBytes {
@@ -73,39 +81,64 @@ final class IOBluetoothBackend: BluetoothBackend {
                 try session.connect(usingChannelID: channelID)
             }
             guard let mtu = session.currentMTU, mtu > 0 else {
-                session.close()
                 throw HelperBackendError.openFailed
             }
+            // A receive bound was exceeded before the open result. Fail the open and discard the
+            // buffered bytes instead of delivering a partial stream.
+            if let failure = session.pendingReceiveFailure {
+                throw Self.backendError(for: failure)
+            }
             self.session = session
+            generation += 1
             return Int(mtu)
         } catch {
+            opened?.close()
             throw Self.backendError(for: error)
         }
     }
 
-    /// Port of `HuaweiBluetoothSession.write(_:until:)`.
-    func write(_ data: Data, timeout: TimeInterval) throws {
-        guard let session, session.isOpen else { throw HelperBackendError.notOpen }
-        do {
-            try session.write(data, until: ProcessInfo.processInfo.systemUptime + timeout)
-        } catch {
-            throw Self.backendError(for: error)
-        }
+    /// Flushes bytes that arrived while the open was completing. The engine calls this only after
+    /// it has written the successful `open` result, preserving result-before-data ordering.
+    func startStreaming() {
+        guard let session else { return }
+        let generation = generation
+        session.startStreaming(
+            onData: { [weak self] data in
+                guard let self, self.generation == generation, self.session != nil else { return }
+                self.onData?(data)
+            },
+            onClosed: { [weak self] reason in
+                guard let self, self.generation == generation, self.session != nil else { return }
+                self.session = nil
+                self.onClosed?(Self.closeEvent(for: reason))
+            }
+        )
     }
 
-    /// Port of `HuaweiBluetoothSession.read(until:)`; the caller supplies the 50 ms deadline.
-    func read(until deadline: TimeInterval) throws -> Data? {
-        guard let session else { throw HelperBackendError.notOpen }
-        do {
-            return try session.read(until: deadline)
-        } catch {
-            throw Self.backendError(for: error)
+    func write(
+        _ data: Data,
+        timeout: TimeInterval,
+        completion: @escaping (Result<Void, HelperBackendError>) -> Void
+    ) {
+        guard let session, session.isOpen else {
+            completion(.failure(.notOpen))
+            return
+        }
+        session.write(data, timeout: timeout) { result in
+            switch result {
+            case .success:
+                completion(.success(()))
+            case .failure(let error):
+                completion(.failure(Self.backendError(for: error)))
+            }
         }
     }
 
     func close() {
-        session?.close()
+        generation += 1
+        let current = session
         session = nil
+        current?.close()
     }
 
     // MARK: - Mapping
@@ -196,6 +229,18 @@ final class IOBluetoothBackend: BluetoothBackend {
 
     private static func cachedRecords(_ device: IOBluetoothDevice) -> [IOBluetoothSDPServiceRecord] {
         (device.services as? [IOBluetoothSDPServiceRecord]) ?? []
+    }
+
+    /// Maps the session's close reason onto the protocol's event vocabulary.
+    static func closeEvent(for reason: HuaweiSessionCloseReason) -> HelperBackendClose {
+        switch reason {
+        case .remote:
+            return .remote
+        case .error(let error):
+            return .error(backendError(for: error).code)
+        case .writeFailure(let error):
+            return .writeFailure(backendError(for: error).code)
+        }
     }
 
     /// Maps `BluetoothClientError` (BluetoothClient.swift) onto the protocol's error codes.

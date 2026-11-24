@@ -12,10 +12,16 @@ simulator.
 - Requests arrive on the helper's stdin; events leave on its stdout.
 - The helper writes **nothing else** to stdout.
 - stderr carries only error codes, never addresses or bytes.
-- One open channel at a time. stdin EOF closes the channel and exits with status 0.
+- One open channel at a time. stdin EOF closes the channel and exits with status 0; nothing is
+  written after EOF, even when a `write` was still in flight.
 - One helper serves one connection. The client terminates the process after `close`, and also when
   an `open` it gave up on could still complete: the helper must not keep an RFCOMM channel for a
   session nobody waits for (see `docs/fit4-connection-flow.md`, "Helper lifetime").
+
+The helper's owner thread blocks in a wakeable run loop; a stdin thread appends to a FIFO mailbox
+and signals a persistent run-loop source. There is no periodic idle poll and no fixed read window.
+Discoveries and `open` keep their bounded nested run loops; lines that arrive during one are handled
+in order after it returns.
 
 ## Handshake and results
 
@@ -49,6 +55,25 @@ simulator.
 - `{"event":"data","b64":"…"}`
 - `{"event":"closed","reason":"remote|local|error"}`
 - `{"event":"error","code":"…"}`
+
+`data` events come from the IOBluetooth receive callback on the owner thread, in arrival order.
+Bytes that arrive while `open` is still running are buffered (at most 256 chunks / 2 MiB) and
+released only after the successful `open` result. A failed or abandoned open discards them; a
+receive limit exceeded before the result fails the `open` with `io`.
+
+## Write acknowledgement
+
+One `write` request is one command. The helper splits it at the negotiated RFCOMM MTU, submits one
+fragment at a time and advances on the IOBluetooth write callback. The `result` is written only
+after the last fragment completes, so the frame is on the wire before the client sends the next one.
+The request's `timeout_ms` (default 12000) is one deadline for the whole command; fragments do not
+get fresh deadlines.
+
+If a fragment fails or the deadline passes after any fragment was queued, the command may have left
+a prefix on the stream. The helper reports that one `result` (and, when the stream is torn down,
+`closed` with reason `error`) and does not start another write on the same channel. A failure
+before any fragment is queued, and an empty `b64`, do not close or poison the channel. A `close`
+or remote close aborts an in-flight write with one `result` before the close result/event.
 
 ## Error codes
 

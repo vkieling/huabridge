@@ -1,9 +1,29 @@
 import Foundation
 
+/// Why the backend stopped delivering bytes on an open channel.
+enum HelperBackendClose: Equatable {
+    /// The watch closed RFCOMM; the protocol reports `closed`/`remote` only.
+    case remote
+    /// A receive-side failure; the protocol reports `error` and then `closed`/`error`.
+    case error(HelperErrorCode)
+    /// A command was partially written. The write's own result already reports the failure, so
+    /// only `closed`/`error` follows.
+    case writeFailure(HelperErrorCode)
+}
+
 /// The helper's Bluetooth surface. `HelperEngine` talks only to this protocol, so the NDJSON
 /// codec and request dispatch can be tested with a fake backend and never touch IOBluetooth.
+///
+/// The channel is event-driven: the backend delivers bytes and close events through `onData` and
+/// `onClosed` on the owner thread, and acknowledges a write from IOBluetooth callbacks. The
+/// engine never polls or blocks on the radio.
 protocol BluetoothBackend: AnyObject {
     var isOpen: Bool { get }
+
+    /// Called on the owner thread for each received chunk, in arrival order.
+    var onData: ((Data) -> Void)? { get set }
+    /// Called once when an open channel stops being usable.
+    var onClosed: ((HelperBackendClose) -> Void)? { get set }
 
     /// Radio-free diagnostics: only state macOS already holds for this process.
     func diagnose(address: String) -> [String: Any]
@@ -12,10 +32,19 @@ protocol BluetoothBackend: AnyObject {
     func services(address: String, timeout: TimeInterval) throws -> [HelperService]
 
     /// Opens the RFCOMM channel and returns its MTU. `channel` skips SDP when supplied.
+    ///
+    /// Data that arrives before the call returns is buffered inside the backend. It is delivered
+    /// only after `startStreaming`, which the engine calls after emitting the successful `open`
+    /// result. A failed open discards that buffer.
     func open(address: String, serviceUUIDBytes: [UInt8], channel: UInt8?, timeout: TimeInterval) throws -> Int
-    func write(_ data: Data, timeout: TimeInterval) throws
-    /// Returns `nil` when no bytes arrived before `deadline`; throws `.closed` on a remote close.
-    func read(until deadline: TimeInterval) throws -> Data?
+    /// Starts event delivery and flushes bytes buffered while `open` ran.
+    func startStreaming()
+    /// Writes one command as negotiated-MTU fragments, completing after the last fragment.
+    ///
+    /// The completion may run synchronously (empty write, closed channel, immediate queue
+    /// failure) or later from an IOBluetooth callback.
+    func write(_ data: Data, timeout: TimeInterval, completion: @escaping (Result<Void, HelperBackendError>) -> Void)
+    /// Closes the channel and aborts an in-flight write. Idempotent.
     func close()
 }
 

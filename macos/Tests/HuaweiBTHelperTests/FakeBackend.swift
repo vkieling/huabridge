@@ -10,7 +10,15 @@ final class FakeBackend: BluetoothBackend {
         let timeout: TimeInterval
     }
 
+    private struct HeldWrite {
+        let data: Data
+        let timeout: TimeInterval
+        let completion: (Result<Void, HelperBackendError>) -> Void
+    }
+
     var isOpen = false
+    var onData: ((Data) -> Void)?
+    var onClosed: ((HelperBackendClose) -> Void)?
     var diagnosis: [String: Any] = ["bluetoothAuthorization": "allowedAlways"]
     var pairedResult: [HelperDevice] = []
     var scanResult: [HelperDevice] = []
@@ -18,18 +26,29 @@ final class FakeBackend: BluetoothBackend {
     var openResult: Result<Int, HelperBackendError> = .success(244)
     /// Simulates IOBluetooth completing an open after the backend already reported a failure.
     var openFailureLeavesChannelOpen = false
+    /// Bytes delivered by `startStreaming`, after the engine has emitted the open result.
+    var earlyData: [Data] = []
+    /// A close that arrives while the open was still running.
+    var earlyClose: HelperBackendClose?
+    /// When true a write completion is held until the test calls `completeHeldWrite`.
+    var holdsWrites = false
     var writeError: HelperBackendError?
-    var readResults: [Result<Data?, HelperBackendError>] = []
+    /// A scripted failure closes the channel before the completion runs, as a partial write does.
+    var writeFailureClosesChannel = false
 
     private(set) var pairedCalls = 0
     private(set) var scanCalls: [TimeInterval] = []
     private(set) var servicesCalls: [(address: String, timeout: TimeInterval)] = []
     private(set) var diagnoseCalls: [String] = []
     private(set) var openCalls: [OpenCall] = []
+    private(set) var startStreamingCalls = 0
     private(set) var writes: [Data] = []
     private(set) var writeTimeouts: [TimeInterval] = []
-    private(set) var readDeadlines: [TimeInterval] = []
     private(set) var closeCalls = 0
+    private var heldWrite: HeldWrite?
+    /// Completions that the backend abandoned on close. A real IOBluetooth write callback may
+    /// still arrive after this, which is what the engine's token guards against.
+    private(set) var abandonedCompletions: [(Result<Void, HelperBackendError>) -> Void] = []
 
     func diagnose(address: String) -> [String: Any] {
         diagnoseCalls.append(address)
@@ -68,24 +87,88 @@ final class FakeBackend: BluetoothBackend {
         }
     }
 
-    func write(_ data: Data, timeout: TimeInterval) throws {
-        writes.append(data)
-        writeTimeouts.append(timeout)
-        if let writeError { throw writeError }
+    func startStreaming() {
+        startStreamingCalls += 1
+        guard isOpen else { return }
+        for chunk in earlyData {
+            onData?(chunk)
+        }
+        earlyData.removeAll()
+        if let earlyClose {
+            self.earlyClose = nil
+            onClosed?(earlyClose)
+        }
     }
 
-    func read(until deadline: TimeInterval) throws -> Data? {
-        readDeadlines.append(deadline)
-        guard !readResults.isEmpty else { return nil }
-        switch readResults.removeFirst() {
-        case .success(let data): return data
-        case .failure(let error): throw error
+    func write(_ data: Data, timeout: TimeInterval, completion: @escaping (Result<Void, HelperBackendError>) -> Void) {
+        writes.append(data)
+        writeTimeouts.append(timeout)
+        if let writeError {
+            if writeFailureClosesChannel { isOpen = false }
+            completion(.failure(writeError))
+            return
         }
+        if holdsWrites {
+            heldWrite = HeldWrite(data: data, timeout: timeout, completion: completion)
+            return
+        }
+        completion(.success(()))
     }
 
     func close() {
         closeCalls += 1
         isOpen = false
+        if let held = heldWrite {
+            heldWrite = nil
+            held.completion(.failure(.closed))
+            abandonedCompletions.append(held.completion)
+        }
+    }
+
+    /// Replays a completion that a real write callback delivered after the channel was closed.
+    func completeAbandonedWrite(_ result: Result<Void, HelperBackendError>) {
+        guard !abandonedCompletions.isEmpty else {
+            XCTFail("no abandoned completion")
+            return
+        }
+        abandonedCompletions.removeFirst()(result)
+    }
+
+    /// Completes the write the test asked the backend to hold.
+    func completeHeldWrite(_ result: Result<Void, HelperBackendError>) {
+        guard let held = heldWrite else {
+            XCTFail("no held write")
+            return
+        }
+        heldWrite = nil
+        held.completion(result)
+    }
+
+    /// Simulates the watch closing an open channel.
+    func simulateRemoteClose() {
+        guard isOpen else { return }
+        isOpen = false
+        if let held = heldWrite {
+            heldWrite = nil
+            held.completion(.failure(.closed))
+        }
+        onClosed?(.remote)
+    }
+
+    /// Simulates a receive failure or a partial-write failure closing the channel.
+    func simulateFailureClose(_ close: HelperBackendClose) {
+        guard isOpen else { return }
+        isOpen = false
+        if let held = heldWrite {
+            heldWrite = nil
+            held.completion(.failure(.closed))
+        }
+        onClosed?(close)
+    }
+
+    func receive(_ data: Data) {
+        guard isOpen else { return }
+        onData?(data)
     }
 }
 
@@ -101,7 +184,6 @@ final class Harness {
             backend: backend,
             emit: { [weak self] event in self?.events.append(event) },
             now: { [weak self] in self?.now ?? 0 },
-            readWindow: 0.05,
             writeTimeout: 3
         )
     }

@@ -2,7 +2,7 @@ import Foundation
 import IOBluetooth
 import CoreBluetooth
 
-public enum BluetoothClientError: Error, LocalizedError {
+public enum BluetoothClientError: Error, LocalizedError, Equatable {
     case bluetoothUnavailable
     case deviceNotFound(String)
     case timeout(String)
@@ -234,6 +234,17 @@ private final class InquiryScanner: NSObject {
     @objc func deviceInquiryDeviceFound(_ sender: IOBluetoothDeviceInquiry, device: IOBluetoothDevice) {}
 }
 
+/// Why an event-driven session stopped delivering bytes.
+public enum HuaweiSessionCloseReason: Equatable {
+    /// The watch closed RFCOMM. `HelperEngine` maps this to `closed`/`remote`.
+    case remote
+    /// A receive-side limit or IOBluetooth callback failed; report an error before `closed`.
+    case error(BluetoothClientError)
+    /// A command was partially written. The stream may contain a prefix, so it is not reused;
+    /// the write's own result already reports the failure, so only `closed`/`error` follows.
+    case writeFailure(BluetoothClientError)
+}
+
 public final class HuaweiBluetoothSession: NSObject {
     private let device: IOBluetoothDevice
     private let timeout: TimeInterval
@@ -245,10 +256,18 @@ public final class HuaweiBluetoothSession: NSObject {
     private var channelOpenCompleted = false
     private var channelOpenStatus: IOReturn = kIOReturnSuccess
     private var channel: IOBluetoothRFCOMMChannel?
+    /// Data that arrived while `open`/`connect` was still running. Flushed only after the helper
+    /// has emitted its successful `open` result.
     private var receivedChunks: [Data] = []
     private var receivedByteCount = 0
-    private var receiveError: Error?
+    private var receiveError: BluetoothClientError?
     private var channelWasClosed = false
+    private var isStreaming = false
+    private var streamOnData: ((Data) -> Void)?
+    private var streamOnClosed: ((HuaweiSessionCloseReason) -> Void)?
+    private var closeNotified = false
+    private var pendingCloseReason: HuaweiSessionCloseReason?
+    private var writeQueue: RFCOMMWriteQueue?
 
     public init(device: IOBluetoothDevice, timeout: TimeInterval) {
         self.device = device
@@ -258,7 +277,13 @@ public final class HuaweiBluetoothSession: NSObject {
     /// Additive API for `huawei-bt-helper` (lane E): whether this session holds an open RFCOMM
     /// channel. Reads/writes stop being valid once this turns false.
     public var isOpen: Bool {
-        !isClosed && channel?.isOpen() == true
+        !isClosed && !channelWasClosed && channel?.isOpen() == true
+    }
+
+    /// A receive-side failure that arrived while the channel was opening. The helper fails the
+    /// `open` request instead of delivering a partial stream.
+    public var pendingReceiveFailure: BluetoothClientError? {
+        receiveError
     }
 
     /// Additive API for `huawei-bt-helper` (lane E): the negotiated RFCOMM MTU of the open
@@ -361,66 +386,88 @@ public final class HuaweiBluetoothSession: NSObject {
         }
     }
 
-    public func write(_ bytes: Data) throws {
-        try write(bytes, until: ProcessInfo.processInfo.systemUptime + timeout)
+    /// Starts event delivery after a successful open.
+    ///
+    /// Bytes that arrived while `connect` was waiting are buffered in `receivedChunks`, bounded at
+    /// 256 chunks / 2 MiB. The helper emits its `open` result first and then calls this method, so
+    /// those bytes are delivered in arrival order only after the successful result. A failed or
+    /// abandoned open never reaches this method; its buffer is discarded by `close()`.
+    public func startStreaming(
+        onData: @escaping (Data) -> Void,
+        onClosed: @escaping (HuaweiSessionCloseReason) -> Void
+    ) {
+        guard !isStreaming, !isClosed else { return }
+        isStreaming = true
+        streamOnData = onData
+        streamOnClosed = onClosed
+
+        let early = receivedChunks
+        receivedChunks.removeAll(keepingCapacity: false)
+        receivedByteCount = 0
+        for chunk in early {
+            onData(chunk)
+        }
+
+        if let receiveError {
+            notifyClosed(.error(receiveError))
+        } else if let pendingCloseReason {
+            notifyClosed(pendingCloseReason)
+        }
     }
 
-    public func write(_ bytes: Data, until deadline: TimeInterval) throws {
-        guard let channel, channel.isOpen(), !isClosed else { throw BluetoothClientError.channelClosed }
+    /// Splits one command at the current MTU and advances it from IOBluetooth write callbacks.
+    ///
+    /// The deadline covers the whole command. It is set once here and is not restarted for each
+    /// fragment. The completion runs once, after the last fragment completed; a partial failure
+    /// closes this session before the caller is told, so no later command starts on a stream whose
+    /// frame prefix is already gone.
+    public func write(
+        _ bytes: Data,
+        timeout: TimeInterval,
+        completion: @escaping (Result<Void, BluetoothClientError>) -> Void
+    ) {
+        guard !isClosed, !channelWasClosed, let channel, channel.isOpen() else {
+            completion(.failure(.channelClosed))
+            return
+        }
         let mtu = Int(channel.getMTU())
         guard mtu > 0 else {
-            throw BluetoothClientError.operation("RFCOMM reported a zero-byte MTU", kIOReturnError)
+            completion(.failure(.operation("RFCOMM reported a zero-byte MTU", kIOReturnError)))
+            return
         }
 
-        var offset = 0
-        while offset < bytes.count {
-            guard ProcessInfo.processInfo.systemUptime < deadline else {
-                throw BluetoothClientError.timeout("sending a Huawei frame")
-            }
-            let count = min(mtu, bytes.count - offset)
-            let context = RFCOMMWriteContext(bytes: Data(bytes[offset..<(offset + count)]))
-            let refcon = Unmanaged.passRetained(context).toOpaque()
-            let status = channel.writeAsync(context.buffer, length: UInt16(count), refcon: refcon)
-            guard status == kIOReturnSuccess else {
-                _ = Unmanaged<RFCOMMWriteContext>.fromOpaque(refcon).takeRetainedValue()
-                throw BluetoothClientError.operation("queueing a Huawei frame", status)
-            }
-
-            let completed = runUntil(timeout: max(0, deadline - ProcessInfo.processInfo.systemUptime)) {
-                context.isCompleted || self.channelWasClosed || self.isClosed
-            }
-            guard completed, context.isCompleted else {
-                throw ProcessInfo.processInfo.systemUptime >= deadline
-                    ? BluetoothClientError.timeout("sending a Huawei frame")
-                    : BluetoothClientError.channelClosed
-            }
-            guard let writeStatus = context.status, writeStatus == kIOReturnSuccess else {
-                throw BluetoothClientError.operation("sending a Huawei frame", context.status ?? kIOReturnError)
-            }
-            offset += count
+        let queue: RFCOMMWriteQueue
+        if let existing = writeQueue {
+            queue = existing
+        } else {
+            queue = RFCOMMWriteQueue(
+                mtu: mtu,
+                submitFragment: { [weak self] fragment, done in
+                    self?.submitFragment(fragment, completion: done) ?? kIOReturnNotOpen
+                }
+            )
+            writeQueue = queue
         }
-    }
 
-    public func read(until deadline: TimeInterval) throws -> Data? {
-        if !receivedChunks.isEmpty {
-            let data = receivedChunks.removeFirst()
-            receivedByteCount -= data.count
-            return data
+        queue.write(bytes, timeout: timeout) { [weak self] result in
+            switch result {
+            case .success:
+                completion(.success(()))
+            case .failure(let failure):
+                let error = Self.clientError(for: failure.error)
+                // `.closed` means `close()` or `rfcommChannelClosed` already aborted the queue.
+                // Those paths own the close event (local, or `remote`); a partially sent frame is
+                // the only case that needs a stream-failure close.
+                let streamFailed = failure.error != .closed && !failure.streamUsable
+                if streamFailed {
+                    self?.abandonAfterWriteFailure()
+                }
+                completion(.failure(error))
+                if streamFailed {
+                    self?.notifyClosed(.writeFailure(error))
+                }
+            }
         }
-        if let receiveError { throw receiveError }
-        if channelWasClosed { throw BluetoothClientError.channelClosed }
-
-        let remaining = deadline - ProcessInfo.processInfo.systemUptime
-        guard remaining > 0 else { return nil }
-        _ = runUntil(timeout: remaining) {
-            !self.receivedChunks.isEmpty || self.receiveError != nil || self.channelWasClosed
-        }
-        if let receiveError { throw receiveError }
-        if channelWasClosed && receivedChunks.isEmpty { throw BluetoothClientError.channelClosed }
-        guard !receivedChunks.isEmpty else { return nil }
-        let data = receivedChunks.removeFirst()
-        receivedByteCount -= data.count
-        return data
     }
 
     public func close() {
@@ -430,6 +477,11 @@ public final class HuaweiBluetoothSession: NSObject {
         channel = nil
         receivedChunks.removeAll(keepingCapacity: false)
         receivedByteCount = 0
+        receiveError = nil
+        streamOnData = nil
+        streamOnClosed = nil
+        writeQueue?.abort()
+        writeQueue = nil
         if let openChannel, openChannel.isOpen() { _ = openChannel.close() }
     }
 
@@ -439,7 +491,7 @@ public final class HuaweiBluetoothSession: NSObject {
         // channel on a session nobody waits for: close it at once so this process never holds
         // RFCOMM for an abandoned open. On 2026-11-23 a stray helper did exactly that, and every
         // later open failed with `RFCOMM Channel connected: result: 0x38f`.
-        guard !isClosed else {
+        guard !isClosed, !channelWasClosed else {
             if channel.isOpen() { _ = channel.close() }
             return
         }
@@ -449,8 +501,14 @@ public final class HuaweiBluetoothSession: NSObject {
     }
 
     @objc func rfcommChannelData(_ channel: IOBluetoothRFCOMMChannel, data: UnsafeMutableRawPointer, length: Int) {
-        guard length > 0, !isClosed else { return }
+        guard length > 0, !isClosed, !channelWasClosed else { return }
+        // IOBluetooth borrows this buffer only for the duration of the callback.
         let chunk = Data(bytes: data, count: length)
+        if isStreaming {
+            streamOnData?(chunk)
+            return
+        }
+        guard receiveError == nil else { return }
         guard receivedChunks.count < 256, receivedByteCount + chunk.count <= 2_097_152 else {
             receiveError = BluetoothClientError.tooManyUnmatchedMessages
             return
@@ -460,7 +518,72 @@ public final class HuaweiBluetoothSession: NSObject {
     }
 
     @objc func rfcommChannelClosed(_ channel: IOBluetoothRFCOMMChannel) {
+        guard !isClosed, !channelWasClosed else { return }
         channelWasClosed = true
+        self.channel = nil
+        // Let an in-flight write report its own failure before the close event.
+        writeQueue?.abort()
+        writeQueue = nil
+        if isStreaming {
+            notifyClosed(.remote)
+        } else {
+            // The open may still complete. Keep the early bytes and close reason for
+            // `startStreaming`, which runs only after the successful open result.
+            pendingCloseReason = .remote
+        }
+    }
+
+    private func submitFragment(
+        _ bytes: Data,
+        completion: @escaping (IOReturn) -> Void
+    ) -> IOReturn {
+        guard !isClosed, !channelWasClosed, let channel, channel.isOpen() else {
+            return kIOReturnNotOpen
+        }
+        let context = RFCOMMWriteContext(bytes: bytes, completion: completion)
+        let refcon = Unmanaged.passRetained(context).toOpaque()
+        let status = channel.writeAsync(context.buffer, length: UInt16(bytes.count), refcon: refcon)
+        if status != kIOReturnSuccess {
+            // IOBluetooth never took the buffer. Release it; the queue reports the queue failure.
+            Unmanaged<RFCOMMWriteContext>.fromOpaque(refcon).release()
+        }
+        return status
+    }
+
+    /// A partial write failed. Keep the session closed and the stream unused from now on, but do
+    /// not emit a close event here: the write result must precede `closed`/`error`.
+    private func abandonAfterWriteFailure() {
+        guard !isClosed else { return }
+        isClosed = true
+        let openChannel = channel
+        channel = nil
+        receivedChunks.removeAll(keepingCapacity: false)
+        receivedByteCount = 0
+        writeQueue?.abort()
+        writeQueue = nil
+        if let openChannel, openChannel.isOpen() { _ = openChannel.close() }
+    }
+
+    private func notifyClosed(_ reason: HuaweiSessionCloseReason) {
+        guard !closeNotified else { return }
+        closeNotified = true
+        let handler = streamOnClosed
+        streamOnData = nil
+        streamOnClosed = nil
+        handler?(reason)
+    }
+
+    private static func clientError(for reason: RFCOMMWriteFailure.Reason) -> BluetoothClientError {
+        switch reason {
+        case .timeout:
+            return .timeout("sending a Huawei frame")
+        case .closed:
+            return .channelClosed
+        case .busy:
+            return .operation("sending a Huawei frame", kIOReturnBusy)
+        case .channel(let status):
+            return .operation("sending a Huawei frame", status)
+        }
     }
 
     @objc func rfcommChannelWriteComplete(
@@ -538,34 +661,30 @@ public final class BluetoothSDPQueryLifecycle {
     }
 }
 
+/// Owns one fragment's buffer and completion for as long as IOBluetooth may still use them.
+///
+/// The refcon retains this object. A timeout or explicit close does not release it: a late
+/// `rfcommChannelWriteComplete` still needs a valid buffer and must release the refcon itself.
+/// If IOBluetooth never calls back, the object and its bounded fragment stay alive until the
+/// helper process exits; freeing them from the timeout path would let IOBluetooth write into
+/// released memory.
 private final class RFCOMMWriteContext {
     private let lock = NSLock()
-    private var completionStatus: IOReturn?
-    private var completionFinished = false
+    private var completion: ((IOReturn) -> Void)?
     public let buffer: UnsafeMutableRawPointer
 
-    public var status: IOReturn? {
-        lock.lock()
-        defer { lock.unlock() }
-        return completionStatus
-    }
-
-    public var isCompleted: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return completionFinished
-    }
-
-    public init(bytes: Data) {
+    public init(bytes: Data, completion: @escaping (IOReturn) -> Void) {
+        self.completion = completion
         buffer = .allocate(byteCount: bytes.count, alignment: 1)
         bytes.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), count: bytes.count)
     }
 
     public func complete(status: IOReturn) {
         lock.lock()
-        completionStatus = status
-        completionFinished = true
+        let completion = self.completion
+        self.completion = nil
         lock.unlock()
+        completion?(status)
     }
 
     deinit {
