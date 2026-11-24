@@ -77,7 +77,7 @@ pub const UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(10);
 pub const MAX_UPLOAD_METADATA_WAIT: Duration = Duration::from_secs(30);
 
 /// Deadline for the whole upload, reconnects included.
-pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(600);
+pub const UPLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Per-connection time budget for a resume test or a diagnostic bisect.
 ///

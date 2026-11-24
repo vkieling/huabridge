@@ -409,6 +409,8 @@ the watch accepted it.
 ### Live policy: one connection
 
 Live uploads use `UploadOptions::new()`: `session_budget: None`, `max_connections: 1`, no pause.
+The per-file overall deadline is 900 seconds (15 minutes); the 10-second wait for the next watch
+message is separate.
 The default stays one connection because the watch restarts an upload from zero on a reconnect, not
 because of a size limit. The watch decides when the connection ends:
 
@@ -451,7 +453,7 @@ model both behaviours. It is opt-in through `UploadOptions`:
    deleted and no command outside `28/02`–`28/08` and `25/09` is sent.
 5. A connection that stores no bytes is retried once, then the upload stops with "no bytes were
    stored on that connection" — never an endless reconnect loop. At most
-   `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 600 s.
+   `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 900 s.
 
 The command set is unchanged: `huawei_proto::policy` still allows exactly `28/02`–`28/08` and
 `25/09` for `Intent::UploadMusic` (plus the `1a/05` account submission every authenticated intent
