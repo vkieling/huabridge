@@ -6,6 +6,7 @@ export const keys = {
   devices: ["devices"] as const,
   connection: ["connection"] as const,
   demo: ["demo-status"] as const,
+  account: ["account-status"] as const,
   today: (date: IsoDate) => ["day", date] as const,
   series: (metric: MetricId, range: RangeKey) => ["series", metric, range] as const,
   /** Raw per-day rows for a window; Trends derives every measure from one of these reads. */

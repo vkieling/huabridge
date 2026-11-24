@@ -1,13 +1,25 @@
-//! Huawei account id resolution and masking (`HUAWEI_USER_ID`, nearest `.env`).
+//! Huawei account id resolution and masking (`HUAWEI_USER_ID`, nearest `.env`, app setting).
 //!
 //! Port of `HuaweiAccountSource` and `HuaweiAccountSourceError`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAccountSource.swift`). The account id is a secret-ish
-//! identifier: [`Account`] has no `Serialize` implementation, redacts itself in `Debug`, and only
-//! ever leaves the process in the `1a/05` request payload.
+//! (`macos/Sources/HuaweiWatchCore/HuaweiAccountSource.swift`), extended with the desktop app's
+//! account setting. The account id is a secret-ish identifier: [`Account`] has no `Serialize`
+//! implementation, redacts itself in `Debug`, and only ever leaves the process in the `1a/05`
+//! request payload.
+//!
+//! The app's value lives in `~/.config/huawei-fit/account.json` (directory 0700, file 0600) as
+//! `{"userId":"<digits>"}`. The CLI keeps its historical order (environment, then the nearest
+//! `.env`) and uses the file only as a last fallback, so an existing `.env` keeps working exactly
+//! as before. The desktop app prefers the file, then the environment, then `.env`, so a Finder
+//! launch works and what the user sets in the app wins.
 
+use std::ffi::OsStr;
 use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use huawei_proto::codec::account::{is_valid_account_id, masked_account_id};
@@ -17,24 +29,76 @@ use huawei_proto::codec::account::{is_valid_account_id, masked_account_id};
 /// Port of `HuaweiAccountSource.key`.
 pub const ACCOUNT_ENV: &str = "HUAWEI_USER_ID";
 
+/// Environment variable that overrides the account setting file location, for tests and advanced
+/// setups. Mirrors `HUAWEI_CREDENTIALS_FILE`.
+pub const ACCOUNT_FILE_ENV: &str = "HUAWEI_FIT_ACCOUNT_FILE";
+
+/// Counter that keeps concurrent atomic writes from sharing a temporary name.
+static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 /// Where an account id came from.
 ///
-/// Port of `HuaweiAccountSource.Resolved.source`: `"environment"` or the `.env` path.
+/// Port of `HuaweiAccountSource.Resolved.source`, with [`AccountSource::ConfigFile`] added for the
+/// app setting. [`AccountSource::as_str`] keeps the CLI's historical label: `"environment"` or
+/// the `.env` path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountSource {
     /// The process environment.
     Environment,
     /// A `.env` file, in the form Swift prints it (the absolute path).
-    DotEnv(PathBuf),
+    DotEnv {
+        /// The `.env` file that held the key.
+        path: PathBuf,
+    },
+    /// The desktop app's `account.json`.
+    ConfigFile {
+        /// The account setting file.
+        path: PathBuf,
+    },
 }
 
 impl AccountSource {
-    /// The Swift `source` string.
+    /// The source family, for the app and the CLI's `sourceKind`.
+    #[must_use]
+    pub const fn kind(&self) -> AccountSourceKind {
+        match self {
+            Self::Environment => AccountSourceKind::Environment,
+            Self::DotEnv { .. } => AccountSourceKind::DotEnv,
+            Self::ConfigFile { .. } => AccountSourceKind::ConfigFile,
+        }
+    }
+
+    /// The historical CLI `source` string: `"environment"` or the file path.
     #[must_use]
     pub fn as_str(&self) -> String {
         match self {
             Self::Environment => "environment".to_owned(),
-            Self::DotEnv(path) => path.to_string_lossy().into_owned(),
+            Self::DotEnv { path } | Self::ConfigFile { path } => {
+                path.to_string_lossy().into_owned()
+            }
+        }
+    }
+}
+
+/// The family of an [`AccountSource`], independent of the file path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountSourceKind {
+    /// `HUAWEI_USER_ID` in the process environment.
+    Environment,
+    /// `HUAWEI_USER_ID` in the nearest `.env`.
+    DotEnv,
+    /// The desktop app's `account.json`.
+    ConfigFile,
+}
+
+impl AccountSourceKind {
+    /// The stable machine name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Environment => "environment",
+            Self::DotEnv => "dotenv",
+            Self::ConfigFile => "configFile",
         }
     }
 }
@@ -90,18 +154,32 @@ impl fmt::Debug for Account {
 pub struct ResolvedAccount {
     /// The validated id.
     pub account: Account,
-    /// `"environment"` or the `.env` path.
-    pub source: String,
+    /// Where it came from.
+    pub source: AccountSource,
+}
+
+impl ResolvedAccount {
+    /// The historical CLI `source` string.
+    #[must_use]
+    pub fn source_label(&self) -> String {
+        self.source.as_str()
+    }
+
+    /// The source family.
+    #[must_use]
+    pub const fn kind(&self) -> AccountSourceKind {
+        self.source.kind()
+    }
 }
 
 /// Resolving the account id failed.
 ///
-/// Port of `HuaweiAccountSourceError`; the descriptions match the Swift strings.
+/// Port of `HuaweiAccountSourceError`; the descriptions match the Swift strings where they exist.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum AccountError {
-    /// Neither the environment nor any `.env` upward from the current directory has the key.
+    /// None of the sources (app setting, environment or any `.env`) has a value.
     #[error(
-        "No Huawei user ID found. Set HUAWEI_USER_ID in the environment or in a .env file in the current directory (or a parent)."
+        "No Huawei user ID found. Set it in App settings, or set HUAWEI_USER_ID in the environment or in a .env file in the current directory (or a parent)."
     )]
     NotConfigured,
     /// A value was found but is not 1–64 ASCII decimal digits.
@@ -115,6 +193,25 @@ pub enum AccountError {
     /// The current working directory could not be determined.
     #[error("the current directory could not be read: {0}")]
     CurrentDirectory(String),
+    /// The app's account file is not the documented shape.
+    #[error("the Huawei account file {path} is not valid: {detail}")]
+    InvalidFile {
+        /// The account setting file.
+        path: String,
+        /// What is wrong, never the stored id.
+        detail: String,
+    },
+    /// The app's account file could not be read or written.
+    #[error("the Huawei account file {path} could not be accessed: {detail}")]
+    File {
+        /// The account setting file.
+        path: String,
+        /// The I/O failure text.
+        detail: String,
+    },
+    /// No home directory is available to place the app setting.
+    #[error("no home directory is available for the Huawei account file")]
+    NoHomeDirectory,
 }
 
 impl AccountError {
@@ -123,29 +220,44 @@ impl AccountError {
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::NotConfigured => "notConfigured",
-            Self::InvalidValue { .. } => "invalidValue",
-            Self::CurrentDirectory(_) => "notConfigured",
+            Self::InvalidValue { .. } | Self::InvalidFile { .. } => "invalidValue",
+            Self::CurrentDirectory(_) | Self::File { .. } | Self::NoHomeDirectory => {
+                "notConfigured"
+            }
         }
     }
 }
 
-/// Resolves the account id from the process environment and the current directory.
-///
-/// Port of `HuaweiAccountSource.resolve()` with its default arguments.
+/// Resolves the account id with the CLI's historical order and the app setting as last fallback:
+/// `HUAWEI_USER_ID`, then the nearest `.env`, then `account.json`.
 ///
 /// # Errors
 ///
-/// As [`resolve_from`].
+/// As [`resolve_cli_from`].
 pub fn resolve() -> Result<ResolvedAccount, AccountError> {
-    let environment: Vec<(String, String)> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
+    let environment = process_environment();
     let start = std::env::current_dir()
         .map_err(|error| AccountError::CurrentDirectory(error.to_string()))?;
-    resolve_from(&environment, &start)
+    let file = default_account_file_path().ok();
+    resolve_cli_from(&environment, &start, file.as_deref())
 }
 
-/// Resolves the account id from an explicit environment and start directory.
+/// Resolves the account id with the desktop app's order: `account.json`, then `HUAWEI_USER_ID`,
+/// then the nearest `.env`. A Finder launch has no useful working directory, so the app value is
+/// the only reliable source there.
+///
+/// # Errors
+///
+/// As [`resolve_desktop_from`].
+pub fn resolve_desktop() -> Result<ResolvedAccount, AccountError> {
+    let environment = process_environment();
+    let start = std::env::current_dir()
+        .map_err(|error| AccountError::CurrentDirectory(error.to_string()))?;
+    let file = default_account_file_path().ok();
+    resolve_desktop_from(&environment, &start, file.as_deref())
+}
+
+/// Resolves the account id from an explicit environment and start directory, with no app setting.
 ///
 /// Port of `HuaweiAccountSource.resolve(environment:startDirectory:)`: the environment wins, then
 /// the nearest `.env` walking up to the filesystem root.
@@ -158,11 +270,71 @@ pub fn resolve_from(
     environment: &[(String, String)],
     start_directory: &Path,
 ) -> Result<ResolvedAccount, AccountError> {
+    resolve_cli_from(environment, start_directory, None)
+}
+
+/// Resolves with the CLI order: environment, nearest `.env`, then the app setting file.
+///
+/// # Errors
+///
+/// As [`resolve_from`], plus [`AccountError::InvalidFile`] when the fallback file exists but is
+/// malformed.
+pub fn resolve_cli_from(
+    environment: &[(String, String)],
+    start_directory: &Path,
+    account_file: Option<&Path>,
+) -> Result<ResolvedAccount, AccountError> {
+    if let Some(resolved) = resolve_environment_then_dotenv(environment, start_directory)? {
+        return Ok(resolved);
+    }
+    let Some(path) = account_file else {
+        return Err(AccountError::NotConfigured);
+    };
+    read_account_file_at(path)?.map_or(Err(AccountError::NotConfigured), |account| {
+        Ok(ResolvedAccount {
+            account,
+            source: AccountSource::ConfigFile {
+                path: path.to_path_buf(),
+            },
+        })
+    })
+}
+
+/// Resolves with the desktop order: app setting file, environment, nearest `.env`.
+///
+/// # Errors
+///
+/// As [`resolve_from`], plus [`AccountError::InvalidFile`] when the app setting file exists but is
+/// malformed. An invalid app value never silently falls through to another source.
+pub fn resolve_desktop_from(
+    environment: &[(String, String)],
+    start_directory: &Path,
+    account_file: Option<&Path>,
+) -> Result<ResolvedAccount, AccountError> {
+    if let Some(path) = account_file
+        && let Some(account) = read_account_file_at(path)?
+    {
+        return Ok(ResolvedAccount {
+            account,
+            source: AccountSource::ConfigFile {
+                path: path.to_path_buf(),
+            },
+        });
+    }
+    resolve_environment_then_dotenv(environment, start_directory)?
+        .ok_or(AccountError::NotConfigured)
+}
+
+/// The environment-then-`.env` part shared by both orders.
+fn resolve_environment_then_dotenv(
+    environment: &[(String, String)],
+    start_directory: &Path,
+) -> Result<Option<ResolvedAccount>, AccountError> {
     if let Some((_, value)) = environment
         .iter()
         .find(|(key, value)| key == ACCOUNT_ENV && !value.is_empty())
     {
-        return validated(value, "environment");
+        return validated(value, AccountSource::Environment).map(Some);
     }
     let mut directory = start_directory.to_path_buf();
     loop {
@@ -170,7 +342,13 @@ pub fn resolve_from(
         if let Ok(contents) = std::fs::read_to_string(&candidate)
             && let Some(value) = value_in(&contents)
         {
-            return validated(&value, &candidate.to_string_lossy());
+            return validated(
+                &value,
+                AccountSource::DotEnv {
+                    path: candidate.clone(),
+                },
+            )
+            .map(Some);
         }
         let Some(parent) = directory.parent() else {
             break;
@@ -181,7 +359,200 @@ pub fn resolve_from(
         }
         directory = parent;
     }
-    Err(AccountError::NotConfigured)
+    Ok(None)
+}
+
+/// Reads the account setting file at its default location.
+///
+/// A missing file is `Ok(None)`; a missing home directory is also `None`, because the app can
+/// still fall back to the environment.
+///
+/// # Errors
+///
+/// [`AccountError::InvalidFile`] or [`AccountError::File`].
+pub fn read_account_file() -> Result<Option<Account>, AccountError> {
+    match default_account_file_path() {
+        Ok(path) => read_account_file_at(&path),
+        Err(AccountError::NoHomeDirectory) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Reads `{"userId":"<digits>"}` from `path`.
+///
+/// Missing or blank files are `Ok(None)`.
+///
+/// # Errors
+///
+/// [`AccountError::InvalidFile`] when the document or id is malformed, and [`AccountError::File`]
+/// when it cannot be read.
+pub fn read_account_file_at(path: &Path) -> Result<Option<Account>, AccountError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(AccountError::File {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            });
+        }
+    };
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let document: AccountFile =
+        serde_json::from_slice(&bytes).map_err(|_| AccountError::InvalidFile {
+            path: path.display().to_string(),
+            detail: "expected {\"userId\":\"<digits>\"}".to_owned(),
+        })?;
+    let account = Account::new(document.user_id).map_err(|_| AccountError::InvalidFile {
+        path: path.display().to_string(),
+        detail: "userId must be 1–64 ASCII digits".to_owned(),
+    })?;
+    Ok(Some(account))
+}
+
+/// Writes the app's account setting to its default location, replacing any previous value.
+///
+/// Creates `~/.config/huawei-fit` with mode 0700 and the file with 0600, then moves it into place
+/// atomically.
+///
+/// # Errors
+///
+/// [`AccountError::NoHomeDirectory`] without a home directory, or [`AccountError::File`].
+pub fn save_account(account: &Account) -> Result<PathBuf, AccountError> {
+    let path = default_account_file_path()?;
+    save_account_to(&path, account)?;
+    Ok(path)
+}
+
+/// Writes the app's account setting to an explicit path.
+///
+/// # Errors
+///
+/// [`AccountError::File`] when the directory or file cannot be written.
+pub fn save_account_to(path: &Path, account: &Account) -> Result<(), AccountError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| AccountError::File {
+        path: parent.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    set_mode(parent, 0o700);
+
+    let bytes = serde_json::to_vec(&AccountFile {
+        user_id: account.id().to_owned(),
+    })
+    .map_err(|error| AccountError::File {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+
+    let temporary = temporary_path(path);
+    let write = (|| -> io::Result<()> {
+        let mut file = create_private(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()
+    })();
+    if let Err(error) = write {
+        let _ = fs::remove_file(&temporary);
+        return Err(AccountError::File {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        });
+    }
+    set_mode(&temporary, 0o600);
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(AccountError::File {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        });
+    }
+    set_mode(path, 0o600);
+    Ok(())
+}
+
+/// Removes the app's account setting from its default location.
+///
+/// Returns whether a file was removed. A missing home directory or file is not an error.
+///
+/// # Errors
+///
+/// [`AccountError::File`] when the file exists and cannot be removed.
+pub fn clear_account_file() -> Result<bool, AccountError> {
+    match default_account_file_path() {
+        Ok(path) => clear_account_file_at(&path),
+        Err(AccountError::NoHomeDirectory) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Removes the app's account setting at an explicit path.
+///
+/// # Errors
+///
+/// [`AccountError::File`] when the file exists and cannot be removed.
+pub fn clear_account_file_at(path: &Path) -> Result<bool, AccountError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(AccountError::File {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        }),
+    }
+}
+
+/// Default account setting location: `HUAWEI_FIT_ACCOUNT_FILE`, else
+/// `~/.config/huawei-fit/account.json`.
+///
+/// # Errors
+///
+/// [`AccountError::NoHomeDirectory`] when neither the override nor a home directory is available.
+pub fn default_account_file_path() -> Result<PathBuf, AccountError> {
+    let home = home_directory();
+    resolve_account_file_path(
+        std::env::var_os(ACCOUNT_FILE_ENV).as_deref(),
+        home.as_deref(),
+    )
+}
+
+/// Resolves an optional override against a home directory, expanding a leading `~`.
+fn resolve_account_file_path(
+    override_path: Option<&OsStr>,
+    home: Option<&Path>,
+) -> Result<PathBuf, AccountError> {
+    match override_path.filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            match (path.to_str(), home) {
+                (Some(text), Some(home)) if text == "~" || text.starts_with("~/") => {
+                    let rest = text.strip_prefix('~').unwrap_or(text);
+                    let rest = rest.strip_prefix('/').unwrap_or(rest);
+                    Ok(home.join(rest))
+                }
+                (Some(text), None) if text == "~" || text.starts_with("~/") => {
+                    Err(AccountError::NoHomeDirectory)
+                }
+                _ => Ok(path),
+            }
+        }
+        None => home
+            .map(|home| home.join(".config/huawei-fit/account.json"))
+            .ok_or(AccountError::NoHomeDirectory),
+    }
+}
+
+/// The user's home directory without pulling in another dependency.
+fn home_directory() -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(std::env::var_os)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Reads `HUAWEI_USER_ID` out of `.env` text.
@@ -217,23 +588,77 @@ pub fn value_in(contents: &str) -> Option<String> {
     None
 }
 
+/// The app setting file's JSON shape.
+#[derive(Debug, Serialize, Deserialize)]
+struct AccountFile {
+    #[serde(rename = "userId")]
+    user_id: String,
+}
+
 /// Validates one found value against its source.
-fn validated(value: &str, source: &str) -> Result<ResolvedAccount, AccountError> {
+fn validated(value: &str, source: AccountSource) -> Result<ResolvedAccount, AccountError> {
     if !is_valid_account_id(value) {
         return Err(AccountError::InvalidValue {
-            origin: source.to_owned(),
+            origin: source.as_str(),
         });
     }
     Ok(ResolvedAccount {
         account: Account(value.to_owned()),
-        source: source.to_owned(),
+        source,
     })
 }
+
+/// The process environment as pairs, skipping non-UTF-8 entries.
+fn process_environment() -> Vec<(String, String)> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// Temporary sibling of `path`, unique per process and write.
+fn temporary_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map_or_else(|| "account.json".into(), |name| name.to_string_lossy());
+    let counter = TEMPORARY_COUNTER.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(".{name}.{}.{counter}.tmp", std::process::id()))
+}
+
+/// Opens a new file with mode 0600 where the platform has POSIX permissions.
+fn create_private(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Sets POSIX permissions where the platform has them.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+}
+
+/// Permissions are not modelled on non-Unix platforms.
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("huawei-account-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("temp dir");
+        path
+    }
 
     #[test]
     fn reads_the_key_and_ignores_comment_and_bare_lines() {
@@ -262,12 +687,12 @@ mod tests {
     #[test]
     fn environment_wins_and_invalid_values_are_rejected() {
         // AccountSourceTests.testEnvironmentWinsAndInvalidValuesAreRejected.
-        let empty = std::env::temp_dir().join(format!("huawei-account-{}", std::process::id()));
-        fs::create_dir_all(&empty).expect("temp dir");
+        let empty = temp_dir("env");
         let resolved = resolve_from(&[(ACCOUNT_ENV.to_owned(), "777".to_owned())], &empty)
             .expect("environment value");
         assert_eq!(resolved.account.id(), "777");
-        assert_eq!(resolved.source, "environment");
+        assert_eq!(resolved.source.kind(), AccountSourceKind::Environment);
+        assert_eq!(resolved.source_label(), "environment");
         assert_eq!(
             resolve_from(&[(ACCOUNT_ENV.to_owned(), "12ab".to_owned())], &empty).map(|_| ()),
             Err(AccountError::InvalidValue {
@@ -280,13 +705,125 @@ mod tests {
     #[test]
     fn nested_dotenv_is_found_walking_up() {
         // AccountSourceTests.testFindsNearestDotEnvWalkingUp.
-        let root = std::env::temp_dir().join(format!("huawei-dotenv-{}", std::process::id()));
+        let root = temp_dir("dotenv");
         let child = root.join("a/b");
         fs::create_dir_all(&child).expect("child dir");
         fs::write(root.join(".env"), "HUAWEI_USER_ID=555\n").expect("write .env");
         let resolved = resolve_from(&[], &child).expect("dotenv value");
         assert_eq!(resolved.account.id(), "555");
-        assert!(resolved.source.ends_with("/.env"));
+        assert_eq!(resolved.source.kind(), AccountSourceKind::DotEnv);
+        assert!(resolved.source_label().ends_with("/.env"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn desktop_prefers_the_app_value_then_environment_then_dotenv() {
+        let root = temp_dir("desktop-order");
+        let start = root.join("work");
+        fs::create_dir_all(&start).expect("start dir");
+        let file = root.join("account.json");
+        save_account_to(&file, &Account::new("1111111111111").expect("valid")).expect("save");
+        fs::write(root.join(".env"), "HUAWEI_USER_ID=3333333333333\n").expect(".env");
+        let environment = vec![(ACCOUNT_ENV.to_owned(), "2222222222222".to_owned())];
+
+        let app = resolve_desktop_from(&environment, &start, Some(&file)).expect("app value");
+        assert_eq!(app.account.id(), "1111111111111");
+        assert_eq!(app.kind(), AccountSourceKind::ConfigFile);
+
+        fs::remove_file(&file).expect("remove app value");
+        let env = resolve_desktop_from(&environment, &start, Some(&file)).expect("env value");
+        assert_eq!(env.account.id(), "2222222222222");
+        assert_eq!(env.kind(), AccountSourceKind::Environment);
+
+        let dotenv = resolve_desktop_from(&[], &start, Some(&file)).expect("dotenv value");
+        assert_eq!(dotenv.account.id(), "3333333333333");
+        assert_eq!(dotenv.kind(), AccountSourceKind::DotEnv);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cli_keeps_environment_then_dotenv_and_uses_the_file_last() {
+        let root = temp_dir("cli-order");
+        let start = root.join("work");
+        fs::create_dir_all(&start).expect("start dir");
+        let file = root.join("account.json");
+        save_account_to(&file, &Account::new("1111111111111").expect("valid")).expect("save");
+        fs::write(root.join(".env"), "HUAWEI_USER_ID=3333333333333\n").expect(".env");
+        let environment = vec![(ACCOUNT_ENV.to_owned(), "2222222222222".to_owned())];
+
+        let env = resolve_cli_from(&environment, &start, Some(&file)).expect("env value");
+        assert_eq!(env.account.id(), "2222222222222");
+        assert_eq!(env.kind(), AccountSourceKind::Environment);
+        assert_eq!(env.source_label(), "environment");
+
+        let dotenv = resolve_cli_from(&[], &start, Some(&file)).expect("dotenv value");
+        assert_eq!(dotenv.account.id(), "3333333333333");
+        assert_eq!(dotenv.kind(), AccountSourceKind::DotEnv);
+
+        fs::remove_file(root.join(".env")).expect("remove .env");
+        let app = resolve_cli_from(&[], &start, Some(&file)).expect("app fallback");
+        assert_eq!(app.account.id(), "1111111111111");
+        assert_eq!(app.kind(), AccountSourceKind::ConfigFile);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_app_file_round_trips_and_clears() {
+        let root = temp_dir("file");
+        let file = root.join("config/account.json");
+        let account = Account::new("1234567890123").expect("valid");
+        save_account_to(&file, &account).expect("save");
+        assert_eq!(
+            read_account_file_at(&file)
+                .expect("read")
+                .expect("value")
+                .id(),
+            account.id()
+        );
+        assert!(clear_account_file_at(&file).expect("clear"));
+        assert!(!clear_account_file_at(&file).expect("clear twice"));
+        assert!(read_account_file_at(&file).expect("read missing").is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_directory_is_0700_and_the_file_0600() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = temp_dir("modes");
+        let file = root.join("huawei-fit/account.json");
+        save_account_to(&file, &Account::new("1234567890123").expect("valid")).expect("save");
+        let directory_mode = fs::metadata(file.parent().expect("parent"))
+            .expect("dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = fs::metadata(&file)
+            .expect("file metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(directory_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_invalid_or_malformed_app_value_is_refused() {
+        let root = temp_dir("invalid");
+        let file = root.join("account.json");
+        fs::write(&file, "{\"userId\":\"12ab\"}").expect("write");
+        assert!(matches!(
+            read_account_file_at(&file),
+            Err(AccountError::InvalidFile { .. })
+        ));
+        fs::write(&file, "not json").expect("write");
+        assert!(matches!(
+            read_account_file_at(&file),
+            Err(AccountError::InvalidFile { .. })
+        ));
+        fs::write(&file, "").expect("write");
+        assert!(read_account_file_at(&file).expect("blank").is_none());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -317,8 +854,7 @@ mod tests {
 
     #[test]
     fn a_missing_key_is_not_configured() {
-        let empty = std::env::temp_dir().join(format!("huawei-empty-{}", std::process::id()));
-        fs::create_dir_all(&empty).expect("temp dir");
+        let empty = temp_dir("empty");
         assert_eq!(
             resolve_from(&[], &empty).map(|_| ()),
             Err(AccountError::NotConfigured)

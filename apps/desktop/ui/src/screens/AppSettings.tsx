@@ -16,6 +16,7 @@ import { usePrefs } from "../lib/prefs";
 import { refreshEveryQuery } from "../lib/refresh";
 import { useTheme, type ThemeChoice } from "../lib/theme";
 import { PageHeader, Panel, Pill, Segmented, Switch } from "../components/ui";
+import AccountSettingsPanel from "./AccountSettings";
 
 const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: "light", label: "Light" },
@@ -45,6 +46,10 @@ export default function AppSettings() {
           </div>
         </div>
       </Panel>
+
+      <div className="section">
+        <AccountSettingsPanel />
+      </div>
 
       <div className="section">
         <DataSourcePanel />

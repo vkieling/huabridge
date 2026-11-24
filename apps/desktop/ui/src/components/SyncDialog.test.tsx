@@ -12,6 +12,7 @@ import type { AreaProgress, SyncRun } from "../data/types";
 import {
   CANCELLED_SYNC_NOTE,
   UNREACHABLE_SYNC_NOTE,
+  syncRunSummary,
 } from "../lib/sync-status";
 import { syncAreaStateLabel, syncDialogTitle } from "./SyncDialog";
 
@@ -61,6 +62,19 @@ describe("syncDialogTitle", () => {
     });
 
     expect(syncDialogTitle(partial, false)).toBe("Sync finished · 3 of 6 read");
+  });
+
+  it("counts only the areas this run requested", () => {
+    const scoped = run({
+      areas: [
+        area("done", "Sleep"),
+        area("done", "Music"),
+        area("failed", "Files", "transport timed out"),
+      ],
+    });
+
+    expect(syncDialogTitle(scoped, false)).toBe("Sync finished · 2 of 3 read");
+    expect(syncRunSummary(scoped)).toMatchObject({ read: 2, total: 3, failed: 1 });
   });
 
   it("says the watch did not answer instead of listing failures", () => {

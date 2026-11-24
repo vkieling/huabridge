@@ -210,8 +210,8 @@ unverified peer was cut by the watch about 26 s after the connection opened.
   `ConnectOptions::with_submit_account(false)`) turns it off for diagnostics only. The flag set
   `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` and `Experiment::ACCOUNT` are gone.
 - `pair` is unchanged: it submits the account itself, after the init chain, and never twice.
-- The account id comes from `HUAWEI_USER_ID` (the same source `pair` and the desktop app use); a
-  missing id fails before connecting, as `pair` does. The id is **never** logged.
+- The account id comes from the configured source (the same one `pair` and the desktop app use);
+  a missing id fails before connecting, as `pair` does. The id is **never** logged.
 - The reply is awaited with Gadgetbridge's 2 s `initTimeout` cap. A timeout or any other failure is
   logged and the connection continues; the channel is never closed by this step. The reply itself
   was never captured, so a well-formed one is only reported as received
@@ -361,7 +361,24 @@ Because there is no gap, `HUAWEI_FIT_EXPERIMENT_ACTIVE_READ` was not built.
 
 ## Credentials
 
-The Huawei user ID comes from `HUAWEI_USER_ID` (environment, else nearest `.env`; `HuaweiAccountSource`). Credential records store only a SHA-256 fingerprint of it, so changing the ID makes them read as `accountMismatch`.
+The Huawei user ID comes from one of three places, resolved by `huawei_session::account`:
+
+| Front end | Precedence |
+|---|---|
+| Desktop app | `~/.config/huawei-fit/account.json`, then `HUAWEI_USER_ID` in the environment, then the nearest `.env` |
+| CLI | `HUAWEI_USER_ID` in the environment, then the nearest `.env`, then `account.json` |
+
+The app setting is a `0600` JSON file (`{ "userId": "<digits>" }`) inside the `0700` credential
+directory; `HUAWEI_FIT_ACCOUNT_FILE` overrides its path for tests. App settings writes it
+atomically; `account status` names the app setting explicitly when that fallback is used and only
+ever prints a masked id. The desktop order
+means a Finder launch, whose working directory has no `.env`, still works, and a value set in the
+app wins over the environment. The CLI order is unchanged (environment, then `.env`); the file is
+only its last fallback, so an existing `.env` keeps its output exactly as before.
+
+Credential records store only a SHA-256 fingerprint of the id, so changing it makes saved records
+read as `accountMismatch`: the device list and Connect show attention and a saved pairing needs to
+be made again. The change is refused while a sync, upload or delete owns the watch.
 
 Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600, directory 0700; override with `HUAWEI_CREDENTIALS_FILE`). The file maps `slot[:deviceAddress]` to base64 record data. It is the only credential source: the Keychain is no longer read, and the one-time Keychain import (`credentials migrate`) was removed with the Swift CLI in commit `e8412f6`:
 

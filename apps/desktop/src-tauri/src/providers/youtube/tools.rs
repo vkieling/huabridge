@@ -20,12 +20,14 @@
 //!
 //! Nothing here touches the network.
 
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::types::{ToolInfo, YoutubeToolStatus};
 
@@ -235,7 +237,7 @@ fn detect_tool(kind: ToolKind, override_path: Option<&Path>, directories: &[Path
         return ToolInfo::missing(kind.missing_message());
     };
 
-    let version = probe_version(&path, kind.version_argument())
+    let version = probe_version_cached(&path, kind.version_argument())
         .as_deref()
         .and_then(|output| kind.parse(output));
     let problem = match version.as_deref() {
@@ -272,6 +274,50 @@ fn is_executable(_metadata: &fs::Metadata) -> bool {
 /// The absolute form of a candidate, for the panel's `path`.
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// One cached version probe. The path's modification time is part of the key, so a Homebrew
+/// upgrade invalidates the answer without restarting the app.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct VersionCacheKey {
+    path: PathBuf,
+    argument: &'static str,
+    modified: Option<SystemTime>,
+}
+
+fn version_cache() -> &'static Mutex<HashMap<VersionCacheKey, Option<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<VersionCacheKey, Option<String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// [`probe_version`] with a path+mtime cache, so `youtube_tool_status` stays a cheap re-read.
+///
+/// A poisoned lock only costs the cache: the probe still runs and the caller still gets an answer.
+fn probe_version_cached(path: &Path, argument: &'static str) -> Option<String> {
+    let modified = fs::metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok());
+    let key = VersionCacheKey {
+        path: path.to_path_buf(),
+        argument,
+        modified,
+    };
+    if let Ok(cache) = version_cache().lock()
+        && let Some(value) = cache.get(&key)
+    {
+        return value.clone();
+    }
+
+    let value = probe_version(path, argument);
+    if let Ok(mut cache) = version_cache().lock() {
+        // The panel only ever asks about two executables; the cap covers a handful of prefixes
+        // while keeping a long-running debug session bounded.
+        if cache.len() > 32 {
+            cache.clear();
+        }
+        cache.insert(key, value.clone());
+    }
+    value
 }
 
 /// Runs `<path> <argument>` and returns stdout, or `None` for a spawn failure, a non-zero exit or a

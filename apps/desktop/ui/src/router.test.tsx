@@ -68,6 +68,18 @@ describe("app routes", () => {
     expect(markup).toMatch(/class="nav-item active"[^>]*href="\/settings"|href="\/settings"[^>]*class="nav-item active"/);
   });
 
+  it("serves the Huawei account help at /help/huawei-account without a sidebar item", () => {
+    const { markup, pathname } = renderAt("/help/huawei-account");
+
+    expect(pathname).toBe("/help/huawei-account");
+    expect(markup).toContain("What the ID is");
+    expect(markup).toContain("Why this app needs it");
+    expect(markup).toContain("Where to find it");
+    expect(markup).toContain("https://gadgetbridge.org/basics/pairing/huawei-honor-pairing/");
+    expect(markup).toContain("Privacy");
+    expect(markup).not.toContain('class="nav-item active"');
+  });
+
   it("keeps Diagnostics at /diagnostics under App", () => {
     const { markup, pathname } = renderAt("/diagnostics");
 

@@ -49,6 +49,8 @@ export interface DeviceSummary {
   addressMasked: string;
   /** This Mac's saved pairing, including an explicit rejection by the watch. */
   pairing: PairingStatus;
+  /** The saved credential belongs to a different account than the configured one. */
+  accountMismatch?: boolean;
   lastSeen: IsoInstant | null;
 }
 
@@ -106,6 +108,23 @@ export interface DemoStatus {
   label: string;
   /** Directory holding the simulator's throwaway store; empty when live. */
   directory: string;
+}
+
+/** Where the configured Huawei account id came from. */
+export type AccountSource = "app" | "environment" | "dotenv" | "none";
+
+/**
+ * The configured Huawei account, already masked.
+ *
+ * The raw id never reaches the UI. `pairingsAffected` counts saved watches whose credential
+ * fingerprint belongs to a different id; it is a count, not a secret.
+ */
+export interface AccountStatus {
+  configured: boolean;
+  /** Last-four mask, e.g. `•••••••••0123`; null when none is configured. */
+  masked: string | null;
+  source: AccountSource;
+  pairingsAffected: number;
 }
 
 /* --------------------------------------------------------------------- day */

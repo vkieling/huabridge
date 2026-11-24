@@ -42,7 +42,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 use tokio::process::Command;
 
 use super::YoutubeError;
-use super::library::LibraryPaths;
+use super::library::{self, LibraryPaths};
 use super::tools::{self, YoutubeTools};
 use super::types::{
     LibraryTrack, YoutubeDownloadProgress, YoutubeDownloadStage, YoutubePlaylist,
@@ -404,27 +404,7 @@ async fn download_track_with(
         return Err(YoutubeError::Failed(message.to_owned()));
     }
 
-    let files = paths.files();
-    ensure_directory(&files)
-        .and_then(|()| install(&produced, &paths.file_for(video_id, "mp3")))
-        .map_err(|_| {
-            YoutubeError::Library(
-                "The downloaded track could not be added to the local library.".to_owned(),
-            )
-        })?;
-    let installed = paths.file_for(video_id, "mp3");
-    set_mode(&installed, 0o600);
-    let size = std::fs::metadata(&installed).map_or(size, |metadata| metadata.len());
-
-    on_progress(YoutubeDownloadProgress {
-        video_id: video_id.to_owned(),
-        stage: YoutubeDownloadStage::Done,
-        fraction: Some(1.0),
-        bytes: Some(size),
-        message: None,
-    });
-
-    Ok(LibraryTrack {
+    let track = LibraryTrack {
         id: video_id.to_owned(),
         title: metadata.title,
         artist: metadata.artist,
@@ -436,7 +416,33 @@ async fn download_track_with(
         downloaded_at: chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
         on_watch: false,
         watch_file: None,
-    })
+    };
+
+    // The library owns the install: it validates again, moves the file into `files/` with one
+    // rename, sets 0600 and writes the authoritative row (real size, off-watch).
+    let summary = match library::manifest::add_track(paths, &produced, track) {
+        Ok(summary) => summary,
+        Err(error) => {
+            let message = error.to_string();
+            report_failure(on_progress, video_id, &message, Some(size));
+            return Err(error);
+        }
+    };
+    let Some(track) = summary.tracks.into_iter().find(|row| row.id == video_id) else {
+        let message = "The downloaded track was not recorded in the library.";
+        report_failure(on_progress, video_id, message, Some(size));
+        return Err(YoutubeError::Library(message.to_owned()));
+    };
+
+    on_progress(YoutubeDownloadProgress {
+        video_id: video_id.to_owned(),
+        stage: YoutubeDownloadStage::Done,
+        fraction: Some(1.0),
+        bytes: Some(track.size_bytes),
+        message: None,
+    });
+
+    Ok(track)
 }
 
 /// The metadata read's result, only the three fields the watch row needs.
@@ -1022,24 +1028,6 @@ fn ensure_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Moves the finished file into the library; a cross-device cache falls back to a copy.
-fn install(produced: &Path, target: &Path) -> std::io::Result<()> {
-    let _ = std::fs::remove_file(target);
-    match std::fs::rename(produced, target) {
-        Ok(()) => Ok(()),
-        Err(_) => match std::fs::copy(produced, target) {
-            Ok(_) => {
-                let _ = std::fs::remove_file(produced);
-                Ok(())
-            }
-            Err(error) => {
-                let _ = std::fs::remove_file(target);
-                Err(error)
-            }
-        },
-    }
-}
-
 /// Sets POSIX permissions where the platform has them.
 #[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
@@ -1260,7 +1248,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn download_installs_the_mp3_and_reports_every_stage() {
+    async fn download_hands_the_mp3_to_the_library_and_reports_every_stage() {
         let cache = tempfile::tempdir().expect("a cache directory");
         let library_root = tempfile::tempdir().expect("a library directory");
         record_arguments(cache.path());

@@ -198,12 +198,9 @@ impl Youtube {
 
     /// Marks the rows already present in the local library.
     ///
-    /// `inLibrary` is display data, so a library that cannot be read (including Y2's stub, which
-    /// answers [`YoutubeError::NotImplemented`] until the manifest lands) leaves every row false
-    /// instead of failing a network read.
-    ///
-    /// INTEGRATION (Y2): this is the `library::manifest::load` seam; no reader change is needed
-    /// once the manifest is real.
+    /// `inLibrary` is display data, so a library that cannot be read leaves every row false
+    /// instead of failing a network read. The manifest is the source of truth once a download has
+    /// gone through [`library::manifest::add_track`].
     fn annotate_in_library(&self, playlist: &mut YoutubePlaylist) {
         let Ok(summary) = library::manifest::load(&self.library) else {
             return;
@@ -276,15 +273,12 @@ impl Youtube {
             )
             .await
             {
-                Ok(track) => {
-                    library::manifest::insert(&self.library, track.clone())?;
-                    items.push(YoutubeDownloadItem {
-                        video_id: video_id.clone(),
-                        ok: true,
-                        track: Some(track),
-                        error: None,
-                    });
-                }
+                Ok(track) => items.push(YoutubeDownloadItem {
+                    video_id: video_id.clone(),
+                    ok: true,
+                    track: Some(track),
+                    error: None,
+                }),
                 Err(error) => items.push(YoutubeDownloadItem {
                     video_id: video_id.clone(),
                     ok: false,
@@ -302,15 +296,16 @@ impl Youtube {
 
     /// The demo batch: no process, one generated WAV per id, the same progress stages.
     ///
-    /// INTEGRATION (Y2): [`library::manifest::insert`] is still the stub, so its
-    /// [`YoutubeError::NotImplemented`] answer is ignored here; every other failure is returned.
-    /// Once the manifest lands the demo rows are indexed exactly like live downloads.
+    /// The fixture library is seeded first, so its two rows and any downloaded demo ids coexist;
+    /// both go through [`library::manifest::add_track`], which replaces a same-id row and resets
+    /// its on-watch state.
     fn demo_download(
         &self,
         request: &YoutubeDownloadRequest,
         downloads: &YoutubeDownloads,
         on_progress: &mut (dyn FnMut(YoutubeDownloadProgress) + Send),
     ) -> Result<YoutubeDownloadResult, YoutubeError> {
+        self.ensure_library()?;
         let mut items = Vec::with_capacity(request.video_ids.len());
         let mut cancelled = false;
         for video_id in &request.video_ids {
@@ -319,8 +314,8 @@ impl Youtube {
                 items.push(cancelled_item(video_id));
                 continue;
             }
-            let track = match demo::write_download(&self.library, video_id) {
-                Ok(track) => track,
+            let (file, track) = match demo::write_download(&self.cache_root, video_id) {
+                Ok(download) => download,
                 Err(error) => {
                     items.push(YoutubeDownloadItem {
                         video_id: video_id.clone(),
@@ -331,10 +326,32 @@ impl Youtube {
                     continue;
                 }
             };
-            match library::manifest::insert(&self.library, track.clone()) {
-                Ok(_) | Err(YoutubeError::NotImplemented) => {}
-                Err(error) => return Err(error),
-            }
+            let track = match library::manifest::add_track(&self.library, &file, track) {
+                Ok(summary) => match summary.tracks.into_iter().find(|row| row.id == *video_id) {
+                    Some(track) => track,
+                    None => {
+                        items.push(YoutubeDownloadItem {
+                            video_id: video_id.clone(),
+                            ok: false,
+                            track: None,
+                            error: Some(
+                                "The demo track was not recorded in the library.".to_owned(),
+                            ),
+                        });
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    let _ = std::fs::remove_file(&file);
+                    items.push(YoutubeDownloadItem {
+                        video_id: video_id.clone(),
+                        ok: false,
+                        track: None,
+                        error: Some(error.to_string()),
+                    });
+                    continue;
+                }
+            };
             for progress in demo_progress(video_id, track.size_bytes) {
                 on_progress(progress);
             }
@@ -345,20 +362,22 @@ impl Youtube {
                 error: None,
             });
         }
+        // `add_track` moves each cache file into the library; the cache directory is only removed
+        // when nothing else is in it.
+        let _ = std::fs::remove_dir(&self.cache_root);
         Ok(YoutubeDownloadResult { items, cancelled })
     }
 
     /// The library, with `onWatch` reconciled against the cached watch snapshot.
     ///
-    /// **Owner: Y2.**
+    /// **Owner: Y2.** Demo mode uses the demo workspace's own library directory, seeded once with
+    /// the one-second silence fixture; the reconciliation and manifest rules are the same.
     ///
     /// # Errors
     ///
     /// [`YoutubeError::Library`] when the manifest cannot be read or reconciled.
     pub fn library(&self, watch: Option<&MusicLibrary>) -> Result<LibrarySummary, YoutubeError> {
-        if self.demo {
-            return Ok(demo::library());
-        }
+        self.ensure_library()?;
         match watch {
             Some(watch) => library::manifest::reconcile_on_watch(&self.library, watch),
             None => library::manifest::load(&self.library),
@@ -373,20 +392,26 @@ impl Youtube {
     ///
     /// [`YoutubeError::Library`] when the manifest or a file cannot be removed.
     pub fn delete(&self, ids: &[String]) -> Result<LibrarySummary, YoutubeError> {
+        self.ensure_library()?;
         library::manifest::delete(&self.library, ids)
     }
 
     /// Prepares one library track for the shared watch upload.
     ///
+    /// The returned file name and real size are what `upload_library_track` hands to
+    /// [`crate::music_upload_problem`] with the cached `25/04` capabilities before it claims the
+    /// watch lease.
+    ///
     /// **Owner: Y2.**
     ///
     /// # Errors
     ///
-    /// [`YoutubeError::Library`] when the id is unknown or its file cannot be read.
+    /// [`YoutubeError::Library`] when the id is unknown or its file is missing, empty or unreadable.
     pub fn prepare_upload(
         &self,
         id: &str,
     ) -> Result<library::upload::PreparedUpload, YoutubeError> {
+        self.ensure_library()?;
         library::upload::prepare(&self.library, id)
     }
 
@@ -402,7 +427,16 @@ impl Youtube {
         id: &str,
         result: &MusicUploadResult,
     ) -> Result<LibrarySummary, YoutubeError> {
+        self.ensure_library()?;
         library::upload::mark_uploaded(&self.library, id, result)
+    }
+
+    /// Seeds the demo fixture library the first time a demo command touches it.
+    fn ensure_library(&self) -> Result<(), YoutubeError> {
+        if self.demo {
+            library::ensure_demo_library(&self.library)?;
+        }
+        Ok(())
     }
 
     /// Refuses a network command before the stored notice.
@@ -642,6 +676,36 @@ mod unit_tests {
     }
 
     #[test]
+    fn the_demo_service_uses_the_workspace_library() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let youtube = Youtube::new(
+            directory.path().join("music-library"),
+            directory.path().join("youtube-cache"),
+            ProviderStore::new(directory.path().join("youtube.json")),
+            true,
+        );
+        let summary = youtube.library(None).expect("demo library");
+        assert_eq!(summary.tracks.len(), 2);
+        assert!(summary.tracks.iter().all(|track| track.format == "wav"));
+
+        let removed = summary.tracks[0].id.clone();
+        let after = youtube
+            .delete(std::slice::from_ref(&removed))
+            .expect("delete");
+        assert_eq!(after.tracks.len(), 1);
+        assert!(
+            !youtube
+                .library(None)
+                .expect("reload")
+                .tracks
+                .iter()
+                .any(|track| track.id == removed),
+            "a deleted demo row stays deleted"
+        );
+        assert!(youtube.prepare_upload(&after.tracks[0].id).is_ok());
+    }
+
+    #[test]
     fn library_paths_stay_inside_the_library() {
         let paths = LibraryPaths::new("/tmp/example/music-library");
         assert_eq!(
@@ -699,6 +763,19 @@ mod unit_tests {
                 .join("demoTrack02.wav")
                 .exists()
         );
+        // The seeded fixture row for demoTrack01 stays and demoTrack02 is replaced, not duplicated.
+        let summary = youtube
+            .library(None)
+            .expect("the library after the demo download");
+        assert_eq!(summary.tracks.len(), 2);
+        let row = summary
+            .tracks
+            .iter()
+            .find(|track| track.id == "demoTrack02")
+            .expect("the downloaded demo row");
+        assert_eq!(row.format, "wav");
+        assert_eq!(row.size_bytes, demo::DEMO_AUDIO_BYTES);
+        assert!(!row.on_watch, "a replaced row starts off-watch");
         assert_eq!(
             events
                 .iter()
@@ -708,6 +785,74 @@ mod unit_tests {
         );
         assert!(!root.path().join(DOWNLOAD_CACHE_DIRECTORY).exists());
         assert!(!result.cancelled);
+    }
+
+    fn stub_tools() -> YoutubeTools {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/yt-dlp-stub.sh")
+            .display()
+            .to_string();
+        YoutubeTools {
+            yt_dlp: ToolInfo {
+                found: true,
+                path: Some(path.clone()),
+                version: Some("2026.11.23".to_owned()),
+                problem: None,
+            },
+            ffmpeg: ToolInfo {
+                found: true,
+                path: Some(path),
+                version: Some("8.0.1-stub".to_owned()),
+                problem: None,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_download_resolve_marks_the_downloaded_row_in_the_library() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let youtube = service(root.path(), false);
+        let tools = stub_tools();
+        let reference = url::PlaylistRef {
+            playlist_id: demo::DEMO_PLAYLIST_ID.to_owned(),
+            source: YoutubeSourceKind::Youtube,
+        };
+
+        let mut playlist = runner::resolve_playlist(&tools, &reference, &youtube.cache_root)
+            .await
+            .expect("the stub playlist");
+        assert!(
+            playlist.items.iter().all(|item| !item.in_library),
+            "an empty library marks no row"
+        );
+
+        let cancelled = AtomicBool::new(false);
+        let track = runner::download_track(
+            &tools,
+            "demoTrack02",
+            &runner::DownloadContext {
+                source: YoutubeSourceKind::Youtube,
+                playlist_title: None,
+            },
+            &youtube.library,
+            &youtube.cache_root,
+            &cancelled,
+            &mut |_| {},
+        )
+        .await
+        .expect("the stub download installs the track");
+
+        youtube.annotate_in_library(&mut playlist);
+        assert_eq!(track.id, "demoTrack02");
+        assert!(
+            playlist.items[1].in_library,
+            "the downloaded id is marked in the next resolve"
+        );
+        assert!(
+            !playlist.items[0].in_library,
+            "a different id stays unmarked"
+        );
+        assert!(!playlist.items[2].in_library);
     }
 
     #[tokio::test]
@@ -726,7 +871,16 @@ mod unit_tests {
             .expect("the demo batch");
         assert!(result.cancelled);
         assert!(!result.items[0].ok);
-        assert!(!root.path().join(LIBRARY_DIRECTORY).exists());
+        assert!(!root.path().join(DOWNLOAD_CACHE_DIRECTORY).exists());
+        // The fixture library is seeded before the batch, but nothing was downloaded on top of it.
+        let summary = youtube.library(None).expect("the seeded demo library");
+        assert_eq!(summary.tracks.len(), 2);
+        assert!(
+            summary
+                .tracks
+                .iter()
+                .any(|track| track.id == "demoTrack01" && track.on_watch)
+        );
     }
 
     #[test]

@@ -34,6 +34,11 @@ pub enum CommandError {
     /// The account id is missing or malformed.
     #[error("{0}")]
     Account(String),
+    /// Changing the account would retire saved pairings without an explicit confirmation.
+    #[error(
+        "Saved pairings were made with a different Huawei account ID; you will need to pair the watch again. Confirm the change to continue."
+    )]
+    AccountConfirmationRequired,
     /// A pairing request needs the explicit confirmation the CLI requires.
     #[error(
         "Pairing needs the same-account confirmation. Tick the preflight box and press Pair again."

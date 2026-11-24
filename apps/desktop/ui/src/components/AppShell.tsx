@@ -10,7 +10,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
-import { AppActionsContext, DEFAULT_SYNC_AREAS } from "../app-context";
+import { AppActionsContext } from "../app-context";
 import type { AppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
@@ -36,6 +36,7 @@ import {
 } from "../lib/sync-guard";
 import { syncScope, valueForScope } from "../lib/sync-scope";
 import type { ScopedValue } from "../lib/sync-scope";
+import { resolveSyncAreas, useSyncSelection } from "../lib/sync-selection";
 import { syncStatusView } from "../lib/sync-status";
 import type { SyncStatusView } from "../lib/sync-status";
 import { useTheme } from "../lib/theme";
@@ -46,7 +47,6 @@ import {
   IconMoon,
   IconMusic,
   IconPlug,
-  IconRefresh,
   IconSliders,
   IconSleep,
   IconSun,
@@ -58,6 +58,7 @@ import {
 } from "./icons";
 import { ConnectionPill } from "./ConnectionPill";
 import { SyncDialog } from "./SyncDialog";
+import { SyncControl } from "./SyncMenu";
 import { Pill } from "./ui";
 import { WatchIdentity } from "./WatchIdentity";
 
@@ -98,6 +99,7 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/music/, title: "Music" },
   { match: /^\/settings/, title: "Watch settings" },
   { match: /^\/app-settings/, title: "App settings" },
+  { match: /^\/help\/huawei-account/, title: "Huawei account" },
   { match: /^\/diagnostics/, title: "Diagnostics" },
   { match: /^\/connect/, title: "Connect a watch" },
 ];
@@ -153,6 +155,8 @@ export default function AppShell() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { resolved, setTheme } = useTheme();
+  // The user's saved sync selection, shared with the screens that describe an omitted area.
+  const [syncAreas, setSyncAreas] = useSyncSelection();
   const [navOpen, setNavOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [progress, setProgress] = useState<SyncProgress | null>(null);
@@ -308,6 +312,22 @@ export default function AppShell() {
       }
     : null;
   const shellStatus = manageStatus ?? shellSyncStatus;
+  // One reason for both halves of the split control; the upload and delete sentences match the
+  // words the old single button used.
+  const syncDisabledReason = manageBusy
+    ? "A music delete is running; wait for it to finish before syncing"
+    : uploadBusy
+      ? "A music upload is running; wait for it to finish before syncing"
+      : syncBusy
+        ? "Syncing the watch"
+        : null;
+  const syncBusyLabel = syncBusy
+    ? "Syncing"
+    : uploadBusy
+      ? "Uploading"
+      : manageBusy
+        ? "Deleting"
+        : null;
 
   async function startSync(areas: AreaId[]) {
     // The backend also refuses a second operation; this keeps the button and direct callers from
@@ -413,11 +433,12 @@ export default function AppShell() {
       manageBusy,
       openSync: (areas?: AreaId[]) => {
         if (syncRef.current || musicQueue.isBusy() || musicManageBusy()) return;
-        void startSync(areas ?? DEFAULT_SYNC_AREAS);
+        // A screen's explicit list wins; only a sync started without areas uses the saved choice.
+        void startSync(resolveSyncAreas(areas, syncAreas));
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [syncBusy, uploadBusy, manageBusy, link?.deviceId, demoOn, navigate],
+    [syncBusy, uploadBusy, manageBusy, link?.deviceId, demoOn, navigate, syncAreas],
   );
 
   const nav = (
@@ -491,26 +512,14 @@ export default function AppShell() {
               >
                 {resolved === "dark" ? <IconSun /> : <IconMoon />}
               </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => void startSync(DEFAULT_SYNC_AREAS)}
+              <SyncControl
+                areas={syncAreas}
                 disabled={syncBusy || uploadBusy || manageBusy}
-                aria-label={
-                  manageBusy
-                    ? "A music delete is running; wait for it to finish before syncing"
-                    : uploadBusy
-                      ? "A music upload is running; wait for it to finish before syncing"
-                      : syncBusy
-                        ? "Syncing the watch"
-                        : "Sync the watch now"
-                }
-              >
-                <IconRefresh className={syncBusy || uploadBusy || manageBusy ? "spin" : undefined} />
-                <span className="btn-label">
-                  {syncBusy ? "Syncing" : uploadBusy ? "Uploading" : manageBusy ? "Deleting" : "Sync now"}
-                </span>
-              </button>
+                disabledReason={syncDisabledReason}
+                busyLabel={syncBusyLabel}
+                onSync={(areas) => void startSync(areas)}
+                onChange={setSyncAreas}
+              />
             </div>
           </header>
 

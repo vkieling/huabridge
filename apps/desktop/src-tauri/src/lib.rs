@@ -32,13 +32,16 @@ use specta::Type;
 use tauri::{AppHandle, Manager as _, State};
 use tauri_specta::{Builder, Event as _};
 
+use huawei_session::account::{
+    self as account_source, Account, AccountError, AccountSourceKind, ResolvedAccount,
+};
 use huawei_session::connect::ConnectError;
 use huawei_session::music_upload::UploadSessions as _;
 use huawei_transport::Discovery as _;
 
 use dto::{
-    AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary, DemoStatus,
-    DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
+    AccountStatus, AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary,
+    DemoStatus, DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
     MusicUploadResult, PairOutcome, PairProgress, PairingStatus, ProviderDownloadProgress,
     SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload,
     WorkoutSummary,
@@ -111,6 +114,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             firmware: demo::DEMO_FIRMWARE.to_owned(),
             address_masked: time::mask_address(&address),
             pairing: PairingStatus::Paired,
+            account_mismatch: false,
             last_seen,
         }]);
     }
@@ -143,6 +147,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
         // one paired here; a Bluetooth pairing alone would overstate what this app can read.
         // A recorded rejection turns that into "pairing rejected" instead of claiming Paired.
         let pairing = state.pairing_for_listing(&device.address);
+        let account_mismatch = state.account_mismatch_for(&device.address);
         summaries.push(DeviceSummary {
             address_masked: time::mask_address(&device.address),
             id: device.address,
@@ -153,6 +158,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
                 .and_then(|record| record.firmware.clone())
                 .unwrap_or_default(),
             pairing,
+            account_mismatch,
             last_seen: record
                 .and_then(|record| record.last_seen)
                 .map(time::local_iso),
@@ -173,6 +179,133 @@ fn connection(state: State<'_, Arc<AppState>>) -> ConnectionSnapshot {
 #[specta::specta]
 fn demo_status(state: State<'_, Arc<AppState>>) -> DemoStatus {
     state.demo_status()
+}
+
+/// The configured Huawei account, masked, with the source and how many saved pairings it affects.
+///
+/// # Errors
+///
+/// [`CommandError::Account`] when the app setting file is malformed, and
+/// [`CommandError::Credentials`] when the credential file cannot be read.
+#[tauri::command]
+#[specta::specta]
+fn account_status(state: State<'_, Arc<AppState>>) -> CommandResult<AccountStatus> {
+    let state = shared(&state);
+    account_status_from(&state, account_source::resolve_desktop())
+}
+
+/// Stores the app's Huawei account id, replacing any previous app value.
+///
+/// The change is refused while a sync, upload or delete owns the watch. When a saved credential
+/// belongs to another id, the caller must pass `confirmed`, because the watch will have to be
+/// paired again.
+///
+/// # Errors
+///
+/// [`CommandError::Account`] for an invalid id, [`CommandError::AccountConfirmationRequired`]
+/// without the confirmation, the busy error from [`AppState::ensure_watch_idle`], or
+/// [`CommandError::Account`] when the file cannot be written.
+#[tauri::command]
+#[specta::specta]
+fn set_account_id(
+    state: State<'_, Arc<AppState>>,
+    user_id: String,
+    confirmed: bool,
+) -> CommandResult<AccountStatus> {
+    let state = shared(&state);
+    state.ensure_watch_idle()?;
+    let account = Account::new(user_id.trim()).map_err(|_| {
+        CommandError::Account("The Huawei account ID must be 1–64 digits.".to_owned())
+    })?;
+    let path = account_source::default_account_file_path().map_err(account_error)?;
+    apply_account_change(&state, &account, &path, confirmed)
+}
+
+/// Removes the app's account id so the environment or nearest `.env` applies again.
+///
+/// # Errors
+///
+/// The busy error from [`AppState::ensure_watch_idle`], or [`CommandError::Account`] when the file
+/// cannot be removed.
+#[tauri::command]
+#[specta::specta]
+fn clear_account_id(state: State<'_, Arc<AppState>>) -> CommandResult<AccountStatus> {
+    let state = shared(&state);
+    state.ensure_watch_idle()?;
+    let path = account_source::default_account_file_path().map_err(account_error)?;
+    account_source::clear_account_file_at(&path).map_err(account_error)?;
+    tracing::info!("Huawei account setting removed");
+    refresh_selected_pairing(&state);
+    account_status_from(&state, account_source::resolve_desktop())
+}
+
+/// Turns a resolver failure into the command error the UI prints (never the id).
+fn account_error(error: AccountError) -> CommandError {
+    CommandError::Account(error.to_string())
+}
+
+/// The UI's source name for a resolver source.
+fn desktop_source_label(kind: AccountSourceKind) -> &'static str {
+    match kind {
+        AccountSourceKind::ConfigFile => "app",
+        AccountSourceKind::Environment => "environment",
+        AccountSourceKind::DotEnv => "dotenv",
+    }
+}
+
+/// Builds the status DTO from one resolution, counting pairings against the current fingerprint.
+fn account_status_from(
+    state: &AppState,
+    resolved: Result<ResolvedAccount, AccountError>,
+) -> CommandResult<AccountStatus> {
+    match resolved {
+        Ok(resolved) => {
+            let pairings_affected = state.pairings_affected_by(resolved.account.id())?;
+            Ok(AccountStatus {
+                configured: true,
+                masked: Some(resolved.account.masked()),
+                source: desktop_source_label(resolved.kind()).to_owned(),
+                pairings_affected,
+            })
+        }
+        Err(AccountError::NotConfigured) => Ok(AccountStatus {
+            configured: false,
+            masked: None,
+            source: "none".to_owned(),
+            pairings_affected: 0,
+        }),
+        Err(error) => Err(account_error(error)),
+    }
+}
+
+/// Validates the confirmation, writes the app value and reports the refreshed status.
+fn apply_account_change(
+    state: &AppState,
+    account: &Account,
+    path: &std::path::Path,
+    confirmed: bool,
+) -> CommandResult<AccountStatus> {
+    let pairings_affected = state.pairings_affected_by(account.id())?;
+    if pairings_affected > 0 && !confirmed {
+        return Err(CommandError::AccountConfirmationRequired);
+    }
+    account_source::save_account_to(path, account).map_err(account_error)?;
+    tracing::info!("Huawei account setting updated");
+    refresh_selected_pairing(state);
+    Ok(AccountStatus {
+        configured: true,
+        masked: Some(account.masked()),
+        source: "app".to_owned(),
+        pairings_affected,
+    })
+}
+
+/// Re-reads the selected watch's pairing state after the account changed.
+fn refresh_selected_pairing(state: &AppState) {
+    let (address, _) = state.current_device();
+    if !address.is_empty() {
+        state.refresh_pairing(&address);
+    }
 }
 
 /// Switches demo mode and seeds the throwaway store when it is empty.
@@ -1423,6 +1556,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             list_devices,
             connection,
             demo_status,
+            account_status,
+            set_account_id,
+            clear_account_id,
             set_demo_mode,
             start_sync,
             cancel_sync,
@@ -1811,5 +1947,112 @@ mod tests {
             "{message}"
         );
         assert!(!message.contains("Nothing was deleted"), "{message}");
+    }
+
+    fn seed_pairing(directory: &std::path::Path, account_id: &str) {
+        use huawei_session::credentials::CredentialStore as _;
+        use huawei_store::credential_file::{AuthCredentialRecord, account_fingerprint};
+        let record = AuthCredentialRecord {
+            version: 1,
+            account_fingerprint: account_fingerprint(account_id),
+            credential: vec![0x5a; 32],
+            authentication_mode: None,
+        };
+        huawei_store::credential_file::FileCredentialStore::new(directory.join("credentials.json"))
+            .write(
+                huawei_session::credentials::CredentialSlot::PersistentAuthCredential,
+                Some("AA:BB:CC:DD:EE:FF"),
+                &record.encode().expect("encode credential"),
+            )
+            .expect("write credential");
+    }
+
+    #[test]
+    fn changing_the_account_needs_confirmation_when_a_saved_pairing_is_affected() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_pairing(directory.path(), "1111111111111");
+        let state = AppState::for_test(directory.path());
+        let file = directory.path().join("account.json");
+        let account = Account::new("2222222222222").expect("valid id");
+
+        assert!(matches!(
+            apply_account_change(&state, &account, &file, false),
+            Err(CommandError::AccountConfirmationRequired)
+        ));
+        assert!(
+            huawei_session::account::read_account_file_at(&file)
+                .expect("read")
+                .is_none(),
+            "a refused change writes nothing"
+        );
+
+        let status = apply_account_change(&state, &account, &file, true).expect("confirmed change");
+        assert!(status.configured);
+        assert_eq!(status.source, "app");
+        assert_eq!(status.masked.as_deref(), Some("•••••••••2222"));
+        assert_eq!(status.pairings_affected, 1);
+        assert_eq!(
+            huawei_session::account::read_account_file_at(&file)
+                .expect("read")
+                .expect("value")
+                .id(),
+            "2222222222222"
+        );
+    }
+
+    #[test]
+    fn the_account_sources_map_to_the_ui_names() {
+        assert_eq!(desktop_source_label(AccountSourceKind::ConfigFile), "app");
+        assert_eq!(
+            desktop_source_label(AccountSourceKind::Environment),
+            "environment"
+        );
+        assert_eq!(desktop_source_label(AccountSourceKind::DotEnv), "dotenv");
+    }
+
+    #[test]
+    fn clearing_the_app_value_falls_back_to_the_environment() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let state = AppState::for_test(directory.path());
+        let file = directory.path().join("account.json");
+        huawei_session::account::save_account_to(
+            &file,
+            &Account::new("1111111111111").expect("valid"),
+        )
+        .expect("save");
+
+        let app = account_status_from(
+            &state,
+            huawei_session::account::resolve_desktop_from(&[], directory.path(), Some(&file)),
+        )
+        .expect("app status");
+        assert_eq!(app.source, "app");
+
+        huawei_session::account::clear_account_file_at(&file).expect("clear");
+        let none = account_status_from(
+            &state,
+            huawei_session::account::resolve_desktop_from(&[], directory.path(), Some(&file)),
+        )
+        .expect("none status");
+        assert!(!none.configured);
+        assert_eq!(none.source, "none");
+        assert!(none.masked.is_none());
+
+        let environment = vec![(
+            huawei_session::account::ACCOUNT_ENV.to_owned(),
+            "3333333333333".to_owned(),
+        )];
+        let env = account_status_from(
+            &state,
+            huawei_session::account::resolve_desktop_from(
+                &environment,
+                directory.path(),
+                Some(&file),
+            ),
+        )
+        .expect("environment status");
+        assert!(env.configured);
+        assert_eq!(env.source, "environment");
+        assert_eq!(env.masked.as_deref(), Some("•••••••••3333"));
     }
 }

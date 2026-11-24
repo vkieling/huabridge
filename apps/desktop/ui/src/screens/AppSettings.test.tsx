@@ -11,22 +11,33 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { DemoStatus } from "../data/types";
+import type { AccountStatus, DemoStatus } from "../data/types";
 import { keys } from "../lib/keys";
 import AppSettings from "./AppSettings";
+import { ACCOUNT_CONFIRMATION, ChangeAccountBody } from "./AccountSettings";
 
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
+const ACCOUNT: AccountStatus = {
+  configured: true,
+  masked: "•••••••••0123",
+  source: "app",
+  pairingsAffected: 0,
+};
 const DEMO: DemoStatus = {
   enabled: true,
   label: "Simulator · demo data",
   directory: "/tmp/huawei-desktop-demo-example",
 };
 
-function render(status?: DemoStatus): { markup: string; client: QueryClient } {
+function render(
+  status?: DemoStatus,
+  account: AccountStatus | null = ACCOUNT,
+): { markup: string; client: QueryClient } {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   if (status) client.setQueryData(keys.demo, status);
+  if (account) client.setQueryData(keys.account, account);
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -112,5 +123,94 @@ describe("App settings map tiles", () => {
     expect(tileInput).not.toContain("disabled");
     expect(markup).toContain("The provider is saved here even while tiles are off");
     expect(markup).toContain("no requests are made until you enable tiles");
+  });
+});
+
+describe("App settings Huawei account", () => {
+  it("shows the source and the masked id without the real id", () => {
+    const { markup } = render(LIVE);
+
+    expect(markup).toContain("Huawei account");
+    expect(markup).toContain("The numeric ID of the Huawei account the watch is bound to.");
+    expect(markup).toContain("Set in this app · •••••••••0123");
+    expect(markup).toContain("App setting");
+    expect(markup).toContain("Change…");
+    expect(markup).toContain("Remove app value");
+    expect(markup).toContain('href="/help/huawei-account"');
+    expect(markup).not.toContain("1234567890123");
+  });
+
+  it("explains a missing id and offers no Remove for an environment value", () => {
+    const { markup } = render(LIVE, {
+      configured: true,
+      masked: "•••••••••9876",
+      source: "environment",
+      pairingsAffected: 0,
+    });
+
+    expect(markup).toContain("From HUAWEI_USER_ID in the environment · •••••••••9876");
+    expect(markup).toContain("Environment");
+    expect(markup).not.toContain("Remove app value");
+  });
+
+  it("says when no account is configured", () => {
+    const { markup } = render(LIVE, {
+      configured: false,
+      masked: null,
+      source: "none",
+      pairingsAffected: 0,
+    });
+
+    expect(markup).toContain("Not set");
+    expect(markup).not.toContain("Remove app value");
+  });
+});
+
+describe("Change account form", () => {
+  const STATUS: AccountStatus = {
+    configured: true,
+    masked: "•••••••••0123",
+    source: "app",
+    pairingsAffected: 1,
+  };
+
+  function body(acknowledged: boolean): string {
+    return renderToStaticMarkup(
+      <MemoryRouter>
+        <ChangeAccountBody
+          status={STATUS}
+          value="1234567890123"
+          acknowledged={acknowledged}
+          needConfirmation={false}
+          pending={false}
+          failure={null}
+          onValueChange={() => {}}
+          onAcknowledgedChange={() => {}}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  it("warns about saved pairings and requires the acknowledgement", () => {
+    const unchecked = body(false);
+    const checked = body(true);
+
+    expect(unchecked).toContain(ACCOUNT_CONFIRMATION);
+    expect(unchecked).toContain("I understand the saved pairing will need to be made again.");
+    expect(unchecked).toMatch(/<button[^>]*disabled[^>]*>Save account ID<\/button>/);
+    expect(checked).not.toMatch(/<button[^>]*disabled[^>]*>Save account ID<\/button>/);
+  });
+
+  it("uses a numeric, non-persisted input", () => {
+    const markup = body(false);
+    const input = markup.match(/<input id="account-id"[^>]*\/>/)?.[0] ?? "";
+
+    expect(input).toContain('inputMode="numeric"');
+    expect(input).toContain('pattern="[0-9]*"');
+    expect(input).toContain('autoComplete="off"');
+    expect(input).toContain('value="1234567890123"');
+    expect(markup).toContain("1–64 digits.");
   });
 });

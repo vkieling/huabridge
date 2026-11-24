@@ -5,15 +5,17 @@
 //! the running sync. The store sits behind a `Mutex<Database>`; every command takes it for the
 //! duration of one query and never holds it across an await.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::Utc;
 use huawei_devices::DeviceProfile;
-use huawei_session::account::{Account, resolve};
+use huawei_session::account::{Account, resolve_desktop};
 use huawei_session::credentials::{CredentialSlot, CredentialStore};
-use huawei_store::credential_file::FileCredentialStore;
+use huawei_store::credential_file::{
+    AuthCredentialRecord, FileCredentialStore, account_fingerprint,
+};
 use huawei_store::schema::Database;
 use tokio::sync::oneshot;
 
@@ -700,6 +702,11 @@ impl AppState {
         if self.pairing_rejection(address).is_some() {
             return PairingStatus::Attention;
         }
+        if self.account_mismatch_for(address) {
+            // The credential is still on disk, but the configured account cannot use it. Pairing
+            // again after setting the right id is the repair, so "attention" is the honest state.
+            return PairingStatus::Attention;
+        }
         let (demo, credentials) = {
             let inner = self.lock();
             (inner.mode == Mode::Demo, inner.live_credentials.clone())
@@ -931,6 +938,59 @@ impl AppState {
         self.begin_watch_operation(WatchOperationKind::Manage)
     }
 
+    /// Refuses an account-setting change while a sync, upload or delete owns the watch.
+    ///
+    /// # Errors
+    ///
+    /// The same busy error the operation commands report, named after the current owner.
+    pub fn ensure_watch_idle(&self) -> CommandResult<()> {
+        let inner = self.lock();
+        ensure_operation_slot(&inner)
+    }
+
+    /// How many saved watches have a credential fingerprint that does not match `account_id`.
+    ///
+    /// Only persistent and pending auth records count; the client identity and peer identity do
+    /// not carry an account fingerprint. The result is a watch count, never a credential or id.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::Credentials`] when the credential file cannot be read.
+    pub fn pairings_affected_by(&self, account_id: &str) -> CommandResult<u32> {
+        let Some(store) = self.lock().live_credentials.clone() else {
+            return Ok(0);
+        };
+        let expected = account_fingerprint(account_id);
+        let affected = mismatched_addresses(&store, &expected)?;
+        Ok(u32::try_from(affected.len()).unwrap_or(u32::MAX))
+    }
+
+    /// Whether one watch's saved credential belongs to another account than the configured one.
+    ///
+    /// A malformed record or a missing account id reads as "no mismatch"; the pairing logic still
+    /// reports whatever the slots contain.
+    #[must_use]
+    pub fn account_mismatch_for(&self, address: &str) -> bool {
+        if self.is_demo() {
+            return false;
+        }
+        let Ok(resolved) = resolve_desktop() else {
+            return false;
+        };
+        let Some(store) = self.lock().live_credentials.clone() else {
+            return false;
+        };
+        let expected = account_fingerprint(resolved.account.id());
+        [
+            CredentialSlot::PersistentAuthCredential,
+            CredentialSlot::PendingAuthCredential,
+        ]
+        .into_iter()
+        .filter_map(|slot| store.read(slot, Some(address)).ok().flatten())
+        .filter_map(|bytes| AuthCredentialRecord::decode(&bytes).ok())
+        .any(|record| record.account_fingerprint != expected)
+    }
+
     fn begin_watch_operation(
         self: &Arc<Self>,
         kind: WatchOperationKind,
@@ -1071,15 +1131,51 @@ impl AppState {
     }
 }
 
-/// Resolves the Huawei account id for a live session.
+/// Resolves the Huawei account id for a live session with the desktop order: the app setting,
+/// then `HUAWEI_USER_ID`, then the nearest `.env`.
 ///
 /// # Errors
 ///
 /// [`CommandError::Account`] with the resolver's message (never the id).
 pub fn resolve_account() -> CommandResult<Account> {
-    resolve()
+    resolve_desktop()
         .map(|resolved| resolved.account)
         .map_err(|error| CommandError::Account(error.to_string()))
+}
+
+/// The uppercase addresses of watches whose persistent or pending credential belongs to another
+/// fingerprint than `expected`.
+fn mismatched_addresses(
+    store: &FileCredentialStore,
+    expected: &str,
+) -> CommandResult<BTreeSet<String>> {
+    let entries = store
+        .load_entries()
+        .map_err(|error| CommandError::Credentials(error.to_string()))?;
+    let mut addresses = BTreeSet::new();
+    for key in entries.keys() {
+        let Some((slot_name, address)) = key.split_once(':') else {
+            continue;
+        };
+        let Some(slot) = CredentialSlot::parse_name(slot_name) else {
+            continue;
+        };
+        if !matches!(
+            slot,
+            CredentialSlot::PersistentAuthCredential | CredentialSlot::PendingAuthCredential
+        ) {
+            continue;
+        }
+        let record = store
+            .read(slot, Some(address))
+            .ok()
+            .flatten()
+            .and_then(|bytes| AuthCredentialRecord::decode(&bytes).ok());
+        if record.is_some_and(|record| record.account_fingerprint != expected) {
+            addresses.insert(address.to_ascii_uppercase());
+        }
+    }
+    Ok(addresses)
 }
 
 /// The key for the per-address in-memory name map.
@@ -1336,6 +1432,70 @@ mod tests {
                 b"verified",
             )
             .expect("verified credential");
+    }
+
+    /// Writes a real version-1 record for one account fingerprint.
+    fn pair_in_file_for_account(directory: &std::path::Path, address: &str, account_id: &str) {
+        let record = AuthCredentialRecord {
+            version: 1,
+            account_fingerprint: account_fingerprint(account_id),
+            credential: vec![0x5a; 32],
+            authentication_mode: None,
+        };
+        FileCredentialStore::new(directory.join("credentials.json"))
+            .write(
+                CredentialSlot::PersistentAuthCredential,
+                Some(address),
+                &record.encode().expect("encode credential"),
+            )
+            .expect("verified credential");
+    }
+
+    #[test]
+    fn saved_pairings_for_another_account_are_counted_once_per_watch() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let address = "AA:BB:CC:DD:EE:FF";
+        pair_in_file_for_account(directory.path(), address, "1111111111111");
+        let store = FileCredentialStore::new(directory.path().join("credentials.json"));
+
+        assert_eq!(
+            mismatched_addresses(&store, &account_fingerprint("1111111111111"))
+                .expect("matching fingerprint")
+                .len(),
+            0
+        );
+        let affected = mismatched_addresses(&store, &account_fingerprint("2222222222222"))
+            .expect("other fingerprint");
+        assert_eq!(affected.len(), 1);
+        assert!(affected.contains(address));
+
+        let state = AppState::for_test(directory.path());
+        assert_eq!(
+            state
+                .pairings_affected_by("2222222222222")
+                .expect("pairings affected"),
+            1
+        );
+        assert_eq!(
+            state
+                .pairings_affected_by("1111111111111")
+                .expect("pairings affected"),
+            0
+        );
+    }
+
+    #[test]
+    fn the_account_change_is_refused_while_an_operation_owns_the_watch() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let state = Arc::new(AppState::for_test(directory.path()));
+        state.ensure_watch_idle().expect("idle");
+        let _receiver = state.begin_sync().expect("sync claim");
+        assert!(matches!(
+            state.ensure_watch_idle(),
+            Err(CommandError::SyncAlreadyRunning)
+        ));
+        state.finish_sync();
+        state.ensure_watch_idle().expect("idle again");
     }
 
     #[test]

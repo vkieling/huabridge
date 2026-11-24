@@ -66,8 +66,10 @@ the release binary; `scripts/build-cli-app.sh` bundles it next to the Rust CLI.
 - `--capture` writes raw response bytes to a new file only; it refuses to overwrite. Treat the
   capture as private protocol data.
 - The Huawei user ID is read from `HUAWEI_USER_ID`: the environment first, otherwise the nearest
-  `.env` from the current directory upward. `.env` is git-ignored; `account status` shows only a
-  masked ID.
+  `.env` from the current directory upward, and finally the desktop app's
+  `~/.config/huawei-fit/account.json`. The desktop app prefers that file, then the environment,
+  then `.env`, so a Finder launch works and App settings wins. `.env` is git-ignored;
+  `account status` shows only a masked ID.
 - `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, retries once
   only when the watch has rejected the stored credential (after backing the old record up to a
   `0600` sibling), and stores the watch credential in a `0600` file only after the watch's HiChain

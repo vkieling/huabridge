@@ -21,6 +21,38 @@ export const commands = {
 	/**  Demo-mode status. */
 	demoStatus: (options?: InvokeOptions) => __TAURI_INVOKE<DemoStatus>("demo_status", undefined, options),
 	/**
+	 *  The configured Huawei account, masked, with the source and how many saved pairings it affects.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Account`] when the app setting file is malformed, and
+	 *  [`CommandError::Credentials`] when the credential file cannot be read.
+	 */
+	accountStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AccountStatus>("account_status", undefined, options),
+	/**
+	 *  Stores the app's Huawei account id, replacing any previous app value.
+	 *
+	 *  The change is refused while a sync, upload or delete owns the watch. When a saved credential
+	 *  belongs to another id, the caller must pass `confirmed`, because the watch will have to be
+	 *  paired again.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Account`] for an invalid id, [`CommandError::AccountConfirmationRequired`]
+	 *  without the confirmation, the busy error from [`AppState::ensure_watch_idle`], or
+	 *  [`CommandError::Account`] when the file cannot be written.
+	 */
+	setAccountId: (userId: string, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<AccountStatus>("set_account_id", { userId, confirmed }, options),
+	/**
+	 *  Removes the app's account id so the environment or nearest `.env` applies again.
+	 *
+	 *  # Errors
+	 *
+	 *  The busy error from [`AppState::ensure_watch_idle`], or [`CommandError::Account`] when the file
+	 *  cannot be removed.
+	 */
+	clearAccountId: (options?: InvokeOptions) => __TAURI_INVOKE<AccountStatus>("clear_account_id", undefined, options),
+	/**
 	 *  Switches demo mode and seeds the throwaway store when it is empty.
 	 *
 	 *  # Errors
@@ -307,8 +339,7 @@ export const commands = {
 	 *  # Errors
 	 *
 	 *  [`CommandError::YoutubeNoticeRequired`], [`CommandError::YoutubeToolMissing`], the download's
-	 *  own [`CommandError::Youtube`] failures, or the busy/rental refusal when a batch is already
-	 *  running.
+	 *  own [`CommandError::Youtube`] failures, or the busy refusal when a batch is already running.
 	 */
 	youtubeDownload: (request: YoutubeDownloadRequest, options?: InvokeOptions) => __TAURI_INVOKE<YoutubeDownloadResult>("youtube_download", { request }, options),
 	/**
@@ -379,6 +410,24 @@ export const events = {
 };
 
 /* Types */
+/**
+ *  The configured Huawei account, masked for the UI.
+ *
+ *  The raw id never leaves the backend: [`Self::masked`] is the last-four form, and
+ *  [`Self::pairings_affected`] counts saved watches whose credential fingerprint belongs to a
+ *  different id. It carries no secret, only a count.
+ */
+export type AccountStatus = {
+	/**  Whether any source (app setting, environment or `.env`) provided an id. */
+	configured: boolean,
+	/**  Last-four mask, e.g. `•••••••••0123`. */
+	masked: string | null,
+	/**  `"app"`, `"environment"`, `"dotenv"` or `"none"`. */
+	source: string,
+	/**  Saved watches whose credential belongs to a different id than the current one. */
+	pairingsAffected: number,
+};
+
 /**  One alarm. */
 export type AlarmInfo = {
 	/**  Slot index. */
@@ -513,6 +562,8 @@ export type CommandError =
 ({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The account id is missing or malformed. */
 ({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+/**  Changing the account would retire saved pairings without an explicit confirmation. */
+"AccountConfirmationRequired" |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
@@ -768,6 +819,13 @@ export type DeviceSummary = {
 	 *  on disk but no longer accepted.
 	 */
 	pairing: PairingStatus,
+	/**
+	 *  The saved credential belongs to a different Huawei account than the configured one.
+	 *
+	 *  `pairing` is `attention` in that case; this flag lets Connect explain it as a different
+	 *  account instead of a watch rejection.
+	 */
+	accountMismatch: boolean,
 	/**  Last successful command, ISO 8601. */
 	lastSeen: string | null,
 };

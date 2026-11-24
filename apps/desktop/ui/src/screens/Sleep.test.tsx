@@ -9,11 +9,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { AppActionsContext } from "../app-context";
 import type { AreaSyncStatus, SleepNight } from "../data/types";
 import { keys } from "../lib/keys";
+import { resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
 import Sleep from "./Sleep";
 
 function filesStatus(outcome: AreaSyncStatus["outcome"]): AreaSyncStatus {
@@ -67,11 +68,24 @@ function render(status: AreaSyncStatus, nights: SleepNight[], busy = false): str
 }
 
 describe("Sleep empty state", () => {
+  afterEach(() => resetSyncSelectionForTests());
+
   it("points a missing files sync at the TruSleep dictionary", () => {
     const markup = render(filesStatus(null), []);
 
     expect(markup).toContain("No sleep records yet");
     expect(markup).toContain("TruSleep dictionary");
+    expect(markup).toContain("Sync files");
+  });
+
+  it("says files is excluded rather than never synced when the selection leaves it out", () => {
+    setSyncSelection(["sleep"]);
+
+    const markup = render(filesStatus(null), []);
+
+    expect(markup).toContain("Detailed sleep is not in your sync selection");
+    expect(markup).toContain("leaves out the files area");
+    expect(markup).not.toContain("No sleep records yet");
     expect(markup).toContain("Sync files");
   });
 

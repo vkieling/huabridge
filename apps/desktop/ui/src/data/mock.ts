@@ -22,6 +22,7 @@ import {
   type DayMetric,
 } from "./derive";
 import type {
+  AccountStatus,
   AlarmInfo,
   AreaId,
   AreaProgress,
@@ -1099,6 +1100,43 @@ export const mockProviderView = readProviderView();
 let providerConsent = mockProviderView === "signin" || mockProviderView === "in" || mockProviderView === "confirm";
 let providerSignedIn = mockProviderView === "in" || mockProviderView === "confirm";
 
+/**
+ * The account screenshot state: `?account=none` has no configured id, the default (`normal`) has
+ * one set in the app. A configured mock account reports one saved pairing made with a different
+ * id, so the change dialog's warning is reviewable.
+ */
+type MockAccountView = "app" | "none";
+
+function readAccountView(): MockAccountView {
+  if (typeof window === "undefined") return "app";
+  const fromSearch = new URLSearchParams(window.location.search).get("account");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("account");
+  return (fromHash ?? fromSearch) === "none" ? "none" : "app";
+}
+
+const mockAccountView = readAccountView();
+/** The fake account every mock screenshot uses. */
+export const MOCK_ACCOUNT_ID = "1234567890123";
+let mockAccountId: string | null = mockAccountView === "none" ? null : MOCK_ACCOUNT_ID;
+let mockPairingsAffected = mockAccountView === "none" ? 0 : 1;
+
+/** The same last-four mask the Rust helper prints. */
+function maskAccountId(id: string): string {
+  const visible = id.length > 4 ? 4 : 0;
+  return `${"•".repeat(id.length - visible)}${id.slice(id.length - visible)}`;
+}
+
+function accountStatusValue(): AccountStatus {
+  return {
+    configured: mockAccountId !== null,
+    masked: mockAccountId === null ? null : maskAccountId(mockAccountId),
+    source: mockAccountId === null ? "none" : "app",
+    pairingsAffected: mockPairingsAffected,
+  };
+}
+
 function providerStatusValue(): ProviderStatus {
   return {
     provider: "pocket-casts",
@@ -1490,6 +1528,38 @@ export const mockSource: DataSource = {
     failIfAsked("The data source switch");
     demoEnabled = enabled;
     return demoStatus();
+  },
+
+  async accountStatus() {
+    await latency();
+    failIfAsked("The Huawei account");
+    return accountStatusValue();
+  },
+
+  async setAccountId(userId, confirmed) {
+    await latency();
+    failIfAsked("The Huawei account change");
+    const trimmed = userId.trim();
+    if (!/^\d{1,64}$/.test(trimmed)) {
+      throw new MockDataError("The Huawei account ID must be 1–64 digits.");
+    }
+    const affected = mockAccountId !== null && mockAccountId !== trimmed ? 1 : 0;
+    if (affected > 0 && !confirmed) {
+      throw new MockDataError(
+        "Saved pairings were made with a different Huawei account ID; you will need to pair the watch again. Confirm the change to continue.",
+      );
+    }
+    mockAccountId = trimmed;
+    mockPairingsAffected = affected;
+    return accountStatusValue();
+  },
+
+  async clearAccountId() {
+    await latency();
+    failIfAsked("Removing the Huawei account");
+    mockAccountId = null;
+    mockPairingsAffected = 0;
+    return accountStatusValue();
   },
 
   async startSync(request) {

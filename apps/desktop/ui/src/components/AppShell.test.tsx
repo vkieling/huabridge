@@ -17,6 +17,7 @@ import type {
 import { DEFAULT_SYNC_AREAS } from "../app-context";
 import { keys } from "../lib/keys";
 import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
+import { getSyncSelection, resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
 import AppShell, { hashTargetId, startSyncWithRefresh, syncRequestFor } from "./AppShell";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
@@ -141,6 +142,28 @@ describe("AppShell navigation", () => {
   });
 });
 
+describe("AppShell sync selection", () => {
+  afterEach(() => resetSyncSelectionForTests());
+
+  it("shows the saved selection on the split Sync now button", () => {
+    setSyncSelection(["device", "activity", "sleep", "workouts"]);
+
+    const markup = render(LIVE, { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" });
+
+    expect(markup).toContain("Sync now · 4 of 6");
+    expect(markup).toContain('data-partial="true"');
+    expect(markup).toContain('aria-label="Choose which areas Sync now reads"');
+  });
+
+  it("keeps the plain button when the saved selection is the default", () => {
+    const markup = render(LIVE);
+
+    expect(markup).toContain("Sync now");
+    expect(markup).not.toContain("data-partial");
+    expect(markup).toContain("Reads Device, Activity, Sleep, Workouts, Music, Files.");
+  });
+});
+
 describe("AppShell connection status", () => {
   const PAIRED = {
     ...CONNECTION,
@@ -255,6 +278,8 @@ describe("AppShell music queue status", () => {
 });
 
 describe("AppShell sync request", () => {
+  afterEach(() => resetSyncSelectionForTests());
+
   it("refuses to build a request without a selected watch", () => {
     expect(syncRequestFor(undefined, ["activity"])).toBeNull();
     expect(syncRequestFor({ ...CONNECTION, deviceId: null }, ["activity"])).toBeNull();
@@ -279,6 +304,14 @@ describe("AppShell sync request", () => {
     expect(DEFAULT_SYNC_AREAS).toContain("music");
     expect(syncRequestFor(live, DEFAULT_SYNC_AREAS)?.areas).toEqual(DEFAULT_SYNC_AREAS);
     expect(syncRequestFor(live, ["music"])?.areas).toEqual(["music"]);
+  });
+
+  it("starts a plain openSync with the saved selection, not the full default", () => {
+    const live: ConnectionSnapshot = { ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" };
+    setSyncSelection(["sleep", "music"]);
+
+    expect(getSyncSelection()).toEqual(["sleep", "music"]);
+    expect(syncRequestFor(live, getSyncSelection())?.areas).toEqual(["sleep", "music"]);
   });
 });
 

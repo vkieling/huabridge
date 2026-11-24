@@ -1,8 +1,8 @@
 # Fit Reader desktop UI
 
 The Tauri app's webview UI: React 19, TypeScript (strict), Vite, Tailwind 4, TanStack Query, React
-Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation and
-sync sheet.
+Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation, the
+sync sheet and the sync-area menu.
 
 Every screen runs on `src/data/source.ts`'s `DataSource` interface. Phase H ships
 `src/data/mock.ts` behind it (`src/data/index.ts` is the one selection point); lane W adds a
@@ -20,7 +20,8 @@ they are display types (kcal, metres, seconds, bpm, percent), not the Rust struc
 | One workout | `#/workouts/:id` |
 | Device | `#/device` |
 | Watch settings | `#/settings` |
-| App settings | `#/app-settings`, `#/app-settings#maps` |
+| App settings | `#/app-settings`, `#/app-settings#maps`, `#/app-settings?account=change` |
+| Huawei account help | `#/help/huawei-account` |
 | Diagnostics | `#/diagnostics` |
 | Connect flow | `#/connect` |
 
@@ -39,6 +40,10 @@ latency and a per-area sync. Three flags make every state reviewable without tou
 
 `?theme=dark` or `?theme=light` overrides the stored theme for one load, for screenshots. Both flags
 go before the hash: `index.html?mock=empty&theme=dark#/sleep`.
+
+`?account=none` makes the mock start without a configured Huawei account (the default mock has one
+set in the app), for the Connect warning and App settings empty state. The change dialog is also
+URL state: `#/app-settings?account=change` opens it.
 
 ## Privacy and map tiles
 
