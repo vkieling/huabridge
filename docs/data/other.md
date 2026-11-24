@@ -50,11 +50,53 @@ This is the music stored **on the watch**, not the phone's library or playback s
   is `mp3, wav, aac, sbc, msbc, hwa, cvsd`, byte 1 is `pcm, ape, m4a, flac, opus, ogg, butt`, and
   byte 2 is `amr, imy`; parsing stops after the first byte whose high bit is clear.
 - `25/05`: paged track list. Request `01 = startFrame u16`, `04 = endIndex u16` (initially
-  65535; after a two-item reply, the second item's index). Response `82 { 83 { 04 index,
-  05 title, 06 artist, 07 file } }`. The loop runs `frameCount` times, capped at 250 when
-  expanded bit 122 is set.
+  65535; after a two-item reply, the second item's index). Response `01 = startFrame u16`
+  (the page ordinal), `04 = endIndex u16`, and `82 { 83 { 04 index, 05 title, 06 artist,
+  07 file } }`. The loop runs `frameCount` times, capped at 250 when expanded bit 122 is set.
+  The reply's top-level `01`, top-level `04` and each item's nested `04` are three different
+  fields; see "Page correlation" below.
 - `25/06`: playlists `81 { 82 { 03 id, 04 name, 05 frameCount } }`. Playlist membership
   (`25/07`) is not fetched: Gadgetbridge syncs it for transfer, not for reading.
+
+### Page correlation — `25/05`
+
+`HuaweiMusicManager.syncMusicList` sends one `25/05` per page and
+`MusicControl.MusicList.Response.parseTlv` reads the reply's top-level `01` as `startFrame` and
+its top-level `04` as `endIndex`. The top-level `01` is therefore the page ordinal the request
+sent; it is **not** the item index (each item's nested `83/04`) and it is **not** the end index
+(top-level `04`, which feeds the next cursor rather than echoing the request's `04`). Gadgetbridge
+keeps reading pages with `currentFrame++` and uses the top-level `04`/second item's id only for
+the next `endIndex`; it does not compare `startFrame`. This port keeps that cursor rule exactly
+(second item's index when a page has two items) and adds the correlation check the wire otherwise
+lacks:
+
+- the request key includes the actual big-endian `startFrame`, so page 1 is not a repeated
+  `25/05` and does not raise `AmbiguousResponseCorrelation`;
+- the decrypted reply must carry top-level `01` equal to the requested `startFrame`. A wrong
+  ordinal (for example the previous page's reply arriving late), a duplicate `01`, a `01` that is
+  not exactly two bytes, or a missing `01` on any page after the first is ignored as a stale
+  candidate; the reader keeps waiting for the right page and never appends the ignored one;
+- **first-page compatibility:** page 0 (`startFrame = 0`) also accepts a reply with no top-level
+  `01`. No earlier `25/05` request exists on the connection, so arrival order is unambiguous. This
+  keeps the historical `fixtures/data/music.json` reply readable. Later pages never accept a
+  missing ordinal;
+- a top-level `7f` rejection is accepted even without an ordinal and parsed by the normal
+  `checkError` path, so the watch's code is reported instead of a timeout. It never contributes
+  tracks;
+- duplicate successful replies to the same request still fail with `DuplicateResponse`, and the
+  always-on duplicate-request guard for every other command is unchanged. There is no retry, no
+  global `allowsRepeatedRequests`, and no reconnect.
+
+**Evidence and limits.** The only source for the `01` echo is
+`MusicControl.MusicList.Response.parseTlv`; Gadgetbridge never uses the value, so it has not been
+observed on the wire in this repository. The historical data fixture predates the field, the
+first live attempt failed before any `25/05` reply with `AmbiguousResponseCorrelation` on the
+second request, and the fix has not been benchmarked live. The simulator echoes the ordinal in its
+independent responder so this rule is exercised offline; that is a simulator property, not proof
+of the Fit 4's bytes. If a live trace shows a missing or different top-level `01`, stop and report
+it rather than accepting pages by arrival order: after page 0 there is no other safe
+discriminator in the documented reply, and the upload gate in [music-upload.md](music-upload.md)
+must keep failing closed.
 
 ### Music operations — `25/08`
 

@@ -23,6 +23,8 @@ use huawei_proto::message::Message;
 use huawei_proto::policy::{Area, DataSyncReply, Intent};
 use huawei_proto::tlv::{Tlv, TlvField};
 use huawei_session::account::Account;
+use huawei_session::areas::{AreaError, music};
+use huawei_session::channel::ChannelError;
 use huawei_session::clock::Clock;
 use huawei_session::connect::{
     AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
@@ -34,8 +36,11 @@ use huawei_session::fetch::{
     AreaOutcome, AreaStatus, FETCH_ORDER, FetchEvent, FetchOptions, FetchReport, FetchStop,
     FetchWindow, SessionOpener, UNREACHABLE_AREA_SKIP, fetch_all, fetch_areas,
 };
+use huawei_session::music_upload::{read_upload_capabilities, upload_problem};
 use huawei_sim::areas::SESSION_COMMAND_LIMIT;
-use huawei_sim::areas::other::WATCHFACE_COUNT;
+use huawei_sim::areas::other::{
+    MusicLibraryModel, MusicPlaylistModel, MusicTrackModel, WATCHFACE_COUNT,
+};
 use huawei_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
     TRU_SLEEP_RECORD_COUNT,
@@ -2336,4 +2341,352 @@ async fn a_mid_read_timeout_does_not_stop_the_opt_in_run() {
     // failure (and its resume path) is the right response, not a whole-run stop.
     assert!(opened_for(&opener, Area::Sleep) > 0);
     assert_eq!(report.stopped, None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 25/05 page correlation
+
+const PAGED_TRACKS: [(u16, &str, &str, &str); 4] = [
+    (1, "One", "Artist", "one.mp3"),
+    (2, "Two", "Artist", "two.mp3"),
+    (3, "Three", "Artist", "three.mp3"),
+    (4, "Four", "Artist", "four.mp3"),
+];
+
+fn paged_library() -> MusicLibraryModel {
+    MusicLibraryModel {
+        frame_count: 2,
+        current_music_count: 4,
+        tracks: PAGED_TRACKS
+            .iter()
+            .map(|(index, title, artist, file)| MusicTrackModel {
+                index: *index,
+                title: (*title).to_owned(),
+                artist: (*artist).to_owned(),
+                file: (*file).to_owned(),
+            })
+            .collect(),
+        playlists: vec![MusicPlaylistModel {
+            id: 1,
+            name: "Favourites".to_owned(),
+            frame_count: 4,
+        }],
+    }
+}
+
+fn music_config() -> SimConfig {
+    SimConfig::default()
+        .with_intent(Intent::Fetch(Area::Music))
+        .with_music_library(paged_library())
+}
+
+async fn connect_music<T: Transport + 'static>(
+    transport: T,
+) -> Result<AuthenticatedSession, ConnectError> {
+    connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        ConnectOptions::new(SessionIntent::Fetch(Area::Music), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_millis(500)),
+    )
+    .await
+}
+
+async fn open_music(config: SimConfig) -> (AuthenticatedSession, SimWatchHandle) {
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+    let session = connect_music(transport).await.expect("authenticate");
+    (session, watch)
+}
+
+/// A plaintext `25/05` page with an optional top-level `01` echo.
+fn page_payload(
+    tracks: &[(u16, &str, &str, &str)],
+    end_index: u16,
+    echo: Option<&[u8]>,
+) -> Vec<u8> {
+    let items: Vec<TlvField> = tracks
+        .iter()
+        .map(|(index, title, artist, file)| {
+            TlvField::new(
+                0x83,
+                Tlv::encode(&[
+                    TlvField::new(0x04, index.to_be_bytes().to_vec()),
+                    TlvField::new(0x05, title.as_bytes().to_vec()),
+                    TlvField::new(0x06, artist.as_bytes().to_vec()),
+                    TlvField::new(0x07, file.as_bytes().to_vec()),
+                ]),
+            )
+        })
+        .collect();
+    let mut fields = Vec::new();
+    if let Some(echo) = echo {
+        fields.push(TlvField::new(0x01, echo.to_vec()));
+    }
+    fields.push(TlvField::new(0x04, end_index.to_be_bytes().to_vec()));
+    fields.push(TlvField::new(0x82, Tlv::encode(&items)));
+    Tlv::encode(&fields)
+}
+
+/// The plaintext `25/05` page as framed wire bytes.
+fn page_frames(tracks: &[(u16, &str, &str, &str)], end_index: u16, echo: Option<&[u8]>) -> Vec<u8> {
+    encode_frames(
+        &Message::new(0x25, 0x05, page_payload(tracks, end_index, echo)),
+        1022,
+    )
+    .expect("valid frames")
+    .concat()
+}
+
+/// What the transport does to the second `25/05` exchange (or the first, for the legacy case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageFault {
+    /// Return the encrypted page-0 reply before the watch's page-1 reply.
+    StaleThenCorrect,
+    /// Return the encrypted page-0 reply and never the watch's page-1 reply.
+    StaleOnly,
+    /// Answer page 1 with a plaintext page that has no ordinal.
+    MissingEcho,
+    /// Answer page 1 with a plaintext page whose ordinal is not a `u16`.
+    MalformedEcho,
+    /// Forward page 1 and return the watch's reply twice in one batch.
+    DuplicateCorrect,
+    /// Answer page 0 with a plaintext page that has no ordinal, then let page 1 through.
+    MissingEchoFirstPage,
+}
+
+/// A simulator transport that can replay or damage one `25/05` exchange.
+struct PageTransport {
+    inner: SimTransport,
+    fault: PageFault,
+    page_requests: usize,
+    capture: Option<FrameDecoder>,
+    captured: Vec<u8>,
+    stale: Option<Vec<u8>>,
+    pending: Option<Vec<u8>>,
+    override_reply: Option<Vec<u8>>,
+    blocked: bool,
+    duplicate_next: bool,
+}
+
+impl PageTransport {
+    fn new(inner: SimTransport, fault: PageFault) -> Self {
+        Self {
+            inner,
+            fault,
+            page_requests: 0,
+            capture: None,
+            captured: Vec::new(),
+            stale: None,
+            pending: None,
+            override_reply: None,
+            blocked: false,
+            duplicate_next: false,
+        }
+    }
+
+    fn is_page_request(bytes: &[u8]) -> bool {
+        messages_of(bytes).is_some_and(|messages| {
+            messages
+                .iter()
+                .any(|message| (message.service, message.command) == (0x25, 0x05))
+        })
+    }
+}
+
+impl Transport for PageTransport {
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), TransportError> {
+        if Self::is_page_request(bytes) {
+            self.page_requests += 1;
+            match (self.fault, self.page_requests) {
+                (PageFault::MissingEchoFirstPage, 1) => {
+                    self.override_reply = Some(page_frames(&PAGED_TRACKS[..2], 3, None));
+                    return Ok(());
+                }
+                (PageFault::MissingEcho, 2) => {
+                    self.override_reply = Some(page_frames(&PAGED_TRACKS[2..], 5, None));
+                    self.blocked = true;
+                    return Ok(());
+                }
+                (PageFault::MalformedEcho, 2) => {
+                    self.override_reply =
+                        Some(page_frames(&PAGED_TRACKS[2..], 5, Some(&[0, 1, 0])));
+                    self.blocked = true;
+                    return Ok(());
+                }
+                (PageFault::StaleThenCorrect | PageFault::StaleOnly, 2) => {
+                    self.pending = Some(self.stale.take().expect("the first page was captured"));
+                    if self.fault == PageFault::StaleOnly {
+                        self.blocked = true;
+                        return Ok(());
+                    }
+                }
+                (PageFault::DuplicateCorrect, 2) => self.duplicate_next = true,
+                _ => {}
+            }
+            if self.page_requests == 1 {
+                self.capture = Some(FrameDecoder::new());
+                self.captured.clear();
+            }
+        }
+        if self.blocked {
+            return Ok(());
+        }
+        self.inner.write(bytes).await
+    }
+
+    async fn read(&mut self) -> Option<Vec<u8>> {
+        if let Some(reply) = self.override_reply.take() {
+            return Some(reply);
+        }
+        if let Some(reply) = self.pending.take() {
+            return Some(reply);
+        }
+        if self.blocked {
+            return None;
+        }
+        let chunk = self.inner.read().await?;
+        if let Some(decoder) = self.capture.as_mut() {
+            self.captured.extend_from_slice(&chunk);
+            if decoder.push(&chunk).is_ok_and(|messages| {
+                messages
+                    .iter()
+                    .any(|message| (message.service, message.command) == (0x25, 0x05))
+            }) {
+                self.capture = None;
+                self.stale = Some(std::mem::take(&mut self.captured));
+            }
+        }
+        if self.duplicate_next {
+            self.duplicate_next = false;
+            let mut doubled = chunk.clone();
+            doubled.extend_from_slice(&chunk);
+            return Some(doubled);
+        }
+        Some(chunk)
+    }
+
+    async fn close(&mut self) {
+        self.inner.close().await;
+    }
+}
+
+async fn open_music_with_fault(fault: PageFault) -> (AuthenticatedSession, SimWatchHandle) {
+    let (transport, watch) = SimTransport::start(music_config()).expect("start the virtual watch");
+    let session = connect_music(PageTransport::new(transport, fault))
+        .await
+        .expect("authenticate");
+    (session, watch)
+}
+
+#[tokio::test]
+async fn music_pages_are_requested_and_returned_in_order() {
+    let (mut session, watch) = open_music(music_config()).await;
+    let read = music::read(&mut session).await.expect("music read");
+
+    assert_eq!(read.frame_count, 2);
+    let indices: Vec<Option<u64>> = read.tracks.iter().map(|track| track.index).collect();
+    assert_eq!(indices, vec![Some(1), Some(2), Some(3), Some(4)]);
+    let titles: Vec<&str> = read
+        .tracks
+        .iter()
+        .map(|track| track.title.as_deref().unwrap_or_default())
+        .collect();
+    assert_eq!(titles, vec!["One", "Two", "Three", "Four"]);
+    assert_eq!(read.playlists.len(), 1);
+    assert_eq!(read.playlists[0].name.as_deref(), Some("Favourites"));
+
+    let pages = watch
+        .served_commands()
+        .iter()
+        .filter(|(service, command)| (*service, *command) == (0x25, 0x05))
+        .count();
+    assert_eq!(pages, 2, "both pages were requested over the wire");
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+#[tokio::test]
+async fn the_cli_pre_upload_gate_sees_the_whole_paged_library() {
+    let (mut session, _watch) = open_music(music_config()).await;
+    let capabilities = read_upload_capabilities(&mut session)
+        .await
+        .expect("pre-upload capability read");
+
+    assert!(capabilities.synced);
+    assert_eq!(capabilities.track_count, 4);
+    assert_eq!(capabilities.available_space_mb, Some(4_198));
+    assert_eq!(capabilities.max_tracks, Some(100));
+    assert_eq!(capabilities.formats, vec!["mp3", "wav", "aac", "sbc"]);
+    assert!(upload_problem("song.mp3", 1_000_000, &capabilities).is_none());
+    assert!(upload_problem("song.ogg", 1_000, &capabilities).is_some());
+    session.close().await;
+}
+
+#[tokio::test]
+async fn the_first_page_accepts_a_legacy_reply_without_an_ordinal() {
+    let (mut session, _watch) = open_music_with_fault(PageFault::MissingEchoFirstPage).await;
+    let read = music::read(&mut session)
+        .await
+        .expect("the first page needs no ordinal");
+
+    let indices: Vec<Option<u64>> = read.tracks.iter().map(|track| track.index).collect();
+    assert_eq!(indices, vec![Some(1), Some(2), Some(3), Some(4)]);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_stale_encrypted_prior_page_is_ignored_before_the_right_one() {
+    let (mut session, watch) = open_music_with_fault(PageFault::StaleThenCorrect).await;
+    let read = music::read(&mut session).await.expect("music read");
+
+    let indices: Vec<Option<u64>> = read.tracks.iter().map(|track| track.index).collect();
+    assert_eq!(indices, vec![Some(1), Some(2), Some(3), Some(4)]);
+    let pages = watch
+        .served_commands()
+        .iter()
+        .filter(|(service, command)| (*service, *command) == (0x25, 0x05))
+        .count();
+    assert_eq!(pages, 2);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_stale_prior_page_alone_fails_closed() {
+    let (mut session, _watch) = open_music_with_fault(PageFault::StaleOnly).await;
+    let error = music::read(&mut session)
+        .await
+        .expect_err("no page 1 reply");
+
+    assert!(
+        matches!(error, AreaError::Channel(ChannelError::Timeout)),
+        "expected a timeout, got {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_missing_or_malformed_ordinal_after_page_zero_fails_closed() {
+    for fault in [PageFault::MissingEcho, PageFault::MalformedEcho] {
+        let (mut session, _watch) = open_music_with_fault(fault).await;
+        let error = music::read(&mut session)
+            .await
+            .expect_err("no usable page 1");
+        assert!(
+            matches!(error, AreaError::Channel(ChannelError::Timeout)),
+            "{fault:?}: expected a timeout, got {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_duplicate_page_in_one_batch_is_refused() {
+    let (mut session, _watch) = open_music_with_fault(PageFault::DuplicateCorrect).await;
+    let error = music::read(&mut session).await.expect_err("duplicate page");
+
+    assert!(
+        matches!(error, AreaError::Channel(ChannelError::DuplicateResponse)),
+        "expected DuplicateResponse, got {error:?}"
+    );
 }

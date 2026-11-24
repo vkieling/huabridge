@@ -164,6 +164,32 @@ where
     }
 }
 
+/// Decides whether a **decrypted** reply is the one the request waits for.
+///
+/// [`ResponseMatcher`] runs at the wire layer, before the transaction envelope is opened, so it
+/// can only inspect sealed bytes. A reply whose plaintext fields carry the correlation — the
+/// `25/05` page ordinal — uses this matcher instead. The wire layer opens a candidate once to ask
+/// it, and [`EncryptedChannel`] opens the accepted reply again to return it;
+/// [`EnvelopeCipher::open`] is stateless (it never advances the seal counter and keeps no replay
+/// cache), so the two opens agree and neither consumes key-stream state.
+pub(crate) trait DecryptedResponseMatcher: Sync {
+    /// `true` when `message` answers the request.
+    ///
+    /// # Errors
+    ///
+    /// Whatever parsing the matcher needs; the session then stops.
+    fn matches(&self, message: &Message) -> Result<bool, ChannelError>;
+}
+
+impl<F> DecryptedResponseMatcher for F
+where
+    F: Fn(&Message) -> Result<bool, ChannelError> + Sync,
+{
+    fn matches(&self, message: &Message) -> Result<bool, ChannelError> {
+        self(message)
+    }
+}
+
 /// One outgoing request.
 ///
 /// Port of the argument list of `HuaweiCommandSession.request`; the builder keeps the call sites
@@ -1024,6 +1050,7 @@ pub struct EncryptedRequest<'a> {
     require_encryption: bool,
     correlation_id: Option<&'a [u8]>,
     matcher: Option<&'a dyn ResponseMatcher>,
+    decrypted_matcher: Option<&'a dyn DecryptedResponseMatcher>,
     overall_deadline: Option<Instant>,
     timeout: Option<Duration>,
     ignore_unsolicited: bool,
@@ -1041,6 +1068,7 @@ impl<'a> EncryptedRequest<'a> {
             require_encryption: false,
             correlation_id: None,
             matcher: None,
+            decrypted_matcher: None,
             overall_deadline: None,
             timeout: None,
             ignore_unsolicited: false,
@@ -1089,6 +1117,20 @@ impl<'a> EncryptedRequest<'a> {
         self
     }
 
+    /// Adds a matcher that runs on the decrypted reply.
+    ///
+    /// Used by `25/05`, whose page ordinal is inside the envelope. The wire layer opens a
+    /// candidate once to ask it and the accepted reply is opened again to return it; see
+    /// [`DecryptedResponseMatcher`] for why that is safe.
+    #[must_use]
+    pub(crate) fn with_decrypted_matcher(
+        mut self,
+        matcher: &'a dyn DecryptedResponseMatcher,
+    ) -> Self {
+        self.decrypted_matcher = Some(matcher);
+        self
+    }
+
     /// Skips every unsolicited message while waiting.
     #[must_use]
     pub fn ignore_unsolicited(mut self) -> Self {
@@ -1105,7 +1147,34 @@ impl std::fmt::Debug for EncryptedRequest<'_> {
             .field("command", &self.command)
             .field("payload_len", &self.payload.len())
             .field("encrypted", &self.encrypted)
+            .field("decrypted_matcher", &self.decrypted_matcher.is_some())
             .finish()
+    }
+}
+
+/// Runs the optional wire matcher and then a matcher over the opened reply.
+///
+/// The wire layer calls [`ResponseMatcher`] on sealed bytes, so this adapter is where a plaintext
+/// matcher is given a chance to reject a stale candidate without letting it become the reply.
+struct EncryptedMatcher<'a> {
+    envelope: &'a SharedEnvelope,
+    wire: Option<&'a dyn ResponseMatcher>,
+    decrypted: &'a dyn DecryptedResponseMatcher,
+}
+
+impl ResponseMatcher for EncryptedMatcher<'_> {
+    fn matches(&self, message: &Message) -> Result<bool, ChannelError> {
+        if let Some(wire) = self.wire
+            && !wire.matches(message)?
+        {
+            return Ok(false);
+        }
+        if !is_encrypted_envelope(&message.payload) {
+            return self.decrypted.matches(message);
+        }
+        let payload = self.envelope.open(&message.payload)?;
+        self.decrypted
+            .matches(&Message::new(message.service, message.command, payload))
     }
 }
 
@@ -1246,7 +1315,16 @@ impl EncryptedChannel {
         if let Some(correlation) = request.correlation_id {
             wire_request = wire_request.with_correlation(correlation);
         }
-        if let Some(matcher) = request.matcher {
+        // The adapter runs the optional wire matcher first, then the plaintext one. It lives until
+        // the request future completes because `wire_request` borrows it.
+        let encrypted_matcher = request.decrypted_matcher.map(|decrypted| EncryptedMatcher {
+            envelope: &self.envelope,
+            wire: request.matcher,
+            decrypted,
+        });
+        if let Some(matcher) = encrypted_matcher.as_ref() {
+            wire_request = wire_request.with_matcher(matcher);
+        } else if let Some(matcher) = request.matcher {
             wire_request = wire_request.with_matcher(matcher);
         }
         if request.ignore_unsolicited {

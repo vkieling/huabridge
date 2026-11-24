@@ -271,8 +271,10 @@ on the previous reply:
   packet-number mismatch on the second block.
 
 `01/03` puts every advertised service inside one `0x81` (`DeviceConfig.SupportedCommands.Request`);
-`27/06` asks one `83/04` name per installed face; `25/05` asks frame 0 with end index `0xffff`;
-and the P2P sequence is a two-byte short (`P2P.java`). The dataset has no P2P `cmd 2` data page, so
+`27/06` asks one `83/04` name per installed face; `25/05` asks frame 0 with end index `0xffff`
+and its reply echoes the page ordinal in top-level `01`
+([`data/other.md`](data/other.md), "Page correlation"); and the P2P sequence is a two-byte short
+(`P2P.java`). The dataset has no P2P `cmd 2` data page, so
 no data case is exported and the dictionary request is answered with the documented empty ack.
 
 Output is byte-identical for the same seed and clock; a different seed or clock changes the

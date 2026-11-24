@@ -111,8 +111,9 @@ pub struct MusicPlaylistModel {
 /// What the virtual watch's music storage reports through `25/04`, `25/05` and `25/06`.
 ///
 /// The default is the observed Fit 4 (`frameCount = 0`, no tracks, one empty playlist). Tests that
-/// need a non-empty library set `SimConfig::with_music_library`; the track page always serves every
-/// model track, so keep [`frame_count`](Self::frame_count) at one page for those tests.
+/// need a non-empty library set `SimConfig::with_music_library`. The tracks are split evenly across
+/// the announced [`frame_count`](Self::frame_count) pages, so a multi-page test gets distinct
+/// tracks in wire order and the reader must ask for every page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MusicLibraryModel {
     /// Tag `01` of `25/04`: number of track pages.
@@ -138,6 +139,23 @@ impl Default for MusicLibraryModel {
                 frame_count: MUSIC_FRAME_COUNT,
             }],
         }
+    }
+}
+
+impl MusicLibraryModel {
+    /// The tracks on the page whose request carried this `startFrame`.
+    ///
+    /// The model announces `frame_count` pages, so its tracks are split evenly across them without
+    /// losing any: one page serves the whole library, two pages two halves, and so on.
+    fn page(&self, start_frame: u16) -> &[MusicTrackModel] {
+        if self.tracks.is_empty() || self.frame_count == 0 {
+            return &[];
+        }
+        let page_count = usize::from(self.frame_count);
+        let per_page = self.tracks.len().div_ceil(page_count).max(1);
+        let offset = usize::from(start_frame).saturating_mul(per_page);
+        let end = offset.saturating_add(per_page).min(self.tracks.len());
+        self.tracks.get(offset..end).unwrap_or(&[])
     }
 }
 
@@ -533,7 +551,7 @@ impl Responder for OtherResponder {
             (0x2a, 0x06) => app_parameters(),
             (0x2a, 0x03) => installed_apps(&self.dataset),
             (0x25, 0x04) => self.music_parameters(),
-            (0x25, 0x05) => self.music_tracks(),
+            (0x25, 0x05) => self.music_tracks(request),
             (0x25, 0x06) => self.playlists(),
             // The extended music parameters are a read; the observed watch answers with its
             // capabilities and this host only logs whether it answered, so the virtual watch
@@ -1098,11 +1116,18 @@ impl OtherResponder {
         )
     }
 
-    /// `25/05`: the model's tracks in one `82 { 83 { … } … }` page.
-    fn music_tracks(&self) -> Message {
-        let items: Vec<TlvField> = self
-            .music_library
-            .tracks
+    /// `25/05`: one page of the model's tracks, echoing the request's `startFrame`.
+    ///
+    /// The reply carries the top-level `01` page ordinal and `04` end index that
+    /// `MusicControl.MusicList.Response.parseTlv` reads, plus the `82 { 83 { … } … }` items. The
+    /// item index is the nested `83/04`; it is not the page ordinal.
+    fn music_tracks(&self, request: &Message) -> Message {
+        let start_frame = request_tlv(request)
+            .and_then(|tlv| tlv.first(0x01).and_then(be_int))
+            .and_then(|value| u16::try_from(value).ok())
+            .unwrap_or(0);
+        let page = self.music_library.page(start_frame);
+        let items: Vec<TlvField> = page
             .iter()
             .map(|track| {
                 container(
@@ -1116,7 +1141,18 @@ impl OtherResponder {
                 )
             })
             .collect();
-        Message::new(0x25, 0x05, Tlv::encode(&[container(0x82, &items)]))
+        let end_index = page
+            .last()
+            .map_or(start_frame, |track| track.index.saturating_add(1));
+        Message::new(
+            0x25,
+            0x05,
+            Tlv::encode(&[
+                TlvField::new(0x01, be16(start_frame)),
+                TlvField::new(0x04, be16(end_index)),
+                container(0x82, &items),
+            ]),
+        )
     }
 
     /// `25/06`: the model's playlists.
