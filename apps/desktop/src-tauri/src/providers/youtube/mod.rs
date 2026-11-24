@@ -276,15 +276,14 @@ impl Youtube {
 
     /// The library, with `onWatch` reconciled against the cached watch snapshot.
     ///
-    /// **Owner: Y2.**
+    /// **Owner: Y2.** Demo mode uses the demo workspace's own library directory, seeded once with
+    /// the one-second silence fixture; the reconciliation and manifest rules are the same.
     ///
     /// # Errors
     ///
     /// [`YoutubeError::Library`] when the manifest cannot be read or reconciled.
     pub fn library(&self, watch: Option<&MusicLibrary>) -> Result<LibrarySummary, YoutubeError> {
-        if self.demo {
-            return Ok(demo::library());
-        }
+        self.ensure_library()?;
         match watch {
             Some(watch) => library::manifest::reconcile_on_watch(&self.library, watch),
             None => library::manifest::load(&self.library),
@@ -299,20 +298,26 @@ impl Youtube {
     ///
     /// [`YoutubeError::Library`] when the manifest or a file cannot be removed.
     pub fn delete(&self, ids: &[String]) -> Result<LibrarySummary, YoutubeError> {
+        self.ensure_library()?;
         library::manifest::delete(&self.library, ids)
     }
 
     /// Prepares one library track for the shared watch upload.
     ///
+    /// The returned file name and real size are what `upload_library_track` hands to
+    /// [`crate::music_upload_problem`] with the cached `25/04` capabilities before it claims the
+    /// watch lease.
+    ///
     /// **Owner: Y2.**
     ///
     /// # Errors
     ///
-    /// [`YoutubeError::Library`] when the id is unknown or its file cannot be read.
+    /// [`YoutubeError::Library`] when the id is unknown or its file is missing, empty or unreadable.
     pub fn prepare_upload(
         &self,
         id: &str,
     ) -> Result<library::upload::PreparedUpload, YoutubeError> {
+        self.ensure_library()?;
         library::upload::prepare(&self.library, id)
     }
 
@@ -328,7 +333,16 @@ impl Youtube {
         id: &str,
         result: &MusicUploadResult,
     ) -> Result<LibrarySummary, YoutubeError> {
+        self.ensure_library()?;
         library::upload::mark_uploaded(&self.library, id, result)
+    }
+
+    /// Seeds the demo fixture library the first time a demo command touches it.
+    fn ensure_library(&self) -> Result<(), YoutubeError> {
+        if self.demo {
+            library::ensure_demo_library(&self.library)?;
+        }
+        Ok(())
     }
 
     /// Refuses a network command before the stored notice.
@@ -498,6 +512,36 @@ mod unit_tests {
                 .sum::<u64>()
         );
         assert!(summary.tracks.iter().all(|track| track.format == "wav"));
+    }
+
+    #[test]
+    fn the_demo_service_uses_the_workspace_library() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let youtube = Youtube::new(
+            directory.path().join("music-library"),
+            directory.path().join("youtube-cache"),
+            ProviderStore::new(directory.path().join("youtube.json")),
+            true,
+        );
+        let summary = youtube.library(None).expect("demo library");
+        assert_eq!(summary.tracks.len(), 2);
+        assert!(summary.tracks.iter().all(|track| track.format == "wav"));
+
+        let removed = summary.tracks[0].id.clone();
+        let after = youtube
+            .delete(std::slice::from_ref(&removed))
+            .expect("delete");
+        assert_eq!(after.tracks.len(), 1);
+        assert!(
+            !youtube
+                .library(None)
+                .expect("reload")
+                .tracks
+                .iter()
+                .any(|track| track.id == removed),
+            "a deleted demo row stays deleted"
+        );
+        assert!(youtube.prepare_upload(&after.tracks[0].id).is_ok());
     }
 
     #[test]
