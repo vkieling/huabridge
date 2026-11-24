@@ -115,11 +115,18 @@ pub enum Intent {
     Fetch(Area),
     /// Authenticate with a stored credential and upload one music file (`upload-music`).
     ///
-    /// The only write intent this build has. Its rows are exactly the commands Gadgetbridge's
-    /// music upload sends (`HuaweiSupportProvider.onInstallApp`, `AsynchronousResponse
-    /// .handleFileUpload` and `HuaweiMusicManager.uploadMusicInfo`); see
-    /// `docs/data/music-upload.md`.
+    /// Its rows are exactly the commands Gadgetbridge's music upload sends
+    /// (`HuaweiSupportProvider.onInstallApp`, `AsynchronousResponse.handleFileUpload` and
+    /// `HuaweiMusicManager.uploadMusicInfo`); see `docs/data/music-upload.md`.
     UploadMusic,
+    /// Authenticate with a stored credential and delete watch playlists and songs
+    /// (`delete-music`).
+    ///
+    /// Its rows are exactly `25/08` in both directions, the `MusicOperation` command
+    /// (`devices/huawei/packets/MusicControl.java`, `MusicOperation`; the delete operations are
+    /// sent by `MusicManagerActivity.deletePlaylistFromDevice` and `deleteMusicFromDevice`). It
+    /// never sends a read or another write; see `docs/data/other.md`, "Music operations".
+    MusicManage,
 }
 
 /// Watch-initiated pushes Gadgetbridge routes to `AsynchronousResponse` and which this host
@@ -353,6 +360,29 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
         0x09,
         WATCH,
         "docs/data/music-upload.md 5. Track metadata request",
+    ),
+];
+
+/// Music deletion over `25/08`.
+///
+/// Sources: `~/code/Gadgetbridge/.../devices/huawei/packets/MusicControl.java`
+/// (`MusicOperation`), `service/devices/huawei/requests/SendMusicOperation.java` and
+/// `activities/musicmanager/MusicManagerActivity.java` (`deletePlaylistFromDevice` operation `1`,
+/// `deleteMusicFromDevice` operation `4`). One command, both directions; the layout is in
+/// `docs/data/other.md`, "Music operations". No other music command is needed to delete, so this
+/// table deliberately has no read rows: the screen reads the library with `fetch music` first.
+const MUSIC_MANAGE: &[PolicyRow] = &[
+    row(
+        0x25,
+        0x08,
+        HOST,
+        "docs/data/other.md music operations (MusicControl.MusicOperation)",
+    ),
+    row(
+        0x25,
+        0x08,
+        WATCH,
+        "docs/data/other.md music operation reply",
     ),
 ];
 
@@ -1238,6 +1268,13 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(UPLOAD_MUSIC);
             push(PUSHES);
         }
+        Intent::MusicManage => {
+            push(AUTH_RECONNECT);
+            push(CAPABILITIES);
+            push(ACCOUNT);
+            push(MUSIC_MANAGE);
+            push(PUSHES);
+        }
     }
 
     rows.into_iter()
@@ -1281,6 +1318,7 @@ mod tests {
             Intent::Diagnose,
             Intent::Pair,
             Intent::UploadMusic,
+            Intent::MusicManage,
         ];
         intents.extend(Area::ALL.into_iter().map(Intent::Fetch));
         intents
@@ -1618,7 +1656,7 @@ mod tests {
         for intent in Area::ALL
             .into_iter()
             .map(Intent::Fetch)
-            .chain([Intent::UploadMusic])
+            .chain([Intent::UploadMusic, Intent::MusicManage])
         {
             assert!(
                 is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
@@ -1811,10 +1849,82 @@ mod tests {
     }
 
     #[test]
+    fn music_manage_allows_only_the_operation_command() {
+        let manage = Intent::MusicManage;
+        // The one command, both directions.
+        assert!(is_allowed(manage, 0x25, 0x08, Direction::HostToWatch));
+        assert!(is_allowed(manage, 0x25, 0x08, Direction::WatchToHost));
+        assert!(is_allowed(manage, 0x1a, 0x05, Direction::HostToWatch));
+
+        // It carries no read, no upload and no playback command.
+        for (service, command) in [
+            (0x25, 0x01),
+            (0x25, 0x04),
+            (0x25, 0x05),
+            (0x25, 0x06),
+            (0x25, 0x07),
+            (0x25, 0x09),
+            (0x28, 0x02),
+            (0x28, 0x06),
+            (0x27, 0x03),
+            (0x2a, 0x02),
+        ] {
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(manage, service, command, direction),
+                    "music manage must not use {service:02x}/{command:02x}"
+                );
+            }
+        }
+
+        // Every other intent, writes included, refuses the operation command in both directions.
+        for intent in every_intent() {
+            if intent == Intent::MusicManage {
+                continue;
+            }
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(intent, 0x25, 0x08, direction),
+                    "intent {intent:?} must not use 25/08"
+                );
+                assert!(
+                    !is_allowed_with(intent, 0x25, 0x08, direction, Experiment::OFF),
+                    "intent {intent:?} must not use 25/08 with no experiment"
+                );
+            }
+        }
+        // It is not on the deny-list: the manage intent is the one that opens it.
+        assert_eq!(deny_reason(0x25, 0x08), None);
+        assert!(!is_allowed(
+            Intent::Fetch(Area::Music),
+            0x25,
+            0x08,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::Fetch(Area::Music),
+            0x25,
+            0x08,
+            Direction::WatchToHost
+        ));
+        assert!(!is_allowed(
+            Intent::UploadMusic,
+            0x25,
+            0x08,
+            Direction::HostToWatch
+        ));
+    }
+
+    #[test]
     fn ignorable_pushes_are_allowed_in_every_connecting_intent() {
-        for intent in [Intent::Probe, Intent::Pair, Intent::UploadMusic]
-            .into_iter()
-            .chain(Area::ALL.into_iter().map(Intent::Fetch))
+        for intent in [
+            Intent::Probe,
+            Intent::Pair,
+            Intent::UploadMusic,
+            Intent::MusicManage,
+        ]
+        .into_iter()
+        .chain(Area::ALL.into_iter().map(Intent::Fetch))
         {
             for [service, command] in IGNORABLE_UNSOLICITED {
                 assert!(is_allowed(intent, service, command, Direction::WatchToHost));
@@ -2140,7 +2250,7 @@ mod tests {
                 is_allowed_with(intent, 0x1a, 0x05, Direction::HostToWatch, all),
                 matches!(
                     intent,
-                    Intent::Pair | Intent::UploadMusic | Intent::Fetch(_)
+                    Intent::Pair | Intent::UploadMusic | Intent::MusicManage | Intent::Fetch(_)
                 ),
                 "intent {intent:?} changed the account submission with every experiment on"
             );

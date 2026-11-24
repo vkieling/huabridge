@@ -65,7 +65,7 @@ describe("AppShell demo indicator", () => {
     expect(markup).not.toContain("Demo data");
     expect(markup).not.toContain("Synthetic data from the simulator");
     expect(markup).toContain(
-      "Live watch · reads data; music upload is the only write, and it always asks first.",
+      "Live watch · reads data; music upload and delete are the only writes, and both ask first.",
     );
   });
 });

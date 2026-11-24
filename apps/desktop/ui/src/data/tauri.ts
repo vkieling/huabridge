@@ -26,6 +26,8 @@ import type {
   MetricId,
   MetricSeries,
   MusicLibrary,
+  MusicDeleteRequest,
+  MusicDeleteResult,
   MusicUploadProgress,
   MusicUploadRequest,
   MusicUploadResult,
@@ -321,6 +323,12 @@ export const tauriSource: DataSource = {
     } finally {
       stop();
     }
+  },
+
+  async deleteMusic(request: MusicDeleteRequest): Promise<MusicDeleteResult> {
+    return call(
+      commands.deleteMusic(request.trackIds, request.playlistIds, request.confirmed),
+    );
   },
 
   async traceEvents(afterSeq: number): Promise<TraceEvent[]> {

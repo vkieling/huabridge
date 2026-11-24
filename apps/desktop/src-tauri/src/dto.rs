@@ -718,6 +718,11 @@ pub struct MusicStorage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistInfo {
+    /// Playlist id from `25/06` tag `03`, the value `25/08` operation `1` deletes.
+    ///
+    /// Absent when the watch sent no id; such a playlist cannot be deleted.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub id: Option<i64>,
     /// Playlist name.
     pub name: String,
     /// Track count.
@@ -729,6 +734,10 @@ pub struct PlaylistInfo {
 #[serde(rename_all = "camelCase")]
 pub struct MusicTrackInfo {
     /// Index the watch assigned the track.
+    ///
+    /// This is also the music id a delete sends: Gadgetbridge builds `GBDeviceMusic(index, …)` from
+    /// the `25/05` tag `04` value and sends `getId()` in `25/08` tag `04`
+    /// (`MusicManagerActivity.deleteMusicFromDevice`). A track without one cannot be deleted.
     #[specta(type = Option<specta_typescript::Number>)]
     pub index: Option<i64>,
     /// Title.
@@ -818,6 +827,25 @@ pub struct MusicUploadResult {
     /// Bytes sent.
     #[specta(type = specta_typescript::Number)]
     pub bytes_sent: u32,
+}
+
+/// What one successful music delete did.
+///
+/// The screen uses the acknowledged ids to remove exactly those rows from its cached list; the
+/// watch is not re-read on a second connection (`docs/desktop-music-sources.md`, "On watch
+/// management").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicDeleteResult {
+    /// Music ids the watch acknowledged (from `25/05` tag `04`).
+    #[specta(type = Vec<specta_typescript::Number>)]
+    pub track_ids: Vec<i64>,
+    /// Playlist ids the watch acknowledged (from `25/06` tag `03`).
+    #[specta(type = Vec<specta_typescript::Number>)]
+    pub playlist_ids: Vec<i64>,
+    /// Time from the first request to the last reply.
+    #[specta(type = specta_typescript::Number)]
+    pub elapsed_ms: u32,
 }
 
 /// Contact capacity.

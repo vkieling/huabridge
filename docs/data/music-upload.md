@@ -568,7 +568,8 @@ These are gaps in the sources, not guessed behaviour:
 - `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
   music capabilities live, applies the shared check and prints step, bytes and KB/s.
 - `crates/huawei-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in
-  the table and nothing else. Every `fetch` intent still refuses them.
+  the table and nothing else. Every `fetch` intent still refuses them. Deletion uses the separate
+  `Intent::MusicManage` (`25/08` only; [`other.md`](other.md), "Music operations").
 - `crates/huawei-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
   bytes it receives and exposes them through `SimWatch::uploaded_music`. `UploadCutoff` ends a
   connection with the plaintext `28/06` `7f` burst, and `UploadResume` (`Continue`/`Restart`/

@@ -1384,7 +1384,12 @@ mod tests {
 
     #[tokio::test]
     async fn without_the_experiment_the_same_command_is_still_denied() {
-        for intent in [Intent::Probe, Intent::Pair, Intent::UploadMusic] {
+        for intent in [
+            Intent::Probe,
+            Intent::Pair,
+            Intent::UploadMusic,
+            Intent::MusicManage,
+        ] {
             let (transport, watch) = MemoryLink::pair();
             let mut channel = Channel::new(transport, Duration::from_secs(1), intent);
             channel.set_experiment(policy::Experiment::OFF);

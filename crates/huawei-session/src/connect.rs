@@ -84,6 +84,8 @@ pub enum SessionIntent {
     Fetch(Area),
     /// `upload-music`: reconnect with a verified credential and write one music file.
     UploadMusic,
+    /// `delete-music`: reconnect with a verified credential and delete watch playlists and songs.
+    MusicManage,
 }
 
 /// Explicit consent for a first bind.
@@ -103,6 +105,7 @@ impl SessionIntent {
             Self::Pair(_) => Intent::Pair,
             Self::Fetch(area) => Intent::Fetch(area),
             Self::UploadMusic => Intent::UploadMusic,
+            Self::MusicManage => Intent::MusicManage,
         }
     }
 
@@ -119,6 +122,7 @@ impl SessionIntent {
             Self::Pair(_) => "pair",
             Self::Fetch(_) => "fetch",
             Self::UploadMusic => "upload-music",
+            Self::MusicManage => "delete-music",
         }
     }
 }
@@ -1098,6 +1102,10 @@ async fn connect_inner<T: Transport + 'static>(
 
     let mut channel = Channel::new(transport, run.timeout, run.intent.policy_intent());
     channel.set_ignores_unhandled_pushes(run.intent.is_read_only());
+    // A delete-music session sends several `25/08` operations one after another on one
+    // connection; each request is awaited before the next is written, so repeating the
+    // service/command cannot leave two replies in flight.
+    channel.set_allows_repeated_requests(matches!(run.intent, SessionIntent::MusicManage));
     channel.set_min_request_interval(run.request_spacing);
     // The experiments are independent and may run together; the channel holds the flag set so
     // each keeps its own rows (`huawei_proto::policy::EXPERIMENT_CONFIGURE`,
@@ -2123,6 +2131,7 @@ fn choose_intent(
         SessionIntent::Pair(BindConsent::Refused) => Err(ConnectError::BindNotConfirmed),
         SessionIntent::Fetch(_) => Err(ConnectError::CredentialRequired),
         SessionIntent::UploadMusic => Err(ConnectError::CredentialRequired),
+        SessionIntent::MusicManage => Err(ConnectError::CredentialRequired),
     }
 }
 

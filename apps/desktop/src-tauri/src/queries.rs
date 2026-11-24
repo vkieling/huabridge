@@ -1159,6 +1159,7 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
             .playlists
             .into_iter()
             .map(|playlist| PlaylistInfo {
+                id: playlist.id.and_then(|value| i64::try_from(value).ok()),
                 name: playlist.name.unwrap_or_else(|| "Playlist".to_owned()),
                 tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
             })
@@ -1222,6 +1223,7 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
         playlists: playlists
             .into_iter()
             .map(|playlist| PlaylistInfo {
+                id: playlist.id.and_then(|value| i64::try_from(value).ok()),
                 name: playlist.name.unwrap_or_else(|| "Playlist".to_owned()),
                 tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
             })
@@ -2340,6 +2342,7 @@ mod tests {
         assert_eq!(library.tracks[0].title, "Glass Harbour");
         assert_eq!(library.tracks[0].file, "glass_harbour.mp3");
         assert_eq!(library.playlists.len(), 1);
+        assert_eq!(library.playlists[0].id, Some(1));
         assert_eq!(library.playlists[0].name, "Morning");
         assert_eq!(library.playlists[0].tracks, 2);
         assert_eq!(library.formats, vec!["mp3", "wav"]);

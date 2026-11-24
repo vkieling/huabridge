@@ -50,6 +50,12 @@ pub const KNOWN_SERVICES: [u8; 43] = [
 /// significant: bit `n` of the reply corresponds to element `n` here. Missing services are the
 /// documented gaps (`0x1c`, `0x1e`, `0x1f`, `0x21`, `0x28`, `0x29`, `0x2c`, `0x2f`, `0x31`) and
 /// `0x0e`, which appears in the service list without a command table.
+///
+/// `0x25` appends `0x08` (`MusicOperation`) after Gadgetbridge's three commands. Its 2024 table
+/// predates the delete operations, so without the extra query bit a watch could never advertise
+/// the command this build gates deletion on. Appending leaves the existing bit positions
+/// unchanged; `docs/data/other.md`, "Music operations", records that the Fit 4's answer is not yet
+/// verified.
 #[must_use]
 pub fn known_commands(service: u8) -> Option<&'static [u8]> {
     match service {
@@ -93,7 +99,7 @@ pub fn known_commands(service: u8) -> Option<&'static [u8]> {
         0x24 => Some(&[
             0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
         ]),
-        0x25 => Some(&[0x02, 0x04, 0x0e]),
+        0x25 => Some(&[0x02, 0x04, 0x0e, 0x08]),
         0x26 => Some(&[0x02, 0x03]),
         0x27 => Some(&[0x01, 0x0e]),
         0x2a => Some(&[0x01, 0x06]),
@@ -593,6 +599,11 @@ mod tests {
         );
         assert_eq!(known_commands(0x0e), None);
         assert_eq!(known_commands(0x1c), None);
+        // Gadgetbridge's three, plus 25/08 appended so a watch can advertise the delete command.
+        assert_eq!(
+            known_commands(0x25),
+            Some([0x02, 0x04, 0x0e, 0x08].as_slice())
+        );
         assert_eq!(service_name(0x35), Some("connectStatus"));
         assert_eq!(service_name(0x00), None);
     }

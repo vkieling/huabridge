@@ -357,6 +357,12 @@ impl OtherResponder {
     pub fn uploaded_music(&self) -> Option<&UploadedMusic> {
         self.uploaded.as_ref()
     }
+
+    /// The stored library `25/04`, `25/05` and `25/06` would report after any deletes.
+    #[must_use]
+    pub fn music_library(&self) -> &MusicLibraryModel {
+        &self.music_library
+    }
 }
 
 /// `37/04` DataSync DictData followed by `0f/04` Weather.
@@ -467,7 +473,7 @@ impl Responder for OtherResponder {
             0x08 => [0x03, 0x04].contains(&request.command),
             0x27 => [0x01, 0x02, 0x06].contains(&request.command),
             0x2a => [0x03, 0x06].contains(&request.command),
-            0x25 => [0x04, 0x05, 0x06, 0x09, 0x0d].contains(&request.command),
+            0x25 => [0x04, 0x05, 0x06, 0x08, 0x09, 0x0d].contains(&request.command),
             0x28 => [0x02, 0x03, 0x04, 0x06, 0x07].contains(&request.command),
             // Contacts are only readable when the watch advertises the service at all; the
             // observed Fit 4 does not (`docs/data/fit4-observed.md`).
@@ -486,6 +492,9 @@ impl Responder for OtherResponder {
         }
         if request.service == 0x25 && request.command == 0x09 {
             return Some(self.music_metadata(request));
+        }
+        if request.service == 0x25 && request.command == 0x08 {
+            return Some(self.music_operation(request));
         }
 
         let reply = match (request.service, request.command) {
@@ -1102,6 +1111,116 @@ impl OtherResponder {
             .collect();
         Message::new(0x25, 0x06, Tlv::encode(&[container(0x81, &items)]))
     }
+
+    /// `25/08`: delete a playlist (operation `1`) or songs from All songs (operation `4`).
+    ///
+    /// The independent watch side of `MusicControl.MusicOperation` and
+    /// `MusicManagerActivity.deletePlaylistFromDevice` / `deleteMusicFromDevice`: operation `1`
+    /// removes the playlist and keeps its songs, operation `4` with playlist `0` removes the
+    /// songs from the library, and any other operation or id is refused. Playlist membership is
+    /// not modelled (`25/07` is not read by this build), so operation `4` with a non-zero playlist
+    /// id is refused rather than guessed. The reply is the documented echo with `7f` first.
+    fn music_operation(&mut self, request: &Message) -> Vec<Message> {
+        let Some(tlv) = request_tlv(request) else {
+            return vec![error_reply(request, RESULT_NO_DATA)];
+        };
+        let Some(operation) = tlv.first(0x01).and_then(|value| value.first().copied()) else {
+            return vec![error_reply(request, RESULT_NO_DATA)];
+        };
+        let playlist_id = tlv
+            .first(0x02)
+            .and_then(be_int)
+            .and_then(|value| u16::try_from(value).ok())
+            .unwrap_or(0);
+        let music_ids = match operation {
+            4 => match tlv.first(0x04) {
+                Some(value) if !value.is_empty() && value.len() % 2 == 0 => value
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_be_bytes(*pair))
+                    .collect::<Vec<_>>(),
+                _ => return vec![operation_error(request, operation, playlist_id, &[])],
+            },
+            _ => Vec::new(),
+        };
+
+        match operation {
+            // Delete playlist: its songs stay in the watch's library.
+            1 if playlist_id != 0 => {
+                let before = self.music_library.playlists.len();
+                self.music_library
+                    .playlists
+                    .retain(|playlist| playlist.id != playlist_id);
+                if self.music_library.playlists.len() == before {
+                    vec![operation_error(request, operation, playlist_id, &[])]
+                } else {
+                    vec![operation_ok(operation, playlist_id, &[])]
+                }
+            }
+            // Delete songs from All songs: remove them from the watch's library.
+            4 if playlist_id == 0 => {
+                let known = music_ids.iter().all(|id| {
+                    self.music_library
+                        .tracks
+                        .iter()
+                        .any(|track| track.index == *id)
+                });
+                if !known {
+                    return vec![operation_error(request, operation, playlist_id, &music_ids)];
+                }
+                self.music_library
+                    .tracks
+                    .retain(|track| !music_ids.contains(&track.index));
+                self.music_library.current_music_count =
+                    u16::try_from(self.music_library.tracks.len()).unwrap_or(u16::MAX);
+                if self.music_library.tracks.is_empty() {
+                    self.music_library.frame_count = 0;
+                }
+                vec![operation_ok(operation, playlist_id, &music_ids)]
+            }
+            _ => vec![operation_error(request, operation, playlist_id, &music_ids)],
+        }
+    }
+}
+
+/// A successful `25/08` echo: `7f` first, then the operation, playlist id and ids.
+fn operation_ok(operation: u8, playlist_id: u16, music_ids: &[u16]) -> Message {
+    let mut fields = vec![
+        TlvField::new(0x7f, be32(RESULT_OK)),
+        TlvField::new(0x01, vec![operation]),
+        TlvField::new(0x02, be16(playlist_id).to_vec()),
+    ];
+    if !music_ids.is_empty() {
+        let mut bytes = Vec::with_capacity(music_ids.len() * 2);
+        for id in music_ids {
+            bytes.extend_from_slice(&be16(*id));
+        }
+        fields.push(TlvField::new(0x04, bytes));
+    }
+    Message::new(0x25, 0x08, Tlv::encode(&fields))
+}
+
+/// A refused `25/08`: the generic "no data" code, with the request echoed for the client's error.
+fn operation_error(
+    request: &Message,
+    operation: u8,
+    playlist_id: u16,
+    music_ids: &[u16],
+) -> Message {
+    let mut fields = vec![
+        TlvField::new(0x7f, be32(RESULT_NO_DATA)),
+        TlvField::new(0x01, vec![operation]),
+        TlvField::new(0x02, be16(playlist_id).to_vec()),
+    ];
+    if !music_ids.is_empty() {
+        let mut bytes = Vec::with_capacity(music_ids.len() * 2);
+        for id in music_ids {
+            bytes.extend_from_slice(&be16(*id));
+        }
+        fields.push(TlvField::new(0x04, bytes));
+    }
+    Message::new(request.service, request.command, Tlv::encode(&fields))
 }
 
 /// `03/02`: the contact capacity. Only reachable when the watch advertises `0x03`.
@@ -1301,5 +1420,165 @@ mod tests {
         let tlv = Tlv::parse(&first_chunk[0].payload).expect("next chunk request");
         assert_eq!(tlv.first(0x02), Some(4_u32.to_be_bytes().as_slice()));
         assert_eq!(tlv.first(0x03), Some(16_u32.to_be_bytes().as_slice()));
+    }
+
+    #[test]
+    fn deleting_songs_from_all_songs_updates_the_virtual_library() {
+        let dataset = Arc::new(SimDataset::generate(
+            SimConfig::default().seed,
+            SimConfig::default().now,
+        ));
+        let library = MusicLibraryModel {
+            frame_count: 1,
+            current_music_count: 2,
+            tracks: vec![
+                MusicTrackModel {
+                    index: 1,
+                    title: "One".to_owned(),
+                    artist: "Artist".to_owned(),
+                    file: "one.mp3".to_owned(),
+                },
+                MusicTrackModel {
+                    index: 7,
+                    title: "Seven".to_owned(),
+                    artist: "Artist".to_owned(),
+                    file: "seven.mp3".to_owned(),
+                },
+            ],
+            playlists: vec![MusicPlaylistModel {
+                id: 2,
+                name: "Morning".to_owned(),
+                frame_count: 2,
+            }],
+        };
+        let mut responder = OtherResponder::new(dataset).with_music_library(library);
+        let mut context = sim_context();
+
+        let delete = request(
+            0x25,
+            0x08,
+            vec![
+                TlvField::new(0x01, vec![0x04]),
+                TlvField::new(0x02, 0_u16.to_be_bytes().to_vec()),
+                TlvField::new(0x04, vec![0x00, 0x01]),
+            ],
+        );
+        let replies = responder.handle(&delete, &mut context).expect("operation");
+        assert_eq!(replies.len(), 1);
+        assert_eq!((replies[0].service, replies[0].command), (0x25, 0x08));
+        let reply = Tlv::parse(&replies[0].payload).expect("reply TLV");
+        assert_eq!(
+            reply.first(0x7f),
+            Some(RESULT_OK.to_be_bytes().as_slice()),
+            "the documented success code"
+        );
+        assert_eq!(reply.first(0x01), Some([0x04].as_slice()));
+        // The watch now reports one track, and a later read sees the removal.
+        assert_eq!(responder.music_library.tracks.len(), 1);
+        assert_eq!(responder.music_library.tracks[0].index, 7);
+        assert_eq!(responder.music_library.current_music_count, 1);
+        // An unknown id is refused, and nothing else is removed.
+        let unknown = request(
+            0x25,
+            0x08,
+            vec![
+                TlvField::new(0x01, vec![0x04]),
+                TlvField::new(0x02, 0_u16.to_be_bytes().to_vec()),
+                TlvField::new(0x04, vec![0x00, 0x63]),
+            ],
+        );
+        let replies = responder.handle(&unknown, &mut context).expect("operation");
+        let reply = Tlv::parse(&replies[0].payload).expect("reply TLV");
+        assert_eq!(
+            reply.first(0x7f),
+            Some(RESULT_NO_DATA.to_be_bytes().as_slice())
+        );
+        assert_eq!(responder.music_library.tracks.len(), 1);
+    }
+
+    #[test]
+    fn deleting_a_playlist_keeps_its_songs_and_refuses_id_zero() {
+        let dataset = Arc::new(SimDataset::generate(
+            SimConfig::default().seed,
+            SimConfig::default().now,
+        ));
+        let library = MusicLibraryModel {
+            frame_count: 1,
+            current_music_count: 1,
+            tracks: vec![MusicTrackModel {
+                index: 1,
+                title: "One".to_owned(),
+                artist: "Artist".to_owned(),
+                file: "one.mp3".to_owned(),
+            }],
+            playlists: vec![MusicPlaylistModel {
+                id: 2,
+                name: "Morning".to_owned(),
+                frame_count: 1,
+            }],
+        };
+        let mut responder = OtherResponder::new(dataset).with_music_library(library);
+        let mut context = sim_context();
+
+        let delete = request(
+            0x25,
+            0x08,
+            vec![
+                TlvField::new(0x01, vec![0x01]),
+                TlvField::new(0x02, 0x0002_u16.to_be_bytes().to_vec()),
+            ],
+        );
+        let replies = responder.handle(&delete, &mut context).expect("operation");
+        let reply = Tlv::parse(&replies[0].payload).expect("reply TLV");
+        assert_eq!(reply.first(0x7f), Some(RESULT_OK.to_be_bytes().as_slice()));
+        assert_eq!(reply.first(0x02), Some([0x00, 0x02].as_slice()));
+        assert!(responder.music_library.playlists.is_empty());
+        assert_eq!(
+            responder.music_library.tracks.len(),
+            1,
+            "deleting a playlist keeps its songs"
+        );
+
+        // Playlist id 0 is All songs and cannot be deleted as a playlist.
+        let zero = request(
+            0x25,
+            0x08,
+            vec![
+                TlvField::new(0x01, vec![0x01]),
+                TlvField::new(0x02, 0_u16.to_be_bytes().to_vec()),
+            ],
+        );
+        let replies = responder.handle(&zero, &mut context).expect("operation");
+        let reply = Tlv::parse(&replies[0].payload).expect("reply TLV");
+        assert_eq!(
+            reply.first(0x7f),
+            Some(RESULT_NO_DATA.to_be_bytes().as_slice())
+        );
+    }
+
+    #[test]
+    fn a_music_operation_this_build_does_not_send_is_refused() {
+        let dataset = Arc::new(SimDataset::generate(
+            SimConfig::default().seed,
+            SimConfig::default().now,
+        ));
+        let mut responder = OtherResponder::new(dataset);
+        let mut context = sim_context();
+        // Operation 2 (rename) is documented but not part of this build.
+        let rename = request(
+            0x25,
+            0x08,
+            vec![
+                TlvField::new(0x01, vec![0x02]),
+                TlvField::new(0x02, 0x0001_u16.to_be_bytes().to_vec()),
+                TlvField::new(0x03, b"New name".to_vec()),
+            ],
+        );
+        let replies = responder.handle(&rename, &mut context).expect("operation");
+        let reply = Tlv::parse(&replies[0].payload).expect("reply TLV");
+        assert_eq!(
+            reply.first(0x7f),
+            Some(RESULT_NO_DATA.to_be_bytes().as_slice())
+        );
     }
 }

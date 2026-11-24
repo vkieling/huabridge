@@ -84,7 +84,7 @@ export default function UploadDialog({
             </p>
             {syncBusy ? (
               <div className="notice notice-warning" role="status">
-                <div>A sync is running. Wait for it to finish before uploading.</div>
+                <div>Another watch operation is running. Wait for it to finish before uploading.</div>
               </div>
             ) : null}
             <div className="inline">

@@ -3,7 +3,8 @@
 This directory documents every data area the CLI can read, the protocol bytes involved, and how
 the results are stored. Everything here is read-only with respect to health records: the only
 writes are the protocol acknowledgements the watch requires (see [files.md](files.md) and
-[p2p.md](p2p.md)).
+[p2p.md](p2p.md)) and the two explicit music writes, one upload and one delete, described in
+[music-upload.md](music-upload.md) and [other.md](other.md).
 
 The implementation lives in `crates/huawei-proto/src/codec` and
 `crates/huawei-session/src/areas`. The table keeps the retired Swift readers those ports came
@@ -104,7 +105,9 @@ and the parsers. Not ported:
 - sleep analysis from `sleep_data.bin` PPG/ACC streams (Gadgetbridge leaves it as a FIXME).
 
 Music upload is implemented separately from `fetch`, behind `Intent::UploadMusic`; its wire
-sequence and its open points are in [music-upload.md](music-upload.md).
+sequence and its open points are in [music-upload.md](music-upload.md). Music deletion is the
+separate `Intent::MusicManage` write over `25/08`; its layout and the live open points are in
+[other.md](other.md), "Music operations".
 
 ## Privacy
 

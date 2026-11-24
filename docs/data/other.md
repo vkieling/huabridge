@@ -1,6 +1,8 @@
 # Alarms, watchfaces, apps, music, contacts, DataSync config
 
-Read-only requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written.
+Read requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written. The one
+write in this page is the music delete (`25/08`), a separate intent
+([`Music operations`](#music-operations--2508)).
 
 ## Alarms — `08`
 
@@ -54,6 +56,63 @@ This is the music stored **on the watch**, not the phone's library or playback s
 - `25/06`: playlists `81 { 82 { 03 id, 04 name, 05 frameCount } }`. Playlist membership
   (`25/07`) is not fetched: Gadgetbridge syncs it for transfer, not for reading.
 
+### Music operations — `25/08`
+
+`25/08` is `MusicControl.MusicOperation`, the command behind Gadgetbridge's music-manager
+actions. Only the two delete operations are implemented here; create (`0`), rename (`2`) and
+add-to-playlist (`3`) stay unsent.
+
+Request (Gadgetbridge `MusicControl.MusicOperation.Request`, `MusicControl.java:425-446`):
+
+```
+01  <operation>            u8
+02  <playlist id>          u16 BE, operations 1–4 (0 = All songs)
+03  <playlist name>        UTF-8, operations 0 and 2 only
+04  <music ids>            consecutive u16 BE, operations 3 and 4 only
+```
+
+The music id is the `25/05` tag `04` track index: Gadgetbridge builds
+`GBDeviceMusic(index, …)` from it (`MusicList.Response.parseTlv`) and sends `getId()` back in tag
+`04` (`MusicManagerActivity.deleteMusicFromDevice`); it is not the row's position. The playlist id
+is `25/06` tag `03`.
+
+| Operation | Meaning | Tags | What it does |
+|---|---|---|---|
+| `1` | delete playlist | `01`, `02` | Removes the playlist only; its songs stay on the watch |
+| `4` | delete songs | `01`, `02`, `04` | With playlist `0` (Gadgetbridge's local "All songs", `initPlaylists`) removes them from the watch |
+
+Reply (`MusicControl.MusicOperation.Response`, `MusicControl.java:448-501`): `7f` result code,
+`01` operation, `02` playlist id, `03` playlist name, `04` music ids as consecutive big-endian
+`u16`. The success code is `0x000186A0` (100000), the one
+`HuaweiMusicManager.onMusicOperationResponse` compares before it updates Gadgetbridge's local list
+(operation `1` removes the playlist from `playlists`; operation `4` with id `0` removes the tracks
+from `allMusic` and `musicList`).
+
+Sources, all under `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
+
+| What | File and method |
+|---|---|
+| Request and reply tags | `devices/huawei/packets/MusicControl.java`, `MusicControl.MusicOperation` |
+| The operation ids the UI sends | `activities/musicmanager/MusicManagerActivity.java`, `deletePlaylistFromDevice` (1) and `deleteMusicFromDevice` (4) |
+| Request class | `service/devices/huawei/requests/SendMusicOperation.java` |
+| Success handling and local update | `service/devices/huawei/HuaweiMusicManager.java`, `onMusicOperationResponse`; `deviceevents/GBDeviceMusicUpdate.java`; `MusicManagerActivity.musicOperationResponse` |
+| The "All songs" pseudo-playlist | `MusicManagerActivity.initPlaylists` (`id = 0`) |
+
+Only All-songs deletion is offered: the reader never fetches playlist membership (`25/07`), so the
+screen cannot show which songs a non-zero playlist contains. Deleting a playlist keeps its songs,
+which is what Gadgetbridge's operation `1` and its local update do.
+
+The command is capability-gated on the music service advertising `25/08`
+(`capabilities.supports_command(0x25, 0x08)`), and refused as unsupported otherwise. Gadgetbridge's
+2024 `commandsPerService` table asks the watch only about `25/02`, `25/04` and `25/0e`, which is why
+this port appends `25/08` to the `01/03` query for service `0x25`
+(`codec::capabilities::known_commands`); appending leaves the existing bitmap positions unchanged.
+**The Fit 4's answer to that extra query bit has not been verified.** Until a live trace shows it,
+treat live delete as unavailable; the simulator advertises it so demo mode and tests work. The
+delete path itself is also **NOT YET VERIFIED** on the Fit 4: the success code, the effect on the
+watch's list and the on-watch Music app after a delete are all unobserved. No retry is attempted; a
+refusal stops the batch.
+
 In the desktop app, music is one of the standard sync areas, so the top bar's `Sync now` and the
 first sync after pairing read it along with device, activity, sleep, workouts and files. Asking for
 a scoped sync still reads only the areas named (for example `music` alone); the Music screen itself
@@ -66,16 +125,18 @@ asking for another sync, and a local query reload failure is kept distinct from 
 Only a successful music run may call the watch empty; a cache with no recorded successful run is
 "no tracks in this snapshot". When `frameCount` exceeds the page cap (250 with expanded bit 122,
 otherwise 2000), the list is a prefix and the view-model marks it `incomplete`, which the screen
-calls "showing part of the library". An upload does not open a second connection to re-read the
-list: the screen says the list predates the file until a later successful music read and points to
-the global `Sync now`. That upload marker is
+calls "showing part of the library". Neither an upload nor a delete opens a second connection to
+re-read the list: the screen says the list predates the file until a later successful music read
+and points to the global `Sync now`. After a delete the screen removes the acknowledged rows from
+its cached snapshot locally and keeps the same "changed after the last read" marker, so the next
+`Sync now` is the authoritative read. That marker is
 kept in the webview module's memory for this app session, keyed by the mode and watch (the demo
 workspace in demo mode): it survives ordinary screen navigation but not a reload, and nothing about
 the watch is written to persistent browser storage. It is cleared only by a later successful music
-read with evidence strictly after the upload; an old successful status row is never enough.
+read with evidence strictly after the write; an old successful status row is never enough.
 
-The write path (one uploaded file, `28/02`–`28/08` and `25/09`) is in
-[music-upload.md](music-upload.md).
+The write paths are one uploaded file (`28/02`–`28/08` and `25/09`, in
+[music-upload.md](music-upload.md)) and deletion (`25/08`, above).
 
 ## Contacts — `03`
 

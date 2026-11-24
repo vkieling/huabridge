@@ -153,6 +153,25 @@ export const commands = {
 	 *  upload's own failure.
 	 */
 	uploadMusic: (fileName: string, data: number[], title: string | null, artist: string | null, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_music", { fileName, data, title, artist, confirmed }, options),
+	/**
+	 *  Deletes the selected songs and playlists from the watch, or from the simulator in demo mode.
+	 *
+	 *  A real watch needs `confirmed` from the screen's "This deletes from your watch" dialog. Demo
+	 *  mode targets the in-process simulator and needs no confirmation. The selection is checked
+	 *  against the cached music snapshot before anything opens: a missing, failed or partial read can
+	 *  never be deleted against. One session with `Intent::MusicManage` sends every operation, and the
+	 *  link is closed afterwards; nothing re-reads the watch, so the screen removes the acknowledged
+	 *  rows locally and the next `Sync now` is the authoritative read.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::MusicDeleteConfirmationRequired`] for an unconfirmed live delete, the operation
+	 *  errors of the watch's slot ([`CommandError::SyncAlreadyRunning`],
+	 *  [`CommandError::UploadAlreadyRunning`], [`CommandError::MusicDeleteAlreadyRunning`]),
+	 *  [`CommandError::UnknownDevice`] when no watch is selected, [`CommandError::MusicDelete`] for an
+	 *  unusable selection, a session error, or the delete's own failure.
+	 */
+	deleteMusic: (trackIds: number[], playlistIds: number[], confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicDeleteResult>("delete_music", { trackIds, playlistIds, confirmed }, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -296,46 +315,52 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The credential file could not be opened. */
-({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
 "ConfirmationRequired" |
 /**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
 "UploadConfirmationRequired" |
 /**  The music upload failed. */
-({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never } |
+/**  Deleting music from a real watch needs the explicit confirmation the dialog provides. */
+"MusicDeleteConfirmationRequired" |
+/**  The music delete failed or its selection is unusable. */
+({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
 "SyncAlreadyRunning" |
 /**  A music upload is already running. */
 "UploadAlreadyRunning" |
+/**  A music delete is already running. */
+"MusicDeleteAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -639,6 +664,22 @@ export type LastSyncStatus = {
 	unreachable?: boolean,
 };
 
+/**
+ *  What one successful music delete did.
+ *
+ *  The screen uses the acknowledged ids to remove exactly those rows from its cached list; the
+ *  watch is not re-read on a second connection (`docs/desktop-music-sources.md`, "On watch
+ *  management").
+ */
+export type MusicDeleteResult = {
+	/**  Music ids the watch acknowledged (from `25/05` tag `04`). */
+	trackIds: number[],
+	/**  Playlist ids the watch acknowledged (from `25/06` tag `03`). */
+	playlistIds: number[],
+	/**  Time from the first request to the last reply. */
+	elapsedMs: number,
+};
+
 /**  Everything the Music screen prints. */
 export type MusicLibrary = {
 	/**  Stored tracks. */
@@ -681,7 +722,13 @@ export type MusicStorage = {
 
 /**  One track stored on the watch. */
 export type MusicTrackInfo = {
-	/**  Index the watch assigned the track. */
+	/**
+	 *  Index the watch assigned the track.
+	 *
+	 *  This is also the music id a delete sends: Gadgetbridge builds `GBDeviceMusic(index, …)` from
+	 *  the `25/05` tag `04` value and sends `getId()` in `25/08` tag `04`
+	 *  (`MusicManagerActivity.deleteMusicFromDevice`). A track without one cannot be deleted.
+	 */
 	index: number | null,
 	/**  Title. */
 	title: string,
@@ -789,6 +836,12 @@ export type PairingStatus =
 
 /**  One playlist. */
 export type PlaylistInfo = {
+	/**
+	 *  Playlist id from `25/06` tag `03`, the value `25/08` operation `1` deletes.
+	 *
+	 *  Absent when the watch sent no id; such a playlist cannot be deleted.
+	 */
+	id: number | null,
 	/**  Playlist name. */
 	name: string,
 	/**  Track count. */

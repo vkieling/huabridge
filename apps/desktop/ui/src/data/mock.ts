@@ -37,6 +37,7 @@ import type {
   IsoInstant,
   MetricId,
   MusicLibrary,
+  MusicDeleteRequest,
   MusicUploadProgress,
   MusicUploadRequest,
   PairOutcome,
@@ -633,8 +634,8 @@ const MUSIC: MusicLibrary = {
     { index: 3, title: "Northbound", artist: "Field Notes", file: "northbound.mp3" },
   ],
   playlists: [
-    { name: "Morning", tracks: 2 },
-    { name: "Long run", tracks: 3 },
+    { id: 1, name: "Morning", tracks: 2 },
+    { id: 2, name: "Long run", tracks: 3 },
   ],
   formats: ["mp3", "wav", "aac", "sbc"],
   maxTracks: 200,
@@ -642,6 +643,13 @@ const MUSIC: MusicLibrary = {
   frameCount: 4,
   synced: true,
   readAt: MOCK_NOW,
+};
+
+/** The mock's mutable copy, so `?mock=normal` demonstrates a delete like the app does. */
+let mockMusic: MusicLibrary = {
+  ...MUSIC,
+  tracks: MUSIC.tracks.map((track) => ({ ...track })),
+  playlists: MUSIC.playlists.map((playlist) => ({ ...playlist })),
 };
 
 const DEVICE: DeviceInfo = {
@@ -761,6 +769,7 @@ const SYNC_LOG: SyncRun[] = [
       { area: "activity", state: "done", records: 146 },
       { area: "sleep", state: "done", records: 1 },
       { area: "workouts", state: "done", records: 1 },
+      { area: "music", state: "done", records: 4 },
       { area: "files", state: "done", records: 163 },
       { area: "p2p", state: "done", records: 0 },
     ]),
@@ -1416,7 +1425,35 @@ export const mockSource: DataSource = {
         readAt: MOCK_NOW,
       };
     }
-    return MUSIC;
+    return {
+      ...mockMusic,
+      tracks: mockMusic.tracks.map((track) => ({ ...track })),
+      playlists: mockMusic.playlists.map((playlist) => ({ ...playlist })),
+    };
+  },
+
+  async deleteMusic(request: MusicDeleteRequest) {
+    await latency();
+    failIfAsked("The music delete");
+    const trackIds = new Set(request.trackIds);
+    const playlistIds = new Set(request.playlistIds);
+    const tracks = mockMusic.tracks.filter(
+      (track) => track.index === null || !trackIds.has(track.index),
+    );
+    const playlists = mockMusic.playlists.filter(
+      (playlist) => playlist.id === null || !playlistIds.has(playlist.id),
+    );
+    mockMusic = {
+      ...mockMusic,
+      tracks,
+      playlists,
+      frameCount: tracks.length,
+    };
+    return {
+      trackIds: [...trackIds],
+      playlistIds: [...playlistIds],
+      elapsedMs: 420,
+    };
   },
 
   async uploadMusic(request: MusicUploadRequest, onProgress: (progress: MusicUploadProgress) => void) {

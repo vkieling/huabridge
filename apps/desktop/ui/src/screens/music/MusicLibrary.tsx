@@ -1,20 +1,85 @@
 /**
- * The "On watch" tab: what the watch says it stores.
+ * The "On watch" tab: what the watch says it stores, and the way to delete from it.
  *
  * This is the original Music screen body without the page header and the upload panel. It keeps every
  * honest state: a not-yet-read library, a skipped area, a local reload failure and a failed watch
  * read each have their own copy, and only a successful read may call the watch empty.
+ *
+ * Deleting is a write, so selection is disabled unless the snapshot came from a successful read and
+ * is complete: a partial or stale list must never be the basis of a delete. The confirmation
+ * dialog is the only place `confirmed` becomes true, one command sends every checked song and
+ * playlist, and the screen removes the acknowledged rows from the cached list afterwards without
+ * opening a second connection (`docs/desktop-music-sources.md`, "On watch management").
  */
 
+import { useEffect, useRef, useState } from "react";
+
+import { useAppActions } from "../../app-context";
+import { StalePairingNotice } from "../../components/StalePairingNotice";
 import { EmptyState, Panel, Pill, Stat } from "../../components/ui";
+import { dataSource, errorMessage } from "../../data";
 import { formatFixed, formatInt } from "../../data/format";
-import type { MusicLibrary } from "../../data/types";
+import type {
+  MusicDeleteResult,
+  MusicLibrary,
+  MusicPlaylistInfo,
+  MusicTrackInfo,
+} from "../../data/types";
+import { setMusicManageBusy } from "../../lib/music-manage";
+import { isStalePairingMessage } from "../../lib/stale-pairing";
+import MusicDeleteDialog from "./MusicDeleteDialog";
 
 /** Free space in MB (the `25/04` tag `02` unit) as a short `4.1 GB` or `820 MB` label. */
 export function formatSpace(megabytes: number | null): string {
   if (megabytes === null) return "Not reported";
   if (megabytes < 1_024) return `${formatInt(megabytes)} MB`;
   return `${formatFixed(megabytes / 1_024, 1)} GB`;
+}
+
+/** A checkbox that can render the mixed state of a partial table selection. */
+function SelectAllCheckbox({
+  checked,
+  indeterminate,
+  disabled,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  disabled: boolean;
+  label: string;
+  onChange: (checked: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current !== null) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      className="row-check"
+      checked={checked}
+      disabled={disabled}
+      aria-label={label}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  );
+}
+
+/** Adds or removes one id, preserving the list's order. */
+function toggleId(ids: number[], id: number, checked: boolean): number[] {
+  if (checked) return ids.includes(id) ? ids : [...ids, id];
+  return ids.filter((current) => current !== id);
+}
+
+/** The selectable rows: a track without a watch id cannot be addressed by a delete. */
+function selectableTracks(library: MusicLibrary): MusicTrackInfo[] {
+  return library.tracks.filter((track) => track.index !== null);
+}
+
+function selectablePlaylists(library: MusicLibrary): MusicPlaylistInfo[] {
+  return library.playlists.filter((playlist) => playlist.id !== null);
 }
 
 export default function MusicLibrary({
@@ -25,7 +90,9 @@ export default function MusicLibrary({
   lastReadMessage,
   lastReadOk,
   incomplete,
-  uploadUnreflected,
+  staleKind,
+  demoOn,
+  onDeleted,
 }: {
   library: MusicLibrary;
   watchReadSkipped: boolean;
@@ -34,9 +101,43 @@ export default function MusicLibrary({
   lastReadMessage: string | null;
   lastReadOk: boolean;
   incomplete: boolean;
-  uploadUnreflected: boolean;
+  /** Why the snapshot is newer than the last read: a local upload or a local delete. */
+  staleKind: "upload" | "delete" | null;
+  demoOn: boolean;
+  /** Removes the acknowledged rows from the screen's cached snapshot and marks it changed. */
+  onDeleted: (result: MusicDeleteResult) => void;
 }) {
+  const { syncBusy, uploadBusy, manageBusy } = useAppActions();
+  const [selectedTrackIds, setSelectedTrackIds] = useState<number[]>([]);
+  const [selectedPlaylistIds, setSelectedPlaylistIds] = useState<number[]>([]);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
   const trackCount = library.tracks.length;
+  const uploadUnreflected = staleKind === "upload";
+  const deleteUnreflected = staleKind === "delete";
+  const tracks = selectableTracks(library);
+  const playlists = selectablePlaylists(library);
+  // A row that disappeared from a newer snapshot drops out of the effective selection; the raw
+  // arrays are harmless and are cleared after a delete.
+  const activeTrackIds = selectedTrackIds.filter((id) =>
+    tracks.some((track) => track.index === id),
+  );
+  const activePlaylistIds = selectedPlaylistIds.filter((id) =>
+    playlists.some((playlist) => playlist.id === id),
+  );
+  const selectionCount = activeTrackIds.length + activePlaylistIds.length;
+  const busy = deleting || manageBusy || syncBusy || uploadBusy;
+  // A failed or partial read cannot be the basis of a delete: the user would act on a list that is
+  // not the watch's whole library.
+  const selectionAvailable = lastReadOk && !incomplete && !watchReadSkipped && !localReadError;
+
+  const selectedTracks = tracks.filter((track) => activeTrackIds.includes(track.index ?? -1));
+  const selectedPlaylists = playlists.filter((playlist) =>
+    activePlaylistIds.includes(playlist.id ?? -1),
+  );
 
   if (!library.synced) {
     return (
@@ -73,6 +174,47 @@ export default function MusicLibrary({
     );
   }
 
+  async function confirmDelete() {
+    if (selectionCount === 0) return;
+    setDeleting(true);
+    setMusicManageBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await dataSource.deleteMusic({
+        trackIds: activeTrackIds,
+        playlistIds: activePlaylistIds,
+        confirmed: true,
+      });
+      onDeleted(result);
+      setSelectedTrackIds([]);
+      setSelectedPlaylistIds([]);
+      setDialogOpen(false);
+      const songs = result.trackIds.length;
+      const lists = result.playlistIds.length;
+      const parts = [
+        songs === 0 ? null : `${formatInt(songs)} ${songs === 1 ? "song" : "songs"}`,
+        lists === 0 ? null : `${formatInt(lists)} ${lists === 1 ? "playlist" : "playlists"}`,
+      ].filter((part): part is string => part !== null);
+      setNotice(
+        `Deleted ${parts.join(" and ")} from the watch. This list was updated locally; use Sync now to read the watch again.`,
+      );
+    } catch (failure) {
+      // The list stays as it was: the next successful read is the authority on what changed.
+      setError(errorMessage(failure));
+    } finally {
+      setDeleting(false);
+      setMusicManageBusy(false);
+    }
+  }
+
+  const allTracksSelected =
+    tracks.length > 0 && tracks.every((track) => selectedTrackIds.includes(track.index ?? -1));
+  const allPlaylistsSelected =
+    playlists.length > 0 &&
+    playlists.every((playlist) => selectedPlaylistIds.includes(playlist.id ?? -1));
+  const stalePairing = error !== null && isStalePairingMessage(error);
+
   return (
     <>
       <div className="section">
@@ -107,19 +249,59 @@ export default function MusicLibrary({
             </div>
           </Panel>
 
-          <Panel title="Playlists" note={`${formatInt(library.playlists.length)} reported`}>
+          <Panel
+            title="Playlists"
+            note={`${formatInt(library.playlists.length)} reported`}
+            actions={
+              playlists.length > 0 ? (
+                <SelectAllCheckbox
+                  checked={allPlaylistsSelected}
+                  indeterminate={selectedPlaylistIds.length > 0 && !allPlaylistsSelected}
+                  disabled={!selectionAvailable}
+                  label="Select all playlists"
+                  onChange={(checked) =>
+                    setSelectedPlaylistIds(
+                      checked ? playlists.map((playlist) => playlist.id ?? -1) : [],
+                    )
+                  }
+                />
+              ) : null
+            }
+          >
             {library.playlists.length === 0 ? (
               <EmptyState title="No playlists">The watch reports no stored playlist.</EmptyState>
             ) : (
               <div className="stack-sm">
-                {library.playlists.map((playlist, index) => (
-                  <div className="spread" key={`${playlist.name}-${index}`}>
-                    <span className="list-title">{playlist.name}</span>
-                    <span className="small muted">
-                      {formatInt(playlist.tracks)} {playlist.tracks === 1 ? "track" : "tracks"}
-                    </span>
-                  </div>
-                ))}
+                {library.playlists.map((playlist, index) => {
+                  const id = playlist.id;
+                  return (
+                    <label
+                      className="spread music-select-row"
+                      key={`${playlist.name}-${id ?? index}`}
+                    >
+                      <span className="inline">
+                        <input
+                          type="checkbox"
+                          className="row-check"
+                          checked={id !== null && selectedPlaylistIds.includes(id)}
+                          disabled={!selectionAvailable || id === null}
+                          aria-label={`Select playlist ${playlist.name}`}
+                          onChange={(event) => {
+                            if (id === null) return;
+                            setSelectedPlaylistIds((current) =>
+                              toggleId(current, id, event.target.checked),
+                            );
+                          }}
+                        />
+                        <span className="list-title">{playlist.name}</span>
+                      </span>
+                      <span className="small muted">
+                        {formatInt(playlist.tracks)} {playlist.tracks === 1 ? "track" : "tracks"}
+                        {id === null ? " · no id, cannot be deleted" : ""}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             )}
           </Panel>
@@ -127,7 +309,78 @@ export default function MusicLibrary({
       </div>
 
       <div className="section">
-        <Panel title="Tracks" note="Titles and file names exactly as the watch reports them.">
+        <div className="spread music-selection-bar">
+          <div className="inline">
+            <span className="small muted" role="status" aria-live="polite">
+              {deleting
+                ? `Deleting ${formatInt(selectionCount)} ${selectionCount === 1 ? "item" : "items"}…`
+                : selectionCount === 0
+                  ? "Select tracks or playlists to delete."
+                  : `${formatInt(selectionCount)} selected`}
+            </span>
+            {!selectionAvailable ? (
+              <span className="small muted">
+                Selection is unavailable until the watch's music list has been read successfully.
+              </span>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setDialogOpen(true);
+            }}
+            disabled={selectionCount === 0 || busy || !selectionAvailable}
+          >
+            Delete selected…
+          </button>
+        </div>
+        {notice !== null ? (
+          <div className="notice notice-accent" role="status" style={{ marginTop: 8 }}>
+            <div>{notice}</div>
+          </div>
+        ) : null}
+        {error !== null ? (
+          stalePairing ? (
+            <div style={{ marginTop: 8 }}>
+              <StalePairingNotice />
+            </div>
+          ) : (
+            <div className="notice notice-warning" role="alert" style={{ marginTop: 8 }}>
+              <div>{error}</div>
+            </div>
+          )
+        ) : null}
+        {deleteUnreflected && notice === null ? (
+          <div className="notice notice-warning" role="status" style={{ marginTop: 8 }}>
+            <div>
+              This list reflects your last delete locally. Use Sync now in the top bar to read the
+              watch again; nothing was opened after the delete.
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="section">
+        <Panel
+          title="Tracks"
+          note="Titles and file names exactly as the watch reports them."
+          actions={
+            tracks.length > 0 ? (
+              <SelectAllCheckbox
+                checked={allTracksSelected}
+                indeterminate={selectedTrackIds.length > 0 && !allTracksSelected}
+                disabled={!selectionAvailable}
+                label="Select all tracks"
+                onChange={(checked) =>
+                  setSelectedTrackIds(checked ? tracks.map((track) => track.index ?? -1) : [])
+                }
+              />
+            ) : null
+          }
+        >
           {uploadUnreflected && trackCount > 0 ? (
             <div className="notice notice-warning" role="status" style={{ marginBottom: 12 }}>
               <div>
@@ -174,6 +427,9 @@ export default function MusicLibrary({
                 <caption className="sr-only">Stored tracks</caption>
                 <thead>
                   <tr>
+                    <th scope="col" className="check">
+                      <span className="sr-only">Select</span>
+                    </th>
                     <th scope="col" className="num">
                       #
                     </th>
@@ -185,20 +441,50 @@ export default function MusicLibrary({
                   </tr>
                 </thead>
                 <tbody>
-                  {library.tracks.map((track, index) => (
-                    <tr key={`${track.file}-${index}`}>
-                      <td className="num">{track.index ?? index + 1}</td>
-                      <td className="identity">{track.title || "Untitled"}</td>
-                      <td className="muted">{track.artist || "Unknown artist"}</td>
-                      <td className="grow mono">{track.file || "—"}</td>
-                    </tr>
-                  ))}
+                  {library.tracks.map((track, index) => {
+                    const id = track.index;
+                    return (
+                      <tr key={`${track.file}-${index}`}>
+                        <td className="check">
+                          <input
+                            type="checkbox"
+                            className="row-check"
+                            checked={id !== null && selectedTrackIds.includes(id)}
+                            disabled={!selectionAvailable || id === null}
+                            aria-label={`Select track ${track.title || track.file || index + 1}`}
+                            onChange={(event) => {
+                              if (id === null) return;
+                              setSelectedTrackIds((current) =>
+                                toggleId(current, id, event.target.checked),
+                              );
+                            }}
+                          />
+                        </td>
+                        <td className="num">{track.index ?? index + 1}</td>
+                        <td className="identity">{track.title || "Untitled"}</td>
+                        <td className="muted">{track.artist || "Unknown artist"}</td>
+                        <td className="grow mono">{track.file || "—"}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </Panel>
       </div>
+
+      <MusicDeleteDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        tracks={selectedTracks}
+        playlists={selectedPlaylists}
+        demoOn={demoOn}
+        busy={deleting}
+        error={error}
+        stalePairing={stalePairing}
+        onConfirm={() => void confirmDelete()}
+      />
     </>
   );
 }
