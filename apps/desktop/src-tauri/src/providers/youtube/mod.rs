@@ -47,8 +47,10 @@ pub use types::{
     YoutubePlaylistContext, YoutubePlaylistItem, YoutubeSourceKind, YoutubeToolStatus,
 };
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use crate::dto::{MusicLibrary, MusicUploadResult};
 use crate::error::CommandError;
@@ -189,7 +191,28 @@ impl Youtube {
         self.require_notice()?;
         let tools = tools::detect();
         require_tools(&tools)?;
-        runner::resolve_playlist(&tools, &reference).await
+        let mut playlist = runner::resolve_playlist(&tools, &reference, &self.cache_root).await?;
+        self.annotate_in_library(&mut playlist);
+        Ok(playlist)
+    }
+
+    /// Marks the rows already present in the local library.
+    ///
+    /// `inLibrary` is display data, so a library that cannot be read leaves every row false
+    /// instead of failing a network read. The manifest is the source of truth once a download has
+    /// gone through [`library::manifest::add_track`].
+    fn annotate_in_library(&self, playlist: &mut YoutubePlaylist) {
+        let Ok(summary) = library::manifest::load(&self.library) else {
+            return;
+        };
+        let ids: HashSet<&str> = summary
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect();
+        for item in &mut playlist.items {
+            item.in_library = ids.contains(item.video_id.as_str());
+        }
     }
 
     /// Downloads the checked videos one at a time, emitting progress for each.
@@ -215,7 +238,7 @@ impl Youtube {
             ));
         }
         if self.demo {
-            return Err(YoutubeError::NotImplemented);
+            return self.demo_download(request, downloads, on_progress);
         }
         self.require_notice()?;
         let tools = tools::detect();
@@ -230,17 +253,13 @@ impl Youtube {
                 .as_ref()
                 .map(|playlist| playlist.title.clone()),
         };
+        let started = Instant::now();
         let mut items = Vec::with_capacity(request.video_ids.len());
         let mut cancelled = false;
         for video_id in &request.video_ids {
             if downloads.is_cancelled() {
                 cancelled = true;
-                items.push(YoutubeDownloadItem {
-                    video_id: video_id.clone(),
-                    ok: false,
-                    track: None,
-                    error: Some("The download was cancelled.".to_owned()),
-                });
+                items.push(cancelled_item(video_id));
                 continue;
             }
             match runner::download_track(
@@ -254,15 +273,12 @@ impl Youtube {
             )
             .await
             {
-                Ok(track) => {
-                    library::manifest::insert(&self.library, track.clone())?;
-                    items.push(YoutubeDownloadItem {
-                        video_id: video_id.clone(),
-                        ok: true,
-                        track: Some(track),
-                        error: None,
-                    });
-                }
+                Ok(track) => items.push(YoutubeDownloadItem {
+                    video_id: video_id.clone(),
+                    ok: true,
+                    track: Some(track),
+                    error: None,
+                }),
                 Err(error) => items.push(YoutubeDownloadItem {
                     video_id: video_id.clone(),
                     ok: false,
@@ -271,6 +287,84 @@ impl Youtube {
                 }),
             }
         }
+        // The flag may have been set during the last item; the batch is still "cancelled" even when
+        // no later video was left to skip.
+        let cancelled = cancelled || downloads.is_cancelled();
+        trace_download(&items, started);
+        Ok(YoutubeDownloadResult { items, cancelled })
+    }
+
+    /// The demo batch: no process, one generated WAV per id, the same progress stages.
+    ///
+    /// The fixture library is seeded first, so its two rows and any downloaded demo ids coexist;
+    /// both go through [`library::manifest::add_track`], which replaces a same-id row and resets
+    /// its on-watch state.
+    fn demo_download(
+        &self,
+        request: &YoutubeDownloadRequest,
+        downloads: &YoutubeDownloads,
+        on_progress: &mut (dyn FnMut(YoutubeDownloadProgress) + Send),
+    ) -> Result<YoutubeDownloadResult, YoutubeError> {
+        self.ensure_library()?;
+        let mut items = Vec::with_capacity(request.video_ids.len());
+        let mut cancelled = false;
+        for video_id in &request.video_ids {
+            if downloads.is_cancelled() {
+                cancelled = true;
+                items.push(cancelled_item(video_id));
+                continue;
+            }
+            let (file, track) = match demo::write_download(&self.cache_root, video_id) {
+                Ok(download) => download,
+                Err(error) => {
+                    items.push(YoutubeDownloadItem {
+                        video_id: video_id.clone(),
+                        ok: false,
+                        track: None,
+                        error: Some(error.to_string()),
+                    });
+                    continue;
+                }
+            };
+            let track = match library::manifest::add_track(&self.library, &file, track) {
+                Ok(summary) => match summary.tracks.into_iter().find(|row| row.id == *video_id) {
+                    Some(track) => track,
+                    None => {
+                        items.push(YoutubeDownloadItem {
+                            video_id: video_id.clone(),
+                            ok: false,
+                            track: None,
+                            error: Some(
+                                "The demo track was not recorded in the library.".to_owned(),
+                            ),
+                        });
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    let _ = std::fs::remove_file(&file);
+                    items.push(YoutubeDownloadItem {
+                        video_id: video_id.clone(),
+                        ok: false,
+                        track: None,
+                        error: Some(error.to_string()),
+                    });
+                    continue;
+                }
+            };
+            for progress in demo_progress(video_id, track.size_bytes) {
+                on_progress(progress);
+            }
+            items.push(YoutubeDownloadItem {
+                video_id: video_id.clone(),
+                ok: true,
+                track: Some(track),
+                error: None,
+            });
+        }
+        // `add_track` moves each cache file into the library; the cache directory is only removed
+        // when nothing else is in it.
+        let _ = std::fs::remove_dir(&self.cache_root);
         Ok(YoutubeDownloadResult { items, cancelled })
     }
 
@@ -379,6 +473,73 @@ fn require_tools(tools: &YoutubeTools) -> Result<(), YoutubeError> {
         }
     }
     Ok(())
+}
+
+/// One item the batch never started because cancellation arrived first.
+fn cancelled_item(video_id: &str) -> YoutubeDownloadItem {
+    YoutubeDownloadItem {
+        video_id: video_id.to_owned(),
+        ok: false,
+        track: None,
+        error: Some("The download was cancelled.".to_owned()),
+    }
+}
+
+/// The stages the demo download reports. It is instantaneous, but the panel sees the same shape as
+/// a live run: downloading, converting, done.
+fn demo_progress(video_id: &str, size_bytes: u64) -> [YoutubeDownloadProgress; 4] {
+    [
+        YoutubeDownloadProgress {
+            video_id: video_id.to_owned(),
+            stage: YoutubeDownloadStage::Downloading,
+            fraction: Some(0.0),
+            bytes: Some(0),
+            message: None,
+        },
+        YoutubeDownloadProgress {
+            video_id: video_id.to_owned(),
+            stage: YoutubeDownloadStage::Downloading,
+            fraction: Some(1.0),
+            bytes: Some(size_bytes),
+            message: None,
+        },
+        YoutubeDownloadProgress {
+            video_id: video_id.to_owned(),
+            stage: YoutubeDownloadStage::Converting,
+            fraction: None,
+            bytes: Some(size_bytes),
+            message: None,
+        },
+        YoutubeDownloadProgress {
+            video_id: video_id.to_owned(),
+            stage: YoutubeDownloadStage::Done,
+            fraction: Some(1.0),
+            bytes: Some(size_bytes),
+            message: None,
+        },
+    ]
+}
+
+/// Counts and timings only: no id, title or path reaches the trace.
+fn trace_download(items: &[YoutubeDownloadItem], started: Instant) {
+    if !huawei_proto::trace::enabled() {
+        return;
+    }
+    let ok = items.iter().filter(|item| item.ok).count();
+    let failed = items.len() - ok;
+    let bytes: u64 = items
+        .iter()
+        .filter_map(|item| item.track.as_ref())
+        .map(|track| track.size_bytes)
+        .sum();
+    tracing::debug!(
+        target: "huawei_desktop_lib::providers",
+        ok,
+        failed,
+        bytes,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "music youtube download"
+    );
 }
 
 /// The process-wide "one download at a time" slot and the cancel flag.
@@ -554,6 +715,186 @@ mod unit_tests {
         assert_eq!(
             paths.file_for("demoTrack01", "mp3"),
             PathBuf::from("/tmp/example/music-library/files/demoTrack01.mp3")
+        );
+    }
+
+    fn service(root: &std::path::Path, demo: bool) -> Youtube {
+        Youtube::new(
+            root.join(LIBRARY_DIRECTORY),
+            root.join(DOWNLOAD_CACHE_DIRECTORY),
+            ProviderStore::new(root.join("youtube.json")),
+            demo,
+        )
+    }
+
+    #[tokio::test]
+    async fn the_demo_download_never_runs_a_tool_and_writes_a_wav() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let youtube = service(root.path(), true);
+        let downloads = YoutubeDownloads::new();
+        let request = YoutubeDownloadRequest {
+            video_ids: vec!["demoTrack02".to_owned(), "demoUnknown1".to_owned()],
+            playlist: Some(YoutubePlaylistContext {
+                playlist_id: demo::DEMO_PLAYLIST_ID.to_owned(),
+                title: demo::DEMO_PLAYLIST_TITLE.to_owned(),
+                source: YoutubeSourceKind::Youtube,
+            }),
+        };
+        let mut events = Vec::new();
+        let result = youtube
+            .download(&request, &downloads, &mut |progress| events.push(progress))
+            .await
+            .expect("the demo batch");
+
+        assert_eq!(result.items.len(), 2);
+        let downloaded = result.items[0]
+            .track
+            .as_ref()
+            .expect("the first demo item downloaded");
+        assert!(result.items[0].ok);
+        assert_eq!(downloaded.id, "demoTrack02");
+        assert_eq!(downloaded.format, "wav");
+        assert_eq!(downloaded.size_bytes, demo::DEMO_AUDIO_BYTES);
+        assert!(!result.items[1].ok, "an id outside the demo playlist fails");
+        assert!(
+            root.path()
+                .join(LIBRARY_DIRECTORY)
+                .join(LIBRARY_FILES_DIRECTORY)
+                .join("demoTrack02.wav")
+                .exists()
+        );
+        // The seeded fixture row for demoTrack01 stays and demoTrack02 is replaced, not duplicated.
+        let summary = youtube
+            .library(None)
+            .expect("the library after the demo download");
+        assert_eq!(summary.tracks.len(), 2);
+        let row = summary
+            .tracks
+            .iter()
+            .find(|track| track.id == "demoTrack02")
+            .expect("the downloaded demo row");
+        assert_eq!(row.format, "wav");
+        assert_eq!(row.size_bytes, demo::DEMO_AUDIO_BYTES);
+        assert!(!row.on_watch, "a replaced row starts off-watch");
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.stage == YoutubeDownloadStage::Done)
+                .count(),
+            1
+        );
+        assert!(!root.path().join(DOWNLOAD_CACHE_DIRECTORY).exists());
+        assert!(!result.cancelled);
+    }
+
+    fn stub_tools() -> YoutubeTools {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/yt-dlp-stub.sh")
+            .display()
+            .to_string();
+        YoutubeTools {
+            yt_dlp: ToolInfo {
+                found: true,
+                path: Some(path.clone()),
+                version: Some("2026.11.23".to_owned()),
+                problem: None,
+            },
+            ffmpeg: ToolInfo {
+                found: true,
+                path: Some(path),
+                version: Some("8.0.1-stub".to_owned()),
+                problem: None,
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_download_resolve_marks_the_downloaded_row_in_the_library() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let youtube = service(root.path(), false);
+        let tools = stub_tools();
+        let reference = url::PlaylistRef {
+            playlist_id: demo::DEMO_PLAYLIST_ID.to_owned(),
+            source: YoutubeSourceKind::Youtube,
+        };
+
+        let mut playlist = runner::resolve_playlist(&tools, &reference, &youtube.cache_root)
+            .await
+            .expect("the stub playlist");
+        assert!(
+            playlist.items.iter().all(|item| !item.in_library),
+            "an empty library marks no row"
+        );
+
+        let cancelled = AtomicBool::new(false);
+        let track = runner::download_track(
+            &tools,
+            "demoTrack02",
+            &runner::DownloadContext {
+                source: YoutubeSourceKind::Youtube,
+                playlist_title: None,
+            },
+            &youtube.library,
+            &youtube.cache_root,
+            &cancelled,
+            &mut |_| {},
+        )
+        .await
+        .expect("the stub download installs the track");
+
+        youtube.annotate_in_library(&mut playlist);
+        assert_eq!(track.id, "demoTrack02");
+        assert!(
+            playlist.items[1].in_library,
+            "the downloaded id is marked in the next resolve"
+        );
+        assert!(
+            !playlist.items[0].in_library,
+            "a different id stays unmarked"
+        );
+        assert!(!playlist.items[2].in_library);
+    }
+
+    #[tokio::test]
+    async fn a_demo_batch_cancelled_before_it_starts_writes_nothing() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let youtube = service(root.path(), true);
+        let downloads = YoutubeDownloads::new();
+        downloads.cancel();
+        let request = YoutubeDownloadRequest {
+            video_ids: vec!["demoTrack01".to_owned()],
+            playlist: None,
+        };
+        let result = youtube
+            .download(&request, &downloads, &mut |_| {})
+            .await
+            .expect("the demo batch");
+        assert!(result.cancelled);
+        assert!(!result.items[0].ok);
+        assert!(!root.path().join(DOWNLOAD_CACHE_DIRECTORY).exists());
+        // The fixture library is seeded before the batch, but nothing was downloaded on top of it.
+        let summary = youtube.library(None).expect("the seeded demo library");
+        assert_eq!(summary.tracks.len(), 2);
+        assert!(
+            summary
+                .tracks
+                .iter()
+                .any(|track| track.id == "demoTrack01" && track.on_watch)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_library_leaves_every_row_out_of_the_library() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let youtube = service(root.path(), false);
+        let mut playlist = demo::playlist();
+        for item in &mut playlist.items {
+            item.in_library = false;
+        }
+        youtube.annotate_in_library(&mut playlist);
+        assert!(
+            playlist.items.iter().all(|item| !item.in_library),
+            "the manifest stub (or an empty library) must not mark anything"
         );
     }
 }

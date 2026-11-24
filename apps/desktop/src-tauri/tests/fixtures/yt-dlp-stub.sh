@@ -8,8 +8,38 @@
 # Usage from a test:
 #   HUAWEI_FIT_YT_DLP_OVERRIDE="$PWD/tests/fixtures/yt-dlp-stub.sh" cargo test ...
 # (the override is a Y1 implementation detail; the contract only fixes the fixture's behaviour).
+#
+# Behaviour switches, all offline:
+#   --version / -version       print a plausible version line (tool discovery)
+#   a `list=` URL containing   PLtimeout      sleep instead of answering (resolve timeout)
+#     PLhuge                   print more bytes than the runner accepts (stdout cap)
+#     PLvideoonly              answer with a video document (not a playlist)
+#     PLunavailable            answer with a mixed playlist (private/deleted/duplicate/no id)
+#   a `v=` URL naming          demoFail01     fail with an error that carries a URL and a title
+#     demoBadMeta1             fail the metadata read
+#     demoHang01               sleep without printing progress (idle timeout)
+#     demoCancel1              print one progress line, sleep, print another (cancel)
+#
+# When the working directory contains a `.yt-dlp-stub-record` marker, the argument vector of the
+# run is written to `.yt-dlp-stub-args`, one argument per line, so a test can assert it without
+# setting an environment variable.
 
 set -eu
+
+if [ -f "$PWD/.yt-dlp-stub-record" ]; then
+    printf '%s\n' "$@" > "$PWD/.yt-dlp-stub-args"
+fi
+
+case "${1:-}" in
+    --version)
+        printf '2026.11.23\n'
+        exit 0
+        ;;
+    -version)
+        printf 'ffmpeg version 8.0.1-stub Copyright (c) 2000-2026 the FFmpeg developers\n'
+        exit 0
+        ;;
+esac
 
 is_playlist=0
 is_json=0
@@ -21,8 +51,10 @@ for argument in "$@"; do
     case "$argument" in
         -J|--dump-single-json) is_json=1 ;;
         *"list="*) is_playlist=1 ;;
-        *"v=demoTrack02"*) id="demoTrack02" ;;
-        *"v=demoTrack03"*) id="demoTrack03" ;;
+        *"v="*)
+            id="${argument##*v=}"
+            id="${id%%&*}"
+            ;;
     esac
     if [ "$previous" = "--output" ]; then
         output="$argument"
@@ -30,20 +62,53 @@ for argument in "$@"; do
     previous="$argument"
 done
 
-if [ "$is_json" = "1" ]; then
-    if [ "$is_playlist" = "1" ]; then
-        cat <<'JSON'
+if [ "$is_json" = "1" ] && [ "$is_playlist" = "1" ]; then
+    case "$*" in
+        *PLtimeout*)
+            sleep 5
+            exit 0
+            ;;
+        *PLhuge*)
+            head -c 20000 /dev/zero | tr '\0' 'x'
+            exit 0
+            ;;
+        *PLvideoonly*)
+            printf '{"_type":"video","id":"demoTrack01","title":"A Single Video"}\n'
+            exit 0
+            ;;
+        *PLunavailable*)
+            cat <<'JSON'
+{"_type":"playlist","id":"PLunavailable000000000000000","title":"Mixed Playlist","channel":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel"},{"_type":"url","id":"demoGone001","title":"Gone Video","duration":100,"is_unavailable":true},{"_type":"url","id":"demoPriv001","title":"Private Video","availability":"private"},{"_type":"url","id":"demoTrack01","title":"A Duplicate","duration":1},{"id":null,"title":"No id at all","is_unavailable":true},{"_type":"url","id":"demoNoMeta1","title":"No Duration"}]}
+JSON
+            exit 0
+            ;;
+        *)
+            cat <<'JSON'
 {"_type":"playlist","id":"PLdemoPlaylist00000000000000000001","title":"Example Playlist","uploader":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel"},{"_type":"url","id":"demoTrack02","title":"Example Session Two","duration":187,"uploader":"Demo Channel"},{"_type":"url","id":"demoTrack03","title":"Example Session Three","duration":245,"uploader":"Demo Channel"}]}
 JSON
-    else
-        case "$id" in
-            demoTrack02) title="Example Session Two"; duration=187 ;;
-            demoTrack03) title="Example Session Three"; duration=245 ;;
-            *) title="Example Session One"; duration=214 ;;
-        esac
-        printf '{"_type":"video","id":"%s","title":"%s","uploader":"Demo Channel","duration":%s}\n' \
-            "$id" "$title" "$duration"
-    fi
+            exit 0
+            ;;
+    esac
+fi
+
+if [ "$is_json" = "1" ]; then
+    case "$id" in
+        demoBadMeta1)
+            printf 'ERROR: [youtube] %s: Something went wrong at https://example.invalid/watch\n' "$id" >&2
+            exit 1
+            ;;
+        demoTrack02) title="Example Session Two"; duration=187 ;;
+        demoTrack03) title="Example Session Three"; duration=245 ;;
+        demoGone001) title="Gone Video"; duration=100 ;;
+        demoPriv001) title="Private Video"; duration=0 ;;
+        demoNoMeta1) title="No Duration"; duration=0 ;;
+        demoFail01) title="Failing Item"; duration=42 ;;
+        demoHang01) title="Hanging Item"; duration=42 ;;
+        demoCancel1) title="Cancelled Item"; duration=42 ;;
+        *) title="Example Session One"; duration=214 ;;
+    esac
+    printf '{"_type":"video","id":"%s","title":"%s","uploader":"Demo Channel","duration":%s}\n' \
+        "$id" "$title" "$duration"
     exit 0
 fi
 
@@ -52,12 +117,30 @@ if [ -z "$output" ]; then
     exit 2
 fi
 
+case "$id" in
+    demoFail01)
+        printf 'ERROR: [youtube] %s: Video unavailable: Example Title https://www.youtube.com/watch?v=%s\n' \
+            "$id" "$id" >&2
+        exit 1
+        ;;
+    demoHang01)
+        sleep 5
+        exit 0
+        ;;
+    demoCancel1)
+        printf 'download:1024/4096\n'
+        sleep 5
+        printf 'download:4096/4096\n'
+        exit 0
+        ;;
+esac
+
 # The runner's template is <cache>/<videoId>/%(id)s.%(ext)s. Fill it the way yt-dlp would.
 target=$(printf '%s' "$output" | sed "s/%(id)s/$id/g; s/%(ext)s/mp3/g")
 directory=$(dirname "$target")
 mkdir -p "$directory"
 # A small, well-formed-enough payload: 4 KiB of a silent MP3 frame pattern is not needed here.
 head -c 4096 /dev/zero > "$target"
-printf 'download:4096/4096\n'
+printf 'download:0/4096\ndownload:2048/4096\ndownload:4096/4096\n'
 printf 'yt-dlp-stub: wrote %s\n' "$target" >&2
 exit 0
