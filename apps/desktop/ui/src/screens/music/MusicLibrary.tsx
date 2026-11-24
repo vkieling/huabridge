@@ -82,6 +82,22 @@ function selectablePlaylists(library: MusicLibrary): MusicPlaylistInfo[] {
   return library.playlists.filter((playlist) => playlist.id !== null);
 }
 
+/**
+ * The delete failure panel.
+ *
+ * The command boundary sends one message string; for a link the watch never answered it is
+ * `UNREACHABLE_DELETE_NOTE` (`crates/huawei-session/src/music_manage.rs`), which names Huawei
+ * Health, says nothing was deleted and that no retry happens. This panel shows it unchanged
+ * rather than a raw helper timeout.
+ */
+export function DeleteFailureNotice({ message }: { message: string }) {
+  return (
+    <div className="notice notice-warning" role="alert" style={{ marginTop: 8 }}>
+      <div>{message}</div>
+    </div>
+  );
+}
+
 export default function MusicLibrary({
   library,
   watchReadSkipped,
@@ -348,9 +364,7 @@ export default function MusicLibrary({
               <StalePairingNotice />
             </div>
           ) : (
-            <div className="notice notice-warning" role="alert" style={{ marginTop: 8 }}>
-              <div>{error}</div>
-            </div>
+            <DeleteFailureNotice message={error} />
           )
         ) : null}
         {deleteUnreflected && notice === null ? (

@@ -27,7 +27,9 @@ use huawei_session::credentials::{
 };
 use huawei_session::music_manage::{DeleteMusicRequest, MusicManageError, delete_music};
 use huawei_sim::Scenario;
-use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
+use huawei_sim::areas::other::{
+    MusicLibraryModel, MusicOperationEcho, MusicPlaylistModel, MusicTrackModel,
+};
 use huawei_sim::engine::SimConfig;
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport};
 
@@ -430,6 +432,122 @@ async fn a_read_only_intent_cannot_send_the_operation() {
         matches!(error, MusicManageError::Channel(_)),
         "the fetch intent's channel refuses 25/08: {error}"
     );
+}
+
+#[tokio::test]
+async fn a_result_code_only_echo_is_accepted_on_the_code() {
+    let config = SimConfig::default()
+        .with_music_library(library())
+        .with_music_operation_echo(MusicOperationEcho::ResultCodeOnly);
+    let store = store_with_verified();
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::MusicManage, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated session");
+
+    let outcome = delete_music(
+        &mut session,
+        &DeleteMusicRequest {
+            track_ids: vec![1],
+            playlist_ids: vec![2],
+        },
+    )
+    .await
+    .expect("the result code is enough when 02/04 are absent");
+    session.close().await;
+
+    // Without an echo the requested ids stand, as Gadgetbridge does.
+    assert_eq!(outcome.deleted_track_ids, vec![1]);
+    assert_eq!(outcome.deleted_playlist_ids, vec![2]);
+    assert!(
+        watch
+            .music_library()
+            .tracks
+            .iter()
+            .all(|track| track.index != 1)
+    );
+}
+
+#[tokio::test]
+async fn a_different_song_echo_is_a_typed_failure_and_is_not_reported() {
+    let config = SimConfig::default()
+        .with_music_library(library())
+        .with_music_operation_echo(MusicOperationEcho::Different);
+    let store = store_with_verified();
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::MusicManage, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated session");
+
+    let error = delete_music(
+        &mut session,
+        &DeleteMusicRequest {
+            track_ids: vec![1],
+            playlist_ids: Vec::new(),
+        },
+    )
+    .await
+    .expect_err("the echoed music id is not the requested one");
+    session.close().await;
+
+    match error {
+        MusicManageError::EchoMismatch { operation, detail } => {
+            assert_eq!(operation, "delete songs");
+            assert!(detail.contains("music id"), "{detail}");
+        }
+        other => panic!("unexpected error: {other}"),
+    }
+    assert_eq!(
+        watch
+            .served_commands()
+            .into_iter()
+            .filter(|command| *command == (0x25, 0x08))
+            .count(),
+        1,
+        "no retry after an echo mismatch"
+    );
+}
+
+#[tokio::test]
+async fn a_different_playlist_echo_is_a_typed_failure() {
+    let config = SimConfig::default()
+        .with_music_library(library())
+        .with_music_operation_echo(MusicOperationEcho::Different);
+    let store = store_with_verified();
+    let (transport, _watch) = SimTransport::start(config).expect("start simulator");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        ConnectOptions::new(SessionIntent::MusicManage, clock()).with_device_address(SIM_ADDRESS),
+    )
+    .await
+    .expect("authenticated session");
+
+    let error = delete_music(
+        &mut session,
+        &DeleteMusicRequest {
+            track_ids: Vec::new(),
+            playlist_ids: vec![2],
+        },
+    )
+    .await
+    .expect_err("the echoed playlist id is not the requested one");
+    session.close().await;
+    assert!(matches!(error, MusicManageError::EchoMismatch { .. }));
 }
 
 /// Keep the timeout helper meaningful: it is the bound the session passes to the channel.

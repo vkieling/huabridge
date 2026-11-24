@@ -644,6 +644,12 @@ pub struct SimConfig {
     /// The default is the observed empty Fit 4 library; a test that needs tracks sets a
     /// [`MusicLibraryModel`](crate::areas::other::MusicLibraryModel).
     pub music_library: crate::areas::other::MusicLibraryModel,
+    /// What a successful `25/08` echoes back.
+    ///
+    /// The default repeats the request, as the documented watch does. A test uses
+    /// [`MusicOperationEcho::ResultCodeOnly`](crate::areas::other::MusicOperationEcho::ResultCodeOnly)
+    /// or `Different` to exercise the client's echo check.
+    pub music_operation_echo: crate::areas::other::MusicOperationEcho,
     /// Accepts the post-auth configure experiment's `01/07`, `01/05` and `01/08`.
     ///
     /// Off by default, like the client switch: a virtual watch that is not part of the experiment
@@ -703,6 +709,7 @@ impl Default for SimConfig {
             music_metadata_timing: MusicMetadataTiming::default(),
             music_stored_name: MusicStoredName::default(),
             music_library: crate::areas::other::MusicLibraryModel::default(),
+            music_operation_echo: crate::areas::other::MusicOperationEcho::default(),
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
@@ -732,6 +739,7 @@ impl std::fmt::Debug for SimConfig {
             .field("music_metadata_timing", &self.music_metadata_timing)
             .field("music_stored_name", &self.music_stored_name)
             .field("music_library", &self.music_library)
+            .field("music_operation_echo", &self.music_operation_echo)
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
@@ -888,6 +896,16 @@ impl SimConfig {
     #[must_use]
     pub fn with_music_library(mut self, library: crate::areas::other::MusicLibraryModel) -> Self {
         self.music_library = library;
+        self
+    }
+
+    /// Sets what a successful `25/08` echoes back, see [`SimConfig::music_operation_echo`].
+    #[must_use]
+    pub const fn with_music_operation_echo(
+        mut self,
+        echo: crate::areas::other::MusicOperationEcho,
+    ) -> Self {
+        self.music_operation_echo = echo;
         self
     }
 
@@ -1919,6 +1937,7 @@ fn responders(
             .with_upload(config.upload_cutoff, config.upload_resume.clone())
             .with_music_metadata(config.music_metadata_timing, config.music_stored_name)
             .with_music_library(config.music_library.clone())
+            .with_music_operation_echo(config.music_operation_echo)
             .with_main_device(config.main_device)
             .with_datasync_config(config.datasync_config),
     )

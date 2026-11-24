@@ -40,6 +40,14 @@ use crate::connect::AuthenticatedSession;
 /// caller gets, because nothing is retried.
 pub const OPERATION_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What a music delete reports when the watch never accepted the Bluetooth link.
+///
+/// Shared by the CLI and the desktop so a delete that dies at the helper's `open` step names the
+/// Huawei Health hypothesis instead of a bare `transport timed out`, and says that nothing was
+/// deleted and that no retry is attempted. The sync path's equivalent is
+/// `apps/desktop/src-tauri/src/dto.rs`'s `UNREACHABLE_SYNC_NOTE`.
+pub const UNREACHABLE_DELETE_NOTE: &str = "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then try again. Nothing was deleted, and there is no automatic retry.";
+
 /// The songs and playlists one command asks the watch to delete.
 ///
 /// The ids are the watch's own: a track's `25/05` tag `04` index (`music::Track::index`, which is
@@ -117,6 +125,20 @@ pub enum MusicManageError {
         /// Operation byte the reply carried, when any.
         got: Option<u8>,
     },
+    /// The watch's success reply echoed items that were not requested.
+    ///
+    /// This is checked after the `7f` success code: a reply whose `02` playlist id or `04` music ids
+    /// are present but name different items must not be reported as the requested delete. A reply
+    /// that omits `02`/`04` is accepted on the result code alone, as Gadgetbridge does.
+    #[error(
+        "The watch acknowledged different items than the delete request ({detail}). The watch's list may have changed; sync the watch's music to see what changed."
+    )]
+    EchoMismatch {
+        /// Operation that was sent.
+        operation: &'static str,
+        /// What the echo carried instead, without printing private values.
+        detail: String,
+    },
     /// The watch refused the operation with a non-success `7f` code.
     ///
     /// `deleted_tracks` and `deleted_playlists` say what earlier requests in the same run had
@@ -186,8 +208,15 @@ pub async fn delete_music(
             playlist_id: ALL_SONGS_PLAYLIST,
             music_ids: track_ids.clone(),
         };
-        run_operation(session, &operation, &outcome).await?;
-        outcome.deleted_track_ids = track_ids;
+        let reply = run_operation(session, &operation, &outcome).await?;
+        // The reply's `04` is the confirmation. When it is absent the requested ids stand, as
+        // Gadgetbridge does; a present-but-different list is an `EchoMismatch` and never reaches
+        // here.
+        outcome.deleted_track_ids = if reply.music_ids.is_empty() {
+            track_ids
+        } else {
+            reply.music_ids
+        };
     }
     for playlist_id in playlist_ids {
         let operation = MusicOperation::DeletePlaylist { playlist_id };
@@ -198,12 +227,12 @@ pub async fn delete_music(
     Ok(outcome)
 }
 
-/// Sends one operation and checks the watch's reply.
+/// Sends one operation, checks the watch's reply and returns it for the acknowledged ids.
 async fn run_operation(
     session: &mut AuthenticatedSession,
     operation: &MusicOperation,
     completed: &MusicDeleteOutcome,
-) -> Result<(), MusicManageError> {
+) -> Result<music::MusicOperationReply, MusicManageError> {
     let request = operation.request();
     tracing::debug!(
         operation = operation.code(),
@@ -247,7 +276,75 @@ async fn run_operation(
             after: completed_note(completed),
         });
     }
+    verify_echo(operation, &reply)?;
+    Ok(reply)
+}
+
+/// Checks the reply's `02`/`04` echo against the request after a `7f` success.
+///
+/// Gadgetbridge trusts the result code alone, so a missing `02`/`04` is accepted (and logged at
+/// debug). A field that is present must name the requested item: the request's ids are unique and
+/// order-insensitive, so the comparison is by set.
+fn verify_echo(
+    operation: &MusicOperation,
+    reply: &music::MusicOperationReply,
+) -> Result<(), MusicManageError> {
+    let expected_playlist = operation.playlist_id();
+    match reply.playlist_id {
+        Some(got) if got != expected_playlist => {
+            return Err(MusicManageError::EchoMismatch {
+                operation: operation.name(),
+                detail: format!("the reply named playlist {got}, not {expected_playlist}"),
+            });
+        }
+        Some(_) => {}
+        None => tracing::debug!(
+            operation = operation.code(),
+            "the watch's operation reply omitted the playlist id (02); accepting the result code"
+        ),
+    }
+
+    let requested: &[u16] = match operation {
+        MusicOperation::DeleteSongs { music_ids, .. } => music_ids,
+        MusicOperation::DeletePlaylist { .. } => &[],
+    };
+    if reply.music_ids.is_empty() {
+        if requested.is_empty() {
+            tracing::debug!(
+                operation = operation.code(),
+                "the watch's operation reply carries no music ids (04); none were requested"
+            );
+        } else {
+            tracing::debug!(
+                operation = operation.code(),
+                requested = requested.len(),
+                "the watch's operation reply omitted the music ids (04); accepting the result code"
+            );
+        }
+        return Ok(());
+    }
+    if !same_id_set(requested, &reply.music_ids) {
+        return Err(MusicManageError::EchoMismatch {
+            operation: operation.name(),
+            detail: format!(
+                "the reply named {} music id(s), not the {} that were sent",
+                reply.music_ids.len(),
+                requested.len()
+            ),
+        });
+    }
     Ok(())
+}
+
+/// True when both lists contain the same ids, ignoring order and repeats.
+fn same_id_set(left: &[u16], right: &[u16]) -> bool {
+    let normalise = |ids: &[u16]| {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    normalise(left) == normalise(right)
 }
 
 /// " after deleting …" for a refusal later in the run, or nothing on the first request.
@@ -327,5 +424,84 @@ mod tests {
             error.description(),
             "The watch refused the delete playlist operation for playlist 3 (0x0001e079) after deleting 2 songs. Nothing else was sent; sync the watch's music to see what changed."
         );
+    }
+
+    fn reply(operation: u8, playlist_id: u16, music_ids: &[u16]) -> music::MusicOperationReply {
+        music::MusicOperationReply {
+            result_code: Some(huawei_proto::codec::music::OPERATION_SUCCESS),
+            operation: Some(operation),
+            playlist_id: Some(playlist_id),
+            playlist_name: None,
+            music_ids: music_ids.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_matching_echo_is_accepted_in_any_order() {
+        let operation = MusicOperation::DeleteSongs {
+            playlist_id: ALL_SONGS_PLAYLIST,
+            music_ids: vec![7, 1],
+        };
+        assert!(verify_echo(&operation, &reply(4, 0, &[1, 7])).is_ok());
+        let playlist = MusicOperation::DeletePlaylist { playlist_id: 3 };
+        assert!(verify_echo(&playlist, &reply(1, 3, &[])).is_ok());
+    }
+
+    #[test]
+    fn an_echo_that_omits_the_ids_is_accepted_on_the_code() {
+        let operation = MusicOperation::DeleteSongs {
+            playlist_id: ALL_SONGS_PLAYLIST,
+            music_ids: vec![7],
+        };
+        assert!(verify_echo(&operation, &reply(4, 0, &[])).is_ok());
+        let mut missing = reply(4, 0, &[7]);
+        missing.playlist_id = None;
+        assert!(verify_echo(&operation, &missing).is_ok());
+    }
+
+    #[test]
+    fn an_echoed_different_playlist_is_a_typed_failure() {
+        let operation = MusicOperation::DeletePlaylist { playlist_id: 3 };
+        let error = verify_echo(&operation, &reply(1, 4, &[]))
+            .expect_err("a different playlist id must fail");
+        assert!(
+            error
+                .to_string()
+                .contains("The watch acknowledged different items than the delete request"),
+            "{error}"
+        );
+        match error {
+            MusicManageError::EchoMismatch { operation, detail } => {
+                assert_eq!(operation, "delete playlist");
+                assert!(detail.contains("named playlist 4"), "{detail}");
+                assert!(detail.contains("not 3"), "{detail}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn an_echoed_different_music_id_is_a_typed_failure() {
+        let operation = MusicOperation::DeleteSongs {
+            playlist_id: ALL_SONGS_PLAYLIST,
+            music_ids: vec![7, 9],
+        };
+        let error =
+            verify_echo(&operation, &reply(4, 0, &[7, 8])).expect_err("a different id must fail");
+        match error {
+            MusicManageError::EchoMismatch { operation, detail } => {
+                assert_eq!(operation, "delete songs");
+                assert!(detail.contains("2 music id"), "{detail}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn a_playlist_reply_carrying_music_ids_is_a_failure() {
+        let operation = MusicOperation::DeletePlaylist { playlist_id: 3 };
+        let error =
+            verify_echo(&operation, &reply(1, 3, &[7])).expect_err("music ids were not requested");
+        assert!(matches!(error, MusicManageError::EchoMismatch { .. }));
     }
 }

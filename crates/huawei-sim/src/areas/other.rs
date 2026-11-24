@@ -196,6 +196,23 @@ const FACE_FLAGS_FACTORY: u8 = 0x02;
 /// Factory plus photo.
 const FACE_FLAGS_PHOTO: u8 = 0x02 | 0x20;
 
+/// What a virtual watch echoes in a successful `25/08` reply.
+///
+/// The default is the documented behaviour: the reply carries `7f` and repeats the operation, the
+/// playlist id and the music ids. [`Self::ResultCodeOnly`] models a watch that omits the `02`/`04`
+/// echo, which the client accepts on the result code alone (Gadgetbridge does). [`Self::Different`]
+/// names an item the request did not: the client must not report the requested delete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MusicOperationEcho {
+    /// `7f`, `01`, `02` and `04` exactly as requested.
+    #[default]
+    Requested,
+    /// `7f` and `01` only, with no `02`/`04` echo.
+    ResultCodeOnly,
+    /// `7f` and `01`, but the item echo names something that was not requested.
+    Different,
+}
+
 /// Answers alarms, watchfaces, apps, music, contacts and the music-upload handshake.
 pub struct OtherResponder {
     dataset: Arc<SimDataset>,
@@ -219,6 +236,8 @@ pub struct OtherResponder {
     datasync_answered: bool,
     /// What `25/04`, `25/05` and `25/06` report.
     music_library: MusicLibraryModel,
+    /// What a successful `25/08` echoes back.
+    music_operation_echo: MusicOperationEcho,
 }
 
 /// In-flight `28` upload state.
@@ -282,6 +301,7 @@ impl OtherResponder {
             datasync_window: None,
             datasync_answered: false,
             music_library: MusicLibraryModel::default(),
+            music_operation_echo: MusicOperationEcho::default(),
         }
     }
 
@@ -343,6 +363,13 @@ impl OtherResponder {
     #[must_use]
     pub fn with_music_library(mut self, library: MusicLibraryModel) -> Self {
         self.music_library = library;
+        self
+    }
+
+    /// Sets what a successful `25/08` echoes back ([`MusicOperationEcho`]).
+    #[must_use]
+    pub const fn with_music_operation_echo(mut self, echo: MusicOperationEcho) -> Self {
+        self.music_operation_echo = echo;
         self
     }
 
@@ -1155,7 +1182,12 @@ impl OtherResponder {
                 if self.music_library.playlists.len() == before {
                     vec![operation_error(request, operation, playlist_id, &[])]
                 } else {
-                    vec![operation_ok(operation, playlist_id, &[])]
+                    vec![operation_ok(
+                        operation,
+                        playlist_id,
+                        &[],
+                        self.music_operation_echo,
+                    )]
                 }
             }
             // Delete songs from All songs: remove them from the watch's library.
@@ -1177,28 +1209,62 @@ impl OtherResponder {
                 if self.music_library.tracks.is_empty() {
                     self.music_library.frame_count = 0;
                 }
-                vec![operation_ok(operation, playlist_id, &music_ids)]
+                vec![operation_ok(
+                    operation,
+                    playlist_id,
+                    &music_ids,
+                    self.music_operation_echo,
+                )]
             }
             _ => vec![operation_error(request, operation, playlist_id, &music_ids)],
         }
     }
 }
 
-/// A successful `25/08` echo: `7f` first, then the operation, playlist id and ids.
-fn operation_ok(operation: u8, playlist_id: u16, music_ids: &[u16]) -> Message {
+/// A successful `25/08` echo: `7f` first, then the operation and the requested ids.
+///
+/// [`MusicOperationEcho::ResultCodeOnly`] stops after `01`; [`MusicOperationEcho::Different`] names
+/// one different item so the client's echo check sees it.
+fn operation_ok(
+    operation: u8,
+    playlist_id: u16,
+    music_ids: &[u16],
+    echo: MusicOperationEcho,
+) -> Message {
     let mut fields = vec![
         TlvField::new(0x7f, be32(RESULT_OK)),
         TlvField::new(0x01, vec![operation]),
-        TlvField::new(0x02, be16(playlist_id).to_vec()),
     ];
-    if !music_ids.is_empty() {
-        let mut bytes = Vec::with_capacity(music_ids.len() * 2);
-        for id in music_ids {
-            bytes.extend_from_slice(&be16(*id));
+    match echo {
+        MusicOperationEcho::ResultCodeOnly => {}
+        MusicOperationEcho::Requested => {
+            fields.push(TlvField::new(0x02, be16(playlist_id).to_vec()));
+            if !music_ids.is_empty() {
+                fields.push(TlvField::new(0x04, be16_list(music_ids)));
+            }
         }
-        fields.push(TlvField::new(0x04, bytes));
+        MusicOperationEcho::Different => {
+            if operation == 4 {
+                // The playlist is right; the song list names one id that was not requested.
+                fields.push(TlvField::new(0x02, be16(playlist_id).to_vec()));
+                let altered: Vec<u16> = music_ids.iter().map(|id| id.wrapping_add(1)).collect();
+                fields.push(TlvField::new(0x04, be16_list(&altered)));
+            } else {
+                // A playlist reply names a different playlist.
+                fields.push(TlvField::new(0x02, be16(playlist_id.wrapping_add(1))));
+            }
+        }
     }
     Message::new(0x25, 0x08, Tlv::encode(&fields))
+}
+
+/// The ids as consecutive big-endian `u16` bytes.
+fn be16_list(ids: &[u16]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(ids.len() * 2);
+    for id in ids {
+        bytes.extend_from_slice(&be16(*id));
+    }
+    bytes
 }
 
 /// A refused `25/08`: the generic "no data" code, with the request echoed for the client's error.

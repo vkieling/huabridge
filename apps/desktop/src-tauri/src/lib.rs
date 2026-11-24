@@ -31,6 +31,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager as _, State};
 use tauri_specta::{Builder, Event as _};
 
+use huawei_session::connect::ConnectError;
 use huawei_session::music_upload::UploadSessions as _;
 use huawei_transport::Discovery as _;
 
@@ -667,6 +668,20 @@ fn music_delete_request(
     })
 }
 
+/// The error a failed music-delete open reports.
+///
+/// A link the watch never answered is the Huawei Health case the sync path already explains with
+/// `UNREACHABLE_SYNC_NOTE`; the delete uses [`UNREACHABLE_DELETE_NOTE`] so it can also say that
+/// nothing was deleted and that the app does not retry. Every other failure (a rejected
+/// credential, a protocol error) keeps the session wording, because the repair is different.
+fn music_delete_open_error(error: ConnectError) -> CommandError {
+    if error.is_unreachable() {
+        CommandError::MusicDelete(huawei_session::music_manage::UNREACHABLE_DELETE_NOTE.to_owned())
+    } else {
+        error.into()
+    }
+}
+
 /// Deletes the selected songs and playlists from the watch, or from the simulator in demo mode.
 ///
 /// A real watch needs `confirmed` from the screen's "This deletes from your watch" dialog. Demo
@@ -720,7 +735,7 @@ async fn delete_music(
                 shared(&state).mark_credential_rejected(&address);
             }
             trace.event("music", "the delete session could not be opened");
-            return Err(error.into());
+            return Err(music_delete_open_error(error));
         }
     };
     for line in opener.take_traces() {
@@ -1188,5 +1203,34 @@ mod tests {
             music_upload_problem("track.mp3", 1_000, &library).as_deref(),
             Some(MUSIC_NOT_READ)
         );
+    }
+
+    #[test]
+    fn an_unreachable_delete_open_names_huawei_health_and_says_nothing_was_deleted() {
+        let error = music_delete_open_error(ConnectError::Transport(
+            huawei_transport::TransportError::Timeout,
+        ));
+        let message = error.to_string();
+        assert!(message.starts_with("The music delete failed:"));
+        assert!(message.contains("Huawei Health"), "{message}");
+        assert!(message.contains("Nothing was deleted"), "{message}");
+        assert!(message.contains("no automatic retry"), "{message}");
+        assert!(
+            !message.contains("transport timed out"),
+            "the raw helper timeout is replaced: {message}"
+        );
+    }
+
+    #[test]
+    fn a_rejected_credential_keeps_the_pairing_repair_wording() {
+        let error = music_delete_open_error(ConnectError::StoredCredentialRejected {
+            stage: huawei_session::connect::ConnectStage::Authenticating,
+        });
+        let message = error.to_string();
+        assert!(
+            message.contains("no longer accepts this computer's stored pairing"),
+            "{message}"
+        );
+        assert!(!message.contains("Nothing was deleted"), "{message}");
     }
 }

@@ -26,7 +26,7 @@ use huawei_session::fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
     fetch_areas,
 };
-use huawei_session::music_manage::DeleteMusicRequest;
+use huawei_session::music_manage::{DeleteMusicRequest, UNREACHABLE_DELETE_NOTE};
 use huawei_session::music_upload::{UPLOAD_METADATA_WAIT, UploadOptions, UploadSessions};
 use huawei_store::credential_file::FileCredentialStore;
 
@@ -822,7 +822,13 @@ pub async fn music_delete(
     let mut connected = backend
         .open_manage(&resolved.account, &profile)
         .await
-        .map_err(|error| CliError::failure(error.to_string()))?;
+        .map_err(|error| {
+            if error.is_unreachable() {
+                CliError::failure(UNREACHABLE_DELETE_NOTE)
+            } else {
+                CliError::failure(error.to_string())
+            }
+        })?;
     let outcome =
         huawei_session::music_manage::delete_music(&mut connected.session, &request).await;
     connected.session.close().await;

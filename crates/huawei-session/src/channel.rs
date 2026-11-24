@@ -1229,6 +1229,13 @@ impl EncryptedChannel {
             deadline = deadline.min(overall);
         }
         let sealed = if request.encrypted {
+            // The outer trace line shows the sealed envelope (`7c`/`7d`/`7e`). Emit the plaintext
+            // command too, so a session command such as `25/08` is visible with its own inner tags
+            // and length. Values still never leave `trace::summarize`.
+            trace::emit(
+                Direction::HostToWatch,
+                &Message::new(request.service, request.command, request.payload),
+            );
             self.envelope.seal(request.payload)?
         } else {
             request.payload.to_vec()
@@ -1249,7 +1256,11 @@ impl EncryptedChannel {
         let response = self.wire.try_request(wire_request).await?;
         if is_encrypted_envelope(&response.payload) {
             let plaintext = self.envelope.open(&response.payload)?;
-            return Ok(Message::new(response.service, response.command, plaintext));
+            let message = Message::new(response.service, response.command, plaintext);
+            // Pair the outer sealed line with the decrypted command, so a `25/08` reply shows its
+            // `7f`/`01`/`02`/`04` tags and length.
+            trace::emit(Direction::WatchToHost, &message);
+            return Ok(message);
         }
         if request.require_encryption {
             return Err(ChannelError::MissingEncryption);

@@ -792,10 +792,44 @@ fn music_delete_without_yes_lists_the_ids_and_never_connects() {
 }
 
 #[test]
+fn music_delete_reports_a_dead_link_with_the_huawei_health_guidance() {
+    let home = TempHome::new("music-delete-unreachable");
+    home.seed_credential();
+    let output = command(&home)
+        .args([
+            "music",
+            "delete",
+            "--playlist-id",
+            "1",
+            "--yes",
+            "--sim",
+            "phone-busy",
+            "--json",
+        ])
+        .output()
+        .expect("run music delete on a dead link");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let value = stdout_json(&output);
+    let message = value["error"].as_str().expect("error string");
+    assert!(
+        message.contains("did not answer the Bluetooth connection"),
+        "{message}"
+    );
+    assert!(message.contains("Huawei Health"), "{message}");
+    assert!(message.contains("Nothing was deleted"), "{message}");
+    assert!(message.contains("no automatic retry"), "{message}");
+    assert!(
+        !message.contains("transport timed out"),
+        "the raw transport failure is replaced: {message}"
+    );
+}
+
+#[test]
 fn music_delete_sends_the_playlist_operation_to_the_virtual_watch() {
     let home = TempHome::new("music-delete");
     home.seed_credential();
     let output = command(&home)
+        .env("HUAWEI_FIT_TRACE", "1")
         .args([
             "music",
             "delete",
@@ -833,6 +867,21 @@ fn music_delete_sends_the_playlist_operation_to_the_virtual_watch() {
         stderr.contains("This writes to your watch: deletes 0 tracks and 1 playlist."),
         "{stderr}"
     );
+    // The trace shows the decrypted 25/08 command and reply, not only the sealed envelope.
+    assert!(
+        stderr
+            .lines()
+            .any(|line| { line.contains("service=37 command=8") && line.contains("tags=[1, 2]") }),
+        "the inner request is missing: {stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| {
+            line.contains("service=37 command=8") && line.contains("tags=[127, 1, 2]")
+        }),
+        "the inner reply is missing: {stderr}"
+    );
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
 }
 
 #[test]
