@@ -8,7 +8,7 @@
 
 import { ErrorBlock, Panel, Pill } from "../../components/ui";
 import { StalePairingNotice } from "../../components/StalePairingNotice";
-import { formatDuration, formatInt } from "../../data/format";
+import { formatBytes, formatDuration, formatInt } from "../../data/format";
 import type { MusicUploadProgress } from "../../data/types";
 import { uploadRateKbPerSecond } from "../../lib/music";
 import { MUSIC_UPLOAD_BYTES_PER_SECOND, estimateTransferSeconds } from "../../lib/music-sources";
@@ -69,7 +69,7 @@ export default function TransferQueue({
                 <div className="list-title">{item.label}</div>
                 <div className="list-sub">
                   {item.detail ? `${item.detail} · ` : ""}
-                  {formatInt(item.bytes)} bytes
+                  <span title={`${formatInt(item.bytes)} bytes`}>{formatBytes(item.bytes)}</span>
                 </div>
               </div>
               <Pill
@@ -136,7 +136,7 @@ function RunningProgress({ item }: { item: TransferItem }) {
             : ""}
         </span>
         <span>
-          {formatInt(sent)} / {formatInt(total)}
+          {formatBytes(sent)} / {formatBytes(total)}
           {rate > 0 ? ` · ${rate.toFixed(1)} KB/s` : ""}
         </span>
       </div>

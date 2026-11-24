@@ -1161,11 +1161,12 @@ class MockDataError extends Error {
 
 /**
  * The YouTube source's screenshot state:
- * `?youtube=notice|missing-yt-dlp|missing-ffmpeg|playlist|downloading|send`.
+ * `?youtube=notice|missing-yt-dlp|missing-ffmpeg|playlist|downloading|single|mix|send`.
  *
  * The default is ready: both tools found, the notice accepted, a three-item playlist and a
- * two-track library. `?mock=empty` empties the library and `?mock=error` fails the reads. Only the
- * mock honours this parameter; a Tauri build ignores it.
+ * two-track library. `single` answers a one-item video, `mix` a two-item generated list. `?mock=empty`
+ * empties the library and `?mock=error` fails the reads. Only the mock honours this parameter; a
+ * Tauri build ignores it.
  */
 type MockYoutubeView =
   | "ready"
@@ -1174,6 +1175,8 @@ type MockYoutubeView =
   | "missing-ffmpeg"
   | "playlist"
   | "downloading"
+  | "single"
+  | "mix"
   | "send";
 
 function readYoutubeView(): MockYoutubeView {
@@ -1189,6 +1192,8 @@ function readYoutubeView(): MockYoutubeView {
     value === "missing-ffmpeg" ||
     value === "playlist" ||
     value === "downloading" ||
+    value === "single" ||
+    value === "mix" ||
     value === "send"
   ) {
     return value;
@@ -1239,6 +1244,7 @@ function youtubeLibraryTrack(
   item: Omit<YoutubePlaylistItem, "inLibrary">,
   onWatch: boolean,
   watchFile: string | null,
+  playlistTitle: string | null = YOUTUBE_PLAYLIST_TITLE,
 ): LibraryTrack {
   return {
     id: item.videoId,
@@ -1248,7 +1254,7 @@ function youtubeLibraryTrack(
     sizeBytes: item.estimatedBytes ?? 1_000_000,
     format: "mp3",
     source: "youtube",
-    playlistTitle: YOUTUBE_PLAYLIST_TITLE,
+    playlistTitle,
     downloadedAt: MOCK_NOW,
     onWatch,
     watchFile,
@@ -1267,6 +1273,37 @@ function youtubePlaylistValue(): YoutubePlaylist {
     uploader: YOUTUBE_UPLOADER,
     source: "youtube",
     items: YOUTUBE_ITEMS.map((item) => ({
+      ...item,
+      inLibrary: youtubeLibrary.some((track) => track.id === item.videoId),
+    })),
+    unavailableCount: 0,
+  };
+}
+
+function youtubeSingleValue(videoId: string | null): YoutubePlaylist {
+  const item = YOUTUBE_ITEMS.find((entry) => entry.videoId === videoId) ?? YOUTUBE_ITEMS[1];
+  return {
+    playlistId: item.videoId,
+    title: item.title,
+    uploader: YOUTUBE_UPLOADER,
+    source: "youtube",
+    items: [
+      {
+        ...item,
+        inLibrary: youtubeLibrary.some((track) => track.id === item.videoId),
+      },
+    ],
+    unavailableCount: 0,
+  };
+}
+
+function youtubeMixValue(): YoutubePlaylist {
+  return {
+    playlistId: "RDdemoMix000000000000000001",
+    title: "Mix - Demo Channel",
+    uploader: YOUTUBE_UPLOADER,
+    source: "youtube",
+    items: [YOUTUBE_ITEMS[1], YOUTUBE_ITEMS[0]].map((item) => ({
       ...item,
       inLibrary: youtubeLibrary.some((track) => track.id === item.videoId),
     })),
@@ -2006,8 +2043,13 @@ export const mockSource: DataSource = {
   async youtubeResolvePlaylist(url) {
     await latency();
     failIfAsked("The YouTube playlist");
-    if (!url.includes("youtube") || !url.includes("list=")) {
-      throw new MockDataError("Paste a public YouTube or YouTube Music playlist link.");
+    if (
+      !url.includes("youtube") ||
+      (!url.includes("list=") && !url.includes("v=") && !url.includes("youtu.be/"))
+    ) {
+      throw new MockDataError(
+        "Paste a public YouTube or YouTube Music playlist or video link.",
+      );
     }
     if (mockYoutubeView === "missing-yt-dlp" || mockYoutubeView === "missing-ffmpeg") {
       throw new MockDataError(
@@ -2018,6 +2060,21 @@ export const mockSource: DataSource = {
       throw new MockDataError(
         "YouTube network access is off. Read and accept the YouTube notice before loading a playlist.",
       );
+    }
+    const parsed = new URL(url);
+    const list = parsed.searchParams.get("list");
+    const video = parsed.searchParams.get("v");
+    if (
+      mockYoutubeView === "single" ||
+      (video !== null && (list === null || list.startsWith("RD")))
+    ) {
+      return youtubeSingleValue(video);
+    }
+    if (
+      mockYoutubeView === "mix" ||
+      (list !== null && list.startsWith("RD") && !list.startsWith("RDMM"))
+    ) {
+      return youtubeMixValue();
     }
     return youtubePlaylistValue();
   },
@@ -2038,9 +2095,10 @@ export const mockSource: DataSource = {
       const item = YOUTUBE_ITEMS.find((entry) => entry.videoId === videoId);
       let track: LibraryTrack;
       if (existing) {
-        track = existing;
+        // A fresh download replaces the row's playlist context, like the real manifest.
+        track = { ...existing, playlistTitle: request.playlist?.title ?? null };
       } else if (item) {
-        track = youtubeLibraryTrack(item, false, null);
+        track = youtubeLibraryTrack(item, false, null, request.playlist?.title ?? null);
       } else {
         items.push({
           videoId,
@@ -2071,7 +2129,9 @@ export const mockSource: DataSource = {
         }
         await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 500 : 90));
       }
-      if (!existing) youtubeLibrary = [track, ...youtubeLibrary];
+      youtubeLibrary = existing
+        ? youtubeLibrary.map((entry) => (entry.id === track.id ? track : entry))
+        : [track, ...youtubeLibrary];
       items.push({ videoId, ok: true, track, error: null });
     }
     return { items, cancelled: false };

@@ -7,7 +7,7 @@
  */
 
 import { ErrorBlock, Pill } from "../../../components/ui";
-import { formatInt } from "../../../data/format";
+import { formatBytes, formatInt } from "../../../data/format";
 import type {
   YoutubeDownloadProgress,
   YoutubeDownloadResult,
@@ -122,9 +122,13 @@ export default function DownloadStatus({
               )}
               <div className="spread small muted">
                 <span>
-                  {current?.bytes === null || current?.bytes === undefined
-                    ? "Byte count not reported yet"
-                    : `${formatInt(current.bytes)} bytes`}
+                  {current?.bytes === null || current?.bytes === undefined ? (
+                    "Byte count not reported yet"
+                  ) : (
+                    <span title={`${formatInt(current.bytes)} bytes`}>
+                      {formatBytes(current.bytes)}
+                    </span>
+                  )}
                 </span>
                 {fraction === null ? null : <span>{Math.round(fraction * 100)}%</span>}
               </div>

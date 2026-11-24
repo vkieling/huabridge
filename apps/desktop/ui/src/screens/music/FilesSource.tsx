@@ -13,7 +13,7 @@ import { useRef, useState } from "react";
 
 import { Panel } from "../../components/ui";
 import { dataSource } from "../../data";
-import { formatDuration, formatInt } from "../../data/format";
+import { formatBytes, formatDuration, formatInt } from "../../data/format";
 import type { MusicUploadRequest } from "../../data/types";
 import { keys } from "../../lib/keys";
 import { MUSIC_NOT_READ, MUSIC_UNSUPPORTED } from "../../lib/music";
@@ -145,7 +145,10 @@ export default function FilesSource({
               <div>
                 <div className="list-title">{chosen.name}</div>
                 <div className="list-sub">
-                  {formatInt(chosen.bytes.length)} bytes · {chosen.title}
+                  <span title={`${formatInt(chosen.bytes.length)} bytes`}>
+                    {formatBytes(chosen.bytes.length)}
+                  </span>{" "}
+                  · {chosen.title}
                 </div>
               </div>
               <button
@@ -180,8 +183,11 @@ export default function FilesSource({
             </div>
             {problems.length === 0 ? (
               <p className="small muted">
-                About {formatDuration(estimate)} to send {formatInt(chosen.bytes.length)} bytes over
-                Bluetooth, not including setup.
+                About {formatDuration(estimate)} to send{" "}
+                <span title={`${formatInt(chosen.bytes.length)} bytes`}>
+                  {formatBytes(chosen.bytes.length)}
+                </span>{" "}
+                over Bluetooth, not including setup.
               </p>
             ) : null}
             <div className="inline">

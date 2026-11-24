@@ -9,7 +9,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { IconClose } from "../../components/icons";
-import { formatDuration, formatInt } from "../../data/format";
+import { formatBytes, formatDuration, formatInt } from "../../data/format";
 import { MUSIC_UPLOAD_BYTES_PER_SECOND, estimateTransferSeconds } from "../../lib/music-sources";
 
 /** One item the dialog describes and the caller will queue on confirmation. */
@@ -73,13 +73,15 @@ export default function UploadDialog({
                 <li key={`${upload.fileName}-${index}`}>
                   <div className="list-title">{upload.fileName}</div>
                   <div className="list-sub">
-                    {upload.title} · {upload.artist} · {formatInt(upload.bytes)} bytes
+                    {upload.title} · {upload.artist} ·{" "}
+                    <span title={`${formatInt(upload.bytes)} bytes`}>{formatBytes(upload.bytes)}</span>
                   </div>
                 </li>
               ))}
             </ul>
             <p className="note-text">
-              About {formatDuration(estimate)} to transfer {formatInt(total)} bytes at {rate} KB/s,
+              About {formatDuration(estimate)} to transfer{" "}
+              <span title={`${formatInt(total)} bytes`}>{formatBytes(total)}</span> at {rate} KB/s,
               excluding setup. A dropped connection is not retried automatically.
             </p>
             {syncBusy ? (

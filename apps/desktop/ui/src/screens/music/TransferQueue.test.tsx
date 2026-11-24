@@ -89,7 +89,7 @@ describe("TransferQueue", () => {
     });
 
     expect(markup).toContain("Sending the audio");
-    expect(markup).toContain("440,133 / 880,266");
+    expect(markup).toContain("430 KB / 860 KB");
     expect(markup).toContain("KB/s");
     expect(markup).toContain("About 7 s left");
     expect(markup).toContain('role="progressbar"');

@@ -28,8 +28,11 @@ import DownloadStatus from "./youtube/DownloadStatus";
 import { PlaylistPreview } from "./youtube/PlaylistSection";
 import {
   checkPlaylistUrl,
+  downloadPlaylistContext,
   INVALID_PLAYLIST_URL,
+  initialPlaylistSelection,
   isPlaylistItemSelectable,
+  MIX_NOTE,
   summarizePlaylistSelection,
   UNSUPPORTED_PLAYLIST_URL,
 } from "./youtube/logic";
@@ -203,7 +206,7 @@ describe("YouTube notice gate", () => {
     expect(markup).toContain("Files stay in a library on this Mac");
     expect(markup).toContain("send them to the watch from Transfers");
     expect(markup).toContain("I understand");
-    expect(markup).not.toContain("Read playlist");
+    expect(markup).not.toContain("Read link");
     expect(markup).not.toContain('id="youtube-playlist-url"');
     expect(markup).not.toContain("Download 0 to this Mac");
   });
@@ -220,8 +223,8 @@ describe("YouTube tools", () => {
     expect(markup).toContain("/opt/homebrew/bin/ffmpeg");
     expect(markup).not.toMatch(/<section class="youtube-block stack-sm" aria-labelledby="youtube-tools-heading">/);
     expect(markup).not.toContain(">Ready</span>");
-    expect(markup).toContain("Read playlist");
-    expect(markup).toContain("Playlist link");
+    expect(markup).toContain("Read link");
+    expect(markup).toContain("Playlist or video link");
   });
 
   it.each([
@@ -235,7 +238,7 @@ describe("YouTube tools", () => {
     expect(markup).toContain(`aria-label="Copy ${command}"`);
     expect(markup).toContain("Check again");
     expect(markup).not.toContain("Show paths");
-    expect(buttonTag(markup, "Read playlist")).toContain("disabled");
+    expect(buttonTag(markup, "Read link")).toContain("disabled");
   });
 });
 
@@ -259,25 +262,117 @@ describe("YouTube library moved to Transfers", () => {
 });
 
 describe("YouTube URL validation", () => {
-  it("accepts the five public hosts and identifies YouTube Music", () => {
-    for (const host of ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]) {
-      const check = checkPlaylistUrl(`https://${host}/playlist?list=PLdemoPlaylist00000001`);
-      expect(check.ok, host).toBe(true);
-      if (check.ok) expect(check.source).toBe("youtube");
+  const DEMO_PLAYLIST = "PLdemoPlaylist00000001";
+  const MIX = "RDAMVMdemoMix00000000001";
+
+  it("accepts playlists, mixes and videos on every public host", () => {
+    for (const host of ["youtube.com", "www.youtube.com", "m.youtube.com"]) {
+      const playlist = checkPlaylistUrl(`https://${host}/playlist?list=${DEMO_PLAYLIST}`);
+      expect(playlist.ok, host).toBe(true);
+      if (playlist.ok) {
+        expect(playlist.source).toBe("youtube");
+        expect(playlist.kind).toBe("playlist");
+      }
+
+      const video = checkPlaylistUrl(`https://${host}/watch?v=demoVideo01`);
+      expect(video.ok, host).toBe(true);
+      if (video.ok) expect(video.kind).toBe("video");
     }
+
     const music = checkPlaylistUrl(
-      "https://music.youtube.com/playlist?list=PLdemoPlaylist00000001",
+      `https://music.youtube.com/playlist?list=${DEMO_PLAYLIST}`,
     );
     expect(music.ok).toBe(true);
-    if (music.ok) expect(music.source).toBe("youtubeMusic");
+    if (music.ok) {
+      expect(music.source).toBe("youtubeMusic");
+      expect(music.kind).toBe("playlist");
+    }
+
+    const short = checkPlaylistUrl("https://youtu.be/demoVideo01?si=tracking-example");
+    expect(short.ok).toBe(true);
+    if (short.ok) {
+      expect(short.kind).toBe("video");
+      expect(short.source).toBe("youtube");
+    }
+
+    const shorts = checkPlaylistUrl("https://www.youtube.com/shorts/demoShort01?feature=share");
+    expect(shorts.ok).toBe(true);
+    if (shorts.ok) expect(shorts.kind).toBe("video");
+
+    const youtuPlaylist = checkPlaylistUrl(
+      `https://youtu.be/playlist?list=${DEMO_PLAYLIST}&si=tracking`,
+    );
+    expect(youtuPlaylist.ok).toBe(true);
+    if (youtuPlaylist.ok) expect(youtuPlaylist.kind).toBe("playlist");
   });
 
-  it("refuses a non-YouTube link, a bare video, a non-https scheme and a missing list id", () => {
+  it("classifies curated, radio and bare mixes, but treats a watch mix link as one video", () => {
+    for (const id of ["RDCLAK5uy_demoRadio01", MIX, "RDAOdemoRadio00000000001"]) {
+      const check = checkPlaylistUrl(`https://www.youtube.com/playlist?list=${id}`);
+      expect(check.ok, id).toBe(true);
+      if (check.ok) expect(check.kind).toBe("mix");
+    }
+
+    const seeded = checkPlaylistUrl(
+      `https://www.youtube.com/playlist?list=${MIX}&v=demoSeed001`,
+    );
+    expect(seeded.ok).toBe(true);
+    if (seeded.ok) expect(seeded.kind).toBe("mix");
+
+    const listOnly = checkPlaylistUrl(`https://www.youtube.com/watch?list=${MIX}`);
+    expect(listOnly.ok).toBe(true);
+    if (listOnly.ok) expect(listOnly.kind).toBe("mix");
+
+    const watched = checkPlaylistUrl(
+      `https://www.youtube.com/watch?v=demoVideo01&list=${MIX}&start_radio=1`,
+    );
+    expect(watched.ok).toBe(true);
+    if (watched.ok) {
+      expect(watched.kind).toBe("video");
+      expect(watched.preselectVideoId).toBeNull();
+    }
+  });
+
+  it("preselects a v= row beside a real playlist and nothing otherwise", () => {
+    const withVideo = checkPlaylistUrl(
+      `https://www.youtube.com/watch?v=demoTrack02&list=${DEMO_PLAYLIST}&index=4`,
+    );
+    expect(withVideo.ok).toBe(true);
+    if (!withVideo.ok) return;
+    expect(withVideo.kind).toBe("playlist");
+    expect(withVideo.preselectVideoId).toBe("demoTrack02");
+
+    const loaded: YoutubePlaylist = {
+      ...PLAYLIST,
+      items: [
+        item({ videoId: "demoTrack02", title: "Example Session Two" }),
+        item({ videoId: "demoTrack03", title: "Example Session Three" }),
+      ],
+    };
+    expect(initialPlaylistSelection(loaded, withVideo, LIBRARY)).toEqual(["demoTrack02"]);
+
+    const noPreselect = checkPlaylistUrl(`https://www.youtube.com/playlist?list=${DEMO_PLAYLIST}`);
+    expect(noPreselect.ok).toBe(true);
+    if (noPreselect.ok) {
+      expect(initialPlaylistSelection(loaded, noPreselect, LIBRARY)).toEqual([]);
+    }
+  });
+
+  it("refuses malformed links, look-alikes, ports and channel paths", () => {
     for (const url of [
       "https://example.com/playlist?list=PLdemoPlaylist00000001",
-      "https://www.youtube.com/watch?v=abc123",
+      "https://www.youtube.com.evil.example/watch?v=demoVideo01",
+      "https://www.youtube.com:443/playlist?list=PLdemoPlaylist00000001",
+      "https://www.youtube.com./playlist?list=PLdemoPlaylist00000001",
       "http://www.youtube.com/playlist?list=PLdemoPlaylist00000001",
       "https://www.youtube.com/playlist?list=short",
+      "https://www.youtube.com/playlist?list=PLdemo%41Playlist00000001",
+      "https://www.youtube.com/channel/UCexample",
+      "https://www.youtube.com/watch",
+      "https://www.youtube.com/shorts/",
+      "https://youtu.be/playlist",
+      "https://youtu.be/demoVideo01/extra",
+      `https://www.youtube.com/playlist?list=${DEMO_PLAYLIST}&list=PLotherPlaylist00000001`,
       "not a url",
     ]) {
       const check = checkPlaylistUrl(url);
@@ -286,12 +381,15 @@ describe("YouTube URL validation", () => {
     }
   });
 
-  it("explains that Mix, Watch Later and Liked playlists need a sign-in", () => {
-    for (const id of ["WL", "LL", "RDCLAK5uy_demoRadio01"]) {
+  it("explains that Watch Later, Liked and My Mix lists need a sign-in", () => {
+    for (const id of ["WL", "LL", "LM", "RDMMdemoPersonal00000001"]) {
       const check = checkPlaylistUrl(`https://www.youtube.com/playlist?list=${id}`);
       expect(check.ok, id).toBe(false);
       if (!check.ok) expect(check.message).toBe(UNSUPPORTED_PLAYLIST_URL);
     }
+    expect(UNSUPPORTED_PLAYLIST_URL).toBe(
+      "This list needs your YouTube sign-in, which isn't supported yet.",
+    );
   });
 });
 
@@ -334,6 +432,7 @@ describe("YouTube playlist preview", () => {
     const markup = renderToStaticMarkup(
       <PlaylistPreview
         playlist={PLAYLIST}
+        kind="playlist"
         library={LIBRARY}
         selectedIds={["demoTrack01"]}
         onToggle={() => {}}
@@ -348,15 +447,67 @@ describe("YouTube playlist preview", () => {
     expect(markup).toContain("Demo Channel");
     expect(markup).toContain("YouTube");
     expect(markup).toContain("Example Session One");
-    expect(markup).toContain("~3,424,000 bytes");
+    expect(markup).toContain("~3.3 MB");
+    expect(markup).toContain('title="3,424,000 bytes (estimated)"');
     expect(markup).toContain("In library");
     expect(markup).toContain("Unavailable");
     expect(markup).toContain("1 unavailable entry");
     expect(markup).toContain("Select all available (1)");
-    expect(markup).toContain("item selected · ~3,424,000 bytes");
+    expect(markup).toContain(
+      'item selected · <span title="3,424,000 bytes (estimated)">~3.3 MB</span>',
+    );
     expect(markup).toContain("Download 1 to this Mac");
     expect(markup).toContain("send them to the watch from Transfers");
     expect(markup).not.toContain("disabled=\"\">Download 1 to this Mac");
+  });
+
+  it("marks a mix and says it changes on every read", () => {
+    const markup = renderToStaticMarkup(
+      <PlaylistPreview
+        playlist={{ ...PLAYLIST, playlistId: "RDdemoMix000000000001", title: "Mix - Demo Channel" }}
+        kind="mix"
+        library={LIBRARY}
+        selectedIds={[]}
+        onToggle={() => {}}
+        onToggleAll={() => {}}
+        onDownload={() => {}}
+        downloadRunning={false}
+        downloadBlockedReason={null}
+      />,
+    );
+
+    expect(markup).toContain("Mix - Demo Channel");
+    expect(markup).toContain(">Mix</span>");
+    expect(markup).toContain(MIX_NOTE);
+  });
+
+  it("marks a single video and downloads it without a playlist title", () => {
+    const single: YoutubePlaylist = {
+      ...PLAYLIST,
+      playlistId: "demoTrack02",
+      title: "Example Session Two",
+      items: [item({ videoId: "demoTrack02", title: "Example Session Two", inLibrary: false })],
+      unavailableCount: 0,
+    };
+    const markup = renderToStaticMarkup(
+      <PlaylistPreview
+        playlist={single}
+        kind="video"
+        library={LIBRARY}
+        selectedIds={["demoTrack02"]}
+        onToggle={() => {}}
+        onToggleAll={() => {}}
+        onDownload={() => {}}
+        downloadRunning={false}
+        downloadBlockedReason={null}
+      />,
+    );
+
+    expect(markup).toContain("Example Session Two");
+    expect(markup).toContain("Single video");
+    expect(downloadPlaylistContext(single, "video")).toBeNull();
+    expect(downloadPlaylistContext(PLAYLIST, "playlist")?.title).toBe("Example Playlist");
+    expect(downloadPlaylistContext(PLAYLIST, "mix")?.title).toBe("Example Playlist");
   });
 });
 

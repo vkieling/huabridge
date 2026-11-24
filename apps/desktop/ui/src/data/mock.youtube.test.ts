@@ -27,9 +27,14 @@ describe("YouTube mock source", () => {
     expect(playlist.items.every((item) => item.estimatedBytes !== null)).toBe(true);
   });
 
-  it("rejects a link that is not a playlist", async () => {
+  it("accepts a single video link and rejects a non-YouTube link", async () => {
+    const video = await mockSource.youtubeResolvePlaylist(
+      "https://www.youtube.com/watch?v=demoTrack02",
+    );
+    expect(video.items).toHaveLength(1);
+    expect(video.items[0].videoId).toBe("demoTrack02");
     await expect(mockSource.youtubeResolvePlaylist("https://example.com/video")).rejects.toThrow(
-      "Paste a public YouTube or YouTube Music playlist link.",
+      "Paste a public YouTube or YouTube Music playlist or video link.",
     );
   });
 
@@ -51,6 +56,15 @@ describe("YouTube mock source", () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0].ok).toBe(false);
     expect(result.items[0].error).toContain("demo playlist");
+  });
+
+  it("installs a single-video download without a playlist title", async () => {
+    const result = await mockSource.youtubeDownload(
+      { videoIds: ["demoTrack01"], playlist: null },
+      () => {},
+    );
+    expect(result.items[0].ok).toBe(true);
+    expect(result.items[0].track?.playlistTitle).toBeNull();
   });
 
   it("deletes from the in-memory library only", async () => {

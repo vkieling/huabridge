@@ -6,19 +6,24 @@
 //! - https only (http and arbitrary schemes are refused);
 //! - hosts allowed exactly: `youtube.com`, `www.youtube.com`, `m.youtube.com`,
 //!   `music.youtube.com` and `youtu.be`; every other host, including look-alikes, is refused;
-//! - the link must name a **playlist**, not a video, a channel or a mix: a `list=` query parameter
-//!   with a playlist id, or a `youtu.be/playlist?list=…` / `/playlist?list=…` link;
-//! - the playlist id matches `[A-Za-z0-9_-]{10,64}`; the `RD…` (Mix/radio), `WL` (Watch Later) and
-//!   `LL`/`LM` (Liked) ids are refused as not public, cookie-free playlists; the source is
-//!   [`YoutubeSourceKind::YoutubeMusic`] when the host is `music.youtube.com` and
-//!   [`YoutubeSourceKind::Youtube`] otherwise;
+//! - three link shapes are accepted:
+//!   - a **playlist**: `list=` names a public id (`[A-Za-z0-9_-]{10,64}`), on `/playlist` or
+//!     `youtu.be/playlist`, or on a watch URL with or without a `v=`;
+//!   - a **mix**: a bare `playlist?list=RD…` (or `youtu.be/playlist?list=RD…`) whose id starts
+//!     with `RD` (curated `RDCLAK5uy_…`, `RDAMVM…`, `RDAO…` radio); `RDMM…` (My Mix) is refused
+//!     because it is personal. A seeded mix URL is supported by [`PlaylistRef::seed_video_id`] and
+//!     [`playlist_url`]; the validator does not infer one from a `watch?v=…&list=RD…` link because
+//!     that link names one video;
+//!   - a **single video**: `watch?v=<id>` (alone or with an `RD…` list), `m.`/`music.` hosts,
+//!     `youtu.be/<id>` or `youtube.com/shorts/<id>`;
+//! - Watch Later (`WL`), Liked (`LL`, `LM`) and My Mix (`RDMM…`) ids need a YouTube sign-in, which
+//!   this build does not read or store;
 //! - a video id is a single `[A-Za-z0-9_-]{1,64}` token, validated again before it becomes a file
 //!   name or an argument.
 //!
-//! No cookies, no sign-in and no private/Liked playlist support: those are out of scope.
-//!
-//! The pasted string is never handed to a process. [`playlist_url`] and [`video_url`] build the only
-//! URLs `yt-dlp` sees, from the validated id.
+//! A `v=` paired with a **real** playlist (`PL…`, `UU…`, …) resolves the playlist; the front end
+//! preselects that video after the read. The pasted string is never handed to a process.
+//! [`playlist_url`] and [`video_url`] build the only URLs `yt-dlp` sees, from the validated ids.
 
 use super::YoutubeError;
 use super::types::YoutubeSourceKind;
@@ -32,33 +37,67 @@ const ALLOWED_HOSTS: [&str; 5] = [
     "youtu.be",
 ];
 
-/// Playlist ids YouTube generates per account or session. They need cookies, which this build
-/// never reads.
-const PRIVATE_GENERATED_MESSAGE: &str = "Private or generated playlists are not supported yet.";
+/// The one refusal for account lists. The front end shows the same sentence for `WL`, `LL`, `LM`
+/// and a personal `RDMM…` mix.
+pub const NEEDS_SIGN_IN_MESSAGE: &str =
+    "This list needs your YouTube sign-in, which isn't supported yet.";
 
-/// A validated playlist reference.
+/// Which YouTube list a link names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistKind {
+    /// A public playlist from the user's library or a share link.
+    Playlist,
+    /// A YouTube-generated Mix/radio list (`RD…`).
+    Mix,
+}
+
+/// A validated playlist or mix reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaylistRef {
     /// The `list=` id.
     pub playlist_id: String,
     /// The front end the link named.
     pub source: YoutubeSourceKind,
+    /// Whether this is a normal playlist or an `RD…` mix.
+    pub kind: PlaylistKind,
+    /// An optional mix seed. A `watch?v=<seed>&list=RD…` link is treated as that video, so the
+    /// validator does not set this today; the field keeps the resolver able to read a seeded mix in
+    /// the canonical `watch?v=<seed>&list=<RD>` form. Normal playlists never keep one: the playlist
+    /// URL is enough and the front end preselects the video.
+    pub seed_video_id: Option<String>,
 }
 
-/// Validates a pasted playlist link.
+/// A validated single-video reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoRef {
+    /// The `v=`/path id.
+    pub video_id: String,
+    /// The front end the link named.
+    pub source: YoutubeSourceKind,
+}
+
+/// A validated YouTube link: two kinds of playlist and one video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YoutubeLink {
+    /// A public playlist or an `RD…` mix.
+    Playlist(PlaylistRef),
+    /// One video, played with `--no-playlist`.
+    Video(VideoRef),
+}
+
+/// Validates a pasted playlist, mix or video link.
 ///
 /// Leading and trailing whitespace is ignored so a copied line works; any whitespace inside the
 /// link, a control character, user information, a port or a scheme other than `https` is refused.
-/// Extra query parameters (`t`, `si`, `index`, a `v` that names the current video) are allowed and
-/// dropped: only `list` survives.
+/// Extra query parameters (`t`, `si`, `index`, `start_radio`) are allowed and dropped.
 ///
 /// # Errors
 ///
-/// [`YoutubeError::InvalidUrl`] for a non-https link, a host outside the allow-list, a missing or
-/// malformed `list=` id, or a link that only names a video.
-/// [`YoutubeError::Failed`] for a Mix/radio, Watch Later or Liked playlist, with a sentence that
-/// says why those are refused (the contract's `YoutubeInvalidUrl` message is the generic one).
-pub fn parse_playlist_url(input: &str) -> Result<PlaylistRef, YoutubeError> {
+/// [`YoutubeError::InvalidUrl`] for a non-https link, a host outside the allow-list, a path that is
+/// not a playlist/watch/Short, a missing or malformed id, or conflicting duplicate parameters.
+/// [`YoutubeError::Failed`] for a Watch Later, Liked or personal My Mix list, with
+/// [`NEEDS_SIGN_IN_MESSAGE`] (the contract's `YoutubeInvalidUrl` message is the generic one).
+pub fn parse_playlist_url(input: &str) -> Result<YoutubeLink, YoutubeError> {
     let trimmed = input.trim();
     if trimmed.is_empty()
         || trimmed.chars().any(char::is_control)
@@ -88,55 +127,105 @@ pub fn parse_playlist_url(input: &str) -> Result<PlaylistRef, YoutubeError> {
         return Err(YoutubeError::InvalidUrl);
     }
 
-    let query = tail.split_once('?').map_or("", |(_, query)| query);
-    let mut list: Option<&str> = None;
-    for pair in query.split('&') {
-        let Some((key, value)) = pair.split_once('=') else {
-            continue;
-        };
-        if key != "list" {
-            continue;
-        }
-        match list {
-            Some(existing) if existing != value => return Err(YoutubeError::InvalidUrl),
-            Some(_) => {}
-            None => list = Some(value),
-        }
-    }
-    let list = list.ok_or(YoutubeError::InvalidUrl)?;
-
-    if is_private_or_generated(list) {
-        return Err(YoutubeError::Failed(PRIVATE_GENERATED_MESSAGE.to_owned()));
-    }
-    validate_playlist_id(list)?;
-
+    let (path, query) = match tail.split_once('?') {
+        Some((path, query)) => (path, query),
+        None => (tail, ""),
+    };
     let source = if host == "music.youtube.com" {
         YoutubeSourceKind::YoutubeMusic
     } else {
         YoutubeSourceKind::Youtube
     };
-    Ok(PlaylistRef {
-        playlist_id: list.to_owned(),
-        source,
-    })
+    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+
+    if host == "youtu.be" {
+        return match segments.as_slice() {
+            ["playlist"] => {
+                let list = query_value(query, "list")?.ok_or(YoutubeError::InvalidUrl)?;
+                let seed = query_value(query, "v")?;
+                playlist_link(list, source, seed)
+            }
+            [video_id] => Ok(YoutubeLink::Video(video_ref(video_id, source)?)),
+            _ => Err(YoutubeError::InvalidUrl),
+        };
+    }
+
+    match segments.as_slice() {
+        ["playlist"] => {
+            let list = query_value(query, "list")?.ok_or(YoutubeError::InvalidUrl)?;
+            let seed = query_value(query, "v")?;
+            playlist_link(list, source, seed)
+        }
+        ["watch"] => {
+            let video = query_value(query, "v")?;
+            let list = query_value(query, "list")?;
+            match list {
+                Some(list) => {
+                    if needs_sign_in(list) {
+                        return Err(YoutubeError::Failed(NEEDS_SIGN_IN_MESSAGE.to_owned()));
+                    }
+                    // A copied watch link that carries an `RD…` list names one video. Only a bare
+                    // `/playlist?list=RD…` link is a Mix read.
+                    if is_mix(list) {
+                        return match video {
+                            Some(video_id) if !video_id.is_empty() => {
+                                Ok(YoutubeLink::Video(video_ref(video_id, source)?))
+                            }
+                            Some(_) => Err(YoutubeError::InvalidUrl),
+                            None => playlist_link(list, source, None),
+                        };
+                    }
+                    playlist_link(list, source, video)
+                }
+                None => {
+                    let video_id = video.ok_or(YoutubeError::InvalidUrl)?;
+                    Ok(YoutubeLink::Video(video_ref(video_id, source)?))
+                }
+            }
+        }
+        // Shorts are a single video. A `list=` query is ignored on this path: the link names one
+        // Short, not a playlist.
+        ["shorts", video_id] => Ok(YoutubeLink::Video(video_ref(video_id, source)?)),
+        _ => Err(YoutubeError::InvalidUrl),
+    }
 }
 
-/// Watch Later (`WL`), Liked videos/music (`LL`, `LM`) and Mix/radio (`RD…`) ids.
+/// Watch Later (`WL`), Liked videos/music (`LL`, `LM`) and personal My Mix (`RDMM…`) ids.
 ///
-/// They are checked before the length rule so the panel can explain them instead of showing the
-/// generic "paste a public playlist link" sentence.
+/// They are checked before the length rule and before the mix rule so the panel can explain them
+/// instead of showing the generic "paste a public link" sentence.
 #[must_use]
-pub fn is_private_or_generated(playlist_id: &str) -> bool {
-    matches!(playlist_id, "WL" | "LL" | "LM") || playlist_id.starts_with("RD")
+pub fn needs_sign_in(playlist_id: &str) -> bool {
+    matches!(playlist_id, "WL" | "LL" | "LM") || playlist_id.starts_with("RDMM")
 }
 
-/// The canonical playlist URL. It is always `www.youtube.com`, whatever host the user pasted.
+/// A public Mix/radio id: `RD…` but not the personal `RDMM…` variant.
+#[must_use]
+pub fn is_mix(playlist_id: &str) -> bool {
+    playlist_id.starts_with("RD") && !playlist_id.starts_with("RDMM")
+}
+
+/// The canonical URL the resolver reads.
+///
+/// A mix with a seed video uses `watch?v=<seed>&list=<id>` because the bare
+/// `/playlist?list=RD…` form often needs that seed. Everything else uses
+/// `https://www.youtube.com/playlist?list=<id>`, whatever host the user pasted.
 #[must_use]
 pub fn playlist_url(reference: &PlaylistRef) -> String {
-    format!(
-        "https://www.youtube.com/playlist?list={}",
-        reference.playlist_id
-    )
+    match &reference.seed_video_id {
+        Some(video_id)
+            if reference.kind == PlaylistKind::Mix && validate_video_id(video_id).is_ok() =>
+        {
+            format!(
+                "https://www.youtube.com/watch?v={video_id}&list={}",
+                reference.playlist_id
+            )
+        }
+        _ => format!(
+            "https://www.youtube.com/playlist?list={}",
+            reference.playlist_id
+        ),
+    }
 }
 
 /// The canonical watch URL for one validated video id.
@@ -147,6 +236,65 @@ pub fn playlist_url(reference: &PlaylistRef) -> String {
 pub fn video_url(video_id: &str) -> Result<String, YoutubeError> {
     let video_id = validate_video_id(video_id)?;
     Ok(format!("https://www.youtube.com/watch?v={video_id}"))
+}
+
+/// One `list` or `v` value. Duplicate parameters must agree, like the rest of the parser.
+fn query_value<'a>(query: &'a str, key: &str) -> Result<Option<&'a str>, YoutubeError> {
+    let mut found: Option<&str> = None;
+    for pair in query.split('&') {
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if name != key {
+            continue;
+        }
+        match found {
+            Some(existing) if existing != value => return Err(YoutubeError::InvalidUrl),
+            Some(_) => {}
+            None => found = Some(value),
+        }
+    }
+    Ok(found)
+}
+
+/// A playlist or mix from a `list=` id and an optional `v=` seed.
+fn playlist_link(
+    list: &str,
+    source: YoutubeSourceKind,
+    seed: Option<&str>,
+) -> Result<YoutubeLink, YoutubeError> {
+    if needs_sign_in(list) {
+        return Err(YoutubeError::Failed(NEEDS_SIGN_IN_MESSAGE.to_owned()));
+    }
+    validate_playlist_id(list)?;
+    // A video next to a real playlist must still be one valid id; the playlist is what is read and
+    // the front end preselects the row.
+    if let Some(seed) = seed {
+        validate_video_id(seed)?;
+    }
+    let kind = if is_mix(list) {
+        PlaylistKind::Mix
+    } else {
+        PlaylistKind::Playlist
+    };
+    let seed_video_id = if kind == PlaylistKind::Mix {
+        seed.map(str::to_owned)
+    } else {
+        None
+    };
+    Ok(YoutubeLink::Playlist(PlaylistRef {
+        playlist_id: list.to_owned(),
+        source,
+        kind,
+        seed_video_id,
+    }))
+}
+
+fn video_ref(video_id: &str, source: YoutubeSourceKind) -> Result<VideoRef, YoutubeError> {
+    Ok(VideoRef {
+        video_id: validate_video_id(video_id)?.to_owned(),
+        source,
+    })
 }
 
 /// `[A-Za-z0-9_-]{10,64}`; a playlist id never percent-decodes or contains a separator.
@@ -187,15 +335,28 @@ mod tests {
     use super::*;
 
     const PLAYLIST: &str = "PLdemoPlaylist00000000000000000001";
+    const MIX: &str = "RDAMVMdemoMix00000000000000001";
 
     fn playlist(input: &str) -> PlaylistRef {
-        parse_playlist_url(input).expect("a valid playlist link")
+        match parse_playlist_url(input).expect("a valid playlist link") {
+            YoutubeLink::Playlist(reference) => reference,
+            other => panic!("expected a playlist, got {other:?}"),
+        }
+    }
+
+    fn video(input: &str) -> VideoRef {
+        match parse_playlist_url(input).expect("a valid video link") {
+            YoutubeLink::Video(reference) => reference,
+            other => panic!("expected a video, got {other:?}"),
+        }
     }
 
     #[test]
     fn every_allowed_host_becomes_a_source() {
         let standard = playlist(&format!("https://www.youtube.com/playlist?list={PLAYLIST}"));
         assert_eq!(standard.source, YoutubeSourceKind::Youtube);
+        assert_eq!(standard.kind, PlaylistKind::Playlist);
+        assert_eq!(standard.seed_video_id, None);
 
         for host in ["youtube.com", "m.youtube.com", "WWW.YouTube.com"] {
             let link = format!("https://{host}/playlist?list={PLAYLIST}");
@@ -224,6 +385,133 @@ mod tests {
             "https://www.youtube.com/watch?v=demoTrack01&list={PLAYLIST}&index=4&t=90#part"
         ));
         assert_eq!(reference.playlist_id, PLAYLIST);
+        assert_eq!(
+            reference.seed_video_id, None,
+            "a real playlist does not need the video seed"
+        );
+    }
+
+    #[test]
+    fn mixes_are_accepted_except_the_personal_my_mix() {
+        let curated = playlist("https://www.youtube.com/playlist?list=RDCLAK5uy_demoRadio");
+        assert_eq!(curated.kind, PlaylistKind::Mix);
+        assert_eq!(curated.seed_video_id, None);
+
+        let radio = playlist(&format!("https://www.youtube.com/playlist?list={MIX}"));
+        assert_eq!(radio.kind, PlaylistKind::Mix);
+        assert_eq!(radio.playlist_id, MIX);
+
+        // A playlist URL may still carry a seed video; the mix keeps it for the watch form.
+        let seeded = playlist(&format!(
+            "https://www.youtube.com/playlist?list={MIX}&v=demoSeed001"
+        ));
+        assert_eq!(seeded.kind, PlaylistKind::Mix);
+        assert_eq!(seeded.seed_video_id.as_deref(), Some("demoSeed001"));
+
+        // A copied watch link with a mix list is the video, not the generated radio.
+        let video = video(&format!(
+            "https://www.youtube.com/watch?v=demoSeed001&list={MIX}&start_radio=1"
+        ));
+        assert_eq!(video.video_id, "demoSeed001");
+
+        // The seeded mix form is still supported by the resolver, even though the validator reads
+        // `watch?v=…&list=RD…` as a single video.
+        let seeded = PlaylistRef {
+            playlist_id: MIX.to_owned(),
+            source: YoutubeSourceKind::Youtube,
+            kind: PlaylistKind::Mix,
+            seed_video_id: Some("demoSeed001".to_owned()),
+        };
+        assert_eq!(
+            playlist_url(&seeded),
+            format!("https://www.youtube.com/watch?v=demoSeed001&list={MIX}")
+        );
+
+        for id in ["RDMMdemoPersonal00000001", "RDMMdemo"] {
+            let link = format!("https://www.youtube.com/playlist?list={id}");
+            match parse_playlist_url(&link) {
+                Err(YoutubeError::Failed(message)) => {
+                    assert_eq!(message, NEEDS_SIGN_IN_MESSAGE);
+                    assert!(message.contains("sign-in"));
+                }
+                other => panic!("expected the sign-in refusal, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn single_video_forms_are_accepted_on_every_allowed_host() {
+        for host in [
+            "youtube.com",
+            "www.youtube.com",
+            "m.youtube.com",
+            "music.youtube.com",
+        ] {
+            let link = format!("https://{host}/watch?v=demoVideo01");
+            let reference = video(&link);
+            assert_eq!(reference.video_id, "demoVideo01");
+            assert_eq!(
+                reference.source,
+                if host == "music.youtube.com" {
+                    YoutubeSourceKind::YoutubeMusic
+                } else {
+                    YoutubeSourceKind::Youtube
+                }
+            );
+
+            let shorts = video(&format!("https://{host}/shorts/demoShort01"));
+            assert_eq!(shorts.video_id, "demoShort01");
+        }
+
+        let short = video("https://youtu.be/demoVideo01?si=tracking-example");
+        assert_eq!(short.video_id, "demoVideo01");
+        assert_eq!(short.source, YoutubeSourceKind::Youtube);
+
+        let shorts = video("https://www.youtube.com/shorts/demoShort01?feature=share");
+        assert_eq!(shorts.video_id, "demoShort01");
+    }
+
+    #[test]
+    fn a_video_with_a_real_playlist_reads_the_playlist_and_a_mix_reads_only_the_video() {
+        let real = playlist(&format!(
+            "https://www.youtube.com/watch?v=demoVideo01&list={PLAYLIST}"
+        ));
+        assert_eq!(real.playlist_id, PLAYLIST);
+        assert_eq!(real.seed_video_id, None);
+
+        let mix = video(&format!(
+            "https://www.youtube.com/watch?v=demoVideo01&list={MIX}"
+        ));
+        assert_eq!(mix.video_id, "demoVideo01");
+
+        // A Shorts link names the Short even when a share button adds a mix list.
+        let shorts = video(&format!(
+            "https://www.youtube.com/shorts/demoShort01?list={MIX}"
+        ));
+        assert_eq!(shorts.video_id, "demoShort01");
+    }
+
+    #[test]
+    fn account_lists_say_why() {
+        for id in ["WL", "LL", "LM"] {
+            let link = format!("https://www.youtube.com/playlist?list={id}");
+            match parse_playlist_url(&link) {
+                Err(YoutubeError::Failed(message)) => {
+                    assert_eq!(message, NEEDS_SIGN_IN_MESSAGE);
+                }
+                other => panic!("expected the sign-in refusal, got {other:?}"),
+            }
+        }
+        // The same list beside a video is still an account list.
+        let link = "https://www.youtube.com/watch?v=demoVideo01&list=WL".to_owned();
+        assert!(matches!(
+            parse_playlist_url(&link),
+            Err(YoutubeError::Failed(message)) if message == NEEDS_SIGN_IN_MESSAGE
+        ));
+        assert!(!needs_sign_in(PLAYLIST));
+        assert!(is_mix(MIX));
+        assert!(!is_mix(PLAYLIST));
+        assert!(!is_mix("RDMMdemoPersonal000000001"));
     }
 
     #[test]
@@ -249,6 +537,7 @@ mod tests {
             format!("https://user:pass@www.youtube.com/playlist?list={PLAYLIST}"),
             format!("https://www.youtube.com@evil.example/playlist?list={PLAYLIST}"),
             format!("https://user@youtu.be/playlist?list={PLAYLIST}"),
+            "https://user@youtu.be/demoVideo01".to_owned(),
         ] {
             assert!(parse_playlist_url(&link).is_err(), "refused: {link}");
         }
@@ -264,6 +553,7 @@ mod tests {
             "www.youtube.com.",
             "www.youtube.com:443",
             "m.youtube.com.",
+            "youtube-nocookie.com",
             "",
         ] {
             let link = format!("https://{host}/playlist?list={PLAYLIST}");
@@ -271,20 +561,31 @@ mod tests {
                 matches!(parse_playlist_url(&link), Err(YoutubeError::InvalidUrl)),
                 "refused: {link}"
             );
+            let video = format!("https://{host}/watch?v=demoVideo01");
+            assert!(
+                matches!(parse_playlist_url(&video), Err(YoutubeError::InvalidUrl)),
+                "refused: {video}"
+            );
         }
     }
 
     #[test]
-    fn a_video_channel_or_short_without_a_list_is_refused() {
+    fn channels_and_unknown_paths_are_refused() {
         for link in [
-            "https://www.youtube.com/watch?v=demoTrack01",
-            "https://youtu.be/demoTrack01",
-            "https://www.youtube.com/shorts/demoTrack01",
             "https://www.youtube.com/channel/UCexample",
+            "https://www.youtube.com/@example",
             "https://www.youtube.com/playlist",
             "https://www.youtube.com/playlist?list",
             "https://www.youtube.com/playlist?list=",
             "https://www.youtube.com/playlist?List=PLdemoPlaylist0000000000",
+            "https://www.youtube.com/watch",
+            "https://www.youtube.com/watch?list=",
+            "https://www.youtube.com/shorts",
+            "https://www.youtube.com/shorts/",
+            "https://youtu.be/",
+            "https://youtu.be/playlist",
+            "https://youtu.be/demoVideo01/extra",
+            "https://www.youtube.com/playlist?list=PLdemoPlaylist00000000&list=PLother000000000000000",
         ] {
             assert!(
                 matches!(parse_playlist_url(link), Err(YoutubeError::InvalidUrl)),
@@ -320,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_list_parameters_must_agree() {
+    fn duplicate_parameters_must_agree() {
         let link = format!("https://www.youtube.com/playlist?list={PLAYLIST}&list={PLAYLIST}");
         assert_eq!(playlist(&link).playlist_id, PLAYLIST);
 
@@ -331,25 +632,13 @@ mod tests {
             parse_playlist_url(&link),
             Err(YoutubeError::InvalidUrl)
         ));
-    }
 
-    #[test]
-    fn private_generated_playlists_say_why() {
-        for id in ["WL", "LL", "LM", "RDdemoPlaylist000000000000000000"] {
-            let link = format!("https://www.youtube.com/playlist?list={id}");
-            match parse_playlist_url(&link) {
-                Err(YoutubeError::Failed(message)) => {
-                    assert_eq!(message, PRIVATE_GENERATED_MESSAGE);
-                    assert!(message.contains("not supported yet"));
-                }
-                other => panic!("expected the private/generated refusal, got {other:?}"),
-            }
-        }
-        // A public id that merely begins with the same letters is still valid.
-        assert!(!is_private_or_generated(
-            "PLdemoPlaylist00000000000000000001"
+        let link =
+            format!("https://www.youtube.com/watch?v=demoVideo01&list={PLAYLIST}&v=demoVideo02");
+        assert!(matches!(
+            parse_playlist_url(&link),
+            Err(YoutubeError::InvalidUrl)
         ));
-        assert!(is_private_or_generated("RDdemo"));
     }
 
     #[test]
@@ -359,6 +648,7 @@ mod tests {
             format!("https://www.youtube.com/playlist?list={PLAYLIST}\nX"),
             "https://www。youtube.com/playlist?list=PLdemoPlaylist0000000000".to_owned(),
             "https://www.youtube.com/playlist?list=ＰＬdemoPlaylist00000000".to_owned(),
+            "https://www.youtube.com/watch?v=demo Video01".to_owned(),
         ] {
             assert!(parse_playlist_url(&link).is_err(), "refused: {link:?}");
         }
@@ -373,11 +663,30 @@ mod tests {
             playlist_url(&reference),
             format!("https://www.youtube.com/playlist?list={PLAYLIST}")
         );
+
+        let mix = PlaylistRef {
+            playlist_id: MIX.to_owned(),
+            source: YoutubeSourceKind::Youtube,
+            kind: PlaylistKind::Mix,
+            seed_video_id: Some("demoSeed001".to_owned()),
+        };
+        assert_eq!(
+            playlist_url(&mix),
+            format!("https://www.youtube.com/watch?v=demoSeed001&list={MIX}")
+        );
+
+        let bare_mix = playlist(&format!("https://www.youtube.com/playlist?list={MIX}"));
+        assert_eq!(
+            playlist_url(&bare_mix),
+            format!("https://www.youtube.com/playlist?list={MIX}")
+        );
+
         assert_eq!(
             video_url("demoTrack01").expect("a valid id"),
             "https://www.youtube.com/watch?v=demoTrack01"
         );
         assert!(!playlist_url(&reference).contains("si="));
+        assert!(!playlist_url(&mix).contains("si="));
     }
 
     #[test]
