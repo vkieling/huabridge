@@ -128,8 +128,8 @@
   /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
      stage marks keep at least 3:1 on --surface. */
   --metric-heart: #e0a0ab;
-  --metric-stress: #b0b6b0;
-  --metric-stress-soft: #a2a8a2;
+  --metric-stress: #848a84;
+  --metric-stress-soft: #747a74;
   --sleep-deep: #5f93c4;
   --sleep-light: #a3c6e0;
   --sleep-rem: #82b6d9;

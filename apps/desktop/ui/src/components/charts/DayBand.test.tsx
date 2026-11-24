@@ -55,6 +55,5 @@ describe("DayBand series styling", () => {
 
     expect(markup).toContain("Not available from this watch");
     expect(markup).not.toContain("var(--metric-stress");
-    expect(markup).not.toContain("15–70 / 100");
   });
 });

@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { SleepNight, SleepStageRun } from "../../data/types";
+import { stageLabel } from "../../data/derive";
 import { Hypnogram } from "./Hypnogram";
 import { stageFill } from "./sleep-stage-colors";
 
@@ -60,25 +61,13 @@ describe("stageFill", () => {
     expect(new Set(CANONICAL.map(stageFill)).size).toBe(CANONICAL.length);
   });
 
-  it("keeps a label's fill stable when other stages are missing or reordered", () => {
-    const full = new Map(CANONICAL.map((label) => [label, stageFill(label)]));
+  it("gives labels decoded from basic 6/7 and TruSleep 1/3 the same fill", () => {
+    const basic = [stageLabel(6, "basic"), stageLabel(7, "basic")];
+    const detailed = [stageLabel(1, "truSleep"), stageLabel(3, "truSleep")];
 
-    for (const label of CANONICAL) {
-      expect(stageFill(label)).toBe(full.get(label));
-    }
-    expect([stageFill("Deep"), stageFill("Light")]).toEqual([
-      full.get("Deep"),
-      full.get("Light"),
-    ]);
-    expect(stageFill("REM")).toBe(full.get("REM"));
-  });
-
-  it("gives the basic and detailed readers the same names the same fill", () => {
-    // `stageLabel` is the common contract; both readers produce these exact labels.
-    const basic = ["Light", "Deep"].map(stageFill);
-    const detailed = ["Light", "REM", "Deep"].map(stageFill);
-
-    expect(basic).toEqual([detailed[0], detailed[2]]);
+    expect(basic).toEqual(["Light", "Deep"]);
+    expect(detailed).toEqual(["Light", "Deep"]);
+    expect(basic.map(stageFill)).toEqual(detailed.map(stageFill));
   });
 
   it("uses a neutral fallback for raw codes, never a known stage colour", () => {
@@ -110,17 +99,17 @@ describe("Hypnogram stage colours", () => {
     expect(swatches(markup)).toEqual(expected);
   });
 
-  it("does not recolour the remaining stages when one is absent", () => {
-    const withoutRem = renderToStaticMarkup(
-      <Hypnogram
-        night={night([
-          run("2026-11-22T23:00:00+01:00", "2026-11-22T23:30:00+01:00", 1, "Light"),
-          run("2026-11-22T23:30:00+01:00", "2026-11-23T00:00:00+01:00", 3, "Deep"),
-        ])}
-      />,
-    );
+  it("follows each run's label when REM is missing and when the runs are reversed", () => {
+    const light = run("2026-11-22T23:00:00+01:00", "2026-11-22T23:30:00+01:00", 1, "Light");
+    const deep = run("2026-11-22T23:30:00+01:00", "2026-11-23T00:00:00+01:00", 3, "Deep");
 
-    expect(fills(withoutRem)).toEqual(["var(--sleep-light)", "var(--sleep-deep)"]);
-    expect(swatches(withoutRem)).toEqual(["var(--sleep-light)", "var(--sleep-deep)"]);
+    const subset = renderToStaticMarkup(<Hypnogram night={night([light, deep])} />);
+    expect(fills(subset)).toEqual(["var(--sleep-light)", "var(--sleep-deep)"]);
+    expect(swatches(subset)).toEqual(["var(--sleep-light)", "var(--sleep-deep)"]);
+
+    const reversed = renderToStaticMarkup(<Hypnogram night={night([deep, light])} />);
+    expect(fills(reversed)).toEqual(["var(--sleep-deep)", "var(--sleep-light)"]);
+    // The legend is ordered by raw code, so it stays Light then Deep while the runs reverse.
+    expect(swatches(reversed)).toEqual(["var(--sleep-light)", "var(--sleep-deep)"]);
   });
 });
