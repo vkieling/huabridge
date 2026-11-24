@@ -40,6 +40,18 @@
   --chart-1-40: #a8c9cf;
   --chart-1-20: #d3e5e8;
 
+  /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
+     stage marks keep at least 3:1 on --surface. */
+  --metric-heart: #a15463;
+  --metric-stress: #69706a;
+  --metric-stress-soft: #767c76;
+  --sleep-deep: #1f4a6d;
+  --sleep-light: #5f88ab;
+  --sleep-rem: #33638b;
+  --sleep-nap: #7095ae;
+  --sleep-awake: #7d817c;
+  --sleep-unknown: #5f645e;
+
   --positive: #1e7b4f;
   --negative: #c4242a;
   --warning: #92400e;
@@ -112,6 +124,18 @@
   --chart-1-60: #3c7884;
   --chart-1-40: #2b5660;
   --chart-1-20: #1d3a40;
+
+  /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
+     stage marks keep at least 3:1 on --surface. */
+  --metric-heart: #e0a0ab;
+  --metric-stress: #b0b6b0;
+  --metric-stress-soft: #a2a8a2;
+  --sleep-deep: #5f93c4;
+  --sleep-light: #a3c6e0;
+  --sleep-rem: #82b6d9;
+  --sleep-nap: #b9d1e4;
+  --sleep-awake: #b4b8b1;
+  --sleep-unknown: #929790;
 
   --positive: #4bbf82;
   --negative: #e56a76;

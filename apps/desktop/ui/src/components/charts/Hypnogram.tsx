@@ -9,12 +9,11 @@ import { formatDuration, isoClock } from "../../data/format";
 import { stageTotals } from "../../data/derive";
 import type { SleepNight } from "../../data/types";
 import { useMeasure } from "../../lib/useMeasure";
+import { stageFill } from "./sleep-stage-colors";
 
 const ROW_HEIGHT = 26;
 const LABEL_WIDTH = 76;
 const AXIS_HEIGHT = 22;
-
-const STAGE_FILLS = ["var(--chart-1)", "var(--chart-1-60)", "var(--chart-1-40)", "var(--chart-1-20)"];
 
 export function Hypnogram({ night }: { night: SleepNight }) {
   const [ref, width] = useMeasure<HTMLDivElement>();
@@ -94,7 +93,6 @@ export function Hypnogram({ night }: { night: SleepNight }) {
         ))}
 
         {night.stages.map((stage, index) => {
-          const fillIndex = Math.max(0, totals.findIndex((entry) => entry.label === stage.label));
           const left = Math.min(x(stage.start), x(stage.end));
           const right = Math.max(x(stage.start), x(stage.end));
           return (
@@ -105,7 +103,7 @@ export function Hypnogram({ night }: { night: SleepNight }) {
               width={Math.max(1.5, right - left)}
               height={13}
               rx={2}
-              style={{ fill: STAGE_FILLS[fillIndex % STAGE_FILLS.length] }}
+              style={{ fill: stageFill(stage.label) }}
             >
               <title>
                 {`${stage.label} ${isoClock(stage.start)}–${isoClock(stage.end)} (${formatDuration(
@@ -126,11 +124,11 @@ export function Hypnogram({ night }: { night: SleepNight }) {
       </svg>
 
       <div className="stage-key" style={{ marginTop: 10 }}>
-        {totals.map((entry, index) => (
+        {totals.map((entry) => (
           <div className="stage-key-row" key={entry.label}>
             <span
               className="stage-swatch"
-              style={{ background: STAGE_FILLS[index % STAGE_FILLS.length] }}
+              style={{ background: stageFill(entry.label) }}
               aria-hidden
             />
             <span className="stage-name">{entry.label}</span>

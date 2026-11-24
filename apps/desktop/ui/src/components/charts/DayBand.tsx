@@ -14,6 +14,15 @@ import { formatInt } from "../../data/format";
 const HEIGHT = 72;
 const VIEW_WIDTH = 240;
 
+type ChannelKey = "steps" | "heartRate" | "stress";
+
+/** Each channel has one hue family; the bar channels keep a strong/soft pair within it. */
+const CHANNEL_COLORS: Record<ChannelKey, { strong: string; soft: string }> = {
+  steps: { strong: "var(--chart-1)", soft: "var(--chart-1-80)" },
+  heartRate: { strong: "var(--metric-heart)", soft: "var(--metric-heart)" },
+  stress: { strong: "var(--metric-stress)", soft: "var(--metric-stress-soft)" },
+};
+
 function stepsMax(hourly: HourlySample[]): number {
   const max = Math.max(1, ...hourly.map((hour) => hour.steps ?? 0));
   const step = max > 800 ? 500 : max > 400 ? 250 : max > 200 ? 100 : 50;
@@ -58,6 +67,7 @@ export function DayBand({
 
       <Channel
         label="Steps"
+        channel="steps"
         value={`${formatInt(hourly.reduce((sum, hour) => sum + (hour.steps ?? 0), 0))}`}
         hint="per hour"
         values={steps}
@@ -67,6 +77,7 @@ export function DayBand({
       />
       <Channel
         label="Heart rate"
+        channel="heartRate"
         value={`${hrMin}–${hrMax} bpm`}
         hint="per minute"
         values={heart}
@@ -78,6 +89,7 @@ export function DayBand({
       {hasStress ? (
         <Channel
           label="Stress"
+          channel="stress"
           value={`${stressMin}–${stressMax} / 100`}
           hint="per hour"
           values={stress}
@@ -118,6 +130,7 @@ export function DayBand({
 
 function Channel({
   label,
+  channel,
   value,
   hint,
   values,
@@ -127,6 +140,7 @@ function Channel({
   span,
 }: {
   label: string;
+  channel: ChannelKey;
   value: string;
   hint: string;
   values: (number | null)[];
@@ -136,6 +150,7 @@ function Channel({
   span: [number, number] | null;
 }) {
   const height = HEIGHT;
+  const colors = CHANNEL_COLORS[channel];
   const barStep = VIEW_WIDTH / 24;
   const barWidth = barStep - 2.5;
   const y = (value: number) => height - 3 - ((value - min) / Math.max(1, max - min)) * (height - 10);
@@ -197,7 +212,7 @@ function Channel({
                     width={barWidth}
                     height={Math.max(1, height - 3 - y(value))}
                     rx={0}
-                    style={{ fill: index === values.length - 1 ? "var(--chart-1)" : "var(--chart-1-60)" }}
+                    style={{ fill: index === values.length - 1 ? colors.strong : colors.soft }}
                   >
                     <title>{`${String(index).padStart(2, "0")}:00 · ${value}`}</title>
                   </rect>
@@ -209,7 +224,7 @@ function Channel({
               d={path.join(" ")}
               fill="none"
               vectorEffect="non-scaling-stroke"
-              style={{ stroke: "var(--chart-1)", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }}
+              style={{ stroke: colors.strong, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }}
             />
           ) : null}
         </svg>
