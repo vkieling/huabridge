@@ -98,6 +98,7 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/music/, title: "Music" },
   { match: /^\/settings/, title: "Watch settings" },
   { match: /^\/app-settings/, title: "App settings" },
+  { match: /^\/help\/huawei-account/, title: "Huawei account" },
   { match: /^\/diagnostics/, title: "Diagnostics" },
   { match: /^\/connect/, title: "Connect a watch" },
 ];

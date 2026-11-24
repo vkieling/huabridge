@@ -12,6 +12,7 @@
 
 import { commands, events } from "../bindings";
 import type {
+  AccountStatus,
   AreaId,
   AreaProgress,
   AreaSyncStatus,
@@ -58,6 +59,11 @@ import {
 } from "./derive";
 import { DataSourceError, type DataSource } from "./source";
 import { addDays, isoDateOf } from "./format";
+
+/** The Rust side serializes the account source as a string; the screens use the closed union. */
+function toAccountStatus(status: Awaited<ReturnType<typeof commands.accountStatus>>): AccountStatus {
+  return { ...status, source: status.source as AccountStatus["source"] };
+}
 
 /** One failed command becomes the message a screen prints in its error panel. */
 function failure(error: unknown): never {
@@ -193,6 +199,18 @@ export const tauriSource: DataSource = {
 
   async demoStatus(): Promise<DemoStatus> {
     return call(commands.demoStatus());
+  },
+
+  async accountStatus(): Promise<AccountStatus> {
+    return call(commands.accountStatus()).then(toAccountStatus);
+  },
+
+  async setAccountId(userId: string, confirmed: boolean): Promise<AccountStatus> {
+    return call(commands.setAccountId(userId, confirmed)).then(toAccountStatus);
+  },
+
+  async clearAccountId(): Promise<AccountStatus> {
+    return call(commands.clearAccountId()).then(toAccountStatus);
   },
 
   async setDemoMode(enabled: boolean): Promise<DemoStatus> {

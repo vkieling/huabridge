@@ -45,7 +45,11 @@ The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the 
 ## Real watch
 
 A live build resolves the helper from `HUAWEI_BT_HELPER`, next to the executable, or
-`Contents/MacOS/huawei-bt-helper`. It still needs the account id (`HUAWEI_USER_ID` in the process
-environment or nearest `.env`) and the credential file (`HUAWEI_CREDENTIALS_FILE` or
-`~/.config/huawei-fit/credentials.json`). Pairing is refused in demo mode and requires the
-Connect screen's preflight confirmation in a live build.
+`Contents/MacOS/huawei-bt-helper`. It still needs the account id and the credential file
+(`HUAWEI_CREDENTIALS_FILE` or `~/.config/huawei-fit/credentials.json`). The account id comes from
+App settings (`~/.config/huawei-fit/account.json`, mode 0600, directory 0700), then
+`HUAWEI_USER_ID` in the process environment, then the nearest `.env`; this order makes a Finder
+launch work and lets the app value win. `account_status`, `set_account_id` and `clear_account_id`
+back the App settings section and the Connect gate; the raw id never crosses the IPC boundary,
+only a last-four mask. Pairing is refused in demo mode and requires the Connect screen's preflight
+confirmation in a live build.

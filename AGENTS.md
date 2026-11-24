@@ -67,8 +67,9 @@ The watch is the user's real device, bound to their Huawei account and phone.
 The Huawei account ID, Bluetooth addresses, PINs, nonces, tokens, session keys and health values
 stay out of output, commits, docs and external requests. Use `AA:BB:CC:DD:EE:FF`,
 `FF:FF:FF:xx:xx:xx` and obviously fake IDs in examples. The CLI reads the account ID from
-`HUAWEI_USER_ID` in `.env`; check it through `account status` (masked) and keep the file's contents
-out of your own output. `HUAWEI_FIT_TRACE=1` is the sanctioned way to see wire traffic: it prints
+`HUAWEI_USER_ID` in `.env` or the desktop app's `~/.config/huawei-fit/account.json` (0600 file,
+0700 directory); check it through `account status` (masked) and keep the file's contents out of
+your own output. `HUAWEI_FIT_TRACE=1` is the sanctioned way to see wire traffic: it prints
 tags, lengths and JSON key names only. Keep new trace output to that shape. Never commit
 `samples/`, `.env`, PacketLogger captures or raw protocol dumps.
 

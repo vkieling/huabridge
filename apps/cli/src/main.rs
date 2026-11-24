@@ -265,7 +265,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
         Command::Account { action } => {
             if action != "status" {
                 return Err(CliError::usage(
-                    "account supports only status; set HUAWEI_USER_ID in .env to configure the ID",
+                    "account supports only status; set the ID in App settings or HUAWEI_USER_ID in .env",
                 ));
             }
             commands::account_status(options.json).map(|()| done)

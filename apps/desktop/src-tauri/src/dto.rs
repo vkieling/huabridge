@@ -152,6 +152,11 @@ pub struct DeviceSummary {
     /// Huawei bind. `attention` means the watch rejected that binding, so the credential is still
     /// on disk but no longer accepted.
     pub pairing: PairingStatus,
+    /// The saved credential belongs to a different Huawei account than the configured one.
+    ///
+    /// `pairing` is `attention` in that case; this flag lets Connect explain it as a different
+    /// account instead of a watch rejection.
+    pub account_mismatch: bool,
     /// Last successful command, ISO 8601.
     pub last_seen: Option<String>,
 }
@@ -1244,4 +1249,22 @@ pub struct DemoStatus {
     pub label: String,
     /// Directory holding the throwaway database and credential file.
     pub directory: String,
+}
+
+/// The configured Huawei account, masked for the UI.
+///
+/// The raw id never leaves the backend: [`Self::masked`] is the last-four form, and
+/// [`Self::pairings_affected`] counts saved watches whose credential fingerprint belongs to a
+/// different id. It carries no secret, only a count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountStatus {
+    /// Whether any source (app setting, environment or `.env`) provided an id.
+    pub configured: bool,
+    /// Last-four mask, e.g. `•••••••••0123`.
+    pub masked: Option<String>,
+    /// `"app"`, `"environment"`, `"dotenv"` or `"none"`.
+    pub source: String,
+    /// Saved watches whose credential belongs to a different id than the current one.
+    pub pairings_affected: u32,
 }

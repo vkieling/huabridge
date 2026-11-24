@@ -23,6 +23,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useAppActions, DEFAULT_SYNC_AREAS } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import type {
+  AccountStatus,
   AreaId,
   DeviceSummary,
   PairOutcome,
@@ -42,6 +43,32 @@ import {
   Panel,
   Pill,
 } from "../components/ui";
+
+/** The sentence before the masked id on the account line. */
+export const ACCOUNT_BEFORE_PAIRING =
+  "Set your Huawei account ID before pairing.";
+
+/** One line describing where the configured account comes from. */
+export function accountSourceNote(status: AccountStatus): string {
+  switch (status.source) {
+    case "app":
+      return "set in App settings";
+    case "environment":
+      return "from HUAWEI_USER_ID";
+    case "dotenv":
+      return "from .env";
+    case "none":
+      return "not set";
+  }
+}
+
+/** Pairing needs both the preflight confirmation and a configured account. */
+export function canPairWithAccount(
+  view: ReturnType<typeof pairView>,
+  status: AccountStatus | undefined,
+): boolean {
+  return view.canPair && status?.configured === true;
+}
 
 /** The phone-side requirement both the normal flow and the repair dialog ask the user to confirm. */
 export const PHONE_DISCONNECTED_LABEL = "Huawei Health is disconnected on the phone.";
@@ -358,7 +385,9 @@ export function WatchPicker({
               <span className="grow">
                 <span className="list-title radio-card-title">{deviceDisplayName(device)}</span>
               </span>
-              <Pill tone={pill.tone}>{pill.label}</Pill>
+              <Pill tone={device.accountMismatch ? "warning" : pill.tone}>
+            {device.accountMismatch ? "Different account" : pill.label}
+          </Pill>
             </label>
           );
         })}
@@ -373,6 +402,7 @@ export default function Connect() {
   const [search, setSearch] = useSearchParams();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const account = useQuery({ queryKey: keys.account, queryFn: () => dataSource.accountStatus() });
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<PairAttempt | null>(null);
@@ -389,6 +419,8 @@ export default function Connect() {
   // this watch. A rejection keeps the ordinary flow and adds its warning.
   const savedPairing = showsSavedPairing(chosen, view);
   const rejected = chosen?.pairing === "attention";
+  const differentAccount = chosen?.accountMismatch === true;
+  const pairAllowed = canPairWithAccount(view, account.data);
   // The search param is the dialog's only state: a stale-notice link followed on this screen opens
   // it on the next render, and closing removes the param so a later visit stays closed. A rejected
   // watch gets the ordinary flow instead, so the dialog does not open for it.
@@ -553,6 +585,33 @@ export default function Connect() {
             <ErrorBlock title="Demo mode did not start" message={demoFailure} />
           ) : null}
 
+          {account.isPending ? (
+            <p className="note-text" style={{ margin: 0 }}>
+              Reading the Huawei account…
+            </p>
+          ) : account.isError ? (
+            <ErrorBlock
+              title="The Huawei account could not be read"
+              message={errorMessage(account.error)}
+              onRetry={() => void account.refetch()}
+            />
+          ) : account.data?.configured ? (
+            <p className="note-text" style={{ margin: 0 }}>
+              Huawei account: <span className="mono">{account.data.masked}</span> (
+              {accountSourceNote(account.data)}).{" "}
+              <Link to="/help/huawei-account">What is this?</Link>
+            </p>
+          ) : (
+            <div className="notice notice-warning" role="alert">
+              <div>
+                <strong>{ACCOUNT_BEFORE_PAIRING}</strong> Pairing needs the account the watch is
+                bound to.{" "}
+                <Link to="/app-settings">Open App settings</Link> ·{" "}
+                <Link to="/help/huawei-account">What is this?</Link>
+              </div>
+            </div>
+          )}
+
           {savedPairing ? (
             <>
               <p className="note-text" style={{ margin: 0 }}>
@@ -587,12 +646,22 @@ export default function Connect() {
           ) : (
             <>
               {rejected ? (
-                <div className="notice notice-warning" role="alert">
-                  <div>
-                    <strong>The watch rejected the saved pairing.</strong> Pair again to restore
-                    access.
+                differentAccount ? (
+                  <div className="notice notice-warning" role="alert">
+                    <div>
+                      <strong>The saved pairing was made with a different Huawei account.</strong>{" "}
+                      Set the account ID it was paired with, or pair the watch again.{" "}
+                      <Link to="/app-settings">Open App settings</Link>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="notice notice-warning" role="alert">
+                    <div>
+                      <strong>The watch rejected the saved pairing.</strong> Pair again to restore
+                      access.
+                    </div>
+                  </div>
+                )
               ) : null}
 
               <label className="checkline">
@@ -643,7 +712,7 @@ export default function Connect() {
                     type="button"
                     className="btn btn-primary"
                     onClick={() => void pair()}
-                    disabled={!view.canPair}
+                    disabled={!pairAllowed}
                   >
                     {view.busy ? "Pairing…" : `Pair ${watchName}`}
                   </button>

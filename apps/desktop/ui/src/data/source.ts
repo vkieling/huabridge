@@ -8,6 +8,7 @@
 
 import type { DayMetric } from "./derive";
 import type {
+  AccountStatus,
   AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
@@ -60,6 +61,17 @@ export interface DataSource {
    * different store.
    */
   setDemoMode(enabled: boolean): Promise<DemoStatus>;
+
+  /* Huawei account */
+  /** The configured account, masked, with its source and affected saved pairings. */
+  accountStatus(): Promise<AccountStatus>;
+  /**
+   * Stores the app's account id. `confirmed` is required when a saved pairing belongs to another
+   * id; the backend refuses the change without it.
+   */
+  setAccountId(userId: string, confirmed: boolean): Promise<AccountStatus>;
+  /** Removes the app value, so the environment or nearest `.env` applies again. */
+  clearAccountId(): Promise<AccountStatus>;
 
   /* sync */
   startSync(request: SyncRequest): Promise<SyncRun>;

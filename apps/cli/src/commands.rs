@@ -1076,12 +1076,26 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
     match account_source::resolve() {
         Ok(resolved) => {
             let masked = resolved.account.masked();
+            let source = resolved.source_label();
+            let config_file = resolved.kind() == account_source::AccountSourceKind::ConfigFile;
             let mut result = Map::new();
             result.insert("configured".to_owned(), Value::Bool(true));
             result.insert("maskedAccountID".to_owned(), Value::String(masked.clone()));
-            result.insert("source".to_owned(), Value::String(resolved.source.clone()));
+            result.insert("source".to_owned(), Value::String(source.clone()));
+            // The environment and `.env` labels already name their source, so only the new app
+            // fallback adds a key; an existing `.env` keeps its byte-identical output.
+            if config_file {
+                result.insert(
+                    "sourceKind".to_owned(),
+                    Value::String(resolved.kind().as_str().to_owned()),
+                );
+            }
             emit(&result, json, || {
-                println!("Huawei account ID: {masked} (from {})", resolved.source);
+                if config_file {
+                    println!("Huawei account ID: {masked} (from {source}, the app setting)");
+                } else {
+                    println!("Huawei account ID: {masked} (from {source})");
+                }
             });
             Ok(())
         }

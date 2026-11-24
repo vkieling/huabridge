@@ -119,7 +119,7 @@ Offline:
 
 probe sends one unencrypted DeviceConfig/LinkParams (service 0x01, command 0x01)
 request only. It does not authenticate, sync, pair through an API, or reset the watch.
-The Huawei user ID is read from HUAWEI_USER_ID (environment, else the nearest .env); it is only shown masked.
+The Huawei user ID is read from HUAWEI_USER_ID (environment, else the nearest .env, else the app's ~/.config/huawei-fit/account.json); it is only shown masked.
 pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
 diagnose reads only state macOS already has. HUAWEI_FIT_TRACE=1 prints a redacted wire trace.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.

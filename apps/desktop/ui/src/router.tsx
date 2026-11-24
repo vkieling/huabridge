@@ -12,6 +12,7 @@ import AppSettings from "./screens/AppSettings";
 import Connect from "./screens/Connect";
 import Device from "./screens/Device";
 import Diagnostics from "./screens/Diagnostics";
+import HuaweiAccountHelp from "./screens/HuaweiAccountHelp";
 import Music from "./screens/Music";
 import NotFound from "./screens/NotFound";
 import Settings from "./screens/Settings";
@@ -37,6 +38,7 @@ export const routes: RouteObject[] = [
       { path: "music", element: <Music /> },
       { path: "settings", element: <Settings /> },
       { path: "app-settings", element: <AppSettings /> },
+      { path: "help/huawei-account", element: <HuaweiAccountHelp /> },
       { path: "diagnostics", element: <Diagnostics /> },
       { path: "connect", element: <Connect /> },
       { path: "*", element: <NotFound /> },

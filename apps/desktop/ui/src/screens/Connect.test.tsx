@@ -12,11 +12,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { DemoStatus, DeviceSummary } from "../data/types";
+import type { AccountStatus, DemoStatus, DeviceSummary } from "../data/types";
 import { keys } from "../lib/keys";
 import { DEFAULT_SYNC_AREAS } from "../app-context";
 import Connect, {
+  ACCOUNT_BEFORE_PAIRING,
   FIRST_SYNC_AREAS,
+  accountSourceNote,
+  canPairWithAccount,
   PAIRING_WATCH_WARNING,
   PHONE_DISCONNECTED_LABEL,
   RepairPairingBody,
@@ -34,6 +37,18 @@ import Connect, {
 } from "./Connect";
 
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
+const ACCOUNT: AccountStatus = {
+  configured: true,
+  masked: "•••••••••0123",
+  source: "app",
+  pairingsAffected: 0,
+};
+const NO_ACCOUNT: AccountStatus = {
+  configured: false,
+  masked: null,
+  source: "none",
+  pairingsAffected: 0,
+};
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
 
 const FIRST: DeviceSummary = {
@@ -66,12 +81,18 @@ const THIRD: DeviceSummary = {
   lastSeen: "2026-11-19T08:10:00+01:00",
 };
 
-function render(status: DemoStatus, devices: DeviceSummary[], path = "/connect"): string {
+function render(
+  status: DemoStatus,
+  devices: DeviceSummary[],
+  path = "/connect",
+  account: AccountStatus | null = ACCOUNT,
+): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.demo, status);
   client.setQueryData(keys.devices, devices);
+  if (account) client.setQueryData(keys.account, account);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
@@ -512,5 +533,48 @@ describe("Connect first sync", () => {
     expect(FIRST_SYNC_AREAS).toContain("music");
     // The TruSleep dictionary only arrives with the files area.
     expect(FIRST_SYNC_AREAS).toContain("files");
+  });
+});
+
+describe("Connect Huawei account", () => {
+  it("shows the masked account above the Pair action", () => {
+    const markup = render(LIVE, [FIRST]);
+    const line = markup.indexOf("Huawei account: <span class=\"mono\">•••••••••0123</span>");
+    const pair = markup.indexOf(`>Pair ${FIRST.name}</button>`);
+
+    expect(line).toBeGreaterThan(-1);
+    expect(markup).toContain("(set in App settings)");
+    expect(markup).toContain('href="/help/huawei-account"');
+    expect(pair).toBeGreaterThan(line);
+  });
+
+  it("warns and disables Pair until an account is configured", () => {
+    const markup = render(LIVE, [FIRST], "/connect", NO_ACCOUNT);
+
+    expect(markup).toContain(ACCOUNT_BEFORE_PAIRING);
+    expect(markup).toContain('href="/app-settings"');
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Pair /);
+
+    const confirmed = pairView(null, FIRST.id, FIRST.id);
+    expect(confirmed.canPair).toBe(true);
+    expect(canPairWithAccount(confirmed, ACCOUNT)).toBe(true);
+    expect(canPairWithAccount(confirmed, NO_ACCOUNT)).toBe(false);
+    expect(canPairWithAccount(confirmed, undefined)).toBe(false);
+  });
+
+  it("names the source without claiming the app setting", () => {
+    expect(accountSourceNote({ ...ACCOUNT, source: "app" })).toBe("set in App settings");
+    expect(accountSourceNote({ ...ACCOUNT, source: "environment" })).toBe("from HUAWEI_USER_ID");
+    expect(accountSourceNote({ ...ACCOUNT, source: "dotenv" })).toBe("from .env");
+    expect(accountSourceNote(NO_ACCOUNT)).toBe("not set");
+  });
+
+  it("explains a credential from another account instead of a watch rejection", () => {
+    const markup = render(LIVE, [{ ...THIRD, accountMismatch: true }]);
+
+    expect(markup).toContain("Different account");
+    expect(markup).toContain("made with a different Huawei account");
+    expect(markup).toContain("Set the account ID it was paired with, or pair the watch again.");
+    expect(markup).not.toContain("The watch rejected the saved pairing.");
   });
 });

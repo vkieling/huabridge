@@ -635,11 +635,98 @@ fn account_status_reports_a_missing_value_without_failing() {
     let home = TempHome::new("account-missing");
     let output = command(&home)
         .env_remove("HUAWEI_USER_ID")
+        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(stdout_json(&output)["configured"], false);
+}
+
+/// The masked form the CLI prints: the last four digits stay visible.
+fn masked_account(id: &str) -> String {
+    let visible = if id.len() > 4 { 4 } else { 0 };
+    format!(
+        "{}{}",
+        "•".repeat(id.len() - visible),
+        &id[id.len() - visible..]
+    )
+}
+
+#[test]
+fn account_status_with_an_existing_dotenv_is_byte_identical() {
+    let home = TempHome::new("account-dotenv");
+    let env_file = home.path().join(".env");
+    std::fs::write(&env_file, format!("HUAWEI_USER_ID={ACCOUNT}\n")).expect("write .env");
+    // A config file is present but must not win in the CLI: `HUAWEI_USER_ID` and `.env` keep
+    // their historical precedence, and the app setting is only the last fallback.
+    let config = home.path().join(".config/huawei-fit");
+    std::fs::create_dir_all(&config).expect("config dir");
+    std::fs::write(
+        config.join("account.json"),
+        "{\"userId\":\"9876543210987\"}",
+    )
+    .expect("write config");
+
+    let output = command(&home)
+        .env_remove("HUAWEI_USER_ID")
+        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .args(["account", "status"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let resolved_env = std::fs::canonicalize(&env_file).expect("canonical .env");
+    assert_eq!(
+        stdout_text(&output),
+        format!(
+            "Huawei account ID: {} (from {})\n",
+            masked_account(ACCOUNT),
+            resolved_env.display()
+        )
+    );
+
+    let json = command(&home)
+        .env_remove("HUAWEI_USER_ID")
+        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status json");
+    let value = stdout_json(&json);
+    assert_eq!(
+        keys(&value),
+        vec!["configured", "maskedAccountID", "source"]
+    );
+    assert_eq!(value["source"], resolved_env.display().to_string());
+}
+
+#[test]
+fn account_status_falls_back_to_the_app_setting_and_names_it() {
+    let home = TempHome::new("account-file");
+    let config = home.path().join(".config/huawei-fit");
+    std::fs::create_dir_all(&config).expect("config dir");
+    std::fs::write(
+        config.join("account.json"),
+        "{\"userId\":\"1234567890123\"}",
+    )
+    .expect("write config");
+
+    let output = command(&home)
+        .env_remove("HUAWEI_USER_ID")
+        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["configured"], true);
+    assert_eq!(value["sourceKind"], "configFile");
+    assert_eq!(
+        value["source"],
+        config.join("account.json").display().to_string()
+    );
+    let masked = value["maskedAccountID"].as_str().expect("masked");
+    assert_eq!(masked, masked_account("1234567890123"));
+    assert!(!stdout_text(&output).contains("1234567890123"));
 }
 
 #[test]
