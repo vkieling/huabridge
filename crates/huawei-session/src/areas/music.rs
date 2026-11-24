@@ -20,17 +20,15 @@ use crate::connect::AuthenticatedSession;
 /// Initial `endIndex` of the first `25/05` request, from `HuaweiMusicReader.read`.
 const INITIAL_END_INDEX: u16 = 65_535;
 
-/// The generic `0x7f` success code (`0x000186A0`).
-const SUCCESS: u64 = 100_000;
-
 /// Correlates one `25/05` reply with the page request it answers.
 ///
 /// The watch echoes the request's `startFrame` in the reply's top-level tag `01`
 /// (`MusicControl.MusicList.Response.parseTlv` reads it as `startFrame`). That field is distinct
 /// from the top-level `04` end index and from the nested per-item `04` track index, so neither is
 /// used as the discriminator. The first page of a command also accepts a reply without tag `01`
-/// because no earlier `25/05` request exists on the connection to confuse it with; a later page
-/// never accepts an absent, duplicate, malformed or different ordinal.
+/// because no earlier `25/05` request exists on the connection to confuse it with. A later page
+/// accepts only an exact ordinal match, including a non-success `0x7f`; an ordinal-free error is
+/// not attributable to the later request and is skipped rather than misreported.
 struct TrackPageMatcher {
     ordinal: u16,
     first_page: bool,
@@ -51,15 +49,15 @@ impl DecryptedResponseMatcher for TrackPageMatcher {
 
 /// Decides whether a decrypted `25/05` payload answers the page request with `ordinal`.
 ///
-/// A `0x7f` rejection is accepted even without an ordinal: it is the watch's terminal answer to
-/// the current command, the reader surfaces it as [`AreaError::Watch`], and no track is appended.
+/// A reply with the matching ordinal is accepted whether it carries data or a `0x7f` rejection;
+/// the existing parser classifies the rejection. An ordinal-free reply is accepted only for page
+/// zero, where it is unambiguous; after that it is an uncorrelatable stale candidate.
 fn page_reply_matches(
     payload: &[u8],
     ordinal: u16,
     first_page: bool,
 ) -> Result<bool, &'static str> {
     let tlv = Tlv::parse(payload).map_err(|_| "the reply is not TLV")?;
-    let rejection = result_code(&tlv).is_some_and(|code| code != SUCCESS);
 
     let mut echoes = tlv.all(0x01);
     let echo = echoes.next();
@@ -74,23 +72,9 @@ fn page_reply_matches(
                 .map_err(|_| "the page ordinal is not a big-endian u16")?;
             Ok(u16::from_be_bytes(bytes) == ordinal)
         }
-        None if rejection => Ok(true),
         None if first_page => Ok(true),
         None => Ok(false),
     }
-}
-
-/// The `0x7f` result code, or `None` when absent or not an unsigned integer.
-fn result_code(tlv: &Tlv) -> Option<u64> {
-    let value = tlv.first(0x7f)?;
-    if value.is_empty() || value.len() > 8 {
-        return None;
-    }
-    Some(
-        value
-            .iter()
-            .fold(0_u64, |number, byte| (number << 8) | u64::from(*byte)),
-    )
 }
 
 /// Reads capabilities, every announced track page and the playlist list.
@@ -227,11 +211,18 @@ mod tests {
     }
 
     #[test]
-    fn a_rejection_without_an_ordinal_is_kept_for_the_parser() {
+    fn an_ordinal_free_rejection_is_only_a_page_zero_legacy_reply() {
         let rejection = Tlv::encode(&[huawei_proto::tlv::TlvField::new(
             0x7f,
             0x0001_86A4_u32.to_be_bytes().to_vec(),
         )]);
-        assert_eq!(page_reply_matches(&rejection, 7, false), Ok(true));
+        assert_eq!(page_reply_matches(&rejection, 0, true), Ok(true));
+        assert_eq!(page_reply_matches(&rejection, 7, false), Ok(false));
+
+        let matching_rejection = Tlv::encode(&[
+            huawei_proto::tlv::TlvField::new(0x01, 7_u16.to_be_bytes().to_vec()),
+            huawei_proto::tlv::TlvField::new(0x7f, 0x0001_86A4_u32.to_be_bytes().to_vec()),
+        ]);
+        assert_eq!(page_reply_matches(&matching_rejection, 7, false), Ok(true));
     }
 }

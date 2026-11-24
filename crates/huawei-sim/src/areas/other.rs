@@ -231,6 +231,23 @@ pub enum MusicOperationEcho {
     Different,
 }
 
+/// A `25/05` reply fault the client's page matcher must survive or classify.
+///
+/// The default answers every page with its echoed ordinal. The other values model a watch that
+/// sends an unkeyed error after the first page, or a rejection with the matching ordinal; see
+/// `docs/data/other.md`, "Page correlation".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MusicPageFault {
+    /// Every page carries its data and matching ordinal.
+    #[default]
+    None,
+    /// Page 0's batch also carries an ordinal-free non-success reply, which the host should skip
+    /// on the next request rather than attribute to page 1.
+    TrailingError,
+    /// Page 1 (and later) carries only a non-success reply with the matching ordinal.
+    MatchingError,
+}
+
 /// Answers alarms, watchfaces, apps, music, contacts and the music-upload handshake.
 pub struct OtherResponder {
     dataset: Arc<SimDataset>,
@@ -256,6 +273,8 @@ pub struct OtherResponder {
     music_library: MusicLibraryModel,
     /// What a successful `25/08` echoes back.
     music_operation_echo: MusicOperationEcho,
+    /// A deliberate `25/05` reply fault (see [`MusicPageFault`]).
+    music_page_fault: MusicPageFault,
 }
 
 /// In-flight `28` upload state.
@@ -320,6 +339,7 @@ impl OtherResponder {
             datasync_answered: false,
             music_library: MusicLibraryModel::default(),
             music_operation_echo: MusicOperationEcho::default(),
+            music_page_fault: MusicPageFault::default(),
         }
     }
 
@@ -388,6 +408,13 @@ impl OtherResponder {
     #[must_use]
     pub const fn with_music_operation_echo(mut self, echo: MusicOperationEcho) -> Self {
         self.music_operation_echo = echo;
+        self
+    }
+
+    /// Arms a deliberate `25/05` reply fault ([`MusicPageFault`]).
+    #[must_use]
+    pub const fn with_music_page_fault(mut self, fault: MusicPageFault) -> Self {
+        self.music_page_fault = fault;
         self
     }
 
@@ -541,6 +568,9 @@ impl Responder for OtherResponder {
         if request.service == 0x25 && request.command == 0x08 {
             return Some(self.music_operation(request));
         }
+        if request.service == 0x25 && request.command == 0x05 {
+            return Some(self.music_page(request));
+        }
 
         let reply = match (request.service, request.command) {
             (0x08, 0x03) => event_alarms(),
@@ -551,7 +581,6 @@ impl Responder for OtherResponder {
             (0x2a, 0x06) => app_parameters(),
             (0x2a, 0x03) => installed_apps(&self.dataset),
             (0x25, 0x04) => self.music_parameters(),
-            (0x25, 0x05) => self.music_tracks(request),
             (0x25, 0x06) => self.playlists(),
             // The extended music parameters are a read; the observed watch answers with its
             // capabilities and this host only logs whether it answered, so the virtual watch
@@ -1116,16 +1145,25 @@ impl OtherResponder {
         )
     }
 
+    /// `25/05`: one page, with the armed [`MusicPageFault`] applied.
+    fn music_page(&self, request: &Message) -> Vec<Message> {
+        let start_frame = page_start_frame(request);
+        let page = self.music_tracks(start_frame);
+        match (self.music_page_fault, start_frame) {
+            (MusicPageFault::TrailingError, 0) => {
+                vec![page, error_reply(request, RESULT_NO_DATA)]
+            }
+            (MusicPageFault::MatchingError, 1..) => vec![page_error(request, start_frame)],
+            _ => vec![page],
+        }
+    }
+
     /// `25/05`: one page of the model's tracks, echoing the request's `startFrame`.
     ///
     /// The reply carries the top-level `01` page ordinal and `04` end index that
     /// `MusicControl.MusicList.Response.parseTlv` reads, plus the `82 { 83 { … } … }` items. The
     /// item index is the nested `83/04`; it is not the page ordinal.
-    fn music_tracks(&self, request: &Message) -> Message {
-        let start_frame = request_tlv(request)
-            .and_then(|tlv| tlv.first(0x01).and_then(be_int))
-            .and_then(|value| u16::try_from(value).ok())
-            .unwrap_or(0);
+    fn music_tracks(&self, start_frame: u16) -> Message {
         let page = self.music_library.page(start_frame);
         let items: Vec<TlvField> = page
             .iter()
@@ -1292,6 +1330,26 @@ fn operation_ok(
         }
     }
     Message::new(0x25, 0x08, Tlv::encode(&fields))
+}
+
+/// The page ordinal a `25/05` request carries in top-level `01`.
+fn page_start_frame(request: &Message) -> u16 {
+    request_tlv(request)
+        .and_then(|tlv| tlv.first(0x01).and_then(be_int))
+        .and_then(|value| u16::try_from(value).ok())
+        .unwrap_or(0)
+}
+
+/// A `25/05` rejection that echoes the page ordinal, so the client can attribute it.
+fn page_error(request: &Message, start_frame: u16) -> Message {
+    Message::new(
+        request.service,
+        request.command,
+        Tlv::encode(&[
+            TlvField::new(0x01, be16(start_frame)),
+            TlvField::new(0x7f, be32(RESULT_NO_DATA)),
+        ]),
+    )
 }
 
 /// The ids as consecutive big-endian `u16` bytes.

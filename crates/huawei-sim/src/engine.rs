@@ -650,6 +650,13 @@ pub struct SimConfig {
     /// [`MusicOperationEcho::ResultCodeOnly`](crate::areas::other::MusicOperationEcho::ResultCodeOnly)
     /// or `Different` to exercise the client's echo check.
     pub music_operation_echo: crate::areas::other::MusicOperationEcho,
+    /// A deliberate `25/05` reply fault.
+    ///
+    /// The default answers every page normally. A test arms
+    /// [`MusicPageFault::TrailingError`](crate::areas::other::MusicPageFault::TrailingError) to
+    /// send an ordinal-free error after page 0, or `MatchingError` to reject page 1 with its
+    /// ordinal echoed. See `docs/data/other.md`, "Page correlation".
+    pub music_page_fault: crate::areas::other::MusicPageFault,
     /// Accepts the post-auth configure experiment's `01/07`, `01/05` and `01/08`.
     ///
     /// Off by default, like the client switch: a virtual watch that is not part of the experiment
@@ -710,6 +717,7 @@ impl Default for SimConfig {
             music_stored_name: MusicStoredName::default(),
             music_library: crate::areas::other::MusicLibraryModel::default(),
             music_operation_echo: crate::areas::other::MusicOperationEcho::default(),
+            music_page_fault: crate::areas::other::MusicPageFault::default(),
             experiment_configure: false,
             main_device: None,
             datasync_config: None,
@@ -740,6 +748,7 @@ impl std::fmt::Debug for SimConfig {
             .field("music_stored_name", &self.music_stored_name)
             .field("music_library", &self.music_library)
             .field("music_operation_echo", &self.music_operation_echo)
+            .field("music_page_fault", &self.music_page_fault)
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
             .field("datasync_config", &self.datasync_config)
@@ -906,6 +915,16 @@ impl SimConfig {
         echo: crate::areas::other::MusicOperationEcho,
     ) -> Self {
         self.music_operation_echo = echo;
+        self
+    }
+
+    /// Arms a `25/05` reply fault, see [`SimConfig::music_page_fault`].
+    #[must_use]
+    pub const fn with_music_page_fault(
+        mut self,
+        fault: crate::areas::other::MusicPageFault,
+    ) -> Self {
+        self.music_page_fault = fault;
         self
     }
 
@@ -1938,6 +1957,7 @@ fn responders(
             .with_music_metadata(config.music_metadata_timing, config.music_stored_name)
             .with_music_library(config.music_library.clone())
             .with_music_operation_echo(config.music_operation_echo)
+            .with_music_page_fault(config.music_page_fault)
             .with_main_device(config.main_device)
             .with_datasync_config(config.datasync_config),
     )

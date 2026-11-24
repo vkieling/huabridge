@@ -37,9 +37,10 @@ use huawei_session::fetch::{
     FetchWindow, SessionOpener, UNREACHABLE_AREA_SKIP, fetch_all, fetch_areas,
 };
 use huawei_session::music_upload::{read_upload_capabilities, upload_problem};
+use huawei_sim::areas::RESULT_NO_DATA;
 use huawei_sim::areas::SESSION_COMMAND_LIMIT;
 use huawei_sim::areas::other::{
-    MusicLibraryModel, MusicPlaylistModel, MusicTrackModel, WATCHFACE_COUNT,
+    MusicLibraryModel, MusicPageFault, MusicPlaylistModel, MusicTrackModel, WATCHFACE_COUNT,
 };
 use huawei_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
@@ -2440,6 +2441,11 @@ fn page_frames(tracks: &[(u16, &str, &str, &str)], end_index: u16, echo: Option<
     .concat()
 }
 
+/// Re-frame one message exactly as it arrived (its payload stays sealed).
+fn frames_of(message: &Message) -> Vec<u8> {
+    encode_frames(message, 1022).expect("valid frames").concat()
+}
+
 /// What the transport does to the second `25/05` exchange (or the first, for the legacy case).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PageFault {
@@ -2447,6 +2453,10 @@ enum PageFault {
     StaleThenCorrect,
     /// Return the encrypted page-0 reply and never the watch's page-1 reply.
     StaleOnly,
+    /// Return the encrypted ordinal-free error that trail page 0 before the watch's page-1 reply.
+    StaleErrorThenCorrect,
+    /// Return only that encrypted ordinal-free error and never the watch's page-1 reply.
+    StaleErrorOnly,
     /// Answer page 1 with a plaintext page that has no ordinal.
     MissingEcho,
     /// Answer page 1 with a plaintext page whose ordinal is not a `u16`.
@@ -2516,9 +2526,15 @@ impl Transport for PageTransport {
                     self.blocked = true;
                     return Ok(());
                 }
-                (PageFault::StaleThenCorrect | PageFault::StaleOnly, 2) => {
+                (
+                    PageFault::StaleThenCorrect
+                    | PageFault::StaleOnly
+                    | PageFault::StaleErrorThenCorrect
+                    | PageFault::StaleErrorOnly,
+                    2,
+                ) => {
                     self.pending = Some(self.stale.take().expect("the first page was captured"));
-                    if self.fault == PageFault::StaleOnly {
+                    if matches!(self.fault, PageFault::StaleOnly | PageFault::StaleErrorOnly) {
                         self.blocked = true;
                         return Ok(());
                     }
@@ -2550,13 +2566,26 @@ impl Transport for PageTransport {
         let chunk = self.inner.read().await?;
         if let Some(decoder) = self.capture.as_mut() {
             self.captured.extend_from_slice(&chunk);
-            if decoder.push(&chunk).is_ok_and(|messages| {
-                messages
+            if let Ok(messages) = decoder.push(&chunk) {
+                let pages: Vec<&Message> = messages
                     .iter()
-                    .any(|message| (message.service, message.command) == (0x25, 0x05))
-            }) {
-                self.capture = None;
-                self.stale = Some(std::mem::take(&mut self.captured));
+                    .filter(|message| (message.service, message.command) == (0x25, 0x05))
+                    .collect();
+                if !pages.is_empty() {
+                    self.capture = None;
+                    if matches!(
+                        self.fault,
+                        PageFault::StaleErrorThenCorrect | PageFault::StaleErrorOnly
+                    ) && let Some(error) = pages.get(1)
+                    {
+                        // Keep only page 0's trailing ordinal-free error for the next request,
+                        // and let the client see page 0 alone.
+                        self.stale = Some(frames_of(error));
+                        self.captured.clear();
+                        return Some(frames_of(pages[0]));
+                    }
+                    self.stale = Some(std::mem::take(&mut self.captured));
+                }
             }
         }
         if self.duplicate_next {
@@ -2573,12 +2602,19 @@ impl Transport for PageTransport {
     }
 }
 
-async fn open_music_with_fault(fault: PageFault) -> (AuthenticatedSession, SimWatchHandle) {
-    let (transport, watch) = SimTransport::start(music_config()).expect("start the virtual watch");
+async fn open_music_with_page_fault(
+    config: SimConfig,
+    fault: PageFault,
+) -> (AuthenticatedSession, SimWatchHandle) {
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
     let session = connect_music(PageTransport::new(transport, fault))
         .await
         .expect("authenticate");
     (session, watch)
+}
+
+async fn open_music_with_fault(fault: PageFault) -> (AuthenticatedSession, SimWatchHandle) {
+    open_music_with_page_fault(music_config(), fault).await
 }
 
 #[tokio::test]
@@ -2663,6 +2699,58 @@ async fn a_stale_prior_page_alone_fails_closed() {
     assert!(
         matches!(error, AreaError::Channel(ChannelError::Timeout)),
         "expected a timeout, got {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stale_encrypted_unkeyed_error_is_ignored_before_the_right_one() {
+    let config = music_config().with_music_page_fault(MusicPageFault::TrailingError);
+    let (mut session, watch) =
+        open_music_with_page_fault(config, PageFault::StaleErrorThenCorrect).await;
+    let read = music::read(&mut session).await.expect("music read");
+
+    let indices: Vec<Option<u64>> = read.tracks.iter().map(|track| track.index).collect();
+    assert_eq!(indices, vec![Some(1), Some(2), Some(3), Some(4)]);
+    let pages = watch
+        .served_commands()
+        .iter()
+        .filter(|(service, command)| (*service, *command) == (0x25, 0x05))
+        .count();
+    assert_eq!(pages, 2);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_stale_unkeyed_error_alone_fails_closed() {
+    let config = music_config().with_music_page_fault(MusicPageFault::TrailingError);
+    let (mut session, _watch) = open_music_with_page_fault(config, PageFault::StaleErrorOnly).await;
+    let error = music::read(&mut session)
+        .await
+        .expect_err("the stale error must not be attributed to page 1");
+
+    assert!(
+        matches!(error, AreaError::Channel(ChannelError::Timeout)),
+        "expected a timeout, got {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_matching_ordinal_rejection_reaches_the_watch_error_path() {
+    let config = music_config().with_music_page_fault(MusicPageFault::MatchingError);
+    let (mut session, _watch) = open_music(config).await;
+    let error = music::read(&mut session)
+        .await
+        .expect_err("page 1 was rejected");
+
+    assert!(
+        matches!(
+            error,
+            AreaError::Watch {
+                code,
+                ref request,
+            } if code == RESULT_NO_DATA && request == "25/05"
+        ),
+        "expected the watch error, got {error:?}"
     );
 }
 

@@ -80,23 +80,25 @@ lacks:
   `01`. No earlier `25/05` request exists on the connection, so arrival order is unambiguous. This
   keeps the historical `fixtures/data/music.json` reply readable. Later pages never accept a
   missing ordinal;
-- a top-level `7f` rejection is accepted even without an ordinal and parsed by the normal
-  `checkError` path, so the watch's code is reported instead of a timeout. It never contributes
-  tracks;
+- a non-success `0x7f` reply is treated like any other reply: after page 0 it is accepted only
+  when its ordinal matches, then the existing `checkError` path reports the code. An ordinal-free
+  error after page 0 is **not** accepted; it is an uncorrelatable stale candidate, so a late
+  `7f` cannot abort a later valid page or be classified as this request's session cut. Page 0
+  still accepts an ordinal-free error through the same legacy rule;
 - duplicate successful replies to the same request still fail with `DuplicateResponse`, and the
   always-on duplicate-request guard for every other command is unchanged. There is no retry, no
   global `allowsRepeatedRequests`, and no reconnect.
 
-**Evidence and limits.** The only source for the `01` echo is
-`MusicControl.MusicList.Response.parseTlv`; Gadgetbridge never uses the value, so it has not been
-observed on the wire in this repository. The historical data fixture predates the field, the
-first live attempt failed before any `25/05` reply with `AmbiguousResponseCorrelation` on the
-second request, and the fix has not been benchmarked live. The simulator echoes the ordinal in its
-independent responder so this rule is exercised offline; that is a simulator property, not proof
-of the Fit 4's bytes. If a live trace shows a missing or different top-level `01`, stop and report
-it rather than accepting pages by arrival order: after page 0 there is no other safe
-discriminator in the documented reply, and the upload gate in [music-upload.md](music-upload.md)
-must keep failing closed.
+**Evidence and limits.** Gadgetbridge parses the top-level `01` as `startFrame` but never uses
+the value, and a tagged reply has **not yet been verified on the Fit 4**. The historical data
+fixture predates the field. The failed live attempt reached the duplicate-request guard on the
+second `25/05` request, so the first `25/05` exchange completed, but it captured no tagged reply
+trace and the second request was never sent. The fix has not been benchmarked live. The simulator
+echoes the ordinal in its independent responder so this rule is exercised offline; that is a
+simulator property, not proof of the Fit 4's bytes. If a live trace shows a missing or different
+top-level `01`, stop and report it rather than accepting pages by arrival order: after page 0
+there is no other safe discriminator in the documented reply, and the upload gate in
+[music-upload.md](music-upload.md) must keep failing closed.
 
 ### Music operations — `25/08`
 
