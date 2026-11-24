@@ -372,9 +372,9 @@ The same four limits every source follows (`desktop-music-sources.md`, "Watch li
 - **Slots.** At `maxMusicCount` nothing more is queued.
 - **Unread library.** With no successful music read there are no capabilities, so the panel asks
   for Sync now instead of guessing.
-- **Rate.** The queue estimate uses `MUSIC_UPLOAD_BYTES_PER_SECOND = 18 × 1024`; a 3.4 MB track is
-  about 3 minutes 10 seconds on the watch. The download itself is local network work and does not
-  use that estimate.
+- **Rate.** The queue estimate uses `MUSIC_UPLOAD_BYTES_PER_SECOND = 70 × 1024`; a 3.4 MB track
+  takes about 48 seconds to transfer to the watch, before connection setup. The download itself
+  is local network work and does not use that estimate.
 - **One at a time.** Downloads never touch Bluetooth. The upload claims the single watch-operation
   lease, so a sync and a YouTube upload cannot run together; the queue serialises a batch.
 
@@ -507,5 +507,4 @@ No test starts `yt-dlp` for real, contacts YouTube or the watch, or reads a user
   the panel shows the estimated total and the library shows its real total.
 - No retry, no resume and no background download: cancelling or quitting stops the batch, and the
   next attempt starts from zero for that item.
-- The upload remains the slow part (~18 KB/s): a 3.4 MB track is over three minutes on the watch.
 - Optional custom tool paths are a later addition; the discovery contract leaves the slot.

@@ -664,7 +664,7 @@ const MUSIC: MusicLibrary = {
  * Synthetic Pocket Casts data for the mock data source.
  *
  * These are example show names and UUID-shaped ids, not a real account. Sizes are plausible
- * episode sizes so the 18 KB/s estimate and the fit checks show real numbers. `m4a` is deliberate:
+ * episode sizes so the transfer estimate and the fit checks show real numbers. `m4a` is deliberate:
  * the mock watch accepts mp3, wav, aac and sbc, so that row demonstrates a refusal.
  */
 const PROVIDER_PODCASTS: ProviderItem[] = [

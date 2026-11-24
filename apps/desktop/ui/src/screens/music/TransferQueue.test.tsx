@@ -67,7 +67,7 @@ function render(state: TransferQueueState): string {
 }
 
 describe("TransferQueue", () => {
-  it("estimates a waiting item at the observed rate", () => {
+  it("estimates a waiting item at the default rate", () => {
     const markup = render({
       items: [item({})],
       running: false,
@@ -76,7 +76,7 @@ describe("TransferQueue", () => {
     });
 
     expect(markup).toContain("Waiting");
-    expect(markup).toContain("About 48 s when its turn comes");
+    expect(markup).toContain("About 13 s when its turn comes");
     expect(markup).toContain("Cancel waiting");
   });
 
@@ -91,7 +91,7 @@ describe("TransferQueue", () => {
     expect(markup).toContain("Sending the audio");
     expect(markup).toContain("440,133 / 880,266");
     expect(markup).toContain("KB/s");
-    expect(markup).toContain("About 24 s left");
+    expect(markup).toContain("About 7 s left");
     expect(markup).toContain('role="progressbar"');
     expect(markup).toContain('aria-valuenow="50"');
     expect(markup).not.toContain("Cancel waiting");

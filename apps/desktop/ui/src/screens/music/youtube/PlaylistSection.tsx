@@ -289,7 +289,7 @@ export function PlaylistPreview({
           <div className="small muted">
             {summary.count === 0
               ? "Select items to see the download and watch estimate."
-              : `About ${formatDuration(summary.transferSeconds)} on the watch at the observed rate.`}
+              : `About ${formatDuration(summary.transferSeconds)} to transfer to the watch.`}
           </div>
           {summary.blocked.map(({ item, reasons }) => (
             <div key={item.videoId} className="small youtube-field-error">

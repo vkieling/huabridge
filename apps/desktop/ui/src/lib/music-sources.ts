@@ -36,20 +36,16 @@ export interface ProviderItem {
 }
 
 /**
- * The rate the estimate uses: ~18 KB/s for a real Fit 4.
- *
- * The measured run uploaded 880,266 bytes in one 48.2 s connection, 17.8 KB/s
- * (`docs/data/fit4-observed.md` quirk 8 and `docs/data/music-upload.md`, "How large a file fits?").
- * The constant is a planning aid, not a promise: the watch drives the chunks and a link drop starts
- * the next attempt from zero. Keep the unit as the 1024-byte kilobyte the upload rate uses.
+ * Planning rate for the Fit 4, rounded down from the 71.0 KiB/s seen in live desktop progress
+ * after the helper stopped polling. It estimates data transfer only, not connection setup.
  */
-export const MUSIC_UPLOAD_BYTES_PER_SECOND = 18 * 1024;
+export const MUSIC_UPLOAD_BYTES_PER_SECOND = 70 * 1024;
 
 /**
- * Seconds one transfer is expected to take at the observed rate.
+ * Estimated transfer seconds at the supplied or default rate.
  *
  * A positive file always predicts at least one second, and an empty or invalid size predicts none.
- * The result is rounded up so a 48.2 s upload reads as `48 s`, not `47 s`.
+ * Fractional seconds are rounded up.
  */
 export function estimateTransferSeconds(
   bytes: number,
@@ -173,7 +169,7 @@ export function providerFileName(show: string, episode: string, format: string):
  * The transfer queue's running-row view of a publisher download.
  *
  * The download is local network work, not a watch transfer: the row says "Downloading" and does
- * not use the watch's ~18 KB/s estimate for it. Once the watch connection opens the backend emits
+ * not use the watch transfer estimate for it. Once the watch connection opens the backend emits
  * the ordinary upload stages instead.
  */
 export function downloadAsUploadProgress(

@@ -194,7 +194,7 @@ export default function LibrarySection({
                 <div className="small muted">
                   {selected.length === 0
                     ? "Select tracks to send or delete them."
-                    : `About ${formatDuration(estimateTransferSeconds(selectedBytes))} to the watch at the observed rate.`}
+                    : `About ${formatDuration(estimateTransferSeconds(selectedBytes))} to the watch.`}
                 </div>
                 {blocked.map(({ track, fit }) => (
                   <div key={track.id} className="small youtube-field-error">

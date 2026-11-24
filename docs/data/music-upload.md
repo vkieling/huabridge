@@ -588,5 +588,5 @@ These are gaps in the sources, not guessed behaviour:
   screen reports that the list predates the file until a later successful music read, and points to
   the top bar's `Sync now`, whose standard areas include music (see [`other.md`](other.md)).
   [`../desktop-music-sources.md`](../desktop-music-sources.md) covers the screen's tabs, provider
-  registry, compatibility check and sequential transfer queue; the `~18 KB/s` estimate there cites
-  the 17.8 KB/s measurement above.
+  registry, compatibility check, sequential transfer queue and current transfer estimate. The
+  17.8 KiB/s connection average above predates the event-driven macOS helper.

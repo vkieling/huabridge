@@ -157,7 +157,7 @@ describe("Pocket Casts lists", () => {
     expect(markup).toContain("21 Nov 2026");
     expect(markup).toContain("780,000 bytes");
     expect(markup).toContain("MP3");
-    expect(markup).toContain("About 43 s");
+    expect(markup).toContain("About 11 s");
     expect(markup).toContain("This watch does not accept m4a files (supported: mp3, wav, aac)");
     expect(markup).toContain("Sign out");
   });

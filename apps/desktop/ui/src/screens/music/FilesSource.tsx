@@ -179,8 +179,8 @@ export default function FilesSource({
             </div>
             {problems.length === 0 ? (
               <p className="small muted">
-                About {formatDuration(estimate)} to send {formatInt(chosen.bytes.length)} bytes at the
-                watch's observed ~18 KB/s. The watch decides the chunk size.
+                About {formatDuration(estimate)} to send {formatInt(chosen.bytes.length)} bytes over
+                Bluetooth, not including setup.
               </p>
             ) : null}
             <div className="inline">

@@ -79,8 +79,8 @@ export default function UploadDialog({
               ))}
             </ul>
             <p className="note-text">
-              About {formatDuration(estimate)} for {formatInt(total)} bytes at the watch's observed{" "}
-              {rate} KB/s, one file at a time. A dropped connection is not retried automatically.
+              About {formatDuration(estimate)} to transfer {formatInt(total)} bytes at {rate} KB/s,
+              excluding setup. A dropped connection is not retried automatically.
             </p>
             {syncBusy ? (
               <div className="notice notice-warning" role="status">

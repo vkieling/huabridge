@@ -117,16 +117,16 @@ describe("checkTrackFit", () => {
 });
 
 describe("estimateTransferSeconds", () => {
-  it("uses the observed Fit 4 rate: 880,266 bytes took 48.2 s", () => {
-    expect(MUSIC_UPLOAD_BYTES_PER_SECOND).toBe(18 * 1024);
-    expect(estimateTransferSeconds(880_266)).toBe(48);
-    expect(estimateTransferSeconds(17.8 * 1024 * 48.2)).toBe(48);
+  it("uses 70 KiB/s as the default watch transfer estimate", () => {
+    expect(MUSIC_UPLOAD_BYTES_PER_SECOND).toBe(70 * 1024);
+    expect(estimateTransferSeconds(880_266)).toBe(13);
+    expect(estimateTransferSeconds(3_400_000)).toBe(48);
   });
 
   it("always predicts at least one second for a non-empty file", () => {
     expect(estimateTransferSeconds(1)).toBe(1);
-    expect(estimateTransferSeconds(18 * 1024)).toBe(1);
-    expect(estimateTransferSeconds(18 * 1024 + 1)).toBe(2);
+    expect(estimateTransferSeconds(MUSIC_UPLOAD_BYTES_PER_SECOND)).toBe(1);
+    expect(estimateTransferSeconds(MUSIC_UPLOAD_BYTES_PER_SECOND + 1)).toBe(2);
   });
 
   it("predicts nothing for an empty or invalid size", () => {

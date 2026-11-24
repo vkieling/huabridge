@@ -257,7 +257,7 @@ become spaces, and the stem is capped at 120 characters.
   deleted by a drop guard on success, refusal, HTTP failure and a partial download. The bytes are
   then read into memory and handed to the same `perform_music_upload` as Files; there is no second
   upload path and no retry.
-- The upload keeps the watch rules above: format, free space, one connection, ~18 KB/s estimate and
+- The upload keeps the watch rules above: format, free space, one connection, the shared transfer estimate and
   one confirmation for the whole checked batch.
 
 ### Demo mode
@@ -294,12 +294,15 @@ Every source must pass these checks before it can enqueue:
 
 ### Transfer time
 
-The estimate uses a documented constant, `MUSIC_UPLOAD_BYTES_PER_SECOND = 18 × 1024`, i.e. ~18 KB/s.
-The measured run uploaded 880,266 bytes in one 48.2 s connection, **17.8 KB/s**
-([`data/fit4-observed.md`](data/fit4-observed.md) quirk 8 and
-[`data/music-upload.md`](data/music-upload.md), "How large a file fits?"). The Files panel shows
-`About 48 s` for that file before confirmation; pending queue items show the same estimate, and the
-running item shows the bytes left at the same rate.
+The desktop estimates use `MUSIC_UPLOAD_BYTES_PER_SECOND = 70 × 1024`: **70 KiB/s**, displayed
+as `70 KB/s` to match the live rate display. The default is rounded down from the 71.0 KB/s running
+rate reported on the Fit 4 after the macOS helper stopped polling. This is not a timed end-to-end
+benchmark. The earlier 17.8 KiB/s result is a historical baseline from the polling helper
+([`data/music-upload.md`](data/music-upload.md), "How large a file fits?").
+
+At this planning rate, 880,266 bytes take about 13 seconds and 3.4 MB about 48 seconds, before
+connection setup. Pending and running queue estimates use the default; the live speed display
+still uses reported progress.
 
 The estimate is not a limit and not a promise. The watch requests every chunk, one connection carries
 the transfer, and a dropped link restarts the next attempt from zero. That is why the queue runs one

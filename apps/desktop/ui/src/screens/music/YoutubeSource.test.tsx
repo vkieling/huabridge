@@ -537,7 +537,7 @@ describe("YouTube library section", () => {
     const markup = renderLibrary({ selectedIds: [TRACK_ONE.id] });
 
     expect(buttonTag(markup, "Send to watch")).not.toContain("disabled");
-    expect(markup).toContain("About 3 m to the watch");
+    expect(markup).toContain("About 48 s to the watch");
     expect(markup).toContain("3,424,000 bytes");
   });
 

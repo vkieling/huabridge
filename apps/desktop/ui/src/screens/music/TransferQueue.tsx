@@ -45,7 +45,7 @@ export default function TransferQueue({
   return (
     <Panel
       title="Transfer queue"
-      note={`One file at a time over one Bluetooth connection, at about ${rate} KB/s in the observed run.`}
+      note={`One file at a time over Bluetooth. Estimates assume about ${rate} KB/s.`}
       actions={
         <div className="inline">
           {state.pending > 0 ? (
@@ -121,8 +121,7 @@ function RunningProgress({ item }: { item: TransferItem }) {
   const sent = progress?.sent ?? 0;
   const fraction = progress?.fraction ?? 0;
   const downloading = progress?.stage === "downloading";
-  // The ~18 KB/s rate is the watch's Bluetooth rate. A publisher download runs on this Mac's
-  // network and must not borrow that estimate.
+  // Publisher downloads run on this Mac's network and don't use the watch transfer estimate.
   const rate = progress && !downloading ? uploadRateKbPerSecond(progress.sent, progress.elapsedMs) : 0;
   const stage = progress ? STAGE_LABEL[progress.stage] : "Starting";
   const left = downloading ? 0 : estimateTransferSeconds(Math.max(total - sent, 0));
@@ -152,7 +151,7 @@ function RunningProgress({ item }: { item: TransferItem }) {
         <div className="progress-fill" style={{ width: `${Math.round(fraction * 100)}%` }} />
       </div>
       {!downloading && fraction < 1 && left > 0 ? (
-        <p className="small muted">About {formatDuration(left)} left at the observed rate.</p>
+        <p className="small muted">About {formatDuration(left)} left.</p>
       ) : null}
     </div>
   );
