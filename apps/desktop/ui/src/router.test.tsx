@@ -75,7 +75,7 @@ describe("app routes", () => {
     expect(markup).toContain("What the ID is");
     expect(markup).toContain("Why this app needs it");
     expect(markup).toContain("Where to find it");
-    expect(markup).toContain("https://gadgetbridge.org/basics/pairing/huawei-honor-pairing/");
+    expect(markup).not.toMatch(/gadgetbridge/i);
     expect(markup).toContain("Privacy");
     expect(markup).not.toContain('class="nav-item active"');
   });
