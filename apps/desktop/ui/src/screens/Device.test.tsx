@@ -122,6 +122,8 @@ interface Seed {
   capabilitiesPending?: boolean;
   runs?: SyncRun[];
   busy?: boolean;
+  /** Overrides the product info and battery the Link panel reads. */
+  device?: DeviceInfo;
 }
 
 async function render(seed: Seed = {}): Promise<string> {
@@ -130,7 +132,7 @@ async function render(seed: Seed = {}): Promise<string> {
     // server render; without it React Query reports the optimistic pending result instead.
     defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
   });
-  client.setQueryData(keys.device, DEVICE);
+  client.setQueryData(keys.device, seed.device ?? DEVICE);
   client.setQueryData(keys.connection, CONNECTION);
   client.setQueryData(keys.syncLog(20), seed.runs ?? []);
   if (seed.capabilitiesError) {
@@ -158,6 +160,55 @@ async function render(seed: Seed = {}): Promise<string> {
     </QueryClientProvider>,
   );
 }
+
+describe("Device Link panel", () => {
+  it("shows one battery reading: the stat, not a second progress block", async () => {
+    const markup = await render();
+
+    expect(markup).not.toContain("Battery level, 0–100");
+    expect(markup).not.toContain("progress-track");
+    expect(markup).not.toContain("progress-fill");
+    expect(markup).toContain("Battery");
+    expect(markup).toContain("93");
+    expect(markup).toContain("On battery");
+  });
+
+  it("leads each stat with a decorative icon and no wordless meaning", async () => {
+    const markup = await render();
+
+    expect(markup.match(/class="stat-label"><svg/g)).toHaveLength(3);
+    expect(markup).toContain(">Since<");
+    expect(markup).toContain(">Battery<");
+    expect(markup).toContain(">Last sync<");
+    // The icons never carry the reading alone.
+    expect(markup).not.toMatch(/<svg[^>]*role="img"/);
+  });
+
+  it("fills the battery icon in proportion to the level", async () => {
+    const markup = await render();
+    const fill = /class="battery-fill"[^>]*width="([\d.]+)"/.exec(markup);
+
+    expect(markup).toContain('data-battery-level="93"');
+    expect(markup).toContain('data-battery-charging="false"');
+    expect(fill?.[1]).toBe("11.2");
+  });
+
+  it("draws the outline alone when the level is unknown", async () => {
+    const markup = await render({ device: { ...DEVICE, batteryPercent: null } });
+
+    expect(markup).toContain('data-battery-level="unknown"');
+    expect(markup).not.toContain("battery-fill");
+    expect(markup).toContain(">Battery<");
+  });
+
+  it("adds the charging bolt over the fill on a charging watch", async () => {
+    const markup = await render({ device: { ...DEVICE, charging: true } });
+
+    expect(markup).toContain('data-battery-charging="true"');
+    expect(markup).toMatch(/class="battery-fill"[^>]*opacity="0.3"/);
+    expect(markup).toContain("Charging");
+  });
+});
 
 describe("Device capabilities", () => {
   it("shows not-read empty states instead of a skeleton or a raw error", async () => {

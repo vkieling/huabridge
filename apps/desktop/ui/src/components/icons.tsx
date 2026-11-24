@@ -137,6 +137,56 @@ export function IconRefresh(props: IconProps) {
   );
 }
 
+export function IconClock(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 1.8" />
+    </svg>
+  );
+}
+
+/**
+ * A battery whose inner bar fills to `level` (0–100). An unknown level draws the outline alone and
+ * a charging watch draws a bolt over the bar. Decorative: the stat's value and subline speak the
+ * same fact.
+ */
+export function IconBattery({
+  level,
+  charging = false,
+  ...props
+}: IconProps & { level: number | null; charging?: boolean }) {
+  const filled = level === null ? null : Math.max(0, Math.min(100, Math.round(level)));
+  // The bar spans x 5 → 17, so 12 units is a full battery.
+  const width = filled === null ? null : Math.round(filled * 0.12 * 10) / 10;
+  return (
+    <svg
+      {...base(props)}
+      data-battery-level={filled ?? "unknown"}
+      data-battery-charging={charging ? "true" : "false"}
+    >
+      <rect x="3" y="7" width="16" height="10" rx="2.5" />
+      <path d="M21 10.5v3" />
+      {width !== null && width > 0 ? (
+        <rect
+          className="battery-fill"
+          x="5"
+          y="9"
+          width={width}
+          height="6"
+          rx="1"
+          fill="currentColor"
+          stroke="none"
+          opacity={charging ? 0.3 : 1}
+        />
+      ) : null}
+      {charging ? (
+        <path d="M13.2 8 10.4 12.2h2.1l-.4 3.2 3-4.8h-2.1l.4-2.6Z" fill="currentColor" stroke="none" />
+      ) : null}
+    </svg>
+  );
+}
+
 export function IconClose(props: IconProps) {
   return (
     <svg {...base(props)}>
