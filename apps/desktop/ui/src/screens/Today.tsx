@@ -28,6 +28,7 @@ import type { DaySummary, WorkoutSummary } from "../data/types";
 import { keys } from "../lib/keys";
 import { DayBand } from "../components/charts/DayBand";
 import { BarChart } from "../components/charts/BarChart";
+import { WorkoutKindIcon } from "../components/WorkoutKindIcon";
 import {
   EmptyState,
   ErrorBlock,
@@ -431,7 +432,10 @@ function RecentWorkouts({ workouts }: { workouts: WorkoutSummary[] }) {
       {workouts.map((workout) => (
         <Link key={workout.id} className="list-row link-row" to={`/workouts/${workout.id}`}>
           <div className="grow">
-            <div className="list-title">{workout.kindLabel}</div>
+            <div className="list-title workout-kind">
+              <WorkoutKindIcon kind={workout.kind} />
+              {workout.kindLabel}
+            </div>
             <div className="list-sub">
               {formatDayLong(isoDateOf(workout.start)).split(" ").slice(0, 3).join(" ")} ·{" "}
               {isoClock(workout.start)}
