@@ -382,6 +382,8 @@ The persistent secret is the **op-1 authToken** (Gadgetbridge's `authkey`), neve
 
   A read stops with `StoredCredentialRejected` and leaves the file alone. `pair` copies the whole file to `credentials.stale-YYYYMMDD-HHMMSS.json` beside it (mode 0600, never overwriting), deletes only that watch's `persistent-auth-credential` and `pending-auth-credential` (the `client-identity` and other watches stay), closes the failed link and runs one `firstBind` on a fresh one. A second failure is returned as-is: the backup stays, the store has no verified credential, and the next `pair` starts at `firstBind` directly.
 
+  The desktop app persists that rejection per watch in `<data dir>/desktop-cache/<ADDR>/pairing.json` (only a timestamp), because the credential file still holds the verified slot. The device list and the shell therefore say "pairing rejected" after a relaunch instead of "paired". A successful pair, or any successful authenticated read or upload for that address, removes the marker; the credential slot then decides between paired, pending and unpaired.
+
   The stale rule is deliberately narrow: **only** a classic HiChain `PeerProofRejected`, or a `PeerRefused` at protocol step 1, **and only while a verified credential is stored for this watch**. A verified credential always selects `Reconnect` (op 2), so a step-1 refusal in that state is the first op-2 step; a first bind has no verified credential and is never retried, and a refusal at a later step keeps its own error.
 
 ## Open points

@@ -47,7 +47,8 @@ export interface DeviceSummary {
   firmware: string;
   /** Already masked for display, e.g. `FF:FF:FF:xx:xx:xx`. */
   addressMasked: string;
-  paired: boolean;
+  /** This Mac's saved pairing, including an explicit rejection by the watch. */
+  pairing: PairingStatus;
   lastSeen: IsoInstant | null;
 }
 
@@ -76,6 +77,12 @@ export interface LastSyncStatus {
   finishedAt: IsoInstant;
   outcome: LastSyncOutcome;
   failedAreas: number;
+  /** Areas that were read in that run. */
+  readAreas: number;
+  /** Areas the run requested. */
+  totalAreas: number;
+  /** At least one area's link never opened in this run. */
+  unreachable?: boolean;
 }
 
 export interface ConnectionSnapshot {
@@ -324,7 +331,11 @@ export interface WatchAppInfo {
 
 /** One track stored on the watch. */
 export interface MusicTrackInfo {
-  /** Index the watch assigned the track. */
+  /**
+   * Index the watch assigned the track, and the music id a delete sends (the `25/05` tag `04`
+   * value Gadgetbridge passes to `GBDeviceMusic` and back in `25/08` tag `04`). A track without
+   * one cannot be selected for deletion.
+   */
   index: number | null;
   title: string;
   artist: string;
@@ -332,10 +343,19 @@ export interface MusicTrackInfo {
   file: string;
 }
 
+/** One playlist stored on the watch. */
+export interface MusicPlaylistInfo {
+  /** `25/06` tag `03`, the id a delete sends. Absent when the watch sent none. */
+  id: number | null;
+  name: string;
+  /** Number of tracks in it. */
+  tracks: number;
+}
+
 /** Everything the Music screen prints. */
 export interface MusicLibrary {
   tracks: MusicTrackInfo[];
-  playlists: { name: string; tracks: number }[];
+  playlists: MusicPlaylistInfo[];
   /** Audio formats the watch accepts, named from the capability bitmap. */
   formats: string[];
   /** Maximum number of tracks the watch accepts. */
@@ -390,7 +410,7 @@ export interface DeviceInfo {
   serviceCount: number;
   watchfaces: WatchfaceInfo[];
   apps: WatchAppInfo[];
-  music: { tracks: number; playlists: { name: string; tracks: number }[]; availableSpaceMb: number };
+  music: { tracks: number; playlists: MusicPlaylistInfo[]; availableSpaceMb: number };
   contacts: { supported: boolean; capacity: number | null };
   alarms: AlarmInfo[];
   smartAlarmSupported: boolean;
@@ -525,6 +545,23 @@ export interface ProviderUploadRequest {
   confirmed: boolean;
 }
 
+/** What the On watch screen sends to a delete. */
+export interface MusicDeleteRequest {
+  /** Music ids from the cached track list's `index`. */
+  trackIds: number[];
+  /** Playlist ids from the cached playlist list's `id`. */
+  playlistIds: number[];
+  /** True only after the confirmation dialog; the simulator accepts it either way. */
+  confirmed: boolean;
+}
+
+/** What one successful music delete acknowledged. */
+export interface MusicDeleteResult {
+  trackIds: number[];
+  playlistIds: number[];
+  elapsedMs: number;
+}
+
 /* -------------------------------------------------------------------- sync */
 
 export type AreaState = "pending" | "running" | "done" | "failed" | "skipped";
@@ -563,6 +600,8 @@ export interface SyncRun {
   records: number;
   durationMs: number;
   note: string | null;
+  /** At least one area's link never opened in this run. */
+  unreachable?: boolean;
 }
 
 /**
@@ -578,6 +617,10 @@ export interface AreaSyncStatus {
   outcome: "ok" | "skipped" | "error" | null;
   records: number | null;
   message: string | null;
+  /** True when the last run skipped the area without attempting it (dead link, cancelled run). */
+  notRead?: boolean;
+  /** Finish of the last run that read the area (`ok`), or null when it never was read. */
+  lastOkAt: IsoInstant | null;
 }
 
 /* ------------------------------------------------------------------- trace */

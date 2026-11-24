@@ -20,6 +20,8 @@ import type {
   MetricId,
   MetricSeries,
   MusicLibrary,
+  MusicDeleteRequest,
+  MusicDeleteResult,
   MusicUploadProgress,
   MusicUploadRequest,
   MusicUploadResult,
@@ -100,6 +102,14 @@ export interface DataSource {
     request: MusicUploadRequest,
     onProgress: (progress: MusicUploadProgress) => void,
   ): Promise<MusicUploadResult>;
+  /**
+   * Deletes selected songs and playlists from the watch's music storage.
+   *
+   * A real watch needs `request.confirmed`; the simulator does not. Resolves with the ids the
+   * watch acknowledged. The caller removes those rows from its cached snapshot and marks it
+   * changed after the last read; this never opens a second connection to re-read the list.
+   */
+  deleteMusic(request: MusicDeleteRequest): Promise<MusicDeleteResult>;
 
   /* music providers (Pocket Casts) */
   /** Account state and the one-time network consent. Never a token. */

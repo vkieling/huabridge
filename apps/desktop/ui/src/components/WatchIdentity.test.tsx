@@ -21,7 +21,13 @@ function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
     batteryPercent: 71,
     charging: false,
     pairing: "paired",
-    lastSync: { finishedAt: "2026-11-23T11:58:00+01:00", outcome: "ok", failedAreas: 0 },
+    lastSync: {
+      finishedAt: "2026-11-23T11:58:00+01:00",
+      outcome: "ok",
+      failedAreas: 0,
+      readAreas: 6,
+      totalAreas: 6,
+    },
     ...overrides,
   };
 }
@@ -57,6 +63,22 @@ describe("WatchIdentity", () => {
     expect(markup).toContain("synced");
     // The saved sync is already in the link line; no second line repeats it.
     expect(markup).not.toContain("device-sync");
+  });
+
+  it("clamps the name at two lines and keeps the full name in the title", () => {
+    const longName = "HUAWEI WATCH FIT 4-EXAMPLE WITH A VERY LONG SYNTHETIC NAME";
+    const markup = render(link({ deviceName: longName }));
+
+    expect(markup).toContain('class="device-name device-name-clamp"');
+    expect(markup).toContain(`title="${longName}"`);
+    // The clamp applies to the name only; the meta line keeps its single-line ellipsis.
+    expect(markup).toContain('class="device-meta"');
+  });
+
+  it("keeps the thumbnail crisp at its enlarged size", () => {
+    const markup = render(link());
+
+    expect(markup).toMatch(/<svg width="35" height="42"/);
   });
 
   it("uses the theme's current color only", () => {
@@ -160,7 +182,7 @@ describe("WatchIdentity", () => {
       />,
     );
 
-    expect(markup).toContain("Partly synced");
+    expect(markup).toContain("Partial · 1 of 2 read");
     expect(markup).toContain('data-sync-state="warning"');
     expect(markup).toContain("Paired · idle");
   });

@@ -52,6 +52,19 @@ pub enum PairingStatus {
 /// Note a cancelled run stores, so the persisted history and the derived status cannot drift.
 pub const CANCELLED_SYNC_NOTE: &str = "The sync was cancelled between areas.";
 
+/// Why a cancelled run leaves areas it never started unread.
+pub const CANCELLED_AREA_SKIP: &str = "Not read: the sync was cancelled.";
+
+/// The in-progress area's message when the run is stopped underneath it.
+pub const CANCELLED_READING_AREA: &str = "Cancelled while this area was being read.";
+
+/// The note a run stores when the watch never accepted a connection.
+///
+/// It names the working hypothesis as a possibility, never as a fact: Huawei Health on the phone
+/// competing for the watch's single Bluetooth link is the likely cause of `transport timed out` on
+/// every area after the phone reconnected (`docs/debugging.md`), not a proven one.
+pub const UNREACHABLE_SYNC_NOTE: &str = "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then sync again.";
+
 /// Outcome of the last finished sync, from the stored sync history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +94,17 @@ pub struct LastSyncStatus {
     pub outcome: LastSyncOutcome,
     /// Areas that failed in that run.
     pub failed_areas: u32,
+    /// Areas that were read in that run.
+    pub read_areas: u32,
+    /// Areas the run requested.
+    pub total_areas: u32,
+    /// At least one area's link never opened in this run.
+    ///
+    /// Typed rather than parsed from [`SyncRun::note`], so the shell can show the Huawei-Health
+    /// hint without matching prose. A single dead open that the run rode out still counts: it is
+    /// the same intermittent link. Old cached runs default to `false`.
+    #[serde(default)]
+    pub unreachable: bool,
 }
 
 /// One snapshot of the link. Also the `connection-change` event payload.
@@ -122,11 +146,12 @@ pub struct DeviceSummary {
     pub firmware: String,
     /// Already masked for display (`AA:BB:CC:xx:xx:xx`).
     pub address_masked: String,
-    /// Whether this app holds a saved, verified credential for the watch.
+    /// This Mac's saved pairing with the watch, including an explicit rejection.
     ///
-    /// macOS lists Bluetooth-paired watches only; `true` here additionally means a completed
-    /// Huawei bind, so the watch can actually be read.
-    pub paired: bool,
+    /// macOS lists Bluetooth-paired watches only; `paired` here additionally means a completed
+    /// Huawei bind. `attention` means the watch rejected that binding, so the credential is still
+    /// on disk but no longer accepted.
+    pub pairing: PairingStatus,
     /// Last successful command, ISO 8601.
     pub last_seen: Option<String>,
 }
@@ -693,6 +718,11 @@ pub struct MusicStorage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistInfo {
+    /// Playlist id from `25/06` tag `03`, the value `25/08` operation `1` deletes.
+    ///
+    /// Absent when the watch sent no id; such a playlist cannot be deleted.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub id: Option<i64>,
     /// Playlist name.
     pub name: String,
     /// Track count.
@@ -704,6 +734,10 @@ pub struct PlaylistInfo {
 #[serde(rename_all = "camelCase")]
 pub struct MusicTrackInfo {
     /// Index the watch assigned the track.
+    ///
+    /// This is also the music id a delete sends: Gadgetbridge builds `GBDeviceMusic(index, …)` from
+    /// the `25/05` tag `04` value and sends `getId()` in `25/08` tag `04`
+    /// (`MusicManagerActivity.deleteMusicFromDevice`). A track without one cannot be deleted.
     #[specta(type = Option<specta_typescript::Number>)]
     pub index: Option<i64>,
     /// Title.
@@ -815,6 +849,25 @@ pub struct MusicUploadResult {
     /// Bytes sent.
     #[specta(type = specta_typescript::Number)]
     pub bytes_sent: u32,
+}
+
+/// What one successful music delete did.
+///
+/// The screen uses the acknowledged ids to remove exactly those rows from its cached list; the
+/// watch is not re-read on a second connection (`docs/desktop-music-sources.md`, "On watch
+/// management").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicDeleteResult {
+    /// Music ids the watch acknowledged (from `25/05` tag `04`).
+    #[specta(type = Vec<specta_typescript::Number>)]
+    pub track_ids: Vec<i64>,
+    /// Playlist ids the watch acknowledged (from `25/06` tag `03`).
+    #[specta(type = Vec<specta_typescript::Number>)]
+    pub playlist_ids: Vec<i64>,
+    /// Time from the first request to the last reply.
+    #[specta(type = specta_typescript::Number)]
+    pub elapsed_ms: u32,
 }
 
 /// Contact capacity.
@@ -1025,7 +1078,7 @@ pub struct SyncRun {
     pub started_at: String,
     /// Finish, ISO 8601.
     pub finished_at: String,
-    /// False when any area failed.
+    /// False when any area failed; never true for a cancelled run.
     pub ok: bool,
     /// What started the run.
     pub trigger: SyncTrigger,
@@ -1041,6 +1094,12 @@ pub struct SyncRun {
     pub duration_ms: i64,
     /// Optional note.
     pub note: Option<String>,
+    /// At least one area's link never opened in this run.
+    ///
+    /// `fetch`'s typed [`huawei_session::fetch::FetchReport::unreachable_areas`] translated once,
+    /// in `sync.rs`; the shell never matches the note's prose. Old cached runs default to `false`.
+    #[serde(default)]
+    pub unreachable: bool,
 }
 
 /// The last finished run of one area, from the store.
@@ -1063,6 +1122,19 @@ pub struct AreaSyncStatus {
     pub records: Option<i64>,
     /// Error or skip reason of the last run.
     pub message: Option<String>,
+    /// True when the last run skipped this area without attempting it.
+    ///
+    /// A dead link or a cancelled run leaves later areas `skipped` with
+    /// [`huawei_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
+    /// screens must not say "the watch does not support this area".
+    #[serde(default)]
+    pub not_read: bool,
+    /// Finish of the last run that read the area (`ok`), ISO 8601.
+    ///
+    /// `finished_at` is the newest attempt, successful or not. A later failed run must not make
+    /// the screens forget that data from an earlier successful read exists, so this field answers
+    /// "has this area ever been read?" separately.
+    pub last_ok_at: Option<String>,
 }
 
 /* --------------------------------------------------------------------- trace */

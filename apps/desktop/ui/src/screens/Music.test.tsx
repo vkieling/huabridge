@@ -21,7 +21,7 @@ const LIBRARY: MusicLibrary = {
     { index: 0, title: "Glass Harbour", artist: "Neon Ferry", file: "glass_harbour.mp3" },
     { index: 1, title: "Low Tide", artist: "Neon Ferry", file: "low_tide.mp3" },
   ],
-  playlists: [{ name: "Morning", tracks: 2 }],
+  playlists: [{ id: 1, name: "Morning", tracks: 2 }],
   formats: ["mp3", "wav", "aac", "sbc"],
   maxTracks: 200,
   availableSpaceMb: 4_198,
@@ -37,6 +37,7 @@ const OK: AreaSyncStatus = {
   outcome: "ok",
   records: 2,
   message: null,
+  lastOkAt: "2026-11-22T16:38:00+01:00",
 };
 
 const FAILED: AreaSyncStatus = {
@@ -51,6 +52,15 @@ const SKIPPED: AreaSyncStatus = {
   outcome: "skipped",
   records: 0,
   message: "service 0x25/0x10",
+};
+
+/** A dead link or a cancelled run: skipped without attempting the area. */
+const NOT_READ: AreaSyncStatus = {
+  ...OK,
+  outcome: "skipped",
+  records: 0,
+  message: "Not read: the watch did not accept a connection.",
+  notRead: true,
 };
 
 const LINK: ConnectionSnapshot = {
@@ -84,7 +94,7 @@ function render(
   prepare?.(client);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy, uploadBusy: false }}>
+      <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy, uploadBusy: false, manageBusy: false }}>
         <MemoryRouter initialEntries={[path]}>
           <Music />
         </MemoryRouter>
@@ -225,7 +235,7 @@ describe("Music screen", () => {
   it("blocks adding while the shell's sync is busy", () => {
     const markup = render(LIBRARY, [OK], undefined, "/music?tab=add", true);
 
-    expect(markup).toContain("A sync is running");
+    expect(markup).toContain("A sync or a music delete is running");
     expect(markup).toContain("Uploads wait until it finishes");
   });
 
@@ -354,6 +364,17 @@ describe("Music screen", () => {
     expect(markup).not.toContain("Use Sync now in the top bar to try again");
   });
 
+  it("does not call an area the dead link skipped unsupported", () => {
+    const markup = render(LIBRARY, [NOT_READ]);
+
+    // The saved list from an earlier successful read is still shown.
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).not.toContain("Music is not supported on this watch");
+    expect(markup).not.toContain("Repeating Sync now will not change that");
+    // A dead link is worth retrying, unlike a missing capability.
+    expect(markup).toContain("Not read: the watch did not accept a connection.");
+  });
+
   it("does not call a failed first read an empty watch", () => {
     const markup = render(
       {
@@ -387,6 +408,29 @@ describe("Music screen", () => {
     expect(markup).not.toContain("2000");
     expect(markup).not.toContain("No tracks on the watch");
   });
+
+  it("offers a checkbox per row and a delete action after a successful read", () => {
+    const markup = render(LIBRARY);
+
+    expect(markup).toContain('aria-label="Select all tracks"');
+    expect(markup).toContain('aria-label="Select all playlists"');
+    expect(markup).toContain('aria-label="Select track Glass Harbour"');
+    expect(markup).toContain('aria-label="Select playlist Morning"');
+    expect(markup).toContain("Delete selected…");
+    expect(markup).toContain("Select tracks or playlists to delete.");
+  });
+
+  it("does not let a partial or failed snapshot be selected for deletion", () => {
+    const partial = render({ ...LIBRARY, incomplete: true }, [OK]);
+    expect(partial).toContain("Selection is unavailable until");
+    expect(partial).toMatch(/disabled=""[^>]*aria-label="Select all tracks"/);
+
+    const failed = render(LIBRARY, [FAILED]);
+    expect(failed).toContain("Selection is unavailable until");
+    expect(failed).toMatch(/disabled=""[^>]*aria-label="Select all tracks"/);
+    expect(failed).toMatch(/class="btn btn-danger btn-sm"[^>]*disabled=""/);
+  });
+
 });
 
 describe("formatSpace", () => {

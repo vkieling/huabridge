@@ -741,6 +741,101 @@ fn music_upload_refuses_without_the_confirmation_flag() {
 }
 
 #[test]
+fn music_delete_without_yes_lists_the_ids_and_never_connects() {
+    // No credential is seeded: a session would fail before printing this result.
+    let home = TempHome::new("music-delete-dry-run");
+    let output = command(&home)
+        .env("HUAWEI_FIT_TRACE", "1")
+        .args([
+            "music",
+            "delete",
+            "--track-id",
+            "7",
+            "--track-id",
+            "9",
+            "--playlist-id",
+            "3",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music delete dry run");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec!["dryRun", "ok", "operations", "playlistIds", "trackIds"]
+    );
+    assert_eq!(value["dryRun"], true);
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["trackIds"], json!([7, 9]));
+    assert_eq!(value["playlistIds"], json!([3]));
+    assert_eq!(value["operations"][0]["operation"], "deleteSongs");
+    assert_eq!(value["operations"][0]["playlistId"], 0);
+    assert_eq!(value["operations"][0]["trackIds"], json!([7, 9]));
+    assert_eq!(value["operations"][1]["operation"], "deletePlaylist");
+    assert_eq!(value["operations"][1]["playlistId"], 3);
+    assert!(
+        value["operations"][0].get("resultCode").is_none(),
+        "nothing was sent, so there is no result code: {value}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("huawei frame"),
+        "dry run connected: {stderr}"
+    );
+    assert!(
+        !stderr.contains("This writes to your watch"),
+        "dry run announced a write: {stderr}"
+    );
+}
+
+#[test]
+fn music_delete_sends_the_playlist_operation_to_the_virtual_watch() {
+    let home = TempHome::new("music-delete");
+    home.seed_credential();
+    let output = command(&home)
+        .args([
+            "music",
+            "delete",
+            "--playlist-id",
+            "1",
+            "--yes",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music delete");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "deletedPlaylistIds",
+            "deletedTrackIds",
+            "dryRun",
+            "elapsedMs",
+            "ok",
+            "operations"
+        ]
+    );
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["dryRun"], false);
+    assert_eq!(value["deletedTrackIds"], json!([]));
+    assert_eq!(value["deletedPlaylistIds"], json!([1]));
+    assert_eq!(value["operations"][0]["operation"], "deletePlaylist");
+    assert_eq!(value["operations"][0]["playlistId"], 1);
+    assert_eq!(value["operations"][0]["resultCode"], 100_000);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("This writes to your watch: deletes 0 tracks and 1 playlist."),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn music_upload_sends_a_track_to_the_virtual_watch() {
     let home = TempHome::new("music-upload");
     home.seed_credential();

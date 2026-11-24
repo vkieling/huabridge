@@ -1,21 +1,35 @@
 /**
- * App-session memory of the last music upload, scoped to the mode and watch.
+ * App-session memory of the last music write, scoped to the mode and watch.
  *
- * The Music screen's list is a cached snapshot, and an upload does not open a second connection to
- * re-read it. Until a later music read actually succeeds, the screen must keep saying that the list
- * predates the upload. A screen-local flag loses that warning on ordinary navigation, so the marker
- * lives in this module's memory, keyed by the mode (watch or simulator) and the device (or demo
- * workspace). It deliberately does not survive a reload: keeping it in the webview's persistent
- * storage would require writing a Bluetooth address to disk for a cosmetic warning.
+ * The Music screen's list is a cached snapshot, and neither an upload nor a delete opens a second
+ * connection to re-read it. Until a later music read actually succeeds, the screen must keep
+ * saying that the list predates the write. A screen-local flag loses that warning on ordinary
+ * navigation, so the marker lives in this module's memory, keyed by the mode (watch or simulator)
+ * and the device (or demo workspace). It deliberately does not survive a reload: keeping it in the
+ * webview's persistent storage would require writing a Bluetooth address to disk for a cosmetic
+ * warning.
  *
  * The marker is cleared only by [`musicReadReflected`] becoming true, which requires a *successful*
- * music read with evidence strictly after the upload.
+ * music read with evidence strictly after the write.
  */
 
-/** What one upload recorded so a later read can prove it came afterwards. */
+import type { MusicLibrary } from "../data/types";
+
+/** What one music write recorded so a later read can prove it came afterwards. */
 export interface MusicUploadMarker {
-  /** Wall-clock milliseconds when the upload finished, from the webview clock. */
+  /** Wall-clock milliseconds when the write finished, from the webview clock. */
   uploadedAt: number;
+  /**
+   * Which write left the snapshot behind: an upload (the list lacks the new track) or a delete
+   * (the list was already updated locally). Older markers have no kind and read as uploads.
+   */
+  kind?: "upload" | "delete";
+  /**
+   * Rows the delete acknowledged, kept in this memory so a refetch of the unchanged cache still
+   * shows the list without them until a later successful music read replaces the snapshot.
+   */
+  removedTrackIds?: number[];
+  removedPlaylistIds?: number[];
 }
 
 const markers = new Map<string, MusicUploadMarker>();
@@ -57,6 +71,34 @@ export function subscribeMusicUpload(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+/**
+ * The snapshot as the screen should show it while a delete marker is unreflected.
+ *
+ * The query cache still holds the pre-delete document until the next real read, so the marker's
+ * acknowledged ids are removed again on every render. Without this a refetch of the unchanged
+ * cache would bring the deleted rows back while the marker is still active. Upload markers and
+ * reflected markers leave the list untouched.
+ */
+export function applyMusicMarker(
+  library: MusicLibrary,
+  marker: MusicUploadMarker | null,
+  reflected: boolean,
+): MusicLibrary {
+  if (marker === null || reflected || marker.kind !== "delete") return library;
+  const removedTracks = marker.removedTrackIds ?? [];
+  const removedPlaylists = marker.removedPlaylistIds ?? [];
+  if (removedTracks.length === 0 && removedPlaylists.length === 0) return library;
+  return {
+    ...library,
+    tracks: library.tracks.filter(
+      (track) => track.index === null || !removedTracks.includes(track.index),
+    ),
+    playlists: library.playlists.filter(
+      (playlist) => playlist.id === null || !removedPlaylists.includes(playlist.id),
+    ),
   };
 }
 

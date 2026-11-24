@@ -50,6 +50,14 @@ pub const KNOWN_SERVICES: [u8; 43] = [
 /// significant: bit `n` of the reply corresponds to element `n` here. Missing services are the
 /// documented gaps (`0x1c`, `0x1e`, `0x1f`, `0x21`, `0x28`, `0x29`, `0x2c`, `0x2f`, `0x31`) and
 /// `0x0e`, which appears in the service list without a command table.
+///
+/// `0x25` asks only for `02`, `04` and `0e`, exactly like Gadgetbridge; `0x08`
+/// (`MusicOperation`) is deliberately absent because discovery is not where Gadgetbridge learns
+/// about music management. Its music-management UI is gated on `25/04`
+/// (`HuaweiState.supportsMusicUploading`) plus the music info parameters being read
+/// (`HuaweiCoordinator`), and this build's delete follows the same gate
+/// (`docs/data/other.md`, "Music operations"). Asking an extra command would change the `01/03`
+/// request on every authenticated connection.
 #[must_use]
 pub fn known_commands(service: u8) -> Option<&'static [u8]> {
     match service {
@@ -593,6 +601,8 @@ mod tests {
         );
         assert_eq!(known_commands(0x0e), None);
         assert_eq!(known_commands(0x1c), None);
+        // Gadgetbridge's three and no MusicOperation: discovery is unchanged by music delete.
+        assert_eq!(known_commands(0x25), Some([0x02, 0x04, 0x0e].as_slice()));
         assert_eq!(service_name(0x35), Some("connectStatus"));
         assert_eq!(service_name(0x00), None);
     }
@@ -607,6 +617,21 @@ mod tests {
             0x33, 0x34, 0x35,
         ];
         assert_eq!(supported_services_request_payload(), expected);
+    }
+
+    #[test]
+    fn the_music_delete_gate_does_not_change_the_discovery_request() {
+        // The `0x25` fragment of `01/03` is byte-for-byte Gadgetbridge's three commands; 25/08 is
+        // never queried. A watch therefore cannot advertise MusicOperation, and availability
+        // follows 25/04 like Gadgetbridge's music-management screen.
+        assert_eq!(
+            supported_commands_request_payload(&[0x25]).expect("known service"),
+            vec![
+                0x81, 0x08, // one container, eight bytes
+                0x02, 0x01, 0x25, // service 0x25
+                0x03, 0x03, 0x02, 0x04, 0x0e, // exactly its three commands
+            ]
+        );
     }
 
     #[test]

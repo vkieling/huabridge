@@ -1214,6 +1214,15 @@ impl SimWatch {
         self.other.uploaded_music()
     }
 
+    /// The music library this connection holds after any `25/08` deletes.
+    ///
+    /// Each connection starts from the configured [`SimConfig::music_library`], so this is the
+    /// state the watch just changed, not a later connection's copy.
+    #[must_use]
+    pub fn music_library(&self) -> &areas::other::MusicLibraryModel {
+        self.other.music_library()
+    }
+
     /// The slice size replies are framed at.
     #[must_use]
     pub fn slice_size(&self) -> u16 {
@@ -1355,6 +1364,13 @@ impl SimWatch {
                     )
                     || policy::is_allowed_with(
                         Intent::UploadMusic,
+                        service,
+                        command,
+                        direction,
+                        experiment,
+                    )
+                    || policy::is_allowed_with(
+                        Intent::MusicManage,
                         service,
                         command,
                         direction,

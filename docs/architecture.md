@@ -124,7 +124,7 @@ sequence. Both are ports of `HuaweiProtocol.swift`.
 ### Command policy (`huawei-proto::policy`)
 
 ```rust
-pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic }
+pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage }
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
@@ -148,14 +148,18 @@ The policy is an allow-list. Each row cites the document that justifies it. Watc
 cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the pushes every
 session skips: `01/3d` and `37/04` (from the Swift session) and `37/01` (observed live on the Fit 4). Time, settings, sync, reset, account switch, OTA,
 watchface/app/`2C` file upload and live-measurement commands are on a deny-list with reasons and
-are refused for every intent. `UploadMusic` is the only writing intent: it allows exactly the
+are refused for every intent. `UploadMusic` allows exactly the
 `28/02`–`28/08` music file transfer and the `25/09` metadata exchange
-(`docs/data/music-upload.md`), never binds (no stored credential means `CredentialRequired`), and
-no `Fetch` intent can send those commands. `Diagnose` allows nothing because it never opens RFCOMM. Every outgoing command in the
-session and the CLI passes through `is_allowed` before it reaches the transport.
+(`docs/data/music-upload.md`); `MusicManage` allows exactly `25/08` in both directions and
+nothing else (`docs/data/other.md`, "Music operations"), and is offered only when the watch
+advertises `25/04`, like Gadgetbridge's music-management screen. It cannot read, upload or touch
+another service. Both write intents never bind (no stored credential means `CredentialRequired`),
+and no `Fetch` intent can send their commands. `Diagnose` allows nothing because it never opens
+RFCOMM. Every outgoing command in the session and the CLI passes through `is_allowed` before it
+reaches the transport.
 
-Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`) carries the `1a/05` account
-submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
+Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`) carries the `1a/05`
+account submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
 on every connection, and its absence was the Fit 4's ~26 s connection cut
 (`docs/data/fit4-observed.md` quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for
 diagnostics without changing the policy.
@@ -251,11 +255,17 @@ pub enum CredentialSlot { ClientIdentity, PersistentAuthCredential,
                           PendingAuthCredential, PeerAuthIdentity }
 pub struct FetchWindow { pub since: DateTime<Utc>, pub until: DateTime<Utc>, pub max_records: usize }
 pub enum AreaOutcome<T> { Ok(T), Skipped(String), Error(String) }
+pub struct FetchReport { /* results, stopped: Option<FetchStop>, raw_files */ }
 ```
 
 `CredentialSlot` string values (`client-identity`, …) are the on-disk names in
 `~/.config/huawei-fit/credentials.json` and must not change. `AreaOutcome` lets one failing area
-report an error without stopping the rest of a run.
+report an error without stopping the rest of a run. `FetchStop` is the one typed exception: with
+`FetchOptions::stop_when_unreachable` (off for the CLI, on for the desktop sync) two consecutive
+links that never open (`UNREACHABLE_AREAS_BEFORE_STOP`) stop the run, the areas after it become
+`Skipped`, and `FetchReport::stopped` names the last dead area; `unreachable_areas` lists every
+dead open. The shell never parses the error prose for that, and both keys are omitted from the
+JSON when no run recorded them, so the CLI's output is unchanged.
 
 ### Simulator (`huawei-sim`)
 

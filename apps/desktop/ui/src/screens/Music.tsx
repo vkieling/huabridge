@@ -7,15 +7,17 @@
  * confirmation dialog before the one Bluetooth connection opens.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ErrorBlock, Freshness, LoadingBlock, LoadingRows, PageHeader, Panel } from "../components/ui";
 import { dataSource, errorMessage } from "../data";
+import type { MusicDeleteResult, MusicLibrary as MusicLibraryData } from "../data/types";
 import { formatInt, formatRelative } from "../data/format";
 import { keys } from "../lib/keys";
 import {
+  applyMusicMarker,
   forgetMusicUpload,
   musicReadReflected,
   musicScope,
@@ -33,6 +35,7 @@ import { MusicTabPanel, MusicTabs } from "./music/Tabs";
 export default function Music() {
   const [search, setSearch] = useSearchParams();
   const tab = musicTabFromParam(search.get("tab"));
+  const queryClient = useQueryClient();
 
   const music = useQuery({ queryKey: keys.music, queryFn: () => dataSource.music() });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
@@ -47,21 +50,29 @@ export default function Music() {
   // A failed read never replaces the cache, so a snapshot can be older than the failure. Keep the
   // watch's own outcome separate from a local query failure: the latter says nothing about the
   // watch. A skipped area means the watch does not advertise music storage, so asking for another
-  // sync cannot help.
+  // sync cannot help; a "not read" skip (dead link or cancelled run) is different and is reported
+  // like a failed attempt, because another sync can help.
   const musicReadError = music.isError ? errorMessage(music.error) : null;
   const watchReadOk = syncStatus.isSuccess && musicStatus?.outcome === "ok";
   const watchReadFailed = syncStatus.isSuccess && musicStatus?.outcome === "error";
-  const watchReadSkipped = syncStatus.isSuccess && musicStatus?.outcome === "skipped";
+  const watchReadNotRead = syncStatus.isSuccess && musicStatus?.notRead === true;
+  const watchReadSkipped = syncStatus.isSuccess && musicStatus?.outcome === "skipped" && !watchReadNotRead;
+  // A failed run does not erase an earlier successful read of the area: `lastOkAt` is the evidence
+  // that the cached list came from a real read, and the upload marker only clears on a read after
+  // the upload.
+  const watchReadAt = musicStatus?.lastOkAt ?? musicStatus?.finishedAt ?? null;
+  const watchEverRead = watchReadOk || (musicStatus?.lastOkAt ?? null) !== null;
   const localReadError = musicReadError !== null && !watchReadFailed;
-  const lastReadFailed = !watchReadSkipped && (watchReadFailed || localReadError);
+  const lastReadFailed = !watchReadSkipped && (watchReadFailed || watchReadNotRead || localReadError);
   const lastReadOk = musicReadError === null && watchReadOk;
   const statusMessage =
     musicStatus?.message && musicStatus.message.trim() !== "" ? musicStatus.message : null;
-  const lastReadMessage = watchReadFailed
-    ? statusMessage ?? musicReadError
-    : localReadError
-      ? musicReadError
-      : statusMessage;
+  const lastReadMessage =
+    watchReadFailed || watchReadNotRead
+      ? statusMessage ?? musicReadError
+      : localReadError
+        ? musicReadError
+        : statusMessage;
 
   // The marker is device- and mode-scoped and outlives screen navigation (this module's memory,
   // not persistent storage). It is cleared only once a successful music read is strictly after the
@@ -77,16 +88,43 @@ export default function Music() {
     musicReadReflected(
       uploadMarker,
       music.data.readAt,
-      musicStatus?.finishedAt ?? null,
-      lastReadOk,
+      watchReadAt,
+      watchEverRead,
     );
   useEffect(() => {
     if (uploadMarker !== null && reflected) forgetMusicUpload(scope);
   }, [uploadMarker, reflected, scope]);
   const uploadUnreflected = uploadMarker !== null && !reflected;
+  const staleKind: "upload" | "delete" | null = uploadUnreflected
+    ? (uploadMarker.kind ?? "upload")
+    : null;
 
   const rememberUpload = () => {
-    rememberMusicUpload(scope, { uploadedAt: Date.now() });
+    rememberMusicUpload(scope, { uploadedAt: Date.now(), kind: "upload" });
+  };
+
+  // The delete command never opens a second connection: remove the acknowledged rows from the
+  // cached snapshot and keep the marker, so the screen says the list predates the last read until
+  // the next successful music read.
+  const rememberDelete = (deleted: MusicDeleteResult) => {
+    queryClient.setQueryData<MusicLibraryData>(keys.music, (current) => {
+      if (current === undefined) return current;
+      return {
+        ...current,
+        tracks: current.tracks.filter(
+          (track) => track.index === null || !deleted.trackIds.includes(track.index),
+        ),
+        playlists: current.playlists.filter(
+          (playlist) => playlist.id === null || !deleted.playlistIds.includes(playlist.id),
+        ),
+      };
+    });
+    rememberMusicUpload(scope, {
+      uploadedAt: Date.now(),
+      kind: "delete",
+      removedTrackIds: deleted.trackIds,
+      removedPlaylistIds: deleted.playlistIds,
+    });
   };
 
   function changeTab(next: MusicTab) {
@@ -127,7 +165,10 @@ export default function Music() {
     );
   }
 
-  const library = music.data;
+  const loaded = music.data;
+  // A delete is applied to the webview's copy immediately; the same removal is kept in the marker
+  // so an ordinary refetch of the unchanged cache cannot bring the rows back before a real read.
+  const library: MusicLibraryData = applyMusicMarker(loaded, uploadMarker, reflected);
   const readLabel = library.readAt
     ? `Read ${formatRelative(library.readAt, now)}`
     : "Read time unknown";
@@ -224,14 +265,16 @@ export default function Music() {
           lastReadMessage={lastReadMessage}
           lastReadOk={lastReadOk}
           incomplete={incomplete}
-          uploadUnreflected={uploadUnreflected}
+          staleKind={staleKind}
+          demoOn={demo.data?.enabled === true}
+          onDeleted={rememberDelete}
         />
       </MusicTabPanel>
       <MusicTabPanel tab="add" active={tab === "add"}>
         <AddMusic
           library={library}
           unsupported={watchReadSkipped}
-          staleAfterUpload={uploadUnreflected}
+          staleAfterUpload={uploadUnreflected && staleKind === "upload"}
           uploadScope={uploadScope}
           onUploaded={rememberUpload}
         />

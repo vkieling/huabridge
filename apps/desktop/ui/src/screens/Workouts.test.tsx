@@ -23,6 +23,7 @@ function status(area: AreaSyncStatus["area"], outcome: AreaSyncStatus["outcome"]
     outcome,
     records: outcome === "ok" ? 0 : null,
     message: null,
+    lastOkAt: outcome === "ok" ? "2026-11-22T16:32:04+01:00" : null,
   };
 }
 
@@ -35,7 +36,7 @@ function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], bus
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/workouts"]}>
-        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false }}>
+        <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false, manageBusy: false }}>
           <Workouts />
         </AppActionsContext.Provider>
       </MemoryRouter>

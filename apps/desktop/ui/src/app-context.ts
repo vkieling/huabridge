@@ -18,6 +18,14 @@ export interface AppActions {
    * direction even if a caller misses the flag.
    */
   uploadBusy: boolean;
+  /**
+   * True while a music delete owns the watch's connection.
+   *
+   * It is a watch write like an upload: sync controls and the upload queue must wait, and the
+   * Music screen's own delete button is disabled on it. The shell's `openSync` and the transfer
+   * queue also refuse while it is set.
+   */
+  manageBusy: boolean;
 }
 
 /**
@@ -40,6 +48,7 @@ export const AppActionsContext = createContext<AppActions>({
   openSync: () => {},
   syncBusy: false,
   uploadBusy: false,
+  manageBusy: false,
 });
 
 export function useAppActions(): AppActions {

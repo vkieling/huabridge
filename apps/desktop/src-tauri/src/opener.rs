@@ -178,6 +178,34 @@ impl WatchOpener {
         }
     }
 
+    /// Opens one music delete session: the simulator restricted to `Intent::MusicManage`, or the
+    /// helper.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectError`] from the transport, the credential check or the handshake.
+    pub async fn open_manage(&mut self) -> Result<AuthenticatedSession, ConnectError> {
+        match self.setup.mode {
+            Mode::Demo => {
+                let mut config =
+                    huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+                        .with_intent(huawei_proto::policy::Intent::MusicManage);
+                if let Some(now) = self.setup.demo_now {
+                    config = config.with_now(now);
+                }
+                let (transport, _watch) = SimTransport::start(config)?;
+                self.connect(transport, SessionIntent::MusicManage, Area::Music)
+                    .await
+            }
+            Mode::Live => {
+                let transport =
+                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                self.connect(transport, SessionIntent::MusicManage, Area::Music)
+                    .await
+            }
+        }
+    }
+
     /// Runs the shared connect sequence and keeps its progress lines.
     async fn connect<T: Transport + 'static>(
         &mut self,

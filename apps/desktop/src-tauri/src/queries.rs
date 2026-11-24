@@ -1159,6 +1159,7 @@ fn music(cache: &AreaCache) -> CommandResult<MusicStorage> {
             .playlists
             .into_iter()
             .map(|playlist| PlaylistInfo {
+                id: playlist.id.and_then(|value| i64::try_from(value).ok()),
                 name: playlist.name.unwrap_or_else(|| "Playlist".to_owned()),
                 tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
             })
@@ -1222,6 +1223,7 @@ pub fn music_library(cache: &AreaCache) -> CommandResult<MusicLibrary> {
         playlists: playlists
             .into_iter()
             .map(|playlist| PlaylistInfo {
+                id: playlist.id.and_then(|value| i64::try_from(value).ok()),
                 name: playlist.name.unwrap_or_else(|| "Playlist".to_owned()),
                 tracks: u32::try_from(playlist.frame_count.unwrap_or_default()).unwrap_or(u32::MAX),
             })
@@ -1568,6 +1570,9 @@ pub fn area_sync_status(database: &Database, device: &str) -> CommandResult<Vec<
     let mut rows = Vec::with_capacity(Area::ALL.len());
     for area in Area::ALL {
         let last = database.last_sync(device, area)?;
+        // A later failed run must not erase the evidence that an earlier one read the area.
+        let last_ok = database.last_ok_sync(device, area)?;
+        let message = last.as_ref().and_then(|run| run.message.clone());
         rows.push(AreaSyncStatus {
             area: area.name().to_owned(),
             label: time::area_label(area.name()).to_owned(),
@@ -1577,7 +1582,14 @@ pub fn area_sync_status(database: &Database, device: &str) -> CommandResult<Vec<
                 .map(time::local_iso),
             outcome: last.as_ref().map(|run| run.outcome.as_str().to_owned()),
             records: last.as_ref().and_then(|run| run.record_count),
-            message: last.and_then(|run| run.message),
+            // The stop and the capability gate both store `skipped`; only the message tells them
+            // apart, and it is the fetcher's own constant, not user prose.
+            not_read: message.as_deref() == Some(huawei_session::fetch::UNREACHABLE_AREA_SKIP),
+            message,
+            last_ok_at: last_ok
+                .as_ref()
+                .and_then(|run| run.finished_at)
+                .map(time::local_iso),
         });
     }
     Ok(rows)
@@ -2100,11 +2112,80 @@ mod tests {
             .expect("files row");
         assert_eq!(files.outcome.as_deref(), Some("ok"));
         assert_eq!(files.records, Some(3));
+        assert!(!files.not_read);
+        assert_eq!(
+            files.last_ok_at, files.finished_at,
+            "a successful run is the last read too"
+        );
         let workouts = status
             .iter()
             .find(|row| row.area == "workouts")
             .expect("workouts row");
         assert_eq!(workouts.outcome, None, "the area never finished a run");
+        assert_eq!(workouts.last_ok_at, None);
+    }
+
+    #[test]
+    fn a_later_failed_run_keeps_the_last_successful_read_of_an_area() {
+        let (_directory, database) = database_with_daytime_states();
+        let ok = database
+            .start_sync(DEVICE, Area::Files, 1_700_000_000)
+            .expect("start");
+        database
+            .finish_sync(ok, SyncOutcome::Ok, Some(3), None, 1_700_000_100)
+            .expect("finish ok");
+        let failed = database
+            .start_sync(DEVICE, Area::Files, 1_700_001_000)
+            .expect("start again");
+        database
+            .finish_sync(
+                failed,
+                SyncOutcome::Error,
+                Some(0),
+                Some("transport timed out"),
+                1_700_001_100,
+            )
+            .expect("finish error");
+
+        let status = area_sync_status(&database, DEVICE).expect("status");
+        let files = status
+            .iter()
+            .find(|row| row.area == "files")
+            .expect("files row");
+        // The newest attempt is the failure, and the earlier read is still on record.
+        assert_eq!(files.outcome.as_deref(), Some("error"));
+        assert_eq!(files.message.as_deref(), Some("transport timed out"));
+        assert_eq!(
+            files.last_ok_at.as_deref(),
+            Some(time::local_iso(1_700_000_100).as_str()),
+            "the earlier successful read is not hidden by the failed run"
+        );
+
+        // A stopped run records the area as skipped without attempting it, which is not the
+        // capability gate: `not_read` lets the screens say "not read" instead of "unsupported".
+        let stopped = database
+            .start_sync(DEVICE, Area::Files, 1_700_002_000)
+            .expect("start stopped");
+        database
+            .finish_sync(
+                stopped,
+                SyncOutcome::Skipped,
+                Some(0),
+                Some(huawei_session::fetch::UNREACHABLE_AREA_SKIP),
+                1_700_002_100,
+            )
+            .expect("finish skipped");
+        let status = area_sync_status(&database, DEVICE).expect("status");
+        let files = status
+            .iter()
+            .find(|row| row.area == "files")
+            .expect("files row");
+        assert_eq!(files.outcome.as_deref(), Some("skipped"));
+        assert!(files.not_read);
+        assert_eq!(
+            files.message.as_deref(),
+            Some(huawei_session::fetch::UNREACHABLE_AREA_SKIP)
+        );
     }
 
     use huawei_proto::codec::activity::{StepRecord, StepSample};
@@ -2261,6 +2342,7 @@ mod tests {
         assert_eq!(library.tracks[0].title, "Glass Harbour");
         assert_eq!(library.tracks[0].file, "glass_harbour.mp3");
         assert_eq!(library.playlists.len(), 1);
+        assert_eq!(library.playlists[0].id, Some(1));
         assert_eq!(library.playlists[0].name, "Morning");
         assert_eq!(library.playlists[0].tracks, 2);
         assert_eq!(library.formats, vec!["mp3", "wav"]);

@@ -179,7 +179,7 @@ pub async fn pair(
         Err(error) => {
             let rejected = matches!(error, ConnectError::StoredCredentialRejected { .. });
             if rejected {
-                state.set_pairing(PairingStatus::Attention);
+                state.mark_credential_rejected(&device_id);
             } else {
                 // A transport or PIN failure says nothing about the saved credential; report what
                 // the credential file actually holds instead of guessing.

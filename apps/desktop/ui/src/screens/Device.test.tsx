@@ -122,6 +122,8 @@ interface Seed {
   capabilitiesPending?: boolean;
   runs?: SyncRun[];
   busy?: boolean;
+  /** Overrides the product info and battery the Link panel reads. */
+  device?: DeviceInfo;
 }
 
 async function render(seed: Seed = {}): Promise<string> {
@@ -130,7 +132,7 @@ async function render(seed: Seed = {}): Promise<string> {
     // server render; without it React Query reports the optimistic pending result instead.
     defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
   });
-  client.setQueryData(keys.device, DEVICE);
+  client.setQueryData(keys.device, seed.device ?? DEVICE);
   client.setQueryData(keys.connection, CONNECTION);
   client.setQueryData(keys.syncLog(20), seed.runs ?? []);
   if (seed.capabilitiesError) {
@@ -151,13 +153,62 @@ async function render(seed: Seed = {}): Promise<string> {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/device"]}>
-        <AppActionsContext.Provider value={{ openSync, syncBusy: seed.busy ?? false, uploadBusy: false }}>
+        <AppActionsContext.Provider value={{ openSync, syncBusy: seed.busy ?? false, uploadBusy: false, manageBusy: false }}>
           <Device />
         </AppActionsContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
+
+describe("Device Link panel", () => {
+  it("shows one battery reading: the stat, not a second progress block", async () => {
+    const markup = await render();
+
+    expect(markup).not.toContain("Battery level, 0–100");
+    expect(markup).not.toContain("progress-track");
+    expect(markup).not.toContain("progress-fill");
+    expect(markup).toContain("Battery");
+    expect(markup).toContain("93");
+    expect(markup).toContain("On battery");
+  });
+
+  it("leads each stat with a decorative icon and no wordless meaning", async () => {
+    const markup = await render();
+
+    expect(markup.match(/class="stat-label"><svg/g)).toHaveLength(3);
+    expect(markup).toContain(">Since<");
+    expect(markup).toContain(">Battery<");
+    expect(markup).toContain(">Last sync<");
+    // The icons never carry the reading alone.
+    expect(markup).not.toMatch(/<svg[^>]*role="img"/);
+  });
+
+  it("fills the battery icon in proportion to the level", async () => {
+    const markup = await render();
+    const fill = /class="battery-fill"[^>]*width="([\d.]+)"/.exec(markup);
+
+    expect(markup).toContain('data-battery-level="93"');
+    expect(markup).toContain('data-battery-charging="false"');
+    expect(fill?.[1]).toBe("11.2");
+  });
+
+  it("draws the outline alone when the level is unknown", async () => {
+    const markup = await render({ device: { ...DEVICE, batteryPercent: null } });
+
+    expect(markup).toContain('data-battery-level="unknown"');
+    expect(markup).not.toContain("battery-fill");
+    expect(markup).toContain(">Battery<");
+  });
+
+  it("adds the charging bolt over the fill on a charging watch", async () => {
+    const markup = await render({ device: { ...DEVICE, charging: true } });
+
+    expect(markup).toContain('data-battery-charging="true"');
+    expect(markup).toMatch(/class="battery-fill"[^>]*opacity="0.3"/);
+    expect(markup).toContain("Charging");
+  });
+});
 
 describe("Device capabilities", () => {
   it("shows not-read empty states instead of a skeleton or a raw error", async () => {
@@ -249,5 +300,115 @@ describe("Device sync log", () => {
     expect(markup.match(/class="sync-card"/g)).toHaveLength(8);
     // The table renders one body row per session too.
     expect(markup.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1].match(/<tr>/g)).toHaveLength(8);
+  });
+
+  it("labels a partial run by the areas it read, not by the failures", () => {
+    const partial: SyncRun = {
+      ...runs(1)[0],
+      ok: false,
+      records: 42,
+      areas: [
+        { area: "device", label: "Device", state: "done", records: 1, message: null },
+        { area: "activity", label: "Activity", state: "done", records: 1, message: null },
+        { area: "sleep", label: "Sleep", state: "done", records: 1, message: null },
+        {
+          area: "workouts",
+          label: "Workouts",
+          state: "failed",
+          records: null,
+          message: "transport timed out",
+        },
+        {
+          area: "music",
+          label: "Music",
+          state: "skipped",
+          records: null,
+          message: "Not read: the watch did not accept a connection.",
+        },
+        {
+          area: "files",
+          label: "Files",
+          state: "skipped",
+          records: null,
+          message: "Not read: the watch did not accept a connection.",
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={[partial]} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Partial · 3 of 6 read");
+    expect(markup).not.toContain("1 failed");
+    expect(markup).toContain("2 not read");
+    expect(markup).toContain("Workouts: transport timed out");
+    expect(markup).not.toContain("Huawei Health");
+  });
+
+  it("shows an unreachable watch without calling the run a partial sync", () => {
+    const unreachable: SyncRun = {
+      ...runs(1)[0],
+      ok: false,
+      records: 0,
+      unreachable: true,
+      note:
+        "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then sync again.",
+      areas: [
+        {
+          area: "device",
+          label: "Device",
+          state: "failed",
+          records: null,
+          message: "transport timed out",
+        },
+        {
+          area: "activity",
+          label: "Activity",
+          state: "skipped",
+          records: null,
+          message: "Not read: the watch did not accept a connection.",
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={[unreachable]} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Watch unreachable");
+    expect(markup).not.toContain("Partial");
+    expect(markup).not.toContain("2 failed");
+    expect(markup).toContain("Huawei Health");
+  });
+
+  it("shows a cancelled run as cancelled with the skipped areas, never as failures", () => {
+    const cancelled: SyncRun = {
+      ...runs(1)[0],
+      ok: false,
+      records: 0,
+      note: "The sync was cancelled between areas.",
+      areas: [
+        { area: "device", label: "Device", state: "done", records: 1, message: null },
+        {
+          area: "activity",
+          label: "Activity",
+          state: "skipped",
+          records: null,
+          message: "Not read: the sync was cancelled.",
+        },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <SyncSessions runs={[cancelled]} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Sync cancelled");
+    expect(markup).toContain("Activity not read");
+    expect(markup).not.toContain("failed");
   });
 });

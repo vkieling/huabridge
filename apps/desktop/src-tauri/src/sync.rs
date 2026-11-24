@@ -22,8 +22,9 @@ use huawei_store::records::SyncOutcome;
 use huawei_transport::Discovery as _;
 
 use crate::dto::{
-    AreaProgress, AreaState, ConnectionPhase, ConnectionSnapshot, PairingStatus, SyncProgress,
-    SyncRequest, SyncRun, SyncTrigger, TraceDirection,
+    AreaProgress, AreaState, CANCELLED_AREA_SKIP, CANCELLED_READING_AREA, ConnectionPhase,
+    ConnectionSnapshot, PairingStatus, SyncProgress, SyncRequest, SyncRun, SyncTrigger,
+    TraceDirection, UNREACHABLE_SYNC_NOTE,
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::WatchOpener;
@@ -185,10 +186,12 @@ pub async fn start_sync(
         FetchOptions::new(window)
             .with_pause(std::time::Duration::ZERO)
             .with_capture_capabilities(true)
+            .with_stop_when_unreachable(true)
     } else {
         FetchOptions::new(window)
             .with_pause(LIVE_AREA_PAUSE)
             .with_capture_capabilities(true)
+            .with_stop_when_unreachable(true)
     };
     let trace = Arc::new(TraceEmitter::new(Arc::clone(&state), Arc::clone(&observer)));
 
@@ -252,8 +255,14 @@ pub async fn start_sync(
     let mut note = None;
     let mut persistence_failed = false;
     let cancelled = fetched.is_none();
+    let mut unreachable = false;
+    let mut stopped_unreachable = false;
 
     if let Some(report) = fetched {
+        // Any area whose link never opened (even one the run rode out) is evidence for the
+        // Huawei-Health hint; only a stopped run stores that hint as its note.
+        unreachable = !report.unreachable_areas.is_empty();
+        stopped_unreachable = report.stopped.is_some();
         match persist_report_to_store(&state, &database, &address, &report, finished.timestamp()) {
             Ok((records, areas_written)) => trace.event(
                 "store",
@@ -308,15 +317,16 @@ pub async fn start_sync(
                 _ => None,
             });
         }
+        // The typed stop wins over the first area's technical text ("transport timed out"): the
+        // run note is where the user reads what happened and what to try
+        // (`docs/debugging.md`, "Unreachable watch / Huawei Health holding the link").
+        if unreachable && stopped_unreachable && !persistence_failed {
+            note = Some(UNREACHABLE_SYNC_NOTE.to_owned());
+        }
     } else {
         {
             let mut areas = lock(&areas_state);
-            for area in areas.iter_mut() {
-                if area.state == AreaState::Running || area.state == AreaState::Pending {
-                    area.state = AreaState::Failed;
-                    area.message = Some("Cancelled".to_owned());
-                }
-            }
+            mark_cancelled_areas(&mut areas);
         }
         note = Some(crate::dto::CANCELLED_SYNC_NOTE.to_owned());
         trace.event("link", "sync cancelled");
@@ -328,7 +338,13 @@ pub async fn start_sync(
     }
 
     let areas = lock(&areas_state).clone();
-    let records: i64 = areas.iter().filter_map(|area| area.records).sum();
+    // A cancelled run persists nothing (`fetch`'s future is dropped before `persist_report`), so a
+    // stored record count would claim rows the store never received.
+    let records: i64 = if cancelled {
+        0
+    } else {
+        areas.iter().filter_map(|area| area.records).sum()
+    };
     let done_areas = areas
         .iter()
         .filter(|area| area.state == AreaState::Done)
@@ -337,7 +353,9 @@ pub async fn start_sync(
         .iter()
         .filter(|area| area.state == AreaState::Failed)
         .count();
-    let ok = run_is_ok(persistence_failed, &areas);
+    // A cancellation is never a successful run, even when it landed between two areas that had
+    // already finished: nothing was saved.
+    let ok = run_is_ok(cancelled, persistence_failed, &areas);
     let run = SyncRun {
         id: run_id,
         started_at,
@@ -349,6 +367,7 @@ pub async fn start_sync(
         records,
         duration_ms: (finished - started).num_milliseconds(),
         note,
+        unreachable,
     };
 
     if let Ok(cache) = state.cache(&address) {
@@ -358,11 +377,11 @@ pub async fn start_sync(
     // snapshot's `since`, so an attempt that never produced a run leaves the previous sync intact.
     state.set_last_sync_from_run(&run);
     if credential_rejected {
-        state.set_pairing(PairingStatus::Attention);
+        state.mark_credential_rejected(&address);
     } else if done_areas > 0 {
         // A successful area proves the stored credential is still accepted; clear a previous
         // "needs attention" without inventing a state the credential file does not support.
-        state.refresh_pairing(&address);
+        state.mark_credential_accepted(&address);
     }
 
     let final_connection = if demo {
@@ -373,8 +392,14 @@ pub async fn start_sync(
         connected.battery_percent = state.battery();
         connected
     } else {
-        let (phase, detail) =
-            finished_phase(ok, done_areas, failed_areas, cancelled, persistence_failed);
+        let (phase, detail) = finished_phase(
+            ok,
+            done_areas,
+            failed_areas,
+            cancelled,
+            persistence_failed,
+            stopped_unreachable,
+        );
         ConnectionSnapshot {
             phase,
             device_id: Some(address),
@@ -394,12 +419,14 @@ pub async fn start_sync(
     Ok(run)
 }
 
-/// A run succeeds when the store accepted the report and no area failed.
+/// A run succeeds when the store accepted the report, no area failed and the user did not cancel.
 ///
 /// A skipped area is a settled read, not a failure: `fetch` uses it for an unsupported area such as
-/// music on a watch that does not advertise `0x25`, and the rest of the run continues.
-fn run_is_ok(persistence_failed: bool, areas: &[AreaProgress]) -> bool {
-    !persistence_failed && areas.iter().all(|area| area.state != AreaState::Failed)
+/// music on a watch that does not advertise `0x25`, and the rest of the run continues. A cancelled
+/// run never succeeds, even when it stopped between two areas that had already finished: nothing
+/// was persisted.
+fn run_is_ok(cancelled: bool, persistence_failed: bool, areas: &[AreaProgress]) -> bool {
+    !cancelled && !persistence_failed && areas.iter().all(|area| area.state != AreaState::Failed)
 }
 
 /// The phase and sentence one finished sync ends with.
@@ -413,6 +440,7 @@ fn finished_phase(
     failed_areas: usize,
     cancelled: bool,
     persistence_failed: bool,
+    stopped_unreachable: bool,
 ) -> (ConnectionPhase, &'static str) {
     if cancelled {
         (
@@ -423,6 +451,12 @@ fn finished_phase(
         (
             ConnectionPhase::Disconnected,
             "Sync finished; the link is closed",
+        )
+    } else if failed_areas > 0 && done_areas == 0 && stopped_unreachable {
+        // The opt-in stop already knows why no area answered; the shell can name it.
+        (
+            ConnectionPhase::Failed,
+            "The watch did not accept a connection; the link is closed",
         )
     } else if failed_areas > 0 && done_areas == 0 {
         (ConnectionPhase::Failed, "Sync failed; no area answered")
@@ -441,6 +475,38 @@ fn finished_phase(
             ConnectionPhase::Disconnected,
             "Sync finished; the link is closed",
         )
+    }
+}
+
+/// Marks the areas a cancelled run left alone, without claiming they failed.
+///
+/// A cancellation is cooperative between areas, so the run can stop with one area mid-read and the
+/// rest never started. Neither is a failure: nothing was read, so they read `skipped` with a
+/// sentence that says why. An area that had already failed keeps its state but never an empty
+/// message (the 10:05 live run showed `device: failed` with no reason because its connect failed
+/// before any progress line; the failed run's own report is discarded on cancellation).
+fn mark_cancelled_areas(areas: &mut [AreaProgress]) {
+    for area in areas {
+        match area.state {
+            AreaState::Pending => {
+                area.state = AreaState::Skipped;
+                area.message = Some(CANCELLED_AREA_SKIP.to_owned());
+            }
+            AreaState::Running => {
+                area.state = AreaState::Skipped;
+                area.message = Some(CANCELLED_READING_AREA.to_owned());
+            }
+            AreaState::Failed => {
+                if area
+                    .message
+                    .as_deref()
+                    .is_none_or(|message| message.trim().is_empty())
+                {
+                    area.message = Some("Cancelled before this area reported a reason.".to_owned());
+                }
+            }
+            AreaState::Done | AreaState::Skipped => {}
+        }
     }
 }
 
@@ -1004,19 +1070,23 @@ mod tests {
         ];
 
         assert!(
-            run_is_ok(false, &areas),
+            run_is_ok(false, false, &areas),
             "a skipped music area is not a failure"
         );
         assert!(
-            !run_is_ok(true, &areas),
+            !run_is_ok(false, true, &areas),
             "a rejected store still fails the run"
+        );
+        assert!(
+            !run_is_ok(true, false, &areas),
+            "a cancelled run never succeeds, even when every listed area settled"
         );
     }
 
     #[test]
     fn a_completed_read_ends_idle_but_a_dead_session_ends_failed() {
         assert_eq!(
-            finished_phase(true, 4, 0, false, false),
+            finished_phase(true, 4, 0, false, false, false),
             (
                 ConnectionPhase::Disconnected,
                 "Sync finished; the link is closed"
@@ -1024,7 +1094,7 @@ mod tests {
         );
         // Some areas answered: a partial read, not a dead link.
         assert_eq!(
-            finished_phase(false, 3, 1, false, false),
+            finished_phase(false, 3, 1, false, false, false),
             (
                 ConnectionPhase::Disconnected,
                 "Sync finished with failed areas; the link is closed"
@@ -1032,22 +1102,80 @@ mod tests {
         );
         // No area answered: the session or transport failed.
         assert_eq!(
-            finished_phase(false, 0, 2, false, false),
+            finished_phase(false, 0, 2, false, false, false),
             (ConnectionPhase::Failed, "Sync failed; no area answered")
         );
+        // The typed stop says what the shell can tell the user.
         assert_eq!(
-            finished_phase(false, 0, 1, true, false),
+            finished_phase(false, 0, 1, false, false, true),
+            (
+                ConnectionPhase::Failed,
+                "The watch did not accept a connection; the link is closed"
+            )
+        );
+        assert_eq!(
+            finished_phase(false, 0, 1, true, false, false),
             (
                 ConnectionPhase::Disconnected,
                 "Sync cancelled; the link is closed"
             )
         );
         assert_eq!(
-            finished_phase(false, 2, 0, false, true),
+            finished_phase(false, 2, 0, false, true, false),
             (
                 ConnectionPhase::Disconnected,
                 "Sync finished; the store rejected the read"
             )
+        );
+    }
+
+    fn progress_for(state: AreaState, message: Option<&str>) -> AreaProgress {
+        AreaProgress {
+            area: Area::Device.name().to_owned(),
+            label: "Device".to_owned(),
+            state,
+            records: None,
+            message: message.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_cancelled_run_skips_the_areas_it_never_started() {
+        let mut areas = vec![
+            progress_for(AreaState::Done, None),
+            progress_for(AreaState::Running, Some("step record 4/20")),
+            progress_for(AreaState::Pending, None),
+            progress_for(AreaState::Failed, None),
+            progress_for(AreaState::Skipped, Some("service 0x03")),
+        ];
+        mark_cancelled_areas(&mut areas);
+
+        assert_eq!(
+            areas[0].state,
+            AreaState::Done,
+            "a read area is not a failure"
+        );
+        assert_eq!(areas[1].state, AreaState::Skipped);
+        assert_eq!(areas[1].message.as_deref(), Some(CANCELLED_READING_AREA));
+        assert_eq!(areas[2].state, AreaState::Skipped);
+        assert_eq!(areas[2].message.as_deref(), Some(CANCELLED_AREA_SKIP));
+        // The 10:05 live bug: a failed area kept an empty message.
+        assert_eq!(areas[3].state, AreaState::Failed);
+        assert_eq!(
+            areas[3].message.as_deref(),
+            Some("Cancelled before this area reported a reason.")
+        );
+        assert_eq!(
+            areas[4].state,
+            AreaState::Skipped,
+            "a gate skip stays a skip"
+        );
+        assert_eq!(areas[4].message.as_deref(), Some("service 0x03"));
+        assert!(
+            areas
+                .iter()
+                .all(|area| area.state != AreaState::Running && area.state != AreaState::Pending),
+            "no area is still marked as running after the cancel"
         );
     }
 

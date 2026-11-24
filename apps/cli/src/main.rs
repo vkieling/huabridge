@@ -179,6 +179,21 @@ enum MusicCommand {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Delete selected songs and playlists from the watch (`25/08`).
+    Delete {
+        /// Music id from `fetch music` (the `25/05` tag `04` index); repeatable.
+        #[arg(long = "track-id", value_name = "ID")]
+        track_ids: Vec<u16>,
+        /// Playlist id from `fetch music` (the `25/06` tag `03` id); repeatable.
+        #[arg(long = "playlist-id", value_name = "ID")]
+        playlist_ids: Vec<u16>,
+        /// Actually send the delete operations; without it nothing connects.
+        #[arg(long)]
+        yes: bool,
+        /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
+        #[arg(long)]
+        device: Option<String>,
+    },
 }
 
 /// Parsed global options for one run.
@@ -344,6 +359,22 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                     .await
                     .map(|()| done)
             }
+            MusicCommand::Delete {
+                track_ids,
+                playlist_ids,
+                yes,
+                device,
+            } => {
+                let mut backend = options.backend("music delete", device.as_deref(), true)?;
+                let args = commands::MusicDeleteArgs {
+                    track_ids,
+                    playlist_ids,
+                    yes,
+                };
+                commands::music_delete(&mut backend, &args, options.json)
+                    .await
+                    .map(|()| done)
+            }
         },
     }
 }
@@ -387,7 +418,7 @@ fn init_trace() {
     }
     use tracing_subscriber::filter::EnvFilter;
     let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_transport::swift_helper=debug",
+        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_session::music_manage=debug,huawei_transport::swift_helper=debug",
     );
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
@@ -464,6 +495,46 @@ mod tests {
             }
             other => panic!("expected music upload, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn music_delete_takes_repeatable_ids_and_the_yes_flag() {
+        let cli = parse(&[
+            "huawei-fit",
+            "music",
+            "delete",
+            "--track-id",
+            "7",
+            "--track-id",
+            "9",
+            "--playlist-id",
+            "3",
+            "--yes",
+            "--device",
+            "AA:BB:CC:DD:EE:FF",
+        ])
+        .expect("music delete parses");
+        match cli.command {
+            Command::Music {
+                command:
+                    MusicCommand::Delete {
+                        track_ids,
+                        playlist_ids,
+                        yes,
+                        device,
+                    },
+            } => {
+                assert_eq!(track_ids, vec![7, 9]);
+                assert_eq!(playlist_ids, vec![3]);
+                assert!(yes);
+                assert_eq!(device.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+            }
+            other => panic!("expected music delete, got {other:?}"),
+        }
+        // The dry run parses too; the command refuses an empty selection itself.
+        parse(&["huawei-fit", "music", "delete"]).expect("empty selection parses");
+        // A music id is a u16.
+        assert!(parse(&["huawei-fit", "music", "delete", "--track-id", "70000"]).is_err());
     }
 
     #[test]

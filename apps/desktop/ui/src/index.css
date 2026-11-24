@@ -394,7 +394,7 @@ button {
 
 .device-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 10px;
   border-top: 1px solid var(--border);
@@ -403,7 +403,7 @@ button {
 .device-thumb {
   display: grid;
   place-items: center;
-  width: 30px;
+  width: 38px;
   flex: none;
   color: var(--muted);
 }
@@ -422,11 +422,20 @@ button {
   flex: 1;
 }
 
-.device-copy .device-name,
 .device-copy .device-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A long watch name wraps to two lines, then stops; the full name stays in the title. */
+.device-name-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .device-dot {
@@ -495,13 +504,6 @@ button {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.sidebar-note {
-  padding: 0 10px;
-  font-size: 11px;
-  color: var(--faint);
-  line-height: 1.4;
 }
 
 .work {
@@ -640,7 +642,11 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* The sheet is both the clipping frame and the containing block for whatever a screen positions
+   absolutely. Without `position: relative`, a visually hidden caption or legend took the initial
+   containing block, escaped the sheet's overflow clip and extended the document's scroll height. */
 .sheet {
+  position: relative;
   flex: 1;
   min-height: 0;
   margin: 0 var(--sheet-inset) var(--sheet-inset) 0;
@@ -924,9 +930,20 @@ a.kpi:hover {
 }
 
 .stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   color: var(--muted);
   margin-bottom: 4px;
+}
+
+/* A stat's lead-in icon is decorative: the word beside it names the value. */
+.stat-label svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
 }
 
 .stat-value {
@@ -993,6 +1010,17 @@ a.kpi:hover {
 .btn-primary:hover {
   background: var(--primary-bg);
   filter: brightness(1.12);
+}
+
+.btn-danger {
+  background: var(--pill-negative-bg);
+  border-color: color-mix(in srgb, var(--negative) 40%, var(--surface));
+  color: var(--negative);
+  font-weight: 600;
+}
+
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--pill-negative-bg) 82%, var(--negative));
 }
 
 .btn-ghost {
@@ -1448,7 +1476,12 @@ select.input {
 
 /* ------------------------------------------------------------------- tables */
 
+/* The wrapper is the containing block for the table's visually hidden caption. Without it the
+   absolutely positioned, 1px caption has the initial containing block and escapes the sheet's
+   clipping, extending the document's scroll height past the app frame (a Device-view bug: the
+   Sync log's caption alone made the whole app scroll into blank space). */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -1494,6 +1527,39 @@ select.input {
 .table td.grow {
   white-space: normal;
   width: 100%;
+}
+
+.table th.check,
+.table td.check {
+  width: 32px;
+  padding-right: 0;
+}
+
+.row-check {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.row-check:disabled {
+  cursor: not-allowed;
+}
+
+.music-select-row {
+  align-items: center;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.music-selection-bar {
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
 
 .table tbody tr:hover {

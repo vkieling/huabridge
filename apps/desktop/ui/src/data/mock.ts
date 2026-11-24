@@ -37,6 +37,7 @@ import type {
   IsoInstant,
   MetricId,
   MusicLibrary,
+  MusicDeleteRequest,
   MusicUploadProgress,
   MusicUploadRequest,
   PairOutcome,
@@ -638,8 +639,8 @@ const MUSIC: MusicLibrary = {
     { index: 3, title: "Northbound", artist: "Field Notes", file: "northbound.mp3" },
   ],
   playlists: [
-    { name: "Morning", tracks: 2 },
-    { name: "Long run", tracks: 3 },
+    { id: 1, name: "Morning", tracks: 2 },
+    { id: 2, name: "Long run", tracks: 3 },
   ],
   formats: ["mp3", "wav", "aac", "sbc"],
   maxTracks: 200,
@@ -746,7 +747,15 @@ const PROVIDER_EPISODES: Record<string, ProviderItem[]> = {
   ).concat(PROVIDER_NEW_RELEASES.filter((item) => item.artist === "Demo Harbour")),
 };
 
-const DEVICE: DeviceInfo = {  deviceId: "dev-fit4-01",
+/** The mock's mutable copy, so `?mock=normal` demonstrates a delete like the app does. */
+let mockMusic: MusicLibrary = {
+  ...MUSIC,
+  tracks: MUSIC.tracks.map((track) => ({ ...track })),
+  playlists: MUSIC.playlists.map((playlist) => ({ ...playlist })),
+};
+
+const DEVICE: DeviceInfo = {
+  deviceId: "dev-fit4-01",
   productModel: "Watch Fit 4",
   firmware: "20.0.0.58(C00M01)",
   hardware: "FT4-A",
@@ -862,6 +871,7 @@ const SYNC_LOG: SyncRun[] = [
       { area: "activity", state: "done", records: 146 },
       { area: "sleep", state: "done", records: 1 },
       { area: "workouts", state: "done", records: 1 },
+      { area: "music", state: "done", records: 4 },
       { area: "files", state: "done", records: 163 },
       { area: "p2p", state: "done", records: 0 },
     ]),
@@ -1137,6 +1147,8 @@ const CONNECTION: ConnectionSnapshot = {
     finishedAt: "2026-11-22T16:29:00+01:00",
     outcome: "ok",
     failedAreas: 0,
+    readAreas: 6,
+    totalAreas: 6,
   },
 };
 
@@ -1178,7 +1190,7 @@ const DEVICES: DeviceSummary[] = [
     model: "Watch Fit 4",
     firmware: "20.0.0.58",
     addressMasked: "AA:BB:CC:DD:EE:FF",
-    paired: true,
+    pairing: "paired",
     lastSeen: "2026-11-22T16:38:00+01:00",
   },
   {
@@ -1187,8 +1199,17 @@ const DEVICES: DeviceSummary[] = [
     model: "Watch Fit 4",
     firmware: "20.0.0.52",
     addressMasked: "11:22:33:44:55:66",
-    paired: false,
+    pairing: "unpaired",
     lastSeen: null,
+  },
+  {
+    id: "dev-fit4-03",
+    name: "Watch Fit 4 (re-paired with phone)",
+    model: "Watch Fit 4",
+    firmware: "20.0.0.58",
+    addressMasked: "22:33:44:55:66:77",
+    pairing: "attention",
+    lastSeen: "2026-11-19T08:10:00+01:00",
   },
 ];
 
@@ -1338,9 +1359,15 @@ export const mockSource: DataSource = {
         outcome: null,
         records: null,
         message: null,
+        notRead: false,
+        lastOkAt: null,
       }));
     }
     return areas.map((area) => {
+      // The newest run decides the outcome; the newest run that read the area proves it was read.
+      const lastOkRun = SYNC_LOG.find((run) =>
+        run.areas.some((entry) => entry.area === area && entry.state === "done"),
+      );
       for (const run of SYNC_LOG) {
         const row = run.areas.find((entry) => entry.area === area);
         if (!row) continue;
@@ -1352,6 +1379,8 @@ export const mockSource: DataSource = {
             row.state === "done" ? "ok" : row.state === "skipped" ? "skipped" : row.state === "failed" ? "error" : null,
           records: row.records,
           message: row.message,
+          notRead: row.message?.startsWith("Not read:") ?? false,
+          lastOkAt: lastOkRun?.finishedAt ?? null,
         };
       }
       return {
@@ -1361,6 +1390,8 @@ export const mockSource: DataSource = {
         outcome: null,
         records: null,
         message: null,
+        notRead: false,
+        lastOkAt: null,
       };
     });
   },
@@ -1535,7 +1566,35 @@ export const mockSource: DataSource = {
         readAt: MOCK_NOW,
       };
     }
-    return MUSIC;
+    return {
+      ...mockMusic,
+      tracks: mockMusic.tracks.map((track) => ({ ...track })),
+      playlists: mockMusic.playlists.map((playlist) => ({ ...playlist })),
+    };
+  },
+
+  async deleteMusic(request: MusicDeleteRequest) {
+    await latency();
+    failIfAsked("The music delete");
+    const trackIds = new Set(request.trackIds);
+    const playlistIds = new Set(request.playlistIds);
+    const tracks = mockMusic.tracks.filter(
+      (track) => track.index === null || !trackIds.has(track.index),
+    );
+    const playlists = mockMusic.playlists.filter(
+      (playlist) => playlist.id === null || !playlistIds.has(playlist.id),
+    );
+    mockMusic = {
+      ...mockMusic,
+      tracks,
+      playlists,
+      frameCount: tracks.length,
+    };
+    return {
+      trackIds: [...trackIds],
+      playlistIds: [...playlistIds],
+      elapsedMs: 420,
+    };
   },
 
   async uploadMusic(request: MusicUploadRequest, onProgress: (progress: MusicUploadProgress) => void) {
@@ -1712,6 +1771,8 @@ export const mockSource: DataSource = {
       return outcome;
     }
     const name = DEVICES.find((device) => device.id === deviceId)?.name ?? "Watch Fit 4";
+    const device = DEVICES.find((entry) => entry.id === deviceId);
+    if (device) device.pairing = "paired";
     onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. The credential is stored on this Mac.` });
     return { ok: true, deviceName: name, message: null };
   },

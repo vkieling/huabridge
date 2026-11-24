@@ -14,6 +14,8 @@ import { dataSource, errorMessage, isNotReadError } from "../data";
 import { formatDuration, formatInt, formatRelative, isoClock } from "../data/format";
 import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
+import { syncRunSummary, UNREACHABLE_SYNC_NOTE } from "../lib/sync-status";
+import { IconBattery, IconClock, IconRefresh } from "../components/icons";
 import {
   EmptyState,
   EmptyTable,
@@ -54,6 +56,15 @@ const STATUS_TONE = {
   supported: "positive",
   "not-verified": "warning",
   "not-supported": "neutral",
+} as const;
+
+/** A sync result's tone as the pill spells it. */
+const PILL_TONE = {
+  idle: "neutral",
+  busy: "accent",
+  ok: "positive",
+  warning: "warning",
+  error: "negative",
 } as const;
 
 export default function Device() {
@@ -186,14 +197,20 @@ export default function Device() {
           <div className="stack-sm">
             <div className="stat-row">
               <div className="stat">
-                <div className="stat-label">Since</div>
+                <div className="stat-label">
+                  <IconClock />
+                  Since
+                </div>
                 <div className="stat-value" style={{ fontSize: 18 }}>
                   {link ? `${isoClock(link.since)}` : "—"}
                 </div>
                 <div className="stat-sub">{link ? formatRelative(link.since, now) : "No session"}</div>
               </div>
               <div className="stat">
-                <div className="stat-label">Battery</div>
+                <div className="stat-label">
+                  <IconBattery level={battery} charging={data.charging} />
+                  Battery
+                </div>
                 <div className="stat-value">
                   {battery === null ? "—" : battery}
                   {battery !== null ? <span className="unit">%</span> : null}
@@ -201,25 +218,16 @@ export default function Device() {
                 <div className="stat-sub">{data.charging ? "Charging" : "On battery"}</div>
               </div>
               <div className="stat">
-                <div className="stat-label">Last sync</div>
+                <div className="stat-label">
+                  <IconRefresh />
+                  Last sync
+                </div>
                 <div className="stat-value" style={{ fontSize: 18 }}>
                   {syncLog.data?.[0] ? isoClock(syncLog.data[0].finishedAt) : "—"}
                 </div>
                 <div className="stat-sub">
                   {syncLog.data?.[0] ? formatRelative(syncLog.data[0].finishedAt, now) : "Never"}
                 </div>
-              </div>
-            </div>
-            <div>
-              <div className="small muted" style={{ marginBottom: 4 }}>
-                Battery level, 0–100
-              </div>
-              <div className="progress-track" role="img" aria-label={battery === null ? "Battery level unknown" : `Battery at ${battery} percent`}>
-                <div className="progress-fill" style={{ width: `${battery ?? 0}%` }} />
-              </div>
-              <div className="spread small muted" style={{ marginTop: 4 }}>
-                <span>0</span>
-                <span>100</span>
               </div>
             </div>
             <p className="note-text">
@@ -445,6 +453,7 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
     <>
       <div className="sync-cards">
         {runs.map((run) => {
+          const summary = syncRunSummary(run);
           const failed = run.areas.filter((area) => area.state === "failed");
           return (
             <div className="sync-card" key={run.id}>
@@ -452,9 +461,7 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
                 <span className="list-title">
                   {isoClock(run.startedAt)} · {run.trigger}
                 </span>
-                <Pill tone={run.ok ? "positive" : "negative"}>
-                  {run.ok ? "Complete" : `${failed.length} failed`}
-                </Pill>
+                <Pill tone={PILL_TONE[summary.tone]}>{summary.label}</Pill>
               </div>
               <div className="list-sub">
                 {formatInt(run.records)} records · {formatDuration(run.durationMs / 1000)} ·{" "}
@@ -464,6 +471,14 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
                 <div className="list-sub">
                   {failed.map((area) => `${area.label}: ${area.message ?? "failed"}`).join(" · ")}
                 </div>
+              ) : null}
+              {summary.skipped > 0 ? (
+                <div className="list-sub">{summary.skipped} not read</div>
+              ) : null}
+              {summary.unreachable ? (
+                <div className="list-sub">{UNREACHABLE_SYNC_NOTE}</div>
+              ) : failed.length === 0 && summary.skipped === 0 && summary.kind !== "ok" ? (
+                <div className="list-sub">{summary.detail}</div>
               ) : null}
             </div>
           );
@@ -493,10 +508,11 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
 }
 
 function SyncRow({ run }: { run: SyncRun }) {
+  const summary = syncRunSummary(run);
   const failed = run.areas.filter((area) => area.state === "failed");
   const skipped = run.areas.filter((area) => area.state === "skipped");
   return (
-    <tr className={failed.length > 0 ? "failed" : undefined}>
+    <tr className={summary.tone === "error" ? "failed" : undefined}>
       <td>
         {isoClock(run.startedAt)}
         <div className="sub">{formatRelative(run.startedAt, dataSource.now())}</div>
@@ -505,16 +521,19 @@ function SyncRow({ run }: { run: SyncRun }) {
       <td className="num">{formatInt(run.records)}</td>
       <td className="num">{formatDuration(run.durationMs / 1000)}</td>
       <td style={{ whiteSpace: "normal" }}>
-        <Pill tone={run.ok ? "positive" : "negative"}>{run.ok ? "Complete" : `${failed.length} failed`}</Pill>
+        <Pill tone={PILL_TONE[summary.tone]}>{summary.label}</Pill>
         {failed.length > 0 ? (
           <div className="sub">
             {failed.map((area) => `${area.label}: ${area.message ?? "failed"}`).join(" · ")}
           </div>
         ) : skipped.length > 0 ? (
-          <div className="sub">{skipped.map((area) => `${area.label} skipped`).join(" · ")}</div>
-        ) : run.note ? (
+          <div className="sub">
+            {skipped.map((area) => `${area.label} not read`).join(" · ")}
+          </div>
+        ) : summary.kind !== "ok" && !summary.unreachable && run.note ? (
           <div className="sub">{run.note}</div>
         ) : null}
+        {summary.unreachable ? <div className="sub">{UNREACHABLE_SYNC_NOTE}</div> : null}
       </td>
     </tr>
   );
