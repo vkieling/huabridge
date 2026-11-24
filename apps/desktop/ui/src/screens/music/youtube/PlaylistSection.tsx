@@ -263,7 +263,9 @@ export function PlaylistPreview({
             Select all available ({formatInt(selectable.length)})
           </span>
         </label>
-        <span className="small muted">Checked items download to this Mac only.</span>
+        <span className="small muted">
+          Checked items download to this Mac; send them to the watch from Transfers.
+        </span>
       </div>
 
       <ul className="stack-sm youtube-item-list">

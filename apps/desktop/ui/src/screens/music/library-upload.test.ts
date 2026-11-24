@@ -1,5 +1,5 @@
 /**
- * The Add music upload paths that a source panel does not build itself.
+ * The YouTube library upload path that the Transfers tab does not build itself.
  *
  * YouTube's library upload must share Files/Pocket Casts' `withWatchWrite` refresh and the Music
  * screen's "changed after the last read" marker. The command is the data source's, so these tests
@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { dataSource } from "../../data";
 import type { MusicUploadResult } from "../../data/types";
 import { keys } from "../../lib/keys";
-import { createLibraryUpload } from "./AddMusic";
+import { createLibraryUpload } from "./library-upload";
 
 const RESULT: MusicUploadResult = {
   fileName: "Demo Channel - Example Session One.mp3",

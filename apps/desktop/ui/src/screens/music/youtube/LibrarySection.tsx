@@ -116,8 +116,8 @@ export default function LibrarySection({
       {summary !== undefined ? (
         tracks.length === 0 ? (
           <EmptyState title="No YouTube downloads on this Mac yet">
-            Read a public playlist above and download the items you want; they appear here even
-            when the tools are missing.
+            Read a public playlist on the YouTube tab and download the items you want; they appear
+            here, and can be sent to the watch, even when the tools are missing.
           </EmptyState>
         ) : (
           <>

@@ -1,22 +1,20 @@
 /**
- * The YouTube panel: the notice gate, the two tool states, the playlist math and preview, download
- * progress, and the library's delete and send paths.
+ * The YouTube panel: the notice gate, the two tool states, the playlist math and preview, and
+ * download progress.
  *
- * Rendering is static with a seeded query cache, like the Pocket Casts panel. The interactive
- * pieces that matter — URL validation, selection summary, the library batch — are pure functions or
- * the real sequential queue, so no test starts a tool, contacts YouTube or touches the watch.
+ * Rendering is static with a seeded query cache, like the Pocket Casts panel. The library that used
+ * to sit in this tab now lives in Transfers; these tests assert it is gone from here.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type {
   LibrarySummary,
   LibraryTrack,
   MusicLibrary,
-  MusicUploadResult,
   YoutubeDownloadProgress,
   YoutubePlaylist,
   YoutubePlaylistItem,
@@ -24,19 +22,14 @@ import type {
 } from "../../data/types";
 import { keys } from "../../lib/keys";
 import { estimateTransferSeconds } from "../../lib/music-sources";
-import { TransferQueue } from "../../lib/transfer-queue";
 import type { MusicSourceProps } from "./sources";
 import YoutubeSource from "./YoutubeSource";
-import { deleteConfirmCopy } from "./youtube/DeleteDialog";
 import DownloadStatus from "./youtube/DownloadStatus";
-import LibrarySection from "./youtube/LibrarySection";
 import { PlaylistPreview } from "./youtube/PlaylistSection";
 import {
-  buildYoutubeLibraryJobs,
   checkPlaylistUrl,
   INVALID_PLAYLIST_URL,
   isPlaylistItemSelectable,
-  libraryTrackFileName,
   summarizePlaylistSelection,
   UNSUPPORTED_PLAYLIST_URL,
 } from "./youtube/logic";
@@ -156,6 +149,7 @@ function props(overrides: Partial<MusicSourceProps> = {}): MusicSourceProps {
     library: LIBRARY,
     unsupported: false,
     syncBusy: false,
+    note: "",
     uploadMusic: () => Promise.reject(new Error("not used")),
     uploadProviderEpisode: () => Promise.reject(new Error("not used")),
     uploadLibraryTrack: () => Promise.reject(new Error("not used")),
@@ -199,19 +193,6 @@ function buttonTag(markup: string, label: string): string {
   return markup.slice(start, end + 1);
 }
 
-function uploadResult(title: string, sizeBytes: number): MusicUploadResult {
-  return {
-    fileName: "Demo Channel - Example.mp3",
-    title,
-    artist: "Demo Channel",
-    fileId: 3,
-    songIndex: 3,
-    metadataSent: true,
-    watchFileName: "00000000-0000-4000-8000-000000000003.mp3",
-    bytesSent: sizeBytes,
-  };
-}
-
 describe("YouTube notice gate", () => {
   it("shows the notice and accept button before any playlist or download control", () => {
     const markup = renderPanel({ status: NOTICE_PENDING });
@@ -220,41 +201,60 @@ describe("YouTube notice gate", () => {
     expect(markup).toContain("against YouTube&#x27;s Terms of Service");
     expect(markup).toContain("only content you have the right to keep and use");
     expect(markup).toContain("Files stay in a library on this Mac");
+    expect(markup).toContain("send them to the watch from Transfers");
     expect(markup).toContain("I understand");
     expect(markup).not.toContain("Read playlist");
     expect(markup).not.toContain('id="youtube-playlist-url"');
     expect(markup).not.toContain("Download 0 to this Mac");
-    // The local library is not part of the download area and stays usable.
-    expect(markup).toContain("On this Mac");
-    expect(markup).toContain("Example Session One");
-  });
-
-  it("shows both tools and their versions when they are ready", () => {
-    const markup = renderPanel();
-
-    expect(markup).toContain("2026.11.23");
-    expect(markup).toContain("8.0.1");
-    expect(markup).toContain("/opt/homebrew/bin/yt-dlp");
-    expect(markup).toContain("Read playlist");
-    expect(markup).toContain("Playlist link");
   });
 });
 
-describe("YouTube missing tools", () => {
+describe("YouTube tools", () => {
+  it("collapses both ready tools into one line with a disclosure for the paths", () => {
+    const markup = renderPanel();
+
+    expect(markup).toContain("yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready");
+    expect(markup).toContain("Show paths");
+    expect(markup).toContain("<details");
+    expect(markup).toContain("/opt/homebrew/bin/yt-dlp");
+    expect(markup).toContain("/opt/homebrew/bin/ffmpeg");
+    expect(markup).not.toMatch(/<section class="youtube-block stack-sm" aria-labelledby="youtube-tools-heading">/);
+    expect(markup).not.toContain(">Ready</span>");
+    expect(markup).toContain("Read playlist");
+    expect(markup).toContain("Playlist link");
+  });
+
   it.each([
     ["yt-dlp", YT_DLP_MISSING, "brew install yt-dlp"],
     ["ffmpeg", FFMPEG_MISSING, "brew install ffmpeg"],
-  ])("names %s, makes the Homebrew command copyable and keeps the library", (_name, status, command) => {
+  ])("keeps the full card for a missing %s with the Homebrew command", (_name, status, command) => {
     const markup = renderPanel({ status });
 
     expect(markup).toContain(`${_name} was not found`);
     expect(markup).toContain(`<code>${command}</code>`);
     expect(markup).toContain(`aria-label="Copy ${command}"`);
     expect(markup).toContain("Check again");
-    expect(markup).toContain("Example Session One");
-    expect(markup).toContain("On this Mac");
-    expect(markup).toContain("Send to watch");
+    expect(markup).not.toContain("Show paths");
     expect(buttonTag(markup, "Read playlist")).toContain("disabled");
+  });
+});
+
+describe("YouTube library moved to Transfers", () => {
+  it("no longer renders the library or its actions on the YouTube tab", () => {
+    const markup = renderPanel();
+
+    expect(markup).not.toContain("On this Mac");
+    expect(markup).not.toContain("Example Session One");
+    expect(markup).not.toContain("Delete from this Mac");
+    expect(markup).not.toContain("Send to watch");
+    expect(markup).not.toContain("Select all 2 library tracks");
+  });
+
+  it("keeps the library independent of the missing tools", () => {
+    const markup = renderPanel({ status: YT_DLP_MISSING });
+
+    expect(markup).toContain("brew install yt-dlp");
+    expect(markup).not.toContain("On this Mac");
   });
 });
 
@@ -355,6 +355,7 @@ describe("YouTube playlist preview", () => {
     expect(markup).toContain("Select all available (1)");
     expect(markup).toContain("item selected · ~3,424,000 bytes");
     expect(markup).toContain("Download 1 to this Mac");
+    expect(markup).toContain("send them to the watch from Transfers");
     expect(markup).not.toContain("disabled=\"\">Download 1 to this Mac");
   });
 });
@@ -447,107 +448,5 @@ describe("YouTube download progress", () => {
 
     expect(markup).toContain("Downloaded 1 of 2 to this Mac");
     expect(markup).toContain("batch was cancelled");
-  });
-});
-
-describe("YouTube library delete", () => {
-  it("asks for confirmation with the exact count and says the watch is untouched", () => {
-    const copy = deleteConfirmCopy(2);
-    expect(copy.subtitle).toBe("Delete 2 tracks from this Mac?");
-    expect(copy.body).toContain("Nothing on the watch changes");
-    expect(copy.confirmLabel).toBe("Delete 2 tracks");
-    expect(deleteConfirmCopy(1).subtitle).toBe("Delete 1 track from this Mac?");
-  });
-});
-
-describe("YouTube send to watch", () => {
-  it("builds one confirmed job per selected track and the queue runs them in order", async () => {
-    const upload = vi.fn(async (id: string, confirmed: boolean) => {
-      expect(confirmed).toBe(true);
-      return uploadResult(id === TRACK_ONE.id ? TRACK_ONE.title : TRACK_TWO.title, TRACK_ONE.sizeBytes);
-    });
-    const jobs = buildYoutubeLibraryJobs([TRACK_ONE, TRACK_TWO], upload);
-
-    expect(jobs).toHaveLength(2);
-    expect(jobs[0].label).toBe(libraryTrackFileName(TRACK_ONE));
-    expect(new Set(jobs.map((job) => job.id)).size).toBe(2);
-
-    const queue = new TransferQueue(() => 0);
-    queue.enqueue(jobs);
-    await queue.whenIdle();
-
-    expect(upload).toHaveBeenCalledTimes(2);
-    expect(upload.mock.calls.map((call) => call[0])).toEqual([TRACK_ONE.id, TRACK_TWO.id]);
-    for (const call of upload.mock.calls) expect(call[1]).toBe(true);
-    expect(queue.getSnapshot().items.map((entry) => entry.status)).toEqual(["done", "done"]);
-  });
-});
-
-describe("YouTube library section", () => {
-  function renderLibrary(overrides: {
-    selectedIds?: string[];
-    busy?: boolean;
-    busyReason?: string | null;
-    summary?: LibrarySummary;
-    library?: MusicLibrary;
-  } = {}): string {
-    return renderToStaticMarkup(
-      <LibrarySection
-        summary={overrides.summary ?? SUMMARY}
-        library={overrides.library ?? LIBRARY}
-        pending={false}
-        error={null}
-        onRetry={() => {}}
-        busy={overrides.busy ?? false}
-        busyReason={overrides.busyReason ?? null}
-        unsupported={false}
-        selectedIds={overrides.selectedIds ?? []}
-        onToggle={() => {}}
-        onToggleAll={() => {}}
-        onSend={() => {}}
-        onDelete={() => {}}
-        onWatchHint={null}
-      />,
-    );
-  }
-
-  it("shows the library total, source, playlist and the On watch badge", () => {
-    const markup = renderLibrary();
-
-    expect(markup).toContain("On this Mac");
-    expect(markup).toContain("2 tracks · 6,416,000 bytes");
-    expect(markup).toContain("Example Playlist");
-    expect(markup).toContain("YouTube");
-    expect(markup).toContain("On watch");
-  });
-
-  it("disables Send and Delete while another watch operation owns the connection", () => {
-    const markup = renderLibrary({
-      selectedIds: [TRACK_ONE.id],
-      busy: true,
-      busyReason: "A sync or another watch operation is running.",
-    });
-
-    expect(buttonTag(markup, "Send to watch")).toContain("disabled");
-    expect(buttonTag(markup, "Delete from this Mac")).toContain("disabled");
-    expect(markup).toContain("A sync or another watch operation is running.");
-  });
-
-  it("enables Send for a fitting selection and shows the transfer estimate", () => {
-    const markup = renderLibrary({ selectedIds: [TRACK_ONE.id] });
-
-    expect(buttonTag(markup, "Send to watch")).not.toContain("disabled");
-    expect(markup).toContain("About 48 s to the watch");
-    expect(markup).toContain("3,424,000 bytes");
-  });
-
-  it("explains why a track cannot be sent when the watch music area was never read", () => {
-    const markup = renderLibrary({
-      selectedIds: [TRACK_ONE.id],
-      library: { ...LIBRARY, synced: false },
-    });
-
-    expect(buttonTag(markup, "Send to watch")).toContain("disabled");
-    expect(markup).toContain("before uploading so its formats and free space are known");
   });
 });

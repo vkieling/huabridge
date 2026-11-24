@@ -1,5 +1,5 @@
 /**
- * The Music screen: the stored list, the refresh affordance and the three empty states.
+ * The Music screen: the stored list, the refresh affordance, the source tabs and their states.
  *
  * Rendered to static markup with the query caches pre-filled, like `Settings.test.tsx`, so the
  * assertions are about what the screen offers rather than about the mock's latency.
@@ -8,13 +8,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { AppActionsContext } from "../app-context";
-import type { AreaSyncStatus, ConnectionSnapshot, DemoStatus, MusicLibrary } from "../data/types";
+import type {
+  AreaSyncStatus,
+  ConnectionSnapshot,
+  DemoStatus,
+  MusicLibrary,
+  MusicUploadResult,
+} from "../data/types";
 import { keys } from "../lib/keys";
+import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
+import type { TransferItem } from "../lib/transfer-queue";
 import Music from "./Music";
 import { formatSpace } from "./music/MusicLibrary";
+import { MusicTabs } from "./music/Tabs";
+import UploadStatus from "./music/UploadStatus";
 
 const LIBRARY: MusicLibrary = {
   tracks: [
@@ -28,6 +38,18 @@ const LIBRARY: MusicLibrary = {
   frameCount: 2,
   synced: true,
   readAt: "2026-11-22T16:38:00+01:00",
+};
+
+const EMPTY_LIBRARY: MusicLibrary = {
+  ...LIBRARY,
+  tracks: [],
+  playlists: [],
+  formats: [],
+  maxTracks: null,
+  availableSpaceMb: null,
+  frameCount: 0,
+  synced: false,
+  readAt: "",
 };
 
 const OK: AreaSyncStatus = {
@@ -77,6 +99,17 @@ const LINK: ConnectionSnapshot = {
 
 const DEMO_OFF: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
 
+const UPLOAD_RESULT: MusicUploadResult = {
+  fileName: "demo.mp3",
+  title: "Demo",
+  artist: "Example",
+  fileId: 1,
+  songIndex: 1,
+  metadataSent: true,
+  watchFileName: null,
+  bytesSent: 100,
+};
+
 function render(
   library: MusicLibrary,
   status: AreaSyncStatus[] = [OK],
@@ -104,6 +137,11 @@ function render(
 }
 
 describe("Music screen", () => {
+  afterEach(async () => {
+    await musicQueue.whenIdle();
+    resetMusicQueueForTests();
+  });
+
   it("lists the playlists, tracks and accepted formats", () => {
     const markup = render(LIBRARY);
 
@@ -129,44 +167,80 @@ describe("Music screen", () => {
     expect(markup).toContain("Accepted formats");
   });
 
-  it("defaults to the On watch tab and exposes an accessible tablist", () => {
+  it("defaults to the On watch tab and exposes every source as an accessible tab", () => {
     const markup = render(LIBRARY);
 
     expect(markup).toContain('role="tablist"');
-    expect(markup).toContain('role="tab"');
     expect(markup).toMatch(/id="music-tab-library"[^>]*aria-selected="true"/);
-    expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="false"/);
-    expect(markup).toContain('id="music-panel-library"');
-    expect(markup).toContain('role="tabpanel"');
+    for (const tab of ["files", "pocket-casts", "youtube", "spotify", "transfers"]) {
+      expect(markup).toMatch(new RegExp(`id="music-tab-${tab}"[^>]*aria-selected="false"`));
+    }
+    for (const tab of ["library", "files", "pocket-casts", "youtube", "spotify", "transfers"]) {
+      expect(markup).toContain(`id="music-panel-${tab}"`);
+      expect(markup).toContain(`data-icon="${tab}"`);
+    }
     expect(markup).toContain("On watch");
-    expect(markup).toContain("Add music");
-    expect(markup).toContain("Glass Harbour");
-    expect(markup).toMatch(/id="music-panel-add"[^>]*hidden/);
-  });
-
-  it("opens Add music from ?tab=add and lists three available sources and one placeholder", () => {
-    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=files");
-
-    expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="true"/);
-    expect(markup).toContain('id="music-panel-add"');
-    expect(markup).toContain("Choose a file");
+    expect(markup).toContain("Files");
     expect(markup).toContain("Pocket Casts");
-    expect(markup).toContain("Spotify");
     expect(markup).toContain("YouTube");
-    expect(markup).toContain("Coming later");
-    expect(markup).not.toContain("Coming soon");
-    expect(markup.match(/aria-disabled="true"/g)?.length).toBe(1);
-    expect(markup).toMatch(/id="music-panel-library"[^>]*hidden/);
-    expect(markup).not.toMatch(/id="music-panel-add"[^>]*hidden/);
+    expect(markup).toContain("Transfers");
+    expect(markup).not.toContain("Add music");
+    expect(markup).not.toContain("Music sources");
+    expect(markup).toContain("Glass Harbour");
+    expect(markup).toMatch(/id="music-panel-files"[^>]*hidden/);
   });
 
-  it("renders a coming-later source from ?source= with its reason", () => {
-    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add&source=spotify");
+  it("keeps every tab icon decorative and the labels as text", () => {
+    const markup = render(LIBRARY);
 
-    expect(markup).toMatch(/id="music-tab-add"[^>]*aria-selected="true"/);
-    expect(markup).toContain("DRM-protected and the developer terms forbid downloading");
-    expect(markup).toContain("cannot put a Spotify track on the watch");
-    expect(markup).toContain("Use Files meanwhile");
+    expect(markup.match(/class="tab-icon"[^>]*aria-hidden="true"/g)?.length).toBe(6);
+    expect(markup).not.toMatch(/class="tab-icon"[^>]*aria-label/);
+    expect(markup).toContain(">On watch</span>");
+    expect(markup).toContain(">Files</span>");
+    expect(markup).toContain(">Pocket Casts</span>");
+    expect(markup).toContain(">YouTube</span>");
+    expect(markup).toContain(">Spotify</span>");
+    expect(markup).toContain(">Transfers</span>");
+  });
+
+  it("shows Spotify as disabled with a tooltip while its explanation stays reachable", () => {
+    const defaultMarkup = render(LIBRARY);
+    expect(defaultMarkup).toMatch(/id="music-tab-spotify"[^>]*aria-disabled="true"/);
+    expect(defaultMarkup).toMatch(/id="music-tab-spotify"[^>]*title="Coming later"/);
+
+    const viaUrl = render(LIBRARY, [OK], undefined, "/music?tab=spotify");
+    expect(viaUrl).toMatch(/id="music-tab-spotify"[^>]*aria-selected="true"/);
+    expect(viaUrl).toMatch(/id="music-tab-spotify"[^>]*aria-disabled="true"/);
+    expect(viaUrl).toContain("DRM-protected and the developer terms forbid downloading");
+    expect(viaUrl).toContain("cannot put a Spotify track on the watch");
+    expect(viaUrl).toContain("Use Files meanwhile");
+  });
+
+  it("opens Files directly and no longer renders the Add music source rail", () => {
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=files");
+
+    expect(markup).toMatch(/id="music-tab-files"[^>]*aria-selected="true"/);
+    expect(markup).not.toMatch(/id="music-panel-files"[^>]*hidden/);
+    expect(markup).toContain("An audio file already on this Mac.");
+    expect(markup).toContain("Choose a file");
+    expect(markup).not.toContain("Music sources");
+    expect(markup).not.toContain('class="rail-item source-item"');
+  });
+
+  it("maps legacy ?tab=add links to the source tab", () => {
+    const files = render(LIBRARY, [OK], undefined, "/music?tab=add&source=files");
+    expect(files).toMatch(/id="music-tab-files"[^>]*aria-selected="true"/);
+    expect(files).toContain("Choose a file");
+
+    const defaulted = render(LIBRARY, [OK], undefined, "/music?tab=add");
+    expect(defaulted).toMatch(/id="music-tab-files"[^>]*aria-selected="true"/);
+
+    const youtube = render(LIBRARY, [OK], undefined, "/music?tab=add&source=youtube");
+    expect(youtube).toMatch(/id="music-tab-youtube"[^>]*aria-selected="true"/);
+
+    const spotify = render(LIBRARY, [OK], undefined, "/music?tab=add&source=spotify");
+    expect(spotify).toMatch(/id="music-tab-spotify"[^>]*aria-selected="true"/);
+    expect(spotify).toContain("cannot put a Spotify track on the watch");
   });
 
   it("opens Pocket Casts on its one-time network notice", () => {
@@ -187,56 +261,60 @@ describe("Music screen", () => {
       "/music?tab=add&source=pocket-casts",
     );
 
+    expect(markup).toMatch(/id="music-tab-pocket-casts"[^>]*aria-selected="true"/);
     expect(markup).toContain("Pocket Casts needs network access");
     expect(markup).toContain("api.pocketcasts.com");
     expect(markup).toContain("I understand, enable Pocket Casts");
     expect(markup).not.toContain("Password");
   });
 
-  it("still offers Files before the library has been read and explains the missing checks", () => {
-    const empty = {
-      ...LIBRARY,
-      tracks: [],
-      playlists: [],
-      formats: [],
-      maxTracks: null,
-      availableSpaceMb: null,
-      frameCount: 0,
-      synced: false,
-      readAt: "",
-    };
+  it("shows the active count and a one-line upload status that links to Transfers", async () => {
+    musicQueue.enqueue([
+      {
+        id: "music-status-test",
+        label: "demo.mp3",
+        bytes: 100,
+        scope: "live:AA:BB:CC:DD:EE:FF",
+        run: async () => UPLOAD_RESULT,
+      },
+    ]);
 
-    const markup = render(empty, [], undefined, "/music?tab=add");
+    const markup = render(LIBRARY);
+
+    expect(markup).toContain("Transfers · 1");
+    expect(markup).toContain("Sending 1 of 1");
+    expect(markup).toContain('aria-live="polite"');
+    expect(markup).toContain('href="/music?tab=transfers"');
+    expect(markup).toContain("View Transfers");
+  });
+
+  it("still offers Files before the library has been read and explains the missing checks", () => {
+    const markup = render(EMPTY_LIBRARY, [], undefined, "/music?tab=files");
 
     expect(markup).toContain("Choose a file");
     expect(markup).toContain("Sync the watch&#x27;s music before uploading");
     expect(markup).not.toContain("No tracks on the watch");
   });
 
-  it("says an unsupported watch cannot accept an upload in Add music", () => {
-    const unsupported = {
-      ...LIBRARY,
-      tracks: [],
-      playlists: [],
-      formats: [],
-      maxTracks: null,
-      availableSpaceMb: null,
-      frameCount: 0,
-      synced: false,
-      readAt: "",
-    };
-
-    const markup = render(unsupported, [SKIPPED], undefined, "/music?tab=add");
+  it("says an unsupported watch cannot accept an upload in Files", () => {
+    const markup = render(EMPTY_LIBRARY, [SKIPPED], undefined, "/music?tab=files");
 
     expect(markup).toContain("cannot accept music uploads");
     expect(markup).toContain("does not advertise music storage");
   });
 
   it("blocks adding while the shell's sync is busy", () => {
-    const markup = render(LIBRARY, [OK], undefined, "/music?tab=add", true);
+    const markup = render(LIBRARY, [OK], undefined, "/music?tab=files", true);
 
     expect(markup).toContain("A sync or a music delete is running");
     expect(markup).toContain("Uploads wait until it finishes");
+  });
+
+  it("points the YouTube download states at their tab", () => {
+    const markup = render(LIBRARY, [OK], undefined, "/music?youtube=notice");
+
+    expect(markup).toMatch(/id="music-tab-youtube"[^>]*aria-selected="true"/);
+    expect(markup).not.toMatch(/id="music-panel-youtube"[^>]*hidden/);
   });
 
   it("does not display the protocol page count or the phone-library footer", () => {
@@ -262,19 +340,7 @@ describe("Music screen", () => {
   });
 
   it("points to the standard Sync now when the music area has not been read", () => {
-    const empty = {
-      ...LIBRARY,
-      tracks: [],
-      playlists: [],
-      formats: [],
-      maxTracks: null,
-      availableSpaceMb: null,
-      frameCount: 0,
-      synced: false,
-      readAt: "",
-    };
-
-    const markup = render(empty, []);
+    const markup = render(EMPTY_LIBRARY, []);
 
     expect(markup).toContain("Music has not been read");
     expect(markup).toContain("including music when Music is selected");
@@ -333,18 +399,7 @@ describe("Music screen", () => {
   });
 
   it("calls skipped music unsupported instead of asking for another sync", () => {
-    const unsupported = {
-      ...LIBRARY,
-      tracks: [],
-      playlists: [],
-      formats: [],
-      maxTracks: null,
-      availableSpaceMb: null,
-      frameCount: 0,
-      synced: false,
-      readAt: "",
-    };
-    const markup = render(unsupported, [SKIPPED]);
+    const markup = render(EMPTY_LIBRARY, [SKIPPED]);
 
     expect(markup).toContain("Music is not supported on this watch");
     expect(markup).toContain("does not advertise music storage");
@@ -376,20 +431,7 @@ describe("Music screen", () => {
   });
 
   it("does not call a failed first read an empty watch", () => {
-    const markup = render(
-      {
-        ...LIBRARY,
-        tracks: [],
-        playlists: [],
-        formats: [],
-        maxTracks: null,
-        availableSpaceMb: null,
-        frameCount: 0,
-        synced: false,
-        readAt: "",
-      },
-      [FAILED],
-    );
+    const markup = render(EMPTY_LIBRARY, [FAILED]);
 
     expect(markup).toContain("The music read failed");
     expect(markup).toContain("unknown rather than empty");
@@ -430,7 +472,64 @@ describe("Music screen", () => {
     expect(failed).toMatch(/disabled=""[^>]*aria-label="Select all tracks"/);
     expect(failed).toMatch(/class="btn btn-danger btn-sm"[^>]*disabled=""/);
   });
+});
 
+describe("music upload status", () => {
+  function item(overrides: Partial<TransferItem>): TransferItem {
+    return {
+      id: "a",
+      label: "sample.mp3",
+      bytes: 100,
+      scope: "live:AA:BB:CC:DD:EE:FF",
+      status: "running" as const,
+      progress: null,
+      result: null,
+      error: null,
+      cancelReason: null,
+      stalePairing: false,
+      startedAt: 0,
+      finishedAt: null,
+      ...overrides,
+    };
+  }
+
+  it("adds the running-plus-waiting count to the Transfers tab label", () => {
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <MusicTabs value="files" onChange={() => {}} activeCount={2} />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain(">Transfers · 2</span>");
+  });
+
+  it("renders a polite one-line status with the transfer position and percentage", () => {
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <UploadStatus
+          active={[
+            item({
+              progress: {
+                stage: "transferring",
+                sent: 40,
+                total: 100,
+                elapsedMs: 1_000,
+                connection: 1,
+                maxConnections: 1,
+                fraction: 0.4,
+              },
+            }),
+            item({ id: "b", status: "pending" }),
+          ]}
+          to="/music?tab=transfers"
+        />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain("Sending 1 of 2 · 40%");
+    expect(markup).toContain('aria-live="polite"');
+    expect(markup).toContain('href="/music?tab=transfers"');
+  });
 });
 
 describe("formatSpace", () => {

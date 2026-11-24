@@ -1,15 +1,17 @@
 # The desktop YouTube source
 
-Music → Add music → **YouTube** takes one public playlist link, reads it with the user's own
+Music → **YouTube** takes one public playlist link, reads it with the user's own
 Homebrew-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `ffmpeg`, keeps them
 in an app-local library, and sends a chosen track to the watch through the existing transfer queue.
-It is desktop-only: the CLI has no YouTube command and no new crate is added for it.
+The YouTube tab only reads and downloads; the library and its send/delete actions are on the
+**Transfers** tab. It is desktop-only: the CLI has no YouTube command and no new crate is added for
+it.
 
-**Status:** Phase 0 contract plus lanes Y1 and Y2. The types, commands, module skeleton, mock data
-and this document exist; lane Y1 implements tool discovery, URL validation, `yt-dlp` playlist reads
-and the download runner, and lane Y2 implements the app-local library, delete, upload preparation
-and on-watch matching. Both are tested offline. Lane Y3 (the panel) remains; it can be written
-against the mock without waiting. Demo mode stays fully offline.
+**Status:** implemented for the desktop UI. Lanes Y1 and Y2 provide tool discovery, URL validation,
+playlist reads, downloads, the app-local library and on-watch matching; lane Y3 adds the YouTube
+tab and, since the tab redesign, the library, delete and send actions on Transfers. The backend is
+tested offline; demo mode stays fully offline. Live behaviour on a real watch is covered by the
+project's normal one-attempt rules, not by this document.
 
 This source changes the earlier "YouTube is a placeholder" decision recorded in
 [`desktop-music-sources.md`](desktop-music-sources.md). The reason is the tool: the app does not
@@ -39,15 +41,16 @@ Out of scope, deliberately:
 
 ## User flow
 
-1. **Open the source.** Add music lists Files, Pocket Casts, YouTube and the Spotify placeholder.
-   YouTube is an available source; its note says it covers YouTube Music links too.
+1. **Open the tab.** Music lists On watch, Files, Pocket Casts, YouTube, the disabled Spotify tab and
+   Transfers. YouTube is an available tab; its note says it covers YouTube Music links too.
 2. **One-time notice.** The first time the panel opens it shows the notice in
    [ToS notice text](#tos-notice-text) and an accept button. The backend refuses every playlist
    read and download until the flag is stored, so the UI gate is not the only check. The flag lives
    in `~/.config/huawei-fit/providers/youtube.json` (mode 0600, directory 0700) as
    `{"consent":true}`. No account or cookie is written.
-3. **Tools.** The panel asks `youtube_tool_status` and shows both tools. A missing one is a
-   first-class state, not an error banner:
+3. **Tools.** The panel asks `youtube_tool_status`. When both tools are ready they collapse into one
+   line (`yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready`) with a disclosure for the paths; a missing tool
+   is a first-class state with the full card, not an error banner:
    - *yt-dlp was not found. Install it with `brew install yt-dlp`, then check again.*
    - *ffmpeg was not found. Install it with `brew install ffmpeg`, then check again.*
    "Check again" re-reads the status; nothing is fetched to fix it.
@@ -62,18 +65,21 @@ Out of scope, deliberately:
 6. **Download.** `youtube_download` runs one video at a time and emits
    `youtube-download-progress`. The panel shows the running item, its stage and a Cancel button.
    A failed item is reported on its own row; a failed batch is not retried. A finished item becomes
-   a library row immediately.
-7. **Library.** The panel lists local tracks with artist, size, playlist title and the on-watch
-   marker. Each row has *Send to watch* and *Delete from this Mac*. Deletion never touches the
-   watch.
-8. **Send.** *Send to watch* opens `UploadDialog` for the one track, exactly like Files. The queue
-   runs it on its own Bluetooth connection; progress uses the existing `MusicUploadProgress` event.
-   The library row records the watch file name on success and `On watch` becomes true.
+   a library row immediately, on the Transfers tab.
+7. **Library (Transfers).** *On this Mac* lists local tracks with artist, size, playlist title and
+   the on-watch marker. Each row has *Send to watch* and *Delete from this Mac*. Deletion never
+   touches the watch. The empty state points back at the YouTube tab.
+8. **Send (Transfers).** *Send to watch* opens `UploadDialog` for the checked tracks, exactly like
+   Files. The queue runs them on its own Bluetooth connection; progress uses the existing
+   `MusicUploadProgress` event. The library row records the watch file name on success and
+   `On watch` becomes true.
 9. **On watch tab.** The uploaded track is the watch's ordinary music row. The app does not re-read
    the watch after the upload; the On watch tab keeps its "changed after the last read" marker and
-   the next Sync now is authoritative.
+   the next Sync now is authoritative. While anything runs or waits, every Music tab shows the
+   compact `Sending 1 of 2 · 40%` status that links to Transfers.
 
-The Spotify entry keeps its "Coming later" badge. Its API still provides no downloadable audio.
+The Spotify tab stays visible but disabled, with a `Coming later` tooltip; `?tab=spotify` still
+renders its explanation. Its API still provides no downloadable audio.
 
 ## Tool discovery
 
@@ -458,8 +464,12 @@ Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts 
   `add_track` as a live download, so a simulator upload has real bytes to send. The fixture rows
   and downloaded demo ids coexist; a downloaded id replaces its same-id fixture row.
 - The browser mock mirrors the fixtures and adds screenshot states: `?youtube=notice`,
-  `?youtube=missing-yt-dlp`, `?youtube=missing-ffmpeg`; `?mock=empty` empties the library and
-  `?mock=error` fails the reads. Progress is simulated with short timers.
+  `?youtube=missing-yt-dlp`, `?youtube=missing-ffmpeg`, `?youtube=playlist`, `?youtube=downloading`
+  and `?youtube=send`. The first five select the YouTube tab; `send` selects Transfers because the
+  library and its confirmation dialog live there. `?mock=empty` empties the library and
+  `?mock=error` fails the reads. `?mock=normal&queue=active` seeds one running and one waiting mock
+  transfer for the Transfers screenshots (the running job never finishes); it is inert in a Tauri
+  build. Progress is simulated with short timers.
 - For lane Y1's tests, `apps/desktop/src-tauri/tests/fixtures/yt-dlp-stub.sh` answers `-J` with a
   canned playlist and writes a tiny file for a download run, so the runner's argument parsing,
   progress and cancel paths are tested without a network or the real tool. The script is a test
@@ -472,7 +482,7 @@ Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts 
 | **Y0** (done) | `providers/youtube/{mod.rs,types.rs}`, `providers/youtube/library/mod.rs`, commands in `src-tauri/src/lib.rs`, `error.rs` variants, `providers/store.rs` notice file, `data/{types,source,tauri,mock}.ts`, `screens/music/{sources.tsx,YoutubeSource.tsx}`, `lib/keys.ts`, this doc, bindings, the bindings test | contract, stubs, mock |
 | **Y1** (done) | `providers/youtube/tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; in `mod.rs`: `status`, `accept_notice`, `resolve_playlist`, `download`, `require_notice`/`require_tools`; `tests/fixtures/yt-dlp-stub.sh` | discovery, versions, URL rules, playlist JSON, download, progress, cancel |
 | **Y2** (done) | `providers/youtube/library/{mod,manifest,upload}.rs`; in `mod.rs`: `library`, `delete`, `prepare_upload`, `mark_uploaded` | manifest and atomic write, files, dedup, delete, on-watch matching, upload preparation |
-| **Y3** | `screens/music/YoutubeSource.tsx` and its test; the YouTube panel body in `screens/music/sources.tsx` if a badge/state is needed | notice, tools, URL, playlist rows, selection, download progress + cancel, library rows, delete, send-to-watch dialog, queue job |
+| **Y3** (done) | `screens/music/YoutubeSource.tsx` and its test; `screens/music/Transfers.tsx` for the library, delete dialog and send-to-watch job | notice, tools, URL, playlist rows, selection, download progress + cancel; library rows, delete and send now on Transfers |
 
 Shared, coordinator-owned: `lib.rs` command bodies, `types.rs`, the DTOs and every command
 signature. A lane that needs a field or a signature change asks instead of editing them.
@@ -488,11 +498,12 @@ Merge order: Y0 is the base. Y1 and Y2 can run in parallel (different files, dif
 | `providers/youtube/mod.rs` unit tests | error messages, one-download slot, cancel flag, demo fixtures, library paths |
 | `data/mock.youtube.test.ts` | tool status, three-item playlist with `inLibrary`, two-track library, per-item failure, delete |
 | `screens/music/sources.test.ts` | the one YouTube entry, availability, Spotify still coming later, fallback |
-| `screens/Music.test.tsx` | the Add music list with three available sources and one placeholder |
+| `screens/Music.test.tsx` | the six-tab bar and its icons, the YouTube screenshot tab mapping, the disabled Spotify tab |
 | Y1 tests | host/URL refusals, version parsing, stub-script playlist parse, unavailable entries, progress mapping, timeout, stdout cap, cancel, argument vectors, demo download, resolve → download → resolve `inLibrary` |
 | `providers/youtube/library/{manifest,upload}.rs` unit tests | round-trip and dedup, atomic write leaves the old index, no temporary after a failed rename, corrupt/unknown-version backup, 0700/0600 modes, id validation and traversal refusal, oversized/empty/unsupported install refusal, delete with a missing file and an unknown id, recorded-name then normalized title/artist matching, unsynced snapshot unchanged, prepare refusals (format, free space, missing file) |
 | `tests/youtube_library.rs` | the pipeline: install a synthetic track, the cached watch check, the operation lease, upload through the simulator, recorded watch file name, and on-watch after a simulated music read (and off-watch after the track disappears) |
-| Y3 tests (planned) | notice gate, missing-tool states, playlist rows + fit reasons, batch job building, library upload job |
+| `screens/music/YoutubeSource.test.tsx` | notice gate, collapsed ready-tools line with paths, missing-tool cards, URL rules, playlist rows + fit reasons, download progress, no library on the tab |
+| `screens/music/Transfers.test.tsx` | library on Transfers, send job building and the send/delete actions, the on-watch hint, the delete confirmation copy |
 
 No test starts `yt-dlp` for real, contacts YouTube or the watch, or reads a user's library.
 

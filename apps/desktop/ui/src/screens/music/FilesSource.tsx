@@ -1,7 +1,7 @@
 /**
  * The Files source: an audio file from this Mac, stored on the watch.
  *
- * This is the original upload panel moved behind the Add music source list. It still picks one file,
+ * This is the original upload panel, now the Files tab. It still picks one file,
  * derives a title from its name, lets the user correct title and artist, checks the watch's limits,
  * shows the transfer estimate, and only queues the upload after the confirmation dialog. The watch's
  * capabilities are checked by the shared `checkTrackFit` helper so the file path and a future
@@ -50,6 +50,7 @@ export default function FilesSource({
   library,
   unsupported,
   syncBusy,
+  note,
   uploadMusic,
   enqueue,
 }: MusicSourceProps) {
@@ -135,7 +136,7 @@ export default function FilesSource({
   return (
     <Panel
       title="Files"
-      note="Upload one audio file from this Mac. The watch confirms when the transfer finishes."
+      note={note}
     >
       <div className="stack">
         {chosen ? (
@@ -227,12 +228,6 @@ export default function FilesSource({
                 <div key={problem}>{problem}</div>
               ))}
             </div>
-          </div>
-        ) : null}
-
-        {syncBusy ? (
-          <div className="notice notice-warning" role="status">
-            <div>A sync is running. Uploads wait until it finishes.</div>
           </div>
         ) : null}
       </div>

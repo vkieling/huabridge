@@ -1,17 +1,31 @@
 /**
- * Music: what the watch stores, plus the way to add a file to it.
+ * Music: what the watch stores, and one tab per way to add to it.
  *
- * The page is one header and two tabs. "On watch" is the original read-only library view; "Add
- * music" is a source list (Files today, providers later) with one shared transfer queue. The tab is
- * URL state (`?tab=add&source=files`) so it survives a reload, and every upload still needs the
- * confirmation dialog before the one Bluetooth connection opens.
+ * "On watch" is the read-only library view. Files, Pocket Casts and YouTube are the sources, each
+ * with its own tab and its one-line note as the panel subtitle. Spotify is visible but disabled
+ * because its API has no downloadable audio. Transfers holds the shared upload queue and the
+ * YouTube library on this Mac, which is where every "send to watch" starts.
+ *
+ * The open tab is URL state (`?tab=files`, `?tab=transfers`) so it survives a reload. The removed
+ * Add music tab's `?tab=add&source=X` links still work: they open tab X and the screen rewrites the
+ * URL with `replace: true`. Every upload still needs the confirmation dialog before the one
+ * Bluetooth connection opens, and the queue itself lives in `lib/music-queue.ts`, so it survives
+ * tab switches and leaving the screen.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { ErrorBlock, Freshness, LoadingBlock, LoadingRows, PageHeader, Panel } from "../components/ui";
+import { useAppActions } from "../app-context";
+import {
+  ErrorBlock,
+  Freshness,
+  LoadingBlock,
+  LoadingRows,
+  PageHeader,
+  Panel,
+} from "../components/ui";
 import { dataSource, errorMessage } from "../data";
 import type { MusicDeleteResult, MusicLibrary as MusicLibraryData } from "../data/types";
 import { formatInt, formatRelative } from "../data/format";
@@ -25,17 +39,57 @@ import {
   rememberMusicUpload,
   subscribeMusicUpload,
 } from "../lib/music-refresh";
-import { musicUploadScope } from "../lib/music-queue";
-import AddMusic from "./music/AddMusic";
+import { musicQueue, musicUploadScope, useMusicQueue } from "../lib/music-queue";
+import { withWatchWrite } from "../lib/refresh";
+import type { TransferJob } from "../lib/transfer-queue";
+import FilesSource from "./music/FilesSource";
+import { createLibraryUpload } from "./music/library-upload";
 import MusicLibrary, { formatSpace } from "./music/MusicLibrary";
-import { musicTabFromParam, searchWithTab } from "./music/tab-state";
+import PocketCastsSource from "./music/PocketCastsSource";
+import { findMusicSource } from "./music/sources";
+import type {
+  MusicSourceProps,
+  UploadMusicFn,
+  UploadProviderEpisodeFn,
+} from "./music/sources";
+import SpotifySource from "./music/SpotifySource";
+import {
+  legacyMusicSearch,
+  musicTabFromSearch,
+  searchWithTab,
+} from "./music/tab-state";
 import type { MusicTab } from "./music/tab-state";
 import { MusicTabPanel, MusicTabs } from "./music/Tabs";
+import Transfers from "./music/Transfers";
+import UploadStatus from "./music/UploadStatus";
+import YoutubeSource from "./music/YoutubeSource";
+
+/**
+ * The wall-clock time a command finished.
+ *
+ * It is a module helper rather than a direct `Date.now()` in the component so the render body stays
+ * free of impure calls; it only runs from the post-command callbacks below.
+ */
+function finishedAt(): number {
+  return Date.now();
+}
 
 export default function Music() {
   const [search, setSearch] = useSearchParams();
-  const tab = musicTabFromParam(search.get("tab"));
+  const tab = musicTabFromSearch(search);
   const queryClient = useQueryClient();
+  const { syncBusy, manageBusy } = useAppActions();
+  const watchBusy = syncBusy || manageBusy;
+  const queue = useMusicQueue();
+
+  // Panels mount on first visit and then stay mounted (hidden), so a half-filled playlist or a
+  // chosen file survives a look at another tab. A panel that was never opened starts no query.
+  const [visited, setVisited] = useState<ReadonlySet<MusicTab>>(() => new Set([tab]));
+  if (!visited.has(tab)) {
+    // Render-phase adjustment: the panel for the tab in the URL must mount on its first render.
+    setVisited((current) => new Set(current).add(tab));
+  }
+  const mounted = (candidate: MusicTab) => visited.has(candidate) || candidate === tab;
 
   const music = useQuery({ queryKey: keys.music, queryFn: () => dataSource.music() });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
@@ -45,6 +99,13 @@ export default function Music() {
     ? musicScope(true, demo.data.directory.trim() || "demo")
     : musicScope(false, connection.data?.deviceId);
   const now = dataSource.now();
+
+  // Old `?tab=add&source=X` links keep working, but the URL is rewritten once with replace so the
+  // removed parameters do not stay in history or in a copied link.
+  const legacySearch = legacyMusicSearch(search);
+  useEffect(() => {
+    if (legacySearch !== null) setSearch(legacySearch, { replace: true });
+  }, [legacySearch, setSearch]);
 
   const musicStatus = syncStatus.data?.find((row) => row.area === "music");
   // A failed read never replaces the cache, so a snapshot can be older than the failure. Keep the
@@ -100,7 +161,7 @@ export default function Music() {
     : null;
 
   const rememberUpload = () => {
-    rememberMusicUpload(scope, { uploadedAt: Date.now(), kind: "upload" });
+    rememberMusicUpload(scope, { uploadedAt: finishedAt(), kind: "upload" });
   };
 
   // The delete command never opens a second connection: remove the acknowledged rows from the
@@ -120,7 +181,7 @@ export default function Music() {
       };
     });
     rememberMusicUpload(scope, {
-      uploadedAt: Date.now(),
+      uploadedAt: finishedAt(),
       kind: "delete",
       removedTrackIds: deleted.trackIds,
       removedPlaylistIds: deleted.playlistIds,
@@ -178,6 +239,61 @@ export default function Music() {
     connection.data?.deviceId,
     demo.data?.enabled === true,
   );
+
+  const uploadMusic: UploadMusicFn = async (request, onProgress) => {
+    const result = await withWatchWrite(queryClient, () =>
+      dataSource.uploadMusic(request, onProgress),
+    );
+    // The upload closed its own connection; do not open another one behind the user's back.
+    // Record the snapshot the On watch list came from so it can say it predates this file.
+    rememberUpload();
+    return result;
+  };
+
+  const uploadProviderEpisode: UploadProviderEpisodeFn = async (
+    request,
+    onDownloadProgress,
+    onProgress,
+  ) => {
+    const result = await withWatchWrite(queryClient, () =>
+      dataSource.uploadProviderEpisode(request, onDownloadProgress, onProgress),
+    );
+    rememberUpload();
+    return result;
+  };
+
+  const uploadLibraryTrack = createLibraryUpload(queryClient, rememberUpload);
+  // Every queued job carries the selected watch and data source; the queue itself is app-wide.
+  const enqueueUploads = (jobs: TransferJob[]) =>
+    musicQueue.enqueue(jobs.map((job) => ({ ...job, scope: uploadScope })));
+
+  const sourceProps: MusicSourceProps = {
+    library,
+    unsupported: watchReadSkipped,
+    syncBusy: watchBusy,
+    note: "",
+    uploadMusic,
+    uploadProviderEpisode,
+    uploadLibraryTrack,
+    enqueue: enqueueUploads,
+  };
+
+  const activeUploads = queue.items.filter(
+    (item) =>
+      item.scope === uploadScope &&
+      (item.status === "running" || item.status === "pending"),
+  );
+
+  const busyNotice = watchBusy ? (
+    <div className="section">
+      <div className="notice notice-warning" role="status">
+        <div>
+          A sync or a music delete is running and owns the watch's connection. Uploads wait until it
+          finishes.
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const summary = library.synced ? (
     <span className="music-header-summary">
@@ -251,11 +367,16 @@ export default function Music() {
       ) : null}
 
       <div className="section">
-        <MusicTabs value={tab} onChange={changeTab} />
+        <MusicTabs value={tab} onChange={changeTab} activeCount={activeUploads.length} />
+        <UploadStatus
+          active={activeUploads}
+          to={`?${searchWithTab(search, "transfers").toString()}`}
+        />
       </div>
 
-      {/* Both panels stay mounted so switching tabs keeps the transfer queue and its progress.
-          The inactive one is hidden, which also keeps every tab's aria-controls target present. */}
+      {/* Every panel element stays in the DOM so each tab's aria-controls target exists. A panel's
+          content mounts on first visit and stays mounted but hidden, which keeps a chosen file or
+          a resolved playlist across tab switches without starting another tab's queries. */}
       <MusicTabPanel tab="library" active={tab === "library"}>
         <MusicLibrary
           library={library}
@@ -270,13 +391,52 @@ export default function Music() {
           onDeleted={rememberDelete}
         />
       </MusicTabPanel>
-      <MusicTabPanel tab="add" active={tab === "add"}>
-        <AddMusic
-          library={library}
-          unsupported={watchReadSkipped}
-          uploadScope={uploadScope}
-          onUploaded={rememberUpload}
-        />
+
+      <MusicTabPanel tab="files" active={tab === "files"}>
+        {mounted("files") ? (
+          <>
+            {busyNotice}
+            <FilesSource {...sourceProps} note={findMusicSource("files").note} />
+          </>
+        ) : null}
+      </MusicTabPanel>
+
+      <MusicTabPanel tab="pocket-casts" active={tab === "pocket-casts"}>
+        {mounted("pocket-casts") ? (
+          <>
+            {busyNotice}
+            <PocketCastsSource
+              {...sourceProps}
+              note={findMusicSource("pocket-casts").note}
+            />
+          </>
+        ) : null}
+      </MusicTabPanel>
+
+      <MusicTabPanel tab="youtube" active={tab === "youtube"}>
+        {mounted("youtube") ? (
+          <YoutubeSource {...sourceProps} note={findMusicSource("youtube").note} />
+        ) : null}
+      </MusicTabPanel>
+
+      <MusicTabPanel tab="spotify" active={tab === "spotify"}>
+        {mounted("spotify") ? (
+          <SpotifySource note={findMusicSource("spotify").note} />
+        ) : null}
+      </MusicTabPanel>
+
+      <MusicTabPanel tab="transfers" active={tab === "transfers"}>
+        {mounted("transfers") ? (
+          <Transfers
+            library={library}
+            unsupported={watchReadSkipped}
+            syncBusy={watchBusy}
+            uploadScope={uploadScope}
+            demoOn={demo.data?.enabled === true}
+            uploadLibraryTrack={uploadLibraryTrack}
+            enqueue={enqueueUploads}
+          />
+        ) : null}
       </MusicTabPanel>
     </>
   );

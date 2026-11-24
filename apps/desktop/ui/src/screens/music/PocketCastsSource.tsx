@@ -191,7 +191,7 @@ export default function PocketCastsSource(props: MusicSourceProps) {
     <ProviderBrowser
       {...props}
       demo={account.demo}
-      note={account.note}
+      demoNote={account.note}
       signingOut={busy}
       failure={failure}
       onSignOut={() => void signOut()}
@@ -322,17 +322,18 @@ function ProviderBrowser({
   library,
   unsupported,
   syncBusy,
+  note,
   uploadProviderEpisode,
   enqueue,
   demo,
-  note,
+  demoNote,
   signingOut,
   failure,
   onSignOut,
   onExpired,
 }: MusicSourceProps & {
   demo: boolean;
-  note: string | null;
+  demoNote: string | null;
   signingOut: boolean;
   failure: string | null;
   onSignOut: () => void;
@@ -435,7 +436,7 @@ function ProviderBrowser({
   return (
     <Panel
       title="Pocket Casts"
-      note="Your subscriptions, Up Next and new releases. Downloads go to this Mac first."
+      note={note}
       actions={
         <button type="button" className="btn btn-sm" onClick={onSignOut} disabled={signingOut}>
           {signingOut ? "Signing out…" : "Sign out"}
@@ -447,8 +448,8 @@ function ProviderBrowser({
           <div className="notice notice-accent" role="status">
             <div>
               <strong>Demo mode.</strong>{" "}
-              {note ?? "These are synthetic episodes; no request leaves this Mac."} Uploads go to
-              the simulator with a generated one-second silence.
+              {demoNote ?? "These are synthetic episodes; no request leaves this Mac."} Uploads go
+              to the simulator with a generated one-second silence.
             </div>
           </div>
         ) : null}

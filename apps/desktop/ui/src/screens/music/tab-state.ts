@@ -1,36 +1,88 @@
 /**
- * URL state for the Music screen's two tabs and the Add music source list.
+ * URL state for the Music screen's top-level tabs.
  *
- * The tab lives in the query string (`?tab=add`, `?tab=add&source=spotify`) so a reload or a link
- * from elsewhere lands on the same view. The default On watch tab carries no parameter, which keeps
- * `/music` clean and means an unknown value falls back to it instead of an empty screen.
+ * One tab per source plus On watch and Transfers. The tab lives in the query string
+ * (`?tab=files`, `?tab=pocket-casts`) so a reload or a link from elsewhere lands on the same view.
+ * The default On watch tab carries no parameter, which keeps `/music` clean and means an unknown
+ * value falls back to it instead of an empty screen. `?tab=watch` and `?tab=library` are accepted
+ * as aliases for it.
+ *
+ * The Add music tab and its `?source=` rail were removed. `?tab=add&source=X` still opens source X
+ * (`files` when X is missing or unknown) and the screen rewrites the URL with `replace: true` so
+ * old links keep working without leaving the removed parameters behind.
  */
 
-export type MusicTab = "library" | "add";
+export type MusicTab = "library" | "files" | "pocket-casts" | "youtube" | "spotify" | "transfers";
 
-export const MUSIC_TAB_OPTIONS: { value: MusicTab; label: string }[] = [
+export interface MusicTabOption {
+  value: MusicTab;
+  label: string;
+  /** Visible but not selectable: the tab still renders when a URL names it. */
+  disabled?: boolean;
+}
+
+export const MUSIC_TAB_OPTIONS: MusicTabOption[] = [
   { value: "library", label: "On watch" },
-  { value: "add", label: "Add music" },
+  { value: "files", label: "Files" },
+  { value: "pocket-casts", label: "Pocket Casts" },
+  { value: "youtube", label: "YouTube" },
+  { value: "spotify", label: "Spotify", disabled: true },
+  { value: "transfers", label: "Transfers" },
 ];
 
-export function musicTabFromParam(value: string | null): MusicTab {
-  return value === "add" ? "add" : "library";
+function isMusicTab(value: string | null): value is MusicTab {
+  return value !== null && MUSIC_TAB_OPTIONS.some((option) => option.value === value);
 }
 
-/** The parameters for a tab change, preserving any other state such as the chosen source. */
+/** The source a legacy `?source=` named, or Files for a missing or unknown value. */
+export function legacySourceTab(source: string | null): MusicTab {
+  switch (source) {
+    case "files":
+    case "pocket-casts":
+    case "youtube":
+    case "spotify":
+      return source;
+    default:
+      return "files";
+  }
+}
+
+/**
+ * The tab a query string names.
+ *
+ * Priority: an explicit tab, then the removed Add music pair (`?tab=add&source=`), then the
+ * mock-only `?youtube=` screenshot state. `?youtube=send` belongs to Transfers because the send
+ * dialog moved to the library there; every other value is a YouTube panel state.
+ */
+export function musicTabFromSearch(search: URLSearchParams): MusicTab {
+  const explicit = search.get("tab");
+  if (explicit === "add") return legacySourceTab(search.get("source"));
+  if (explicit === "watch") return "library";
+  if (isMusicTab(explicit)) return explicit;
+
+  const youtube = search.get("youtube");
+  if (youtube !== null && youtube !== "") return youtube === "send" ? "transfers" : "youtube";
+  return "library";
+}
+
+/** The parameters for a tab change, dropping the removed source parameter. */
 export function searchWithTab(search: URLSearchParams, tab: MusicTab): URLSearchParams {
   const next = new URLSearchParams(search);
+  next.delete("source");
   if (tab === "library") next.delete("tab");
-  else next.set("tab", "add");
+  else next.set("tab", tab);
   return next;
 }
 
-/** The parameters for selecting a source inside Add music. */
-export function searchWithSource(search: URLSearchParams, sourceId: string): URLSearchParams {
-  const next = new URLSearchParams(search);
-  next.set("tab", "add");
-  next.set("source", sourceId);
-  return next;
+/**
+ * The cleaned parameters for a legacy `?tab=add` URL, or `null` when nothing needs rewriting.
+ *
+ * The screen applies the result with `replace: true`: Back does not return to the removed tab, and
+ * the parameter disappears once the mapped tab is open.
+ */
+export function legacyMusicSearch(search: URLSearchParams): URLSearchParams | null {
+  if (search.get("tab") !== "add") return null;
+  return searchWithTab(search, musicTabFromSearch(search));
 }
 
 /**
@@ -52,4 +104,43 @@ export function tabIndexForKey(key: string, current: number, count: number): num
     default:
       return null;
   }
+}
+
+/**
+ * The tab an arrow/Home/End key moves to, skipping disabled entries such as Spotify.
+ *
+ * A disabled tab can still be the current one when a URL names it, so the search starts from its
+ * place in the full list and lands on the next selectable neighbour.
+ */
+export function nextMusicTab(
+  current: MusicTab,
+  key: string,
+  options: MusicTabOption[] = MUSIC_TAB_OPTIONS,
+): MusicTab | null {
+  const enabled = options.filter((option) => !option.disabled);
+  if (enabled.length === 0) return null;
+
+  const enabledIndex = enabled.findIndex((option) => option.value === current);
+  if (enabledIndex >= 0) {
+    const next = tabIndexForKey(key, enabledIndex, enabled.length);
+    return next === null ? null : enabled[next].value;
+  }
+
+  const fullIndex = options.findIndex((option) => option.value === current);
+  if (fullIndex < 0) return null;
+  if (key === "Home") return enabled[0].value;
+  if (key === "End") return enabled[enabled.length - 1].value;
+  if (key !== "ArrowRight" && key !== "ArrowLeft") return null;
+  if (key === "ArrowRight") {
+    return (
+      options.slice(fullIndex + 1).find((option) => !option.disabled)?.value ??
+      enabled[0].value
+    );
+  }
+  return (
+    options
+      .slice(0, fullIndex)
+      .reverse()
+      .find((option) => !option.disabled)?.value ?? enabled[enabled.length - 1].value
+  );
 }

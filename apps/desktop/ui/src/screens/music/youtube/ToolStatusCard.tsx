@@ -129,6 +129,52 @@ export default function ToolStatusCard({
   checking: boolean;
   onCheck: () => void;
 }) {
+  const ready = [status.ytDlp, status.ffmpeg].every(
+    (info) => info.found && info.problem === null,
+  );
+
+  // Once both tools work there is nothing to fix: one line is enough, and the paths move into a
+  // disclosure for the rare "found the wrong copy" case.
+  if (ready) {
+    const rows: [string, YoutubeToolInfo][] = [
+      ["yt-dlp", status.ytDlp],
+      ["ffmpeg", status.ffmpeg],
+    ];
+    return (
+      <section className="youtube-block">
+        <details className="youtube-tools-ready">
+          <summary className="youtube-tools-summary">
+            <span>
+              {toolLabel("yt-dlp", status.ytDlp)} and {toolLabel("ffmpeg", status.ffmpeg)} ready
+            </span>
+            <span className="small muted">Show paths</span>
+          </summary>
+          <div className="stack-sm youtube-tools-paths">
+            {rows.map(([name, info]) => (
+              <div key={name}>
+                <span className="mono">{name}</span>
+                {info.path ? (
+                  <span className="small muted youtube-path mono"> {info.path}</span>
+                ) : null}
+              </div>
+            ))}
+            <div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onCheck}
+                disabled={checking}
+                aria-label="Check again for yt-dlp and ffmpeg"
+              >
+                {checking ? "Checking…" : "Check again"}
+              </button>
+            </div>
+          </div>
+        </details>
+      </section>
+    );
+  }
+
   return (
     <section className="youtube-block stack-sm" aria-labelledby="youtube-tools-heading">
       <div className="spread">
@@ -155,4 +201,9 @@ export default function ToolStatusCard({
       </ul>
     </section>
   );
+}
+
+/** `yt-dlp 2026.11.23`, or just the tool name when it reported no version. */
+function toolLabel(name: string, info: YoutubeToolInfo): string {
+  return info.version ? `${name} ${info.version}` : name;
 }

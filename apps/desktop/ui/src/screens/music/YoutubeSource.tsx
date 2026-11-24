@@ -2,24 +2,20 @@
  * The YouTube source panel.
  *
  * One public playlist link, read with the user's own `yt-dlp`, downloaded as MP3 128 kbps into a
- * library on this Mac, then sent to the watch through the ordinary confirmation dialog and queue.
- * The panel is gated in this order: the one-time notice, the two tools (a missing one is a state,
- * not an error), the playlist and its local download, and finally the library, which stays usable
- * even when the tools are missing or the watch has never been read.
+ * library on this Mac. This tab only reads and downloads; the library itself moved to the Transfers
+ * tab, where "Send to watch" reuses the ordinary confirmation dialog and queue.
  *
- * The download is local network work and never takes the watch lease. Only "Send to watch" does,
- * through the Add music `uploadLibraryTrack` path, which keeps `withWatchWrite` and the Music
- * screen's upload marker exactly like Files and Pocket Casts.
+ * The panel is gated in this order: the one-time notice, the two tools (a missing one is a state,
+ * not an error), the playlist and its local download. The download is local network work and never
+ * takes the watch lease.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { useAppActions } from "../../app-context";
 import { ErrorBlock, LoadingBlock, Panel } from "../../components/ui";
 import { dataSource, errorMessage, usingMockSource } from "../../data";
-import { formatInt } from "../../data/format";
 import type {
   YoutubeDownloadProgress,
   YoutubeDownloadResult,
@@ -27,20 +23,12 @@ import type {
   YoutubePlaylistItem,
 } from "../../data/types";
 import { keys } from "../../lib/keys";
-import { useMusicQueue } from "../../lib/music-queue";
 import type { MusicSourceProps } from "./sources";
-import UploadDialog from "./UploadDialog";
-import type { PendingUpload } from "./UploadDialog";
 import DownloadStatus from "./youtube/DownloadStatus";
-import LibraryDeleteDialog from "./youtube/DeleteDialog";
-import LibrarySection from "./youtube/LibrarySection";
 import {
-  buildYoutubeLibraryJobs,
   checkPlaylistUrl,
   isPlaylistItemSelectable,
-  libraryTrackFileName,
   playlistContext,
-  YOUTUBE_LIBRARY_JOB_PREFIX,
 } from "./youtube/logic";
 import { PlaylistForm, PlaylistPreview } from "./youtube/PlaylistSection";
 import ToolStatusCard from "./youtube/ToolStatusCard";
@@ -48,29 +36,17 @@ import ToolStatusCard from "./youtube/ToolStatusCard";
 /** The mock's fixed public playlist, used only by the browser screenshot states. */
 const DEMO_PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLdemoPlaylist00000000000000000001";
 
-const LIBRARY_BUSY_REASON =
-  "A sync or another watch operation is running. Wait for it to finish before sending or deleting.";
-
 export default function YoutubeSource({
   library,
   unsupported,
-  syncBusy,
-  enqueue,
-  uploadLibraryTrack,
+  note,
 }: MusicSourceProps) {
   const queryClient = useQueryClient();
-  const actions = useAppActions();
   const [search] = useSearchParams();
-  const queue = useMusicQueue();
 
-  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const tools = useQuery({
     queryKey: keys.youtubeToolStatus,
     queryFn: () => dataSource.youtubeToolStatus(),
-  });
-  const libraryQuery = useQuery({
-    queryKey: keys.youtubeLibrary,
-    queryFn: () => dataSource.libraryTracks(),
   });
   // The playlist is read on demand and kept in the cache so a watch write does not discard it.
   // Its empty value is `null`: a store switch invalidates it back to "no playlist" rather than
@@ -95,56 +71,15 @@ export default function YoutubeSource({
   const [cancelling, setCancelling] = useState(false);
   const [downloadResult, setDownloadResult] = useState<YoutubeDownloadResult | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [librarySelected, setLibrarySelected] = useState<string[]>([]);
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [sentIds, setSentIds] = useState<string[]>([]);
-  const [screenshotDismissed, setScreenshotDismissed] = useState(false);
 
   const status = tools.data;
   const toolsReady =
     status !== undefined && status.ytDlp.found && status.ffmpeg.found;
-  const watchBusy = syncBusy || actions.syncBusy || actions.uploadBusy || actions.manageBusy;
-  const librarySummary = libraryQuery.data;
 
-  const sentAndDone = sentIds.filter((id) =>
-    queue.items.some(
-      (item) => item.id.startsWith(`${YOUTUBE_LIBRARY_JOB_PREFIX}-${id}-`) && item.status === "done",
-    ),
-  );
-  const notOnWatchYet = (librarySummary?.tracks ?? []).filter(
-    (track) => sentAndDone.includes(track.id) && !track.onWatch,
-  );
-  const onWatchHint =
-    notOnWatchYet.length === 0
-      ? null
-      : `${formatInt(notOnWatchYet.length)} uploaded ${
-          notOnWatchYet.length === 1 ? "track is" : "tracks are"
-        } not in the watch's cached music list yet. “On watch” appears after the next Music read (Sync now); the upload itself already finished.`;
-
-  // The browser screenshot states load the demo playlist and optionally select, download or open
-  // the send dialog once. They are inert in the Tauri build (`usingMockSource` is false there).
+  // The browser screenshot states load the demo playlist and optionally select or download once.
+  // They are inert in the Tauri build (`usingMockSource` is false there).
   const screenshot = usingMockSource ? search.get("youtube") : null;
   const screenshotStarted = useRef(false);
-  const screenshotSendTrack =
-    !screenshotDismissed && screenshot === "send" ? libraryQuery.data?.tracks[0] : undefined;
-  const activeLibrarySelected =
-    librarySelected.length > 0
-      ? librarySelected
-      : screenshotSendTrack === undefined
-        ? []
-        : [screenshotSendTrack.id];
-  const selectedTracks = (librarySummary?.tracks ?? []).filter((track) =>
-    activeLibrarySelected.includes(track.id),
-  );
-  const pendingUploads: PendingUpload[] = selectedTracks.map((track) => ({
-    fileName: libraryTrackFileName(track),
-    title: track.title,
-    artist: track.artist,
-    bytes: track.sizeBytes,
-  }));
 
   useEffect(() => {
     if (screenshot === null || screenshotStarted.current) return;
@@ -261,50 +196,6 @@ export default function YoutubeSource({
     }
   }
 
-  function sendToWatch() {
-    if (selectedTracks.length === 0) return;
-    enqueue(buildYoutubeLibraryJobs(selectedTracks, uploadLibraryTrack));
-    setSentIds((current) => Array.from(new Set([...current, ...selectedTracks.map((track) => track.id)])));
-    setLibrarySelected([]);
-    setUploadOpen(false);
-    setScreenshotDismissed(true);
-  }
-
-  async function confirmDelete() {
-    const ids = [...librarySelected];
-    if (ids.length === 0) return;
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      const summary = await dataSource.libraryDelete(ids);
-      queryClient.setQueryData(keys.youtubeLibrary, summary);
-      const available = new Set(summary.tracks.map((track) => track.id));
-      queryClient.setQueryData<YoutubePlaylist>(keys.youtubePlaylist, (current) =>
-        current === undefined
-          ? current
-          : {
-              ...current,
-              items: current.items.map((item) => ({
-                ...item,
-                inLibrary: available.has(item.videoId),
-              })),
-            },
-      );
-      setLibrarySelected([]);
-      setDeleteOpen(false);
-    } catch (error) {
-      setDeleteError(errorMessage(error));
-    } finally {
-      setDeleting(false);
-    }
-  }
-
-  function toggleLibraryTrack(id: string, checked: boolean) {
-    setLibrarySelected((current) =>
-      checked ? (current.includes(id) ? current : [...current, id]) : current.filter((item) => item !== id),
-    );
-  }
-
   function togglePlaylistItem(videoId: string, checked: boolean) {
     setSelectedIds((current) =>
       checked
@@ -320,50 +211,22 @@ export default function YoutubeSource({
       .filter((item) => isPlaylistItemSelectable(item, library))
       .map((item) => item.videoId) ?? [];
 
-  const librarySection = (
-    <LibrarySection
-      summary={librarySummary}
-      library={library}
-      pending={libraryQuery.isPending}
-      error={libraryQuery.isError ? errorMessage(libraryQuery.error) : null}
-      onRetry={() => void libraryQuery.refetch()}
-      busy={watchBusy}
-      busyReason={watchBusy ? LIBRARY_BUSY_REASON : null}
-      unsupported={unsupported}
-      selectedIds={activeLibrarySelected}
-      onToggle={toggleLibraryTrack}
-      onToggleAll={(checked) => setLibrarySelected(checked ? (librarySummary?.tracks ?? []).map((track) => track.id) : [])}
-      onSend={() => setUploadOpen(true)}
-      onDelete={() => {
-        setDeleteError(null);
-        setDeleteOpen(true);
-      }}
-      onWatchHint={onWatchHint}
-    />
-  );
-
   if (tools.isPending) {
     return (
-      <Panel title="YouTube" note="Checking the tools on this Mac.">
-        <div className="stack">
-          <LoadingBlock label="Checking the YouTube tools" />
-          {librarySection}
-        </div>
+      <Panel title="YouTube" note={note}>
+        <LoadingBlock label="Checking the YouTube tools" />
       </Panel>
     );
   }
 
   if (tools.isError) {
     return (
-      <Panel title="YouTube" note="The tool check did not answer.">
-        <div className="stack">
-          <ErrorBlock
-            title="The tool check did not answer"
-            message={errorMessage(tools.error)}
-            onRetry={() => void tools.refetch()}
-          />
-          {librarySection}
-        </div>
+      <Panel title="YouTube" note={note}>
+        <ErrorBlock
+          title="The tool check did not answer"
+          message={errorMessage(tools.error)}
+          onRetry={() => void tools.refetch()}
+        />
       </Panel>
     );
   }
@@ -392,7 +255,7 @@ export default function YoutubeSource({
               <p>
                 Only the accepted flag is stored, in a mode-0600 file. No account, cookie or
                 playlist URL is stored. Files stay in a library on this Mac until you send them to
-                the watch. You can keep using Files without this.
+                the watch from Transfers. You can keep using Files without this.
               </p>
             </div>
           </div>
@@ -409,10 +272,9 @@ export default function YoutubeSource({
               {noticeBusy ? "Saving…" : "I understand"}
             </button>
             <span className="small muted">
-              Your library on this Mac stays available below.
+              Your library on this Mac stays available in Transfers.
             </span>
           </div>
-          {librarySection}
         </div>
       </Panel>
     );
@@ -422,19 +284,19 @@ export default function YoutubeSource({
     downloadRunning
       ? "A download is already running."
       : !toolsReady
-        ? "Install both tools above before downloading; the rest of this panel keeps working."
+        ? "Install both tools above before downloading."
         : null;
   const readDisabled = !toolsReady || downloadRunning;
   const readDisabledReason = downloadRunning
     ? "Wait for the running download to finish before reading another playlist."
     : !toolsReady
-      ? "Reading a playlist needs yt-dlp and ffmpeg. Your library below still works without them."
+      ? "Reading a playlist needs yt-dlp and ffmpeg."
       : null;
 
   return (
     <Panel
       title="YouTube"
-      note="Public playlists through your own yt-dlp. Downloads stay on this Mac until you send them."
+      note={note}
     >
       <div className="stack">
         {usingMockSource ? (
@@ -450,7 +312,7 @@ export default function YoutubeSource({
           <div className="notice notice-warning" role="alert">
             <div>
               This watch does not advertise music storage, so a downloaded track cannot be sent to
-              it. The library on this Mac still works.
+              it. Downloading and the library on this Mac still work.
             </div>
           </div>
         ) : null}
@@ -497,32 +359,7 @@ export default function YoutubeSource({
             onCancel={() => void cancelDownload()}
           />
         ) : null}
-
-        {librarySection}
       </div>
-
-      <UploadDialog
-        open={uploadOpen || screenshotSendTrack !== undefined}
-        onOpenChange={(open) => {
-          setUploadOpen(open);
-          if (!open) setScreenshotDismissed(true);
-        }}
-        uploads={pendingUploads}
-        demoOn={demo.data?.enabled === true}
-        syncBusy={watchBusy}
-        onConfirm={sendToWatch}
-      />
-      <LibraryDeleteDialog
-        open={deleteOpen}
-        onOpenChange={(open) => {
-          setDeleteOpen(open);
-          if (!open) setDeleteError(null);
-        }}
-        tracks={selectedTracks}
-        busy={deleting}
-        error={deleteError}
-        onConfirm={() => void confirmDelete()}
-      />
     </Panel>
   );
 }

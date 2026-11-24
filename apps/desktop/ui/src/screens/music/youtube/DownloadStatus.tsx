@@ -150,7 +150,7 @@ export default function DownloadStatus({
             {result.cancelled
               ? "The batch was cancelled; the remaining items were not requested."
               : failures.length === 0
-                ? "Every file is in the library below and can be sent to the watch."
+                ? "Every file is in the Transfers library on this Mac and can be sent to the watch from there."
                 : "A failed item is not retried; the rest of the batch continues."}
             {failures.length > 0 ? (
               <ul className="youtube-failure-list">

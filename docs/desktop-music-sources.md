@@ -13,39 +13,71 @@ logic from the old one-panel screen, and renders:
 - a header with the title, `Music stored on your watch`, a summary built from the snapshot (track
   count of the maximum, playlists, free space, advertised formats) and the existing read timestamp;
 - the existing stale, unsupported, failed-read and partial-library notices above the tabs;
-- two tabs, **On watch** and **Add music**.
+- six tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube**, **Spotify** (disabled) and
+  **Transfers**.
 
-The tab is URL state: `?tab=add` opens Add music, and the default On watch tab carries no parameter.
-An unknown value falls back to On watch rather than an empty screen. Add music keeps the selected
-source in `?source=` (`?tab=add&source=files`), so a reload or a shared link keeps the pane open.
+The tab is URL state: `?tab=files`, `?tab=pocket-casts`, `?tab=youtube`, `?tab=spotify` and
+`?tab=transfers`; the default On watch tab carries no parameter (`?tab=watch` and `?tab=library` are
+accepted aliases). An unknown value falls back to On watch rather than an empty screen.
+
+The Add music tab and its left source rail were removed. Every source is a top-level tab, and the
+registry's one-line note is the subtitle of its panel. Old links still work: `?tab=add&source=X`
+opens tab X (`files` when X is missing or unknown) and the screen immediately rewrites the URL with
+`replace: true` so the removed parameters do not stay in history. `screens/music/tab-state.ts` holds
+that mapping.
 
 The tabs are a real tablist (`role="tablist"`, `role="tab"`, `role="tabpanel"`), with a roving
-tabindex and Arrow/Home/End movement. `screens/music/Tabs.tsx` holds the control;
-`screens/music/tab-state.ts` holds the URL mapping and the keyboard movement as pure functions. Both
-panels stay mounted and the inactive one is `hidden`, so the transfer queue and its progress survive
-a tab switch while only one panel is visible.
+tabindex and Arrow/Home/End movement that skips the disabled Spotify tab. `screens/music/Tabs.tsx`
+holds the control; `screens/music/tab-state.ts` holds the URL mapping and the keyboard movement as
+pure functions. Every panel element stays in the DOM so each tab's `aria-controls` target exists;
+a panel's content mounts on first visit and stays mounted but hidden, so a chosen file or a resolved
+playlist survives a tab switch without starting another tab's queries on first open.
 
-`?mock=normal|empty|error|loading|slow` continues to work for both tabs: the mock data source is
-selected before the screen renders, and neither tab introduces a separate data path. `?mock=normal`
-also remembers a delete in its in-memory library, so the On watch tab can be exercised end to end
-without a watch.
+Spotify stays a visible disabled tab (`aria-disabled`, `title="Coming later"`). It cannot be
+selected by click or the arrow keys, but `?tab=spotify` still renders its coming-later panel, so the
+reason is reachable and readable.
+
+Each tab icon is decorative (`aria-hidden`) and the label stays text. Files uses the Tabler folder
+outline, On watch `device-watch`, Transfers `arrows-exchange`; YouTube and Spotify use the Tabler
+brand outlines and Pocket Casts the Simple Icons mark. `screens/music/MusicTabIcon.tsx` holds the
+geometry and `components/TABLER_ICONS_LICENSE.md` the licences.
+
+When an upload is running or waiting in the current scope, a compact one-line status under the tabs
+says `Sending 1 of 2 · 40%`, `Downloading the episode` or `2 uploads waiting`, links to Transfers,
+and is an `aria-live="polite"` status. The Transfers tab label adds the running-plus-waiting count
+(`Transfers · 2`).
+
+`?mock=normal|empty|error|loading|slow` continues to work for every tab: the mock data source is
+selected before the screen renders, and no tab introduces a separate data path. `?mock=normal`
+also remembers a delete in its in-memory library, so On watch can be exercised end to end without
+a watch. The YouTube screenshot states (`?youtube=notice|missing-yt-dlp|missing-ffmpeg|playlist|
+downloading|send`) select the YouTube tab, except `send`, whose dialog now lives on Transfers and
+therefore selects that tab. `?mock=normal&queue=active` seeds a running and a waiting mock job for
+the Transfers screenshots; the seeded job never finishes and the parameter is inert in a Tauri
+build.
 
 ### Modules
 
 | Path | Role |
 |---|---|
-| `screens/Music.tsx` | Route entry: queries, read-state computation, header, notices, tab switch |
+| `screens/Music.tsx` | Route entry: queries, read-state computation, header, notices, tabs, upload wrappers, status line |
 | `screens/music/MusicLibrary.tsx` | On watch: Storage and formats, Playlists, Tracks, every empty/stale state, row selection and the delete flow; exports `formatSpace` |
 | `screens/music/MusicDeleteDialog.tsx` | The delete confirmation: what will be removed, the undo warning and the destructive action |
-| `screens/music/AddMusic.tsx` | Add music: source list, the selected source panel, the shared queue and the upload wrapper |
-| `screens/music/sources.tsx` | `MusicSource` registry and the one remaining placeholder (Spotify) |
-| `screens/music/FilesSource.tsx` | The working Files source (pick, metadata, checks, estimate, confirmation) |
+| `screens/music/FilesSource.tsx` | The Files tab (pick, metadata, checks, estimate, confirmation) |
 | `screens/music/PocketCastsSource.tsx` | Consent, sign-in, Up Next / New releases / Podcasts, multi-select and the confirmed batch |
-| `screens/music/YoutubeSource.tsx` | The YouTube source panel (design: [`desktop-youtube-source.md`](desktop-youtube-source.md)) |
+| `screens/music/YoutubeSource.tsx` | The YouTube tab: notice, tools, playlist, download (design: [`desktop-youtube-source.md`](desktop-youtube-source.md)) |
+| `screens/music/SpotifySource.tsx` | The disabled Spotify tab's coming-later explanation |
+| `screens/music/Transfers.tsx` | The Transfers tab: the shared queue, then the YouTube library on this Mac |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
+| `screens/music/UploadStatus.tsx` | The compact one-line upload status under the tabs |
 | `screens/music/UploadDialog.tsx` | The one confirmation dialog, for one file or a provider batch |
+| `screens/music/sources.tsx` | `MusicSource` registry (labels, states, one-line notes) |
+| `screens/music/tab-state.ts` | Tab type, URL mapping, legacy `?tab=add` rewrite, roving-tabindex movement |
+| `screens/music/Tabs.tsx` | The accessible tablist and panel shells |
+| `screens/music/MusicTabIcon.tsx` | Decorative per-tab icons and their attribution |
+| `screens/music/library-upload.ts` | YouTube's confirmed library upload wrapper |
 | `lib/music-queue.ts` | The app-wide queue singleton, its scope key and the React binding |
-| `lib/music-manage.ts` | The in-flight delete flag the shell and Add music use as a watch-write busy signal |
+| `lib/music-manage.ts` | The in-flight delete flag the shell and the source tabs use as a watch-write busy signal |
 | `lib/music-sources.ts` | Provider types, `checkTrackFit`, `estimateTransferSeconds`, `extensionOf` |
 | `lib/transfer-queue.ts` | The sequential queue class, independent of React and the DOM |
 
@@ -79,7 +111,7 @@ the same one-connection rule and the same confirmation contract.
 - **One operation at a time.** The Rust command claims the same watch-operation slot as a sync or
   an upload (kind `Manage`), so a sync or upload running already refuses the delete and the delete
   refuses both. The webview exposes the in-flight delete as `manageBusy` in `AppActions`; `Sync now`
-  is disabled and Add music's controls wait while it is set.
+  is disabled and every source tab's upload controls wait while it is set.
 
 `?mock=normal` supports the whole flow against its in-memory library. Live behaviour is **NOT YET
 VERIFIED** on the Fit 4: availability follows `25/04` like Gadgetbridge's music-management screen,
@@ -97,31 +129,31 @@ interface MusicSource {
   id: "files" | "pocket-casts" | "spotify" | "youtube";
   label: string;
   status: MusicSourceStatus;
-  badge?: string;          // "Coming soon" / "Coming later"
-  note: string;            // one line under the name in the list
-  component: ComponentType<MusicSourceProps>;
+  badge?: string;          // "Coming later"
+  note: string;            // the panel subtitle
 }
 
 interface MusicSourceProps {
   library: MusicLibrary;
   unsupported: boolean;    // the last sync skipped music
   syncBusy: boolean;       // the shell's sync or a music delete owns the connection
+  note: string;            // the panel subtitle from the registry
   uploadMusic: UploadMusicFn;      // the existing single-file command
   enqueue: (jobs: TransferJob[]) => void;
 }
 ```
 
-Files, Pocket Casts and YouTube are `available`. Spotify stays `coming-later` with "Coming later",
-because its official API does not provide downloadable audio (see below). One YouTube entry covers
-`youtube.com`, `youtu.be` and `music.youtube.com` links: the app runs the user's own `yt-dlp`, so the
-"no official download API" objection does not apply. Its design, notice and limits are in
+Files, Pocket Casts and YouTube are `available` top-level tabs. Spotify stays a disabled
+`coming-later` tab with "Coming later", because its official API does not provide downloadable
+audio (see below). One YouTube entry covers `youtube.com`, `youtu.be` and `music.youtube.com` links:
+the app runs the user's own `yt-dlp`, so the "no official download API" objection does not apply.
+Its design, notice and limits are in
 [`desktop-youtube-source.md`](desktop-youtube-source.md).
 
-The list is a row of buttons. An unavailable entry is `aria-disabled`, has no click handler, and its
-note is both visible and referenced by `aria-describedby`; it is still reachable by keyboard and
-screen reader so the reason can be read. A `?source=` deep link to an unavailable source renders its
-placeholder panel, which repeats the reason and points at Files. Available sources change the URL
-with `replace: true`, so Back does not walk through every source click.
+The disabled Spotify tab is `aria-disabled`, has no click handler, keeps a `Coming later` tooltip
+and is skipped by the roving tabindex, but it still renders its panel when `?tab=spotify` names it.
+That panel repeats the reason and points at Files. Available tabs change the URL with
+`replace: true`, so Back does not walk through every tab click.
 
 ## Provider seam (Pocket Casts)
 
@@ -156,8 +188,9 @@ A connector should:
 A job's `run` must call the `uploadMusic` prop it was given, never `dataSource.uploadMusic`
 directly. That wrapper is what keeps `withWatchWrite` and the upload marker working. The queue then
 runs the jobs one at a time, so a batch is a series of ordinary one-file uploads, not a new protocol.
-Add music stamps every job with the current watch/data-source scope; a connector must not build its
-own upload loop around the queue.
+Add music used to stamp every job with the current watch/data-source scope. The Music screen keeps
+that rule: the source tabs and Transfers share one `enqueue` wrapper, so a connector must not build
+its own upload loop around the queue.
 
 The job ID must be unique per queued item: the queue ignores a duplicate ID, which is what makes a
 double click harmless. Pocket Casts adds a per-batch counter to `pocket-casts-<episode>-<n>`, so
@@ -331,15 +364,16 @@ instance; the Music screen only renders it.
 
 The queue lives for the app window, not the Music screen. Navigating away keeps the pending batch,
 the running progress and its result; the Rust upload in flight finishes on its own connection. The
-Add music tab subscribes to the singleton and renders the same rows when the user returns.
+Transfers tab subscribes to the singleton and renders the same rows when the user returns, and every
+Music tab shows the compact status line while the queue has work.
 
 Each job records a scope, `live:<Bluetooth address>` or `demo:<synthetic id>`, the same split as sync
-results (`lib/sync-scope.ts`). Add music displays only the current scope's rows. If the selection
-changes while items are waiting, the shell cancels those waiting items with “The selected watch
-changed before this upload started, so it was cancelled.” A running item keeps the watch it started
-with and finishes there; its result is not shown as the new watch's upload. This is the minimal
-correct behaviour: no queued job can ever upload to the newly selected watch, and the shell still
-knows an operation owns the connection.
+results (`lib/sync-scope.ts`). Transfers, the status line and the tab count display only the current
+scope's rows. If the selection changes while items are waiting, the shell cancels those waiting
+items with “The selected watch changed before this upload started, so it was cancelled.” A running
+item keeps the watch it started with and finishes there; its result is not shown as the new watch's
+upload. This is the minimal correct behaviour: no queued job can ever upload to the newly selected
+watch, and the shell still knows an operation owns the connection.
 
 ### One watch operation at a time
 
@@ -350,7 +384,7 @@ sides:
   `Sync now`, every screen's `openSync` refresh button and the shell's `openSync` guard are disabled
   while the queue runs or waits or a delete runs. The shell's status slot shows “Uploading music”
   (or “Music queued”), or “Deleting music” while a delete runs, instead of the last sync state, and
-  Add music's confirm button stays disabled while `syncBusy` or `manageBusy`. A second upload
+  each source tab's confirm button stays disabled while `syncBusy` or `manageBusy`. A second upload
   is allowed to queue because the queue itself is the serialiser.
 - **Backend.** `AppState` has one watch-operation slot (`ActiveOperation`, kind `Sync`, `Upload` or
   `Manage`). `begin_sync` still owns the slot for a run and keeps its cancel receiver;
@@ -412,16 +446,22 @@ against a live Pocket Casts account in this lane:
 
 ## Tests
 
-- `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the
-- `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the
-  accessible tablist, `?tab=add`, the source list with its disabled placeholders, a deep link to a
-  coming-later source, the Pocket Casts consent screen, the not-read/unsupported add-tab copy, the
-  busy-sync notice and the delete selection (present after a successful read, disabled for a
-  partial or failed snapshot).
+- `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the six-tab
+  accessible tablist with decorative icons, the disabled Spotify tab plus its `?tab=spotify` panel,
+  legacy `?tab=add&source=X` links, the Files/Pocket Casts/YouTube tab states, the Transfers count
+  and the one-line upload status, the busy-sync notice and the On watch delete selection (present
+  after a successful read, disabled for a partial or failed snapshot).
 - `lib/music-refresh.test.ts` covers the write marker's scope and the read evidence, including a
   delete marker (the same rules as an upload).
-- `screens/music/tab-state.test.ts` covers URL mapping, parameter preservation and arrow/Home/End
-  movement; `screens/music/sources.test.ts` covers registry order, states and fallback.
+- `screens/music/tab-state.test.ts` covers URL mapping, the legacy rewrite, parameter preservation,
+  the disabled-tab skip in arrow/Home/End movement and the old `tabIndexForKey` arithmetic;
+  `screens/music/sources.test.ts` covers registry order, states and fallback.
+- `screens/music/Transfers.test.tsx` covers queue-before-library order, the empty queue and empty
+  library states, the library send/delete actions, the on-watch hint, the unsupported notice and
+  `buildYoutubeLibraryJobs` producing one confirmed job per selected track that the real queue runs.
+- `screens/music/YoutubeSource.test.tsx` covers the notice gate, the collapsed ready-tools line with
+  its path disclosure, the full missing-tool cards, URL validation, selection math, the playlist
+  preview and download progress, and that the library no longer renders on this tab.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished
   metadata outcome, failure and cancellation copy.
 - `lib/music-sources.test.ts` covers every `checkTrackFit` reason and the estimate, including the

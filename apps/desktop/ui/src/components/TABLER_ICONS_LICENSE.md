@@ -1,10 +1,11 @@
 # Tabler Icons
 
-`WorkoutKindIcon.tsx` vendors the `<path>` geometry of the following icons from
-[Tabler Icons](https://tabler.io/icons) v3.52.0, outline set:
+`WorkoutKindIcon.tsx` and `MusicTabIcon.tsx` vendor the `<path>` geometry of the following icons
+from [Tabler Icons](https://tabler.io/icons) v3.52.0, outline set:
 
-`activity`, `barbell`, `bike`, `flame`, `kayak`, `mountain`, `pool`, `pray`, `run`,
-`stretching-2`, `swimming`, `treadmill`, `trekking`, `walk`.
+`activity`, `arrows-exchange`, `barbell`, `bike`, `brand-spotify`, `brand-youtube`, `device-watch`,
+`flame`, `folder`, `kayak`, `mountain`, `pool`, `pray`, `run`, `stretching-2`, `swimming`,
+`treadmill`, `trekking`, `walk`.
 
 The SVG wrapper and stroke attributes are local to this project. No npm package is installed.
 
@@ -31,3 +32,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+# Simple Icons
+
+`MusicTabIcon.tsx` vendors the Pocket Casts glyph from
+[Simple Icons](https://simpleicons.org) (`pocketcasts`), released under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). Only the `<path>` data was
+copied; the wrapper is local. The mark is a trademark of its owner and is used only to identify the
+service the tab switches to.
