@@ -204,6 +204,26 @@ describe("buildSplits", () => {
     expect(buildSplits(samples)).toHaveLength(1);
     expect(buildSplits([sample(0, { speedMps: null })])).toHaveLength(0);
   });
+
+  it("records the workout-relative time each split ends at", () => {
+    const samples = Array.from({ length: 2_000 }, (_, index) => sample(index, { speedMps: 3 }));
+    const splits = buildSplits(samples);
+
+    // 3 m/s: the kilometre boundaries fall every 333.33 s; the last push is the track's end.
+    expect(splits[0].endSeconds).toBeCloseTo(1_000 / 3, 6);
+    expect(splits[1].endSeconds).toBeCloseTo(2_000 / 3, 6);
+    expect(splits[splits.length - 1].endSeconds).toBe(2_000);
+    // End times stay consistent with the per-split `seconds` the table already prints.
+    expect(Math.round(splits[0].endSeconds)).toBe(splits[0].seconds);
+  });
+
+  it("gives the partial final split the true end of the sample series", () => {
+    const samples = Array.from({ length: 600 }, (_, index) => sample(index, { speedMps: 2.5 }));
+    const splits = buildSplits(samples);
+
+    expect(splits.map((split) => split.endSeconds)).toEqual([400, 600]);
+    expect(splits.map((split) => split.distanceMeters)).toEqual([1_000, 500]);
+  });
 });
 
 describe("sleep stage naming", () => {

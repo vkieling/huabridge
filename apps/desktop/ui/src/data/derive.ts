@@ -286,7 +286,8 @@ export function buildZones(
 /**
  * Kilometre splits from the per-second sample series. Distance comes from the speed field;
  * elevation gain from consecutive altitude readings. The last partial kilometre is kept when it
- * covers at least 100 m, so a 21.3 km run ends on a `0.30 km` split.
+ * covers at least 100 m, so a 21.3 km run ends on a `0.30 km` split. Each split carries the
+ * workout-relative time it ends at, which the route map uses to place its marker.
  */
 export function buildSplits(samples: WorkoutSample[]): WorkoutSplit[] {
   const usable = samples.filter((sample) => sample.speedMps !== null);
@@ -309,6 +310,8 @@ export function buildSplits(samples: WorkoutSample[]): WorkoutSplit[] {
       index: splits.length + 1,
       distanceMeters: Math.round(meters),
       seconds: Math.round(seconds),
+      // Keep the unrounded boundary: the marker is placed by interpolating between GPS points.
+      endSeconds: endT,
       paceSecondsPerKm: Math.round(seconds / (meters / 1000)),
       elevationGainMeters: Math.round(elevation),
       avgHeartRate: hrCount > 0 ? Math.round(hrSum / hrCount) : null,
