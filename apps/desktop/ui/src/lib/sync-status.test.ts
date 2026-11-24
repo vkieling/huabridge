@@ -327,4 +327,32 @@ describe("syncRunSummary", () => {
     expect(summary.label).toBe("Sync cancelled");
     expect(summary.detail).toContain("previously saved data is unchanged");
   });
+
+  it("shows the Huawei-Health hint only when an area's link never opened", () => {
+    const ordinary = view({
+      run: run({ ok: false, areas: [area("done"), area("failed")] }),
+    });
+    expect(ordinary.label).toBe("Partial · 1 of 2 read");
+    expect(ordinary.detail).not.toContain("Huawei Health");
+
+    // One dead open that the run rode out still points at the phone: sleep failed and workouts,
+    // the next area, arrived.
+    const intermittent = view({
+      run: run({
+        ok: false,
+        unreachable: true,
+        areas: [
+          area("done"),
+          area("done"),
+          area("failed"),
+          area("done"),
+          area("failed"),
+          area("failed"),
+        ],
+      }),
+    });
+    expect(intermittent.label).toBe("Partial · 3 of 6 read");
+    expect(intermittent.detail).toContain("Huawei Health");
+    expect(intermittent.detail).toContain("may be holding the link");
+  });
 });

@@ -14,7 +14,7 @@ import { dataSource, errorMessage, isNotReadError } from "../data";
 import { formatDuration, formatInt, formatRelative, isoClock } from "../data/format";
 import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
 import { keys } from "../lib/keys";
-import { syncRunSummary } from "../lib/sync-status";
+import { syncRunSummary, UNREACHABLE_SYNC_NOTE } from "../lib/sync-status";
 import {
   EmptyState,
   EmptyTable,
@@ -477,8 +477,8 @@ export function SyncSessions({ runs }: { runs: SyncRun[] }) {
               {summary.skipped > 0 ? (
                 <div className="list-sub">{summary.skipped} not read</div>
               ) : null}
-              {summary.unreachable && run.note ? (
-                <div className="list-sub">{run.note}</div>
+              {summary.unreachable ? (
+                <div className="list-sub">{UNREACHABLE_SYNC_NOTE}</div>
               ) : failed.length === 0 && summary.skipped === 0 && summary.kind !== "ok" ? (
                 <div className="list-sub">{summary.detail}</div>
               ) : null}
@@ -535,7 +535,7 @@ function SyncRow({ run }: { run: SyncRun }) {
         ) : summary.kind !== "ok" && !summary.unreachable && run.note ? (
           <div className="sub">{run.note}</div>
         ) : null}
-        {summary.unreachable && run.note ? <div className="sub">{run.note}</div> : null}
+        {summary.unreachable ? <div className="sub">{UNREACHABLE_SYNC_NOTE}</div> : null}
       </td>
     </tr>
   );

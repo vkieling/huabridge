@@ -20,8 +20,10 @@
 //!   [`run_area`] rejects a session whose [`SessionIntent`] is not the read-only intent for that
 //!   area.
 //! - One area's failure never stops the run; [`AreaOutcome`] carries `error` and `skipped` per area.
-//!   The one opt-in exception is [`FetchOptions::stop_when_unreachable`]: a link that never opens
-//!   fails every later area the same way, so the desktop stops there and marks the rest not read.
+//!   The one opt-in exception is [`FetchOptions::stop_when_unreachable`]: after
+//!   [`UNREACHABLE_AREAS_BEFORE_STOP`] consecutive links that never open, the desktop stops and
+//!   marks the rest not read. A single dead open does not stop the run, because the watch often
+//!   answers the next area (the live 10:00 run lost sleep and still read workouts).
 //! - `files` runs last.
 //! - If an area still hits `0x000186A4`, a broken link or a spent budget, the fetcher closes the
 //!   connection, opens a fresh one and resumes the area. Non-resumable areas are retried once.
@@ -77,14 +79,25 @@ const MAX_CONNECTIONS_PER_AREA: usize = 40;
 /// [`Duration::ZERO`].
 pub const DEFAULT_PAUSE_BETWEEN_AREAS: Duration = Duration::from_millis(1500);
 
+/// Consecutive areas whose link never opens before an opt-in run stops.
+///
+/// One dead open is not proof that the watch is gone: in the live 10:00 run sleep failed with
+/// `transport timed out` and workouts, the next area, still arrived (that is how the user's
+/// workout was stored). The link is intermittent while the phone competes for it, so the desktop
+/// gives the watch this many consecutive chances before it treats the link as gone. Any area that
+/// answers — successfully or with an ordinary read failure — resets the count.
+///
+/// This is moving on to the next area, not retrying the same one: the one-attempt rule holds.
+pub const UNREACHABLE_AREAS_BEFORE_STOP: usize = 2;
+
 /// Why a run stopped before it reached every requested area.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "reason")]
 pub enum FetchStop {
-    /// The area's connection could not be opened and
+    /// [`UNREACHABLE_AREAS_BEFORE_STOP`] consecutive area links never opened and
     /// [`FetchOptions::stop_when_unreachable`] was on.
     Unreachable {
-        /// The area whose link never opened.
+        /// The last of those areas (the one that reached the limit).
         area: String,
     },
 }
@@ -264,17 +277,21 @@ pub struct FetchOptions {
     /// unchanged; the desktop sync turns it on. Progress events are unchanged: the capture has no
     /// [`FetchEvent`] and no area row of its own.
     pub capture_capabilities: bool,
-    /// Stop the run when an area's connection never opens, instead of trying every remaining area.
+    /// Stop the run after [`UNREACHABLE_AREAS_BEFORE_STOP`] consecutive areas whose link never
+    /// opens, instead of trying every remaining area.
     ///
     /// A link the helper could not open (or that nobody answered before authentication;
-    /// [`ConnectError::is_unreachable`]) fails every later area the same way, so a run that keeps
-    /// going only spends one open timeout per area. With this flag, the failing area is reported as
-    /// an error, the areas after it as [`AreaOutcome::Skipped`] with
-    /// [`UNREACHABLE_AREA_SKIP`], and [`FetchReport::stopped`] names the area. A timeout during an
-    /// area's own reads does **not** stop the run: the session was up, the watch answered, and the
-    /// area's resume/retry path is the right response.
+    /// [`ConnectError::is_unreachable`]) is not always gone for good: the live 10:00 run lost
+    /// sleep and still read workouts, the next area. The count therefore resets on any area that
+    /// answers, and the run stops only when the dead open repeats. With this flag, the areas that
+    /// never opened are reported as errors, the areas after the stop as [`AreaOutcome::Skipped`]
+    /// with [`UNREACHABLE_AREA_SKIP`], and [`FetchReport::stopped`] names the last dead area. The
+    /// areas whose link never opened are also listed in [`FetchReport::unreachable_areas`]. A
+    /// timeout during an area's own reads never counts: the session was up, the watch answered,
+    /// and the area's resume/retry path is the right response.
     ///
-    /// Off by default, so the CLI's behaviour and output are unchanged.
+    /// This moves on to the next area; it never retries the same one, so the one-attempt rule
+    /// holds. Off by default, so the CLI's behaviour and output are unchanged.
     pub stop_when_unreachable: bool,
 }
 
@@ -327,7 +344,8 @@ impl FetchOptions {
         self
     }
 
-    /// Stops the run after the first area whose link never opens (see the field's docs).
+    /// Stops the run after [`UNREACHABLE_AREAS_BEFORE_STOP`] consecutive dead opens (see the
+    /// field's docs).
     #[must_use]
     pub fn with_stop_when_unreachable(mut self, stop: bool) -> Self {
         self.stop_when_unreachable = stop;
@@ -354,6 +372,13 @@ pub struct FetchReport {
     /// turns [`FetchOptions::stop_when_unreachable`] on (the CLI) sees the same JSON as before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<FetchStop>,
+    /// Every area whose link never opened, in run order.
+    ///
+    /// Collected only for an opt-in run ([`FetchOptions::stop_when_unreachable`]), so the CLI's
+    /// JSON keeps its old shape. A single entry is the intermittent case that the run rode out;
+    /// the stop, if any, is the last entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unreachable_areas: Vec<String>,
     /// Verbatim files the files area downloaded; never serialized.
     #[serde(skip)]
     pub raw_files: Vec<areas::files::RawFile>,
@@ -368,6 +393,7 @@ impl FetchReport {
             until: areas::iso(window.until.timestamp()),
             results: BTreeMap::new(),
             stopped: None,
+            unreachable_areas: Vec::new(),
             raw_files: Vec::new(),
         }
     }
@@ -434,10 +460,12 @@ pub async fn fetch_all<O: SessionOpener>(
 /// `device` session's already-discovered map is added to the report under `capabilities` without
 /// a request or an extra connection. The returned map has no [`FetchEvent`] of its own.
 ///
-/// With [`FetchOptions::stop_when_unreachable`] on, a run whose area link never opens stops there:
-/// the failing area is reported as an error, every later area as skipped, and
-/// [`FetchReport::stopped`] says which area it was. The skipped areas get no [`FetchEvent`]: they
-/// were never started, and the report is what the caller reads for them.
+/// With [`FetchOptions::stop_when_unreachable`] on, a run that loses
+/// [`UNREACHABLE_AREAS_BEFORE_STOP`] consecutive area links stops there: the dead areas are
+/// reported as errors, every later area as skipped, and [`FetchReport::stopped`] names the last
+/// dead area. A single dead open does not stop the run, because the next area often still answers
+/// (the live 10:00 run lost sleep and then read workouts). The skipped areas get no
+/// [`FetchEvent`]: they were never started, and the report is what the caller reads for them.
 pub async fn fetch_areas<O: SessionOpener>(
     opener: &mut O,
     areas: &[Area],
@@ -451,6 +479,8 @@ pub async fn fetch_areas<O: SessionOpener>(
     let capture = options.capture_capabilities && !areas.contains(&Area::Capabilities);
     let mut captured_capabilities = None;
     let ordered = order_areas(areas);
+    // Consecutive areas whose link never opened. Any area that answered resets it.
+    let mut unreachable_run = 0_usize;
     for (position, area) in ordered.iter().copied().enumerate() {
         if position > 0 && !options.pause_between_areas.is_zero() {
             sleep(options.pause_between_areas).await;
@@ -472,20 +502,30 @@ pub async fn fetch_areas<O: SessionOpener>(
         });
         report.raw_files.extend(run.raw_files);
         report.results.insert(area.name().to_owned(), run.outcome);
-        if run.stopped {
-            // The watch did not accept this link. Every later open would wait out the same
-            // timeout, so report the remaining areas as not read instead of failing them one by
-            // one. Areas already read above stay in the report and are persisted by the caller.
-            for remaining in &ordered[position + 1..] {
-                report.results.insert(
-                    remaining.name().to_owned(),
-                    AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned()),
-                );
+        if run.unreachable {
+            unreachable_run += 1;
+            if options.stop_when_unreachable {
+                report.unreachable_areas.push(area.name().to_owned());
             }
-            report.stopped = Some(FetchStop::Unreachable {
-                area: area.name().to_owned(),
-            });
-            break;
+            if options.stop_when_unreachable && unreachable_run >= UNREACHABLE_AREAS_BEFORE_STOP {
+                // The watch did not accept this many links in a row. Every later open would wait
+                // out the same timeout, so report the remaining areas as not read instead of
+                // failing them one by one. Areas already read above stay in the report and are
+                // persisted by the caller.
+                for remaining in &ordered[position + 1..] {
+                    report.results.insert(
+                        remaining.name().to_owned(),
+                        AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned()),
+                    );
+                }
+                report.stopped = Some(FetchStop::Unreachable {
+                    area: area.name().to_owned(),
+                });
+                break;
+            }
+        } else {
+            // The watch answered this area: the link is intermittent, not gone.
+            unreachable_run = 0;
         }
     }
     if let Some(value) = captured_capabilities {
@@ -519,7 +559,7 @@ enum Attempt {
     Retry(String),
     /// The area failed.
     Failed(String),
-    /// The area's link never opened and the caller asked to stop the run.
+    /// The area's link never opened; `fetch_areas` decides whether that ends the run.
     Unreachable(String),
 }
 
@@ -529,8 +569,8 @@ struct AreaRun {
     outcome: AreaOutcome<serde_json::Value>,
     /// Files that were stored before a later failure, if any.
     raw_files: Vec<areas::files::RawFile>,
-    /// True when the link never opened and the run should not try another area.
-    stopped: bool,
+    /// True when the area's link never opened.
+    unreachable: bool,
 }
 
 /// Resume state kept across connections for the long areas.
@@ -597,7 +637,7 @@ async fn run_area<O: SessionOpener>(
                     "the area needed more than {MAX_CONNECTIONS_PER_AREA} connections"
                 )),
                 raw_files,
-                stopped: false,
+                unreachable: false,
             };
         }
         attempts += 1;
@@ -625,28 +665,28 @@ async fn run_area<O: SessionOpener>(
                 return AreaRun {
                     outcome: AreaOutcome::Ok(value),
                     raw_files,
-                    stopped: false,
+                    unreachable: false,
                 };
             }
             Attempt::Skipped(reason) => {
                 return AreaRun {
                     outcome: AreaOutcome::Skipped(reason),
                     raw_files,
-                    stopped: false,
+                    unreachable: false,
                 };
             }
             Attempt::Failed(message) => {
                 return AreaRun {
                     outcome: AreaOutcome::Error(message),
                     raw_files,
-                    stopped: false,
+                    unreachable: false,
                 };
             }
             Attempt::Unreachable(message) => {
                 return AreaRun {
                     outcome: AreaOutcome::Error(message),
                     raw_files,
-                    stopped: true,
+                    unreachable: true,
                 };
             }
             Attempt::Retry(reason) => {
@@ -666,7 +706,7 @@ async fn run_area<O: SessionOpener>(
                             "the watch refused further commands on a fresh session".to_owned(),
                         ),
                         raw_files,
-                        stopped: false,
+                        unreachable: false,
                     };
                 } else {
                     progress.event(FetchEvent::Message(
@@ -717,8 +757,10 @@ async fn attempt_area<O: SessionOpener>(
         Ok(session) => session,
         Err(error) => {
             // The classification is typed, never parsed from the error's prose: an open that
-            // never reached an authenticated session is a dead link, not an area problem.
-            return if options.stop_when_unreachable && error.is_unreachable() {
+            // never reached an authenticated session is a dead link, not an area problem. Whether
+            // that ends the whole run is the caller's decision (`stop_when_unreachable` and the
+            // consecutive count live in `fetch_areas`).
+            return if error.is_unreachable() {
                 Attempt::Unreachable(error.to_string())
             } else {
                 Attempt::Failed(error.to_string())
@@ -911,26 +953,39 @@ mod tests {
             json.get("stopped").is_none(),
             "no stop key on a full run: {json}"
         );
+        assert!(
+            json.get("unreachableAreas").is_none(),
+            "no unreachable list on a run that did not collect one: {json}"
+        );
         assert!(json["since"].as_str().is_some());
         assert!(json["rawFiles"].is_null(), "raw files stay out of the JSON");
     }
 
     #[test]
-    fn a_stopped_report_names_the_area_and_keeps_the_skip_message() {
+    fn a_stopped_report_names_the_last_dead_area_and_keeps_the_skip_message() {
         let window = FetchWindow::new(at(1_700_000_000), at(1_700_100_000), 10).expect("window");
         let mut report = FetchReport::new(&window);
+        // The stop names the last area of the consecutive run, and every dead open is listed.
+        report.unreachable_areas = vec![
+            Area::Activity.name().to_owned(),
+            Area::Sleep.name().to_owned(),
+        ];
         report.stopped = Some(FetchStop::Unreachable {
-            area: Area::Activity.name().to_owned(),
+            area: Area::Sleep.name().to_owned(),
         });
         report.results.insert(
-            Area::Sleep.name().to_owned(),
+            Area::Workouts.name().to_owned(),
             AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned()),
         );
         let json = serde_json::to_value(&report).expect("serializes");
         assert_eq!(json["stopped"]["reason"], "unreachable");
-        assert_eq!(json["stopped"]["area"], "activity");
-        assert_eq!(json["results"]["sleep"]["status"], "skipped");
-        assert_eq!(json["results"]["sleep"]["detail"], UNREACHABLE_AREA_SKIP);
+        assert_eq!(json["stopped"]["area"], "sleep");
+        assert_eq!(
+            json["unreachableAreas"],
+            serde_json::json!(["activity", "sleep"])
+        );
+        assert_eq!(json["results"]["workouts"]["status"], "skipped");
+        assert_eq!(json["results"]["workouts"]["detail"], UNREACHABLE_AREA_SKIP);
     }
 
     #[test]

@@ -293,6 +293,7 @@ describe("Device sync log", () => {
     expect(markup).not.toContain("1 failed");
     expect(markup).toContain("2 not read");
     expect(markup).toContain("Workouts: transport timed out");
+    expect(markup).not.toContain("Huawei Health");
   });
 
   it("shows an unreachable watch without calling the run a partial sync", () => {

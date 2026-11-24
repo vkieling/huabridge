@@ -81,7 +81,7 @@ export interface LastSyncStatus {
   readAreas: number;
   /** Areas the run requested. */
   totalAreas: number;
-  /** The run stopped because the watch did not accept a connection. */
+  /** At least one area's link never opened in this run. */
   unreachable?: boolean;
 }
 
@@ -506,7 +506,7 @@ export interface SyncRun {
   records: number;
   durationMs: number;
   note: string | null;
-  /** The run stopped because the watch did not accept a connection. */
+  /** At least one area's link never opened in this run. */
   unreachable?: boolean;
 }
 

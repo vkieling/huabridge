@@ -49,7 +49,7 @@ export function lastSyncText(
           ? `${last.readAreas} of ${last.totalAreas} areas read`
           : `${last.failedAreas} ${last.failedAreas === 1 ? "area" : "areas"} failed`;
       return last.unreachable
-        ? `synced ${when}, ${counts}; the watch stopped accepting connections`
+        ? `synced ${when}, ${counts}; at least one connection did not open`
         : `synced ${when}, ${counts}, ${last.failedAreas} failed`;
     }
     case "failed":

@@ -221,8 +221,11 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     the phone's side, and the watch was not reset: a `pair` would tell the two apart only because it
     would force a first bind.
 
-    Because the failure is typed (`ConnectError::is_unreachable`), the desktop stops after the first
-    such area and marks the rest `Not read: the watch did not accept a connection.`; records from
-    areas read before the stop stay stored. The CLI's behaviour is unchanged. See
+    Because the failure is typed (`ConnectError::is_unreachable`), the desktop rides out a single
+    dead open and stops after two consecutive ones (`UNREACHABLE_AREAS_BEFORE_STOP`), then marks
+    the rest `Not read: the watch did not accept a connection.`; records from areas read before the
+    stop stay stored. That is what keeps the second run's workouts: sleep's open timed out and the
+    next area answered, so the counter reset instead of ending the run. The CLI's behaviour is
+    unchanged. See
     [`../debugging.md`](../debugging.md), "Unreachable watch / Huawei Health holding the link".
 

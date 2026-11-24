@@ -384,9 +384,9 @@ struct SimOpener {
     submit_account: bool,
     /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
     session_limit: Option<u32>,
-    /// Opens this area's link as the phone-busy watch (no answer, link dropped); other areas use
-    /// the normal scenario.
-    unreachable: Option<Area>,
+    /// Opens these areas' links as the phone-busy watch (no answer, link dropped); other areas
+    /// use the normal scenario.
+    unreachable: Vec<Area>,
 }
 
 impl SimOpener {
@@ -409,7 +409,7 @@ impl SimOpener {
             experiment_gb_init: false,
             submit_account: true,
             session_limit: None,
-            unreachable: None,
+            unreachable: Vec::new(),
         }
     }
 
@@ -490,9 +490,10 @@ impl SimOpener {
         self
     }
 
-    /// Opens `area`'s link as the phone-busy watch: no reply, link dropped (a pre-session timeout).
+    /// Opens `area`'s link as the phone-busy watch: no reply, link dropped (a pre-session
+    /// timeout). Call it once per dead area to model an intermittent link.
     fn unreachable_on(mut self, area: Area) -> Self {
-        self.unreachable = Some(area);
+        self.unreachable.push(area);
         self
     }
 }
@@ -500,7 +501,7 @@ impl SimOpener {
 impl SessionOpener for SimOpener {
     async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
         let first_open = !self.opened.contains(&area);
-        let scenario = if self.unreachable == Some(area) {
+        let scenario = if self.unreachable.contains(&area) {
             Scenario::PhoneBusy
         } else if self.drop_first_files_link {
             if area == Area::Files && first_open {
@@ -2116,11 +2117,73 @@ async fn capturing_capabilities_defers_to_a_requested_capabilities_area() {
     assert_no_violations(&opener);
 }
 
-/// A link that never opens stops the run, and the areas after it are reported as not read.
+/// The 10:00 live shape: one dead link is ridden out, and the next area's data still arrives.
+///
+/// sleep failed `transport timed out` and workouts, the next area, answered; that is how the
+/// user's workout was stored. music and files then failed back to back, so files is the second
+/// consecutive dead open and the run stops there with nothing left to skip.
 #[tokio::test]
-async fn an_unreachable_area_stops_the_opt_in_run_and_skips_the_rest() {
-    // The 10:03 live shape: device answered, then the watch stopped accepting the link.
-    let mut opener = SimOpener::new(Scenario::Default).unreachable_on(Area::Activity);
+async fn an_intermittent_dead_link_does_not_stop_the_opt_in_run() {
+    let mut opener = SimOpener::new(Scenario::Default)
+        .unreachable_on(Area::Sleep)
+        .unreachable_on(Area::Music)
+        .unreachable_on(Area::Files);
+    let mut progress = Vec::new();
+    let requested = [
+        Area::Device,
+        Area::Activity,
+        Area::Sleep,
+        Area::Workouts,
+        Area::Music,
+        Area::Files,
+    ];
+    let report = fetch_areas(
+        &mut opener,
+        &requested,
+        &options(window(7, 2_000)).with_stop_when_unreachable(true),
+        &mut progress,
+    )
+    .await;
+
+    // Everything before sleep was read, and workouts after sleep still arrived.
+    for area in [Area::Device, Area::Activity, Area::Workouts] {
+        assert!(
+            report.area(area).is_some_and(AreaOutcome::is_ok),
+            "{area:?}"
+        );
+    }
+    for area in [Area::Sleep, Area::Music, Area::Files] {
+        assert!(
+            matches!(report.area(area), Some(AreaOutcome::Error(_))),
+            "{area:?} failed on its own attempt"
+        );
+    }
+    // music is the first of the two consecutive dead opens, files the second: the stop names the
+    // last one, and files was the final area, so nothing is skipped.
+    assert_eq!(
+        report.unreachable_areas,
+        vec![
+            Area::Sleep.name().to_owned(),
+            Area::Music.name().to_owned(),
+            Area::Files.name().to_owned()
+        ]
+    );
+    assert_eq!(
+        report.stopped,
+        Some(FetchStop::Unreachable {
+            area: Area::Files.name().to_owned(),
+        })
+    );
+    assert_eq!(opened_for(&opener, Area::Workouts), 1);
+    assert_no_violations(&opener);
+}
+
+/// Two consecutive dead opens stop the run; the areas after them are skipped, not failed.
+#[tokio::test]
+async fn two_consecutive_dead_areas_stop_and_skip_the_rest() {
+    let mut opener = SimOpener::new(Scenario::Default)
+        .unreachable_on(Area::Activity)
+        .unreachable_on(Area::Sleep);
     let mut progress = Vec::new();
     let report = fetch_areas(
         &mut opener,
@@ -2130,26 +2193,24 @@ async fn an_unreachable_area_stops_the_opt_in_run_and_skips_the_rest() {
     )
     .await;
 
-    // The area before the dead link keeps its data.
+    // The area before the dead links keeps its data.
     assert!(report.area(Area::Device).is_some_and(AreaOutcome::is_ok));
-    // The failing area is an error, not a skip: its link was attempted.
+    // The dead areas are errors, not skips: their links were attempted.
     assert!(!area_error(&report, Area::Activity).is_empty());
-    // Every later area says it was not read, with the one shared message.
-    for area in [Area::Sleep, Area::Workouts] {
-        assert_eq!(
-            report.area(area),
-            Some(&AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned())),
-            "{area:?} must be skipped, not failed"
-        );
-    }
-    // The run is bounded: one open for the dead area, none after it.
+    assert!(!area_error(&report, Area::Sleep).is_empty());
+    // Workouts was never started: it says so with the one shared message.
+    assert_eq!(
+        report.area(Area::Workouts),
+        Some(&AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned()))
+    );
+    // The run is bounded: no open after the second dead area.
     assert_eq!(opened_for(&opener, Area::Activity), 1);
-    assert_eq!(opened_for(&opener, Area::Sleep), 0);
+    assert_eq!(opened_for(&opener, Area::Sleep), 1);
     assert_eq!(opened_for(&opener, Area::Workouts), 0);
     assert_eq!(
         report.stopped,
         Some(FetchStop::Unreachable {
-            area: Area::Activity.name().to_owned(),
+            area: Area::Sleep.name().to_owned(),
         })
     );
 
@@ -2161,7 +2222,53 @@ async fn an_unreachable_area_stops_the_opt_in_run_and_skips_the_rest() {
             _ => None,
         })
         .collect();
-    assert_eq!(started, vec![Area::Device, Area::Activity]);
+    assert_eq!(started, vec![Area::Device, Area::Activity, Area::Sleep]);
+    assert_no_violations(&opener);
+}
+
+/// The 10:03 live shape: every link is dead, so the run stops after two opens.
+#[tokio::test]
+async fn an_all_dead_link_stops_after_two_opens() {
+    let mut opener = SimOpener::new(Scenario::Default)
+        .unreachable_on(Area::Device)
+        .unreachable_on(Area::Activity)
+        .unreachable_on(Area::Sleep)
+        .unreachable_on(Area::Workouts);
+    let mut progress = Vec::new();
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Device, Area::Activity, Area::Sleep, Area::Workouts],
+        &options(window(7, 2_000)).with_stop_when_unreachable(true),
+        &mut progress,
+    )
+    .await;
+
+    assert!(matches!(
+        report.area(Area::Device),
+        Some(AreaOutcome::Error(_))
+    ));
+    assert!(matches!(
+        report.area(Area::Activity),
+        Some(AreaOutcome::Error(_))
+    ));
+    for area in [Area::Sleep, Area::Workouts] {
+        assert_eq!(
+            report.area(area),
+            Some(&AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned())),
+            "{area:?}"
+        );
+    }
+    assert_eq!(
+        report.stopped,
+        Some(FetchStop::Unreachable {
+            area: Area::Activity.name().to_owned(),
+        })
+    );
+    assert_eq!(
+        opener.opened,
+        vec![Area::Device, Area::Activity],
+        "the all-dead run must stop after two areas, not six"
+    );
     assert_no_violations(&opener);
 }
 
@@ -2197,9 +2304,18 @@ async fn the_cli_run_keeps_trying_every_area_after_a_dead_link() {
     assert!(report.area(Area::Sleep).is_some_and(AreaOutcome::is_ok));
     assert_eq!(opened_for(&opener, Area::Sleep), 1);
     assert_eq!(report.stopped, None);
-    // The serialized report grows no `stopped` key, so a CLI consumer sees the old shape.
+    assert!(
+        report.unreachable_areas.is_empty(),
+        "the CLI collects no list"
+    );
+    // The serialized report grows no `stopped`/`unreachableAreas` key, so a CLI consumer sees the
+    // old shape.
     let json = serde_json::to_value(&report).expect("serializes");
     assert!(json.get("stopped").is_none(), "unexpected stop key: {json}");
+    assert!(
+        json.get("unreachableAreas").is_none(),
+        "unexpected unreachable list: {json}"
+    );
 }
 
 /// A timeout during an area's own reads is not a dead link: the run continues with the next area.

@@ -630,10 +630,11 @@ export type LastSyncStatus = {
 	/**  Areas the run requested. */
 	totalAreas: number,
 	/**
-	 *  The run stopped because the watch did not accept a connection.
+	 *  At least one area's link never opened in this run.
 	 *
-	 *  Typed rather than parsed from [`SyncRun::note`], so the shell can say "Watch unreachable"
-	 *  without matching prose. Old cached runs default to `false`.
+	 *  Typed rather than parsed from [`SyncRun::note`], so the shell can show the Huawei-Health
+	 *  hint without matching prose. A single dead open that the run rode out still counts: it is
+	 *  the same intermittent link. Old cached runs default to `false`.
 	 */
 	unreachable?: boolean,
 };
@@ -940,10 +941,10 @@ export type SyncRun = {
 	/**  Optional note. */
 	note: string | null,
 	/**
-	 *  The run stopped because the watch did not accept a connection.
+	 *  At least one area's link never opened in this run.
 	 *
-	 *  `fetch`'s typed [`huawei_session::fetch::FetchStop`] translated once, in `sync.rs`; the shell
-	 *  never matches the note's prose. Old cached runs default to `false`.
+	 *  `fetch`'s typed [`huawei_session::fetch::FetchReport::unreachable_areas`] translated once,
+	 *  in `sync.rs`; the shell never matches the note's prose. Old cached runs default to `false`.
 	 */
 	unreachable?: boolean,
 };

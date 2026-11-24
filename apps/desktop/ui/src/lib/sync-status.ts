@@ -132,7 +132,7 @@ export interface SyncRunSummary {
   failed: number;
   /** Areas that were not read (capability gate or an unreachable watch). */
   skipped: number;
-  /** The run stopped because the watch did not accept a connection. */
+  /** At least one area's link never opened in this run. */
   unreachable: boolean;
 }
 
@@ -205,8 +205,10 @@ export function syncRunSummary(run: SyncRun): SyncRunSummary {
     kind: "partial",
     label: `Partial · ${read} of ${total} read`,
     tone: OUTCOME_TONE.partial,
+    // The Huawei-Health hint belongs to a run where at least one area's link never opened, and
+    // only to that run: an ordinary partial failure keeps its own counts.
     detail: unreachable
-      ? (run.note ?? UNREACHABLE_SYNC_NOTE)
+      ? UNREACHABLE_SYNC_NOTE
       : `${read} of ${total} areas read; ${failed} failed.`,
   };
 }

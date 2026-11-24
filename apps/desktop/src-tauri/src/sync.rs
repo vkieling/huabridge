@@ -15,8 +15,8 @@ use chrono::Utc;
 
 use huawei_proto::policy::Area;
 use huawei_session::fetch::{
-    AreaOutcome, AreaStatus, FetchEvent, FetchOptions, FetchProgressSink, FetchReport, FetchStop,
-    FetchWindow, fetch_areas,
+    AreaOutcome, AreaStatus, FetchEvent, FetchOptions, FetchProgressSink, FetchReport, FetchWindow,
+    fetch_areas,
 };
 use huawei_store::records::SyncOutcome;
 use huawei_transport::Discovery as _;
@@ -256,9 +256,13 @@ pub async fn start_sync(
     let mut persistence_failed = false;
     let cancelled = fetched.is_none();
     let mut unreachable = false;
+    let mut stopped_unreachable = false;
 
     if let Some(report) = fetched {
-        unreachable = matches!(report.stopped, Some(FetchStop::Unreachable { .. }));
+        // Any area whose link never opened (even one the run rode out) is evidence for the
+        // Huawei-Health hint; only a stopped run stores that hint as its note.
+        unreachable = !report.unreachable_areas.is_empty();
+        stopped_unreachable = report.stopped.is_some();
         match persist_report_to_store(&state, &database, &address, &report, finished.timestamp()) {
             Ok((records, areas_written)) => trace.event(
                 "store",
@@ -316,7 +320,7 @@ pub async fn start_sync(
         // The typed stop wins over the first area's technical text ("transport timed out"): the
         // run note is where the user reads what happened and what to try
         // (`docs/debugging.md`, "Unreachable watch / Huawei Health holding the link").
-        if unreachable && !persistence_failed {
+        if unreachable && stopped_unreachable && !persistence_failed {
             note = Some(UNREACHABLE_SYNC_NOTE.to_owned());
         }
     } else {
@@ -394,7 +398,7 @@ pub async fn start_sync(
             failed_areas,
             cancelled,
             persistence_failed,
-            unreachable,
+            stopped_unreachable,
         );
         ConnectionSnapshot {
             phase,
@@ -436,7 +440,7 @@ fn finished_phase(
     failed_areas: usize,
     cancelled: bool,
     persistence_failed: bool,
-    unreachable: bool,
+    stopped_unreachable: bool,
 ) -> (ConnectionPhase, &'static str) {
     if cancelled {
         (
@@ -448,7 +452,7 @@ fn finished_phase(
             ConnectionPhase::Disconnected,
             "Sync finished; the link is closed",
         )
-    } else if failed_areas > 0 && done_areas == 0 && unreachable {
+    } else if failed_areas > 0 && done_areas == 0 && stopped_unreachable {
         // The opt-in stop already knows why no area answered; the shell can name it.
         (
             ConnectionPhase::Failed,

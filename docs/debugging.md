@@ -107,10 +107,12 @@ What the app does about it:
 - The failure is typed, not matched by text: `ConnectError::is_unreachable` is true for a transport
   timeout/closed/busy/SDP failure or a pre-session stage timeout, and false for a rejected
   credential, a protocol error or a read that timed out after the session was up.
-- The desktop sync turns on `FetchOptions::stop_when_unreachable`. After the first area whose link
-  never opens, it does not open the rest: those areas are recorded as skipped with
-  `Not read: the watch did not accept a connection.` and the run note is the Bluetooth/Huawei Health
-  sentence. A 75 s all-fail run becomes roughly one 12 s attempt. Already-read areas are still
+- The desktop sync turns on `FetchOptions::stop_when_unreachable`. One dead open does **not** stop
+  the run: in the second run above sleep failed and workouts, the next area, still arrived. Only
+  `UNREACHABLE_AREAS_BEFORE_STOP` (2) consecutive dead opens stop it, and any area that answers
+  resets the count. Then the areas after the stop are recorded as skipped with
+  `Not read: the watch did not accept a connection.` and the run note is the Bluetooth/Huawei
+  Health sentence. A 75 s all-fail run becomes two ~12 s attempts. Already-read areas are still
   persisted. The CLI keeps the old behaviour (the flag is off), so its output is unchanged.
 - A timeout during an area's **own reads** does not stop the run: the session was up and the watch
   answered, so the area's resume path is the right response.
@@ -118,8 +120,10 @@ What the app does about it:
   in-progress one `skipped` with its own message; nothing is stored for that run.
 
 The dialog and the Device log then read `Watch unreachable` when nothing was read, or
-`Partial · 3 of 6 read` when the run stopped after some areas answered. Screens keep the data an
-earlier successful run stored (`AreaSyncStatus::last_ok_at`), even when the newest attempt failed.
+`Partial · 3 of 6 read` when the run stopped after some areas answered. A partial run shows the
+Huawei-Health sentence only when at least one area's link never opened, never for an ordinary
+partial failure. Screens keep the data an earlier successful run stored
+(`AreaSyncStatus::last_ok_at`), even when the newest attempt failed.
 
 What to try:
 

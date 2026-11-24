@@ -585,14 +585,14 @@ async fn a_sync_without_the_device_area_leaves_capabilities_not_read() {
 struct StopOpener {
     store: FileCredentialStore,
     account: Account,
-    dead: Area,
+    dead: Vec<Area>,
     opened: Vec<Area>,
 }
 
 impl SessionOpener for StopOpener {
     async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
         self.opened.push(area);
-        let scenario = if area == self.dead {
+        let scenario = if self.dead.contains(&area) {
             Scenario::PhoneBusy
         } else {
             Scenario::Default
@@ -623,7 +623,7 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
     let mut opener = StopOpener {
         store,
         account: Account::new(TEST_ACCOUNT).expect("valid account id"),
-        dead: Area::Activity,
+        dead: vec![Area::Activity, Area::Sleep],
         opened: Vec::new(),
     };
 
@@ -637,11 +637,14 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
     let report: FetchReport = fetch_areas(&mut opener, &requested, &options, &mut progress).await;
 
     assert!(report.area(Area::Device).is_some_and(AreaOutcome::is_ok));
-    assert!(matches!(
-        report.area(Area::Activity),
-        Some(AreaOutcome::Error(_))
-    ));
-    for area in [Area::Sleep, Area::Files] {
+    for area in [Area::Activity, Area::Sleep] {
+        assert!(
+            matches!(report.area(area), Some(AreaOutcome::Error(_))),
+            "{area:?} failed on its own attempt"
+        );
+    }
+    {
+        let area = Area::Files;
         assert_eq!(
             report.area(area),
             Some(&AreaOutcome::Skipped(UNREACHABLE_AREA_SKIP.to_owned())),
@@ -651,13 +654,20 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
     assert_eq!(
         report.stopped,
         Some(FetchStop::Unreachable {
-            area: Area::Activity.name().to_owned()
+            area: Area::Sleep.name().to_owned()
         })
     );
-    // No open after the dead area: the run is bounded to the attempt that failed.
+    assert_eq!(
+        report.unreachable_areas,
+        vec![
+            Area::Activity.name().to_owned(),
+            Area::Sleep.name().to_owned()
+        ]
+    );
+    // No open after the second dead area: the run is bounded to the two attempts that failed.
     assert_eq!(
         opener.opened,
-        vec![Area::Device, Area::Activity],
+        vec![Area::Device, Area::Activity, Area::Sleep],
         "the run must not try the remaining areas"
     );
 
