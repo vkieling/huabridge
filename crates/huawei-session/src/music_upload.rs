@@ -119,6 +119,237 @@ pub const UPLOAD_STALL_ENV: &str = "HUAWEI_FIT_UPLOAD_STALL_MS";
 /// deadline intact. 20 s is the hard cap so a typo cannot idle for minutes.
 pub const MAX_UPLOAD_STALL: Duration = Duration::from_secs(20);
 
+/// Environment variable that turns on the bounded upload timing summary.
+///
+/// Diagnostic only: read once per upload, only the literal value `1` turns it on, and the summary
+/// goes through the redacted trace (so it needs `HUAWEI_FIT_TRACE=1` to be visible). It changes no
+/// command, deadline, frame or byte; it only records durations and counts.
+pub const UPLOAD_TIMING_ENV: &str = "HUAWEI_FIT_UPLOAD_TIMING";
+
+/// True when the timing environment value is the literal `1`.
+fn timing_requested(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| value.trim() == "1")
+}
+
+/// Reads [`UPLOAD_TIMING_ENV`] once for one upload.
+fn upload_timing_enabled() -> bool {
+    timing_requested(std::env::var(UPLOAD_TIMING_ENV).ok().as_deref())
+}
+
+/// Bounded, per-connection accounting for the opt-in `HUAWEI_FIT_UPLOAD_TIMING=1` summary.
+///
+/// The data phase runs from the first `28/05` the loop accepts to the `28/07` the watch sends; it
+/// excludes the `28/02`–`28/04` setup, the diagnostic stall, the `28/07` acknowledgement and the
+/// metadata wait. The buckets are wall-clock durations on this process's monotonic clock:
+/// `chunk_send_total` is the time spent inside the `channel.send` await for `28/06` frames (seal,
+/// framing, helper write result and IPC), `gap_total` is the tail from the last frame of one round
+/// to the next `28/05`, and `final_wait` is the same tail to the final `28/07`. Everything else in
+/// the phase is the explicitly labelled residual: parsing, slicing, scheduling and the parts of
+/// dispatch outside the send await. The helper reports its own durations separately.
+struct UploadTiming {
+    /// False makes every method a no-op; a normal upload pays only this branch.
+    enabled: bool,
+    /// 1-based connection this connection summary belongs to.
+    connection: u32,
+    /// `complete`, `cut`, `budget` or `stopped` (the drop fallback).
+    outcome: Option<&'static str>,
+    /// First `28/05` receipt, the data-phase start.
+    started: Option<Instant>,
+    /// `28/07` receipt or the failure time.
+    ended: Option<Instant>,
+    /// `28/05` requests counted in the data phase.
+    rounds: u32,
+    /// `28/06` messages sent in the data phase.
+    frames: u32,
+    /// File bytes those frames carried, before the 6-byte chunk header and any envelope.
+    bytes: u64,
+    /// The consult's `unit_size`, observed per run rather than assumed.
+    unit_size: Option<u32>,
+    /// Smallest and largest `28/05` `next_chunk_size` in the phase.
+    request_bytes_min: Option<u32>,
+    request_bytes_max: Option<u32>,
+    /// Sum and maximum of the `channel.send` awaits for `28/06` frames.
+    send_total: Duration,
+    send_max: Duration,
+    /// Sum and maximum of the intermediate last-frame-to-next-`28/05` tails.
+    gap_total: Duration,
+    gap_max: Duration,
+    gap_count: u32,
+    /// Completion time of the most recently sent `28/06` frame.
+    last_chunk_done: Option<Instant>,
+    /// Last-frame-to-`28/07` tail, only when the completion arrived.
+    final_wait: Option<Duration>,
+    /// Set once the summary has been logged, so the drop fallback never duplicates it.
+    logged: bool,
+}
+
+impl UploadTiming {
+    fn new(connection: u32, enabled: bool) -> Self {
+        Self {
+            enabled,
+            connection,
+            outcome: None,
+            started: None,
+            ended: None,
+            rounds: 0,
+            frames: 0,
+            bytes: 0,
+            unit_size: None,
+            request_bytes_min: None,
+            request_bytes_max: None,
+            send_total: Duration::ZERO,
+            send_max: Duration::ZERO,
+            gap_total: Duration::ZERO,
+            gap_max: Duration::ZERO,
+            gap_count: 0,
+            last_chunk_done: None,
+            final_wait: None,
+            logged: false,
+        }
+    }
+
+    /// Counts one `28/05` received at `received_at` and the tail since the previous round.
+    fn observe_request(
+        &mut self,
+        received_at: Option<Instant>,
+        request_bytes: u32,
+        unit_size: Option<u32>,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let Some(received_at) = received_at else {
+            return;
+        };
+        if self.started.is_none() {
+            self.started = Some(received_at);
+        } else if let Some(last) = self.last_chunk_done {
+            let gap = received_at.saturating_duration_since(last);
+            self.gap_total += gap;
+            self.gap_max = self.gap_max.max(gap);
+            self.gap_count = self.gap_count.saturating_add(1);
+        }
+        if self.unit_size.is_none() {
+            self.unit_size = unit_size;
+        }
+        self.rounds = self.rounds.saturating_add(1);
+        self.request_bytes_min = Some(
+            self.request_bytes_min
+                .map_or(request_bytes, |value| value.min(request_bytes)),
+        );
+        self.request_bytes_max = Some(
+            self.request_bytes_max
+                .map_or(request_bytes, |value| value.max(request_bytes)),
+        );
+    }
+
+    /// Counts one completed `28/06` send and the file bytes it carried.
+    fn record_send(&mut self, duration: Duration, done: Instant, file_bytes: usize) {
+        if !self.enabled {
+            return;
+        }
+        self.frames = self.frames.saturating_add(1);
+        self.send_total += duration;
+        self.send_max = self.send_max.max(duration);
+        self.last_chunk_done = Some(done);
+        self.bytes = self
+            .bytes
+            .saturating_add(u64::try_from(file_bytes).unwrap_or(u64::MAX));
+    }
+
+    /// Closes the data phase at the `28/07` receipt and logs the one summary line.
+    fn complete(&mut self, at: Instant) {
+        if !self.enabled {
+            return;
+        }
+        self.ended = Some(at);
+        if let Some(last) = self.last_chunk_done {
+            self.final_wait = Some(at.saturating_duration_since(last));
+        }
+        self.outcome = Some("complete");
+        self.log();
+    }
+
+    /// Names a non-success ending; the drop fallback keeps `stopped` when this was never called.
+    fn mark(&mut self, outcome: &'static str) {
+        if self.enabled {
+            self.outcome = Some(outcome);
+        }
+    }
+
+    /// Writes the summary once, if enabled and not already written.
+    fn log(&mut self) {
+        if !self.enabled || self.logged {
+            return;
+        }
+        self.logged = true;
+        if self.ended.is_none() {
+            self.ended = Some(Instant::now());
+        }
+        tracing::debug!("{}", self.summary());
+    }
+
+    /// The privacy-safe summary: durations, counts and sizes, never a name, id or payload.
+    #[allow(clippy::cast_precision_loss)]
+    fn summary(&self) -> String {
+        let phase = self
+            .started
+            .zip(self.ended)
+            .map(|(started, ended)| ended.saturating_duration_since(started))
+            .unwrap_or_default();
+        let final_wait = self.final_wait.unwrap_or_default();
+        let residual = phase.saturating_sub(self.send_total + self.gap_total + final_wait);
+        let seconds = phase.as_secs_f64();
+        let rate = if seconds > 0.0 {
+            self.bytes as f64 / 1024.0 / seconds
+        } else {
+            0.0
+        };
+        let final_wait_field = self.final_wait.map_or_else(
+            || "none".to_owned(),
+            |wait| format!("{:.1}", wait.as_secs_f64() * 1_000.0),
+        );
+        let unit_size = self
+            .unit_size
+            .map_or_else(|| "-".to_owned(), |size| size.to_string());
+        let request_min = self
+            .request_bytes_min
+            .map_or_else(|| "-".to_owned(), |size| size.to_string());
+        let request_max = self
+            .request_bytes_max
+            .map_or_else(|| "-".to_owned(), |size| size.to_string());
+        format!(
+            "upload timing conn={} outcome={} data_ms={:.1} rounds={} frames={} bytes={} \
+             rate_kib_s={:.1} chunk_send_total_ms={:.1} chunk_send_max_ms={:.1} \
+             gap_total_ms={:.1} gap_max_ms={:.1} gaps={} final_wait_ms={} \
+             local_residual_ms={:.1} unit_size={} req_bytes_min={} req_bytes_max={}",
+            self.connection,
+            self.outcome.unwrap_or("stopped"),
+            seconds * 1_000.0,
+            self.rounds,
+            self.frames,
+            self.bytes,
+            rate,
+            self.send_total.as_secs_f64() * 1_000.0,
+            self.send_max.as_secs_f64() * 1_000.0,
+            self.gap_total.as_secs_f64() * 1_000.0,
+            self.gap_max.as_secs_f64() * 1_000.0,
+            self.gap_count,
+            final_wait_field,
+            residual.as_secs_f64() * 1_000.0,
+            unit_size,
+            request_min,
+            request_max,
+        )
+    }
+}
+
+impl Drop for UploadTiming {
+    fn drop(&mut self) {
+        self.log();
+    }
+}
+
 /// The stall one upload uses: the option, else the environment, capped; zero means off.
 fn effective_stall(option: Option<Duration>) -> Duration {
     option
@@ -826,6 +1057,8 @@ pub async fn upload_music<S: UploadSessions>(
     // Read the diagnostic stall once for the whole upload, never per connection.
     let stall = effective_stall(options.stall_before_first_chunk);
     let metadata_wait = effective_metadata_wait(options.metadata_wait);
+    // Also read once per upload: no hot-path environment lookup.
+    let timing_enabled = upload_timing_enabled();
 
     loop {
         run.connection = run.connection.saturating_add(1);
@@ -863,6 +1096,7 @@ pub async fn upload_music<S: UploadSessions>(
             deadline,
             stall,
             metadata_wait,
+            timing_enabled,
             progress,
         )
         .await;
@@ -938,6 +1172,7 @@ async fn attempt_connection(
     deadline: Instant,
     stall: Duration,
     metadata_wait: Duration,
+    timing_enabled: bool,
     progress: &mut (dyn FnMut(UploadProgress) + Send),
 ) -> Result<MusicUploadOutcome, ConnectionEnd> {
     let mut budget = match conn_deadline {
@@ -946,6 +1181,7 @@ async fn attempt_connection(
     };
     let mut tally = ConnectionTally::default();
     let mut state = ConnectionState::new(run);
+    let mut timing = UploadTiming::new(run.connection, timing_enabled);
     let info =
         music_upload::file_info_request(&metadata.file_name, size, music_upload::FILETYPE_MUSIC);
     if let Err(error) = session
@@ -981,6 +1217,9 @@ async fn attempt_connection(
             Ok(message) => message,
             Err(error) => return Err(state.failure(error, run).into()),
         };
+        // Monotonic receipt time only when the opt-in summary is on. It is the data-phase start
+        // for the first `28/05` and the tail boundary for every later round or the `28/07`.
+        let received_at = timing.enabled.then(Instant::now);
         tally.received();
         match (message.service, message.command) {
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_FILE_INFO) => {
@@ -1064,6 +1303,7 @@ async fn attempt_connection(
                         chunk_bytes = tally.chunk_bytes,
                         "stopping the upload at its connection budget"
                     );
+                    timing.mark("budget");
                     return Err(ConnectionEnd::Cut { code: None, tally });
                 }
                 let Some(params) = params.as_ref() else {
@@ -1081,6 +1321,13 @@ async fn attempt_connection(
                 };
                 let request = music_upload::parse_next_chunk_request(&message.payload)
                     .map_err(|error| state.stopped(error.to_string(), run))?;
+                // Count the round at reception, before any diagnostic idle: the idle is not part of
+                // the measured data phase.
+                timing.observe_request(
+                    received_at,
+                    request.next_chunk_size,
+                    Some(params.unit_size),
+                );
                 if !saw_first_chunk && !stall.is_zero() {
                     // Diagnostic only (`docs/data/music-upload.md`, "Cut-off and resume"): idle
                     // after the `28/04` ack and before the first chunk, so a per-connection time
@@ -1140,6 +1387,7 @@ async fn attempt_connection(
                 for payload in payloads {
                     // `28/06` bypasses the normal TLV envelope. Gadgetbridge seals the raw chunk
                     // when `no_encrypt` is zero and writes it clear otherwise.
+                    let send_started = timing.enabled.then(Instant::now);
                     session
                         .channel_mut()
                         .send(
@@ -1150,6 +1398,14 @@ async fn attempt_connection(
                         )
                         .await
                         .map_err(|error| state.failure(error, run))?;
+                    if let Some(started) = send_started {
+                        let done = Instant::now();
+                        timing.record_send(
+                            done.saturating_duration_since(started),
+                            done,
+                            payload.len().saturating_sub(CHUNK_HEADER_LEN),
+                        );
+                    }
                     tally.chunk(payload.len().saturating_sub(CHUNK_HEADER_LEN));
                 }
                 budget.completed_one();
@@ -1190,6 +1446,11 @@ async fn attempt_connection(
                 // right after this ack and never received a `25/09`, so the watch stored the file
                 // under its own UUID name with no artist. Gadgetbridge keeps its connection open
                 // and answers whenever the request comes, so wait a bounded time for it.
+                if let Some(at) = received_at {
+                    // Data phase ends at the watch's `28/07`, before this host acknowledges it and
+                    // before the bounded metadata wait. Logging here keeps the summary prompt.
+                    timing.complete(at);
+                }
                 if song_index.is_none() {
                     state.step = UploadStep::Metadata;
                     let wait =
@@ -1262,6 +1523,7 @@ async fn attempt_connection(
                     code = ?code,
                     "the watch sent its 28/06 cut-off marker"
                 );
+                timing.mark("cut");
                 return Err(ConnectionEnd::Cut { code, tally });
             }
             // Every other message is unsolicited. The Fit 4 pushes `37/01` and similar during a
@@ -1770,6 +2032,138 @@ mod tests {
         );
         assert_eq!(effective_stall(Some(Duration::ZERO)), Duration::ZERO);
         assert_eq!(UPLOAD_STALL_ENV, "HUAWEI_FIT_UPLOAD_STALL_MS");
+    }
+
+    #[test]
+    fn the_upload_timing_switch_is_the_literal_one_only() {
+        assert!(timing_requested(Some("1")));
+        assert!(timing_requested(Some(" 1 ")));
+        assert!(!timing_requested(None));
+        assert!(!timing_requested(Some("")));
+        assert!(!timing_requested(Some("0")));
+        assert!(!timing_requested(Some("true")));
+        assert!(!timing_requested(Some("2")));
+        assert_eq!(UPLOAD_TIMING_ENV, "HUAWEI_FIT_UPLOAD_TIMING");
+    }
+
+    /// The summary's buckets add up to the measured phase, and the residual is explicit.
+    #[test]
+    fn the_upload_timing_summary_accounts_for_sends_gaps_and_the_final_wait() {
+        let base = Instant::now();
+        let ms = |value: u64| Duration::from_millis(value);
+        let mut timing = UploadTiming::new(1, true);
+        // Round 1: request at 0 ms, eight 10 ms sends, last completion at 80 ms.
+        timing.observe_request(Some(base), 7_480, Some(935));
+        let mut cursor = base;
+        for _ in 0..8 {
+            cursor += ms(10);
+            timing.record_send(ms(10), cursor, 935);
+        }
+        // Round 2: request 100 ms after the last frame, ten ms of local prep, eight 20 ms sends.
+        timing.observe_request(Some(base + ms(180)), 7_480, Some(935));
+        cursor = base + ms(190);
+        for _ in 0..8 {
+            cursor += ms(20);
+            timing.record_send(ms(20), cursor, 935);
+        }
+        // Round 3: one final partial chunk, then the watch's 28/07 150 ms later.
+        timing.observe_request(Some(base + ms(450)), 5_000, Some(935));
+        cursor = base + ms(460);
+        timing.record_send(ms(5), cursor, 4_070);
+        timing.complete(base + ms(610));
+
+        let summary = timing.summary();
+        assert!(
+            summary.starts_with("upload timing conn=1 outcome=complete"),
+            "{summary}"
+        );
+        assert!(summary.contains("rounds=3 frames=17"), "{summary}");
+        assert!(summary.contains("bytes=19030"), "{summary}");
+        assert!(summary.contains("chunk_send_total_ms=245.0"), "{summary}");
+        assert!(summary.contains("chunk_send_max_ms=20.0"), "{summary}");
+        assert!(summary.contains("gap_total_ms=200.0"), "{summary}");
+        assert!(summary.contains("gap_max_ms=100.0"), "{summary}");
+        assert!(summary.contains("gaps=2"), "{summary}");
+        assert!(summary.contains("final_wait_ms=150.0"), "{summary}");
+        assert!(summary.contains("local_residual_ms=15.0"), "{summary}");
+        assert!(summary.contains("unit_size=935"), "{summary}");
+        assert!(summary.contains("req_bytes_min=5000"), "{summary}");
+        assert!(summary.contains("req_bytes_max=7480"), "{summary}");
+        // Privacy: the summary has only durations, counts and sizes.
+        assert!(!summary.contains("glass_harbour"));
+        assert!(!summary.contains("AA:BB"));
+    }
+
+    #[test]
+    fn a_stopped_upload_still_gets_a_short_timing_summary() {
+        let base = Instant::now();
+        let ms = |value: u64| Duration::from_millis(value);
+        let mut timing = UploadTiming::new(2, true);
+        timing.observe_request(Some(base), 7_480, Some(935));
+        timing.record_send(ms(10), base + ms(10), 935);
+        // The drop fallback supplies the failure time, and the final wait stays `none`.
+        timing.ended = Some(base + ms(120));
+        let summary = timing.summary();
+        assert!(summary.contains("outcome=stopped"), "{summary}");
+        assert!(summary.contains("data_ms=120.0"), "{summary}");
+        assert!(summary.contains("rounds=1 frames=1 bytes=935"), "{summary}");
+        assert!(summary.contains("final_wait_ms=none"), "{summary}");
+        assert!(summary.contains("local_residual_ms=110.0"), "{summary}");
+    }
+
+    #[test]
+    fn a_deliberately_delayed_bucket_dominates_its_summary() {
+        let base = Instant::now();
+        let ms = |value: u64| Duration::from_millis(value);
+        let mut slow_sends = UploadTiming::new(1, true);
+        slow_sends.observe_request(Some(base), 7_480, Some(935));
+        let mut cursor = base;
+        for _ in 0..8 {
+            cursor += ms(30);
+            slow_sends.record_send(ms(30), cursor, 935);
+        }
+        slow_sends.observe_request(Some(base + ms(245)), 7_480, Some(935));
+        cursor = base + ms(245);
+        for _ in 0..8 {
+            cursor += ms(30);
+            slow_sends.record_send(ms(30), cursor, 935);
+        }
+        slow_sends.complete(base + ms(490));
+        let send_summary = slow_sends.summary();
+        assert!(
+            send_summary.contains("chunk_send_total_ms=480.0"),
+            "{send_summary}"
+        );
+        assert!(send_summary.contains("gap_total_ms=5.0"), "{send_summary}");
+        assert!(send_summary.contains("final_wait_ms=5.0"), "{send_summary}");
+
+        let mut slow_requests = UploadTiming::new(1, true);
+        slow_requests.observe_request(Some(base), 7_480, Some(935));
+        cursor = base;
+        for _ in 0..8 {
+            cursor += ms(2);
+            slow_requests.record_send(ms(2), cursor, 935);
+        }
+        slow_requests.observe_request(Some(base + ms(814)), 7_480, Some(935));
+        cursor = base + ms(814);
+        for _ in 0..8 {
+            cursor += ms(2);
+            slow_requests.record_send(ms(2), cursor, 935);
+        }
+        slow_requests.complete(base + ms(1_728));
+        let request_summary = slow_requests.summary();
+        assert!(
+            request_summary.contains("chunk_send_total_ms=32.0"),
+            "{request_summary}"
+        );
+        assert!(
+            request_summary.contains("gap_total_ms=798.0"),
+            "{request_summary}"
+        );
+        assert!(
+            request_summary.contains("final_wait_ms=898.0"),
+            "{request_summary}"
+        );
     }
 
     #[test]

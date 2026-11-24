@@ -26,6 +26,7 @@ final class IOBluetoothBackend: BluetoothBackend {
 
     var onData: ((Data) -> Void)?
     var onClosed: ((HelperBackendClose) -> Void)?
+    private(set) var lastWriteStatistics: HelperWriteStatistics?
 
     var isOpen: Bool {
         session?.isOpen == true
@@ -129,6 +130,7 @@ final class IOBluetoothBackend: BluetoothBackend {
         timeout: TimeInterval,
         completion: @escaping (Result<Void, HelperBackendError>) -> Void
     ) {
+        lastWriteStatistics = nil
         guard let session, session.isOpen else {
             completion(.failure(.notOpen))
             return
@@ -136,6 +138,12 @@ final class IOBluetoothBackend: BluetoothBackend {
         session.write(data, timeout: timeout) { result in
             switch result {
             case .success:
+                if let statistics = session.lastWriteStatistics {
+                    self.lastWriteStatistics = HelperWriteStatistics(
+                        fragmentDuration: statistics.fragmentDuration,
+                        fragments: statistics.fragments
+                    )
+                }
                 completion(.success(()))
             case .failure(let error):
                 completion(.failure(Self.backendError(for: error)))

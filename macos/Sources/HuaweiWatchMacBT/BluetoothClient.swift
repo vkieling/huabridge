@@ -268,6 +268,11 @@ public final class HuaweiBluetoothSession: NSObject {
     private var closeNotified = false
     private var pendingCloseReason: HuaweiSessionCloseReason?
     private var writeQueue: RFCOMMWriteQueue?
+    /// Statistics of the most recently finished write; set before the write completion runs.
+    ///
+    /// Additive for `huawei-bt-helper`: the helper reads it while handling the completion and
+    /// attaches it to the successful `write` result only when the timing switch is on.
+    public private(set) var lastWriteStatistics: RFCOMMWriteStatistics?
 
     public init(device: IOBluetoothDevice, timeout: TimeInterval) {
         self.device = device
@@ -426,6 +431,7 @@ public final class HuaweiBluetoothSession: NSObject {
         timeout: TimeInterval,
         completion: @escaping (Result<Void, BluetoothClientError>) -> Void
     ) {
+        lastWriteStatistics = nil
         guard !isClosed, !channelWasClosed, let channel, channel.isOpen() else {
             completion(.failure(.channelClosed))
             return
@@ -452,6 +458,7 @@ public final class HuaweiBluetoothSession: NSObject {
         queue.write(bytes, timeout: timeout) { [weak self] result in
             switch result {
             case .success:
+                self?.lastWriteStatistics = queue.lastStatistics
                 completion(.success(()))
             case .failure(let failure):
                 let error = Self.clientError(for: failure.error)

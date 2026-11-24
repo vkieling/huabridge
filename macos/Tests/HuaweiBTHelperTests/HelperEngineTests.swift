@@ -203,6 +203,51 @@ final class HelperEngineTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(resultEvent(harness.events, id: 2)).ok)
     }
 
+    /// The opt-in metrics ride on the existing successful `write` result: no new event type, and
+    /// durations/counts only.
+    func testOptInWriteTimingIsAdditiveOnTheExistingResult() throws {
+        let harness = Harness(timingEnabled: true)
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.holdsWrites = true
+        harness.backend.nextWriteStatistics = HelperWriteStatistics(fragmentDuration: 0.012, fragments: 3)
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+
+        // The engine accepted the write at 1000; the RFCOMM window ends 2.5 ms later.
+        harness.now = 1_002.5
+        harness.backend.completeHeldWrite(.success(()))
+
+        let result = try XCTUnwrap(resultEvent(harness.events, id: 2))
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(resultEvent(harness.events, id: 2)?.failure, nil)
+        let timing = try XCTUnwrap(result.payload["timing"] as? [String: Any])
+        XCTAssertEqual(timing["command_us"] as? Int, 2_500_000)
+        XCTAssertEqual(timing["fragment_us"] as? Int, 12_000)
+        XCTAssertEqual(timing["fragments"] as? Int, 3)
+        XCTAssertEqual(resultCount(harness.events, id: 2), 1, "timing never adds an event")
+    }
+
+    func testWriteTimingIsAbsentWithoutTheSwitch() throws {
+        let harness = Harness()
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.nextWriteStatistics = HelperWriteStatistics(fragmentDuration: 0.012, fragments: 3)
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+
+        let result = try XCTUnwrap(resultEvent(harness.events, id: 2))
+        XCTAssertTrue(result.ok)
+        XCTAssertNil(result.payload["timing"], "a normal helper result is unchanged")
+    }
+
+    func testAWriteFailureCarriesNoTimingObject() throws {
+        let harness = Harness(timingEnabled: true)
+        harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])
+        harness.backend.writeError = .timeout
+        harness.send("write", id: 2, fields: ["b64": "AQID"])
+
+        let result = try XCTUnwrap(resultEvent(harness.events, id: 2))
+        XCTAssertFalse(result.ok)
+        XCTAssertNil(result.payload["timing"])
+    }
+
     func testWriteResultWaitsForTheBackendCompletion() {
         let harness = Harness()
         harness.send("open", id: 1, fields: ["address": "AA:BB:CC:DD:EE:FF"])

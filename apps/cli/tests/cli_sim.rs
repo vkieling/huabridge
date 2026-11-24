@@ -1121,6 +1121,92 @@ fn music_upload_refuses_a_format_the_watch_does_not_accept() {
 }
 
 #[test]
+fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
+    let home = TempHome::new("music-timing");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.mp3");
+    std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(1_024)).expect("fixture");
+
+    let output = command(&home)
+        .env("HUAWEI_FIT_TRACE", "1")
+        .env("HUAWEI_FIT_UPLOAD_TIMING", "1")
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--confirm-upload",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music upload with timing");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        value["bytesSent"], 4_096,
+        "timing must not change the bytes"
+    );
+    assert_eq!(value["connections"], 1, "timing must not add a connection");
+    assert_eq!(value["metadataSent"], true);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let summary = stderr
+        .lines()
+        .find(|line| line.contains("upload timing "))
+        .unwrap_or_else(|| panic!("no upload timing summary in:\n{stderr}"));
+
+    for field in [
+        "conn=1",
+        "outcome=complete",
+        "data_ms=",
+        "rounds=1",
+        "frames=",
+        "bytes=4096",
+        "rate_kib_s=",
+        "chunk_send_total_ms=",
+        "chunk_send_max_ms=",
+        "gap_total_ms=",
+        "gap_max_ms=",
+        "gaps=",
+        "final_wait_ms=",
+        "local_residual_ms=",
+        "unit_size=",
+        "req_bytes_min=",
+        "req_bytes_max=",
+    ] {
+        assert!(summary.contains(field), "missing {field}: {summary}");
+    }
+    // Privacy: durations, counts and sizes only; no name, account or address.
+    assert!(!summary.contains("glass_harbour"), "{summary}");
+    assert!(!summary.contains(ACCOUNT), "{summary}");
+    assert!(!summary.contains(ADDRESS), "{summary}");
+    // The simulator helper sends no timing fields: the transport must stay quiet and compatible.
+    assert!(
+        !stderr.contains("helper write timing"),
+        "a helper without timing must not produce a helper summary: {stderr}"
+    );
+    // The summary is gated: the same upload without the switch has no such line.
+    let plain = command(&home)
+        .env("HUAWEI_FIT_TRACE", "1")
+        .args([
+            "music",
+            "upload",
+            file.to_str().expect("path"),
+            "--confirm-upload",
+            "--sim",
+            "default",
+        ])
+        .output()
+        .expect("run music upload without timing");
+    assert!(plain.status.success(), "{plain:?}");
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        !plain_stderr.contains("upload timing "),
+        "timing must be opt-in: {plain_stderr}"
+    );
+}
+
+#[test]
 fn music_upload_traces_every_frame_without_identifiers() {
     let home = TempHome::new("music-trace");
     home.seed_credential();

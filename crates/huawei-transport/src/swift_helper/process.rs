@@ -24,7 +24,7 @@ use tracing::debug;
 
 use crate::swift_helper::protocol::{
     self, DeviceInfo, ErrorCode, Event, HUAWEI_SERVICE_UUID, HelloEvent, HelperError,
-    PROTOCOL_VERSION, Payload, Request, RequestKind, ResultEvent, ServiceInfo,
+    PROTOCOL_VERSION, Payload, Request, RequestKind, ResultEvent, ServiceInfo, WriteTiming,
 };
 use crate::{DeviceKind, DeviceRef, Discovery, ServiceRecord, Transport, TransportError};
 
@@ -171,6 +171,54 @@ struct Client {
     hello: Mutex<Option<oneshot::Sender<HelloEvent>>>,
     fault: Mutex<Option<TransportError>>,
     stderr_tail: Mutex<Vec<u8>>,
+    write_timing: Mutex<WriteTimingTotals>,
+}
+
+/// Bounded aggregate of the optional helper write timings for one connection.
+///
+/// The helper attaches [`WriteTiming`] to a successful `write` result only when
+/// `HUAWEI_FIT_UPLOAD_TIMING=1` is set in its environment. This client keeps the sums and the
+/// maximum and logs them once when the channel closes, so a per-fragment trace stays quiet.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct WriteTimingTotals {
+    /// Write results that carried timing.
+    frames: u64,
+    /// Sum of the helper's handling-to-completion durations, in microseconds.
+    command_us: u64,
+    /// Longest single handling-to-completion duration, in microseconds.
+    command_max_us: u64,
+    /// Sum of the first-fragment-to-last-completion durations, in microseconds.
+    fragment_us: u64,
+    /// Sum of the RFCOMM fragments those writes were split into.
+    fragments: u64,
+}
+
+impl WriteTimingTotals {
+    /// Adds one helper timing object; absent fields are left out, never treated as zero.
+    fn record(&mut self, timing: &WriteTiming) {
+        if timing.is_empty() {
+            return;
+        }
+        self.frames = self.frames.saturating_add(1);
+        if let Some(command) = timing.command_us {
+            self.command_us = self.command_us.saturating_add(command);
+            self.command_max_us = self.command_max_us.max(command);
+        }
+        if let Some(fragment) = timing.fragment_us {
+            self.fragment_us = self.fragment_us.saturating_add(fragment);
+        }
+        if let Some(fragments) = timing.fragments {
+            self.fragments = self.fragments.saturating_add(u64::from(fragments));
+        }
+    }
+
+    /// Milliseconds of a microsecond sum, for the one summary line.
+    fn millis(micros: u64) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        {
+            micros as f64 / 1_000.0
+        }
+    }
 }
 
 impl Client {
@@ -184,6 +232,7 @@ impl Client {
             hello: Mutex::new(None),
             fault: Mutex::new(None),
             stderr_tail: Mutex::new(Vec::new()),
+            write_timing: Mutex::new(WriteTimingTotals::default()),
         }
     }
 
@@ -193,6 +242,16 @@ impl Client {
 
     fn current_fault(&self) -> Option<TransportError> {
         lock(&self.fault).clone()
+    }
+
+    /// The optional helper write timings seen on this connection.
+    fn write_timing_totals(&self) -> WriteTimingTotals {
+        *lock(&self.write_timing)
+    }
+
+    /// Records one helper write timing object, if the helper sent one.
+    fn record_write_timing(&self, timing: &WriteTiming) {
+        lock(&self.write_timing).record(timing);
     }
 
     /// Records the first fault and wakes every waiter. Later faults do not overwrite the first
@@ -357,6 +416,9 @@ fn handle_line(client: &Client, line: &str) -> Result<(), TransportError> {
             }
         }
         Event::Result(result) => {
+            if let Some(timing) = result.timing {
+                client.record_write_timing(&timing);
+            }
             if let Some(sender) = lock(&client.pending).remove(&result.id) {
                 let _ = sender.send(result);
             }
@@ -800,6 +862,20 @@ impl Transport for SwiftHelperTransport {
         if let Some(closed) = self.closed.take() {
             let _ = tokio::time::timeout(CLOSE_EVENT_TIMEOUT, closed).await;
         }
+        let timing = self.client.write_timing_totals();
+        if timing.frames > 0 {
+            // Durations and counts only: the matching session summary says how much of the data
+            // phase was the Rust `channel.send` await. Subtract the two durations to see the
+            // encode/seal, pipe and helper-dispatch share.
+            debug!(
+                frames = timing.frames,
+                command_ms = WriteTimingTotals::millis(timing.command_us),
+                command_max_ms = WriteTimingTotals::millis(timing.command_max_us),
+                fragment_ms = WriteTimingTotals::millis(timing.fragment_us),
+                fragments = timing.fragments,
+                "helper write timing"
+            );
+        }
         // One helper serves one area. The child must not outlive its channel: a helper left running
         // can complete an abandoned open later and hold the RFCOMM channel for the next area
         // (2026-11-23 live run).
@@ -1071,6 +1147,36 @@ mod tests {
     fn durations_saturate_instead_of_wrapping() {
         assert_eq!(duration_millis(Duration::from_millis(1500)), 1500);
         assert_eq!(duration_millis(Duration::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn helper_write_timings_are_summed_without_per_frame_output() {
+        let mut totals = WriteTimingTotals::default();
+        // A normal helper result, an empty timing object and two measured writes.
+        totals.record(&WriteTiming::default());
+        totals.record(&WriteTiming {
+            command_us: Some(1_500),
+            fragment_us: Some(1_200),
+            fragments: Some(2),
+        });
+        totals.record(&WriteTiming {
+            command_us: Some(500),
+            fragment_us: Some(400),
+            fragments: Some(1),
+        });
+        assert_eq!(
+            totals,
+            WriteTimingTotals {
+                frames: 2,
+                command_us: 2_000,
+                command_max_us: 1_500,
+                fragment_us: 1_600,
+                fragments: 3,
+            }
+        );
+        // The summary is a single line of durations and counts; no payload or name is carried.
+        assert!((WriteTimingTotals::millis(totals.command_us) - 2.0).abs() < f64::EPSILON);
+        assert!((WriteTimingTotals::millis(totals.fragment_us) - 1.6).abs() < f64::EPSILON);
     }
 
     fn device(address: &str, name: Option<&str>, kind: DeviceKind) -> DeviceRef {

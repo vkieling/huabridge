@@ -194,6 +194,33 @@ final class RFCOMMWriteQueueTests: XCTestCase {
         XCTAssertTrue(completion[0].isSuccess)
         XCTAssertTrue(harness.writer.submitted.isEmpty)
         XCTAssertTrue(harness.scheduler.scheduled.isEmpty)
+        XCTAssertEqual(harness.queue.lastStatistics, RFCOMMWriteStatistics(fragmentDuration: 0, fragments: 0))
+    }
+
+    /// The opt-in statistics observe the existing state machine without changing fragment order,
+    /// the one-shot deadline or the completion.
+    func testStatisticsCountFragmentsAndTheFirstSubmissionToLastCompletionWindow() {
+        let harness = QueueHarness(mtu: 2)
+        harness.scheduler.now = 100
+        let completion = harness.write(Data([0, 1, 2, 3, 4]), timeout: 5)
+        XCTAssertNil(harness.queue.lastStatistics, "no statistics before the command finishes")
+
+        harness.scheduler.now = 101
+        harness.writer.complete(0)
+        harness.scheduler.now = 102
+        harness.writer.complete(1)
+        harness.scheduler.now = 103
+        harness.writer.complete(2)
+
+        XCTAssertEqual(completion.count, 1)
+        XCTAssertTrue(completion[0].isSuccess)
+        XCTAssertEqual(harness.writer.maximumOutstanding, 1, "still one fragment at a time")
+        XCTAssertEqual(harness.queue.lastStatistics?.fragments, 3)
+        XCTAssertEqual(
+            harness.queue.lastStatistics?.fragmentDuration ?? -1,
+            3,
+            accuracy: 0.000_001
+        )
     }
 
     func testAnAbortedQueueDoesNotAffectAFreshQueueAfterReopen() {

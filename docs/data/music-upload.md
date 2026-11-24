@@ -495,6 +495,84 @@ the watch reports another name for the uploaded file     connection=1 announced_
 outcome says `metadata_sent: false`. The second line appears only when the watch reports a name
 other than the one announced (its UUID); lengths only, never the names.
 
+### Timing the remaining bottleneck (`HUAWEI_FIT_UPLOAD_TIMING=1`)
+
+The transfer's average rate alone cannot say where the time goes. This opt-in summary splits one
+connection into measured buckets without changing any command, deadline, frame, size or retry
+behaviour. It is diagnostic only, read once per upload, and only the literal value `1` turns it on.
+There is no per-frame output and no query to the watch.
+
+Run it with the bundled CLI and the redacted trace (the summary is a debug line, so it needs the
+trace writer):
+
+```sh
+HUAWEI_FIT_UPLOAD_TIMING=1 HUAWEI_FIT_TRACE=1 \
+  target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+```
+
+The one summary line is:
+
+```
+upload timing conn=1 outcome=complete data_ms=… rounds=… frames=… bytes=… rate_kib_s=…
+chunk_send_total_ms=… chunk_send_max_ms=… gap_total_ms=… gap_max_ms=… gaps=…
+final_wait_ms=… local_residual_ms=… unit_size=… req_bytes_min=… req_bytes_max=…
+```
+
+| Field | Boundary and meaning |
+|---|---|
+| `data_ms` | First `28/05` received to the watch's `28/07` received. Setup (`28/02`–`28/04`), the diagnostic stall, the `28/07` ack and the `25/09` wait are outside. On a failure it runs to the failure instead of the `28/07`. |
+| `rounds` | `28/05` requests in the data phase. |
+| `frames` / `bytes` | `28/06` messages and the file bytes they carried (the 6-byte chunk header and envelope excluded). |
+| `rate_kib_s` | `bytes` over `data_ms`, in binary kibibytes per second. It is a data-phase rate, not the old end-to-end connection average. |
+| `chunk_send_total_ms` / `chunk_send_max_ms` | Time inside the Rust `channel.send` await for every `28/06` frame: seal, framing, helper write result and stdio. This is the Rust-observed write cost, not the radio time. |
+| `gap_total_ms` / `gap_max_ms` / `gaps` | Sum and maximum of the tail from the last `28/06` completion of one round to the next `28/05`, plus the count of those intermediate tails. It includes receive, decode and dispatch, so it is **not** proof of watch processing time. |
+| `final_wait_ms` | Last `28/06` completion to the `28/07` receipt. The final wait is separate from the intermediate tails. `none` means the completion never arrived. |
+| `local_residual_ms` | `data_ms − chunk_send_total − gap_total − final_wait`: parse, chunk slicing, scheduling and the parts of dispatch outside the send await. It is labelled as a residual because it is measured by subtraction. |
+| `unit_size` / `req_bytes_min` / `req_bytes_max` | The consult's `unit_size` and the smallest/largest `28/05` request seen. These are observed per run; the Fit 4's historical 935-byte unit and 7,480-byte request are not assumed. |
+
+On the macOS helper the same switch also adds an optional `timing` object to a **successful**
+`write` result: `{"command_us":…,"fragment_us":…,"fragments":…}`. It is additive within helper
+protocol version 1; a client ignores unknown fields, and a helper that does not measure writes omits
+the object entirely (the simulator and an older helper are unchanged). When present, the client logs
+one transport summary at close:
+
+```
+helper write timing frames=… command_ms=… command_max_ms=… fragment_ms=… fragments=…
+```
+
+- `command_ms` is from the helper engine accepting the write to its completion, including its queue.
+- `fragment_ms` is from the first RFCOMM fragment submission to the last completion; `fragments` is
+  the count. That callback proves IOBluetooth accepted the fragments, not that the watch received
+  them over the air.
+- The helper summary is per helper process, which is per connection. Compare durations, never
+  absolute timestamps from the two processes.
+
+**What stays unmeasured.** The helper's stdin-arrival-to-dispatch wait has no timestamp (the
+mailbox stores lines only), and a write callback proves IOBluetooth accepted the fragments, not that
+the watch received them. The difference between `chunk_send_total_ms` and `command_ms` is one lump
+that contains Rust seal/framing, the stdio pipes and helper scheduling; the summary does not divide
+it further. The `gap_total_ms`/`final_wait_ms` tails include host receive and dispatch, so they do not
+isolate watch processing.
+
+**How to read it.** The measurements are layered, so the dominant bucket answers the next question:
+
+- `helper fragment_ms ≈ chunk_send_total_ms` and both dominate → RFCOMM fragment completion (watch
+  flow control or MTU fragmentation) is the limit.
+- `chunk_send_total_ms ≫ helper command_ms` → stdio/IPC, helper queueing or Rust seal/framing dominate.
+- `gap_total_ms`/`final_wait_ms` dominate → the watch's next-request wait dominates; this is still
+  measured at the host and includes receive/dispatch, so it does not isolate watch processing.
+- Large `local_residual_ms` → local parse/slicing/scheduling.
+
+Nothing here adds a command, a retry, a wait or a byte, and normal runs print nothing new. The
+2026-11-23 `17.8 KiB/s` connection average is an end-to-end baseline and is not comparable with
+`rate_kib_s`; the later 71.0 KB/s running average was observed after the event-driven helper removed
+the 20/50 ms polling and is not a phase measurement either. An offline run against the simulator
+validates this plumbing only: its numbers are not Bluetooth throughput.
+
+The live benchmark stays a separate, explicitly approved run with the same file the coordinator used;
+it is not part of the offline gate. Record the summary line and the helper line (when present) before
+deciding the next experiment.
+
 ### no_encrypt and speed
 
 `28/04` carries `09 no_encrypt`. The host holds it as `UploadParams::no_encrypt` (a boolean: tag
@@ -568,8 +646,9 @@ These are gaps in the sources, not guessed behaviour:
   check (`upload_problem` over `UploadCapabilities`), the cut-off diagnostics (`UploadStep`,
   `TransferProgress`, `UploadCutStatus`, `UploadProgress.connection`/`elapsed`, the per-connection
   `ConnectionTally`), the diagnostic `HUAWEI_FIT_UPLOAD_STALL_MS` idle
-  (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`) and the post-completion metadata wait
-  (`UPLOAD_METADATA_WAIT`, `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent`
+  (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`), the opt-in bounded timing summary
+  (`HUAWEI_FIT_UPLOAD_TIMING=1`, "Timing the remaining bottleneck") and the post-completion metadata
+  wait (`UPLOAD_METADATA_WAIT`, `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent`
   and `watch_file_name`).
 - `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
   music capabilities live, applies the shared check and prints step, bytes and KB/s.

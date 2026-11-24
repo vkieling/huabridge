@@ -6,7 +6,10 @@
 //!
 //! Flags: `--no-hello`, `--version <n>`, `--malformed-line`, `--fail-open`, `--crash-after-open`,
 //! `--close-after-open`, `--hang-open <ms>`, `--slow-data <ms>`, `--no-echo`, `--no-close-event`,
-//! `--permission-denied` and `--not-found`.
+//! `--permission-denied`, `--not-found` and `--write-timing <command_us>:<fragment_us>:<fragments>`.
+//!
+//! `--write-timing` models the opt-in metrics the macOS helper attaches to a successful `write`
+//! result; it exists so the client's parsing and aggregation are tested without a watch.
 //!
 //! `--hang-open` models an IOBluetooth open that completes late: the helper holds the `open` request
 //! while its channel is already connected, so a host that gave up on it must terminate the process
@@ -22,7 +25,7 @@ use std::time::Duration;
 use huawei_transport::swift_helper::protocol::{
     self, ClosedEvent, ClosedReason, DataEvent, DeviceInfo, ErrorCode, Event, HUAWEI_SERVICE_UUID,
     HelloEvent, HelperError, PROTOCOL_VERSION, Request, RequestKind, ResultEvent, ServiceInfo,
-    WireDeviceKind,
+    WireDeviceKind, WriteTiming,
 };
 
 const FAKE_ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
@@ -59,6 +62,7 @@ struct Flags {
     close_event: bool,
     permission_denied: bool,
     not_found: bool,
+    write_timing: Option<WriteTiming>,
 }
 
 impl Default for Flags {
@@ -76,6 +80,7 @@ impl Default for Flags {
             close_event: true,
             permission_denied: false,
             not_found: false,
+            write_timing: None,
         }
     }
 }
@@ -120,6 +125,29 @@ impl Flags {
                 "--no-close-event" => flags.close_event = false,
                 "--permission-denied" => flags.permission_denied = true,
                 "--not-found" => flags.not_found = true,
+                "--write-timing" => {
+                    let value = args.next().ok_or_else(|| {
+                        "--write-timing needs command_us:fragment_us:fragments".to_owned()
+                    })?;
+                    let (command, rest) = value.split_once(':').ok_or_else(|| {
+                        "--write-timing needs command_us:fragment_us:fragments".to_owned()
+                    })?;
+                    let (fragment, fragments) = rest.split_once(':').ok_or_else(|| {
+                        "--write-timing needs command_us:fragment_us:fragments".to_owned()
+                    })?;
+                    flags.write_timing =
+                        Some(WriteTiming {
+                            command_us: Some(command.parse().map_err(|_| {
+                                "--write-timing command_us is not a number".to_owned()
+                            })?),
+                            fragment_us: Some(fragment.parse().map_err(|_| {
+                                "--write-timing fragment_us is not a number".to_owned()
+                            })?),
+                            fragments: Some(fragments.parse().map_err(|_| {
+                                "--write-timing fragments is not a number".to_owned()
+                            })?),
+                        });
+                }
                 other => return Err(format!("unknown argument: {other}")),
             }
         }
@@ -232,7 +260,9 @@ impl FakeHelper {
                 if !self.open {
                     return self.fail(id, ErrorCode::NotOpen, "no channel is open");
                 }
-                self.emit(&Event::Result(ok_result(id)))?;
+                let mut result = ok_result(id);
+                result.timing = self.flags.write_timing;
+                self.emit(&Event::Result(result))?;
                 if !self.flags.echo {
                     return Ok(());
                 }
@@ -267,6 +297,7 @@ impl FakeHelper {
             devices: None,
             services: None,
             mtu: None,
+            timing: None,
         }))
     }
 
@@ -297,6 +328,7 @@ fn ok_result(id: u64) -> ResultEvent {
         devices: None,
         services: None,
         mtu: None,
+        timing: None,
     }
 }
 
