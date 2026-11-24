@@ -47,7 +47,8 @@ export interface DeviceSummary {
   firmware: string;
   /** Already masked for display, e.g. `FF:FF:FF:xx:xx:xx`. */
   addressMasked: string;
-  paired: boolean;
+  /** This Mac's saved pairing, including an explicit rejection by the watch. */
+  pairing: PairingStatus;
   lastSeen: IsoInstant | null;
 }
 

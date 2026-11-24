@@ -255,6 +255,46 @@ impl AppState {
         })
     }
 
+    /// A live-shaped state over a caller-owned directory, for tests that need to reopen it.
+    ///
+    /// The credential file and the store live under `directory`, so a second call is the same
+    /// machine after a relaunch. It never reads the user's real store or credential file.
+    #[cfg(test)]
+    pub(crate) fn for_test(directory: &std::path::Path) -> Self {
+        let now = time::now_iso();
+        let database = Database::open(directory.join("store.sqlite3")).expect("test store");
+        let credentials = FileCredentialStore::new(directory.join("credentials.json"));
+        Self {
+            inner: Mutex::new(Inner {
+                mode: Mode::Live,
+                demo: None,
+                database: Some(Arc::new(Mutex::new(database))),
+                live_credentials: Some(Arc::new(credentials)),
+                device_address: String::new(),
+                device_name: "No watch".to_owned(),
+                discovered_names: HashMap::new(),
+                connection: ConnectionSnapshot {
+                    phase: ConnectionPhase::Disconnected,
+                    device_id: None,
+                    device_name: "No watch".to_owned(),
+                    since: now,
+                    detail: "No watch selected".to_owned(),
+                    battery_percent: None,
+                    charging: false,
+                    pairing: PairingStatus::Unpaired,
+                    last_sync: None,
+                },
+                pairing: PairingStatus::Unpaired,
+                last_sync: None,
+                trace: VecDeque::new(),
+                trace_seq: 0,
+                active_operation: None,
+                battery: None,
+                charging: false,
+            }),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner
             .lock()
@@ -645,10 +685,15 @@ impl AppState {
 
     /// The locally saved pairing state for one watch.
     ///
-    /// This reads only this app's credential file. A device that macOS lists as Bluetooth-paired
-    /// is still [`PairingStatus::Unpaired`] until a Huawei bind completed.
+    /// This reads this app's credential file plus the rejection marker a previous sync, upload or
+    /// pair recorded. A device that macOS lists as Bluetooth-paired is still
+    /// [`PairingStatus::Unpaired`] until a Huawei bind completed, and a stored credential the watch
+    /// rejected is [`PairingStatus::Attention`] even though the slot is still present.
     #[must_use]
     pub fn pairing_for(&self, address: &str) -> PairingStatus {
+        if self.pairing_rejection(address).is_some() {
+            return PairingStatus::Attention;
+        }
         let (demo, credentials) = {
             let inner = self.lock();
             (inner.mode == Mode::Demo, inner.live_credentials.clone())
@@ -665,11 +710,47 @@ impl AppState {
             })
     }
 
+    /// The recorded rejection for one watch, if a sync, upload or pair saw one.
+    #[must_use]
+    pub fn pairing_rejection(&self, address: &str) -> Option<String> {
+        let cache = self.cache(address).ok()?;
+        cache
+            .pairing_rejection()
+            .map(|rejection| rejection.rejected_at)
+    }
+
+    /// Records that the watch rejected the saved pairing for `address`.
+    ///
+    /// The marker lives in the watch's cache directory, so the device list and the shell keep
+    /// reporting [`PairingStatus::Attention`] after a relaunch. It is cleared by a successful pair
+    /// or by any successful authenticated read or upload.
+    pub fn mark_credential_rejected(&self, address: &str) -> PairingStatus {
+        if let Ok(cache) = self.cache(address)
+            && let Err(error) = cache.record_pairing_rejection(&time::now_iso())
+        {
+            tracing::warn!(%error, "could not record the rejected pairing");
+        }
+        let mut inner = self.lock();
+        if inner.device_address.eq_ignore_ascii_case(address) {
+            inner.pairing = PairingStatus::Attention;
+            inner.connection.pairing = PairingStatus::Attention;
+        }
+        PairingStatus::Attention
+    }
+
+    /// Clears a recorded rejection after the watch accepted this Mac's credential again.
+    pub fn clear_credential_rejection(&self, address: &str) {
+        if let Ok(cache) = self.cache(address)
+            && let Err(error) = cache.clear_pairing_rejection()
+        {
+            tracing::warn!(%error, "could not clear the rejected pairing");
+        }
+    }
+
     /// The pairing state the device list may claim for one watch.
     ///
-    /// The list's boolean cannot express "needs attention", so the current watch's explicit
-    /// rejection wins over the still-present credential slot: reporting it as paired would directly
-    /// contradict the shell. Other watches fall back to their stored slot.
+    /// A recorded rejection is per address, so it already wins in [`pairing_for`]. The in-memory
+    /// state is kept as a fallback for an attempt that has not written its marker yet.
     #[must_use]
     pub fn pairing_for_listing(&self, address: &str) -> PairingStatus {
         let (current_address, current_pairing) = {
@@ -702,6 +783,15 @@ impl AppState {
         pairing
     }
 
+    /// Records that the watch accepted the stored credential again.
+    ///
+    /// A completed read or upload proves the saved pairing works, so a previous rejection marker is
+    /// wrong now. The slot state still decides between paired, pending and unpaired.
+    pub fn mark_credential_accepted(&self, address: &str) -> PairingStatus {
+        self.clear_credential_rejection(address);
+        self.refresh_pairing(address)
+    }
+
     /// The last finished sync stored for the current watch.
     #[must_use]
     pub fn last_sync(&self) -> Option<LastSyncStatus> {
@@ -723,8 +813,10 @@ impl AppState {
         self.set_last_sync(Some(last_sync_status(run)));
     }
 
-    /// Marks a successful pair: the credential is stored and the pairing link is closed.
+    /// Marks a successful pair: the credential is stored, any rejected marker is gone and the link
+    /// is closed.
     pub fn mark_paired_idle(&self, device_id: &str, device_name: &str) {
+        self.clear_credential_rejection(device_id);
         self.set_pairing(PairingStatus::Paired);
         self.set_connection(ConnectionSnapshot {
             phase: ConnectionPhase::Disconnected,
@@ -1176,6 +1268,95 @@ mod tests {
             state.pairing_for_listing("FF:FF:FF:00:00:01"),
             PairingStatus::Paired,
             "another demo watch is unaffected"
+        );
+    }
+
+    /// Writes a verified credential for `address`, as a completed pair would.
+    fn pair_in_file(directory: &std::path::Path, address: &str) {
+        FileCredentialStore::new(directory.join("credentials.json"))
+            .write(
+                CredentialSlot::PersistentAuthCredential,
+                Some(address),
+                b"verified",
+            )
+            .expect("verified credential");
+    }
+
+    #[test]
+    fn a_rejected_pairing_survives_a_relaunch_and_a_pair_clears_it() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let address = "AA:BB:CC:DD:EE:FF";
+        pair_in_file(directory.path(), address);
+
+        {
+            let state = AppState::for_test(directory.path());
+            assert_eq!(state.pairing_for(address), PairingStatus::Paired);
+            assert_eq!(
+                state.mark_credential_rejected(address),
+                PairingStatus::Attention
+            );
+            assert_eq!(
+                state.pairing_for_listing(address),
+                PairingStatus::Attention,
+                "the device list reports the rejection"
+            );
+
+            state.select_device(address, "Watch Fit 4");
+            assert_eq!(
+                state.connection().pairing,
+                PairingStatus::Attention,
+                "selecting the watch loads the persisted rejection"
+            );
+        }
+
+        let reopened = AppState::for_test(directory.path());
+        assert_eq!(
+            reopened.pairing_for(address),
+            PairingStatus::Attention,
+            "a fresh app state still knows the watch rejected the credential"
+        );
+
+        reopened.mark_paired_idle(address, "Watch Fit 4");
+        assert_eq!(reopened.pairing_for(address), PairingStatus::Paired);
+
+        let after_pair = AppState::for_test(directory.path());
+        assert_eq!(
+            after_pair.pairing_for(address),
+            PairingStatus::Paired,
+            "a successful pair removes the marker for good"
+        );
+    }
+
+    #[test]
+    fn a_successful_read_clears_only_its_own_rejection() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let rejected = "AA:BB:CC:DD:EE:FF";
+        let other = "11:22:33:44:55:66";
+        pair_in_file(directory.path(), rejected);
+        pair_in_file(directory.path(), other);
+
+        let state = AppState::for_test(directory.path());
+        state.mark_credential_rejected(rejected);
+
+        assert_eq!(
+            state.pairing_for(other),
+            PairingStatus::Paired,
+            "another watch keeps its own saved pairing"
+        );
+        assert_eq!(
+            state.pairing_for_listing(other),
+            PairingStatus::Paired,
+            "rejections are per address, not per app"
+        );
+
+        assert_eq!(
+            state.mark_credential_accepted(rejected),
+            PairingStatus::Paired
+        );
+        assert_eq!(
+            AppState::for_test(directory.path()).pairing_for(rejected),
+            PairingStatus::Paired,
+            "a successful read clears the marker for a relaunch too"
         );
     }
 

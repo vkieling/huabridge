@@ -1038,7 +1038,7 @@ const DEVICES: DeviceSummary[] = [
     model: "Watch Fit 4",
     firmware: "20.0.0.58",
     addressMasked: "AA:BB:CC:DD:EE:FF",
-    paired: true,
+    pairing: "paired",
     lastSeen: "2026-11-22T16:38:00+01:00",
   },
   {
@@ -1047,8 +1047,17 @@ const DEVICES: DeviceSummary[] = [
     model: "Watch Fit 4",
     firmware: "20.0.0.52",
     addressMasked: "11:22:33:44:55:66",
-    paired: false,
+    pairing: "unpaired",
     lastSeen: null,
+  },
+  {
+    id: "dev-fit4-03",
+    name: "Watch Fit 4 (re-paired with phone)",
+    model: "Watch Fit 4",
+    firmware: "20.0.0.58",
+    addressMasked: "22:33:44:55:66:77",
+    pairing: "attention",
+    lastSeen: "2026-11-19T08:10:00+01:00",
   },
 ];
 
@@ -1467,6 +1476,8 @@ export const mockSource: DataSource = {
       return outcome;
     }
     const name = DEVICES.find((device) => device.id === deviceId)?.name ?? "Watch Fit 4";
+    const device = DEVICES.find((entry) => entry.id === deviceId);
+    if (device) device.pairing = "paired";
     onProgress({ stage: "done", fraction: 1, title: "Paired", detail: `${name} is ready. The credential is stored on this Mac.` });
     return { ok: true, deviceName: name, message: null };
   },

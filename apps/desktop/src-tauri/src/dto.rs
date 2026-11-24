@@ -122,11 +122,12 @@ pub struct DeviceSummary {
     pub firmware: String,
     /// Already masked for display (`AA:BB:CC:xx:xx:xx`).
     pub address_masked: String,
-    /// Whether this app holds a saved, verified credential for the watch.
+    /// This Mac's saved pairing with the watch, including an explicit rejection.
     ///
-    /// macOS lists Bluetooth-paired watches only; `true` here additionally means a completed
-    /// Huawei bind, so the watch can actually be read.
-    pub paired: bool,
+    /// macOS lists Bluetooth-paired watches only; `paired` here additionally means a completed
+    /// Huawei bind. `attention` means the watch rejected that binding, so the credential is still
+    /// on disk but no longer accepted.
+    pub pairing: PairingStatus,
     /// Last successful command, ISO 8601.
     pub last_seen: Option<String>,
 }
