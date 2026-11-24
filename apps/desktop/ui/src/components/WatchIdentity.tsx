@@ -62,10 +62,10 @@ export function WatchIdentity({ link, now, sync }: WatchIdentityProps) {
   return (
     <div className="device-row" data-model={artwork.key}>
       <span className="device-thumb" title={artwork.label}>
-        <WatchArt model={artwork.key} />
+        <WatchArt model={artwork.key} size={35} />
       </span>
       <div className="device-copy">
-        <div className="device-name" title={name}>
+        <div className="device-name device-name-clamp" title={name}>
           {name}
         </div>
         <div className="device-meta" title={statusDetail}>

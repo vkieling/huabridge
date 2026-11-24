@@ -394,7 +394,7 @@ button {
 
 .device-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 10px;
   border-top: 1px solid var(--border);
@@ -403,7 +403,7 @@ button {
 .device-thumb {
   display: grid;
   place-items: center;
-  width: 30px;
+  width: 38px;
   flex: none;
   color: var(--muted);
 }
@@ -422,11 +422,20 @@ button {
   flex: 1;
 }
 
-.device-copy .device-name,
 .device-copy .device-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A long watch name wraps to two lines, then stops; the full name stays in the title. */
+.device-name-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .device-dot {
@@ -495,13 +504,6 @@ button {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.sidebar-note {
-  padding: 0 10px;
-  font-size: 11px;
-  color: var(--faint);
-  line-height: 1.4;
 }
 
 .work {

@@ -65,6 +65,22 @@ describe("WatchIdentity", () => {
     expect(markup).not.toContain("device-sync");
   });
 
+  it("clamps the name at two lines and keeps the full name in the title", () => {
+    const longName = "HUAWEI WATCH FIT 4-EXAMPLE WITH A VERY LONG SYNTHETIC NAME";
+    const markup = render(link({ deviceName: longName }));
+
+    expect(markup).toContain('class="device-name device-name-clamp"');
+    expect(markup).toContain(`title="${longName}"`);
+    // The clamp applies to the name only; the meta line keeps its single-line ellipsis.
+    expect(markup).toContain('class="device-meta"');
+  });
+
+  it("keeps the thumbnail crisp at its enlarged size", () => {
+    const markup = render(link());
+
+    expect(markup).toMatch(/<svg width="35" height="42"/);
+  });
+
   it("uses the theme's current color only", () => {
     const markup = render(link());
 
