@@ -228,4 +228,13 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     next area answered, so the counter reset instead of ending the run. The CLI's behaviour is
     unchanged. See
     [`../debugging.md`](../debugging.md), "Unreachable watch / Huawei Health holding the link".
+17. **A music delete attempt hit the same link timeout (2026-11-24).** A read-only `fetch music`
+    finished normally and reported three stored tracks, two of them this project's test artifacts (a
+    UUID-named upload and `sample-55s.mp3`), and one playlist that is not a test artifact. Less than
+    a minute later the first live `music delete` attempt (one music id, trace on) never reached
+    authentication: the trace ended at `helper request request="open"`, and the CLI printed
+    `transport timed out` after its 12 s deadline. No `huawei frame` line appeared in either
+    direction, so the watch received no frame and no `25/08` operation; the delete path stays
+    **NOT YET VERIFIED**. This is quirk 16's failure at the link stage on a different intent. No
+    desktop process was running during the attempt, nothing was retried and nothing was re-paired.
 

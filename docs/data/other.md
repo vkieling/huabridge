@@ -110,7 +110,14 @@ refused as unsupported. `25/08` is **not** queried during capability discovery â
 request for service `0x25` stays exactly Gadgetbridge's `02`, `04` and `0e` â€” so no additional
 command is sent on any connection. The delete path itself is **NOT YET VERIFIED** on the Fit 4:
 the request echo, success code, the effect on the watch's list and the on-watch Music app after a
-delete are all unobserved. No retry is attempted; a refusal stops the batch.
+delete are all unobserved. No retry is attempted; a refusal stops the batch. On 2026-11-24 the
+first live `music delete` attempt (one music id) stopped at link open with `transport timed out`
+and sent no frame at all, so none of it was observed; `fit4-observed.md` quirk 17 records that run.
+The CLI command and the desktop both call `huawei_session::music_manage::delete_music` on one
+`MusicManage`-intent session. The redacted wire trace prints only the transaction envelope's tags
+(`7c`, `7d`, `7e`), because the inner `25/08` payload is sealed; the operation code, playlist id and
+result code therefore come from the session's own debug line, and the acknowledged ids from the
+command's JSON.
 
 In the desktop app, music is one of the standard sync areas, so the top bar's `Sync now` and the
 first sync after pairing read it along with device, activity, sleep, workouts and files. Asking for
