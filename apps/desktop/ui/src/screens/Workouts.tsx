@@ -13,6 +13,7 @@ import { dataSource, errorMessage } from "../data";
 import { formatDate, formatDay, formatDistance, formatDuration, formatInt, formatPace, isoClock, isoDateOf } from "../data/format";
 import type { WorkoutSummary } from "../data/types";
 import { keys } from "../lib/keys";
+import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import {
   EmptyState,
   ErrorBlock,
@@ -73,6 +74,10 @@ export default function Workouts() {
   const workoutsSynced =
     workoutsStatus?.outcome === "ok" || (workoutsStatus?.lastOkAt ?? null) !== null;
   const workoutsNeverSynced = syncStatus.isSuccess && !workoutsSynced;
+  // A deselected area has never been read on purpose, not because the watch failed; the empty state
+  // must say so instead of asking for a sync that the saved selection leaves out again.
+  const [syncSelection] = useSyncSelection();
+  const workoutsIncluded = selectionIncludes(syncSelection, "workouts");
 
   const filtered = useMemo(() => {
     if (!workouts.data) return [];
@@ -142,7 +147,11 @@ export default function Workouts() {
         ) : all.length === 0 ? (
           workoutsNeverSynced ? (
             <EmptyState
-              title="Workouts have not been synced yet"
+              title={
+                workoutsIncluded
+                  ? "Workouts have not been synced yet"
+                  : "Workouts are not in your sync selection"
+              }
               action={
                 <button
                   type="button"
@@ -154,8 +163,9 @@ export default function Workouts() {
                 </button>
               }
             >
-              The watch records its sessions in a separate area from steps and sleep, and that area has
-              no successful read on this Mac yet. Sync workouts to list them here.
+              {workoutsIncluded
+                ? "The watch records its sessions in a separate area from steps and sleep, and that area has no successful read on this Mac yet. Sync workouts to list them here."
+                : "Your saved sync selection leaves out the workouts area, so it has never been read on this Mac. Sync workouts reads it once, or add Workouts in the top bar’s Sync now."}
             </EmptyState>
           ) : (
             <EmptyState

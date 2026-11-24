@@ -220,7 +220,7 @@ describe("Device capabilities", () => {
     expect(markup).toContain("Capabilities have not been read yet");
     expect(markup).toContain("Services have not been read yet");
     expect(markup).toContain("Not read yet. A sync reads the watch");
-    expect(markup).toMatch(/<button[^>]*>Sync the watch<\/button>/);
+    expect(markup).toMatch(/<button[^>]*>Sync the device area<\/button>/);
     expect(markup).not.toContain("0 services advertised");
     expect(markup).toContain("capabilities not read yet");
   });
@@ -228,7 +228,7 @@ describe("Device capabilities", () => {
   it("disables the sync action while the shell's sync is running", async () => {
     const markup = await render({ capabilitiesError: NOT_READ, busy: true });
 
-    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Sync the watch<\/button>/);
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Sync the device area<\/button>/);
   });
 
   it("keeps a real read failure an error with a retry", async () => {

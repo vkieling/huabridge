@@ -277,7 +277,7 @@ describe("Music screen", () => {
     const markup = render(empty, []);
 
     expect(markup).toContain("Music has not been read");
-    expect(markup).toContain("Sync now reads the capabilities");
+    expect(markup).toContain("including music when Music is selected");
     expect(markup).not.toContain('aria-label="Refresh music"');
     expect(markup).not.toContain("Refresh music");
     expect(markup).not.toContain("No tracks on the watch");
@@ -350,7 +350,7 @@ describe("Music screen", () => {
     expect(markup).toContain("does not advertise music storage");
     expect(markup).toContain("Repeating Sync now will not change that");
     expect(markup).not.toContain("Music has not been read");
-    expect(markup).not.toContain("Sync now reads the capabilities");
+    expect(markup).not.toContain("including music when Music is selected");
     expect(markup).not.toContain('aria-label="Refresh music"');
   });
 

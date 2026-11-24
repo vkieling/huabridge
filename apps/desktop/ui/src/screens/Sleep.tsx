@@ -24,6 +24,7 @@ import {
 } from "../data/format";
 import type { SleepNight } from "../data/types";
 import { keys } from "../lib/keys";
+import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import { Hypnogram } from "../components/charts/Hypnogram";
 import {
   EmptyState,
@@ -50,6 +51,10 @@ export default function Sleep() {
   const filesNeverSynced =
     syncStatus.isSuccess &&
     (filesStatus === undefined || (!filesUnsupported && filesStatus.lastOkAt === null));
+  // Excluded on purpose is not the same as never reached: the prompt below must not imply that the
+  // ordinary Sync now would read files when the saved selection leaves it out.
+  const [syncSelection] = useSyncSelection();
+  const filesIncluded = selectionIncludes(syncSelection, "files");
   const today = isoDateOf(dataSource.now());
   const latest = nights.data?.[0]?.date;
   const latestNight = nights.data?.[0];
@@ -86,7 +91,9 @@ export default function Sleep() {
           footer={
             recordedNights > 0 && filesNeverSynced ? (
               <span>
-                Detailed nights come from the watch&rsquo;s files area, which has not been synced.{" "}
+                {filesIncluded
+                  ? "Detailed nights come from the watch’s files area, which has not been synced."
+                  : "Detailed nights come from the watch’s files area, which is not in your sync selection."}{" "}
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -106,7 +113,11 @@ export default function Sleep() {
           ) : recordedNights === 0 ? (
             filesNeverSynced ? (
               <EmptyState
-                title="No sleep records yet"
+                title={
+                  filesIncluded
+                    ? "No sleep records yet"
+                    : "Detailed sleep is not in your sync selection"
+                }
                 action={
                   <button
                     type="button"
@@ -118,8 +129,9 @@ export default function Sleep() {
                   </button>
                 }
               >
-                The watch&rsquo;s detailed nights, including score and stages, come from its files area
-                (the TruSleep dictionary). Sync files to read them.
+                {filesIncluded
+                  ? "The watch’s detailed nights, including score and stages, come from its files area (the TruSleep dictionary). Sync files to read them."
+                  : "Your saved sync selection leaves out the files area, so the detailed nights from the TruSleep dictionary have never been read on this Mac. Sync files reads them once, or add Files in the top bar’s Sync now."}
               </EmptyState>
             ) : (
               <EmptyState
