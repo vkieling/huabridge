@@ -80,9 +80,9 @@ the same one-connection rule and the same confirmation contract.
   is disabled and Add music's controls wait while it is set.
 
 `?mock=normal` supports the whole flow against its in-memory library. Live behaviour is **NOT YET
-VERIFIED** on the Fit 4: the watch must advertise `25/08`, which the capability query now asks for,
-and the success code and the on-watch result are unobserved (`docs/data/other.md`, "Music
-operations").
+VERIFIED** on the Fit 4: availability follows `25/04` like Gadgetbridge's music-management screen,
+and the request echo, success code and on-watch result are unobserved (`docs/data/other.md`,
+"Music operations").
 
 ## Source registry and states
 

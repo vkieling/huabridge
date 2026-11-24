@@ -20,10 +20,11 @@ service that has a known command table and tolerates a service the watch does no
 
 `0x7f` in a response is the unified error/result code; `0x000186A0` (100000) is OK.
 
-The command list for service `0x25` appends `0x08` (`MusicOperation`) after Gadgetbridge's
-`02`, `04` and `0e`, so the watch can advertise the delete command the Music screen gates on.
-Appending keeps every existing bit position unchanged; the Fit 4's answer to the extra bit is not
-verified (`docs/data/other.md`, "Music operations").
+Service `0x25` asks only for `02`, `04` and `0e`, exactly like Gadgetbridge; `0x08`
+(`MusicOperation`) is never queried. Music delete therefore follows the same availability rule as
+Gadgetbridge's music-management screen: `25/04` is advertised
+(`HuaweiState.supportsMusicUploading()` = `supportsCommandForService(0x25, 0x04)`) and the music
+info parameters were read (`HuaweiCoordinator`); see `docs/data/other.md`, "Music operations".
 
 ## 3. Expanded capabilities — `01/37`
 

@@ -13,10 +13,14 @@
 //! session, and the first refusal stops the rest. Nothing is retried automatically.
 //!
 //! The watch's success code is `0x000186A0`, which `HuaweiMusicManager.onMusicOperationResponse`
-//! compares before it updates the local list (`GBDeviceMusicUpdate`). The operation command is
-//! capability-gated: the caller's session must advertise `25/08`, because a watch that does not
-//! answer the command cannot report a failure either. See `docs/data/other.md`, "Music
-//! operations"; the live Fit 4 has **not** been verified for this path.
+//! compares before it updates the local list (`GBDeviceMusicUpdate`). Availability follows the
+//! `25/04` music capability exactly as Gadgetbridge's music-management screen does:
+//! `HuaweiState.supportsMusicUploading()` is `supportsCommandForService(0x25, 0x04)`, and the
+//! coordinator exposes management after the music info parameters were read
+//! (`HuaweiCoordinator`). The desktop already has a music snapshot for the second half, so a watch
+//! without `25/04` is refused as unsupported. Discovery never asks for `25/08`, so the `01/03`
+//! request stays byte-identical to Gadgetbridge's. See `docs/data/other.md`, "Music operations";
+//! the live Fit 4 has **not** been verified for this path.
 
 use std::time::Duration;
 
@@ -84,12 +88,14 @@ impl MusicDeleteOutcome {
 /// A music delete that did not finish.
 #[derive(Debug, Error)]
 pub enum MusicManageError {
-    /// The watch's capability map does not advertise `25/08`.
+    /// The watch's capability map does not advertise `25/04` music storage.
     ///
-    /// A watch that does not answer the command cannot be asked to delete anything; the music
-    /// upload gate is a different command (`25/04`), so a watch can accept uploads and refuse
-    /// this. The live Fit 4's answer is not verified (`docs/data/other.md`).
-    #[error("This watch does not advertise music operations (25/08), so nothing was deleted.")]
+    /// Gadgetbridge gates its whole music-management screen on
+    /// `HuaweiState.supportsMusicUploading()` = `supportsCommandForService(0x25, 0x04)`, together
+    /// with the music info parameters having been read (`HuaweiCoordinator`). The desktop's cached
+    /// music snapshot is the second half; this check is the first. Discovery never queries
+    /// `25/08`, so a watch cannot advertise it there.
+    #[error("This watch does not advertise music storage (25/04), so nothing was deleted.")]
     Unsupported,
     /// No rows were selected.
     #[error("Nothing was selected to delete.")]
@@ -147,7 +153,7 @@ impl MusicManageError {
 ///
 /// # Errors
 ///
-/// [`MusicManageError::Unsupported`] when the capability map lacks `25/08`,
+/// [`MusicManageError::Unsupported`] when the capability map lacks `25/04`,
 /// [`MusicManageError::NothingSelected`] for an empty selection,
 /// [`MusicManageError::InvalidSelection`] for a reserved playlist id, and the channel, codec and
 /// watch-refusal variants.
@@ -161,7 +167,7 @@ pub async fn delete_music(
     if !session
         .capabilities()
         .capabilities
-        .supports_command(music::SERVICE, music::OPERATION)
+        .supports_command(music::SERVICE, music::INFO)
     {
         return Err(MusicManageError::Unsupported);
     }

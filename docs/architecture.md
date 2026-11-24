@@ -151,7 +151,8 @@ watchface/app/`2C` file upload and live-measurement commands are on a deny-list 
 are refused for every intent. `UploadMusic` allows exactly the
 `28/02`–`28/08` music file transfer and the `25/09` metadata exchange
 (`docs/data/music-upload.md`); `MusicManage` allows exactly `25/08` in both directions and
-nothing else (`docs/data/other.md`, "Music operations"), so a delete cannot read, upload or touch
+nothing else (`docs/data/other.md`, "Music operations"), and is offered only when the watch
+advertises `25/04`, like Gadgetbridge's music-management screen. It cannot read, upload or touch
 another service. Both write intents never bind (no stored credential means `CredentialRequired`),
 and no `Fetch` intent can send their commands. `Diagnose` allows nothing because it never opens
 RFCOMM. Every outgoing command in the session and the CLI passes through `is_allowed` before it

@@ -319,8 +319,8 @@ async fn an_unknown_id_is_refused_and_the_run_stops() {
 }
 
 #[tokio::test]
-async fn a_watch_without_the_operation_command_is_unsupported_before_anything_is_sent() {
-    // The unknown-model scenario drops service 0x25 entirely.
+async fn a_watch_without_music_storage_is_unsupported_before_anything_is_sent() {
+    // The unknown-model scenario drops service 0x25 entirely, so it cannot advertise 25/04 either.
     let mut config = SimConfig::for_scenario(Scenario::UnknownModel).with_music_library(library());
     config.intent = Some(huawei_proto::policy::Intent::MusicManage);
     let store = store_with_verified();
@@ -334,6 +334,13 @@ async fn a_watch_without_the_operation_command_is_unsupported_before_anything_is
     )
     .await
     .expect("authenticated session");
+    assert!(
+        !session
+            .capabilities()
+            .capabilities
+            .supports_command(0x25, 0x04),
+        "the gate is the missing 25/04 music capability"
+    );
 
     let error = delete_music(
         &mut session,
@@ -343,7 +350,7 @@ async fn a_watch_without_the_operation_command_is_unsupported_before_anything_is
         },
     )
     .await
-    .expect_err("no 25/08");
+    .expect_err("no 25/04");
     session.close().await;
     assert!(matches!(error, MusicManageError::Unsupported));
     assert!(
@@ -408,7 +415,7 @@ async fn a_read_only_intent_cannot_send_the_operation() {
     .await
     .expect("authenticated read session");
 
-    // The capability map still advertises 25/08, so the refusal comes from the policy channel.
+    // The capability map still advertises 25/04, so the refusal comes from the policy channel.
     let error = delete_music(
         &mut session,
         &DeleteMusicRequest {

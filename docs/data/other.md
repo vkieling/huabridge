@@ -102,16 +102,15 @@ Only All-songs deletion is offered: the reader never fetches playlist membership
 screen cannot show which songs a non-zero playlist contains. Deleting a playlist keeps its songs,
 which is what Gadgetbridge's operation `1` and its local update do.
 
-The command is capability-gated on the music service advertising `25/08`
-(`capabilities.supports_command(0x25, 0x08)`), and refused as unsupported otherwise. Gadgetbridge's
-2024 `commandsPerService` table asks the watch only about `25/02`, `25/04` and `25/0e`, which is why
-this port appends `25/08` to the `01/03` query for service `0x25`
-(`codec::capabilities::known_commands`); appending leaves the existing bitmap positions unchanged.
-**The Fit 4's answer to that extra query bit has not been verified.** Until a live trace shows it,
-treat live delete as unavailable; the simulator advertises it so demo mode and tests work. The
-delete path itself is also **NOT YET VERIFIED** on the Fit 4: the success code, the effect on the
-watch's list and the on-watch Music app after a delete are all unobserved. No retry is attempted; a
-refusal stops the batch.
+Availability follows the same rule as Gadgetbridge's music-management screen: the music service
+must advertise `25/04` (`HuaweiState.supportsMusicUploading()` =
+`supportsCommandForService(0x25, 0x04)`) and the music info parameters must have been read
+(`HuaweiCoordinator`); the desktop's cached music snapshot is that second half. Anything else is
+refused as unsupported. `25/08` is **not** queried during capability discovery — the `01/03`
+request for service `0x25` stays exactly Gadgetbridge's `02`, `04` and `0e` — so no additional
+command is sent on any connection. The delete path itself is **NOT YET VERIFIED** on the Fit 4:
+the request echo, success code, the effect on the watch's list and the on-watch Music app after a
+delete are all unobserved. No retry is attempted; a refusal stops the batch.
 
 In the desktop app, music is one of the standard sync areas, so the top bar's `Sync now` and the
 first sync after pairing read it along with device, activity, sleep, workouts and files. Asking for
