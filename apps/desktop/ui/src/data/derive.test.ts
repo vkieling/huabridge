@@ -9,6 +9,8 @@ import {
   aggregateMetric,
   buildSplits,
   buildZones,
+  dayHasRecords,
+  metricWindow,
   stageLabel,
   stageTotals,
   summarizeConsistency,
@@ -25,6 +27,9 @@ function day(date: string, steps: number, overrides: Partial<DayMetric> = {}): D
     steps,
     kcal: Math.round(steps * 0.04),
     distanceMeters: Math.round(steps * 0.72),
+    stepsRecorded: true,
+    kcalRecorded: true,
+    distanceRecorded: true,
     heartRateAvg: 74,
     restingHeartRate: 54,
     stressAvg: 28,
@@ -132,6 +137,62 @@ describe("aggregateMetric", () => {
     const series = aggregateMetric(days, "steps", "month");
     const mean = days.slice(-30).reduce((sum, entry) => sum + entry.steps, 0) / 30;
     expect(series.baseline).toBe(Math.round(mean));
+  });
+});
+
+describe("metricWindow", () => {
+  it("anchors the window to the selected day even when the store has no row for it", () => {
+    const days = [
+      day("2026-11-18", 4_000),
+      // A recorded zero has its own steps flag; heart rate alone must not imply steps.
+      day("2026-11-20", 0, { heartRateAvg: 58, stepsRecorded: true }),
+      day("2026-11-21", 0, { heartRateAvg: 58, stepsRecorded: false }),
+    ];
+
+    const window = metricWindow(days, "steps", "2026-11-22", 7);
+
+    expect(window).toHaveLength(7);
+    expect(window[0]).toEqual({ date: "2026-11-16", value: null });
+    expect(window[2]).toEqual({ date: "2026-11-18", value: 4_000 });
+    // A present row with steps recorded is a measured zero.
+    expect(window[4]).toEqual({ date: "2026-11-20", value: 0 });
+    // A zero without the steps flag stays a gap even though heart rate was recorded.
+    expect(window[5]).toEqual({ date: "2026-11-21", value: null });
+    expect(window[6]).toEqual({ date: "2026-11-22", value: null });
+  });
+
+  it("walks the window across a DST change as calendar days", () => {
+    const window = metricWindow([day("2026-03-29", 1_234)], "steps", "2026-03-31", 4);
+
+    expect(window.map((point) => point.date)).toEqual([
+      "2026-03-28",
+      "2026-03-29",
+      "2026-03-30",
+      "2026-03-31",
+    ]);
+  });
+
+  it("treats the store's zero-filled placeholder as a gap, not a measured zero", () => {
+    const placeholder = day("2026-11-21", 0, {
+      kcal: 0,
+      distanceMeters: 0,
+      stepsRecorded: false,
+      kcalRecorded: false,
+      distanceRecorded: false,
+      heartRateAvg: null,
+      restingHeartRate: null,
+      stressAvg: null,
+      spo2Avg: null,
+      sleepScore: null,
+    });
+
+    expect(dayHasRecords(placeholder)).toBe(false);
+    expect(metricWindow([placeholder], "steps", "2026-11-22", 2)[0]).toEqual({
+      date: "2026-11-21",
+      value: null,
+    });
+    // A night-only row is still a reading for its own metric.
+    expect(dayHasRecords({ ...placeholder, sleepScore: 81 })).toBe(true);
   });
 });
 

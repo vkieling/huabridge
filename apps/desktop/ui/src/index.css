@@ -2433,10 +2433,6 @@ select.input {
   gap: 10px;
 }
 
-.dayband-panel {
-  grid-row: 1 / span 2;
-}
-
 .dayband-legend {
   display: flex;
   align-items: center;
@@ -2505,6 +2501,65 @@ select.input {
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------- today */
+
+/* The day chart is the main block; sleep and the seven-day chart share the right column, and
+   workouts sit directly below the day chart. The DOM order is the narrow-screen reading order
+   (chart, sleep, workouts, week), so the one-column stack is logical without reordering markup. */
+.today-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-areas:
+    "main sleep"
+    "main week"
+    "workouts workouts";
+  gap: var(--gap);
+  align-items: start;
+}
+
+.today-main {
+  grid-area: main;
+  align-self: stretch;
+}
+
+.today-sleep {
+  grid-area: sleep;
+}
+
+.today-workouts {
+  grid-area: workouts;
+}
+
+.today-week {
+  grid-area: week;
+}
+
+.today-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.today-date-field .input {
+  height: 28px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-toolbar-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.today-date-notice {
+  margin-bottom: 16px;
 }
 
 /* ------------------------------------------------------------------ settings */
@@ -3044,6 +3099,15 @@ select.input {
   .cols-1-3 {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .today-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "sleep"
+      "workouts"
+      "week";
+  }
 }
 
 @media (max-width: 960px) {
@@ -3182,6 +3246,14 @@ select.input {
     font-size: 23px;
   }
 
+  .today-toolbar {
+    gap: 6px;
+  }
+
+  .today-toolbar-note {
+    display: none;
+  }
+
   .page-header {
     flex-direction: column;
     gap: 12px;
@@ -3206,10 +3278,6 @@ select.input {
 
   .panel-foot {
     padding: 0 14px 16px;
-  }
-
-  .dayband-panel {
-    grid-row: auto;
   }
 
   .table th,

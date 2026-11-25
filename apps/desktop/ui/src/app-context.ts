@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 
 import type { AreaId } from "./data/types";
+import type { DataScope } from "./lib/data-scope";
 import { STANDARD_SYNC_AREAS } from "./lib/sync-selection";
 
 /** Options for a shell-started sync. */
@@ -16,6 +17,11 @@ export interface OpenSyncOptions {
 
 /** Actions and shared state the shell owns but a screen's controls may need. */
 export interface AppActions {
+  /**
+   * The watch and store this screen's reads belong to. The shell sets it from the connection and
+   * the demo switch; an isolated screen test may omit it and reads stay in the unscoped key space.
+   */
+  scope?: DataScope;
   /**
    * Starts one sync. Without areas it uses the saved selection; an explicit list wins. A
    * `background` run keeps the dialog closed, but shares the one-operation lock, progress events,

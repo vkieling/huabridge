@@ -91,6 +91,9 @@ struct DayAgg {
     steps: i64,
     kcal: i64,
     distance_meters: i64,
+    steps_recorded: bool,
+    kcal_recorded: bool,
+    distance_recorded: bool,
     active_minutes: i64,
     heart_min: Option<i64>,
     heart_max: Option<i64>,
@@ -101,7 +104,14 @@ struct DayAgg {
     spo2_latest: Option<i64>,
 }
 
-fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> CommandResult<DayAgg> {
+fn day_aggregate(
+    database: &Database,
+    device: &str,
+    day: &str,
+    start: i64,
+    end: i64,
+) -> CommandResult<DayAgg> {
+    let totals = database.daily_totals(device, day)?;
     let steps = points(database, device, Metric::Steps, start, end)?;
     let calories = points(database, device, Metric::Calories, start, end)?;
     let distance = points(database, device, Metric::DistanceMeters, start, end)?;
@@ -121,12 +131,33 @@ fn day_aggregate(database: &Database, device: &str, start: i64, end: i64) -> Com
         .filter(|point| (1.0..=100.0).contains(&point.value))
         .collect();
 
+    // The `07/03` totals row is the watch's own day summary and wins over the per-minute sums, as
+    // the store's `day_summary` already does. Its presence also records all three sums, including
+    // a legitimate all-zero day. Without it, each metric is recorded only when its own points
+    // exist; another metric's rows never make this one recorded.
+    let steps_recorded = totals.is_some() || !steps.is_empty();
+    let kcal_recorded = totals.is_some() || !calories.is_empty();
+    let distance_recorded = totals.is_some() || !distance.is_empty();
+    let active_minutes =
+        i64::try_from(steps.iter().filter(|point| point.value > 0.0).count()).unwrap_or(i64::MAX);
+    let (steps, kcal, distance_meters) = totals.map_or_else(
+        || {
+            (
+                rounded(steps.iter().map(|point| point.value).sum()),
+                rounded(calories.iter().map(|point| point.value).sum()),
+                rounded(distance.iter().map(|point| point.value).sum()),
+            )
+        },
+        |totals| (totals.steps, totals.calories, totals.distance_meters),
+    );
     let aggregate = DayAgg {
-        steps: rounded(steps.iter().map(|point| point.value).sum()),
-        kcal: rounded(calories.iter().map(|point| point.value).sum()),
-        distance_meters: rounded(distance.iter().map(|point| point.value).sum()),
-        active_minutes: i64::try_from(steps.iter().filter(|point| point.value > 0.0).count())
-            .unwrap_or(i64::MAX),
+        steps,
+        kcal,
+        distance_meters,
+        steps_recorded,
+        kcal_recorded,
+        distance_recorded,
+        active_minutes,
         heart_min: heart.iter().map(|point| rounded(point.value)).min(),
         heart_max: heart.iter().map(|point| rounded(point.value)).max(),
         heart_avg: weighted(&heart),
@@ -153,7 +184,7 @@ pub fn day_summary(
 ) -> CommandResult<DaySummary> {
     let (start, end) = time::day_bounds(day).map_err(CommandError::BadDate)?;
     ensure_durable_documents(database, cache, device)?;
-    let aggregate = day_aggregate(database, device, start, end)?;
+    let aggregate = day_aggregate(database, device, day, start, end)?;
     let stress_entries = stress_entries(database, device, start, end)?;
     let today = time::local_date(time::now_utc().timestamp());
     let is_today = day == today;
@@ -285,6 +316,9 @@ pub fn day_summary(
         steps_goal: 10_000,
         kcal: aggregate.kcal,
         distance_meters: aggregate.distance_meters,
+        steps_recorded: aggregate.steps_recorded,
+        kcal_recorded: aggregate.kcal_recorded,
+        distance_recorded: aggregate.distance_recorded,
         active_minutes: aggregate.active_minutes,
         heart_rate: DayHeartRate {
             min: aggregate.heart_min,
@@ -326,7 +360,7 @@ pub fn daily_metrics(
     let mut metrics = Vec::with_capacity(days.len());
     for day in days {
         let (start, end) = time::day_bounds(&day).map_err(CommandError::BadDate)?;
-        let aggregate = day_aggregate(database, device, start, end)?;
+        let aggregate = day_aggregate(database, device, &day, start, end)?;
         let stress = day_stress(&stress_entries(database, device, start, end)?, start, end);
         let score = night_for(database, cache, device, &day)?.and_then(|night| night.score);
         metrics.push(DayMetric {
@@ -334,6 +368,9 @@ pub fn daily_metrics(
             steps: aggregate.steps,
             kcal: aggregate.kcal,
             distance_meters: aggregate.distance_meters,
+            steps_recorded: aggregate.steps_recorded,
+            kcal_recorded: aggregate.kcal_recorded,
+            distance_recorded: aggregate.distance_recorded,
             heart_rate_avg: aggregate.heart_avg,
             resting_heart_rate: aggregate.resting_avg,
             stress_avg: stress.map(|stress| stress.avg as f64),
@@ -2250,7 +2287,7 @@ mod tests {
         );
     }
 
-    use huawei_proto::codec::activity::{StepRecord, StepSample};
+    use huawei_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
 
     /// One stored day: date, heart rate, resting heart rate, SpO₂ (each `None` when absent).
     type StoredDay = (&'static str, Option<u8>, Option<u8>, Option<u8>);
@@ -2281,6 +2318,128 @@ mod tests {
                 .expect("store activity");
         }
         (directory, database, cache)
+    }
+
+    fn empty_store() -> (tempfile::TempDir, Database, AreaCache) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database =
+            Database::open(directory.path().join("store.sqlite3")).expect("open database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        (directory, database, cache)
+    }
+
+    #[test]
+    fn a_recorded_zero_is_not_missing_activity() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-20";
+        let (start, _) = time::day_bounds(day).expect("day bounds");
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: start,
+                    samples: vec![StepSample {
+                        t: start,
+                        steps: Some(0),
+                        kcal: Some(Kcal::from_millicalories(0)),
+                        metres: Some(0),
+                        ..StepSample::default()
+                    }],
+                }],
+            )
+            .expect("store zero activity");
+
+        let summary = day_summary(&database, &cache, DEVICE, day).expect("zero day");
+        assert_eq!(summary.steps, 0);
+        assert!(summary.steps_recorded, "a zero step row is a measurement");
+        assert!(summary.kcal_recorded);
+        assert!(summary.distance_recorded);
+
+        let metrics = daily_metrics(&database, &cache, DEVICE, day, day).expect("zero metrics");
+        assert_eq!(metrics[0].steps, 0);
+        assert!(metrics[0].steps_recorded);
+        assert!(metrics[0].kcal_recorded);
+        assert!(metrics[0].distance_recorded);
+    }
+
+    #[test]
+    fn a_missing_day_has_no_recorded_activity() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-21";
+        let summary = day_summary(&database, &cache, DEVICE, day).expect("empty day");
+        assert_eq!(summary.steps, 0);
+        assert!(!summary.steps_recorded);
+        assert!(!summary.kcal_recorded);
+        assert!(!summary.distance_recorded);
+
+        let metrics = daily_metrics(&database, &cache, DEVICE, day, day).expect("empty metrics");
+        assert!(!metrics[0].steps_recorded);
+        assert!(!metrics[0].kcal_recorded);
+        assert!(!metrics[0].distance_recorded);
+    }
+
+    #[test]
+    fn a_metric_is_recorded_from_its_own_rows_only() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-22";
+        let (start, _) = time::day_bounds(day).expect("day bounds");
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: start,
+                    samples: vec![StepSample {
+                        t: start,
+                        steps: Some(7),
+                        ..StepSample::default()
+                    }],
+                }],
+            )
+            .expect("store partial activity");
+
+        let summary = day_summary(&database, &cache, DEVICE, day).expect("partial day");
+        assert_eq!(summary.steps, 7);
+        assert!(summary.steps_recorded);
+        assert!(
+            !summary.kcal_recorded,
+            "steps must not imply that kilocalories were recorded"
+        );
+        assert!(!summary.distance_recorded);
+    }
+
+    #[test]
+    fn a_daily_totals_row_records_all_three_sums() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-23";
+        database
+            .upsert_daily_totals(
+                DEVICE,
+                day,
+                &DailyTotals {
+                    steps: 1_234,
+                    calories: 210,
+                    distance_meters: 3_100,
+                },
+            )
+            .expect("store totals");
+
+        let summary = day_summary(&database, &cache, DEVICE, day).expect("totals day");
+        assert_eq!(summary.steps, 1_234);
+        assert_eq!(summary.kcal, 210);
+        assert_eq!(summary.distance_meters, 3_100);
+        assert!(summary.steps_recorded);
+        assert!(summary.kcal_recorded);
+        assert!(summary.distance_recorded);
+
+        let metrics = daily_metrics(&database, &cache, DEVICE, day, day).expect("totals metrics");
+        assert_eq!(metrics[0].steps, 1_234);
+        assert_eq!(metrics[0].kcal, 210);
+        assert_eq!(metrics[0].distance_meters, 3_100);
+        assert!(metrics[0].steps_recorded);
+        assert!(metrics[0].kcal_recorded);
+        assert!(metrics[0].distance_recorded);
     }
 
     #[test]
