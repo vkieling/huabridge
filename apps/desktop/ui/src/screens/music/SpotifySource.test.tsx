@@ -83,6 +83,7 @@ function track(overrides: Partial<SpotifyTrack> = {}): SpotifyTrack {
     },
     durationMismatch: false,
     inLibrary: false,
+    imageUrl: null,
     ...overrides,
   };
 }
@@ -308,6 +309,38 @@ describe("Spotify track list", () => {
       markup.indexOf('data-testid="spotify-track-demoSpotifyTrack000003"'),
     );
     expect(noMatchRow).toContain('disabled=""');
+  });
+
+  it("renders the Spotify cover and falls back to the Spotify icon", () => {
+    const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
+    const result: SpotifyResolveResult = {
+      ...RESOLVED,
+      items: [
+        track({ imageUrl: cover }),
+        track({ spotifyId: "demoSpotifyTrack000009", imageUrl: null }),
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <TrackSection
+          result={result}
+          library={LIBRARY}
+          selectedIds={[]}
+          onToggle={() => {}}
+          onToggleAll={() => {}}
+          onDownload={() => {}}
+          downloadRunning={false}
+          downloadBlockedReason={null}
+          unsupported={false}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(markup).toContain(`src="${cover}"`);
+    expect(markup).toContain('loading="lazy"');
+    expect(markup.toLowerCase()).toContain('referrerpolicy="no-referrer"');
+    expect(markup).toContain('alt=""');
+    expect(markup).toContain('data-icon="spotify"');
   });
 });
 

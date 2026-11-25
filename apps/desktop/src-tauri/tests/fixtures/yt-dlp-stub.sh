@@ -81,7 +81,7 @@ if [ "$is_json" = "1" ] && [ "$is_playlist" = "1" ]; then
             ;;
         *PLunavailable*)
             cat <<'JSON'
-{"_type":"playlist","id":"PLunavailable000000000000000","title":"Mixed Playlist","channel":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel"},{"_type":"url","id":"demoGone001","title":"Gone Video","duration":100,"is_unavailable":true},{"_type":"url","id":"demoPriv001","title":"Private Video","availability":"private"},{"_type":"url","id":"demoTrack01","title":"A Duplicate","duration":1},{"id":null,"title":"No id at all","is_unavailable":true},{"_type":"url","id":"demoNoMeta1","title":"No Duration"}]}
+{"_type":"playlist","id":"PLunavailable000000000000000","title":"Mixed Playlist","channel":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel","thumbnails":[{"url":"https://i.ytimg.com/vi/demoTrack01/default.jpg","width":120,"height":90},{"url":"https://i.ytimg.com/vi/demoTrack01/hqdefault.jpg","width":480,"height":360}]},{"_type":"url","id":"demoGone001","title":"Gone Video","duration":100,"is_unavailable":true,"thumbnail":"http://i.ytimg.com/vi/demoGone001/default.jpg"},{"_type":"url","id":"demoPriv001","title":"Private Video","availability":"private","thumbnail":"https://i.ytimg.com.evil.example/vi/demoPriv001/default.jpg"},{"_type":"url","id":"demoTrack01","title":"A Duplicate","duration":1},{"id":null,"title":"No id at all","is_unavailable":true},{"_type":"url","id":"demoNoMeta1","title":"No Duration","thumbnail":"https://i9.ytimg.com/vi/demoNoMeta1/default.jpg"}]}
 JSON
             exit 0
             ;;
@@ -93,7 +93,7 @@ JSON
             ;;
         *)
             cat <<'JSON'
-{"_type":"playlist","id":"PLdemoPlaylist00000000000000000001","title":"Example Playlist","uploader":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel"},{"_type":"url","id":"demoTrack02","title":"Example Session Two","duration":187,"uploader":"Demo Channel"},{"_type":"url","id":"demoTrack03","title":"Example Session Three","duration":245,"uploader":"Demo Channel"}]}
+{"_type":"playlist","id":"PLdemoPlaylist00000000000000000001","title":"Example Playlist","uploader":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel","thumbnails":[{"url":"https://i.ytimg.com/vi/demoTrack01/default.jpg","width":120,"height":90},{"url":"https://i.ytimg.com/vi/demoTrack01/hqdefault.jpg","width":480,"height":360}]},{"_type":"url","id":"demoTrack02","title":"Example Session Two","duration":187,"uploader":"Demo Channel","thumbnail":"https://i.ytimg.com/vi/demoTrack02/mqdefault.jpg"},{"_type":"url","id":"demoTrack03","title":"Example Session Three","duration":245,"uploader":"Demo Channel"}]}
 JSON
             exit 0
             ;;
@@ -116,8 +116,8 @@ if [ "$is_json" = "1" ]; then
         demoCancel1) title="Cancelled Item"; duration=42 ;;
         *) title="Example Session One"; duration=214 ;;
     esac
-    printf '{"_type":"video","id":"%s","title":"%s","uploader":"Demo Channel","duration":%s}\n' \
-        "$id" "$title" "$duration"
+    printf '{"_type":"video","id":"%s","title":"%s","uploader":"Demo Channel","duration":%s,"thumbnails":[{"url":"https://i.ytimg.com/vi/%s/default.jpg","width":120,"height":90}]}\n' \
+        "$id" "$title" "$duration" "$id"
     exit 0
 fi
 

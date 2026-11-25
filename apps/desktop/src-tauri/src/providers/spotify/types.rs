@@ -95,6 +95,8 @@ pub struct SpotifyTrack {
     pub duration_mismatch: bool,
     /// The matched YouTube video is already in this app's local library.
     pub in_library: bool,
+    /// Spotify's cover art on a Spotify image host, when spotDL reported one.
+    pub image_url: Option<String>,
 }
 
 /// A resolved Spotify playlist, album or single track.

@@ -65,6 +65,7 @@ function item(overrides: Partial<ProviderItem>): ProviderItem {
     sizeBytes: 780_000,
     format: "mp3",
     publishedAt: "2026-11-21T09:00:00Z",
+    imageUrl: null,
     ...overrides,
   };
 }
@@ -261,6 +262,29 @@ describe("Pocket Casts tab lifecycle", () => {
     expect(await screen.findByText("Show Episode")).toBeTruthy();
     expect(podcastEpisodes).toHaveBeenCalledWith("pocket-casts", PODCAST_ID);
     expect(subscriptions).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the show cover on the podcast row and on its episode rows", async () => {
+    const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
+    upNext.mockResolvedValue([{ ...EPISODE_A, imageUrl: cover }]);
+    subscriptions.mockResolvedValue([{ ...PODCAST, imageUrl: cover }]);
+    podcastEpisodes.mockResolvedValue([{ ...SHOW_EPISODE, imageUrl: cover }]);
+
+    const client = makeClient();
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+    expect(document.querySelector("img.row-thumb-image")?.getAttribute("src")).toBe(cover);
+
+    fireEvent.click(screen.getByRole("button", { name: "Podcasts" }));
+    expect(await screen.findByText("Example Show")).toBeTruthy();
+    const podcastImage = document.querySelector("img.row-thumb-image");
+    expect(podcastImage?.getAttribute("src")).toBe(cover);
+    expect(podcastImage?.getAttribute("loading")).toBe("lazy");
+    expect(podcastImage?.getAttribute("referrerpolicy")).toBe("no-referrer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Episodes" }));
+    expect(await screen.findByText("Show Episode")).toBeTruthy();
+    expect(document.querySelector("img.row-thumb-image")?.getAttribute("src")).toBe(cover);
   });
 
   it("lets the explicit Refresh bypass the stale window", async () => {

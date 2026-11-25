@@ -668,6 +668,21 @@ const MUSIC: MusicLibrary = {
 };
 
 /**
+ * A local, network-free cover for the browser mock.
+ *
+ * The SVG is inlined as a data URI, so rows exercise the real `<img>` path (lazy loading,
+ * `object-fit`, the error fallback) without a request leaving the loopback page.
+ */
+function mockCover(initials: string, background: string, foreground = "#f7f5ef"): string {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">` +
+    `<rect width="120" height="120" fill="${background}"/>` +
+    `<text x="60" y="69" text-anchor="middle" font-family="sans-serif" font-size="34" ` +
+    `font-weight="600" fill="${foreground}">${initials}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
  * Synthetic Pocket Casts data for the mock data source.
  *
  * These are example show names and UUID-shaped ids, not a real account. Sizes are plausible
@@ -684,6 +699,7 @@ const PROVIDER_PODCASTS: ProviderItem[] = [
     sizeBytes: null,
     format: null,
     publishedAt: null,
+    imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
     id: "22222222-2222-4222-8222-222222222222",
@@ -694,6 +710,7 @@ const PROVIDER_PODCASTS: ProviderItem[] = [
     sizeBytes: null,
     format: null,
     publishedAt: null,
+    imageUrl: mockCover("DH", "#8a5a3d"),
   },
 ];
 
@@ -707,6 +724,7 @@ const PROVIDER_UP_NEXT: ProviderItem[] = [
     sizeBytes: 780_000,
     format: "mp3",
     publishedAt: "2026-11-21T09:00:00Z",
+    imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
     id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
@@ -717,6 +735,7 @@ const PROVIDER_UP_NEXT: ProviderItem[] = [
     sizeBytes: 2_100_000,
     format: "mp3",
     publishedAt: "2026-11-20T09:00:00Z",
+    imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
@@ -727,6 +746,7 @@ const PROVIDER_UP_NEXT: ProviderItem[] = [
     sizeBytes: 1_540_000,
     format: "m4a",
     publishedAt: "2026-11-19T09:00:00Z",
+    imageUrl: mockCover("DH", "#8a5a3d"),
   },
 ];
 
@@ -740,6 +760,7 @@ const PROVIDER_NEW_RELEASES: ProviderItem[] = [
     sizeBytes: 3_200_000,
     format: "mp3",
     publishedAt: "2026-11-22T09:00:00Z",
+    imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
@@ -750,6 +771,7 @@ const PROVIDER_NEW_RELEASES: ProviderItem[] = [
     sizeBytes: 2_600_000,
     format: "aac",
     publishedAt: "2026-11-22T08:00:00Z",
+    imageUrl: mockCover("DH", "#8a5a3d"),
   },
 ];
 
@@ -1298,6 +1320,7 @@ const YOUTUBE_ITEMS: Omit<YoutubePlaylistItem, "inLibrary">[] = [
     durationSeconds: 214,
     estimatedBytes: 214 * 16_000,
     available: true,
+    imageUrl: mockCover("1", "#7a3d55"),
   },
   {
     videoId: "demoTrack02",
@@ -1306,6 +1329,7 @@ const YOUTUBE_ITEMS: Omit<YoutubePlaylistItem, "inLibrary">[] = [
     durationSeconds: 187,
     estimatedBytes: 187 * 16_000,
     available: true,
+    imageUrl: mockCover("2", "#3d7a5a"),
   },
   {
     videoId: "demoTrack03",
@@ -1314,6 +1338,7 @@ const YOUTUBE_ITEMS: Omit<YoutubePlaylistItem, "inLibrary">[] = [
     durationSeconds: 245,
     estimatedBytes: 245 * 16_000,
     available: true,
+    imageUrl: mockCover("3", "#4a4a8a"),
   },
 ];
 
@@ -1472,6 +1497,7 @@ const SPOTIFY_ITEMS: Omit<SpotifyTrack, "inLibrary">[] = [
     album: "Example Album",
     match: { videoId: "demoTrack03", title: "Example Session Three", durationSeconds: 245 },
     durationMismatch: false,
+    imageUrl: mockCover("S1", "#2f6f5f"),
   },
   {
     spotifyId: "demoSpotifyTrack000002",
@@ -1481,6 +1507,7 @@ const SPOTIFY_ITEMS: Omit<SpotifyTrack, "inLibrary">[] = [
     album: "Example Live Album",
     match: { videoId: "demoTrack04", title: "Example Session Three (Live)", durationSeconds: 245 },
     durationMismatch: true,
+    imageUrl: mockCover("S2", "#2f6f5f"),
   },
   {
     spotifyId: "demoSpotifyTrack000003",
@@ -1490,6 +1517,7 @@ const SPOTIFY_ITEMS: Omit<SpotifyTrack, "inLibrary">[] = [
     album: null,
     match: null,
     durationMismatch: false,
+    imageUrl: mockCover("S3", "#2f6f5f"),
   },
 ];
 

@@ -24,6 +24,7 @@ import {
   spotifyTrackFit,
   summarizeSpotifySelection,
 } from "./logic";
+import { RowThumbnail } from "../RowThumbnail";
 
 function SelectAllCheckbox({
   checked,
@@ -173,6 +174,7 @@ export default function TrackSection({
                   aria-label={`Select ${track.title}${track.match === null ? " (no match)" : ""}`}
                   onChange={(event) => onToggle(track.spotifyId, event.target.checked)}
                 />
+                <RowThumbnail src={track.imageUrl} source="spotify" />
                 <span className="youtube-item-body">
                   <span className="list-title">{track.title}</span>
                   <span className="list-sub">
