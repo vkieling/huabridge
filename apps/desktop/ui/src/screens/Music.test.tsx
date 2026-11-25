@@ -359,13 +359,12 @@ describe("Music screen", () => {
     expect(markup).not.toContain(">7<");
   });
 
-  it("shows the read time and leaves refreshing to the standard Sync now", () => {
+  it("shows the read time and a manual refresh control for music", () => {
     const markup = render(LIBRARY);
 
     expect(markup).toContain("Read ");
-    expect(markup).not.toContain('aria-label="Refresh music"');
-    expect(markup).not.toContain("Refresh music");
-    expect(markup).not.toContain("Sync music");
+    expect(markup).toContain('aria-label="Refresh music from watch"');
+    expect(markup).toContain(">Refresh</button>");
     expect(markup).not.toContain("The last music read failed");
     expect(markup).not.toContain("No tracks on the watch");
   });
@@ -375,8 +374,7 @@ describe("Music screen", () => {
 
     expect(markup).toContain("Music has not been read");
     expect(markup).toContain("including music when Music is selected");
-    expect(markup).not.toContain('aria-label="Refresh music"');
-    expect(markup).not.toContain("Refresh music");
+    expect(markup).toContain('aria-label="Refresh music from watch"');
     expect(markup).not.toContain("No tracks on the watch");
   });
 
@@ -406,8 +404,7 @@ describe("Music screen", () => {
     expect(markup).toContain("the watch closed the connection");
     expect(markup).toContain("Glass Harbour");
     expect(markup).toContain("Use Sync now in the top bar to try again");
-    expect(markup).not.toContain('aria-label="Refresh music"');
-    expect(markup).not.toContain("Refresh music");
+    expect(markup).toContain('aria-label="Refresh music from watch"');
     expect(markup).not.toContain("No tracks on the watch");
   });
 
@@ -437,7 +434,8 @@ describe("Music screen", () => {
     expect(markup).toContain("Repeating Sync now will not change that");
     expect(markup).not.toContain("Music has not been read");
     expect(markup).not.toContain("including music when Music is selected");
-    expect(markup).not.toContain('aria-label="Refresh music"');
+    expect(markup).toContain('aria-label="Refresh music from watch"');
+    expect(markup).toMatch(/aria-label="Refresh music from watch"[^>]*disabled=""/);
   });
 
   it("keeps a saved snapshot when the last sync skipped music", () => {
@@ -467,8 +465,7 @@ describe("Music screen", () => {
     expect(markup).toContain("The music read failed");
     expect(markup).toContain("unknown rather than empty");
     expect(markup).toContain("Use Sync now in the top bar to try again");
-    expect(markup).not.toContain('aria-label="Refresh music"');
-    expect(markup).not.toContain("Refresh music");
+    expect(markup).toContain('aria-label="Refresh music from watch"');
     expect(markup).not.toContain("Music has not been read");
     expect(markup).not.toContain("No tracks on the watch");
   });

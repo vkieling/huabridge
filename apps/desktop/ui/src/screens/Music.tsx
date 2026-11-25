@@ -42,6 +42,7 @@ import {
 import { musicQueue, musicUploadScope, useMusicQueue } from "../lib/music-queue";
 import { withWatchWrite } from "../lib/refresh";
 import type { TransferJob } from "../lib/transfer-queue";
+import { shouldAutoReadMusic, useMusicAutoRead } from "./music/auto-read";
 import FilesSource from "./music/FilesSource";
 import { createLibraryUpload } from "./music/library-upload";
 import MusicLibrary, { formatSpace } from "./music/MusicLibrary";
@@ -78,7 +79,7 @@ export default function Music() {
   const [search, setSearch] = useSearchParams();
   const tab = musicTabFromSearch(search);
   const queryClient = useQueryClient();
-  const { syncBusy, manageBusy } = useAppActions();
+  const { openSync, syncBusy, startupBusy, uploadBusy, manageBusy } = useAppActions();
   const watchBusy = syncBusy || manageBusy;
   const queue = useMusicQueue();
 
@@ -159,6 +160,38 @@ export default function Music() {
   const staleKind: "upload" | "delete" | null = uploadUnreflected
     ? (uploadMarker.kind ?? "upload")
     : null;
+
+  // One automatic read per On watch visit. It uses the shell's ordinary music-only sync path, so
+  // the existing busy flags are the authority on whether the watch is free; `startupBusy` is
+  // optional because an isolated screen test provider predates it.
+  const demoOn = demo.data?.enabled === true;
+  const liveDevice = connection.data?.deviceId?.trim() ?? "";
+  const selectedWatch =
+    demoOn || (liveDevice !== "" && connection.data?.pairing === "paired");
+  // A skipped music area means the watch does not advertise music storage; another automatic read
+  // would only be skipped again. A "Not read" skip (dead link or cancelled run) is not that.
+  const canReadMusic = selectedWatch && !watchReadSkipped;
+  const anyWatchBusy = watchBusy || uploadBusy || startupBusy === true;
+  const autoReadReady =
+    music.data !== undefined &&
+    syncStatus.data !== undefined &&
+    connection.data !== undefined &&
+    demo.data !== undefined;
+  const autoReadNeeded = shouldAutoReadMusic({
+    nowMs: Date.parse(now),
+    evidence: { libraryReadAt: music.data?.readAt, lastOkAt: musicStatus?.lastOkAt },
+    unreflectedWrite: uploadUnreflected,
+  });
+  const autoRefreshing = useMusicAutoRead({
+    visible: tab === "library",
+    scope,
+    ready: autoReadReady,
+    eligible: canReadMusic,
+    busy: anyWatchBusy,
+    shouldRead: autoReadNeeded,
+    openMusicRead: () => openSync(["music"]),
+  });
+  const refreshDisabled = anyWatchBusy || !canReadMusic;
 
   const rememberUpload = () => {
     rememberMusicUpload(scope, { uploadedAt: finishedAt(), kind: "upload" });
@@ -321,7 +354,15 @@ export default function Music() {
             {summary}
           </>
         }
-        freshness={<Freshness label={readLabel} />}
+        freshness={
+          <Freshness
+            label={readLabel}
+            onRefresh={() => openSync(["music"])}
+            refreshLabel="Refresh music from watch"
+            refreshText="Refresh"
+            disabled={refreshDisabled}
+          />
+        }
       />
 
       {watchReadSkipped && library.synced ? (
@@ -382,6 +423,13 @@ export default function Music() {
           content mounts on first visit and stays mounted but hidden, which keeps a chosen file or
           a resolved playlist across tab switches without starting another tab's queries. */}
       <MusicTabPanel tab="library" active={tab === "library"}>
+        {autoRefreshing ? (
+          <div className="section">
+            <p className="small muted" role="status" aria-live="polite">
+              Refreshing from watch…
+            </p>
+          </div>
+        ) : null}
         <MusicLibrary
           library={library}
           watchReadSkipped={watchReadSkipped}

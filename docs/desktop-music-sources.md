@@ -34,6 +34,34 @@ Every panel element stays in the DOM so each tab's `aria-controls` target exists
 mounts on first visit and stays mounted but hidden, so a chosen file or a resolved playlist survives
 a tab switch without starting another tab's queries on first open.
 
+### The automatic On watch read
+
+Each visit to **On watch** arms exactly one automatic music read. It runs through the shell's
+ordinary music-only sync (`openSync(["music"])`), so it shares the one-operation guard, the progress
+dialog, cancellation and the final refresh with **Sync now**. The header also keeps a manual
+**Refresh** control that starts the same music-only read.
+
+The visit read happens when either condition holds:
+
+- the newest successful-read evidence is **strictly older than 15 minutes**. The evidence is the
+  newer of the snapshot's `readAt` and the music area's `lastOkAt`; missing, empty or unparseable
+  timestamps are ignored, and no evidence at all counts as stale. Exactly 15 minutes is still
+  fresh; one millisecond more is stale.
+- an upload or delete marker exists that a later successful music read has not reflected yet
+  (`lib/music-refresh.ts`), whatever the timestamps say.
+
+It never starts when no live watch is selected and paired, the simulator/demo source is off, the
+music area is known to be unsupported, any sync, upload, delete or startup check owns the watch, or
+the saved snapshot has not loaded. A busy watch defers the visit's one attempt; it is made once when
+the operation finishes, and if that operation was the music read the deferral is simply satisfied.
+Leaving the tab ends the visit, and a different watch or data source resets it, so a return is a new
+visit with one fresh attempt.
+
+While the automatic read runs, the saved list stays on screen with a small *Refreshing from watch…*
+status. A failure keeps that list and the existing stale warning (`The last music read failed…`)
+and does not retry; only another visit or the manual control asks again. `screens/music/auto-read.ts`
+holds the rule and the visit hook.
+
 Spotify is an available tab. It resolves a public Spotify link with the user's own spotDL and
 downloads the matched YouTube audio through the existing runner; its design, notice and limits are
 in [`desktop-spotify-source.md`](desktop-spotify-source.md). `?tab=spotify` opens it, and the mock's
@@ -67,6 +95,7 @@ build.
 | Path | Role |
 |---|---|
 | `screens/Music.tsx` | Route entry: queries, read-state computation, header, notices, tabs, upload wrappers, status line |
+| `screens/music/auto-read.ts` | The 15-minute/upload-marker rule and the one-read-per-visit hook |
 | `screens/music/MusicLibrary.tsx` | On watch: Storage and formats, Playlists, Tracks, every empty/stale state, row selection and the delete flow; exports `formatSpace` |
 | `screens/music/MusicDeleteDialog.tsx` | The delete confirmation: what will be removed, the undo warning and the destructive action |
 | `screens/music/FilesSource.tsx` | The Files tab (pick, metadata, checks, estimate, confirmation) |
