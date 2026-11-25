@@ -1157,8 +1157,11 @@ a.kpi:hover {
 }
 
 .btn:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: not-allowed;
+  /* Desaturate the variant colour too: at 0.55 opacity the outline "Set as active" buttons still
+     looked clickable beside the already-red Delete button. */
+  filter: grayscale(0.65);
 }
 
 .btn-primary {
