@@ -172,6 +172,22 @@ export interface HourlySample {
   spo2: number | null;
 }
 
+/**
+ * Which of the three activity sums the watch actually recorded for a day.
+ *
+ * These sums have no nullable value in the Rust DTO: a day with no sample and a recorded zero both
+ * arrive as `0`, and `daily_metrics` emits a row for every date in the window. The mock supplies
+ * this per-metric evidence today. The exact live limit is that a zero cannot be told from a gap
+ * until the backend adds `stepsRecorded`/`kcalRecorded`/`distanceRecorded` (or makes those three
+ * values optional), computed per metric from that metric's non-null `activity_minutes` rows or a
+ * `daily_totals` row. Until then a zero without coverage is printed as `—`, never as a recorded 0.
+ */
+export interface DayCoverage {
+  steps: boolean;
+  kcal: boolean;
+  distanceMeters: boolean;
+}
+
 export interface DaySummary {
   date: IsoDate;
   steps: number;
@@ -179,6 +195,8 @@ export interface DaySummary {
   kcal: number;
   distanceMeters: number;
   activeMinutes: number;
+  /** Per-metric presence; absent on the live path until the backend DTO carries it. */
+  coverage?: DayCoverage;
   /** Null when the day has no heart-rate sample; the card prints — rather than 0 bpm. */
   heartRate: {
     min: number | null;

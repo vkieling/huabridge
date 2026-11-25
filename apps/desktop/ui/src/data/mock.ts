@@ -332,6 +332,7 @@ function buildDay(date: IsoDate): GeneratedDay {
     steps,
     kcal,
     distanceMeters,
+    coverage: { steps: true, kcal: true, distanceMeters: true },
     heartRateAvg: Math.round(hrValues.reduce((sum, value) => sum + value, 0) / Math.max(1, hrValues.length)),
     restingHeartRate: resting,
     stressAvg: Math.round(
@@ -352,6 +353,7 @@ const DAY_METRICS: DayMetric[] = [...GENERATED.values()].map((day) => ({
   steps: day.steps,
   kcal: day.kcal,
   distanceMeters: day.distanceMeters,
+  coverage: day.coverage,
   heartRateAvg: day.heartRateAvg,
   restingHeartRate: day.restingHeartRate,
   stressAvg: day.stressAvg,
@@ -1952,6 +1954,7 @@ export const mockSource: DataSource = {
         stepsGoal: 10_000,
         kcal: 0,
         distanceMeters: 0,
+        coverage: { steps: false, kcal: false, distanceMeters: false },
         activeMinutes: 0,
         heartRate: { min: null, avg: null, resting: null, max: null },
         stress: null,
@@ -1976,6 +1979,7 @@ export const mockSource: DataSource = {
       stepsGoal: 10_000,
       kcal: day.kcal,
       distanceMeters: day.distanceMeters,
+      coverage: { steps: true, kcal: true, distanceMeters: true },
       activeMinutes: hours.filter((hour) => (hour.steps ?? 0) > 180).length * 7,
       heartRate: {
         min: Math.min(...hrValues),

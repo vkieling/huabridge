@@ -34,6 +34,11 @@ day and not in the future; an invalid or future value falls back to today with a
 controls use ordinary links and history entries, so browser back/forward walks the days and the
 sidebar's Today link resets to the undated route. Every read is local; opening a date never syncs.
 
+Today, Trends and Workouts key their reads by the shell's device/store scope. A watch or demo
+switch starts in a fresh query namespace, so the previous watch's cached day or workout list is not
+shown while the new read is pending; the existing post-sync refresh still invalidates every scoped
+key.
+
 ## Mock flags
 
 The mock is deterministic (fixed "now": Sunday 22 November 2026, 16:38 +01:00) and simulates

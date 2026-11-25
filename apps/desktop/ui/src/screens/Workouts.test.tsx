@@ -32,7 +32,7 @@ function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], bus
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData(keys.workouts, workouts);
+  client.setQueryData(keys.workouts(), workouts);
   client.setQueryData(keys.syncStatus, statuses);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>

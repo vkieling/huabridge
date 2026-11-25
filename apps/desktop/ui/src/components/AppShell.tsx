@@ -21,6 +21,7 @@ import type {
   SyncRequest,
   SyncRun,
 } from "../data/types";
+import { dataScope } from "../lib/data-scope";
 import { keys } from "../lib/keys";
 import {
   musicManageBusy,
@@ -259,6 +260,14 @@ export default function AppShell() {
   );
 
   const link = connection.data;
+  // The device/store scope is part of every watch-data query key that opts in. A different watch
+  // starts in a fresh key space instead of showing the previous watch's cached day while its own
+  // read is pending. The browser mock has its own source even when the demo label is on.
+  const scope = useMemo(
+    () =>
+      dataScope(link?.deviceId, usingMockSource ? "mock" : demoOn ? "demo" : "live"),
+    [demoOn, link?.deviceId],
+  );
   // The backend emits each link transition. Writing it into the query keeps the pill honest while
   // a startup check runs, instead of waiting for the next screen refresh.
   useEffect(
@@ -530,6 +539,7 @@ export default function AppShell() {
       startupBusy,
       uploadBusy,
       manageBusy,
+      scope,
       openSync: (areas?: AreaId[]) => {
         if (syncRef.current || startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
         // A screen's explicit list wins; only a sync started without areas uses the saved choice.
@@ -537,7 +547,7 @@ export default function AppShell() {
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [syncBusy, startupBusy, uploadBusy, manageBusy, link?.deviceId, demoOn, navigate, syncAreas],
+    [syncBusy, startupBusy, uploadBusy, manageBusy, scope, link?.deviceId, demoOn, navigate, syncAreas],
   );
 
   const restoreNotice = startupNotice(startup.data, Boolean(link?.deviceId));

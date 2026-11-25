@@ -1,10 +1,16 @@
 import { createContext, useContext } from "react";
 
 import type { AreaId } from "./data/types";
+import type { DataScope } from "./lib/data-scope";
 import { STANDARD_SYNC_AREAS } from "./lib/sync-selection";
 
 /** Actions and shared state the shell owns but a screen's controls may need. */
 export interface AppActions {
+  /**
+   * The watch and store this screen's reads belong to. The shell sets it from the connection and
+   * the demo switch; an isolated screen test may omit it and reads stay in the unscoped key space.
+   */
+  scope?: DataScope;
   openSync: (areas?: AreaId[]) => void;
   /**
    * True from the accepted start of one sync through cancellation teardown and the final refresh.

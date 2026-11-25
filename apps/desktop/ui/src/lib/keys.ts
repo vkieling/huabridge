@@ -8,14 +8,25 @@ export const keys = {
   startup: ["startup-status"] as const,
   demo: ["demo-status"] as const,
   account: ["account-status"] as const,
-  today: (date: IsoDate) => ["day", date] as const,
+  /**
+   * One day's headline read. The optional scope is the device/store key from `lib/data-scope.ts`;
+   * a switch to another watch must not reuse the previous watch's cached day while the new read is
+   * pending.
+   */
+  today: (date: IsoDate, scope?: string) =>
+    scope ? (["day", scope, date] as const) : (["day", date] as const),
   series: (metric: MetricId, range: RangeKey) => ["series", metric, range] as const,
   /** Raw per-day rows for a window; Trends derives every measure from one of these reads. */
-  dailyMetrics: (from: IsoDate, to: IsoDate) => ["daily-metrics", from, to] as const,
+  dailyMetrics: (from: IsoDate, to: IsoDate, scope?: string) =>
+    scope
+      ? (["daily-metrics", scope, from, to] as const)
+      : (["daily-metrics", from, to] as const),
   consistency: (limit: number) => ["sleep-consistency", limit] as const,
   nights: (limit: number) => ["sleep-nights", limit] as const,
   night: (date: IsoDate) => ["sleep-night", date] as const,
-  workouts: ["workouts"] as const,
+  /** The workout list, scoped to the watch/store that produced it. */
+  workouts: (scope?: string) =>
+    scope ? (["workouts", scope] as const) : (["workouts"] as const),
   workout: (id: string) => ["workout", id] as const,
   device: ["device"] as const,
   capabilities: ["capabilities"] as const,

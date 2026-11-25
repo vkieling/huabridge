@@ -47,6 +47,7 @@ export function DayBand({
   hourly,
   workout = null,
   workouts = [],
+  stepsRecorded = true,
   isToday = true,
 }: {
   hourly: HourlySample[];
@@ -54,6 +55,8 @@ export function DayBand({
   workout?: DayBandWorkout | null;
   /** Every workout recorded on the day, so two sessions shade two spans. */
   workouts?: DayBandWorkout[];
+  /** False when the day has no saved steps; the channel then prints a dash, not a zero. */
+  stepsRecorded?: boolean;
   /** Past days say "that day" rather than "today" in the readout. */
   isToday?: boolean;
 }) {
@@ -62,7 +65,7 @@ export function DayBand({
   const [hrMin, hrMax] = valuesRange(hourly, "heartRate");
   const [stressMin, stressMax] = valuesRange(hourly, "stress");
 
-  const steps = hourly.map((hour) => hour.steps ?? null);
+  const steps = stepsRecorded ? hourly.map((hour) => hour.steps ?? null) : hourly.map(() => null);
   const heart = hourly.map((hour) => hour.heartRate ?? null);
   const stress = hourly.map((hour) => hour.stress ?? null);
   const hasStress = stress.some((value) => value !== null);
@@ -81,8 +84,12 @@ export function DayBand({
       <Channel
         label="Steps"
         channel="steps"
-        value={`${formatInt(hourly.reduce((sum, hour) => sum + (hour.steps ?? 0), 0))}`}
-        hint="per hour"
+        value={
+          stepsRecorded
+            ? `${formatInt(hourly.reduce((sum, hour) => sum + (hour.steps ?? 0), 0))}`
+            : "—"
+        }
+        hint={stepsRecorded ? "per hour" : "No data"}
         values={steps}
         max={maxSteps}
         kind="bars"

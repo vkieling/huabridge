@@ -73,6 +73,15 @@ describe("DayBand series styling", () => {
     expect(markup).not.toContain("No workout recorded today.");
   });
 
+  it("prints a dash and draws no step bars when steps were not recorded", () => {
+    const markup = renderToStaticMarkup(<DayBand hourly={hourly} stepsRecorded={false} />);
+
+    expect(markup).toContain('<span class="dayband-name">Steps</span><span class="dayband-value">—</span>');
+    expect(markup).toContain('<span class="dayband-hint">No data</span>');
+    // Only the heart-rate line and stress bars remain; the steps channel has no bar rects.
+    expect(markup).not.toContain("fill:var(--chart-1-80)");
+  });
+
   it("names the absent stress channel without drawing a stress mark", () => {
     const markup = rendered(hourly.map((sample) => ({ ...sample, stress: null })));
 

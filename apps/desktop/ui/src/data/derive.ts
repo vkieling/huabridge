@@ -8,6 +8,7 @@
 import { addDays, formatMonth, isoMinutes, monthKey, weekdayIndex } from "./format";
 import type {
   AreaProgress,
+  DayCoverage,
   HrZone,
   IsoDate,
   MetricId,
@@ -28,6 +29,8 @@ export interface DayMetric {
   steps: number;
   kcal: number;
   distanceMeters: number;
+  /** Per-metric presence; absent on the live path until the backend DTO carries it. */
+  coverage?: DayCoverage;
   /** Null when the day had no heart-rate sample; means skip it instead of counting a zero. */
   heartRateAvg: number | null;
   /** Null when the watch recorded no resting value that day. */
@@ -233,17 +236,31 @@ export function roundFor(value: number, digits: 0 | 1 | 2): number {
 }
 
 /**
- * True when a daily row carries a watch reading rather than the zero-filled placeholder the store
- * emits for a day it has no samples for.
+ * Whether a daily row carries this metric's own reading.
  *
- * A real zero-step day still has heart rate, stress or blood oxygen; a row with only zeros and
- * nulls is a gap. Sleep score counts as a reading of its own, so a night-only row is not dropped.
+ * A positive sum proves itself. A zero does not: the Rust DTO carries no nullable steps/kcal/
+ * distance, so a zero could be a recorded zero or the absence of a sample. Only the optional
+ * per-metric coverage can make that call; without it a zero is treated as missing. Heart rate,
+ * stress, SpO₂ and sleep score already have nullable values and are their own evidence.
  */
+export function dayMetricRecorded(day: DayMetric, metric: MetricId): boolean {
+  const value = metricValue(day, metric);
+  if (value === null) return false;
+  if (metric === "steps" || metric === "calories" || metric === "distance") {
+    const field = metric === "calories" ? "kcal" : metric === "distance" ? "distanceMeters" : "steps";
+    const coverage = day.coverage?.[field];
+    if (coverage !== undefined) return coverage;
+    return value > 0;
+  }
+  return true;
+}
+
+/** True when at least one of the daily row's measures was recorded. */
 export function dayHasRecords(day: DayMetric): boolean {
   return (
-    day.steps > 0 ||
-    day.kcal > 0 ||
-    day.distanceMeters > 0 ||
+    dayMetricRecorded(day, "steps") ||
+    dayMetricRecorded(day, "calories") ||
+    dayMetricRecorded(day, "distance") ||
     day.heartRateAvg !== null ||
     day.restingHeartRate !== null ||
     day.stressAvg !== null ||
@@ -258,9 +275,8 @@ export function dayHasRecords(day: DayMetric): boolean {
  * Unlike `aggregateMetric`, the window is anchored to the requested last day even when the store
  * has no row for it (a day at the edge of a partial sync, or an empty range): a missing row is
  * `null`, not a zero, so the chart can keep its seven-day frame and still distinguish "never
- * recorded" from "recorded zero". The store returns a zero-filled placeholder for a day with no
- * samples, so [`dayHasRecords`] decides whether the row is a real reading; a present zero-value
- * row with any other reading stays zero.
+ * recorded" from "recorded zero". Coverage is checked per metric, never inferred from another
+ * metric; a recorded zero with `coverage.steps` stays zero.
  */
 export function metricWindow(
   days: DayMetric[],
@@ -272,7 +288,7 @@ export function metricWindow(
   return Array.from({ length }, (_, index) => {
     const date = addDays(last, index - (length - 1));
     const entry = byDate.get(date);
-    return { date, value: entry && dayHasRecords(entry) ? metricValue(entry, metric) : null };
+    return { date, value: entry && dayMetricRecorded(entry, metric) ? metricValue(entry, metric) : null };
   });
 }
 

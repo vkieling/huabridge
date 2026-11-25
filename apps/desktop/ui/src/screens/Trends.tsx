@@ -11,6 +11,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
+import { useAppActions } from "../app-context";
 import { dataSource, errorMessage, type DataSource } from "../data";
 import {
   addDays,
@@ -23,6 +24,7 @@ import {
 } from "../data/format";
 import { aggregateMetric, METRIC_CONFIG, type DayMetric } from "../data/derive";
 import type { MetricId, MetricSeries, RangeKey } from "../data/types";
+import { dataScopeKey } from "../lib/data-scope";
 import { keys } from "../lib/keys";
 import { BarChart, type BarDatum } from "../components/charts/BarChart";
 import { LineChart, type LineDatum } from "../components/charts/LineChart";
@@ -78,9 +80,10 @@ export function trendDailyQuery(
   from: string,
   to: string,
   source: Pick<DataSource, "dailyMetrics"> = dataSource,
-): { queryKey: readonly ["daily-metrics", string, string]; queryFn: () => Promise<DayMetric[]> } {
+  scopeKey?: string,
+) {
   return {
-    queryKey: keys.dailyMetrics(from, to),
+    queryKey: keys.dailyMetrics(from, to, scopeKey),
     queryFn: () => source.dailyMetrics(from, to),
   };
 }
@@ -124,6 +127,8 @@ function formatMetric(value: number | null, metric: MetricId): string {
 }
 
 export default function Trends() {
+  const { scope } = useAppActions();
+  const scopeKey = scope ? dataScopeKey(scope) : undefined;
   const params = useParams();
   const [search, setSearch] = useSearchParams();
   const metric: MetricId = isMetric(params.metric) ? params.metric : "steps";
@@ -134,9 +139,9 @@ export default function Trends() {
   const today = isoDateOf(dataSource.now());
   // The rail always needs the 30-day rows; the chart reuses them for week and month. A year view
   // adds the one wider read it needs, so a direct year visit is two store reads rather than nine.
-  const month = useQuery(trendDailyQuery(rangeFrom(today, "month"), today));
+  const month = useQuery(trendDailyQuery(rangeFrom(today, "month"), today, dataSource, scopeKey));
   const year = useQuery({
-    ...trendDailyQuery(rangeFrom(today, "year"), today),
+    ...trendDailyQuery(rangeFrom(today, "year"), today, dataSource, scopeKey),
     enabled: range === "year",
   });
   const monthByMetric = useMemo(

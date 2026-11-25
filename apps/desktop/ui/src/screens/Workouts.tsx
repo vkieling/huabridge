@@ -12,6 +12,7 @@ import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatDate, formatDay, formatDistance, formatDuration, formatInt, formatPace, isoClock, isoDateOf } from "../data/format";
 import type { WorkoutSummary } from "../data/types";
+import { dataScopeKey } from "../lib/data-scope";
 import { keys } from "../lib/keys";
 import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import {
@@ -62,11 +63,15 @@ function sum(workouts: WorkoutSummary[], pick: (workout: WorkoutSummary) => numb
 }
 
 export default function Workouts() {
-  const { openSync, syncBusy, uploadBusy } = useAppActions();
+  const { openSync, syncBusy, uploadBusy, scope } = useAppActions();
+  const scopeKey = scope ? dataScopeKey(scope) : undefined;
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("newest");
   const navigate = useNavigate();
-  const workouts = useQuery({ queryKey: keys.workouts, queryFn: () => dataSource.workouts() });
+  const workouts = useQuery({
+    queryKey: keys.workouts(scopeKey),
+    queryFn: () => dataSource.workouts(),
+  });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
   const workoutsStatus = syncStatus.data?.find((row) => row.area === "workouts");
   // `lastOkAt` asks "was this area ever read?": a later failed run must not send the screen back to

@@ -17,6 +17,7 @@ import { sportSymbolFor } from "../components/WorkoutKindIcon";
 import { addDays, isoDateOf } from "../data/format";
 import { MOCK_TODAY, mockSource } from "../data/mock";
 import type { DaySummary, WorkoutSummary } from "../data/types";
+import { dataScope, dataScopeKey, type DataScope } from "../lib/data-scope";
 import { keys } from "../lib/keys";
 import { selectDay } from "../lib/today-date";
 import Today from "./Today";
@@ -75,14 +76,17 @@ interface RenderOptions {
   day?: DaySummary;
   dayError?: string;
   historyError?: string;
+  historyPending?: boolean;
   workouts?: WorkoutSummary[];
   pending?: boolean;
   busy?: boolean;
+  scope?: DataScope;
 }
 
 async function renderToday(options: RenderOptions = {}): Promise<string> {
   const selected = selectDay(options.date, MOCK_TODAY).date;
   const from = addDays(selected, -29);
+  const scopeKey = options.scope ? dataScopeKey(options.scope) : undefined;
   const client = new QueryClient({
     // An errored, data-less query must keep its error result through the server render.
     defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
@@ -92,33 +96,41 @@ async function renderToday(options: RenderOptions = {}): Promise<string> {
     if (options.dayError) {
       await client
         .fetchQuery({
-          queryKey: keys.today(selected),
+          queryKey: keys.today(selected, scopeKey),
           queryFn: async () => {
             throw new Error(options.dayError);
           },
         })
         .catch(() => undefined);
     } else {
-      client.setQueryData(keys.today(selected), options.day ?? (await mockSource.daySummary(selected)));
-    }
-
-    if (options.historyError) {
-      await client
-        .fetchQuery({
-          queryKey: keys.dailyMetrics(from, selected),
-          queryFn: async () => {
-            throw new Error(options.historyError);
-          },
-        })
-        .catch(() => undefined);
-    } else {
       client.setQueryData(
-        keys.dailyMetrics(from, selected),
-        await mockSource.dailyMetrics(from, selected),
+        keys.today(selected, scopeKey),
+        options.day ?? (await mockSource.daySummary(selected)),
       );
     }
 
-    client.setQueryData(keys.workouts, options.workouts ?? (await mockSource.workouts()));
+    if (!options.historyPending) {
+      if (options.historyError) {
+        await client
+          .fetchQuery({
+            queryKey: keys.dailyMetrics(from, selected, scopeKey),
+            queryFn: async () => {
+              throw new Error(options.historyError);
+            },
+          })
+          .catch(() => undefined);
+      } else {
+        client.setQueryData(
+          keys.dailyMetrics(from, selected, scopeKey),
+          await mockSource.dailyMetrics(from, selected),
+        );
+      }
+    }
+
+    client.setQueryData(
+      keys.workouts(scopeKey),
+      options.workouts ?? (await mockSource.workouts()),
+    );
   }
 
   const entry = options.date ? `/?date=${encodeURIComponent(options.date)}` : "/";
@@ -131,6 +143,7 @@ async function renderToday(options: RenderOptions = {}): Promise<string> {
             syncBusy: options.busy ?? false,
             uploadBusy: false,
             manageBusy: false,
+            scope: options.scope,
           }}
         >
           <Today />
@@ -185,13 +198,72 @@ describe("Today layout", () => {
     expect(markup).toContain('class="section today-layout"');
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("The store did not answer.");
-    expect(markup).toContain("Today&#x27;s activity could not be read");
+    expect(markup).toContain("Today&#x27;s saved activity could not be read");
   });
 
   it("disables the header refresh while the shell's sync is running", async () => {
     const markup = await renderToday({ busy: true });
 
     expect(markup).toMatch(/<button[^>]*aria-label="Refresh this screen"[^>]*disabled/);
+  });
+
+  it("renders the saved day while the secondary history is still loading", async () => {
+    const markup = await renderToday({ historyPending: true });
+
+    expect(markup).toContain('class="kpi-strip"');
+    expect(markup).toContain("loading the 30-day comparison");
+    expect(markup).toContain("Loading this week");
+    expect(markup).not.toContain("Reading this day&#x27;s saved activity");
+  });
+
+  it("says a historical load comes from this Mac, not from the watch", async () => {
+    const markup = await renderToday({ date: "2026-11-16", pending: true });
+
+    expect(markup).toContain("Reading Monday 16 November from the history saved on this Mac.");
+    expect(markup).toContain("this day&#x27;s saved activity");
+    expect(markup).not.toContain("from the watch");
+  });
+
+  it("reads the day through the shell's device/store scope", async () => {
+    const markup = await renderToday({
+      scope: dataScope("AA:BB:CC:DD:EE:FF", "live"),
+    });
+
+    expect(markup).toContain("5,781");
+  });
+
+  it("starts another watch pending instead of showing the cached watch's day", () => {
+    const a = dataScope("AA:BB:CC:DD:EE:FF", "live");
+    const b = dataScope("FF:FF:FF:xx:xx:xx", "live");
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(keys.today(MOCK_TODAY, dataScopeKey(a)), {
+      ...EMPTY_DAY,
+      steps: 123_456,
+      coverage: { steps: true, kcal: true, distanceMeters: true },
+    });
+
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/"]}>
+          <AppActionsContext.Provider
+            value={{
+              openSync: () => {},
+              syncBusy: false,
+              uploadBusy: false,
+              manageBusy: false,
+              scope: b,
+            }}
+          >
+            <Today />
+          </AppActionsContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(markup).toContain("Reading today&#x27;s saved activity");
+    expect(markup).not.toContain("123,456");
   });
 });
 
@@ -283,10 +355,12 @@ describe("Today history", () => {
   it("distinguishes an empty record from a measured zero-step day", async () => {
     const empty = await renderToday({ day: EMPTY_DAY });
     expect(empty).toContain("Nothing recorded for today yet");
-    expect(empty).toContain("No steps recorded yet");
+    expect(empty).toContain("No data");
+    expect(empty).not.toContain('<span class="kpi-value">0<span class="unit">steps</span>');
 
     const zero: DaySummary = {
       ...EMPTY_DAY,
+      coverage: { steps: true, kcal: true, distanceMeters: true },
       heartRate: { min: 58, avg: 60, resting: 58, max: 64 },
       hourly: [
         { hour: 8, steps: 0, kcal: 0, distanceMeters: 0, heartRate: 60, stress: null, spo2: null },
@@ -301,6 +375,22 @@ describe("Today history", () => {
       day: { ...zero, date: "2026-11-16" },
     });
     expect(past).toContain("Recorded 0 steps that day");
+  });
+
+  it("shows a dash for a zero without the steps metric's own coverage", async () => {
+    const missingSteps: DaySummary = {
+      ...EMPTY_DAY,
+      heartRate: { min: 58, avg: 60, resting: 58, max: 64 },
+      hourly: [
+        { hour: 8, steps: 0, kcal: 0, distanceMeters: 0, heartRate: 60, stress: null, spo2: null },
+      ],
+    };
+    const markup = await renderToday({ day: missingSteps, historyPending: true });
+    const steps = /<a class="kpi" href="\/trends\/steps"[\s\S]*?<\/a>/.exec(markup)?.[0] ?? "";
+
+    expect(steps).toContain("—");
+    expect(steps).toContain("No data");
+    expect(steps).not.toContain("0<span");
   });
 
   it("keeps the day numbers when only the history window fails", async () => {

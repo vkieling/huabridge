@@ -4,8 +4,11 @@
 
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
+
+import { DEFAULT_SYNC_AREAS, useAppActions } from "../app-context";
+import { dataScopeKey } from "../lib/data-scope";
 
 import type {
   ConnectionSnapshot,
@@ -14,7 +17,6 @@ import type {
   SyncRequest,
   SyncRun,
 } from "../data/types";
-import { DEFAULT_SYNC_AREAS } from "../app-context";
 import { keys } from "../lib/keys";
 import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
 import { getSyncSelection, resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
@@ -148,6 +150,44 @@ describe("AppShell navigation", () => {
     expect(hashTargetId("#maps")).toBe("maps");
     expect(hashTargetId("")).toBeNull();
     expect(hashTargetId("#")).toBeNull();
+  });
+});
+
+function ScopeProbe() {
+  const { scope } = useAppActions();
+  return <span data-scope={dataScopeKey(scope)} />;
+}
+
+function renderScope(connection: ConnectionSnapshot, demo: DemoStatus): string {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.connection, connection);
+  client.setQueryData(keys.demo, demo);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route index element={<ScopeProbe />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("AppShell data scope", () => {
+  it("passes the current device and source to screens through the shell context", () => {
+    const a = renderScope({ ...CONNECTION, deviceId: "AA:BB:CC:DD:EE:FF" }, LIVE);
+    const b = renderScope({ ...CONNECTION, deviceId: "FF:FF:FF:xx:xx:xx" }, LIVE);
+    const none = renderScope(CONNECTION, LIVE);
+
+    // Vitest runs on the browser mock source, so its scope is stable even when the demo label is off.
+    expect(a).toContain('data-scope="mock:AA:BB:CC:DD:EE:FF"');
+    expect(b).toContain('data-scope="mock:FF:FF:FF:xx:xx:xx"');
+    expect(none).toContain('data-scope="mock:none"');
+    expect(a).not.toContain("FF:FF:FF:xx:xx:xx");
   });
 });
 
@@ -352,7 +392,7 @@ function syncClient(): QueryClient {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  for (const key of [keys.music, keys.capabilities, keys.device, keys.connection, keys.workouts]) {
+  for (const key of [keys.music, keys.capabilities, keys.device, keys.connection, keys.workouts()]) {
     client.setQueryData(key, { seeded: true });
   }
   client.setQueryData(keys.demo, DEMO);
@@ -369,7 +409,7 @@ describe("startSyncWithRefresh", () => {
     });
 
     expect(result).toEqual(RUN);
-    for (const key of [keys.music, keys.capabilities, keys.device, keys.connection, keys.workouts]) {
+    for (const key of [keys.music, keys.capabilities, keys.device, keys.connection, keys.workouts()]) {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
     }
     expect(client.getQueryState(keys.demo)?.isInvalidated).toBe(false);

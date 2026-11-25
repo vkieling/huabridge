@@ -30,12 +30,14 @@ import {
   weekdayIndex,
 } from "../data/format";
 import type {
+  DayCoverage,
   DaySummary,
   MetricSeries,
   SleepNightSummary,
   WorkoutSummary,
 } from "../data/types";
 import { keys } from "../lib/keys";
+import { dataScopeKey } from "../lib/data-scope";
 import {
   dayHref,
   isCalendarDate,
@@ -64,7 +66,8 @@ import {
 const WEEKDAY_INITIALS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 export default function Today() {
-  const { openSync, syncBusy, uploadBusy } = useAppActions();
+  const { openSync, syncBusy, uploadBusy, scope } = useAppActions();
+  const scopeKey = scope ? dataScopeKey(scope) : undefined;
   const now = dataSource.now();
   const today = isoDateOf(now);
   const [search, setSearch] = useSearchParams();
@@ -72,15 +75,20 @@ export default function Today() {
   const selected = selection.date;
   const isToday = selected === today;
 
-  const day = useQuery({ queryKey: keys.today(selected), queryFn: () => dataSource.daySummary(selected) });
+  const day = useQuery({
+    queryKey: keys.today(selected, scopeKey),
+    queryFn: () => dataSource.daySummary(selected),
+  });
   // One raw read answers both the 30-day weekday comparison and the seven-day chart ending on the
   // selected day. It is a watch-data key, so the shared refresh path invalidates it after a sync.
   const history = useQuery({
-    queryKey: keys.dailyMetrics(addDays(selected, -29), selected),
+    queryKey: keys.dailyMetrics(addDays(selected, -29), selected, scopeKey),
     queryFn: () => dataSource.dailyMetrics(addDays(selected, -29), selected),
   });
-  const workouts = useQuery({ queryKey: keys.workouts, queryFn: () => dataSource.workouts() });
-
+  const workouts = useQuery({
+    queryKey: keys.workouts(scopeKey),
+    queryFn: () => dataSource.workouts(),
+  });
   function chooseDay(value: string) {
     if (!isCalendarDate(value) || value > today) return;
     const next = new URLSearchParams(search);
@@ -89,7 +97,7 @@ export default function Today() {
     setSearch(next);
   }
 
-  const loading = day.isPending || history.isPending;
+  const loading = day.isPending;
   const title = isToday
     ? "Today"
     : selected.slice(0, 4) === today.slice(0, 4)
@@ -98,13 +106,13 @@ export default function Today() {
   const subtitle = (() => {
     if (day.isError) {
       return isToday
-        ? "The watch's activity record for today could not be read."
-        : `The watch's stored record for ${formatDayLong(selected)} could not be read.`;
+        ? "Today's saved activity could not be read on this Mac."
+        : `The saved history for ${formatDayLong(selected)} could not be read on this Mac.`;
     }
     if (loading) {
       return isToday
-        ? "Reading today's activity, sleep and workouts from the watch."
-        : `Reading ${formatDayLong(selected)} from the watch.`;
+        ? "Reading today's activity, sleep and workouts saved on this Mac."
+        : `Reading ${formatDayLong(selected)} from the history saved on this Mac.`;
     }
     const summary = day.data;
     const sleep = summary.sleep;
@@ -121,7 +129,7 @@ export default function Today() {
     }
     return (
       <>
-        A past day from the watch&rsquo;s stored record
+        A past day saved on this Mac
         {sleep
           ? ` · ${formatMinutes(sleep.asleepMinutes)} asleep${sleep.date === selected ? "" : ` (${formatDay(sleep.date)})`}`
           : " · no sleep record"}
@@ -164,12 +172,16 @@ export default function Today() {
             footer={<PanelLink to="/trends/steps">Steps for the month →</PanelLink>}
           >
             <ErrorBlock
-              title={isToday ? "Today's activity could not be read" : "This day's activity could not be read"}
+              title={
+                isToday
+                  ? "Today's saved activity could not be read"
+                  : "This day's saved history could not be read"
+              }
               message={errorMessage(day.error)}
               onRetry={() => void day.refetch()}
             />
             <div className="note-text" style={{ marginTop: 12 }}>
-              The screen reads the store only. Open{" "}
+              The screen reads the store saved on this Mac. Open{" "}
               <Link className="link" to="/diagnostics">
                 Diagnostics
               </Link>{" "}
@@ -215,12 +227,24 @@ export default function Today() {
 
   const summary = day.data;
   const sleep = summary.sleep;
-  const empty = summary.steps === 0 && !hasRecordedReadings(summary);
+  const selectedMetric = history.data?.find((row) => row.date === selected);
+  const coverage = readingCoverage(summary, selectedMetric);
+  const empty = !coverage.any;
   const month = monthSeries(history.data);
   const usual = month ? weekdayAverage(month, weekdayIndex(selected), selected) : null;
   const difference = usual === null ? null : summary.steps - usual;
   const weekdayName = formatDayLong(selected).split(" ")[0];
-  const finding = findingText({ isToday, weekdayName, steps: summary.steps, empty, usual, difference });
+  const finding = findingText({
+    isToday,
+    weekdayName,
+    steps: summary.steps,
+    stepsRecorded: coverage.steps,
+    empty,
+    historyPending: history.isPending,
+    historyFailed: history.isError,
+    usual,
+    difference,
+  });
   const dayWorkouts = workoutsFor(workouts.data, selected);
   const workoutSpans = workoutSpansFor(dayWorkouts);
 
@@ -236,49 +260,49 @@ export default function Today() {
         <Kpi
           to="/trends/steps"
           label="Steps"
-          value={formatInt(summary.steps)}
-          unit="steps"
-          sub={stepsSub(summary.steps, summary.stepsGoal, empty, isToday)}
+          value={coverage.steps ? formatInt(summary.steps) : "—"}
+          unit={coverage.steps ? "steps" : undefined}
+          sub={stepsSub(summary.steps, summary.stepsGoal, coverage.steps, isToday)}
         />
         <Kpi
           to="/trends/calories"
           label="Calories"
-          value={formatInt(summary.kcal)}
-          unit="kcal"
-          sub={empty ? "No activity recorded" : `${formatDistance(summary.distanceMeters)} walked`}
+          value={coverage.kcal ? formatInt(summary.kcal) : "—"}
+          unit={coverage.kcal ? "kcal" : undefined}
+          sub={coverage.kcal ? `${formatDistance(summary.distanceMeters)} walked` : "No data"}
         />
         <Kpi
           to="/trends/heartRate"
           label="Heart rate"
-          value={empty || summary.heartRate.avg === null ? "—" : formatInt(summary.heartRate.avg)}
-          unit={empty || summary.heartRate.avg === null ? undefined : "bpm"}
+          value={summary.heartRate.avg === null ? "—" : formatInt(summary.heartRate.avg)}
+          unit={summary.heartRate.avg === null ? undefined : "bpm"}
           sub={
-            empty || summary.heartRate.avg === null
-              ? "No readings"
+            summary.heartRate.avg === null
+              ? "No data"
               : `${summary.heartRate.min ?? "—"}–${summary.heartRate.max ?? "—"} · resting ${summary.heartRate.resting ?? "—"}`
           }
         />
         <Kpi
           to="/trends/stress"
           label="Stress"
-          value={summary.stress === null || empty ? "—" : formatInt(summary.stress.avg)}
-          unit={summary.stress === null || empty ? undefined : "/ 100"}
+          value={summary.stress === null ? "—" : formatInt(summary.stress.avg)}
+          unit={summary.stress === null ? undefined : "/ 100"}
           sub={
             summary.stress === null
-              ? "Not available from this watch"
-              : empty
-                ? "No readings"
-                : `${summary.stress.level} · peak ${summary.stress.max}`
+              ? empty
+                ? "No data"
+                : "Not available from this watch"
+              : `${summary.stress.level} · peak ${summary.stress.max}`
           }
         />
         <Kpi
           to="/trends/spo2"
           label="Blood oxygen"
-          value={empty || summary.spo2.avg === null ? "—" : formatInt(summary.spo2.avg)}
-          unit={empty || summary.spo2.avg === null ? undefined : "%"}
+          value={summary.spo2.avg === null ? "—" : formatInt(summary.spo2.avg)}
+          unit={summary.spo2.avg === null ? undefined : "%"}
           sub={
-            empty || summary.spo2.avg === null
-              ? "No readings"
+            summary.spo2.avg === null
+              ? "No data"
               : `min ${summary.spo2.min ?? "—"}% · latest ${summary.spo2.latest ?? "—"}%`
           }
         />
@@ -335,19 +359,26 @@ export default function Today() {
               }
             >
               {isToday
-                ? "The watch stores per-minute steps, heart rate and stress. Connect it and sync, and the day appears here."
-                : "The watch's stored record has no activity for this date. A sync reads the last few days; older days come from the history already on this Mac."}
+                ? "No activity is saved for today yet. Connect the watch and sync, and the day appears here."
+                : "No activity is saved on this Mac for this date. A sync reads the last few days; older days come from the history already saved here."}
             </EmptyState>
           ) : (
             <>
               <DayBand
                 hourly={summary.hourly}
                 workouts={workoutSpans}
+                stepsRecorded={coverage.steps}
                 isToday={isToday}
               />
               <div className="stat-row" style={{ marginTop: 16 }}>
-                <Stat label="Distance" value={formatDistance(summary.distanceMeters)} />
-                <Stat label="Active minutes" value={formatInt(summary.activeMinutes)} />
+                <Stat
+                  label="Distance"
+                  value={coverage.distanceMeters ? formatDistance(summary.distanceMeters) : "—"}
+                />
+                <Stat
+                  label="Active minutes"
+                  value={coverage.steps ? formatInt(summary.activeMinutes) : "—"}
+                />
                 <Stat
                   label="Peak heart rate"
                   value={summary.heartRate.max === null ? "—" : formatInt(summary.heartRate.max)}
@@ -385,26 +416,48 @@ function freshnessLabel(day: UseQueryResult<DaySummary>, now: string): string {
   return day.data.lastSyncAt ? `Synced ${formatRelative(day.data.lastSyncAt, now)}` : "Never synced";
 }
 
-function hasRecordedReadings(summary: DaySummary): boolean {
-  // A real zero-step day still carries the watch's heart-rate or stress samples. A day with no
-  // samples at all is an empty record, not a measured zero, even though both sum to 0 steps.
-  return summary.hourly.some(
-    (hour) =>
-      (hour.steps ?? 0) > 0 ||
-      (hour.kcal ?? 0) > 0 ||
-      (hour.distanceMeters ?? 0) > 0 ||
-      hour.heartRate !== null ||
-      hour.stress !== null ||
-      hour.spo2 !== null,
+interface ReadingCoverage extends DayCoverage {
+  /** At least one activity or health measure exists for this day. */
+  any: boolean;
+}
+
+/**
+ * Per-metric presence for the selected day.
+ *
+ * A positive sum is evidence by itself; a zero needs the metric's own coverage flag. The day
+ * summary is the primary source and the selected raw daily row is the fallback, so history loading
+ * cannot turn a recorded zero into a dash or a missing value into a zero. Nothing here reads a
+ * different metric to decide whether steps happened.
+ */
+function readingCoverage(summary: DaySummary, history: DayMetric | undefined): ReadingCoverage {
+  // Only trust the raw row's coverage when it describes the same values as the day summary. A
+  // mismatched row (a stale cache, a test double) must not turn this day's zero into a reading.
+  const same = (value: number, rowValue: number | undefined) => rowValue === value;
+  const flag = (key: keyof DayCoverage, value: number, rowValue: number | undefined) =>
+    summary.coverage?.[key] ?? (history && same(value, rowValue) ? history.coverage?.[key] : undefined);
+  const recorded = (value: number, flagValue: boolean | undefined) => value > 0 || flagValue === true;
+  const steps = recorded(summary.steps, flag("steps", summary.steps, history?.steps));
+  const kcal = recorded(summary.kcal, flag("kcal", summary.kcal, history?.kcal));
+  const distanceMeters = recorded(
+    summary.distanceMeters,
+    flag("distanceMeters", summary.distanceMeters, history?.distanceMeters),
   );
+  const health =
+    summary.heartRate.avg !== null ||
+    summary.stress !== null ||
+    summary.spo2.avg !== null ||
+    summary.hourly.some(
+      (hour) => hour.heartRate !== null || hour.stress !== null || hour.spo2 !== null,
+    );
+  return { steps, kcal, distanceMeters, any: steps || kcal || distanceMeters || health };
 }
 
 function monthSeries(days: DayMetric[] | undefined): MetricSeries | null {
   return days && days.length > 0 ? aggregateMetric(days, "steps", "month") : null;
 }
 
-function stepsSub(steps: number, goal: number, empty: boolean, isToday: boolean): string {
-  if (empty) return isToday ? "No steps recorded yet" : "No activity record";
+function stepsSub(steps: number, goal: number, recorded: boolean, isToday: boolean): string {
+  if (!recorded) return "No data";
   if (steps === 0) return isToday ? "0 steps so far" : "Recorded 0 steps that day";
   if (steps >= goal) return `Goal reached · ${formatInt(steps - goal)} over`;
   return `${formatInt(goal - steps)} ${isToday ? "to" : "short of"} the 10,000 goal`;
@@ -414,19 +467,32 @@ function findingText({
   isToday,
   weekdayName,
   steps,
+  stepsRecorded,
   empty,
+  historyPending,
+  historyFailed,
   usual,
   difference,
 }: {
   isToday: boolean;
   weekdayName: string;
   steps: number;
+  stepsRecorded: boolean;
   empty: boolean;
+  historyPending: boolean;
+  historyFailed: boolean;
   usual: number | null;
   difference: number | null;
 }): string {
-  if (empty) return isToday ? "No activity records for today yet." : "No activity records for this day.";
+  if (empty) {
+    return isToday ? "No activity saved for today yet." : "No activity saved for this day.";
+  }
+  if (!stepsRecorded) {
+    return isToday ? "No steps saved for today." : "No steps saved for this day.";
+  }
   const stepsLabel = isToday ? `${formatInt(steps)} steps so far` : `${formatInt(steps)} steps`;
+  if (historyPending) return `${stepsLabel}; loading the 30-day comparison.`;
+  if (historyFailed) return `${stepsLabel}; the 30-day comparison could not be read.`;
   if (usual === null || difference === null) {
     return `${stepsLabel}, with no other ${weekdayName} in the last 30 days to compare against.`;
   }
@@ -767,7 +833,7 @@ function TodaySkeleton({ isToday }: { isToday: boolean }) {
   return (
     <>
       <p className="note-text" style={{ marginBottom: 12 }} aria-live="polite">
-        Reading {isToday ? "today's" : "this day's"} activity, sleep and workouts from the watch…
+        Reading {isToday ? "today's" : "this day's"} saved activity, sleep and workouts on this Mac…
       </p>
       <div className="kpi-strip" aria-busy="true" aria-label="Loading today's totals">
         {Array.from({ length: 6 }, (_, index) => (
