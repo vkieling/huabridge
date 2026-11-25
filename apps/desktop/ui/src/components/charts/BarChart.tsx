@@ -5,6 +5,7 @@
  */
 
 import { useId, useState } from "react";
+import type { KeyboardEvent } from "react";
 
 import { useMeasure } from "../../lib/useMeasure";
 import { labelIndices, niceTicks } from "./scale";
@@ -25,6 +26,7 @@ export function BarChart({
   digits = 0,
   goal,
   highlightKey,
+  onSelectKey,
   formatValue,
 }: {
   data: BarDatum[];
@@ -34,6 +36,8 @@ export function BarChart({
   digits?: 0 | 1 | 2;
   goal?: { value: number; label: string } | null;
   highlightKey?: string;
+  /** Makes every bar a keyboard-operable shortcut for the day it represents. */
+  onSelectKey?: (key: string) => void;
   formatValue?: (value: number) => string;
 }) {
   const [ref, width] = useMeasure<HTMLDivElement>();
@@ -80,7 +84,7 @@ export function BarChart({
       <svg
         width={width || 0}
         height={height}
-        role="img"
+        role={onSelectKey ? "group" : "img"}
         aria-label={ariaLabel}
         aria-describedby={titleId}
         onMouseLeave={() => setHovered(null)}
@@ -127,23 +131,44 @@ export function BarChart({
         ) : null}
 
         {data.map((entry, index) => {
-          if (entry.value === null) return null;
-          const top = y(entry.value);
-          const barHeight = Math.max(1, margins.top + plotHeight - top);
           const highlighted = highlightKey !== undefined && entry.key === highlightKey;
+          const valueLabel =
+            entry.value === null ? "No reading" : `${format(entry.value)}${unit ? ` ${unit}` : ""}`;
+          const title = `${entry.label}: ${valueLabel}${entry.detail ? `, ${entry.detail}` : ""}`;
+          const interactive = onSelectKey !== undefined;
           return (
-            <g key={entry.key} onMouseEnter={() => setHovered(index)}>
-              <rect
-                x={x(index) - barWidth / 2}
-                y={top}
-                width={barWidth}
-                height={barHeight}
-                rx={0}
-                style={{
-                  fill: highlighted ? "var(--chart-1)" : "var(--chart-1-60)",
-                  opacity: hovered === null || hovered === index ? 1 : 0.72,
-                }}
-              />
+            <g
+              key={entry.key}
+              onMouseEnter={() => setHovered(index)}
+              onMouseLeave={() => setHovered(null)}
+              {...(interactive
+                ? {
+                    role: "button" as const,
+                    tabIndex: 0,
+                    "aria-label": `${title}. Show this day`,
+                    style: { cursor: "pointer" as const },
+                    onClick: () => onSelectKey(entry.key),
+                    onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      onSelectKey(entry.key);
+                    },
+                  }
+                : {})}
+            >
+              {entry.value === null ? null : (
+                <rect
+                  x={x(index) - barWidth / 2}
+                  y={y(entry.value)}
+                  width={barWidth}
+                  height={Math.max(1, margins.top + plotHeight - y(entry.value))}
+                  rx={0}
+                  style={{
+                    fill: highlighted ? "var(--chart-1)" : "var(--chart-1-60)",
+                    opacity: hovered === null || hovered === index ? 1 : 0.72,
+                  }}
+                />
+              )}
               <rect
                 x={x(index) - barStep / 2}
                 y={margins.top}
@@ -151,9 +176,7 @@ export function BarChart({
                 height={plotHeight}
                 fill="transparent"
               >
-                <title>
-                  {`${entry.label}: ${format(entry.value)}${unit ? ` ${unit}` : ""}`}
-                </title>
+                <title>{title}</title>
               </rect>
             </g>
           );

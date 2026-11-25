@@ -28,6 +28,10 @@ export interface DayMetric {
   steps: number;
   kcal: number;
   distanceMeters: number;
+  /** Each metric's own presence, including a recorded zero. */
+  stepsRecorded: boolean;
+  kcalRecorded: boolean;
+  distanceRecorded: boolean;
   /** Null when the day had no heart-rate sample; means skip it instead of counting a zero. */
   heartRateAvg: number | null;
   /** Null when the watch recorded no resting value that day. */
@@ -230,6 +234,58 @@ function averageOfMetric(days: DayMetric[], metric: MetricId, digits: 0 | 1 | 2)
 export function roundFor(value: number, digits: 0 | 1 | 2): number {
   const factor = digits === 0 ? 1 : digits === 1 ? 10 : 100;
   return Math.round(value * factor) / factor;
+}
+
+/**
+ * Whether a daily row carries this metric's own reading.
+ *
+ * Steps, calories and distance use their own Rust-provided flags, so a recorded zero is a reading
+ * and a missing metric stays missing even when another metric has rows. The nullable measures are
+ * their own evidence.
+ */
+export function dayMetricRecorded(day: DayMetric, metric: MetricId): boolean {
+  if (metricValue(day, metric) === null) return false;
+  if (metric === "steps") return day.stepsRecorded;
+  if (metric === "calories") return day.kcalRecorded;
+  if (metric === "distance") return day.distanceRecorded;
+  return true;
+}
+
+/** True when at least one of the daily row's measures was recorded. */
+export function dayHasRecords(day: DayMetric): boolean {
+  return (
+    dayMetricRecorded(day, "steps") ||
+    dayMetricRecorded(day, "calories") ||
+    dayMetricRecorded(day, "distance") ||
+    day.heartRateAvg !== null ||
+    day.restingHeartRate !== null ||
+    day.stressAvg !== null ||
+    day.spo2Avg !== null ||
+    day.sleepScore !== null
+  );
+}
+
+/**
+ * One value per calendar day in a fixed window ending on `last`.
+ *
+ * Unlike `aggregateMetric`, the window is anchored to the requested last day even when the store
+ * has no row for it (a day at the edge of a partial sync, or an empty range): a missing row is
+ * `null`, not a zero, so the chart can keep its seven-day frame and still distinguish "never
+ * recorded" from "recorded zero". Presence is checked per metric, never inferred from another
+ * metric; a recorded zero with `stepsRecorded` stays zero.
+ */
+export function metricWindow(
+  days: DayMetric[],
+  metric: MetricId,
+  last: IsoDate,
+  length: number,
+): MetricPoint[] {
+  const byDate = new Map(days.map((entry) => [entry.date, entry]));
+  return Array.from({ length }, (_, index) => {
+    const date = addDays(last, index - (length - 1));
+    const entry = byDate.get(date);
+    return { date, value: entry && dayMetricRecorded(entry, metric) ? metricValue(entry, metric) : null };
+  });
 }
 
 /** The mean for one weekday in a series, excluding a chosen date (today itself). */

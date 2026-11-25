@@ -178,6 +178,13 @@ export interface DaySummary {
   stepsGoal: number;
   kcal: number;
   distanceMeters: number;
+  /**
+   * Per-metric presence. Each flag comes from that metric's own non-null `activity_minutes` rows
+   * or a `daily_totals` row; a recorded zero keeps its flag and another metric's rows never set it.
+   */
+  stepsRecorded: boolean;
+  kcalRecorded: boolean;
+  distanceRecorded: boolean;
   activeMinutes: number;
   /** Null when the day has no heart-rate sample; the card prints — rather than 0 bpm. */
   heartRate: {

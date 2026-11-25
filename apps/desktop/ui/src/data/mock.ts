@@ -332,6 +332,9 @@ function buildDay(date: IsoDate): GeneratedDay {
     steps,
     kcal,
     distanceMeters,
+    stepsRecorded: true,
+    kcalRecorded: true,
+    distanceRecorded: true,
     heartRateAvg: Math.round(hrValues.reduce((sum, value) => sum + value, 0) / Math.max(1, hrValues.length)),
     restingHeartRate: resting,
     stressAvg: Math.round(
@@ -352,6 +355,9 @@ const DAY_METRICS: DayMetric[] = [...GENERATED.values()].map((day) => ({
   steps: day.steps,
   kcal: day.kcal,
   distanceMeters: day.distanceMeters,
+  stepsRecorded: day.stepsRecorded,
+  kcalRecorded: day.kcalRecorded,
+  distanceRecorded: day.distanceRecorded,
   heartRateAvg: day.heartRateAvg,
   restingHeartRate: day.restingHeartRate,
   stressAvg: day.stressAvg,
@@ -1192,7 +1198,7 @@ let traceSeq = TOTAL_TRACE;
 
 /* ---------------------------------------------------------------- mock state */
 
-type MockMode = "normal" | "loading" | "empty" | "error" | "slow";
+type MockMode = "normal" | "loading" | "empty" | "error" | "slow" | "zero";
 
 function readMockMode(): MockMode {
   if (typeof window === "undefined") return "normal";
@@ -1201,7 +1207,14 @@ function readMockMode(): MockMode {
   const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
   const fromHash = new URLSearchParams(hashQuery).get("mock");
   const value = fromHash ?? fromSearch;
-  if (value === "loading" || value === "empty" || value === "error" || value === "slow" || value === "normal") {
+  if (
+    value === "loading" ||
+    value === "empty" ||
+    value === "error" ||
+    value === "slow" ||
+    value === "zero" ||
+    value === "normal"
+  ) {
     return value;
   }
   return "normal";
@@ -2079,6 +2092,35 @@ export const mockSource: DataSource = {
   async daySummary(date) {
     await latency();
     failIfAsked("Today's activity");
+    if (mockMode === "zero") {
+      const hourly: HourlySample[] = Array.from({ length: 12 }, (_, index) => ({
+        hour: 7 + index,
+        steps: 0,
+        kcal: 0,
+        distanceMeters: 0,
+        heartRate: 58 + (index % 4),
+        stress: 20 + (index % 5),
+        spo2: 97,
+      }));
+      return {
+        date,
+        steps: 0,
+        stepsGoal: 10_000,
+        kcal: 0,
+        distanceMeters: 0,
+        stepsRecorded: true,
+        kcalRecorded: true,
+        distanceRecorded: true,
+        activeMinutes: 0,
+        heartRate: { min: 58, avg: 62, resting: 55, max: 61 },
+        stress: { avg: 22, max: 24, level: "low" },
+        spo2: { avg: 97, min: 97, latest: 97 },
+        sleep: null,
+        batteryPercent: 93,
+        lastSyncAt: "2026-11-22T16:30:00+01:00",
+        hourly,
+      };
+    }
     if (emptyIfAsked()) {
       return {
         date,
@@ -2086,6 +2128,9 @@ export const mockSource: DataSource = {
         stepsGoal: 10_000,
         kcal: 0,
         distanceMeters: 0,
+        stepsRecorded: false,
+        kcalRecorded: false,
+        distanceRecorded: false,
         activeMinutes: 0,
         heartRate: { min: null, avg: null, resting: null, max: null },
         stress: null,
@@ -2110,6 +2155,9 @@ export const mockSource: DataSource = {
       stepsGoal: 10_000,
       kcal: day.kcal,
       distanceMeters: day.distanceMeters,
+      stepsRecorded: true,
+      kcalRecorded: true,
+      distanceRecorded: true,
       activeMinutes: hours.filter((hour) => (hour.steps ?? 0) > 180).length * 7,
       heartRate: {
         min: Math.min(...hrValues),
@@ -2147,6 +2195,24 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The daily metrics");
     if (emptyIfAsked()) return [];
+    if (mockMode === "zero") {
+      return [
+        {
+          date: to,
+          steps: 0,
+          kcal: 0,
+          distanceMeters: 0,
+          stepsRecorded: true,
+          kcalRecorded: true,
+          distanceRecorded: true,
+          heartRateAvg: 62,
+          restingHeartRate: 55,
+          stressAvg: 22,
+          spo2Avg: 97,
+          sleepScore: null,
+        },
+      ].filter((day) => day.date >= from && day.date <= to);
+    }
     return DAY_METRICS.filter((day) => day.date >= from && day.date <= to);
   },
 
