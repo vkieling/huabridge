@@ -44,6 +44,13 @@ The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the 
 
 ## Real watch
 
+On macOS, run `./scripts/relaunch-desktop.sh` from the repository root to build the current
+checkout with its Bluetooth helper and reopen the app. The script installs the UI dependencies
+from the lockfile before building. It only quits the previous
+instance after the new bundle verifies. Use `./scripts/relaunch-desktop.sh --build-only` to
+build without quitting or launching anything. A normal launch can run the app's one-time
+authenticated watch check if enabled in App settings; it does not pair or run a full sync.
+
 A live build resolves the helper from `HUAWEI_BT_HELPER`, next to the executable, or
 `Contents/MacOS/huawei-bt-helper`. It still needs the account id and the credential file
 (`HUAWEI_CREDENTIALS_FILE` or `~/.config/huawei-fit/credentials.json`). The account id comes from
