@@ -188,6 +188,121 @@ fn diagnose_reports_the_stored_credential_state() {
 }
 
 #[test]
+fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
+    let home = TempHome::new("diagnose-report");
+    home.seed_credential();
+    let output = command(&home)
+        .args(["diagnose", "--sim", "default", "--report", "--json"])
+        .output()
+        .expect("run diagnose report");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(
+        keys(&value),
+        vec![
+            "credentialState",
+            "formatVersion",
+            "host",
+            "model",
+            "sdp",
+            "session"
+        ]
+    );
+    assert_eq!(value["formatVersion"], 1);
+    assert_eq!(value["model"]["id"], "watch-fit-4");
+    assert_eq!(value["model"]["verified"], true);
+    assert_eq!(value["model"]["transport"], "classic");
+    assert_eq!(value["model"]["quirkCount"], 12);
+    assert_eq!(value["model"]["expectedSdp"], "huawei");
+    assert_eq!(value["credentialState"], "verified");
+    assert_eq!(value["sdp"]["queried"], true);
+    assert_eq!(value["sdp"]["huaweiRecordFound"], true);
+    assert_eq!(value["sdp"]["expectedRecordFound"], true);
+    assert_eq!(value["sdp"]["rfcommChannelPresent"], true);
+    assert_eq!(value["host"]["bluetoothAuthorization"], "allowedAlways");
+    assert_eq!(value["host"]["paired"], true);
+    assert_eq!(value["session"]["status"], "ok");
+    assert_eq!(value["session"]["pairingIntent"], "reconnect");
+    assert_eq!(value["session"]["authenticationPath"], "hiChain");
+    assert_eq!(value["session"]["linkParameters"]["deviceSupportType"], 4);
+    assert_eq!(value["session"]["transactionsEncrypted"]["observed"], true);
+    assert_eq!(value["session"]["transactionsEncrypted"]["expected"], true);
+    assert_eq!(
+        value["session"]["transactionsEncrypted"]["expectedSource"],
+        "gadgetbridge"
+    );
+    let services = value["session"]["capabilities"]["supportedServices"]
+        .as_array()
+        .expect("services");
+    assert!(services.iter().any(|service| service == "0x01"));
+    assert!(
+        value["session"]["capabilities"]["commandCount"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert_eq!(
+        value["session"]["versions"]["productModel"],
+        "Watch Fit 4 SIM"
+    );
+    assert_eq!(
+        value["session"]["versions"]["softwareVersion"],
+        "SIM-1.0.0.1"
+    );
+    assert!(
+        value["session"]["versions"].get("serialNumber").is_none(),
+        "the report must not carry the serial number: {}",
+        value["session"]["versions"]
+    );
+    let steps = value["session"]["steps"].as_array().expect("steps");
+    assert!(steps.iter().all(|step| step["result"] == "ok"));
+
+    // Nothing identifying reaches either form of the report.
+    let json = String::from_utf8_lossy(&output.stdout);
+    for secret in [ADDRESS, ACCOUNT, huawei_sim::dataset::SIM_SERIAL_NUMBER] {
+        assert!(!json.contains(secret), "JSON leaked {secret}: {json}");
+    }
+    let human = command(&home)
+        .args(["diagnose", "--sim", "default", "--report"])
+        .output()
+        .expect("run human report");
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("HuaweiFit verification report"));
+    assert!(text.contains("watch-fit-4"));
+    assert!(text.contains("Steps: linkParameters=ok"));
+    for secret in [ADDRESS, ACCOUNT, huawei_sim::dataset::SIM_SERIAL_NUMBER] {
+        assert!(
+            !text.contains(secret),
+            "human report leaked {secret}: {text}"
+        );
+    }
+}
+
+#[test]
+fn diagnose_report_without_a_credential_says_why_the_session_was_skipped() {
+    let home = TempHome::new("diagnose-report-no-credential");
+    let output = command(&home)
+        .args(["diagnose", "--sim", "default", "--report", "--json"])
+        .output()
+        .expect("run diagnose report");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["credentialState"], "none");
+    assert_eq!(value["session"]["status"], "skipped");
+    assert_eq!(value["session"]["reason"], "noVerifiedCredential");
+    assert!(
+        value["session"]["steps"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    // The radio-free facts still answer.
+    assert_eq!(value["model"]["id"], "watch-fit-4");
+    assert_eq!(value["sdp"]["huaweiRecordFound"], true);
+    assert_eq!(value["sdp"]["rfcommChannelPresent"], true);
+}
+
+#[test]
 fn pair_refuses_without_the_confirmation_flag_before_connecting() {
     let home = TempHome::new("pair-refused");
     let output = command(&home)

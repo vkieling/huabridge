@@ -188,6 +188,21 @@ impl Backend {
         Ok(profile.clone())
     }
 
+    /// The registry profile for `diagnose --report`, without refusing an unknown name.
+    ///
+    /// Unlike [`Backend::prepare_session`], an unrecognised or invisible live name is reported as
+    /// `None` so the report can still show the SDP and host facts. The simulator's profile is
+    /// already fixed to the Watch Fit 4. A live helper failure is treated as "the name is not
+    /// visible" because the radio-free `diagnose` call in the same command already reports a
+    /// broken helper.
+    pub async fn report_profile(&self) -> Option<DeviceProfile> {
+        if let Some(profile) = &self.profile {
+            return Some(profile.clone());
+        }
+        let name = self.live_device_name().await.ok()?;
+        Registry::global().lookup(&name).cloned()
+    }
+
     /// The paired name of the live device, or an error when macOS does not know the address.
     async fn live_device_name(&self) -> Result<String, CliError> {
         let helper = SwiftHelper::spawn_resolved()

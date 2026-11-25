@@ -76,6 +76,10 @@ a trace of that model shows it. Gadgetbridge has per-model capability overrides 
 `HuaweiCoordinator`, but capability gating in this workspace comes from the watch itself (`01/02`,
 `01/03`, `01/37`), so the registry does not repeat them.
 
+[`verification.md`](verification.md) is the runbook for promoting one row: authorization and
+watch prompts, the one-attempt rule, `diagnose --report`, the trace rules, the per-area read pass,
+where a deviation becomes a `Quirks` flag, and the evidence template for flipping `verified`.
+
 ## Unknown devices
 
 `Registry::resolve` answers `DeviceMatch::Unknown(UnknownDevice { name, transport: None })` for an
