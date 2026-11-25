@@ -54,6 +54,8 @@ const DEMO: ProviderStatus = {
   note: "Demo mode: synthetic episodes. Nothing is sent to Pocket Casts or a publisher.",
 };
 
+const COVER = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
+
 function item(overrides: Partial<ProviderItem>): ProviderItem {
   return {
     id: "episode-example",
@@ -64,6 +66,7 @@ function item(overrides: Partial<ProviderItem>): ProviderItem {
     sizeBytes: 780_000,
     format: "mp3",
     publishedAt: "2026-11-21T09:00:00Z",
+    imageUrl: null,
     ...overrides,
   };
 }
@@ -142,7 +145,7 @@ describe("Pocket Casts lists", () => {
   it("renders episodes with show, date, duration, size, format, fit and the estimate", () => {
     const markup = render(SIGNED_IN, (client) => {
       client.setQueryData(keys.providerList("pocket-casts", "up-next"), [
-        item({}),
+        item({ imageUrl: COVER }),
         item({
           id: "episode-m4a",
           title: "Harbour lights",
@@ -161,6 +164,11 @@ describe("Pocket Casts lists", () => {
     expect(markup).toContain("About 11 s");
     expect(markup).toContain("This watch does not accept m4a files (supported: mp3, wav, aac)");
     expect(markup).toContain("Sign out");
+    expect(markup).toContain(`src="${COVER}"`);
+    expect(markup).toContain('loading="lazy"');
+    expect(markup.toLowerCase()).toContain('referrerpolicy="no-referrer"');
+    expect(markup).toContain('alt=""');
+    expect(markup).toContain('data-icon="pocket-casts"');
   });
 
   it("says an empty Up Next queue is empty, not broken", () => {

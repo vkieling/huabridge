@@ -148,11 +148,11 @@ export const commands = {
 	 */
 	sleepNight: (date: string, options?: InvokeOptions) => __TAURI_INVOKE<SleepNight>("sleep_night", { date }, options),
 	/**
-	 *  The workouts in the cache, newest first.
+	 *  The workouts in the store, newest first.
 	 *
 	 *  # Errors
 	 *
-	 *  [`CommandError`] for a cache failure.
+	 *  [`CommandError`] for a cache or store failure.
 	 */
 	workouts: (options?: InvokeOptions) => __TAURI_INVOKE<WorkoutSummary[]>("workouts", undefined, options),
 	/**
@@ -1277,6 +1277,11 @@ export type ProviderItem = {
 	format: string | null,
 	/**  Publication instant as the provider wrote it. */
 	publishedAt: string | null,
+	/**
+	 *  Public cover-art URL for this row, when the listing carried a podcast UUID this app can
+	 *  validate. `None` means the row shows the source's tab icon instead.
+	 */
+	imageUrl: string | null,
 };
 
 /**  Account state and consent, never the token. */
@@ -1528,6 +1533,8 @@ export type SpotifyTrack = {
 	durationMismatch: boolean,
 	/**  The matched YouTube video is already in this app's local library. */
 	inLibrary: boolean,
+	/**  Spotify's cover art on a Spotify image host, when spotDL reported one. */
+	imageUrl: string | null,
 };
 
 /**
@@ -1997,6 +2004,8 @@ export type YoutubePlaylistItem = {
 	inLibrary: boolean,
 	/**  The entry can be downloaded (not a deleted, private or members-only video). */
 	available: boolean,
+	/**  A small public thumbnail on a YouTube image host, when the listing reported one. */
+	imageUrl: string | null,
 };
 
 /**
