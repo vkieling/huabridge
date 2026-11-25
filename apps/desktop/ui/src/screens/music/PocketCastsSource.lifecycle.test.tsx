@@ -127,14 +127,28 @@ function makeClient(): QueryClient {
   return client;
 }
 
-function panel(client: QueryClient, active: boolean) {
+function panel(
+  client: QueryClient,
+  active: boolean,
+  overrides: Partial<MusicSourceProps> = {},
+) {
   return (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <PocketCastsSource {...PROPS} active={active} />
+        <PocketCastsSource {...PROPS} {...overrides} active={active} />
       </MemoryRouter>
     </QueryClientProvider>
   );
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 function listQuery(client: QueryClient, list: "up-next" | "new-releases" | "podcasts") {
@@ -188,6 +202,21 @@ describe("Pocket Casts tab lifecycle", () => {
     expect(newReleases).not.toHaveBeenCalled();
     expect(subscriptions).not.toHaveBeenCalled();
     expect(podcastEpisodes).not.toHaveBeenCalled();
+  });
+
+  it("does not run a hidden account-status refetch from a broad invalidation", async () => {
+    const client = makeClient();
+    const view = render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+    expect(providerStatus).not.toHaveBeenCalled();
+
+    view.rerender(panel(client, false));
+    await client.invalidateQueries({ queryKey: keys.providerStatus("pocket-casts") });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(providerStatus).not.toHaveBeenCalled();
+
+    view.rerender(panel(client, true));
+    await waitFor(() => expect(providerStatus).toHaveBeenCalledTimes(1));
   });
 
   it("reuses the cached list on a quick re-entry and revalidates only after the stale window", async () => {
@@ -245,10 +274,46 @@ describe("Pocket Casts tab lifecycle", () => {
     await waitFor(() => expect(upNext).toHaveBeenCalledTimes(2));
   });
 
-  it("keeps the old rows with a warning when a refresh fails", async () => {
+  it("keeps one manual refresh in flight across list switches", async () => {
     const client = makeClient();
     render(panel(client, true));
     expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    const pending = deferred<ProviderItem[]>();
+    upNext.mockReturnValueOnce(pending.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh this Pocket Casts list" }));
+    await waitFor(() => expect(upNext).toHaveBeenCalledTimes(2));
+    expect(
+      (screen.getByRole("button", { name: "Refresh this Pocket Casts list" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "New releases" }));
+    expect(await screen.findByText("New Release")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Up Next" }));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    expect(upNext).toHaveBeenCalledTimes(2);
+    expect(
+      (screen.getByRole("button", { name: "Refresh this Pocket Casts list" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    pending.resolve([EPISODE_A]);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Refresh this Pocket Casts list" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    expect(upNext).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the old rows and selection with a warning when a refresh fails", async () => {
+    const client = makeClient();
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Select Episode A"));
 
     upNext.mockRejectedValueOnce(
       new Error("Pocket Casts answered HTTP 500 for /user/up_next"),
@@ -257,6 +322,8 @@ describe("Pocket Casts tab lifecycle", () => {
 
     expect(await screen.findByText("The Pocket Casts list could not be refreshed")).toBeTruthy();
     expect(screen.getByText("Episode A")).toBeTruthy();
+    expect((screen.getByLabelText("Select Episode A") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Add 1 episode to watch" })).toBeTruthy();
     expect(upNext).toHaveBeenCalledTimes(2);
   });
 
@@ -302,5 +369,85 @@ describe("Pocket Casts tab lifecycle", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByText("Episode A")).toBeNull();
     expect(within(dialog).getAllByText(/Episode B/).length).toBeGreaterThan(0);
+  });
+
+  it("does not re-check an episode that disappears and later returns", async () => {
+    const client = makeClient();
+    upNext.mockResolvedValue([EPISODE_A, EPISODE_B]);
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Select Episode A"));
+    expect((screen.getByLabelText("Select Episode A") as HTMLInputElement).checked).toBe(true);
+
+    upNext.mockResolvedValue([EPISODE_B]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh this Pocket Casts list" }));
+    await waitFor(() => expect(screen.queryByText("Episode A")).toBeNull());
+
+    upNext.mockResolvedValue([EPISODE_A, EPISODE_B]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh this Pocket Casts list" }));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    expect((screen.getByLabelText("Select Episode A") as HTMLInputElement).checked).toBe(false);
+    expect(
+      (screen.getByRole("button", { name: "Add episodes to watch" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("closes an open confirmation when a successful refresh changes its batch", async () => {
+    const client = makeClient();
+    const enqueue = vi.fn();
+    render(panel(client, true, { enqueue }));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Select Episode A"));
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 episode to watch" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByText(/Episode A/).length).toBeGreaterThan(0);
+
+    upNext.mockResolvedValue([
+      item({
+        id: "episode-a",
+        title: "Episode A revised",
+        url: "https://publisher.example/audio/episode-a-v2.mp3",
+      }),
+    ]);
+    await client.invalidateQueries({
+      queryKey: keys.providerList("pocket-casts", "up-next"),
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(screen.getByText("Episode A revised")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 episode to watch" }));
+    const reviewed = await screen.findByRole("dialog");
+    expect(within(reviewed).getAllByText(/Episode A revised/).length).toBeGreaterThan(0);
+
+    fireEvent.click(within(reviewed).getByRole("button", { name: "Upload" }));
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    const jobs = enqueue.mock.calls[0][0] as { detail: string }[];
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].detail).toContain("Episode A revised");
+  });
+
+  it("does not reopen a confirmation after the tab was hidden", async () => {
+    const client = makeClient();
+    const enqueue = vi.fn();
+    const view = render(panel(client, true, { enqueue }));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Select Episode A"));
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 episode to watch" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+
+    view.rerender(panel(client, false, { enqueue }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    view.rerender(panel(client, true, { enqueue }));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect((screen.getByLabelText("Select Episode A") as HTMLInputElement).checked).toBe(true);
   });
 });

@@ -114,9 +114,12 @@ export default function PocketCastsSource({
   ...props
 }: PocketCastsSourceProps) {
   const queryClient = useQueryClient();
+  // Status is a local read with no network work, but a hidden panel must not answer a broad
+  // invalidation either: disabling the observer keeps the hidden tab quiet until it is visible.
   const status = useQuery({
     queryKey: keys.providerStatus(PROVIDER),
     queryFn: () => dataSource.providerStatus(PROVIDER),
+    enabled: active,
   });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -365,7 +368,8 @@ function ProviderBrowser({
   const [view, setView] = useState<ListView>("up-next");
   const [podcastId, setPodcastId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirm, setConfirm] = useState<{ signature: string } | null>(null);
+  const [prunedVersion, setPrunedVersion] = useState<string | null>(null);
   const [screenshotDismissed, setScreenshotDismissed] = useState(false);
 
   // Only the list the tab currently shows is enabled. A hidden panel keeps its mounted state,
@@ -415,17 +419,33 @@ function ProviderBrowser({
   const listError = list.isError ? errorMessage(list.error) : null;
   const expired = listError?.includes("Sign in to Pocket Casts again.") === true;
 
+  // A successful list update may remove a checked episode. Forget those ids for good, so an
+  // episode that disappears and later reappears is not silently checked again. A failed refresh
+  // leaves React Query's old data in place, so this runs only for a success (`isSuccess` is false
+  // on a refetch error) and the old selection survives a transient failure.
+  const listVersion = `${view}:${podcastId ?? ""}:${list.dataUpdatedAt}`;
+  if (list.isSuccess && listVersion !== prunedVersion) {
+    setPrunedVersion(listVersion);
+    const present = new Set(items.map((item) => item.id));
+    setSelected((current) => {
+      const next = current.filter((id) => present.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }
+
   function changeView(next: ListView) {
     setView(next);
     setPodcastId(null);
     setSelected([]);
-    setConfirmOpen(false);
+    setConfirm(null);
+    setScreenshotDismissed(true);
   }
 
   function openPodcast(id: string) {
     setPodcastId(id);
     setSelected([]);
-    setConfirmOpen(false);
+    setConfirm(null);
+    setScreenshotDismissed(true);
   }
 
   const fitFor = (item: ProviderItem) =>
@@ -461,6 +481,35 @@ function ProviderBrowser({
     allFit &&
     checked.every((item) => item.url !== "");
 
+  // Everything the confirmation shows or would send. A successful refresh that changes any of it
+  // invalidates the open dialog, so the user must review the new batch before confirming.
+  const batchSignature = JSON.stringify(
+    selections.map(({ item, fileName }) => [
+      item.id,
+      item.url,
+      item.title,
+      item.artist,
+      item.sizeBytes,
+      item.format,
+      fileName,
+    ]),
+  );
+  const screenshotOpen = screenshotFirst !== undefined && !screenshotDismissed;
+  const dialogSignature = confirm?.signature ?? (screenshotOpen ? batchSignature : null);
+  const dialogCurrent =
+    active &&
+    !expired &&
+    selections.length > 0 &&
+    dialogSignature !== null &&
+    dialogSignature === batchSignature;
+
+  // The mock-only screenshot state has no stored signature. The real flow always does, so a
+  // hidden tab, an expired session, or a batch-changing update clears it rather than letting the
+  // same dialog pop back open when the tab returns.
+  if (confirm !== null && !dialogCurrent) {
+    setConfirm(null);
+  }
+
   const pending: PendingUpload[] = selections.map(({ item, fileName }) => ({
     fileName,
     title: item.title,
@@ -468,11 +517,23 @@ function ProviderBrowser({
     bytes: item.sizeBytes ?? 0,
   }));
 
+  function refreshList() {
+    // `cancelRefetch: false` keeps one manual refresh in flight instead of restarting it when the
+    // list is switched away and back; an enable transition uses the same deduplicated request.
+    void list.refetch({ cancelRefetch: false });
+  }
+
   function addToWatch() {
-    if (!canAdd) return;
+    if (!canAdd || !dialogCurrent) return;
     enqueue(buildProviderJobs(selections, uploadProviderEpisode));
     setSelected([]);
-    setConfirmOpen(false);
+    setConfirm(null);
+    setScreenshotDismissed(true);
+  }
+
+  function openConfirmation() {
+    if (!canAdd) return;
+    setConfirm({ signature: batchSignature });
   }
 
   return (
@@ -517,7 +578,8 @@ function ProviderBrowser({
                 onClick={() => {
                   setPodcastId(null);
                   setSelected([]);
-                  setConfirmOpen(false);
+                  setConfirm(null);
+                  setScreenshotDismissed(true);
                 }}
               >
                 All podcasts
@@ -527,7 +589,7 @@ function ProviderBrowser({
               type="button"
               className="btn btn-sm"
               aria-label="Refresh this Pocket Casts list"
-              onClick={() => void list.refetch()}
+              onClick={refreshList}
               disabled={list.isFetching}
             >
               {list.isFetching ? "Refreshing…" : "Refresh"}
@@ -558,7 +620,7 @@ function ProviderBrowser({
                 : "The Pocket Casts list could not be read"
             }
             message={listError}
-            onRetry={() => void list.refetch()}
+            onRetry={refreshList}
           />
         ) : null}
 
@@ -676,7 +738,7 @@ function ProviderBrowser({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setConfirmOpen(true)}
+            onClick={openConfirmation}
             disabled={!canAdd}
           >
             Add {selections.length === 0 ? "episodes" : selections.length === 1 ? "1 episode" : `${selections.length} episodes`} to watch
@@ -692,15 +754,12 @@ function ProviderBrowser({
       </div>
 
       <UploadDialog
-        open={
-          active &&
-          !expired &&
-          selections.length > 0 &&
-          (confirmOpen || (screenshotFirst !== undefined && !screenshotDismissed))
-        }
+        open={dialogCurrent}
         onOpenChange={(open) => {
-          setConfirmOpen(open);
-          if (!open) setScreenshotDismissed(true);
+          if (!open) {
+            setConfirm(null);
+            setScreenshotDismissed(true);
+          }
         }}
         uploads={pending}
         demoOn={demo}
