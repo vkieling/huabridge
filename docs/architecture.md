@@ -288,22 +288,21 @@ end necessarily connects with when the name cannot be resolved.
   models the Fit 4.
 - **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses `DeviceProfile::watch_fit_4()`;
   that is correct because `huawei-sim` only models the Fit 4.
-- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) tries the
-  registry with the advertised name, then the stored model, and finally returns
-  `DeviceProfile::watch_fit_4()`. The final fallback is intentional for a known Fit 4 whose wire
-  name or model metadata is missing (for example a stored display label or the `SYA-B19` product
-  code), but it also applies to a known non-Fit 4 with only display metadata and to a truly
-  unknown live name. Those watches are currently given the Fit 4 quirks and connection
-  assumptions.
+- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) resolves,
+  in order: the advertised Bluetooth name through `Registry::lookup`; the advertised name and the
+  stored model through `queries::profile_for_model` (the same table `queries::model_label` renders:
+  registry name, exact id, exact display label and the documented `SYA-B19` product alias); and
+  finally `DeviceProfile::unverified(name)`. `watch_fit_4()` is returned only when one of those
+  inputs positively identifies the Fit 4 row. There is no blanket Fit 4 fallback.
 
-That fallback is the one place where the "unknown means `Quirks::NONE`" rule is not true today.
-It is a known limitation, not a registry result; the connection path is unchanged in this lane.
-A narrow fix is possible without touching selection or transport: resolve the stored model through
-the same alias/label table `queries::model_label` uses (`SYA-B19`, the exact display name or the
-profile id) before falling back, and only return `watch_fit_4()` when that evidence positively
-identifies a Fit 4. A truly unknown or non-Fit 4 name would then need a truthful non-Fit 4 profile
-(or a typed "unverified model" setup) instead of inheriting Fit 4 quirks; that decision changes
-connection semantics and is left to the coordinator.
+  An unknown watch therefore keeps pairing, connecting and read-only reads with `Quirks::NONE`
+  while `01/01`, `01/33` and the capability exchange decide its transport and supports. Watch
+  writes are the exception: `AppState::require_verified_model` refuses music upload/delete and
+  watchface activation/deletion unless the resolved profile is `verified`, with the message
+  "This model isn't verified yet; changes to the watch are disabled." The CLI applies the same
+  rule in `music upload`, `music delete` and `watchfaces`. This is stricter than the registry row
+  alone, and it is the one deliberate difference between the desktop and CLI live selection: the
+  CLI still refuses a name it cannot match instead of creating an unverified profile.
 
 ## Supporting other models
 
@@ -326,7 +325,8 @@ connection semantics and is left to the coordinator.
 - **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
   model means a real-watch trace for its transport, auth path, capability gates and every quirk
   before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
-  default. The desktop live fallback described above is the one current exception.
+  default. An unrecognised watch gets `DeviceProfile::unverified`, not a Fit 4 profile, and watch
+  writes stay disabled for every unverified model.
 
 ### Session (`huawei-session`)
 

@@ -13,6 +13,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
 use serde_json::{Map, Value};
 
+use huawei_devices::profile::DeviceProfile;
 use huawei_proto::codec::link;
 use huawei_proto::codec::music::{ALL_SONGS_PLAYLIST, OPERATION_SUCCESS};
 use huawei_proto::codec::watchface::WatchfaceOperation;
@@ -592,6 +593,7 @@ pub async fn music_upload(
     }
 
     let profile = backend.prepare_session().await?;
+    require_verified_model(&profile)?;
     let capabilities = read_capabilities(backend, &resolved.account, &profile).await?;
     let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
     if let Some(problem) =
@@ -814,6 +816,7 @@ pub async fn music_delete(
     }
 
     let profile = backend.prepare_session().await?;
+    require_verified_model(&profile)?;
     eprintln!(
         "This writes to your watch: deletes {} track{} and {} playlist{}.",
         request.track_ids.len(),
@@ -927,6 +930,7 @@ pub async fn watchface_manage(
         Err(error) => return Err(CliError::failure(error.to_string())),
     }
     let profile = backend.prepare_session().await?;
+    require_verified_model(&profile)?;
     eprintln!(
         "This changes your watch: {} one face.",
         match args.operation {
@@ -1244,6 +1248,21 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
             Ok(())
         }
         Err(error) => Err(CliError::failure(error.to_string())),
+    }
+}
+
+/// Refuses a watch write for a model whose profile is not verified.
+///
+/// Reads, pairing and connecting stay available; music upload/delete and watchface management
+/// change the watch and may use a different, untested write protocol on an unverified model. The
+/// desktop backend applies the same rule (`CommandError::UnverifiedModel`).
+fn require_verified_model(profile: &DeviceProfile) -> Result<(), CliError> {
+    if profile.verified {
+        Ok(())
+    } else {
+        Err(CliError::failure(
+            "This model isn't verified yet; changes to the watch are disabled.",
+        ))
     }
 }
 

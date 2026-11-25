@@ -82,6 +82,40 @@ impl DeviceProfile {
             verified: true,
         }
     }
+
+    /// A truthful profile for a model the registry does not know.
+    ///
+    /// The desktop live path can select a watch whose Bluetooth name and stored model match no
+    /// registry row (and no documented hardware alias). Returning the verified Fit 4 profile for
+    /// that watch would give it Fit 4 quirks and connection assumptions it has not earned. This
+    /// profile instead claims nothing the app does not know:
+    ///
+    /// - `Quirks::NONE` and `verified: false`, so every Fit 4-specific workaround stays off and
+    ///   every watch write is refused by the front ends;
+    /// - `auth_hint: Unknown`, because the watch-side negotiation in `01/01`/`01/33` decides it;
+    /// - `transport: Classic`, because the desktop live link is the macOS RFCOMM helper, the only
+    ///   transport this path can open today;
+    /// - no `name_patterns`, so the profile can never select a different watch by name.
+    ///
+    /// Pairing, connecting and read-only reads stay available: capability discovery (`01/02`,
+    /// `01/03`, `01/37`) still decides what the watch supports. `name` is shown as the model name;
+    /// an empty name becomes the neutral `Huawei watch`.
+    pub fn unverified(name: &str) -> DeviceProfile {
+        let name = name.trim();
+        DeviceProfile {
+            id: "unverified".to_owned(),
+            display_name: if name.is_empty() {
+                "Huawei watch".to_owned()
+            } else {
+                name.to_owned()
+            },
+            name_patterns: Vec::new(),
+            transport: TransportKind::Classic,
+            auth_hint: AuthHint::Unknown,
+            quirks: Quirks::NONE,
+            verified: false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,5 +131,28 @@ mod tests {
         assert_eq!(profile.transport, TransportKind::Classic);
         assert_eq!(profile.auth_hint, AuthHint::HiChainClassic);
         assert!(profile.verified);
+    }
+
+    #[test]
+    fn an_unverified_profile_claims_no_model_behaviour() {
+        let profile = DeviceProfile::unverified("  HONOR MagicWatch 2-C0FF  ");
+        assert_eq!(profile.id, "unverified");
+        assert_eq!(profile.display_name, "HONOR MagicWatch 2-C0FF");
+        assert_eq!(profile.transport, TransportKind::Classic);
+        assert_eq!(profile.auth_hint, AuthHint::Unknown);
+        assert_eq!(profile.quirks, Quirks::NONE);
+        assert!(!profile.verified);
+        // It cannot select another watch by name, and a matched name never selects it.
+        assert!(!profile.matches_name("HONOR MagicWatch 2-C0FF"));
+        assert!(!profile.matches_name("HUAWEI WATCH FIT 4-A1B"));
+    }
+
+    #[test]
+    fn an_unverified_profile_without_a_name_is_neutral() {
+        assert_eq!(
+            DeviceProfile::unverified("   ").display_name,
+            "Huawei watch"
+        );
+        assert_eq!(DeviceProfile::unverified("").display_name, "Huawei watch");
     }
 }

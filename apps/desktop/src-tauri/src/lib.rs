@@ -655,6 +655,7 @@ async fn upload_music(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
+    state.require_verified_model()?;
     let cache = state.cache(&address)?;
     let library = queries::music_library(&cache)?;
     if let Some(problem) = music_upload_problem(
@@ -684,6 +685,8 @@ async fn perform_music_upload(
     title: String,
     artist: String,
 ) -> CommandResult<MusicUploadResult> {
+    // Every provider path ends here, so the verified-model gate covers all of them.
+    state.require_verified_model()?;
     let (address, _) = state.current_device();
     let total = u32::try_from(data.len())
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
@@ -1572,6 +1575,7 @@ async fn delete_music(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
+    state.require_verified_model()?;
     let cache = state.cache(&address)?;
     let library = queries::music_library(&cache)?;
     let request = music_delete_request(&library, &track_ids, &playlist_ids)?;
@@ -1770,6 +1774,7 @@ async fn manage_watchface(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
+    state.require_verified_model()?;
     let cache = state.cache(&address)?;
     let faces = queries::watchfaces(&cache)?;
     watchface_target(&faces, &file_name, operation)?;
