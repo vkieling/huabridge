@@ -10,7 +10,7 @@
  * into that state so the empty, loading and error layouts can be inspected.
  */
 
-import { addDays } from "./format";
+import { addDays, isoDateOf } from "./format";
 import {
   aggregateMetric,
   buildSplits,
@@ -29,6 +29,10 @@ import type {
   AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
+  DayDetail,
+  DayDetailMinute,
+  DayDetailStress,
+  DayDetailWorkout,
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
@@ -579,6 +583,159 @@ function buildWorkouts(): BuiltWorkout[] {
 }
 
 const WORKOUTS = buildWorkouts().sort((a, b) => b.summary.start.localeCompare(a.summary.start));
+
+/* -------------------------------------------------------------- day detail */
+
+function detailLevel(score: number): "low" | "normal" | "high" {
+  return score < 30 ? "low" : score < 60 ? "normal" : "high";
+}
+
+/** A date-seeded generator, so adding the detail read never shifts the shared mock's series. */
+function detailRandom(date: IsoDate): () => number {
+  let seed = 0x5eed_1234;
+  for (const character of date) seed = (Math.imul(seed, 31) + character.charCodeAt(0)) >>> 0;
+  return mulberry32(seed);
+}
+
+function minuteFromInstant(date: IsoDate, instant: string): number {
+  return Math.round((Date.parse(instant) - Date.parse(isoAt(date, 0))) / 60_000);
+}
+
+/**
+ * A plausible minute grid for a generated mock day.
+ *
+ * Steps and calories keep each hour's existing total, while a share of the minutes are simply
+ * absent (the watch's own gaps). Heart rate is present on most active minutes, resting rate only
+ * around sleep and quiet time, and SpO₂ only on a handful, so every metric can be inspected with
+ * its natural density.
+ */
+function buildDayDetail(date: IsoDate): DayDetail {
+  const rand = detailRandom(date);
+  const day = GENERATED.get(date);
+  const minutes: DayDetailMinute[] = [];
+  const stress: DayDetailStress[] = [];
+
+  const workoutSpans = WORKOUTS.filter(
+    (workout) => isoDateOf(workout.summary.start) === date,
+  ).map((workout) => {
+    const start = minuteFromInstant(date, workout.summary.start);
+    return { start, end: start + workout.summary.durationSeconds / 60 };
+  });
+
+  if (day) {
+    for (const hour of day.hourly) {
+      const steps = hour.steps ?? 0;
+      const kcal = hour.kcal ?? 0;
+      const distance = hour.distanceMeters ?? 0;
+      const hourStart = hour.hour * 60;
+      const occupancy = steps > 0 ? 0.9 : 0.12;
+      const slots: number[] = [];
+      for (let minute = 0; minute < 60; minute += 1) {
+        if (rand() < occupancy) slots.push(minute);
+      }
+      if (steps > 0 && slots.length === 0) slots.push(Math.floor(rand() * 60));
+      if (slots.length === 0) continue;
+
+      const weights = slots.map(() => 0.35 + rand());
+      const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+      let assignedSteps = 0;
+      let assignedKcal = 0;
+      let assignedDistance = 0;
+      slots.forEach((minute, index) => {
+        const last = index === slots.length - 1;
+        const stepValue = last
+          ? Math.max(0, steps - assignedSteps)
+          : Math.max(0, Math.round((steps * weights[index]) / totalWeight));
+        assignedSteps += stepValue;
+        const kcalValue = last
+          ? Math.max(0, kcal - assignedKcal)
+          : Math.max(0, Math.round((kcal * weights[index]) / totalWeight));
+        assignedKcal += kcalValue;
+        const distanceValue = last
+          ? Math.max(0, distance - assignedDistance)
+          : Math.max(0, Math.round((distance * weights[index]) / totalWeight));
+        assignedDistance += distanceValue;
+
+        const minuteOfDay = hourStart + minute;
+        const inWorkout = workoutSpans.some(
+          (span) => minuteOfDay >= span.start && minuteOfDay < span.end,
+        );
+        const heartRate =
+          hour.heartRate !== null && (inWorkout || rand() < 0.92)
+            ? clamp(Math.round(hour.heartRate + (rand() - 0.5) * 12), 45, 190)
+            : null;
+        const resting =
+          day.restingHeartRate !== null &&
+          ((hour.hour < 7 && rand() < 0.35) || (heartRate !== null && rand() < 0.05))
+            ? clamp(Math.round(day.restingHeartRate + (rand() - 0.5) * 4), 40, 80)
+            : null;
+        const spo2 =
+          hour.spo2 !== null && rand() < 0.16
+            ? clamp(Math.round(hour.spo2 + (rand() - 0.5) * 2), 94, 100)
+            : null;
+        minutes.push({
+          ts: instantOf(date, minuteOfDay),
+          steps: stepValue,
+          kcal: kcalValue,
+          distanceMeters: distanceValue,
+          heartRate,
+          spo2,
+          restingHeartRate: resting,
+        });
+      });
+
+      if (hour.stress !== null && rand() > 0.18) {
+        let cursor = hourStart + Math.round(rand() * 18);
+        while (cursor < hourStart + 60) {
+          const length = 10 + Math.round(rand() * 26);
+          const score = clamp(Math.round(hour.stress + (rand() - 0.5) * 18), 5, 95);
+          stress.push({
+            startTs: instantOf(date, cursor),
+            endTs: instantOf(date, Math.min(hourStart + 60, cursor + length)),
+            score,
+            level: detailLevel(score),
+            clipped: false,
+          });
+          cursor += length + 8 + Math.round(rand() * 16);
+        }
+      }
+    }
+
+    // A quiet interval that began the previous evening and crossed midnight.
+    const overnight = 16 + Math.round(rand() * 8);
+    stress.unshift({
+      startTs: instantOf(date, -20),
+      endTs: instantOf(date, 12 + Math.round(rand() * 10)),
+      score: overnight,
+      level: detailLevel(overnight),
+      clipped: true,
+    });
+  }
+
+  const workouts: DayDetailWorkout[] = WORKOUTS.filter(
+    (workout) => isoDateOf(workout.summary.start) === date,
+  ).map((workout) => {
+    const started = Date.parse(workout.summary.start);
+    const dayStart = Date.parse(isoAt(date, 0));
+    return {
+      id: workout.summary.id,
+      kind: workout.summary.kind,
+      kindLabel: workout.summary.kindLabel,
+      startTs: toLocalIso(Math.max(started, dayStart)),
+      endTs: toLocalIso(
+        Math.min(started + workout.summary.durationSeconds * 1_000, dayStart + 86_400_000),
+      ),
+      durationSeconds: workout.summary.durationSeconds,
+      distanceMeters: workout.summary.distanceMeters,
+      kcal: workout.summary.kcal,
+    };
+  });
+
+  // The night that woke on this morning is the one the day view explains; the watch's own
+  // dictionary key is the evening the night began.
+  const sleep = NIGHTS.get(addDays(date, -1)) ?? NIGHTS.get(date) ?? null;
+  return { date, minutes, stress, sleep, workouts };
+}
 
 function workoutFallback(date: IsoDate): WorkoutSummary {
   return {
@@ -2221,6 +2378,15 @@ export const mockSource: DataSource = {
       lastSyncAt: "2026-11-22T16:30:00+01:00",
       hourly: hours,
     };
+  },
+
+  async dayDetail(date) {
+    await latency();
+    failIfAsked("The day details");
+    if (emptyIfAsked() || mockMode === "zero") {
+      return { date, minutes: [], stress: [], sleep: null, workouts: [] };
+    }
+    return buildDayDetail(date);
   },
 
   async dailyMetrics(from, to) {

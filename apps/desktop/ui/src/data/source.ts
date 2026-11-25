@@ -12,6 +12,7 @@ import type {
   AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
+  DayDetail,
   DaySummary,
   DemoStatus,
   DeviceInfo,
@@ -106,6 +107,8 @@ export interface DataSource {
 
   /* health */
   daySummary(date: IsoDate): Promise<DaySummary>;
+  /** One day at minute resolution: stored minutes, stress, the night and workout spans. */
+  dayDetail(date: IsoDate): Promise<DayDetail>;
   /** Daily or monthly buckets for one metric, aggregated by `derive.aggregateMetric`. */
   metricSeries(metric: MetricId, range: RangeKey): Promise<MetricSeries>;
   /**

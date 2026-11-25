@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  dayDetailHref,
   dayHref,
   isCalendarDate,
   nextDay,
@@ -84,5 +85,17 @@ describe("dayHref", () => {
 
   it("gives a past day its own history entry", () => {
     expect(dayHref("2026-11-16", today)).toBe("/?date=2026-11-16");
+  });
+});
+
+describe("dayDetailHref", () => {
+  const today = "2026-11-22";
+
+  it("names today's date in the Day details route", () => {
+    expect(dayDetailHref(today)).toBe("/today/detail?date=2026-11-22");
+  });
+
+  it("keeps a past day's date in the Day details route", () => {
+    expect(dayDetailHref("2026-11-16")).toBe("/today/detail?date=2026-11-16");
   });
 });

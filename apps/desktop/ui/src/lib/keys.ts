@@ -15,6 +15,9 @@ export const keys = {
    */
   today: (date: IsoDate, scope?: string) =>
     scope ? (["day", scope, date] as const) : (["day", date] as const),
+  /** One day's minute-resolution read for the Day details screen. */
+  dayDetail: (date: IsoDate, scope?: string) =>
+    scope ? (["day-detail", scope, date] as const) : (["day-detail", date] as const),
   series: (metric: MetricId, range: RangeKey) => ["series", metric, range] as const,
   /** Raw per-day rows for a window; Trends derives every measure from one of these reads. */
   dailyMetrics: (from: IsoDate, to: IsoDate, scope?: string) =>

@@ -124,6 +124,14 @@ export const commands = {
 	 */
 	daySummary: (date: string, options?: InvokeOptions) => __TAURI_INVOKE<DaySummary>("day_summary", { date }, options),
 	/**
+	 *  One day at minute resolution for the Day details screen.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError`] for a malformed date or a store/cache failure.
+	 */
+	dayDetail: (date: string, options?: InvokeOptions) => __TAURI_INVOKE<DayDetail>("day_detail", { date }, options),
+	/**
 	 *  One value per day for the trends window.
 	 *
 	 *  # Errors
@@ -770,6 +778,77 @@ export type ContactsInfo = {
 	supported: boolean,
 	/**  Maximum number of contacts. */
 	capacity: number | null,
+};
+
+/**  One local calendar day at minute resolution for the Day details screen. */
+export type DayDetail = {
+	/**  Local calendar day. */
+	date: string,
+	/**  Stored minutes, oldest first, with per-measure gaps preserved. */
+	minutes: DayDetailMinute[],
+	/**  Stress intervals intersecting the day, clipped to its bounds. */
+	stress: DayDetailStress[],
+	/**  The night that ended on this morning, or the one starting this date when only that exists. */
+	sleep: SleepNight | null,
+	/**  Workouts that overlap the day, clipped to its bounds. */
+	workouts: DayDetailWorkout[],
+};
+
+/**
+ *  One stored minute of the day, with each measure kept apart.
+ *
+ *  Every field is `None` when `activity_minutes` has no value for that minute; a recorded zero
+ *  stays `Some(0)` because it is a measurement, not a gap.
+ */
+export type DayDetailMinute = {
+	/**  Minute start, ISO 8601 with the local offset. */
+	ts: string,
+	/**  Steps in the minute. */
+	steps: number | null,
+	/**  Kilocalories in the minute. */
+	kcal: number | null,
+	/**  Metres in the minute. */
+	distanceMeters: number | null,
+	/**  Heart rate for the minute. */
+	heartRate: number | null,
+	/**  Blood oxygen for the minute. */
+	spo2: number | null,
+	/**  The watch's resting heart rate for the minute. */
+	restingHeartRate: number | null,
+};
+
+/**  One stress interval on the day, clipped to local midnight bounds. */
+export type DayDetailStress = {
+	/**  Clipped start, ISO 8601 with the local offset. */
+	startTs: string,
+	/**  Clipped end, ISO 8601 with the local offset. */
+	endTs: string,
+	/**  Stress score the interval carried. */
+	score: number,
+	/**  Band derived from the score with the same thresholds the day card uses. */
+	level: StressLevel,
+	/**  True when the stored interval began before midnight or ended after it. */
+	clipped: boolean,
+};
+
+/**  One workout touching the day, clipped to local midnight bounds. */
+export type DayDetailWorkout = {
+	/**  Stable id: the workout number as a string. */
+	id: string,
+	/**  Activity kind. */
+	kind: WorkoutKind,
+	/**  Display label. */
+	kindLabel: string,
+	/**  Clipped start, ISO 8601 with the local offset. */
+	startTs: string,
+	/**  Clipped end, ISO 8601 with the local offset. */
+	endTs: string,
+	/**  The session's full duration in seconds. */
+	durationSeconds: number,
+	/**  Distance in metres. */
+	distanceMeters: number,
+	/**  Kilocalories. */
+	kcal: number,
 };
 
 /**

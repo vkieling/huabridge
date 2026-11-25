@@ -78,3 +78,13 @@ export function nextDay(date: string, today: string): string | null {
 export function dayHref(date: string, today: string): string {
   return date === today ? "/" : `/?date=${date}`;
 }
+
+/**
+ * The Day details route for a day.
+ *
+ * The date is always in the query, including today, so the route the user copies or returns to
+ * names the day it opens.
+ */
+export function dayDetailHref(date: string): string {
+  return `/today/detail?date=${date}`;
+}

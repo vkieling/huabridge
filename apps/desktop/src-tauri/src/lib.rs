@@ -41,11 +41,12 @@ use huawei_session::music_upload::UploadSessions as _;
 use huawei_transport::Discovery as _;
 
 use dto::{
-    AccountStatus, AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary,
-    DemoStatus, DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
-    MusicUploadResult, PairOutcome, PairProgress, PairingStatus, ProviderDownloadProgress,
-    SleepNight, StartupStatus, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent,
-    WatchfaceInfo, WatchfaceManageResult, WatchfaceOperation, WorkoutDetailPayload, WorkoutSummary,
+    AccountStatus, AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayDetail, DayMetric,
+    DaySummary, DemoStatus, DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary,
+    MusicUploadProgress, MusicUploadResult, PairOutcome, PairProgress, PairingStatus,
+    ProviderDownloadProgress, SleepNight, StartupStatus, SyncProgress, SyncRequest, SyncRun,
+    SyncTrigger, TraceEvent, WatchfaceInfo, WatchfaceManageResult, WatchfaceOperation,
+    WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
@@ -444,6 +445,19 @@ fn day_summary(state: State<'_, Arc<AppState>>, date: String) -> CommandResult<D
     let (address, _) = state.current_device();
     let cache = state.cache(&address)?;
     state.with_database(|database| queries::day_summary(database, &cache, &address, &date))
+}
+
+/// One day at minute resolution for the Day details screen.
+///
+/// # Errors
+///
+/// [`CommandError`] for a malformed date or a store/cache failure.
+#[tauri::command]
+#[specta::specta]
+fn day_detail(state: State<'_, Arc<AppState>>, date: String) -> CommandResult<DayDetail> {
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address)?;
+    state.with_database(|database| queries::day_detail(database, &cache, &address, &date))
 }
 
 /// One value per day for the trends window.
@@ -1941,6 +1955,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             sync_log,
             sync_status,
             day_summary,
+            day_detail,
             daily_metrics,
             sleep_nights,
             sleep_night,

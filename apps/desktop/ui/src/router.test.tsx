@@ -80,6 +80,14 @@ describe("app routes", () => {
     expect(markup).not.toContain('class="nav-item active"');
   });
 
+  it("serves Day details under Today and keeps Today highlighted", () => {
+    const { markup, pathname } = renderAt("/today/detail?date=2026-11-16");
+
+    expect(pathname).toBe("/today/detail");
+    expect(markup).toContain("Day details");
+    expect(markup).toMatch(/class="nav-item active"[^>]*href="\/"|href="\/"[^>]*class="nav-item active"/);
+  });
+
   it("keeps Diagnostics at /diagnostics under App", () => {
     const { markup, pathname } = renderAt("/diagnostics");
 

@@ -18,6 +18,7 @@ import type {
   AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
+  DayDetail,
   DaySummary,
   DemoStatus,
   DeviceInfo,
@@ -273,6 +274,14 @@ export const tauriSource: DataSource = {
 
   async daySummary(date: IsoDate): Promise<DaySummary> {
     return call(commands.daySummary(date));
+  },
+
+  async dayDetail(date: IsoDate): Promise<DayDetail> {
+    const detail = await call(commands.dayDetail(date));
+    return {
+      ...detail,
+      sleep: detail.sleep ? toSleepNight(detail.sleep) : null,
+    };
   },
 
   async metricSeries(metric: MetricId, range: RangeKey): Promise<MetricSeries> {

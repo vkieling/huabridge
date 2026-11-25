@@ -104,6 +104,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
 ];
 
 const TITLES: { match: RegExp; title: string }[] = [
+  { match: /^\/today\/detail/, title: "Day details" },
   { match: /^\/$/, title: "Today" },
   { match: /^\/trends/, title: "Trends" },
   { match: /^\/sleep/, title: "Sleep" },
@@ -568,6 +569,8 @@ export default function AppShell() {
 
   const restoreNotice = startupNotice(startup.data, Boolean(link?.deviceId));
 
+  // Day details lives under Today: its own route must keep Today's sidebar item highlighted.
+  const todayDetailOpen = /^\/today\/detail(?:\/|$)/.test(location.pathname);
   const nav = (
     <nav className="nav" aria-label="Screens">
       {NAV.map((group) => (
@@ -578,7 +581,11 @@ export default function AppShell() {
               key={item.to}
               to={item.to}
               end={item.end}
-              className={({ isActive }) => (isActive ? "nav-item active" : "nav-item")}
+              className={({ isActive }) =>
+                isActive || (item.to === "/" && todayDetailOpen)
+                  ? "nav-item active"
+                  : "nav-item"
+              }
               onClick={() => setNavOpen(false)}
             >
               <item.icon />

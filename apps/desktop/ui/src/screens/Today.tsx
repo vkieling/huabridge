@@ -38,6 +38,7 @@ import type {
 import { keys } from "../lib/keys";
 import { dataScopeKey } from "../lib/data-scope";
 import {
+  dayDetailHref,
   dayHref,
   isCalendarDate,
   nextDay,
@@ -168,7 +169,7 @@ export default function Today() {
           <Panel
             className="today-main dayband-panel"
             title="Through the day"
-            footer={<PanelLink to="/trends/steps">Steps for the month →</PanelLink>}
+            footer={<PanelLink to={dayDetailHref(selected)}>Day details →</PanelLink>}
           >
             <ErrorBlock
               title={
@@ -326,7 +327,7 @@ export default function Today() {
           className="today-main dayband-panel"
           title="Through the day"
           note={finding}
-          actions={<span className="panel-note">Minute by minute</span>}
+          actions={<span className="panel-note">Hour by hour</span>}
           footer={
             <>
               <span>
@@ -336,7 +337,7 @@ export default function Today() {
                     : "No workout that day"
                   : `${workoutSpans.length} ${workoutSpans.length === 1 ? "workout" : "workouts"} marked in the band`}
               </span>
-              <PanelLink to="/trends/steps">Steps for the month →</PanelLink>
+              <PanelLink to={dayDetailHref(selected)}>Day details →</PanelLink>
             </>
           }
         >

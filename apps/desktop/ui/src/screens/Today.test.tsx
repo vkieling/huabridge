@@ -210,6 +210,23 @@ describe("Today layout", () => {
     expect(markup).toMatch(/<button[^>]*aria-label="Refresh this screen"[^>]*disabled/);
   });
 
+  it("links the day band to Day details and calls the band hourly", async () => {
+    const markup = await renderToday();
+
+    expect(markup).toContain('href="/today/detail?date=2026-11-22"');
+    expect(markup).toContain("Day details →");
+    expect(markup).not.toContain("Steps for the month →");
+    expect(markup).toContain("Hour by hour");
+    expect(markup).not.toContain("Minute by minute");
+  });
+
+  it("keeps the selected date in the Day details link of a past day", async () => {
+    const markup = await renderToday({ date: "2026-11-16" });
+
+    expect(markup).toContain('href="/today/detail?date=2026-11-16"');
+    expect(markup.match(/Day details →/g)).toHaveLength(1);
+  });
+
   it("renders the saved day while the secondary history is still loading", async () => {
     const markup = await renderToday({ historyPending: true });
 

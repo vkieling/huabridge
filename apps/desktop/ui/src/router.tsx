@@ -10,6 +10,7 @@ import type { RouteObject } from "react-router-dom";
 import AppShell from "./components/AppShell";
 import AppSettings from "./screens/AppSettings";
 import Connect from "./screens/Connect";
+import DayDetail from "./screens/DayDetail";
 import Device from "./screens/Device";
 import Diagnostics from "./screens/Diagnostics";
 import HuaweiAccountHelp from "./screens/HuaweiAccountHelp";
@@ -29,6 +30,7 @@ export const routes: RouteObject[] = [
     element: <AppShell />,
     children: [
       { index: true, element: <Today /> },
+      { path: "today/detail", element: <DayDetail /> },
       { path: "trends", element: <Trends /> },
       { path: "trends/:metric", element: <Trends /> },
       { path: "sleep", element: <Sleep /> },

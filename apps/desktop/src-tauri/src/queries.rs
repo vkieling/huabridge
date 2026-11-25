@@ -343,6 +343,162 @@ pub fn day_summary(
     })
 }
 
+/* ------------------------------------------------------------ day details */
+
+/// The band a stress score falls into, with the same thresholds as [`day_stress`].
+fn stress_level(score: i64) -> StressLevel {
+    match score {
+        value if value < 30 => StressLevel::Low,
+        value if value < 60 => StressLevel::Normal,
+        _ => StressLevel::High,
+    }
+}
+
+/// The night a day view should show: the one that woke on this morning when it is stored, else the
+/// night that starts on this date (the key `day_summary` uses).
+fn detail_night(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    day: &str,
+) -> CommandResult<Option<SleepNight>> {
+    let previous = time::shift_day(day, -1).map_err(CommandError::BadDate)?;
+    let nights = sleep_nights(database, cache, device, 400)?;
+    if let Some(night) = nights.iter().find(|night| night.date == previous) {
+        return Ok(Some(night.clone()));
+    }
+    Ok(nights.into_iter().find(|night| night.date == day))
+}
+
+/// One minute's row, created empty so a measure from any column can fill only its own field.
+fn minute_row(rows: &mut BTreeMap<i64, DayDetailMinute>, timestamp: i64) -> &mut DayDetailMinute {
+    rows.entry(timestamp).or_insert_with(|| DayDetailMinute {
+        ts: time::local_iso(timestamp),
+        steps: None,
+        kcal: None,
+        distance_meters: None,
+        heart_rate: None,
+        spo2: None,
+        resting_heart_rate: None,
+    })
+}
+
+/// Minute rows for the day, unioned across each measure so a gap stays a gap.
+fn detail_minutes(
+    database: &Database,
+    device: &str,
+    start: i64,
+    end: i64,
+) -> CommandResult<Vec<DayDetailMinute>> {
+    let mut rows: BTreeMap<i64, DayDetailMinute> = BTreeMap::new();
+
+    for point in points(database, device, Metric::Steps, start, end)? {
+        minute_row(&mut rows, point.start).steps = Some(rounded(point.value));
+    }
+    for point in points(database, device, Metric::Calories, start, end)? {
+        minute_row(&mut rows, point.start).kcal = Some(rounded(point.value));
+    }
+    for point in points(database, device, Metric::DistanceMeters, start, end)? {
+        minute_row(&mut rows, point.start).distance_meters = Some(rounded(point.value));
+    }
+    for point in points(database, device, Metric::HeartRate, start, end)? {
+        if point.value <= 0.0 {
+            continue;
+        }
+        minute_row(&mut rows, point.start).heart_rate = Some(rounded(point.value));
+    }
+    for point in points(database, device, Metric::Spo2, start, end)? {
+        if !(1.0..=100.0).contains(&point.value) {
+            continue;
+        }
+        minute_row(&mut rows, point.start).spo2 = Some(rounded(point.value));
+    }
+    for point in points(database, device, Metric::RestingHeartRate, start, end)? {
+        if point.value <= 0.0 {
+            continue;
+        }
+        minute_row(&mut rows, point.start).resting_heart_rate = Some(rounded(point.value));
+    }
+    Ok(rows.into_values().collect())
+}
+
+/// Workouts overlapping the day, clipped to its local midnight bounds.
+fn detail_workouts(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    start: i64,
+    end: i64,
+) -> CommandResult<Vec<DayDetailWorkout>> {
+    let mut workouts: Vec<DayDetailWorkout> = workouts_durable(database, cache, device)?
+        .into_iter()
+        .filter_map(|workout| {
+            let started = chrono::DateTime::parse_from_rfc3339(&workout.start)
+                .ok()?
+                .timestamp();
+            let finished = started + workout.duration_seconds.max(0);
+            if finished <= start || started >= end {
+                return None;
+            }
+            Some(DayDetailWorkout {
+                id: workout.id,
+                kind: workout.kind,
+                kind_label: workout.kind_label,
+                start_ts: time::local_iso(started.max(start)),
+                end_ts: time::local_iso(finished.min(end)),
+                duration_seconds: workout.duration_seconds,
+                distance_meters: workout.distance_meters,
+                kcal: workout.kcal,
+            })
+        })
+        .collect();
+    workouts.sort_by(|left, right| left.start_ts.cmp(&right.start_ts));
+    Ok(workouts)
+}
+
+/// One day at minute resolution for the Day details screen.
+///
+/// # Errors
+///
+/// [`CommandError::BadDate`] for a malformed day, or a store/cache error.
+pub fn day_detail(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    day: &str,
+) -> CommandResult<DayDetail> {
+    let (start, end) = time::day_bounds(day).map_err(CommandError::BadDate)?;
+    ensure_durable_documents(database, cache, device)?;
+    let minutes = detail_minutes(database, device, start, end)?;
+    let stress = stress_entries(database, device, start, end)?
+        .into_iter()
+        .filter_map(|entry| {
+            let clipped_start = entry.start.max(start);
+            let clipped_end = entry.end.min(end);
+            if clipped_end <= clipped_start {
+                return None;
+            }
+            let score = i64::from(entry.score);
+            Some(DayDetailStress {
+                start_ts: time::local_iso(clipped_start),
+                end_ts: time::local_iso(clipped_end),
+                score,
+                level: stress_level(score),
+                clipped: entry.start < start || entry.end > end,
+            })
+        })
+        .collect();
+    let sleep = detail_night(database, cache, device, day)?;
+    let workouts = detail_workouts(database, cache, device, start, end)?;
+    Ok(DayDetail {
+        date: day.to_owned(),
+        minutes,
+        stress,
+        sleep,
+        workouts,
+    })
+}
+
 /// One day of metric values for the trends windows.
 ///
 /// # Errors
@@ -2518,6 +2674,224 @@ mod tests {
         assert_eq!(measured.spo2.avg, Some(97));
         assert_eq!(measured.spo2.min, Some(97));
         assert_eq!(measured.spo2.latest, Some(97));
+    }
+
+    fn store_stress(database: &Database, device: &str, start: i64, end: i64, score: i64) {
+        database
+            .import_durable_batch(
+                device,
+                &DurableBatch {
+                    stress: vec![StressInterval {
+                        start,
+                        end,
+                        score,
+                        level: None,
+                        algorithm: None,
+                        type_code: None,
+                        payload: None,
+                    }],
+                    ..DurableBatch::default()
+                },
+                1_700_000_000,
+                None,
+            )
+            .expect("store stress");
+    }
+
+    #[test]
+    fn day_detail_keeps_gaps_and_missing_measures_apart() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-20";
+        let (start, _) = time::day_bounds(day).expect("day bounds");
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: start,
+                    samples: vec![
+                        // Steps only: the other measures stay absent for this minute.
+                        StepSample {
+                            t: start,
+                            steps: Some(10),
+                            kcal: Some(Kcal::from_millicalories(1_000)),
+                            metres: Some(7),
+                            ..StepSample::default()
+                        },
+                        // Three minutes later, only a heart rate and a resting value exist.
+                        StepSample {
+                            t: start + 3 * 60,
+                            hr: Some(70),
+                            rhr: Some(56),
+                            ..StepSample::default()
+                        },
+                    ],
+                }],
+            )
+            .expect("store activity");
+
+        let detail = day_detail(&database, &cache, DEVICE, day).expect("detail");
+        assert_eq!(detail.minutes.len(), 2, "minutes 1 and 2 stay gaps");
+        let first = &detail.minutes[0];
+        assert_eq!(first.ts, time::local_iso(start));
+        assert_eq!(first.steps, Some(10));
+        assert_eq!(first.kcal, Some(1));
+        assert_eq!(first.distance_meters, Some(7));
+        assert_eq!(first.heart_rate, None, "a missing measure is null, never 0");
+        assert_eq!(first.spo2, None);
+        assert_eq!(first.resting_heart_rate, None);
+
+        let second = &detail.minutes[1];
+        assert_eq!(second.ts, time::local_iso(start + 3 * 60));
+        assert_eq!(
+            second.steps, None,
+            "another column's row is not a step reading"
+        );
+        assert_eq!(second.heart_rate, Some(70));
+        assert_eq!(second.resting_heart_rate, Some(56));
+        assert_eq!(second.spo2, None);
+        assert_eq!(detail.stress, Vec::new());
+        assert!(detail.workouts.is_empty());
+    }
+
+    #[test]
+    fn day_detail_clips_cross_midnight_stress_and_names_its_band() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-21";
+        let (start, end) = time::day_bounds(day).expect("day bounds");
+        store_stress(&database, DEVICE, start - 1_800, start + 1_800, 70);
+        store_stress(&database, DEVICE, start + 3_600, start + 5_400, 25);
+
+        let detail = day_detail(&database, &cache, DEVICE, day).expect("detail");
+        assert_eq!(detail.stress.len(), 2);
+        assert_eq!(detail.stress[0].start_ts, time::local_iso(start));
+        assert_eq!(detail.stress[0].end_ts, time::local_iso(start + 1_800));
+        assert_eq!(detail.stress[0].score, 70);
+        assert_eq!(detail.stress[0].level, StressLevel::High);
+        assert!(
+            detail.stress[0].clipped,
+            "the interval began before midnight"
+        );
+        assert_eq!(detail.stress[1].start_ts, time::local_iso(start + 3_600));
+        assert_eq!(detail.stress[1].end_ts, time::local_iso(start + 5_400));
+        assert_eq!(detail.stress[1].level, StressLevel::Low);
+        assert!(!detail.stress[1].clipped);
+        assert!(
+            detail
+                .stress
+                .iter()
+                .all(|entry| entry.end_ts <= time::local_iso(end))
+        );
+
+        // The other side of midnight is clipped too, and an interval wholly after the day is not
+        // part of it.
+        store_stress(&database, DEVICE, end - 1_800, end + 1_800, 45);
+        store_stress(&database, DEVICE, end, end + 3_600, 90);
+        let again = day_detail(&database, &cache, DEVICE, day).expect("detail again");
+        let crossing = again
+            .stress
+            .iter()
+            .find(|entry| entry.end_ts == time::local_iso(end))
+            .expect("the interval crossing the end boundary");
+        assert_eq!(crossing.start_ts, time::local_iso(end - 1_800));
+        assert!(crossing.clipped);
+        assert_eq!(crossing.level, StressLevel::Normal);
+        assert_eq!(again.stress.len(), 3, "the next day's interval stays out");
+    }
+
+    #[test]
+    fn day_detail_isolates_the_watch_it_reads() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-22";
+        let (start, _) = time::day_bounds(day).expect("day bounds");
+        let other = "FF:FF:FF:00:11:22";
+        database
+            .upsert_activity(
+                other,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: start,
+                    samples: vec![StepSample {
+                        t: start,
+                        steps: Some(99),
+                        hr: Some(88),
+                        ..StepSample::default()
+                    }],
+                }],
+            )
+            .expect("other activity");
+        store_stress(&database, other, start + 60, start + 120, 75);
+
+        let detail = day_detail(&database, &cache, DEVICE, day).expect("detail");
+        assert!(detail.minutes.is_empty(), "another watch's minutes");
+        assert!(detail.stress.is_empty(), "another watch's stress");
+        assert!(detail.workouts.is_empty());
+        assert!(detail.sleep.is_none());
+    }
+
+    #[test]
+    fn day_detail_of_an_empty_day_has_no_invented_marks() {
+        let (_directory, database, cache) = empty_store();
+        let detail = day_detail(&database, &cache, DEVICE, "2026-11-24").expect("detail");
+        assert_eq!(detail.date, "2026-11-24");
+        assert!(detail.minutes.is_empty());
+        assert!(detail.stress.is_empty());
+        assert!(detail.workouts.is_empty());
+        assert!(detail.sleep.is_none());
+    }
+
+    #[test]
+    fn day_detail_uses_local_midnight_bounds_on_a_dst_day() {
+        let (_directory, database, cache) = empty_store();
+        for day in ["2026-03-29", "2026-10-25"] {
+            let (start, end) = time::day_bounds(day).expect("day bounds");
+            let hours = (end - start) / 3_600;
+            assert!(
+                hours == 23 || hours == 24 || hours == 25,
+                "{day} must be a local calendar day, got {hours} h"
+            );
+            // First and last minute of the day are inside it whatever its length.
+            let first = StepSample {
+                t: start,
+                steps: Some(1),
+                ..StepSample::default()
+            };
+            let last = StepSample {
+                t: end - 60,
+                steps: Some(2),
+                ..StepSample::default()
+            };
+            database
+                .upsert_activity(
+                    DEVICE,
+                    &[StepRecord {
+                        index: 0,
+                        base_timestamp: start,
+                        samples: vec![first, last],
+                    }],
+                )
+                .expect("store activity");
+
+            let detail = day_detail(&database, &cache, DEVICE, day).expect("detail");
+            assert_eq!(
+                detail.minutes.first().expect("first").ts,
+                time::local_iso(start)
+            );
+            assert_eq!(
+                detail.minutes.last().expect("last").ts,
+                time::local_iso(end - 60)
+            );
+            assert_eq!(
+                time::local_date(start),
+                day,
+                "the day starts at local midnight"
+            );
+            assert_eq!(
+                time::local_date(end - 1),
+                day,
+                "the day ends at the next local midnight"
+            );
+        }
     }
 
     /// Writes a music document and gives it a known modification time.

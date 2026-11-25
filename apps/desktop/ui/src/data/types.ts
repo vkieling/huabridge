@@ -204,6 +204,53 @@ export interface DaySummary {
   hourly: HourlySample[];
 }
 
+/* --------------------------------------------------------------- day detail */
+
+/** One stored minute, with each measure optional so a gap never becomes a zero. */
+export interface DayDetailMinute {
+  /** Minute start, ISO 8601 with the local offset. */
+  ts: IsoInstant;
+  steps: number | null;
+  kcal: number | null;
+  distanceMeters: number | null;
+  heartRate: number | null;
+  spo2: number | null;
+  restingHeartRate: number | null;
+}
+
+/** One stress interval clipped to the local day. */
+export interface DayDetailStress {
+  startTs: IsoInstant;
+  endTs: IsoInstant;
+  score: number;
+  /** Band derived from the score with the same thresholds the day card uses. */
+  level: "low" | "normal" | "high";
+  /** True when the stored interval began before midnight or ended after it. */
+  clipped: boolean;
+}
+
+/** One workout touching the day, clipped to local midnight bounds. */
+export interface DayDetailWorkout {
+  id: string;
+  kind: WorkoutKind;
+  kindLabel: string;
+  startTs: IsoInstant;
+  endTs: IsoInstant;
+  durationSeconds: number;
+  distanceMeters: number;
+  kcal: number;
+}
+
+/** One local calendar day at minute resolution for the Day details screen. */
+export interface DayDetail {
+  date: IsoDate;
+  minutes: DayDetailMinute[];
+  stress: DayDetailStress[];
+  /** The night that ended on this morning, or the one starting this date when only that exists. */
+  sleep: SleepNight | null;
+  workouts: DayDetailWorkout[];
+}
+
 /* ------------------------------------------------------------------- sleep */
 
 /** A named or raw sleep stage code. Gadgetbridge names 6 (light) and 7 (deep) only. */

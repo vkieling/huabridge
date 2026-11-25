@@ -341,6 +341,93 @@ pub struct DaySummary {
     pub hourly: Vec<HourlySample>,
 }
 
+/// One stored minute of the day, with each measure kept apart.
+///
+/// Every field is `None` when `activity_minutes` has no value for that minute; a recorded zero
+/// stays `Some(0)` because it is a measurement, not a gap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayDetailMinute {
+    /// Minute start, ISO 8601 with the local offset.
+    pub ts: String,
+    /// Steps in the minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub steps: Option<i64>,
+    /// Kilocalories in the minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub kcal: Option<i64>,
+    /// Metres in the minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub distance_meters: Option<i64>,
+    /// Heart rate for the minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub heart_rate: Option<i64>,
+    /// Blood oxygen for the minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub spo2: Option<i64>,
+    /// The watch's resting heart rate for the minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub resting_heart_rate: Option<i64>,
+}
+
+/// One stress interval on the day, clipped to local midnight bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayDetailStress {
+    /// Clipped start, ISO 8601 with the local offset.
+    pub start_ts: String,
+    /// Clipped end, ISO 8601 with the local offset.
+    pub end_ts: String,
+    /// Stress score the interval carried.
+    #[specta(type = specta_typescript::Number)]
+    pub score: i64,
+    /// Band derived from the score with the same thresholds the day card uses.
+    pub level: StressLevel,
+    /// True when the stored interval began before midnight or ended after it.
+    pub clipped: bool,
+}
+
+/// One workout touching the day, clipped to local midnight bounds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayDetailWorkout {
+    /// Stable id: the workout number as a string.
+    pub id: String,
+    /// Activity kind.
+    pub kind: WorkoutKind,
+    /// Display label.
+    pub kind_label: String,
+    /// Clipped start, ISO 8601 with the local offset.
+    pub start_ts: String,
+    /// Clipped end, ISO 8601 with the local offset.
+    pub end_ts: String,
+    /// The session's full duration in seconds.
+    #[specta(type = specta_typescript::Number)]
+    pub duration_seconds: i64,
+    /// Distance in metres.
+    #[specta(type = specta_typescript::Number)]
+    pub distance_meters: i64,
+    /// Kilocalories.
+    #[specta(type = specta_typescript::Number)]
+    pub kcal: i64,
+}
+
+/// One local calendar day at minute resolution for the Day details screen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayDetail {
+    /// Local calendar day.
+    pub date: String,
+    /// Stored minutes, oldest first, with per-measure gaps preserved.
+    pub minutes: Vec<DayDetailMinute>,
+    /// Stress intervals intersecting the day, clipped to its bounds.
+    pub stress: Vec<DayDetailStress>,
+    /// The night that ended on this morning, or the one starting this date when only that exists.
+    pub sleep: Option<SleepNight>,
+    /// Workouts that overlap the day, clipped to its bounds.
+    pub workouts: Vec<DayDetailWorkout>,
+}
+
 /// One row of the trends window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
