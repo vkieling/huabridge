@@ -39,6 +39,7 @@ import type {
   SleepNight,
   SpotifyDownloadRequest,
   SpotifyDownloadResult,
+  SpotifyResolveProgress,
   SpotifyResolveResult,
   SpotifyToolStatus,
   StartupStatus,
@@ -211,9 +212,13 @@ export interface DataSource {
   spotifyAcceptNotice(): Promise<SpotifyToolStatus>;
   /**
    * Validates and resolves one public Spotify playlist, album or track with the user's own spotDL.
-   * The audio is always the matched YouTube video; nothing is downloaded here.
+   * The audio is always the matched YouTube video; nothing is downloaded here. Progress arrives
+   * through `onProgress` and carries phases and integer counts only.
    */
-  spotifyResolve(url: string): Promise<SpotifyResolveResult>;
+  spotifyResolve(
+    url: string,
+    onProgress: (progress: SpotifyResolveProgress) => void,
+  ): Promise<SpotifyResolveResult>;
   /**
    * Downloads the checked rows through the existing YouTube runner. Progress uses the same
    * `youtubeDownloadProgress` event, keyed by the matched video id.

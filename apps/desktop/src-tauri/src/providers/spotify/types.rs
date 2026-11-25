@@ -115,6 +115,37 @@ pub struct SpotifyResolveResult {
     pub unmatched_count: u32,
 }
 
+/// Phase of one Spotify read, as the progress event reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SpotifyResolveStage {
+    /// spotDL is starting; no Spotify request has answered yet.
+    Starting,
+    /// spotDL is reading the playlist, album or track from Spotify.
+    ReadingList,
+    /// spotDL is searching YouTube Music for each song.
+    Matching,
+    /// spotDL finished its list; the app is checking the matched YouTube metadata.
+    Done,
+}
+
+/// Progress of one Spotify read.
+///
+/// Emitted as `spotify-resolve-progress` (tauri-specta event name `spotifyResolveProgress`). It
+/// carries the phase and two integer counts only: never a song name, artist, URL, Spotify id or
+/// local path. A parser that cannot read the counts leaves them `None`, and the panel falls back to
+/// an indeterminate status rather than guessing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyResolveProgress {
+    /// What spotDL is doing.
+    pub stage: SpotifyResolveStage,
+    /// Songs finished so far, when spotDL reported enough to know it.
+    pub completed: Option<u32>,
+    /// Songs in the list, when spotDL reported enough to know it.
+    pub total: Option<u32>,
+}
+
 /// One checked row the panel asks to download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

@@ -13,6 +13,7 @@ import type {
   SpotifyDownloadRequest,
   SpotifyDownloadResult,
   SpotifyDownloadTrack,
+  SpotifyResolveProgress,
   SpotifyResolveResult,
   SpotifyTrack,
   YoutubeDownloadResult,
@@ -39,6 +40,51 @@ export const SHORT_SPOTIFY_URL =
 /** Saved songs and a user's own collection need a Spotify account, which this app never uses. */
 export const LIBRARY_SPOTIFY_URL =
   "Spotify user-library and collection links are not supported. Paste a public playlist, album or track link.";
+
+/** Always beside the read status: a long list is slow, not stuck. */
+export const SPOTIFY_READ_HINT = "Long playlists can take a few minutes.";
+
+const READ_STATUS = "Reading the playlist from Spotify…";
+
+export interface SpotifyReadStatus {
+  /** The sentence beside the spinner. */
+  message: string;
+  /** 0–1 when the counts are known; `null` keeps the bar indeterminate. */
+  fraction: number | null;
+}
+
+/**
+ * The status line for a read. A missing event or missing counts never looks frozen: the bar stays
+ * indeterminate and the message says what the app is waiting for.
+ */
+export function spotifyReadStatus(progress: SpotifyResolveProgress | null): SpotifyReadStatus {
+  if (progress === null) return { message: READ_STATUS, fraction: null };
+  switch (progress.stage) {
+    case "starting":
+    case "readingList":
+      return { message: READ_STATUS, fraction: null };
+    case "matching": {
+      const { completed, total } = progress;
+      if (completed === null || total === null || total <= 0) {
+        return { message: "Matching songs on YouTube Music…", fraction: null };
+      }
+      return {
+        message: `Matching songs on YouTube Music: ${completed} of ${total}`,
+        fraction: Math.min(1, completed / total),
+      };
+    }
+    case "done":
+      return { message: "Checking the YouTube matches…", fraction: null };
+  }
+}
+
+/** `8 s`, or `2 min 05 s` after a minute, for the read's elapsed time. */
+export function formatReadElapsed(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} min ${String(seconds % 60).padStart(2, "0")} s`;
+}
 
 const SPOTIFY_HOST = "open.spotify.com";
 const SHORT_LINK_HOST = "spotify.link";

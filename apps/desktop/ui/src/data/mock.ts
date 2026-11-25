@@ -1591,13 +1591,23 @@ function youtubeLibraryValue(): LibrarySummary {
 /* ------------------------------------------------------------------ spotify */
 
 /**
- * The Spotify source's screenshot state: `?spotify=notice|missing|resolved|downloading|library`.
+ * The Spotify source's screenshot state:
+ * `?spotify=notice|missing|resolved|reading|downloading|library`.
  *
- * `resolved` and `downloading` load the canned Spotify list; `downloading` then starts the batch and
- * holds the first row mid-download. `library` seeds one Spotify-sourced row and selects Transfers.
- * Only the mock honours this parameter; a Tauri build ignores it.
+ * `resolved`, `reading` and `downloading` load the canned Spotify list; `reading` then holds the
+ * progress at "Matching 23 of 80" so the panel's progress state can be screenshotted, while
+ * `downloading` starts the batch and holds the first row mid-download. `library` seeds one
+ * Spotify-sourced row and selects Transfers. Only the mock honours this parameter; a Tauri build
+ * ignores it.
  */
-type MockSpotifyView = "ready" | "notice" | "missing" | "resolved" | "downloading" | "library";
+type MockSpotifyView =
+  | "ready"
+  | "notice"
+  | "missing"
+  | "resolved"
+  | "reading"
+  | "downloading"
+  | "library";
 
 function readSpotifyView(): MockSpotifyView {
   if (typeof window === "undefined") return "ready";
@@ -1610,6 +1620,7 @@ function readSpotifyView(): MockSpotifyView {
     value === "notice" ||
     value === "missing" ||
     value === "resolved" ||
+    value === "reading" ||
     value === "downloading" ||
     value === "library"
   ) {
@@ -2663,8 +2674,7 @@ export const mockSource: DataSource = {
     return spotifyToolStatusValue();
   },
 
-  async spotifyResolve(url) {
-    await latency();
+  async spotifyResolve(url, onProgress) {
     failIfAsked("The Spotify link");
     if (!url.includes("open.spotify.com")) {
       throw new MockDataError("Paste a public Spotify playlist, album or track link.");
@@ -2677,6 +2687,23 @@ export const mockSource: DataSource = {
         "Spotify network access is off. Read and accept the Spotify notice before loading a link.",
       );
     }
+    // Staged like the real run: start, read the list, match each song. `reading` deliberately never
+    // settles so the "Matching 23 of 80" screenshot is deterministic.
+    const total = 80;
+    onProgress({ stage: "starting", completed: null, total: null });
+    await latency();
+    onProgress({ stage: "readingList", completed: null, total: null });
+    await latency();
+    if (mockSpotifyView === "reading") {
+      onProgress({ stage: "matching", completed: 23, total });
+      return new Promise<never>(() => {});
+    }
+    for (const completed of [23, 61, total]) {
+      onProgress({ stage: "matching", completed, total });
+      await latency();
+    }
+    onProgress({ stage: "done", completed: total, total });
+    await latency();
     return spotifyResolveValue();
   },
 

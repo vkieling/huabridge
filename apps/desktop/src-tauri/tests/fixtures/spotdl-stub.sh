@@ -2,8 +2,9 @@
 # Test fixture: a fake `spotdl` for the Spotify source's offline tests.
 #
 # It never touches the network. `--version` prints a plausible version; a `save` run writes the
-# canned `.spotdl` JSON array to the path after `--save-file`. A URL containing `slow` sleeps so the
-# runner's timeout can be exercised.
+# canned `.spotdl` JSON array to the path after `--save-file` and prints the INFO progress lines
+# spotDL 4.6.0 emits, so the runner's phase/count parser can be exercised. A URL containing `slow`
+# sleeps so the runner's timeout can be exercised.
 #
 # When the working directory contains a `.spotdl-stub-record` marker, the argument vector of the run
 # is written to `.spotdl-stub-args`, one argument per line, so a test can assert it.
@@ -64,6 +65,15 @@ case "$url" in
         exit 0
         ;;
 esac
+
+# The progress lines spotDL 4.6.0 writes at --log-level INFO, in its real shapes. The names are
+# fixtures; the app parses only the integers and the phase, never the text.
+printf 'Processing query: %s\n' "$url"
+printf 'Found 3 songs in Example Spotify Playlist (Playlist)\n'
+printf 'Found url for Demo Artist - Example Session One: https://music.youtube.com/watch?v=demoTrack01\n'
+printf 'Could not find a match for Demo Artist - Example Session 2 of 3\n'
+printf 'Found url for Demo Artist - Example Session Three: https://www.youtube.com/watch?v=demoTrack03\n'
+printf 'Saved 3 songs to %s\n' "$save_file"
 
 cat > "$save_file" <<'JSON'
 [

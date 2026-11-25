@@ -51,7 +51,8 @@ use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
 use pair::{PairObserver, pair as run_pair};
 use providers::spotify::{
-    Spotify, SpotifyDownloadRequest, SpotifyDownloadResult, SpotifyResolveResult, SpotifyToolStatus,
+    Spotify, SpotifyDownloadRequest, SpotifyDownloadResult, SpotifyResolveProgress,
+    SpotifyResolveResult, SpotifyToolStatus,
 };
 use providers::youtube::{
     LibrarySummary, Youtube, YoutubeDownloadProgress, YoutubeDownloadRequest,
@@ -1283,8 +1284,10 @@ fn spotify_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<Spoti
 /// Resolves one public Spotify playlist, album or track link with the user's own `spotdl`.
 ///
 /// The link is validated and never passed to the process; spotDL receives a URL rebuilt from the
-/// id. Each match is probed with `yt-dlp -J` for its YouTube title and duration so the panel can
-/// show a duration mismatch. Demo mode answers from the synthetic fixture and starts no process.
+/// id. While spotDL reads the list, `spotify-resolve-progress` carries its phase and the matched /
+/// total song counts; the parser drops every song name, artist and URL. Each match is then probed
+/// with `yt-dlp -J` for its YouTube title and duration so the panel can show a duration mismatch.
+/// Demo mode answers from the synthetic fixture and starts no process.
 ///
 /// # Errors
 ///
@@ -1295,10 +1298,15 @@ fn spotify_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<Spoti
 #[specta::specta]
 async fn spotify_resolve(
     state: State<'_, Arc<AppState>>,
+    app: AppHandle,
     url: String,
 ) -> CommandResult<SpotifyResolveResult> {
     let state = shared(&state);
-    Ok(spotify_for(&state)?.resolve(&url).await?)
+    Ok(spotify_for(&state)?
+        .resolve(&url, &mut |progress: SpotifyResolveProgress| {
+            let _ = progress.emit(&app);
+        })
+        .await?)
 }
 
 /// Downloads the checked Spotify rows through the existing YouTube runner.
@@ -1976,6 +1984,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             MusicUploadProgress,
             ProviderDownloadProgress,
             YoutubeDownloadProgress,
+            SpotifyResolveProgress,
         ])
 }
 

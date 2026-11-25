@@ -840,6 +840,21 @@ export interface SpotifyResolveResult {
   unmatchedCount: number;
 }
 
+/** Phase of one Spotify read (`spotifyResolveProgress` event). */
+export type SpotifyResolveStage = "starting" | "readingList" | "matching" | "done";
+
+/**
+ * Progress of one Spotify read.
+ *
+ * Carries the phase and two integer counts only; never a song name, artist, URL, Spotify id or
+ * local path. A `null` count means the parser could not read it, and the panel stays indeterminate.
+ */
+export interface SpotifyResolveProgress {
+  stage: SpotifyResolveStage;
+  completed: number | null;
+  total: number | null;
+}
+
 /** One checked row the Spotify panel asks to download. */
 export interface SpotifyDownloadTrack {
   spotifyId: string;
