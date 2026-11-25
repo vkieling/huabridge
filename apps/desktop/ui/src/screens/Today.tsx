@@ -30,7 +30,6 @@ import {
   weekdayIndex,
 } from "../data/format";
 import type {
-  DayCoverage,
   DaySummary,
   MetricSeries,
   SleepNightSummary,
@@ -227,8 +226,7 @@ export default function Today() {
 
   const summary = day.data;
   const sleep = summary.sleep;
-  const selectedMetric = history.data?.find((row) => row.date === selected);
-  const coverage = readingCoverage(summary, selectedMetric);
+  const coverage = readingCoverage(summary);
   const empty = !coverage.any;
   const month = monthSeries(history.data);
   const usual = month ? weekdayAverage(month, weekdayIndex(selected), selected) : null;
@@ -416,7 +414,10 @@ function freshnessLabel(day: UseQueryResult<DaySummary>, now: string): string {
   return day.data.lastSyncAt ? `Synced ${formatRelative(day.data.lastSyncAt, now)}` : "Never synced";
 }
 
-interface ReadingCoverage extends DayCoverage {
+interface ReadingCoverage {
+  steps: boolean;
+  kcal: boolean;
+  distanceMeters: boolean;
   /** At least one activity or health measure exists for this day. */
   any: boolean;
 }
@@ -424,24 +425,13 @@ interface ReadingCoverage extends DayCoverage {
 /**
  * Per-metric presence for the selected day.
  *
- * A positive sum is evidence by itself; a zero needs the metric's own coverage flag. The day
- * summary is the primary source and the selected raw daily row is the fallback, so history loading
- * cannot turn a recorded zero into a dash or a missing value into a zero. Nothing here reads a
- * different metric to decide whether steps happened.
+ * The Rust DTO now carries each sum's own flag, so a recorded zero stays a reading and a metric
+ * with no row stays missing. Health may make a day non-empty, but it never sets a step flag.
  */
-function readingCoverage(summary: DaySummary, history: DayMetric | undefined): ReadingCoverage {
-  // Only trust the raw row's coverage when it describes the same values as the day summary. A
-  // mismatched row (a stale cache, a test double) must not turn this day's zero into a reading.
-  const same = (value: number, rowValue: number | undefined) => rowValue === value;
-  const flag = (key: keyof DayCoverage, value: number, rowValue: number | undefined) =>
-    summary.coverage?.[key] ?? (history && same(value, rowValue) ? history.coverage?.[key] : undefined);
-  const recorded = (value: number, flagValue: boolean | undefined) => value > 0 || flagValue === true;
-  const steps = recorded(summary.steps, flag("steps", summary.steps, history?.steps));
-  const kcal = recorded(summary.kcal, flag("kcal", summary.kcal, history?.kcal));
-  const distanceMeters = recorded(
-    summary.distanceMeters,
-    flag("distanceMeters", summary.distanceMeters, history?.distanceMeters),
-  );
+function readingCoverage(summary: DaySummary): ReadingCoverage {
+  const steps = summary.stepsRecorded;
+  const kcal = summary.kcalRecorded;
+  const distanceMeters = summary.distanceRecorded;
   const health =
     summary.heartRate.avg !== null ||
     summary.stress !== null ||

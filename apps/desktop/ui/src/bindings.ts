@@ -148,11 +148,11 @@ export const commands = {
 	 */
 	sleepNight: (date: string, options?: InvokeOptions) => __TAURI_INVOKE<SleepNight>("sleep_night", { date }, options),
 	/**
-	 *  The workouts in the cache, newest first.
+	 *  The workouts in the store, newest first.
 	 *
 	 *  # Errors
 	 *
-	 *  [`CommandError`] for a cache failure.
+	 *  [`CommandError`] for a cache or store failure.
 	 */
 	workouts: (options?: InvokeOptions) => __TAURI_INVOKE<WorkoutSummary[]>("workouts", undefined, options),
 	/**
@@ -766,6 +766,12 @@ export type DayMetric = {
 	kcal: number,
 	/**  Metres. */
 	distanceMeters: number,
+	/**  Steps were recorded for this day (a zero is a measurement, not a gap). */
+	stepsRecorded: boolean,
+	/**  Kilocalories were recorded for this day. */
+	kcalRecorded: boolean,
+	/**  Distance was recorded for this day. */
+	distanceRecorded: boolean,
 	/**  Mean heart rate, or `None` when the day has no heart-rate sample. */
 	heartRateAvg: number | null,
 	/**  Mean resting heart rate, or `None` when the watch recorded none that day. */
@@ -814,6 +820,12 @@ export type DaySummary = {
 	kcal: number,
 	/**  Metres. */
 	distanceMeters: number,
+	/**  Steps were recorded for this day (a zero is a measurement, not a gap). */
+	stepsRecorded: boolean,
+	/**  Kilocalories were recorded for this day. */
+	kcalRecorded: boolean,
+	/**  Distance was recorded for this day. */
+	distanceRecorded: boolean,
 	/**  Minutes with at least one activity sample. */
 	activeMinutes: number,
 	/**  Heart-rate range. */

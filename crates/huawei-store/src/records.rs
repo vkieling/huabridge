@@ -1318,6 +1318,39 @@ impl Database {
         .transpose()
     }
 
+    /// The `07/03` daily totals row for one day, when the watch reported one.
+    ///
+    /// The row is evidence that all three sums were recorded, including a legitimate all-zero
+    /// day. A caller uses the presence of this row and each metric's own non-null per-minute
+    /// rows, never another metric, to tell a recorded zero from a missing value.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidInput`] for a malformed day, else [`RecordError::Sqlite`].
+    pub fn daily_totals(
+        &self,
+        device_address: &str,
+        day: &str,
+    ) -> Result<Option<DailyTotals>, RecordError> {
+        day_bounds(day)?;
+        let totals = self
+            .connection()
+            .query_row(
+                "SELECT steps, calories, distance_meters FROM daily_totals
+                 WHERE device_address = ?1 AND day = ?2",
+                params![device_address, day],
+                |row| {
+                    Ok(DailyTotals {
+                        steps: row.get(0)?,
+                        calories: row.get(1)?,
+                        distance_meters: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(totals)
+    }
+
     /// Day headline numbers for the dashboard.
     ///
     /// Steps, calories and distance come from the `07/03` totals row when the watch reported one,

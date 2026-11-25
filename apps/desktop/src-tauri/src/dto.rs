@@ -316,6 +316,12 @@ pub struct DaySummary {
     /// Metres.
     #[specta(type = specta_typescript::Number)]
     pub distance_meters: i64,
+    /// Steps were recorded for this day (a zero is a measurement, not a gap).
+    pub steps_recorded: bool,
+    /// Kilocalories were recorded for this day.
+    pub kcal_recorded: bool,
+    /// Distance was recorded for this day.
+    pub distance_recorded: bool,
     /// Minutes with at least one activity sample.
     #[specta(type = specta_typescript::Number)]
     pub active_minutes: i64,
@@ -350,6 +356,12 @@ pub struct DayMetric {
     /// Metres.
     #[specta(type = specta_typescript::Number)]
     pub distance_meters: i64,
+    /// Steps were recorded for this day (a zero is a measurement, not a gap).
+    pub steps_recorded: bool,
+    /// Kilocalories were recorded for this day.
+    pub kcal_recorded: bool,
+    /// Distance was recorded for this day.
+    pub distance_recorded: bool,
     /// Mean heart rate, or `None` when the day has no heart-rate sample.
     #[specta(type = Option<specta_typescript::Number>)]
     pub heart_rate_avg: Option<f64>,

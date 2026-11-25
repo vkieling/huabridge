@@ -60,6 +60,9 @@ const EMPTY_DAY: DaySummary = {
   stepsGoal: 10_000,
   kcal: 0,
   distanceMeters: 0,
+  stepsRecorded: false,
+  kcalRecorded: false,
+  distanceRecorded: false,
   activeMinutes: 0,
   heartRate: { min: null, avg: null, resting: null, max: null },
   stress: null,
@@ -241,7 +244,9 @@ describe("Today layout", () => {
     client.setQueryData(keys.today(MOCK_TODAY, dataScopeKey(a)), {
       ...EMPTY_DAY,
       steps: 123_456,
-      coverage: { steps: true, kcal: true, distanceMeters: true },
+      stepsRecorded: true,
+      kcalRecorded: true,
+      distanceRecorded: true,
     });
 
     const markup = renderToStaticMarkup(
@@ -360,7 +365,9 @@ describe("Today history", () => {
 
     const zero: DaySummary = {
       ...EMPTY_DAY,
-      coverage: { steps: true, kcal: true, distanceMeters: true },
+      stepsRecorded: true,
+      kcalRecorded: true,
+      distanceRecorded: true,
       heartRate: { min: 58, avg: 60, resting: 58, max: 64 },
       hourly: [
         { hour: 8, steps: 0, kcal: 0, distanceMeters: 0, heartRate: 60, stress: null, spo2: null },
@@ -377,7 +384,7 @@ describe("Today history", () => {
     expect(past).toContain("Recorded 0 steps that day");
   });
 
-  it("shows a dash for a zero without the steps metric's own coverage", async () => {
+  it("shows a dash for a zero when the steps flag is false", async () => {
     const missingSteps: DaySummary = {
       ...EMPTY_DAY,
       heartRate: { min: 58, avg: 60, resting: 58, max: 64 },

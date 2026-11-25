@@ -27,6 +27,9 @@ function day(date: string, steps: number, overrides: Partial<DayMetric> = {}): D
     steps,
     kcal: Math.round(steps * 0.04),
     distanceMeters: Math.round(steps * 0.72),
+    stepsRecorded: true,
+    kcalRecorded: true,
+    distanceRecorded: true,
     heartRateAvg: 74,
     restingHeartRate: 54,
     stressAvg: 28,
@@ -141,12 +144,9 @@ describe("metricWindow", () => {
   it("anchors the window to the selected day even when the store has no row for it", () => {
     const days = [
       day("2026-11-18", 4_000),
-      // A recorded zero needs the metric's own coverage; heart rate alone must not imply steps.
-      day("2026-11-20", 0, {
-        heartRateAvg: 58,
-        coverage: { steps: true, kcal: true, distanceMeters: true },
-      }),
-      day("2026-11-21", 0, { heartRateAvg: 58 }),
+      // A recorded zero has its own steps flag; heart rate alone must not imply steps.
+      day("2026-11-20", 0, { heartRateAvg: 58, stepsRecorded: true }),
+      day("2026-11-21", 0, { heartRateAvg: 58, stepsRecorded: false }),
     ];
 
     const window = metricWindow(days, "steps", "2026-11-22", 7);
@@ -154,9 +154,9 @@ describe("metricWindow", () => {
     expect(window).toHaveLength(7);
     expect(window[0]).toEqual({ date: "2026-11-16", value: null });
     expect(window[2]).toEqual({ date: "2026-11-18", value: 4_000 });
-    // A present row with zero steps and its own coverage is a measured zero.
+    // A present row with steps recorded is a measured zero.
     expect(window[4]).toEqual({ date: "2026-11-20", value: 0 });
-    // A zero without steps coverage stays a gap even though heart rate was recorded.
+    // A zero without the steps flag stays a gap even though heart rate was recorded.
     expect(window[5]).toEqual({ date: "2026-11-21", value: null });
     expect(window[6]).toEqual({ date: "2026-11-22", value: null });
   });
@@ -176,6 +176,9 @@ describe("metricWindow", () => {
     const placeholder = day("2026-11-21", 0, {
       kcal: 0,
       distanceMeters: 0,
+      stepsRecorded: false,
+      kcalRecorded: false,
+      distanceRecorded: false,
       heartRateAvg: null,
       restingHeartRate: null,
       stressAvg: null,

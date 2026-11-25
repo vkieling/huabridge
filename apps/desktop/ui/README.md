@@ -47,7 +47,9 @@ latency and a per-area sync. Three flags make every state reviewable without tou
 - `?mock=empty` — zero or missing readings everywhere, empty tables, empty charts;
 - `?mock=error` — every read rejects with a helper-timeout message;
 - `?mock=loading` — requests never settle, so the layout keeps its skeleton;
-- `?mock=slow` — normal data at a slow cadence (for reading the sync sheet).
+- `?mock=slow` — normal data at a slow cadence (for reading the sync sheet);
+- `?mock=zero` — a recorded zero-step day (`0` steps/kcal/metres with their presence flags set),
+  for checking that a measured zero is not shown as missing.
 
 `?theme=dark` or `?theme=light` overrides the stored theme for one load, for screenshots. Both flags
 go before the hash: `index.html?mock=empty&theme=dark#/sleep`.
