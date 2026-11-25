@@ -2,15 +2,15 @@
  * The confirmation dialog for a batch of uploads.
  *
  * Files sends one item; a provider can send a checked batch. The dialog is the only place that turns
- * the `confirmed` flag on, and it lists every item, so one confirmation covers exactly what is
- * queued. Closing or cancelling it sends nothing.
+ * the `confirmed` flag on, and it names every item in the order the queue will send them, so one
+ * confirmation covers exactly what is queued. Closing or cancelling it sends nothing.
  */
 
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { IconClose } from "../../components/icons";
 import { formatBytes, formatDuration, formatInt } from "../../data/format";
-import { MUSIC_UPLOAD_BYTES_PER_SECOND, estimateTransferSeconds } from "../../lib/music-sources";
+import { estimateTransferSeconds } from "../../lib/music-sources";
 
 /** One item the dialog describes and the caller will queue on confirmation. */
 export interface PendingUpload {
@@ -37,8 +37,8 @@ export default function UploadDialog({
 }) {
   const total = uploads.reduce((sum, upload) => sum + upload.bytes, 0);
   const estimate = estimateTransferSeconds(total);
-  const rate = Math.round(MUSIC_UPLOAD_BYTES_PER_SECOND / 1024);
   const single = uploads.length === 1 ? uploads[0] : null;
+  const count = uploads.length === 1 ? "1 track" : `${formatInt(uploads.length)} tracks`;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -47,9 +47,9 @@ export default function UploadDialog({
         <Dialog.Content className="dialog" aria-describedby="music-upload-confirm-sub">
           <div className="dialog-head">
             <div>
-              <Dialog.Title className="dialog-title">This writes to your watch.</Dialog.Title>
-              <Dialog.Description id="music-upload-confirm-sub" className="dialog-sub">
-                {single ? `Upload ${single.fileName}?` : `Upload ${uploads.length} tracks?`}
+              <Dialog.Title className="dialog-title">Upload to watch?</Dialog.Title>
+              <Dialog.Description id="music-upload-confirm-sub" className="dialog-sub upload-confirm-name">
+                {single ? single.fileName : count}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -60,30 +60,21 @@ export default function UploadDialog({
           </div>
           <div className="stack">
             <p className="note-text">
-              {uploads.length === 1
-                ? "The file is sent to the watch's music storage."
-                : `The files are sent one at a time, in this order, each on its own Bluetooth connection.`}{" "}
-              Nothing is added to a playlist and nothing already stored is replaced.
-              {demoOn
-                ? " Demo mode sends them to the simulator, not to a real watch."
-                : " The watch must be connected over Bluetooth."}
+              <span title={`${formatInt(total)} bytes`}>{formatBytes(total)}</span> · about{" "}
+              {formatDuration(estimate)}
             </p>
-            <ul className="stack-sm queue-confirm-list">
-              {uploads.map((upload, index) => (
-                <li key={`${upload.fileName}-${index}`}>
-                  <div className="list-title">{upload.fileName}</div>
-                  <div className="list-sub">
-                    {upload.title} · {upload.artist} ·{" "}
-                    <span title={`${formatInt(upload.bytes)} bytes`}>{formatBytes(upload.bytes)}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <p className="note-text">
-              About {formatDuration(estimate)} to transfer{" "}
-              <span title={`${formatInt(total)} bytes`}>{formatBytes(total)}</span> at {rate} KB/s,
-              excluding setup. A dropped connection is not retried automatically.
-            </p>
+            {uploads.length > 1 ? (
+              <ol className="upload-confirm-list">
+                {uploads.map((upload, index) => (
+                  <li key={`${upload.fileName}-${index}`}>{upload.fileName}</li>
+                ))}
+              </ol>
+            ) : null}
+            {demoOn ? (
+              <div className="notice notice-accent" role="status">
+                <div>Demo mode sends this to the simulator, not a real watch.</div>
+              </div>
+            ) : null}
             {syncBusy ? (
               <div className="notice notice-warning" role="status">
                 <div>Another watch operation is running. Wait for it to finish before uploading.</div>
@@ -101,7 +92,7 @@ export default function UploadDialog({
                 onClick={onConfirm}
                 disabled={syncBusy || uploads.length === 0}
               >
-                {single ? `Upload ${single.fileName}` : `Upload ${uploads.length} tracks`}
+                Upload
               </button>
             </div>
           </div>

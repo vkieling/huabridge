@@ -86,6 +86,22 @@ describe("route map tokens", () => {
   });
 });
 
+describe("upload confirmation list", () => {
+  it("scrolls a long batch and wraps long file names inside the dialog", () => {
+    const list = declarations(".upload-confirm-list");
+    const item = declarations(".upload-confirm-list li");
+    const name = declarations(".upload-confirm-name");
+
+    expect(list).toMatch(/list-style:\s*decimal/);
+    expect(list).toMatch(/max-height:\s*220px/);
+    expect(list).toMatch(/min-width:\s*0/);
+    expect(list).toMatch(/overflow-y:\s*auto/);
+    expect(item).toMatch(/min-width:\s*0/);
+    expect(item).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(name).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+});
+
 describe("page scroll ownership", () => {
   it("keeps the sheet the containing block for its absolutely positioned children", () => {
     const sheet = declarations(".sheet");
