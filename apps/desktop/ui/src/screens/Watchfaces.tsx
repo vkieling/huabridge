@@ -93,7 +93,7 @@ export default function Watchfaces() {
       <div className="section">
         <Panel
           title="Installed faces"
-          note="Names, versions and flags from the watch's 27/02 and 27/06 replies. This screen changes nothing on the watch."
+          note="Names, versions and flags from the last watchface read. This screen changes nothing on the watch."
           footer={
             <div className="spread">
               <Link className="panel-link" to="/settings">
