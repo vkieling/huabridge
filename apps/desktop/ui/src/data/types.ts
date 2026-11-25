@@ -584,6 +584,8 @@ export interface ProviderItem {
   sizeBytes: number | null;
   format: string | null;
   publishedAt: string | null;
+  /** Public cover art on the Pocket Casts image host, when the listing named a valid UUID. */
+  imageUrl: string | null;
 }
 
 /** Publisher-download progress, before the watch connection opens. */
@@ -665,6 +667,8 @@ export interface YoutubePlaylistItem {
   estimatedBytes: number | null;
   inLibrary: boolean;
   available: boolean;
+  /** A small thumbnail on a YouTube image host, when the listing reported one. */
+  imageUrl: string | null;
 }
 
 /** A public playlist read with `yt-dlp --flat-playlist -J`. */
@@ -784,6 +788,8 @@ export interface SpotifyTrack {
   /** The durations differ by more than about 10 seconds or 10 percent. */
   durationMismatch: boolean;
   inLibrary: boolean;
+  /** Spotify cover art on a Spotify image host, when spotDL reported one. */
+  imageUrl: string | null;
 }
 
 /** A resolved Spotify playlist, album or single track. */

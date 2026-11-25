@@ -29,6 +29,11 @@ use super::{ProviderItem, extension_from};
 pub const API_BASE: &str = "https://api.pocketcasts.com";
 /// The podcast cache host used for a show's full episode list.
 pub const PODCAST_API_BASE: &str = "https://podcast-api.pocketcasts.com";
+/// The public host that serves a show's cover art by podcast UUID.
+///
+/// The same `discover/images/<size>/<uuid>.jpg` path the community clients and Music Assistant's
+/// Pocket Casts provider use. `280` is their standard thumbnail size; a list row shows it at 40 px.
+pub const ARTWORK_BASE: &str = "https://static.pocketcasts.com/discover/images/280";
 
 const USER_AGENT: &str = "HuaweiFitCLI/0.1 (unofficial Pocket Casts client)";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -137,6 +142,7 @@ impl PocketCastsClient {
                 let id = text(&podcast, &["uuid"])?;
                 let title = text(&podcast, &["title"]).unwrap_or_else(|| "Untitled podcast".into());
                 Some(ProviderItem {
+                    image_url: artwork_url(Some(&id)),
                     id,
                     title,
                     artist: text(&podcast, &["author"]).unwrap_or_default(),
@@ -210,9 +216,16 @@ impl PocketCastsClient {
             return Err(PocketCastsError::Json);
         };
         let show = text(podcast, &["title"]).unwrap_or_default();
+        let show_uuid = text(podcast, &["uuid"]).unwrap_or_else(|| podcast_id.to_owned());
         Ok(objects(podcast.get("episodes"))
             .into_iter()
-            .filter_map(|episode| episode_item(&episode, Some(&show)))
+            .filter_map(|episode| {
+                let mut item = episode_item(&episode, Some(&show))?;
+                if item.image_url.is_none() {
+                    item.image_url = artwork_url(Some(&show_uuid));
+                }
+                Some(item)
+            })
             .collect())
     }
 
@@ -294,6 +307,7 @@ pub fn episode_item(value: &Value, show_title: Option<&str>) -> Option<ProviderI
     let url = text(value, &["url"]).unwrap_or_default();
     let format = extension_from(file_type.as_deref(), &url);
     Some(ProviderItem {
+        image_url: artwork_url(episode_podcast_uuid(value).as_deref()),
         id,
         title,
         artist,
@@ -305,6 +319,38 @@ pub fn episode_item(value: &Value, show_title: Option<&str>) -> Option<ProviderI
             .filter(|value| *value > 0),
         format,
         published_at: text(value, &["published", "published_at", "publishedAt"]),
+    })
+}
+
+/// The podcast a raw episode belongs to, in either endpoint's shape.
+fn episode_podcast_uuid(value: &Value) -> Option<String> {
+    text(value, &["podcastUuid", "podcast_uuid"]).or_else(|| {
+        value
+            .get("podcast")
+            .and_then(|podcast| text(podcast, &["uuid"]))
+    })
+}
+
+/// The public cover-art URL for a validated Pocket Casts podcast UUID.
+///
+/// Only a canonical 36-character UUID is accepted. The value becomes a path segment on
+/// [`ARTWORK_BASE`], so a listing cannot choose another host or escape the directory.
+#[must_use]
+pub fn artwork_url(podcast_uuid: Option<&str>) -> Option<String> {
+    let uuid = podcast_uuid?.trim();
+    if !is_podcast_uuid(uuid) {
+        return None;
+    }
+    Some(format!("{ARTWORK_BASE}/{uuid}.jpg"))
+}
+
+fn is_podcast_uuid(value: &str) -> bool {
+    if value.len() != 36 {
+        return false;
+    }
+    value.char_indices().all(|(index, character)| match index {
+        8 | 13 | 18 | 23 => character == '-',
+        _ => character.is_ascii_hexdigit(),
     })
 }
 
@@ -467,6 +513,61 @@ mod tests {
     fn an_episode_without_an_id_is_skipped() {
         let value = serde_json::json!({ "title": "No id" });
         assert!(episode_item(&value, None).is_none());
+    }
+
+    #[test]
+    fn artwork_is_built_only_from_a_validated_podcast_uuid() {
+        let show = "11111111-1111-4111-8111-111111111111";
+        assert_eq!(
+            artwork_url(Some(show)).as_deref(),
+            Some(
+                "https://static.pocketcasts.com/discover/images/280/11111111-1111-4111-8111-111111111111.jpg"
+            )
+        );
+        for refused in [
+            "11111111-1111-4111-8111-11111111111",
+            "11111111-1111-4111-8111-1111111111111",
+            "11111111x1111-4111-8111-111111111111",
+            "../../11111111-1111-4111-8111-111111111111",
+            "11111111-1111-4111-8111-11111111111g",
+            "",
+        ] {
+            assert!(artwork_url(Some(refused)).is_none(), "refused: {refused}");
+        }
+        assert!(artwork_url(None).is_none());
+    }
+
+    #[test]
+    fn an_episode_uses_its_podcast_uuid_in_either_shape() {
+        let show = "11111111-1111-4111-8111-111111111111";
+        let expected = artwork_url(Some(show));
+        for value in [
+            serde_json::json!({
+                "uuid": "ep-1",
+                "title": "Camel",
+                "podcastUuid": show,
+            }),
+            serde_json::json!({
+                "uuid": "ep-1",
+                "title": "Snake",
+                "podcast_uuid": show,
+            }),
+            serde_json::json!({
+                "uuid": "ep-1",
+                "title": "Nested",
+                "podcast": { "uuid": show },
+            }),
+        ] {
+            let item = episode_item(&value, None).expect("item");
+            assert_eq!(item.image_url, expected);
+        }
+
+        let invalid = serde_json::json!({
+            "uuid": "ep-1",
+            "title": "Bad host input",
+            "podcastUuid": "https://evil.example/cover.jpg",
+        });
+        assert_eq!(episode_item(&invalid, None).expect("item").image_url, None);
     }
 
     #[test]

@@ -121,6 +121,9 @@ pub struct ProviderItem {
     pub format: Option<String>,
     /// Publication instant as the provider wrote it.
     pub published_at: Option<String>,
+    /// Public cover-art URL for this row, when the listing carried a podcast UUID this app can
+    /// validate. `None` means the row shows the source's tab icon instead.
+    pub image_url: Option<String>,
 }
 
 /// Account state and consent, never the token.

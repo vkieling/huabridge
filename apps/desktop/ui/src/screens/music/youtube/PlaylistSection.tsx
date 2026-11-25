@@ -21,6 +21,7 @@ import {
   summarizePlaylistSelection,
 } from "./logic";
 import type { YoutubeLinkKind } from "./logic";
+import { RowThumbnail } from "../RowThumbnail";
 
 /** A select-all checkbox that renders the mixed state of a partial selection. */
 function SelectAllCheckbox({
@@ -163,6 +164,7 @@ function PlaylistItemRow({
           aria-label={`Select ${item.title}`}
           onChange={(event) => onToggle(event.target.checked)}
         />
+        <RowThumbnail src={item.imageUrl} source="youtube" />
         <span className="youtube-item-body">
           <span className="list-title">{item.title}</span>
           <span className="list-sub">

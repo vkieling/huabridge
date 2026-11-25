@@ -43,6 +43,8 @@ fn podcast(id: &str, title: &str, author: &str) -> ProviderItem {
         size_bytes: None,
         format: None,
         published_at: None,
+        // Demo mode never fetches a cover: the panel keeps the Pocket Casts tab icon.
+        image_url: None,
     }
 }
 
@@ -63,6 +65,8 @@ fn episode(
         size_bytes: Some(DEMO_AUDIO_BYTES),
         format: Some("wav".to_owned()),
         published_at: Some(published.to_owned()),
+        // Synthetic rows and no network: the cover falls back to the tab icon.
+        image_url: None,
     }
 }
 

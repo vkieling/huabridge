@@ -73,6 +73,7 @@ pub fn resolve() -> SpotifyResolveResult {
                 }),
                 duration_mismatch: false,
                 in_library: false,
+                image_url: None,
             },
             SpotifyTrack {
                 spotify_id: DEMO_TRACKS[1].to_owned(),
@@ -87,6 +88,7 @@ pub fn resolve() -> SpotifyResolveResult {
                 }),
                 duration_mismatch: true,
                 in_library: false,
+                image_url: None,
             },
             SpotifyTrack {
                 spotify_id: DEMO_TRACKS[2].to_owned(),
@@ -97,6 +99,7 @@ pub fn resolve() -> SpotifyResolveResult {
                 matched: None,
                 duration_mismatch: false,
                 in_library: false,
+                image_url: None,
             },
         ],
         unmatched_count: 1,

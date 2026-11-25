@@ -44,6 +44,8 @@ fn item(
         estimated_bytes: Some(u64::from(duration_seconds) * 16_000),
         in_library,
         available: true,
+        // Synthetic rows and no network: the cover falls back to the YouTube tab icon.
+        image_url: None,
     }
 }
 

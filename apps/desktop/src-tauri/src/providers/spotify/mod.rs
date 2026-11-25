@@ -211,6 +211,7 @@ impl Spotify {
                 matched,
                 duration_mismatch,
                 in_library: false,
+                image_url: song.cover_url.clone(),
             });
         }
         Ok(types::SpotifyResolveResult {
@@ -299,6 +300,7 @@ impl Spotify {
                 title: item.title.clone(),
                 artist: item.artist.clone(),
                 duration_seconds: item.duration_seconds,
+                image_url: None,
             };
             match youtube_runner::download_track_with_metadata(
                 &youtube,
@@ -895,6 +897,14 @@ mod unit_tests {
                 .as_ref()
                 .and_then(|matched| matched.duration_seconds),
             Some(214)
+        );
+        assert_eq!(
+            result.items[0].image_url.as_deref(),
+            Some("https://i.scdn.co/image/example0000000000000000000000000000000001")
+        );
+        assert!(
+            result.items[2].image_url.is_none(),
+            "a non-Spotify cover host is refused"
         );
         assert!(!result.items[0].duration_mismatch);
         assert_eq!(

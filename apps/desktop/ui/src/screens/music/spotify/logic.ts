@@ -213,6 +213,7 @@ export function downloadStatusItems(
       estimatedBytes: estimatedBytes(track),
       inLibrary: track.inLibrary,
       available: true,
+      imageUrl: track.imageUrl,
     }));
 }
 
