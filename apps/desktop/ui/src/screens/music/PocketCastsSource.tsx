@@ -43,6 +43,21 @@ const LIST_OPTIONS = [
   { value: "podcasts" as const, label: "Podcasts" },
 ];
 
+/**
+ * How long the current list is considered fresh.
+ *
+ * The Music tab stays mounted while another tab is open, so the list query is disabled rather than
+ * unmounted. React Query refetches it when the tab becomes active again only once this window has
+ * passed; a quick tab switch is not a request. The explicit Refresh button calls `refetch` and
+ * bypasses this window.
+ */
+export const POCKET_CASTS_LIST_STALE_MS = 30_000;
+
+/** Pocket Casts needs to know whether its Music tab is the visible one; hidden panels fetch nothing. */
+export interface PocketCastsSourceProps extends MusicSourceProps {
+  active?: boolean;
+}
+
 /** One checked episode and the file name the dialog and queue row show. */
 export interface SelectedProviderEpisode {
   item: ProviderItem;
@@ -94,7 +109,10 @@ function fileNameOf(item: ProviderItem): string {
   return providerFileName(item.artist, item.title, item.format ?? "");
 }
 
-export default function PocketCastsSource(props: MusicSourceProps) {
+export default function PocketCastsSource({
+  active = true,
+  ...props
+}: PocketCastsSourceProps) {
   const queryClient = useQueryClient();
   const status = useQuery({
     queryKey: keys.providerStatus(PROVIDER),
@@ -190,6 +208,7 @@ export default function PocketCastsSource(props: MusicSourceProps) {
   return (
     <ProviderBrowser
       {...props}
+      active={active}
       demo={account.demo}
       demoNote={account.note}
       signingOut={busy}
@@ -319,6 +338,7 @@ function SignInPanel({
 type ListView = "up-next" | "new-releases" | "podcasts";
 
 function ProviderBrowser({
+  active,
   library,
   unsupported,
   syncBusy,
@@ -332,6 +352,7 @@ function ProviderBrowser({
   onSignOut,
   onExpired,
 }: MusicSourceProps & {
+  active: boolean;
   demo: boolean;
   demoNote: string | null;
   signingOut: boolean;
@@ -347,25 +368,37 @@ function ProviderBrowser({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [screenshotDismissed, setScreenshotDismissed] = useState(false);
 
+  // Only the list the tab currently shows is enabled. A hidden panel keeps its mounted state,
+  // query cache, selection and scroll position, but starts no request and polls nothing. The
+  // shared stale window makes a quick tab switch free; the explicit Refresh button below bypasses
+  // it with `refetch`.
   const upNext = useQuery({
     queryKey: keys.providerList(PROVIDER, "up-next"),
     queryFn: () => dataSource.providerUpNext(PROVIDER),
-    enabled: view === "up-next",
+    enabled: active && view === "up-next",
+    staleTime: POCKET_CASTS_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
   });
   const newReleases = useQuery({
     queryKey: keys.providerList(PROVIDER, "new-releases"),
     queryFn: () => dataSource.providerNewReleases(PROVIDER),
-    enabled: view === "new-releases",
+    enabled: active && view === "new-releases",
+    staleTime: POCKET_CASTS_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
   });
   const podcasts = useQuery({
     queryKey: keys.providerList(PROVIDER, "podcasts"),
     queryFn: () => dataSource.providerSubscriptions(PROVIDER),
-    enabled: view === "podcasts",
+    enabled: active && view === "podcasts" && podcastId === null,
+    staleTime: POCKET_CASTS_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
   });
   const episodes = useQuery({
     queryKey: keys.providerEpisodes(PROVIDER, podcastId ?? ""),
     queryFn: () => dataSource.providerPodcastEpisodes(PROVIDER, podcastId ?? ""),
-    enabled: view === "podcasts" && podcastId !== null,
+    enabled: active && view === "podcasts" && podcastId !== null,
+    staleTime: POCKET_CASTS_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
   });
 
   const list =
@@ -376,7 +409,9 @@ function ProviderBrowser({
       : view === "up-next"
         ? upNext
         : newReleases;
-  const items = list.data ?? [];
+  const listData = list.data;
+  const items = listData ?? [];
+  const hasData = listData !== undefined;
   const listError = list.isError ? errorMessage(list.error) : null;
   const expired = listError?.includes("Sign in to Pocket Casts again.") === true;
 
@@ -390,6 +425,7 @@ function ProviderBrowser({
   function openPodcast(id: string) {
     setPodcastId(id);
     setSelected([]);
+    setConfirmOpen(false);
   }
 
   const fitFor = (item: ProviderItem) =>
@@ -404,8 +440,12 @@ function ProviderBrowser({
     screenshotConfirm && !screenshotDismissed && view === "up-next"
       ? items.find((item) => fitFor(item).ok)
       : undefined;
+  // A revalidated list can drop an episode the user checked. Derive the batch from the rows that
+  // are present now, so an id that no longer exists can never reach the dialog or a queued job.
+  const itemIds = new Set(items.map((item) => item.id));
+  const visibleSelected = selected.filter((id) => itemIds.has(id));
   const activeIds =
-    selected.length > 0 ? selected : screenshotFirst ? [screenshotFirst.id] : [];
+    visibleSelected.length > 0 ? visibleSelected : screenshotFirst ? [screenshotFirst.id] : [];
   const checked = items.filter((item) => activeIds.includes(item.id));
   const selections: SelectedProviderEpisode[] = checked.map((item) => ({
     item,
@@ -413,6 +453,8 @@ function ProviderBrowser({
   }));
   const allFit = checked.every((item) => fitFor(item).ok);
   const canAdd =
+    active &&
+    !expired &&
     !unsupported &&
     !syncBusy &&
     selections.length > 0 &&
@@ -467,14 +509,33 @@ function ProviderBrowser({
 
         <div className="spread">
           <Segmented label="Pocket Casts lists" value={view} options={LIST_OPTIONS} onChange={changeView} />
-          {view === "podcasts" && podcastId !== null ? (
-            <button type="button" className="btn btn-sm" onClick={() => setPodcastId(null)}>
-              All podcasts
+          <div className="inline">
+            {view === "podcasts" && podcastId !== null ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setPodcastId(null);
+                  setSelected([]);
+                  setConfirmOpen(false);
+                }}
+              >
+                All podcasts
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Refresh this Pocket Casts list"
+              onClick={() => void list.refetch()}
+              disabled={list.isFetching}
+            >
+              {list.isFetching ? "Refreshing…" : "Refresh"}
             </button>
-          ) : null}
+          </div>
         </div>
 
-        {list.isPending ? <LoadingRows label="Loading Pocket Casts" /> : null}
+        {list.isFetching && !hasData ? <LoadingRows label="Loading Pocket Casts" /> : null}
 
         {expired ? (
           <div className="stack-sm">
@@ -491,13 +552,17 @@ function ProviderBrowser({
           </div>
         ) : listError !== null ? (
           <ErrorBlock
-            title="The Pocket Casts list could not be read"
+            title={
+              hasData
+                ? "The Pocket Casts list could not be refreshed"
+                : "The Pocket Casts list could not be read"
+            }
             message={listError}
             onRetry={() => void list.refetch()}
           />
         ) : null}
 
-        {list.isSuccess && view === "podcasts" && podcastId === null ? (
+        {hasData && !expired && view === "podcasts" && podcastId === null ? (
           items.length === 0 ? (
             <p className="note-text">No subscribed podcasts were returned.</p>
           ) : (
@@ -521,91 +586,90 @@ function ProviderBrowser({
           )
         ) : null}
 
-        {view !== "podcasts" || podcastId !== null ? (
-          list.isSuccess ? (
-            items.length === 0 ? (
-              <p className="note-text">
-                {view === "up-next"
-                  ? "The Up Next queue is empty."
-                  : view === "new-releases"
-                    ? "No new releases were returned."
-                    : "This podcast returned no episodes."}
-              </p>
-            ) : (
-              <ul className="stack-sm queue-confirm-list">
-                {items.map((item) => {
-                  const fit = fitFor(item);
-                  const disabled = !fit.ok || unsupported;
-                  return (
-                    <li key={item.id}>
-                      <label className="spread" style={{ alignItems: "flex-start" }}>
-                        <span className="inline" style={{ alignItems: "flex-start" }}>
-                          <input
-                            type="checkbox"
-                            checked={activeIds.includes(item.id)}
-                            disabled={disabled}
-                            aria-label={`Select ${item.title}`}
-                            onChange={(event) => {
-                              setScreenshotDismissed(true);
-                              setSelected((current) =>
-                                event.target.checked
-                                  ? [...current, item.id]
-                                  : current.filter((id) => id !== item.id),
-                              );
-                            }}
-                          />
-                          <span>
-                            <span className="list-title" style={{ display: "block" }}>
-                              {item.title}
-                            </span>
-                            <span className="list-sub" style={{ display: "block" }}>
-                              {item.artist}
-                              {item.publishedAt ? ` · ${formatDate(item.publishedAt.slice(0, 10))}` : ""}
-                              {item.durationSeconds !== null
-                                ? ` · ${formatDuration(item.durationSeconds)}`
-                                : ""}
-                              {item.sizeBytes !== null ? (
-                                <>
-                                  {" · "}
-                                  <span title={`${formatInt(item.sizeBytes)} bytes`}>
-                                    {formatBytes(item.sizeBytes)}
-                                  </span>
-                                </>
-                              ) : (
-                                " · size not reported"
-                              )}
-                            </span>
-                            <span className="inline" style={{ marginTop: 4 }}>
-                              {item.format ? (
-                                <Pill tone="outline">{item.format.toUpperCase()}</Pill>
-                              ) : (
-                                <Pill tone="warning">Format unknown</Pill>
-                              )}
-                              {fit.ok && item.sizeBytes !== null ? (
-                                <span className="small muted">
-                                  About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
-                                  the watch
+        {hasData && !expired && (view !== "podcasts" || podcastId !== null) ? (
+          items.length === 0 ? (
+            <p className="note-text">
+              {view === "up-next"
+                ? "The Up Next queue is empty."
+                : view === "new-releases"
+                  ? "No new releases were returned."
+                  : "This podcast returned no episodes."}
+            </p>
+          ) : (
+            <ul className="stack-sm queue-confirm-list">
+              {items.map((item) => {
+                const fit = fitFor(item);
+                const disabled = !fit.ok || unsupported;
+                return (
+                  <li key={item.id}>
+                    <label className="spread" style={{ alignItems: "flex-start" }}>
+                      <span className="inline" style={{ alignItems: "flex-start" }}>
+                        <input
+                          type="checkbox"
+                          checked={activeIds.includes(item.id)}
+                          disabled={disabled}
+                          aria-label={`Select ${item.title}`}
+                          onChange={(event) => {
+                            setScreenshotDismissed(true);
+                            setSelected((current) => {
+                              const kept = current.filter((id) => itemIds.has(id));
+                              return event.target.checked
+                                ? [...kept, item.id]
+                                : kept.filter((id) => id !== item.id);
+                            });
+                          }}
+                        />
+                        <span>
+                          <span className="list-title" style={{ display: "block" }}>
+                            {item.title}
+                          </span>
+                          <span className="list-sub" style={{ display: "block" }}>
+                            {item.artist}
+                            {item.publishedAt ? ` · ${formatDate(item.publishedAt.slice(0, 10))}` : ""}
+                            {item.durationSeconds !== null
+                              ? ` · ${formatDuration(item.durationSeconds)}`
+                              : ""}
+                            {item.sizeBytes !== null ? (
+                              <>
+                                {" · "}
+                                <span title={`${formatInt(item.sizeBytes)} bytes`}>
+                                  {formatBytes(item.sizeBytes)}
                                 </span>
-                              ) : null}
-                            </span>
-                            {fit.ok ? null : (
-                              <span className="small" role="note">
-                                {fit.reasons.map((reason) => (
-                                  <span key={reason.code} className="small muted" style={{ display: "block" }}>
-                                    {reason.message}
-                                  </span>
-                                ))}
-                              </span>
+                              </>
+                            ) : (
+                              " · size not reported"
                             )}
                           </span>
+                          <span className="inline" style={{ marginTop: 4 }}>
+                            {item.format ? (
+                              <Pill tone="outline">{item.format.toUpperCase()}</Pill>
+                            ) : (
+                              <Pill tone="warning">Format unknown</Pill>
+                            )}
+                            {fit.ok && item.sizeBytes !== null ? (
+                              <span className="small muted">
+                                About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
+                                the watch
+                              </span>
+                            ) : null}
+                          </span>
+                          {fit.ok ? null : (
+                            <span className="small" role="note">
+                              {fit.reasons.map((reason) => (
+                                <span key={reason.code} className="small muted" style={{ display: "block" }}>
+                                  {reason.message}
+                                </span>
+                              ))}
+                            </span>
+                          )}
                         </span>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
-            )
-          ) : null
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )
         ) : null}
 
         <div className="inline">
@@ -618,15 +682,22 @@ function ProviderBrowser({
             Add {selections.length === 0 ? "episodes" : selections.length === 1 ? "1 episode" : `${selections.length} episodes`} to watch
           </button>
           <span className="small muted">
-            {syncBusy
-              ? "A sync or music delete is running. Wait for it to finish before uploading."
-              : "One confirmation covers the checked batch."}
+            {expired
+              ? "Sign in again before choosing episodes."
+              : syncBusy
+                ? "A sync or music delete is running. Wait for it to finish before uploading."
+                : "One confirmation covers the checked batch."}
           </span>
         </div>
       </div>
 
       <UploadDialog
-        open={confirmOpen || (screenshotFirst !== undefined && !screenshotDismissed)}
+        open={
+          active &&
+          !expired &&
+          selections.length > 0 &&
+          (confirmOpen || (screenshotFirst !== undefined && !screenshotDismissed))
+        }
         onOpenChange={(open) => {
           setConfirmOpen(open);
           if (!open) setScreenshotDismissed(true);

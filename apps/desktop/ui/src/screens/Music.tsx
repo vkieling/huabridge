@@ -411,6 +411,7 @@ export default function Music() {
             {busyNotice}
             <PocketCastsSource
               {...sourceProps}
+              active={tab === "pocket-casts"}
               note={findMusicSource("pocket-casts").note}
             />
           </>
