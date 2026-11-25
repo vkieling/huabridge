@@ -237,14 +237,17 @@ pub struct Quirks { /* 12 documented flags */ }
 
 `Quirks` carries the seven Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
 `docs/fit4-connection-flow.md` and one from `docs/data/music-upload.md`, each documented on the
-field. `Quirks::WATCH_FIT_4` is the verified combination; an unverified model uses
-`Quirks::NONE` until a trace says otherwise.
+field. `Quirks::WATCH_FIT_4` is the verified combination; a registry row for an unverified model
+uses `Quirks::NONE` until a trace says otherwise. That is a property of the registry profile, not
+a promise about how every front end resolves a name it cannot match (see
+[Selection at the front ends](#selection-at-the-front-ends)).
 
 ## Model quirks
 
 A quirk is a per-model protocol deviation. `Quirks::WATCH_FIT_4` enables every row below;
-`Quirks::NONE` (every other registry row and an unrecognised device) keeps Gadgetbridge's
-behaviour. Only the rows marked **gated** make the consumer read the flag. The others are either
+`Quirks::NONE` (every other registry row and `Registry::resolve`'s unrecognised device) keeps
+Gadgetbridge's behaviour. Only the rows marked **gated** make the consumer read the flag. The
+others are either
 exactly what Gadgetbridge does or a tolerant superset that is harmless for every model, and the
 flag documents the observation that proved it. Keeping a strict-superset behaviour general avoids
 weakening an unverified model for no benefit.
@@ -269,6 +272,34 @@ Plumbing rule: `huawei-proto` does not depend on `huawei-devices` (the graph has
 `Copy` `Quirks` value, or the boolean it needs, from `SessionCapabilities` to the consumer. The
 gated sites above read `session.capabilities().quirks`; the general sites take no flag.
 
+### Selection at the front ends
+
+`Quirks::NONE` is what the registry returns for an unverified **row**; it is not what every front
+end necessarily connects with when the name cannot be resolved.
+
+- **CLI live path.** `Backend::resolve_profile` asks `Registry::global().lookup` for the paired
+  name and refuses an unknown name with an error. A truly unknown live watch is therefore never
+  silently treated as a Fit 4. `--sim` uses `DeviceProfile::watch_fit_4()` because the simulator
+  models the Fit 4.
+- **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses `DeviceProfile::watch_fit_4()`;
+  that is correct because `huawei-sim` only models the Fit 4.
+- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) tries the
+  registry with the advertised name, then the stored model, and finally returns
+  `DeviceProfile::watch_fit_4()`. The final fallback is intentional for a known Fit 4 whose wire
+  name or model metadata is missing (for example a stored display label or the `SYA-B19` product
+  code), but it also applies to a known non-Fit 4 with only display metadata and to a truly
+  unknown live name. Those watches are currently given the Fit 4 quirks and connection
+  assumptions.
+
+That fallback is the one place where the "unknown means `Quirks::NONE`" rule is not true today.
+It is a known limitation, not a registry result; the connection path is unchanged in this lane.
+A narrow fix is possible without touching selection or transport: resolve the stored model through
+the same alias/label table `queries::model_label` uses (`SYA-B19`, the exact display name or the
+profile id) before falling back, and only return `watch_fit_4()` when that evidence positively
+identifies a Fit 4. A truly unknown or non-Fit 4 name would then need a truthful non-Fit 4 profile
+(or a typed "unverified model" setup) instead of inheriting Fit 4 quirks; that decision changes
+connection semantics and is left to the coordinator.
+
 ## Supporting other models
 
 - **Transport.** The registry has both Classic (`HuaweiBR`/`HonorBR`) and LE families, but the
@@ -289,7 +320,8 @@ gated sites above read `session.capabilities().quirks`; the general sites take n
   every other model.
 - **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
   model means a real-watch trace for its transport, auth path, capability gates and every quirk
-  before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a default.
+  before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
+  default. The desktop live fallback described above is the one current exception.
 
 ### Session (`huawei-session`)
 

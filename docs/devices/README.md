@@ -70,7 +70,8 @@ on the development Watch Fit 4, see the connection-flow document).
 
 Only the **Watch Fit 4** is `verified: true` and carries quirks (all twelve documented in the two
 Fit 4 documents and `docs/data/music-upload.md`). Every other row is `verified: false` with
-`Quirks::NONE`; a quirk stays off until
+`Quirks::NONE`; the desktop live fallback described under "Unknown devices" is separate from these
+rows, and a quirk stays off until
 a trace of that model shows it. Gadgetbridge has per-model capability overrides in
 `HuaweiCoordinator`, but capability gating in this workspace comes from the watch itself (`01/02`,
 `01/03`, `01/37`), so the registry does not repeat them.
@@ -82,6 +83,13 @@ unrecognised name: no transport claim, no quirks, no capabilities. The caller di
 transport from the advertised services and every capability from the watch, and treats the device
 as read-only until that discovery has answered — the same rule the Fit 4 documents apply before
 LinkParams and the capability exchange.
+
+The registry's `UnknownDevice` is not a promise about every front end. The CLI live path refuses
+an unmatched advertised name. The desktop live path (`AppState::profile_for`) currently falls back
+to `DeviceProfile::watch_fit_4()` after its name and stored-model lookups, so a truly unknown live
+name, or a known non-Fit 4 with only display metadata, inherits the Fit 4 profile today. This is a
+known desktop limitation described in `docs/architecture.md`, "Selection at the front ends"; the
+registry rows and the CLI do not make that assumption.
 
 ## Models
 

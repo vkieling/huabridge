@@ -1166,12 +1166,12 @@ async fn attempt_connection(
             (music_upload::SERVICE_MUSIC, music_upload::COMMAND_MUSIC_FILE_INFO) => {
                 let request = music_upload::parse_music_file_info_request(&message.payload)
                     .map_err(|error| state.stopped(error.to_string(), run))?;
-                watch_file_name = Some(request.file_name.clone());
                 if answer_metadata(session, run, &mut tally, metadata, &request)
                     .await
                     .map_err(|error| state.failure(error, run))?
                 {
                     song_index = Some(request.song_index);
+                    watch_file_name = Some(request.file_name.clone());
                     progress(state.event(run, UploadStage::Metadata));
                 }
             }
@@ -1395,7 +1395,6 @@ async fn await_metadata(
                     );
                     return false;
                 };
-                *watch_file_name = Some(request.file_name.clone());
                 match answer_metadata(session, run, tally, metadata, &request).await {
                     Ok(true) => {}
                     Ok(false) => return false,
@@ -1409,6 +1408,7 @@ async fn await_metadata(
                     }
                 }
                 *song_index = Some(request.song_index);
+                *watch_file_name = Some(request.file_name.clone());
                 progress(UploadProgress {
                     sent: run.total,
                     total: run.total,
