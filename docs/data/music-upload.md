@@ -595,7 +595,9 @@ validates this plumbing only: its numbers are not Bluetooth throughput.
 
 The live benchmark stays a separate, explicitly approved run with the same file the coordinator used;
 it is not part of the offline gate. Record both lines (`upload timing` and, when the Swift helper is
-bundled, `write timing`) before deciding the next experiment.
+bundled, `write timing`) before deciding the next experiment. The reproducible helper-boundary A/B
+procedure and its sanitized metric sheet are in
+[`../music-verification.md`](../music-verification.md).
 
 ### no_encrypt and speed
 

@@ -12,7 +12,9 @@ bounded metadata-only smoke test was made with the installed spotDL **4.6.0** (p
 and exact argument vector were accepted, and `spotdl save --preload` returned **1 song with 1
 YouTube Music match**, a duration and an album. No audio was downloaded and no title, URL or id was
 printed. The committed tests still use a stub `spotdl` and a stub `yt-dlp`; the CLI contract below
-was read from spotDL's source (commit on `master`, consulted 2026-11-24 and 2026-11-25).
+was read from spotDL's source (commit on `master`, consulted 2026-11-24 and 2026-11-25). The live
+public-playlist smoke checklist, including the lawful-sample and watch-stage evidence, is in
+[`music-verification.md`](music-verification.md).
 
 This source changes the earlier "Spotify is a placeholder" decision recorded in
 [`desktop-music-sources.md`](desktop-music-sources.md). The reason is the same as for YouTube: the
