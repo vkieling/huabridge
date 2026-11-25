@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { SpotifyResolveProgress } from "./types";
 import { mockSource } from "./mock";
 
 const PLAYLIST_URL = "https://open.spotify.com/playlist/demoSpotifyPlaylist001";
@@ -15,7 +16,7 @@ describe("Spotify mock source", () => {
   });
 
   it("resolves the three-row demo list with a mismatch and a no-match row", async () => {
-    const resolved = await mockSource.spotifyResolve(PLAYLIST_URL);
+    const resolved = await mockSource.spotifyResolve(PLAYLIST_URL, () => {});
     expect(resolved.kind).toBe("playlist");
     expect(resolved.items).toHaveLength(3);
     expect(resolved.items[0].match?.videoId).toBe("demoTrack03");
@@ -24,9 +25,29 @@ describe("Spotify mock source", () => {
     expect(resolved.unmatchedCount).toBe(1);
   });
 
+  it("reports staged progress while reading the list", async () => {
+    const events: SpotifyResolveProgress[] = [];
+    await mockSource.spotifyResolve(PLAYLIST_URL, (event) => events.push(event));
+    expect(events.map((event) => event.stage)).toEqual([
+      "starting",
+      "readingList",
+      "matching",
+      "matching",
+      "matching",
+      "done",
+    ]);
+    expect(
+      events.some(
+        (event) =>
+          event.stage === "matching" && event.completed === 23 && event.total === 80,
+      ),
+    ).toBe(true);
+    expect(events.at(-1)).toEqual({ stage: "done", completed: 80, total: 80 });
+  });
+
   it("rejects a link that is not a Spotify page", async () => {
     await expect(
-      mockSource.spotifyResolve("https://www.youtube.com/playlist?list=example"),
+      mockSource.spotifyResolve("https://www.youtube.com/playlist?list=example", () => {}),
     ).rejects.toThrow("Paste a public Spotify playlist, album or track link.");
   });
 

@@ -38,6 +38,8 @@ fn the_spotify_calls_and_types_are_exported() {
     for name in [
         "SpotifyToolStatus",
         "SpotifyResolveResult",
+        "SpotifyResolveProgress",
+        "SpotifyResolveStage",
         "SpotifyTrack",
         "SpotifyMatch",
         "SpotifyDownloadRequest",
@@ -49,6 +51,9 @@ fn the_spotify_calls_and_types_are_exported() {
             "the bindings do not export the type `{name}`"
         );
     }
+    // The read reports phases and counts on its own event.
+    assert!(BINDINGS.contains("spotify-resolve-progress"));
+    assert!(BINDINGS.contains("spotifyResolveProgress"));
     // The batch reuses the YouTube progress event; the DTO carries the new library source.
     assert!(BINDINGS.contains("youtube-download-progress"));
     assert!(BINDINGS.contains("\"spotify\""));

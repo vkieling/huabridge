@@ -161,7 +161,7 @@ with the URL interpolated. The exact `spotdl save` vector:
          --headless
          --no-cache
          --cache-path <private spotdl-env>/cache/spotipy-cache
-         --log-level ERROR
+         --log-level INFO
          --yt-dlp-args ""
          --ffmpeg <path of the discovered ffmpeg>
 ```
@@ -175,6 +175,7 @@ with the URL interpolated. The exact `spotdl save` vector:
 | fixed cwd = `<app data>/spotify-cache`, created 0700 | a child cannot write into the library or the config |
 | save file pre-created 0600 | a list of titles and matches is never world-readable, even briefly |
 | `--no-cache`, `--headless`, `--cache-path <private>` | no interactive OAuth browser and no token cache outside the private tree |
+| `--log-level INFO` | the lowest level that reports spotDL's progress markers; the parser keeps their integers and drops every song name and URL (see below) |
 | no `--config` **and** a private `HOME` | spotDL auto-loads `~/.spotdl/config.json` when it exists and has no ignore-config flag, so the private `HOME` is what actually keeps the user's file out of the run |
 | `--yt-dlp-args ""` | even the app-generated private config cannot contribute a yt-dlp post-processing argument string |
 | `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `SPOTIPY_*`, `SPOTDL_*`, `DYLD_INSERT_LIBRARIES`, `LD_PRELOAD` removed | the Python child cannot be redirected to another module tree, loader or user credential/cache variable |
@@ -305,11 +306,29 @@ The DTOs live in `providers/spotify/types.rs`.
 |---|---|---|---|
 | `spotify_tool_status` | — | `SpotifyToolStatus` | no request, no process |
 | `spotify_accept_notice` | — | `SpotifyToolStatus` | stores the flag, keeps it forever |
-| `spotify_resolve` | `url: string` | `SpotifyResolveResult` | validates, requires notice + tools |
+| `spotify_resolve` | `url: string` | `SpotifyResolveResult` | validates, requires notice + tools; emits `spotify-resolve-progress` |
 | `spotify_download` | `request: SpotifyDownloadRequest` | `SpotifyDownloadResult` | one batch across both sources; emits `youtube-download-progress` |
 
 There is no `spotify_cancel_download`: the shared runner's cancel is `youtube_cancel_download`, and
-the UI calls that.
+the UI calls that. A resolve has no cancel either; it finishes or hits the 10-minute timeout.
+
+### Read progress
+
+`spotify-resolve-progress` carries `{ stage, completed, total }` only:
+
+| `stage` | When spotDL's log says | Panel |
+|---|---|---|
+| `starting` | the child just started | spinner, *Reading the playlist from Spotify…* |
+| `readingList` | `Processing query: …` (utils/search.py) | same sentence, indeterminate bar |
+| `matching` | `Found N songs in …` sets `total`; `Found url for …` and `Could not find a match for …` (console/save.py) count one song each | *Matching songs on YouTube Music: 23 of 80* with a determinate bar |
+| `done` | `Saved N song(s) to …` (console/save.py), or the process exits after any earlier phase | *Checking the YouTube matches…*, indeterminate while `yt-dlp -J` probes run |
+
+spotDL 4.6.0 prints those markers at INFO; DEBUG adds `Found N songs in M lists` (also accepted) and
+thread prefixes but no extra count, and ERROR would hide the markers entirely. The reader splits
+stdout and stderr into lines, parses only the four integer-bearing shapes, and never logs, traces or
+copies a line into an error. The 2 MiB stdout cap and 8 KiB stderr tail are unchanged; failure
+classification still reads only the tail. When a marker changes shape in a future spotDL, `completed`
+and `total` stay `null` and the panel shows the indeterminate message rather than a frozen screen.
 
 ```ts
 SpotifyResolveResult = {
@@ -391,13 +410,15 @@ Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts 
   through the same `add_track` as a live download, with Spotify metadata and `source: "spotify"`.
   The row says `wav` rather than pretending an MP3 encoder ran. A simulator upload has real bytes.
 - The browser mock mirrors the fixtures and adds screenshot states: `?spotify=notice`,
-  `?spotify=missing`, `?spotify=resolved`, `?spotify=downloading` and `?spotify=library`. The first
-  four select the Spotify tab; `library` seeds one Spotify-sourced row and selects Transfers for the
-  library screenshot. Progress is simulated with short timers; the `downloading` state holds the
-  first row mid-download.
+  `?spotify=missing`, `?spotify=resolved`, `?spotify=reading`, `?spotify=downloading` and
+  `?spotify=library`. `reading` selects the Spotify tab and holds *Matching songs on YouTube Music:
+  23 of 80* for the read-progress screenshot; the other tab states load the list, with `downloading`
+  holding the first row mid-download, and `library` seeds one Spotify-sourced row and selects
+  Transfers. Progress is simulated with short timers.
 - For tests, `apps/desktop/src-tauri/tests/fixtures/spotdl-stub.sh` writes a canned `.spotdl` array
-  (including a duplicate row, a non-YouTube match and an invalid id) and records its argument
-  vector. It is a test fixture; it is never shipped or invoked by the app.
+  (including a duplicate row, a non-YouTube match and an invalid id), prints spotDL's INFO progress
+  lines and records its argument vector. It is a test fixture; it is never shipped or invoked by the
+  app.
 
 ## Lane ownership
 

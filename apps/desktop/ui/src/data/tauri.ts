@@ -45,6 +45,7 @@ import type {
   SleepNight,
   SpotifyDownloadRequest,
   SpotifyDownloadResult,
+  SpotifyResolveProgress,
   SpotifyResolveResult,
   SpotifyToolStatus,
   StartupStatus,
@@ -480,8 +481,16 @@ export const tauriSource: DataSource = {
     return call(commands.spotifyAcceptNotice());
   },
 
-  async spotifyResolve(url: string): Promise<SpotifyResolveResult> {
-    return call(commands.spotifyResolve(url));
+  async spotifyResolve(
+    url: string,
+    onProgress: (progress: SpotifyResolveProgress) => void,
+  ): Promise<SpotifyResolveResult> {
+    const stop = subscribe(events.spotifyResolveProgress.listen, onProgress);
+    try {
+      return await call(commands.spotifyResolve(url));
+    } finally {
+      stop();
+    }
   },
 
   async spotifyDownload(

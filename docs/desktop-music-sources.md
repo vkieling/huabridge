@@ -71,6 +71,19 @@ downloads the matched YouTube audio through the existing runner; its design, not
 in [`desktop-spotify-source.md`](desktop-spotify-source.md). `?tab=spotify` opens it, and the mock's
 `?spotify=` screenshot states select it (`library` selects Transfers instead).
 
+A Spotify read is not silent. While `spotdl save --preload` runs, the Rust side scans its stdout and
+stderr line by line and emits `spotify-resolve-progress` with a phase (`starting`, `readingList`,
+`matching`, `done`) and two integers: songs finished and songs in the list. The parser reads
+spotDL's INFO markers (`Processing query:`, `Found N songs in …`, `Found url for …`,
+`Could not find a match for …`, `Saved N song(s) to …`) and drops the rest of each line, so no song
+name, artist, URL, Spotify id or path leaves the process reader. The panel shows a spinner,
+*Reading the playlist from Spotify…* and then *Matching songs on YouTube Music: 23 of 80* with a
+progress bar, the elapsed time, and the always-visible hint *Long playlists can take a few minutes.*
+If those counts never arrive (a spotDL version change, a wrapped line), the message stays
+indeterminate with the same elapsed time; the panel never looks frozen. The mock's
+`?spotify=reading` state holds *Matching 23 of 80* for a deterministic screenshot. A resolve has no
+cancel control: spotDL runs to completion or the 10-minute timeout.
+
 Each tab icon is decorative (`aria-hidden`) and the label stays text. Files uses the Tabler folder
 outline, On watch `device-watch`, Transfers `arrows-exchange`; YouTube & Music and Spotify use the
 Tabler brand outlines and Pocket Casts the Simple Icons mark. The YouTube tab keeps the id
@@ -547,7 +560,10 @@ against a live Pocket Casts account in this lane:
   download progress, and that the library no longer renders on this tab.
 - `screens/music/SpotifySource.test.tsx` covers the notice gate, the three-tool line, a missing
   spotDL, the Spotify link rules, default selection, the request shape and the mismatch/no-match row
-  treatment; `data/mock.spotify.test.ts` covers the mock states and Spotify metadata in the library.
+  treatment; `screens/music/spotify/ResolveStatus.test.tsx` covers every read phase, the determinate
+  23-of-80 bar, the indeterminate fallback when counts never arrive, the always-visible hint and the
+  elapsed-time format; `data/mock.spotify.test.ts` covers the mock states, the staged mock progress
+  and Spotify metadata in the library.
 - `data/format.test.ts` covers `formatBytes`: binary units, KB rounding, MB/GB decimals and the
   exact unit boundaries used by the Music screens.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished
@@ -560,9 +576,10 @@ against a live Pocket Casts account in this lane:
 - `components/AppShell.test.tsx` covers the shell's “Uploading music” status and disabled `Sync now`
   while a queue item runs.
 - `apps/desktop/src-tauri/tests/spotify_bindings.rs` covers the four Spotify commands and their
-  DTOs in the generated bindings; the provider's own tests cover the URL rules, tool discovery,
-  spotDL argv and save-file parsing, duration mismatch, demo data and the metadata-preserving
-  download through the YouTube runner.
+  DTOs, including the read-progress event, in the generated bindings; the provider's own tests cover
+  the URL rules, tool discovery, spotDL argv and save-file parsing, the log-line progress parser and
+  its stub run, duration mismatch, demo data and the metadata-preserving download through the
+  YouTube runner.
 - `apps/desktop/src-tauri/src/state.rs` and `sync.rs` test both orders of the operation slot:
   a sync claim refuses an upload and a sync start, an upload claim refuses another upload, a sync
   and a delete, a manage claim refuses a sync, an upload and another delete, and dropping each

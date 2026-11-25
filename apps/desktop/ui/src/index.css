@@ -3007,6 +3007,44 @@ select.input {
   overflow-wrap: anywhere;
 }
 
+.spotify-resolve {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.spotify-resolve-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spotify-resolve-spinner {
+  flex: none;
+  color: var(--muted);
+  animation: spin 900ms linear infinite;
+}
+
+.spotify-resolve-message {
+  font-weight: 600;
+}
+
+.spotify-resolve-elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotify-resolve-spinner {
+    animation: none;
+  }
+}
+
 .youtube-select-all {
   align-items: center;
   gap: 8px;

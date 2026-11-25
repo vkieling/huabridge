@@ -18,7 +18,7 @@
 //!        --headless
 //!        --no-cache
 //!        --cache-path <private spotdl-env>/cache/spotipy-cache
-//!        --log-level ERROR
+//!        --log-level INFO
 //!        --yt-dlp-args ""
 //!        --ffmpeg <discovered ffmpeg>
 //! ```
@@ -36,6 +36,14 @@
 //!   post-processing hook to the search client.
 //! - `--ffmpeg <path>` uses the ffmpeg this app discovered; spotDL's downloader initialisation
 //!   refuses to start without one even when the operation saves metadata only.
+//! - `--log-level INFO` is the lowest level that reports the progress lines this module reads.
+//!   spotDL 4.6.0 logs `Processing query: …` (utils/search.py), `Found N songs in …`
+//!   (utils/search.py), `Found url for …` and `Could not find a match for …` (console/save.py) at
+//!   INFO, and `Saved N song(s) to …` (console/save.py) when the file is written. DEBUG adds
+//!   per-thread prefixes and a duplicate `Found N songs in M lists` line but no extra count; ERROR
+//!   would hide every line, so the panel could not tell a long read from a stuck one. The INFO
+//!   lines name songs and URLs; [`ProgressParser`] keeps only the integers and the phase, and no
+//!   line is logged, traced or copied into an error.
 //! - `--config` is **not** passed, and the child runs in a private `HOME`/XDG tree. spotDL's
 //!   `load_config` defaults to true and there is no ignore-config flag, so `--config` alone would
 //!   not keep a user's `~/.spotdl/config.json` out; the private home is the isolation mechanism.
@@ -52,22 +60,28 @@
 //! - the save file is pre-created 0600 so its metadata is never world-readable;
 //! - only `download_url` values on the YouTube hosts are accepted as matches; a SoundCloud,
 //!   Bandcamp or Piped match becomes "no match" instead of being downloaded;
-//! - nothing from the save file is logged: the trace gets counts and an elapsed time only.
+//! - nothing from the save file is logged: the trace gets counts and an elapsed time only;
+//! - spotDL's stdout and stderr are scanned line by line while the child runs, and the progress
+//!   callback receives phases and counts only. Song names, artists and URLs stay in the reader's
+//!   scratch buffer and are dropped with the line.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 
 use super::super::youtube::url as youtube_url;
 use super::SpotifyError;
 use super::isolation::{self, PrivateEnvironment};
 use super::tools::SpotifyTools;
+use super::types::{SpotifyResolveProgress, SpotifyResolveStage};
 use super::url::{self, SpotifyRef};
 
 /// A resolved collection stops at this many songs, the same cap the YouTube playlist read uses.
@@ -76,6 +90,9 @@ pub const MAX_COLLECTION_ITEMS: usize = 500;
 pub const MAX_SAVE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// The tail of spotDL's stderr kept for a safe failure classification.
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
+/// A log line longer than this is not spotDL's format; the partial buffer is dropped instead of
+/// growing with a stream that never sends a newline.
+const MAX_PROGRESS_LINE_BYTES: usize = 16 * 1024;
 /// How long a killed child may take to be reaped.
 const KILL_WAIT: Duration = Duration::from_secs(5);
 /// How long the pipe readers get after a kill.
@@ -160,7 +177,7 @@ pub fn save_arguments(
         "--cache-path".to_owned(),
         cache_path.display().to_string(),
         "--log-level".to_owned(),
-        "ERROR".to_owned(),
+        "INFO".to_owned(),
         "--yt-dlp-args".to_owned(),
         String::new(),
         "--ffmpeg".to_owned(),
@@ -169,6 +186,9 @@ pub fn save_arguments(
 }
 
 /// Reads one Spotify list with `spotdl save` and returns the parsed matches.
+///
+/// `on_progress` receives a phase and two counts while the child runs; it never receives a song
+/// name, artist, URL or path.
 ///
 /// # Errors
 ///
@@ -179,8 +199,16 @@ pub async fn save(
     tools: &SpotifyTools,
     reference: &SpotifyRef,
     cache_root: &Path,
+    on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
 ) -> Result<SavedCollection, SpotifyError> {
-    save_with(tools, reference, cache_root, &Limits::default()).await
+    save_with(
+        tools,
+        reference,
+        cache_root,
+        &Limits::default(),
+        on_progress,
+    )
+    .await
 }
 
 async fn save_with(
@@ -188,6 +216,7 @@ async fn save_with(
     reference: &SpotifyRef,
     cache_root: &Path,
     limits: &Limits,
+    on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
 ) -> Result<SavedCollection, SpotifyError> {
     let spotdl = tools.spotdl_path().ok_or_else(|| {
         SpotifyError::ToolMissing(
@@ -250,7 +279,7 @@ async fn save_with(
     command.process_group(0);
 
     let started = Instant::now();
-    let output = run_capture(command, limits)
+    let output = run_capture(command, limits, on_progress)
         .await
         .map_err(|failure| failure.into_error())?;
     let _ = output;
@@ -450,6 +479,162 @@ fn read_save_file(path: &Path) -> Result<Vec<u8>, SpotifyError> {
     Ok(bytes)
 }
 
+/// The numbers and phase read from spotDL's log stream. Song text is never stored.
+#[derive(Debug, Default)]
+struct ProgressParser {
+    stage: Option<SpotifyResolveStage>,
+    completed: u32,
+    total: Option<u32>,
+    last: Option<(SpotifyResolveStage, Option<u32>, Option<u32>)>,
+}
+
+impl ProgressParser {
+    /// Feeds one complete log line and returns the new event when the visible state changed.
+    ///
+    /// The markers are the exact spotDL 4.6.0 messages: `Processing query:` (utils/search.py,
+    /// INFO), `Found N songs in …` (utils/search.py, INFO and DEBUG), `Found url for …` and
+    /// `Could not find a match for …` (console/save.py, INFO and ERROR), and
+    /// `Saved N song(s) to …` (console/save.py, INFO). The rest of each line is discarded.
+    fn apply(&mut self, line: &str) -> Option<SpotifyResolveProgress> {
+        let line = line.trim_end_matches('\r');
+        if line.starts_with("Processing query:") {
+            self.stage = Some(SpotifyResolveStage::ReadingList);
+            self.completed = 0;
+            self.total = None;
+        } else if let Some(total) = found_song_count(line) {
+            self.stage = Some(SpotifyResolveStage::Matching);
+            self.total = Some(total);
+            self.completed = self.completed.min(total);
+        } else if line.starts_with("Found url for ")
+            || line.starts_with("Could not find a match for ")
+        {
+            self.stage = Some(SpotifyResolveStage::Matching);
+            self.completed = self.completed.saturating_add(1);
+            if let Some(total) = self.total {
+                self.completed = self.completed.min(total);
+            }
+        } else if saved_song_count(line).is_some() {
+            self.stage = Some(SpotifyResolveStage::Done);
+            if let Some(total) = self.total {
+                self.completed = total;
+            }
+        } else {
+            return None;
+        }
+        self.snapshot()
+    }
+
+    /// The final event for a successful run, when the log did not end with `Saved …`.
+    fn finish(&mut self) -> Option<SpotifyResolveProgress> {
+        if self.stage.is_none() || self.stage == Some(SpotifyResolveStage::Done) {
+            return None;
+        }
+        self.stage = Some(SpotifyResolveStage::Done);
+        if let Some(total) = self.total {
+            self.completed = total;
+        }
+        self.snapshot()
+    }
+
+    fn snapshot(&mut self) -> Option<SpotifyResolveProgress> {
+        let stage = self.stage?;
+        let (completed, total) = match stage {
+            SpotifyResolveStage::Starting | SpotifyResolveStage::ReadingList => (None, None),
+            SpotifyResolveStage::Matching | SpotifyResolveStage::Done => {
+                (Some(self.completed), self.total)
+            }
+        };
+        if self.last == Some((stage, completed, total)) {
+            return None;
+        }
+        self.last = Some((stage, completed, total));
+        Some(SpotifyResolveProgress {
+            stage,
+            completed,
+            total,
+        })
+    }
+}
+
+/// `Found N songs in <list>` from spotDL's aggregate line; the list name is not kept.
+fn found_song_count(line: &str) -> Option<u32> {
+    let rest = line.strip_prefix("Found ")?;
+    let (digits, tail) = rest.split_once(' ')?;
+    if !tail.starts_with("songs in ") {
+        return None;
+    }
+    digits.parse::<u32>().ok().filter(|count| *count > 0)
+}
+
+/// `Saved N song(s) to <path>` from spotDL's final line; the path is not kept.
+fn saved_song_count(line: &str) -> Option<u32> {
+    let rest = line.strip_prefix("Saved ")?;
+    let (digits, tail) = rest.split_once(' ')?;
+    if !tail.starts_with("song") {
+        return None;
+    }
+    digits.parse::<u32>().ok()
+}
+
+/// Shared parser and event channel for the two reader tasks.
+#[derive(Clone)]
+struct ProgressSink {
+    parser: Arc<Mutex<ProgressParser>>,
+    sender: mpsc::UnboundedSender<SpotifyResolveProgress>,
+}
+
+impl ProgressSink {
+    fn new(sender: mpsc::UnboundedSender<SpotifyResolveProgress>) -> Self {
+        Self {
+            parser: Arc::new(Mutex::new(ProgressParser::default())),
+            sender,
+        }
+    }
+
+    fn line(&self, line: &str) {
+        let Ok(mut parser) = self.parser.lock() else {
+            return;
+        };
+        if let Some(event) = parser.apply(line) {
+            let _ = self.sender.send(event);
+        }
+    }
+
+    fn finish(&self) -> Option<SpotifyResolveProgress> {
+        let Ok(mut parser) = self.parser.lock() else {
+            return None;
+        };
+        parser.finish()
+    }
+}
+
+/// Splits a byte stream into lines without keeping more than one partial line.
+#[derive(Debug, Default)]
+struct LineScanner {
+    pending: Vec<u8>,
+}
+
+impl LineScanner {
+    fn feed(&mut self, bytes: &[u8], sink: &ProgressSink) {
+        self.pending.extend_from_slice(bytes);
+        while let Some(index) = self.pending.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=index).collect();
+            let text = String::from_utf8_lossy(&line[..line.len() - 1]);
+            sink.line(&text);
+        }
+        if self.pending.len() > MAX_PROGRESS_LINE_BYTES {
+            self.pending.clear();
+        }
+    }
+
+    fn flush(&mut self, sink: &ProgressSink) {
+        if !self.pending.is_empty() {
+            sink.line(&String::from_utf8_lossy(&self.pending));
+            self.pending.clear();
+        }
+    }
+}
+
 /// Why a `spotdl save` run failed.
 #[derive(Debug)]
 enum CaptureError {
@@ -478,16 +663,30 @@ impl CaptureError {
 }
 
 /// Runs the save command, enforcing the timeout and both output caps.
-async fn run_capture(mut command: Command, limits: &Limits) -> Result<Vec<u8>, CaptureError> {
+///
+/// Progress is parsed from both streams as the child writes them; the callback is invoked on this
+/// task, never from the reader tasks, and sees phases and counts only.
+async fn run_capture(
+    mut command: Command,
+    limits: &Limits,
+    on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
+) -> Result<Vec<u8>, CaptureError> {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let sink = ProgressSink::new(sender);
     let mut child = command.spawn().map_err(|_| CaptureError::Spawn)?;
+    on_progress(SpotifyResolveProgress {
+        stage: SpotifyResolveStage::Starting,
+        completed: None,
+        total: None,
+    });
     let Some(stdout) = child.stdout.take() else {
         return Err(CaptureError::Spawn);
     };
     let Some(stderr) = child.stderr.take() else {
         return Err(CaptureError::Spawn);
     };
-    let stdout_task = tokio::spawn(read_capped(stdout, limits.stdout_cap));
-    let stderr_task = tokio::spawn(read_tail(stderr));
+    let stdout_task = tokio::spawn(read_capped(stdout, limits.stdout_cap, sink.clone()));
+    let stderr_task = tokio::spawn(read_tail(stderr, sink.clone()));
 
     let started = Instant::now();
     let mut failure: Option<CaptureError> = None;
@@ -509,6 +708,7 @@ async fn run_capture(mut command: Command, limits: &Limits) -> Result<Vec<u8>, C
             }
             Err(_) => {}
         }
+        drain_progress(&mut receiver, on_progress);
     }
     if failure.is_some() {
         let _ = child.start_kill();
@@ -517,6 +717,7 @@ async fn run_capture(mut command: Command, limits: &Limits) -> Result<Vec<u8>, C
 
     let (stdout, overflow) = collect_capped(stdout_task).await;
     let stderr = collect_tail(stderr_task).await;
+    drain_progress(&mut receiver, on_progress);
 
     if let Some(failure) = failure {
         return Err(failure);
@@ -530,17 +731,35 @@ async fn run_capture(mut command: Command, limits: &Limits) -> Result<Vec<u8>, C
     if overflow {
         return Err(CaptureError::TooLarge);
     }
+    if let Some(done) = sink.finish() {
+        on_progress(done);
+    }
     Ok(stdout)
 }
 
-async fn read_capped(mut reader: impl AsyncRead + Unpin, cap: usize) -> (Vec<u8>, bool) {
+fn drain_progress(
+    receiver: &mut mpsc::UnboundedReceiver<SpotifyResolveProgress>,
+    on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
+) {
+    while let Ok(event) = receiver.try_recv() {
+        on_progress(event);
+    }
+}
+
+async fn read_capped(
+    mut reader: impl AsyncRead + Unpin,
+    cap: usize,
+    sink: ProgressSink,
+) -> (Vec<u8>, bool) {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 8 * 1024];
     let mut overflow = false;
+    let mut lines = LineScanner::default();
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) => break,
             Ok(read) => {
+                lines.feed(&chunk[..read], &sink);
                 let room = cap.saturating_sub(buffer.len());
                 if read <= room {
                     buffer.extend_from_slice(&chunk[..read]);
@@ -552,16 +771,19 @@ async fn read_capped(mut reader: impl AsyncRead + Unpin, cap: usize) -> (Vec<u8>
             Err(_) => break,
         }
     }
+    lines.flush(&sink);
     (buffer, overflow)
 }
 
-async fn read_tail(mut reader: impl AsyncRead + Unpin) -> Vec<u8> {
+async fn read_tail(mut reader: impl AsyncRead + Unpin, sink: ProgressSink) -> Vec<u8> {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 4 * 1024];
+    let mut lines = LineScanner::default();
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) => break,
             Ok(read) => {
+                lines.feed(&chunk[..read], &sink);
                 buffer.extend_from_slice(&chunk[..read]);
                 if buffer.len() > STDERR_TAIL_BYTES {
                     let excess = buffer.len() - STDERR_TAIL_BYTES;
@@ -571,6 +793,7 @@ async fn read_tail(mut reader: impl AsyncRead + Unpin) -> Vec<u8> {
             Err(_) => break,
         }
     }
+    lines.flush(&sink);
     buffer
 }
 
@@ -743,6 +966,14 @@ mod tests {
                 "{expected}"
             );
         }
+        let log_level = arguments
+            .windows(2)
+            .find_map(|pair| (pair[0] == "--log-level").then_some(pair[1].as_str()))
+            .expect("--log-level");
+        assert_eq!(
+            log_level, "INFO",
+            "INFO is the lowest level that reports per-song progress"
+        );
         for forbidden in [
             "download",
             "--output",
@@ -780,6 +1011,7 @@ mod tests {
                 timeout: Duration::from_secs(5),
                 stdout_cap: 1024 * 1024,
             },
+            &mut |_| {},
         )
         .await
         .expect("the stub save");
@@ -885,6 +1117,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_stub_run_reports_phases_and_counts_without_song_text() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let cache = root.path().join("spotify-cache");
+        std::fs::create_dir_all(&cache).expect("cache");
+        std::fs::write(cache.join(".spotdl-stub-record"), b"").expect("marker");
+        let mut events = Vec::new();
+        save_with(
+            &stub().tools(),
+            &reference(DEMO_PLAYLIST),
+            &cache,
+            &Limits {
+                timeout: Duration::from_secs(5),
+                stdout_cap: 1024 * 1024,
+            },
+            &mut |event| events.push(event),
+        )
+        .await
+        .expect("the stub save");
+
+        assert_eq!(
+            events.first().map(|event| event.stage),
+            Some(SpotifyResolveStage::Starting)
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.stage == SpotifyResolveStage::ReadingList)
+        );
+        let counts: Vec<u32> = events
+            .iter()
+            .filter(|event| event.stage == SpotifyResolveStage::Matching)
+            .filter_map(|event| event.completed)
+            .collect();
+        assert_eq!(counts, vec![0, 1, 2, 3], "one event per song");
+        assert!(
+            events
+                .iter()
+                .filter(|event| event.stage == SpotifyResolveStage::Matching)
+                .all(|event| event.total == Some(3))
+        );
+        let done = events.last().expect("a final event");
+        assert_eq!(done.stage, SpotifyResolveStage::Done);
+        assert_eq!(done.completed, Some(3));
+        assert_eq!(done.total, Some(3));
+    }
+
+    #[tokio::test]
     async fn a_slow_save_times_out_and_removes_the_save_file() {
         let root = tempfile::tempdir().expect("a temporary directory");
         let cache = root.path().join("spotify-cache");
@@ -896,6 +1175,7 @@ mod tests {
                 timeout: Duration::from_millis(100),
                 stdout_cap: 1024,
             },
+            &mut |_| {},
         )
         .await
         .expect_err("the stub sleeps");
@@ -966,5 +1246,108 @@ mod tests {
         let collection = parse_save_file(br#"[{"song_id":"bad","name":"No","download_url":null}]"#)
             .expect("one skipped row");
         assert!(collection.songs.is_empty());
+    }
+
+    fn progress_events(lines: &[&str]) -> Vec<SpotifyResolveProgress> {
+        let mut parser = ProgressParser::default();
+        lines.iter().filter_map(|line| parser.apply(line)).collect()
+    }
+
+    #[test]
+    fn progress_follows_the_spotdl_log_phases() {
+        let events = progress_events(&[
+            "Processing query: https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+            "Found 80 songs in Example Playlist (Playlist)",
+            "Found url for Demo Artist - Example Session One: https://music.youtube.com/watch?v=demoTrack01",
+            "Could not find a match for Demo Artist - Example Session Two",
+            "Saved 80 songs to /private/var/folders/example/spotify-1.spotdl",
+        ]);
+        assert_eq!(
+            events.iter().map(|event| event.stage).collect::<Vec<_>>(),
+            vec![
+                SpotifyResolveStage::ReadingList,
+                SpotifyResolveStage::Matching,
+                SpotifyResolveStage::Matching,
+                SpotifyResolveStage::Matching,
+                SpotifyResolveStage::Done,
+            ]
+        );
+        assert_eq!(events[0].completed, None);
+        assert_eq!(events[0].total, None);
+        assert_eq!((events[1].completed, events[1].total), (Some(0), Some(80)));
+        assert_eq!((events[2].completed, events[2].total), (Some(1), Some(80)));
+        assert_eq!((events[3].completed, events[3].total), (Some(2), Some(80)));
+        assert_eq!((events[4].completed, events[4].total), (Some(80), Some(80)));
+    }
+
+    #[test]
+    fn the_debug_aggregate_and_one_song_saved_line_are_understood() {
+        let events = progress_events(&[
+            "Found 12 songs in 1 lists",
+            "Saved 1 song to /private/var/folders/example/spotify-2.spotdl",
+        ]);
+        assert_eq!((events[0].completed, events[0].total), (Some(0), Some(12)));
+        assert_eq!(events[1].stage, SpotifyResolveStage::Done);
+        assert_eq!((events[1].completed, events[1].total), (Some(12), Some(12)));
+    }
+
+    #[test]
+    fn per_song_text_never_becomes_a_count() {
+        // A title can contain digits and the word "of"; only the line's own count moves.
+        let events = progress_events(&[
+            "Found url for Demo Artist - 1989 (3 of 80): https://music.youtube.com/watch?v=demoTrack02",
+            "Could not find a match for Demo Artist - Found 999 songs in a title",
+        ]);
+        assert_eq!(events.len(), 2);
+        assert_eq!((events[0].completed, events[0].total), (Some(1), None));
+        assert_eq!(
+            (events[1].completed, events[1].total),
+            (Some(2), None),
+            "a title that looks like an aggregate line is not a total"
+        );
+    }
+
+    #[test]
+    fn unknown_lines_and_repeats_do_not_move_the_progress() {
+        let events = progress_events(&[
+            "You might be blocked by YouTube Music. If downloads fail, use a VPN, or use other audio providers.",
+            "Found 2 songs in Example Playlist (Playlist)",
+            "Found 2 songs in Example Playlist (Playlist)",
+            "Processing query: https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC",
+            "Some unrelated warning",
+        ]);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].stage, SpotifyResolveStage::Matching);
+        assert_eq!(events[1].stage, SpotifyResolveStage::ReadingList);
+    }
+
+    #[tokio::test]
+    async fn the_stderr_tail_stays_capped_and_still_classifies_a_late_error() {
+        let mut stderr = Vec::new();
+        for _ in 0..2_048 {
+            stderr.extend_from_slice(b"INFO background line\n");
+        }
+        stderr.extend_from_slice(b"HTTP 429 rate limit reached\n");
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let tail = read_tail(stderr.as_slice(), ProgressSink::new(sender)).await;
+        assert_eq!(tail.len(), STDERR_TAIL_BYTES);
+        assert!(String::from_utf8_lossy(&tail).contains("429"));
+        let message = classify_failure(&tail).to_string();
+        assert!(message.contains("rate-limiting"), "{message}");
+    }
+
+    #[test]
+    fn a_line_split_across_chunks_is_parsed_once() {
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let sink = ProgressSink::new(sender);
+        let mut scanner = LineScanner::default();
+        scanner.feed(b"Found 2 songs i", &sink);
+        assert!(receiver.try_recv().is_err(), "a partial line is held");
+        scanner.feed(b"n Example Playlist (Playlist)\n", &sink);
+        let event = receiver.try_recv().expect("the complete line");
+        assert_eq!(event.stage, SpotifyResolveStage::Matching);
+        assert_eq!(event.total, Some(2));
+        scanner.flush(&sink);
+        assert!(receiver.try_recv().is_err());
     }
 }

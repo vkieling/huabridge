@@ -31,8 +31,8 @@ pub mod url;
 
 pub use types::{
     SpotifyCollectionContext, SpotifyDownloadItem, SpotifyDownloadRequest, SpotifyDownloadResult,
-    SpotifyDownloadTrack, SpotifyLinkKind, SpotifyMatch, SpotifyResolveResult, SpotifyToolStatus,
-    SpotifyTrack,
+    SpotifyDownloadTrack, SpotifyLinkKind, SpotifyMatch, SpotifyResolveProgress,
+    SpotifyResolveResult, SpotifyResolveStage, SpotifyToolStatus, SpotifyTrack,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -153,12 +153,19 @@ impl Spotify {
 
     /// Validates and resolves one public Spotify link into matched songs.
     ///
+    /// `on_progress` receives spotDL's phase and counts while the list is read; it never receives
+    /// a song name, artist, URL or path.
+    ///
     /// # Errors
     ///
     /// [`SpotifyError::InvalidUrl`] for a refused link, [`SpotifyError::NoticeRequired`] before the
     /// notice, [`SpotifyError::ToolMissing`] when a tool is missing, and [`SpotifyError::Failed`] for
     /// a process, parse or no-songs failure.
-    pub async fn resolve(&self, input: &str) -> Result<SpotifyResolveResult, SpotifyError> {
+    pub async fn resolve(
+        &self,
+        input: &str,
+        on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
+    ) -> Result<SpotifyResolveResult, SpotifyError> {
         let reference = url::parse_spotify_url(input)?;
         if self.demo {
             let mut result = demo::resolve();
@@ -168,7 +175,9 @@ impl Spotify {
         self.require_notice()?;
         let tools = tools::detect();
         require_tools(&tools, true)?;
-        let mut result = self.resolve_with_tools(&reference, &tools).await?;
+        let mut result = self
+            .resolve_with_tools(&reference, &tools, on_progress)
+            .await?;
         self.annotate_in_library(&mut result);
         Ok(result)
     }
@@ -177,8 +186,9 @@ impl Spotify {
         &self,
         reference: &url::SpotifyRef,
         tools: &SpotifyTools,
+        on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
     ) -> Result<SpotifyResolveResult, SpotifyError> {
-        let collection = spotdl::save(tools, reference, &self.cache_root).await?;
+        let collection = spotdl::save(tools, reference, &self.cache_root, on_progress).await?;
         if collection.songs.is_empty() {
             return Err(SpotifyError::Failed(
                 "Spotify returned no songs for that link.".to_owned(),
@@ -773,7 +783,10 @@ mod unit_tests {
         let spotify = service(root.path(), true);
         let downloads = YoutubeDownloads::new();
         let result = spotify
-            .resolve("https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC")
+            .resolve(
+                "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+                &mut |_| {},
+            )
             .await
             .expect("demo resolve");
         assert!(!result.items[0].in_library);
@@ -798,7 +811,10 @@ mod unit_tests {
         );
 
         let again = spotify
-            .resolve("https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC")
+            .resolve(
+                "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+                &mut |_| {},
+            )
             .await
             .expect("demo resolve");
         assert!(again.items[0].in_library, "the demo row is now on this Mac");
@@ -877,7 +893,7 @@ mod unit_tests {
         std::fs::create_dir_all(&cache).expect("cache");
         std::fs::write(cache.join(".spotdl-stub-record"), b"").expect("marker");
         let result = spotify
-            .resolve_with_tools(&reference(), &stub_tools())
+            .resolve_with_tools(&reference(), &stub_tools(), &mut |_| {})
             .await
             .expect("the stub resolve");
 

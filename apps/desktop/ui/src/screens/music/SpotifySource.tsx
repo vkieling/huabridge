@@ -24,6 +24,7 @@ import {
 import { dataSource, errorMessage, usingMockSource } from "../../data";
 import type {
   SpotifyDownloadResult,
+  SpotifyResolveProgress,
   SpotifyResolveResult,
   YoutubeDownloadProgress,
   YoutubePlaylistItem,
@@ -40,6 +41,7 @@ import {
   isSpotifyTrackSelectable,
   SPOTIFY_NOTICE,
 } from "./spotify/logic";
+import ResolveStatus from "./spotify/ResolveStatus";
 import TrackSection from "./spotify/TrackSection";
 import SpotifyToolStatusCard from "./spotify/ToolStatusCard";
 
@@ -68,6 +70,9 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [resolveProgress, setResolveProgress] = useState<SpotifyResolveProgress | null>(null);
+  const [readStartedAt, setReadStartedAt] = useState<number | null>(null);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [downloadItems, setDownloadItems] = useState<YoutubePlaylistItem[]>([]);
   const [progress, setProgress] = useState<Record<string, YoutubeDownloadProgress>>({});
@@ -87,9 +92,18 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
   const screenshot = usingMockSource ? search.get("spotify") : null;
   const screenshotStarted = useRef(false);
 
+  // The elapsed line ticks once a second while the read runs; the backend's events are sparse.
+  useEffect(() => {
+    if (!resolving || readStartedAt === null) return;
+    const timer = window.setInterval(() => setElapsedMs(Date.now() - readStartedAt), 1000);
+    return () => window.clearInterval(timer);
+  }, [resolving, readStartedAt]);
+
   useEffect(() => {
     if (screenshot === null || screenshotStarted.current) return;
-    if (screenshot !== "resolved" && screenshot !== "downloading") return;
+    if (screenshot !== "resolved" && screenshot !== "reading" && screenshot !== "downloading") {
+      return;
+    }
     screenshotStarted.current = true;
     void (async () => {
       const loaded = await readLink(DEMO_SPOTIFY_URL);
@@ -128,8 +142,13 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
       return null;
     }
     setResolving(true);
+    setResolveProgress(null);
+    setReadStartedAt(Date.now());
+    setElapsedMs(0);
     try {
-      const loaded = await dataSource.spotifyResolve(check.url);
+      const loaded = await dataSource.spotifyResolve(check.url, (progress) =>
+        setResolveProgress(progress),
+      );
       queryClient.setQueryData(keys.spotifyResolve, loaded);
       setUrl(check.url);
       setSelectedIds(defaultSpotifySelection(loaded, library));
@@ -372,6 +391,9 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
               <span className="small youtube-field-error" role="alert">
                 {urlError}
               </span>
+            ) : null}
+            {resolving ? (
+              <ResolveStatus progress={resolveProgress} elapsedMs={elapsedMs} />
             ) : null}
             {readDisabledReason !== null ? (
               <span className="small muted">{readDisabledReason}</span>

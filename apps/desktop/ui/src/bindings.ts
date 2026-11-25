@@ -233,9 +233,10 @@ export const commands = {
 	 *  A real watch needs `confirmed` from the screen's confirmation dialog; demo mode targets the
 	 *  in-process simulator and needs none. The cached list is checked before anything opens, then one
 	 *  `Intent::WatchfaceManage` session reads the list, sends one `27/03` and reads it again. The fresh
-	 *  list is written to the watchfaces cache, so the screen's next device query shows the new active
-	 *  face without a second connection. A refusal from the watch is returned as the command error and
-	 *  shown inline by the dialog; nothing is retried.
+	 *  list is written to the watchfaces cache in both the applied and not-applied cases, so the
+	 *  screen's next device query shows the watch's real state without a second connection. The
+	 *  not-applied or re-read failure is returned as the command error and shown inline by the dialog;
+	 *  nothing is retried.
 	 *
 	 *  # Errors
 	 *
@@ -243,8 +244,8 @@ export const commands = {
 	 *  errors of the watch's slot ([`CommandError::SyncAlreadyRunning`],
 	 *  [`CommandError::UploadAlreadyRunning`], [`CommandError::MusicDeleteAlreadyRunning`],
 	 *  [`CommandError::WatchfaceAlreadyRunning`]), [`CommandError::UnknownDevice`] when no watch is
-	 *  selected, and [`CommandError::Watchface`] for an unusable target, a session error or the
-	 *  watch's own refusal.
+	 *  selected, and [`CommandError::Watchface`] for an unusable target, a session error, a change
+	 *  the re-read shows was not applied, or a post-operation read that broke.
 	 */
 	manageWatchface: (fileName: string, operation: WatchfaceOperation, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<WatchfaceManageResult>("manage_watchface", { fileName, operation, confirmed }, options),
 	/**
@@ -453,8 +454,10 @@ export const commands = {
 	 *  Resolves one public Spotify playlist, album or track link with the user's own `spotdl`.
 	 *
 	 *  The link is validated and never passed to the process; spotDL receives a URL rebuilt from the
-	 *  id. Each match is probed with `yt-dlp -J` for its YouTube title and duration so the panel can
-	 *  show a duration mismatch. Demo mode answers from the synthetic fixture and starts no process.
+	 *  id. While spotDL reads the list, `spotify-resolve-progress` carries its phase and the matched /
+	 *  total song counts; the parser drops every song name, artist and URL. Each match is then probed
+	 *  with `yt-dlp -J` for its YouTube title and duration so the panel can show a duration mismatch.
+	 *  Demo mode answers from the synthetic fixture and starts no process.
 	 *
 	 *  # Errors
 	 *
@@ -497,6 +500,7 @@ export const events = {
 	musicUploadProgress: makeEvent<MusicUploadProgress, MusicUploadProgress>("music-upload-progress"),
 	pairProgress: makeEvent<PairProgress, PairProgress>("pair-progress"),
 	providerDownloadProgress: makeEvent<ProviderDownloadProgress, ProviderDownloadProgress>("provider-download-progress"),
+	spotifyResolveProgress: makeEvent<SpotifyResolveProgress, SpotifyResolveProgress>("spotify-resolve-progress"),
 	syncProgress: makeEvent<SyncProgress, SyncProgress>("sync-progress"),
 	traceEvent: makeEvent<TraceEvent, TraceEvent>("trace-event"),
 	youtubeDownloadProgress: makeEvent<YoutubeDownloadProgress, YoutubeDownloadProgress>("youtube-download-progress"),
@@ -1525,6 +1529,23 @@ export type SpotifyMatch = {
 	durationSeconds: number | null,
 };
 
+/**
+ *  Progress of one Spotify read.
+ *
+ *  Emitted as `spotify-resolve-progress` (tauri-specta event name `spotifyResolveProgress`). It
+ *  carries the phase and two integer counts only: never a song name, artist, URL, Spotify id or
+ *  local path. A parser that cannot read the counts leaves them `None`, and the panel falls back to
+ *  an indeterminate status rather than guessing.
+ */
+export type SpotifyResolveProgress = {
+	/**  What spotDL is doing. */
+	stage: SpotifyResolveStage,
+	/**  Songs finished so far, when spotDL reported enough to know it. */
+	completed: number | null,
+	/**  Songs in the list, when spotDL reported enough to know it. */
+	total: number | null,
+};
+
 /**  A resolved Spotify playlist, album or single track. */
 export type SpotifyResolveResult = {
 	/**  Which kind of page the link named. */
@@ -1538,6 +1559,17 @@ export type SpotifyResolveResult = {
 	/**  Rows without a usable YouTube match. They stay in `items` but cannot be selected. */
 	unmatchedCount: number,
 };
+
+/**  Phase of one Spotify read, as the progress event reports it. */
+export type SpotifyResolveStage =
+/**  spotDL is starting; no Spotify request has answered yet. */
+"starting" |
+/**  spotDL is reading the playlist, album or track from Spotify. */
+"readingList" |
+/**  spotDL is searching YouTube Music for each song. */
+"matching" |
+/**  spotDL finished its list; the app is checking the matched YouTube metadata. */
+"done";
 
 /**
  *  Tool discovery and the one-time notice, as the Spotify panel sees them.
