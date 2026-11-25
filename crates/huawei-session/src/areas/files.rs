@@ -33,7 +33,7 @@
 //! Raw bytes are returned alongside the parsed results ([`RawFile`]) so the CLI can store them
 //! verbatim; they are skipped in the JSON serialization.
 
-use std::time::Duration;
+use std::time::{Duration, Instant as StdInstant};
 
 use serde::Serialize;
 use tokio::time::Instant;
@@ -73,6 +73,125 @@ pub struct RawFile {
     pub name: String,
     /// Verbatim bytes the watch sent.
     pub data: Vec<u8>,
+}
+
+/// Timing for one Files sub-read, collected only for the opt-in sync timing summary.
+///
+/// A sub-read is one of the documents the files area reports (`sleep`, `sleepLegacy`, `stress`,
+/// `ecg`, `workoutFiles`) or one of its protocol steps (`settings`, `workoutList`). Durations and
+/// counts only: no file name, workout number or health value reaches this type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilesSubreadTiming {
+    /// Sub-read label (`sleep`, `sleepLegacy`, `stress`, `stressLegacy`, `ecg`, `settings`,
+    /// `workoutList`, `workoutFiles`).
+    pub subread: &'static str,
+    /// `ok`, `error` or `skipped`.
+    pub outcome: &'static str,
+    /// Wall time from the sub-read's first request to its result.
+    pub elapsed: Duration,
+    /// Time inside block-push reads for this sub-read.
+    pub wait: Duration,
+    /// Files received completely while this sub-read ran.
+    pub files: u32,
+    /// Bytes those files carried.
+    pub bytes: u64,
+}
+
+/// Timing for one GPS or PDR file transfer.
+///
+/// Only the files with one entry per workout are split this way, because their names carry a
+/// workout number. The label is the file kind (`gps`, `pdr`), never the file name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileTransferTiming {
+    /// `gps` or `pdr`.
+    pub kind: &'static str,
+    /// `ok` or `error`.
+    pub outcome: &'static str,
+    /// Wall time from the block request to the verified `file complete`.
+    pub elapsed: Duration,
+    /// Time inside block-push reads.
+    pub wait: Duration,
+    /// Files completed by this transfer.
+    pub files: u32,
+    /// Bytes this transfer carried.
+    pub bytes: u64,
+}
+
+/// Every timing record the files area collected, across reconnects.
+///
+/// The files area keeps this across connections like [`FilesResume`]: a resumed file appears once
+/// as the failed attempt and once as the successful one, so `files` and `bytes` count transfers
+/// rather than payloads. It is carried alongside the result for the opt-in
+/// [`crate::fetch::SYNC_TIMING_ENV`] summary and is never serialised or stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilesTiming {
+    /// One entry per protocol step or sub-read that ran on a connection.
+    pub subreads: Vec<FilesSubreadTiming>,
+    /// One entry per GPS or PDR file transfer.
+    pub transfers: Vec<FileTransferTiming>,
+}
+
+impl FilesTiming {
+    /// Files received completely, summed over sub-reads.
+    #[must_use]
+    pub fn total_files(&self) -> u32 {
+        self.subreads
+            .iter()
+            .fold(0_u32, |total, entry| total.saturating_add(entry.files))
+    }
+
+    /// Bytes received, summed over sub-reads.
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        self.subreads
+            .iter()
+            .fold(0_u64, |total, entry| total.saturating_add(entry.bytes))
+    }
+
+    /// Time spent inside block-push reads, summed over sub-reads.
+    #[must_use]
+    pub fn total_wait(&self) -> Duration {
+        self.subreads
+            .iter()
+            .fold(Duration::ZERO, |total, entry| total + entry.wait)
+    }
+
+    /// Records one sub-read, when timing is collected.
+    fn record_subread(
+        &mut self,
+        subread: &'static str,
+        outcome: &'static str,
+        elapsed: Duration,
+        stats: TransferStats,
+    ) {
+        self.subreads.push(FilesSubreadTiming {
+            subread,
+            outcome,
+            elapsed,
+            wait: stats.wait,
+            files: stats.files,
+            bytes: stats.bytes,
+        });
+    }
+}
+
+/// Per-connection transfer counters, used to attribute one sub-read's bytes and waits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TransferStats {
+    files: u32,
+    bytes: u64,
+    wait: Duration,
+}
+
+impl TransferStats {
+    /// The part of `self` that happened after `before`.
+    fn since(self, before: Self) -> Self {
+        Self {
+            files: self.files.saturating_sub(before.files),
+            bytes: self.bytes.saturating_sub(before.bytes),
+            wait: self.wait.saturating_sub(before.wait),
+        }
+    }
 }
 
 /// A sub-read that can be parsed, skipped by its gate, or failed.
@@ -403,6 +522,38 @@ pub async fn read_resuming(
     state: &mut FilesResume,
     budget: &mut ConnectionBudget,
 ) -> Result<FilesRead, AreaError> {
+    let mut timing = FilesTiming::default();
+    read_resuming_timed(
+        session,
+        window,
+        options,
+        numbers,
+        progress,
+        raw_files,
+        state,
+        budget,
+        &mut timing,
+    )
+    .await
+}
+
+/// [`read_resuming`] with the opt-in timing ledger filled in.
+///
+/// The collector only observes durations, counts and byte sizes; it sends no command and changes
+/// no deadline, gate, fallback or file order. It is `pub(crate)` because
+/// [`crate::fetch`] is the only caller that can enable the diagnostic summary.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn read_resuming_timed(
+    session: &mut AuthenticatedSession,
+    window: &FetchWindow,
+    options: ReaderOptions,
+    numbers: Option<&[WorkoutNumbers]>,
+    progress: &mut dyn FetchProgressSink,
+    raw_files: &mut Vec<RawFile>,
+    state: &mut FilesResume,
+    budget: &mut ConnectionBudget,
+    timing: &mut FilesTiming,
+) -> Result<FilesRead, AreaError> {
     let capabilities = &session.capabilities().capabilities;
     let tru_sleep_supported = capabilities.supports_command(0x07, 0x16);
     let stress_supported = capabilities.supports_command(0x20, 0x09);
@@ -411,7 +562,15 @@ pub async fn read_resuming(
     let has_bed_time = capabilities.has_bit(ExpandedCapability::BED_TIME);
 
     if !state.settings_done {
-        match setting_related(session).await {
+        let started = StdInstant::now();
+        let settings = setting_related(session).await;
+        timing.record_subread(
+            "settings",
+            result_outcome(&settings),
+            started.elapsed(),
+            TransferStats::default(),
+        );
+        match settings {
             Ok(settings) => state.sync_settings = Some(settings),
             Err(error) if error.is_transport() => return Err(error),
             // The Swift reader's `try?`: new sync is the fallback.
@@ -430,30 +589,61 @@ pub async fn read_resuming(
             session,
             since: epoch_seconds(window.since),
             until: epoch_seconds(window.until),
+            stats: TransferStats::default(),
         };
 
         if tru_sleep_supported {
             if state.sleep.is_none() {
                 budget.check()?;
+                let started = StdInstant::now();
+                let before = transfer.stats;
                 if has_dictionary_sleep {
-                    let (sleep, needs_legacy) =
+                    let result =
                         read_dictionary_sleep(&mut transfer, has_bed_time, progress, raw_files)
-                            .await?;
+                            .await;
+                    let outcome = match &result {
+                        Ok((sleep, _)) => subread_outcome(sleep),
+                        Err(_) => "error",
+                    };
+                    timing.record_subread(
+                        "sleep",
+                        outcome,
+                        started.elapsed(),
+                        transfer.stats.since(before),
+                    );
+                    let (sleep, needs_legacy) = result?;
                     state.sleep = Some(sleep);
                     state.needs_legacy_sleep = needs_legacy;
                 } else {
-                    state.sleep = Some(
-                        read_legacy_sleep(&mut transfer, progress, raw_files)
-                            .await?
-                            .map_legacy(),
+                    let result = read_legacy_sleep(&mut transfer, progress, raw_files).await;
+                    let outcome = result
+                        .as_ref()
+                        .map_or("error", |sleep| subread_outcome(sleep));
+                    timing.record_subread(
+                        "sleep",
+                        outcome,
+                        started.elapsed(),
+                        transfer.stats.since(before),
                     );
+                    state.sleep = Some(result?.map_legacy());
                 }
                 budget.completed_one();
             }
             if state.needs_legacy_sleep && state.sleep_legacy.is_none() {
                 budget.check()?;
-                state.sleep_legacy =
-                    Some(read_legacy_sleep(&mut transfer, progress, raw_files).await?);
+                let started = StdInstant::now();
+                let before = transfer.stats;
+                let result = read_legacy_sleep(&mut transfer, progress, raw_files).await;
+                let outcome = result
+                    .as_ref()
+                    .map_or("error", |sleep| subread_outcome(sleep));
+                timing.record_subread(
+                    "sleepLegacy",
+                    outcome,
+                    started.elapsed(),
+                    transfer.stats.since(before),
+                );
+                state.sleep_legacy = Some(result?);
                 budget.completed_one();
             }
         } else if state.sleep.is_none() {
@@ -463,11 +653,27 @@ pub async fn read_resuming(
         if stress_supported {
             if state.stress.is_none() {
                 budget.check()?;
-                state.stress = Some(if new_rri_sync {
-                    read_stress_new(&mut transfer, progress, raw_files).await?
+                let started = StdInstant::now();
+                let before = transfer.stats;
+                let result = if new_rri_sync {
+                    read_stress_new(&mut transfer, progress, raw_files).await
                 } else {
-                    read_stress_legacy(&mut transfer, progress, raw_files).await?
-                });
+                    read_stress_legacy(&mut transfer, progress, raw_files).await
+                };
+                let outcome = result
+                    .as_ref()
+                    .map_or("error", |stress| subread_outcome(stress));
+                timing.record_subread(
+                    if new_rri_sync {
+                        "stress"
+                    } else {
+                        "stressLegacy"
+                    },
+                    outcome,
+                    started.elapsed(),
+                    transfer.stats.since(before),
+                );
+                state.stress = Some(result?);
                 budget.completed_one();
             }
         } else if state.stress.is_none() {
@@ -477,7 +683,17 @@ pub async fn read_resuming(
         if has_ecg {
             if state.ecg.is_none() {
                 budget.check()?;
-                state.ecg = Some(read_ecg(&mut transfer, options, progress, raw_files).await?);
+                let started = StdInstant::now();
+                let before = transfer.stats;
+                let result = read_ecg(&mut transfer, options, progress, raw_files).await;
+                let outcome = result.as_ref().map_or("error", |ecg| subread_outcome(ecg));
+                timing.record_subread(
+                    "ecg",
+                    outcome,
+                    started.elapsed(),
+                    transfer.stats.since(before),
+                );
+                state.ecg = Some(result?);
                 budget.completed_one();
             }
         } else if state.ecg.is_none() {
@@ -490,14 +706,24 @@ pub async fn read_resuming(
     if state.numbers.is_none() {
         let listed = match numbers {
             Some(numbers) => numbers.to_vec(),
-            None => match super::workouts::number_list(session, window).await {
-                Ok(list) => list,
-                Err(error) if error.is_transport() => return Err(error),
-                Err(error) => {
-                    state.workout_files_error = Some(error.to_string());
-                    return Ok(assemble(window, state));
+            None => {
+                let started = StdInstant::now();
+                let result = super::workouts::number_list(session, window).await;
+                timing.record_subread(
+                    "workoutList",
+                    result_outcome(&result),
+                    started.elapsed(),
+                    TransferStats::default(),
+                );
+                match result {
+                    Ok(list) => list,
+                    Err(error) if error.is_transport() => return Err(error),
+                    Err(error) => {
+                        state.workout_files_error = Some(error.to_string());
+                        return Ok(assemble(window, state));
+                    }
                 }
-            },
+            }
         };
         state.numbers = Some(listed);
     }
@@ -507,9 +733,12 @@ pub async fn read_resuming(
             session,
             since: epoch_seconds(window.since),
             until: epoch_seconds(window.until),
+            stats: TransferStats::default(),
         };
         let numbers = state.numbers.clone().unwrap_or_default();
-        read_workout_files(
+        let started = StdInstant::now();
+        let before = transfer.stats;
+        let result = read_workout_files(
             &mut transfer,
             window.max_records,
             &numbers,
@@ -517,10 +746,32 @@ pub async fn read_resuming(
             raw_files,
             state,
             budget,
+            timing,
         )
-        .await?;
+        .await;
+        timing.record_subread(
+            "workoutFiles",
+            result_outcome(&result),
+            started.elapsed(),
+            transfer.stats.since(before),
+        );
+        result?;
     }
     Ok(assemble(window, state))
+}
+
+/// True when a sub-read carries a parsed value rather than an error or a gate skip.
+const fn subread_outcome<T>(subread: &SubRead<T>) -> &'static str {
+    match subread {
+        SubRead::Parsed(_) => "ok",
+        SubRead::Error { .. } => "error",
+        SubRead::Skipped { .. } => "skipped",
+    }
+}
+
+/// True when a step produced a value rather than an error.
+fn result_outcome<T>(result: &Result<T, AreaError>) -> &'static str {
+    if result.is_ok() { "ok" } else { "error" }
 }
 
 /// Builds the result from the resume state; every gate has written its sub-read by now.
@@ -809,6 +1060,7 @@ async fn read_workout_files(
     raw: &mut Vec<RawFile>,
     state: &mut FilesResume,
     budget: &mut ConnectionBudget,
+    timing: &mut FilesTiming,
 ) -> Result<(), AreaError> {
     let targets: Vec<i64> = numbers
         .iter()
@@ -838,10 +1090,13 @@ async fn read_workout_files(
         if !partial.gps_done {
             budget.check()?;
             let gps_name = format!("{}_gps.bin", partial.entry.workout_number);
-            match transfer
+            let started = StdInstant::now();
+            let before = transfer.stats;
+            let result = transfer
                 .download(&gps_name, FileType::Gps, 0, progress)
-                .await
-            {
+                .await;
+            transfer.record_file(timing, "gps", result_outcome(&result), started, before);
+            match result {
                 Ok(data) => {
                     raw.push(RawFile {
                         name: gps_name.clone(),
@@ -857,10 +1112,13 @@ async fn read_workout_files(
         }
         budget.check()?;
         let pdr_name = format!("{}_pdr.bin", partial.entry.workout_number);
-        match transfer
+        let started = StdInstant::now();
+        let before = transfer.stats;
+        let result = transfer
             .download(&pdr_name, FileType::Pdr, 0, progress)
-            .await
-        {
+            .await;
+        transfer.record_file(timing, "pdr", result_outcome(&result), started, before);
+        match result {
             Ok(data) => {
                 raw.push(RawFile {
                     name: pdr_name.clone(),
@@ -884,6 +1142,7 @@ struct Transfer<'a> {
     session: &'a mut AuthenticatedSession,
     since: u32,
     until: u32,
+    stats: TransferStats,
 }
 
 impl Transfer<'_> {
@@ -961,7 +1220,10 @@ impl Transfer<'_> {
                 if remaining.is_zero() {
                     break;
                 }
-                let message = match self.session.channel_mut().read_message(remaining).await {
+                let wait_started = StdInstant::now();
+                let message = self.session.channel_mut().read_message(remaining).await;
+                self.stats.wait += wait_started.elapsed();
+                let message = match message {
                     Ok(message) => message,
                     Err(ChannelError::Timeout) => {
                         // Nothing arrived for this block: the connection stopped answering (the
@@ -1000,7 +1262,32 @@ impl Transfer<'_> {
             .channel_mut()
             .send(complete.service, complete.command, &complete.payload, true)
             .await?;
+        self.stats.files = self.stats.files.saturating_add(1);
+        self.stats.bytes = self
+            .stats
+            .bytes
+            .saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
         Ok(data)
+    }
+
+    /// Records one completed or failed GPS/PDR transfer without its file name.
+    fn record_file(
+        &self,
+        timing: &mut FilesTiming,
+        kind: &'static str,
+        outcome: &'static str,
+        started: StdInstant,
+        before: TransferStats,
+    ) {
+        let stats = self.stats.since(before);
+        timing.transfers.push(FileTransferTiming {
+            kind,
+            outcome,
+            elapsed: started.elapsed(),
+            wait: stats.wait,
+            files: stats.files,
+            bytes: stats.bytes,
+        });
     }
 
     /// Old-sync download: init, params, per-file info and blocks, `file complete` per file.
@@ -1053,6 +1340,7 @@ impl Transfer<'_> {
                 .await?;
             let size = file_transfer::parse_legacy_info_response(&reply.payload)?;
             if size == 0 {
+                self.stats.files = self.stats.files.saturating_add(1);
                 files.push((name, Vec::new()));
                 continue;
             }
@@ -1085,7 +1373,10 @@ impl Transfer<'_> {
                     if remaining.is_zero() {
                         break;
                     }
-                    let message = match self.session.channel_mut().read_message(remaining).await {
+                    let wait_started = StdInstant::now();
+                    let message = self.session.channel_mut().read_message(remaining).await;
+                    self.stats.wait += wait_started.elapsed();
+                    let message = match message {
                         Ok(message) => message,
                         Err(ChannelError::Timeout) => {
                             // Nothing arrived for this block: the connection stopped answering.
@@ -1124,7 +1415,13 @@ impl Transfer<'_> {
                     .send(complete.service, complete.command, &complete.payload, true)
                     .await?;
             }
-            files.push((name, reassembly.bytes().to_vec()));
+            let data = reassembly.bytes().to_vec();
+            self.stats.files = self.stats.files.saturating_add(1);
+            self.stats.bytes = self
+                .stats
+                .bytes
+                .saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
+            files.push((name, data));
         }
         Ok(files)
     }
@@ -1166,6 +1463,73 @@ mod tests {
         assert!(!is_empty_dictionary(&AreaError::Transfer(
             FileTransferError::MissingFileId
         )));
+    }
+
+    #[test]
+    fn files_timing_totals_subread_bytes_and_waits() {
+        let mut timing = FilesTiming::default();
+        timing.record_subread(
+            "sleep",
+            "ok",
+            Duration::from_millis(10),
+            TransferStats {
+                files: 1,
+                bytes: 100,
+                wait: Duration::from_millis(2),
+            },
+        );
+        timing.record_subread(
+            "ecg",
+            "skipped",
+            Duration::from_millis(20),
+            TransferStats::default(),
+        );
+        timing.record_subread(
+            "workoutFiles",
+            "ok",
+            Duration::from_millis(30),
+            TransferStats {
+                files: 2,
+                bytes: 40,
+                wait: Duration::from_millis(3),
+            },
+        );
+
+        assert_eq!(timing.total_files(), 3);
+        assert_eq!(timing.total_bytes(), 140);
+        assert_eq!(timing.total_wait(), Duration::from_millis(5));
+        assert_eq!(
+            timing
+                .subreads
+                .iter()
+                .map(|entry| entry.subread)
+                .collect::<Vec<_>>(),
+            vec!["sleep", "ecg", "workoutFiles"]
+        );
+    }
+
+    #[test]
+    fn transfer_stats_only_count_what_happened_since_the_snapshot() {
+        let before = TransferStats {
+            files: 1,
+            bytes: 100,
+            wait: Duration::from_millis(10),
+        };
+        let after = TransferStats {
+            files: 3,
+            bytes: 250,
+            wait: Duration::from_millis(17),
+        };
+        assert_eq!(
+            after.since(before),
+            TransferStats {
+                files: 2,
+                bytes: 150,
+                wait: Duration::from_millis(7),
+            }
+        );
+        // A snapshot taken after the counters saturates rather than wrapping.
+        assert_eq!(before.since(after), TransferStats::default());
     }
 
     #[test]

@@ -135,4 +135,6 @@ separate `Intent::MusicManage` write over `25/08`; its layout and the live open 
 
 Health values, the serial number, the device name and raw files are personal. `samples/` is in
 `.gitignore`; do not commit it or paste its contents into issues. The terminal summary prints
-counts only; `--json` prints full values.
+counts only; `--json` prints full values. [../sync-timing.md](../sync-timing.md) records the
+opt-in sync timing, the sanitized simulator benchmark and the proposed phase-2 Files payload
+split; it never includes health values, addresses or file names.
