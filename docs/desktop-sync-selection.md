@@ -57,6 +57,10 @@ other area refreshes it. Deselecting Device leaves the map as of the last read.
 - **Busy.** Both halves are disabled while a sync, a music upload or a music delete owns the watch,
   with the same sentences as before (and the label becomes Syncing / Uploading / Deleting). The
   selection cannot be edited mid-operation.
+- **Background runs.** `openSync(areas, { background: true })` runs the same sync without the
+  progress dialog, for automatic reads that must not cover their screen. It keeps the one-operation
+  lock, progress events, history, final refresh and the top bar's pill and Cancel control; omitting
+  the option keeps every existing caller's dialog behaviour.
 - **Scoped syncs are unchanged.** `openSync(["music"])`, Sleep's `Sync files`, Workouts'
   `Sync workouts`, Device's `Sync the device area` and Connect's first sync pass an explicit list;
   `resolveSyncAreas` returns that list and never the saved selection. Connect's first sync stays
@@ -83,5 +87,8 @@ capability capture stays tied to the device area.
   Select all, partial count and marker, disabled states with their accessible reason.
 - `components/AppShell.test.tsx`: the shell renders the saved selection on the button, and a plain
   `openSync` request carries the saved areas.
+- `components/AppShell.background-sync.test.tsx`: a background run opens no dialog, still sets the
+  busy flags and top-bar pill, stays cancellable from the top bar and keeps the one-operation lock;
+  a normal `openSync` still opens the dialog.
 - `components/SyncDialog.test.tsx`: a partial run with three requested areas says `2 of 3 read`.
 - `screens/Sleep.test.tsx`, `screens/Workouts.test.tsx`: excluded-area copy.

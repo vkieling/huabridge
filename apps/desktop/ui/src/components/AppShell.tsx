@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { AppActionsContext } from "../app-context";
-import type { AppActions } from "../app-context";
+import type { AppActions, OpenSyncOptions } from "../app-context";
 import { dataSource, errorMessage, usingMockSource } from "../data";
 import type {
   AreaId,
@@ -171,6 +171,8 @@ export default function AppShell() {
   const [syncAreas, setSyncAreas] = useSyncSelection();
   const [navOpen, setNavOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  // A background run keeps its progress out of the dialog and uses the top bar's cancel control.
+  const [backgroundSync, setBackgroundSync] = useState(false);
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   // Terminal results are kept with the device and source that produced them; a selection change
   // falls back to that selection's saved lastSync instead of showing another watch's run.
@@ -426,7 +428,7 @@ export default function AppShell() {
           ? "Deleting"
           : null;
 
-  async function startSync(areas: AreaId[]) {
+  async function startSync(areas: AreaId[], background = false) {
     // The backend also refuses a second operation; this keeps the button and direct callers from
     // even trying while the startup check, a confirmed music upload or a delete owns the watch.
     if (startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
@@ -457,7 +459,10 @@ export default function AppShell() {
       setProgress(null);
       setRunResult(null);
       setSyncFailure(null);
-      setSyncOpen(true);
+      // Background runs keep the saved screen visible: the top bar pill, progress and cancel
+      // control carry the state instead of a dialog.
+      setBackgroundSync(background);
+      setSyncOpen(!background);
       setSyncBusy(true);
       try {
         const result = await startSyncWithRefresh(request, {
@@ -488,6 +493,7 @@ export default function AppShell() {
       endSyncRun(runFenceRef.current);
       releaseSyncStart(syncRef);
       setSyncBusy(false);
+      setBackgroundSync(false);
       setCancelling(false);
       setBackendAccepted(false);
       if (closeAfterCancel) setSyncOpen(false);
@@ -533,10 +539,10 @@ export default function AppShell() {
       startupBusy,
       uploadBusy,
       manageBusy,
-      openSync: (areas?: AreaId[]) => {
+      openSync: (areas?: AreaId[], options?: OpenSyncOptions) => {
         if (syncRef.current || startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
         // A screen's explicit list wins; only a sync started without areas uses the saved choice.
-        void startSync(resolveSyncAreas(areas, syncAreas));
+        void startSync(resolveSyncAreas(areas, syncAreas), options?.background === true);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -616,6 +622,18 @@ export default function AppShell() {
               >
                 {resolved === "dark" ? <IconSun /> : <IconMoon />}
               </button>
+              {syncBusy && backgroundSync ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={cancelSync}
+                  disabled={!cancel.enabled}
+                  aria-label={cancel.label}
+                  title={cancel.hint ?? undefined}
+                >
+                  {cancel.label === "Cancel sync" ? "Cancel" : cancel.label}
+                </button>
+              ) : null}
               <SyncControl
                 areas={syncAreas}
                 disabled={syncBusy || startupBusy || uploadBusy || manageBusy}

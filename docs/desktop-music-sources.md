@@ -37,9 +37,11 @@ a tab switch without starting another tab's queries on first open.
 ### The automatic On watch read
 
 Each visit to **On watch** arms exactly one automatic music read. It runs through the shell's
-ordinary music-only sync (`openSync(["music"])`), so it shares the one-operation guard, the progress
-dialog, cancellation and the final refresh with **Sync now**. The header also keeps a manual
-**Refresh** control that starts the same music-only read.
+ordinary music-only sync as a background run (`openSync(["music"], { background: true })`): the
+same one-operation guard, progress events, history and final refresh as **Sync now**, but no
+progress dialog. The top bar's pill and Cancel control carry the run while the saved list stays
+visible with a small *Refreshing from watch…* line. The header also keeps a manual **Refresh**
+control that starts the same music-only read with the normal dialog.
 
 The visit read happens when either condition holds:
 
@@ -52,7 +54,8 @@ The visit read happens when either condition holds:
 
 It never starts when no live watch is selected and paired, the simulator/demo source is off, the
 music area is known to be unsupported, any sync, upload, delete or startup check owns the watch, or
-the saved snapshot has not loaded. A busy watch defers the visit's one attempt; it is made once when
+the saved snapshot has not loaded. Pairing is not in that list because it runs on Connect, where the
+Music screen is unmounted. A busy watch defers the visit's one attempt; it is made once when
 the operation finishes, and if that operation was the music read the deferral is simply satisfied.
 Leaving the tab ends the visit, and a different watch or data source resets it, so a return is a new
 visit with one fresh attempt.
@@ -60,7 +63,8 @@ visit with one fresh attempt.
 While the automatic read runs, the saved list stays on screen with a small *Refreshing from watch…*
 status. A failure keeps that list and the existing stale warning (`The last music read failed…`)
 and does not retry; only another visit or the manual control asks again. `screens/music/auto-read.ts`
-holds the rule and the visit hook.
+holds the rule and the visit hook. The mock-only `?music=stale` switch moves its fixed clock twenty
+minutes forward (combine with `?mock=slow`) so the inline status can be screenshotted.
 
 Spotify is an available tab. It resolves a public Spotify link with the user's own spotDL and
 downloads the matched YouTube audio through the existing runner; its design, notice and limits are

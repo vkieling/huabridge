@@ -1210,6 +1210,25 @@ function readMockMode(): MockMode {
 const mockMode = readMockMode();
 
 /**
+ * The automatic-read screenshot state: `?music=stale`.
+ *
+ * The mock's clock normally equals every fixture's `readAt`, so On watch is always fresh. This
+ * switch moves only the mock clock twenty minutes forward, which makes the music snapshot stale and
+ * lets the automatic background read (and its inline status) be inspected without a watch.
+ */
+function readMusicStale(): boolean {
+  if (typeof window === "undefined") return false;
+  const fromSearch = new URLSearchParams(window.location.search).get("music");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("music");
+  return (fromHash ?? fromSearch) === "stale";
+}
+
+const mockMusicStale = readMusicStale();
+const MOCK_NOW_STALE = toLocalIso(Date.parse(MOCK_NOW) + 20 * 60_000);
+
+/**
  * The provider panel's screenshot state: `?provider=consent|signin|in|confirm`.
  *
  * Only the mock honours it; a Tauri build ignores the parameter. `confirm` additionally opens the
@@ -1881,7 +1900,7 @@ async function simulateSync(request: SyncRequest): Promise<SyncRun> {
 
 export const mockSource: DataSource = {
   now() {
-    return MOCK_NOW;
+    return mockMusicStale ? MOCK_NOW_STALE : MOCK_NOW;
   },
 
   async listDevices() {

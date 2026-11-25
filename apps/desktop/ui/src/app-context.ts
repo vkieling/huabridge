@@ -3,9 +3,25 @@ import { createContext, useContext } from "react";
 import type { AreaId } from "./data/types";
 import { STANDARD_SYNC_AREAS } from "./lib/sync-selection";
 
+/** Options for a shell-started sync. */
+export interface OpenSyncOptions {
+  /**
+   * Run the same sync without opening the progress dialog. The top bar still shows the pill and a
+   * Cancel control, and the operation lock, progress events, history and final refresh are
+   * unchanged; a failed area still reaches the same sync status the screen already reads. Screens
+   * use this for automatic reads that must not cover their content.
+   */
+  background?: boolean;
+}
+
 /** Actions and shared state the shell owns but a screen's controls may need. */
 export interface AppActions {
-  openSync: (areas?: AreaId[]) => void;
+  /**
+   * Starts one sync. Without areas it uses the saved selection; an explicit list wins. A
+   * `background` run keeps the dialog closed, but shares the one-operation lock, progress events,
+   * history and top-bar cancel control with a normal run.
+   */
+  openSync: (areas?: AreaId[], options?: OpenSyncOptions) => void;
   /**
    * True from the accepted start of one sync through cancellation teardown and the final refresh.
    * Screens disable their sync controls on it; it says nothing about the Bluetooth link.

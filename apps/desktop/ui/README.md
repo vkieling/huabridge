@@ -42,6 +42,10 @@ latency and a per-area sync. Three flags make every state reviewable without tou
 `?theme=dark` or `?theme=light` overrides the stored theme for one load, for screenshots. Both flags
 go before the hash: `index.html?mock=empty&theme=dark#/sleep`.
 
+`?music=stale` moves the mock clock twenty minutes past its fixed `readAt`, so the Music screen's
+automatic background read and inline *Refreshing from watch…* status can be inspected without a
+watch. Combine it with `?mock=slow` to hold the state long enough for a screenshot.
+
 `?account=none` makes the mock start without a configured Huawei account (the default mock has one
 set in the app), for the Connect warning and App settings empty state. The change dialog is also
 URL state: `#/app-settings?account=change` opens it.

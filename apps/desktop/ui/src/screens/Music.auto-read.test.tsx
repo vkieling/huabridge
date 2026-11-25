@@ -170,7 +170,7 @@ describe("automatic On watch read", () => {
     );
 
     await waitFor(() => expect(openSync).toHaveBeenCalledTimes(1));
-    expect(openSync).toHaveBeenCalledWith(["music"]);
+    expect(openSync).toHaveBeenCalledWith(["music"], { background: true });
     await settle();
     expect(openSync).toHaveBeenCalledTimes(1);
   });
@@ -185,8 +185,8 @@ describe("automatic On watch read", () => {
         client,
         "/music",
         actions({
-          openSync: (areas) => {
-            openSync(areas);
+          openSync: (areas, options) => {
+            openSync(areas, options);
             setBusy(true);
           },
           syncBusy: busy,
@@ -196,7 +196,7 @@ describe("automatic On watch read", () => {
 
     render(<AutoBusyMusic />);
 
-    await waitFor(() => expect(openSync).toHaveBeenCalledWith(["music"]));
+    await waitFor(() => expect(openSync).toHaveBeenCalledWith(["music"], { background: true }));
     expect(await screen.findByText("Refreshing from watch…")).toBeTruthy();
     expect(screen.getByText("Glass Harbour")).toBeTruthy();
   });
@@ -212,7 +212,7 @@ describe("automatic On watch read", () => {
     );
 
     await waitFor(() => expect(openSync).toHaveBeenCalledTimes(1));
-    expect(openSync).toHaveBeenCalledWith(["music"]);
+    expect(openSync).toHaveBeenCalledWith(["music"], { background: true });
     expect(screen.getByText("Glass Harbour")).toBeTruthy();
     expect(screen.getByText(/predates the last upload/)).toBeTruthy();
   });
@@ -266,7 +266,7 @@ describe("automatic On watch read", () => {
     renderMusic(client, "/music", actions({ openSync }));
 
     await waitFor(() => expect(openSync).toHaveBeenCalledTimes(1));
-    expect(openSync).toHaveBeenCalledWith(["music"]);
+    expect(openSync).toHaveBeenCalledWith(["music"], { background: true });
   });
 
   it("keeps the list and the stale warning after a failure and does not retry", async () => {
@@ -344,7 +344,7 @@ describe("automatic On watch read", () => {
     view.rerender(tree(client, "/music", actions({ openSync })));
 
     await waitFor(() => expect(openSync).toHaveBeenCalledTimes(1));
-    expect(openSync).toHaveBeenCalledWith(["music"]);
+    expect(openSync).toHaveBeenCalledWith(["music"], { background: true });
   });
 
   it("never reads automatically on another Music tab", async () => {

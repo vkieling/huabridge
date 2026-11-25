@@ -189,7 +189,7 @@ export default function Music() {
     eligible: canReadMusic,
     busy: anyWatchBusy,
     shouldRead: autoReadNeeded,
-    openMusicRead: () => openSync(["music"]),
+    openMusicRead: () => openSync(["music"], { background: true }),
   });
   const refreshDisabled = anyWatchBusy || !canReadMusic;
 
