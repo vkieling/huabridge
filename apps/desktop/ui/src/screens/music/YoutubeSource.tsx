@@ -27,14 +27,19 @@ import type { MusicSourceProps } from "./sources";
 import DownloadStatus from "./youtube/DownloadStatus";
 import {
   checkPlaylistUrl,
+  downloadPlaylistContext,
+  initialPlaylistSelection,
   isPlaylistItemSelectable,
-  playlistContext,
 } from "./youtube/logic";
+import type { YoutubeLinkKind } from "./youtube/logic";
 import { PlaylistForm, PlaylistPreview } from "./youtube/PlaylistSection";
 import ToolStatusCard from "./youtube/ToolStatusCard";
 
-/** The mock's fixed public playlist, used only by the browser screenshot states. */
+/** The mock's fixed links, used only by the browser screenshot states. */
 const DEMO_PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLdemoPlaylist00000000000000000001";
+const DEMO_SINGLE_URL = "https://www.youtube.com/watch?v=demoTrack03";
+const DEMO_MIX_URL =
+  "https://www.youtube.com/playlist?list=RDdemoMix000000000000000001";
 
 export default function YoutubeSource({
   library,
@@ -64,6 +69,7 @@ export default function YoutubeSource({
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [linkKind, setLinkKind] = useState<YoutubeLinkKind | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [downloadItems, setDownloadItems] = useState<YoutubePlaylistItem[]>([]);
   const [progress, setProgress] = useState<Record<string, YoutubeDownloadProgress>>({});
@@ -83,10 +89,23 @@ export default function YoutubeSource({
 
   useEffect(() => {
     if (screenshot === null || screenshotStarted.current) return;
-    if (screenshot !== "playlist" && screenshot !== "downloading") return;
+    if (
+      screenshot !== "playlist" &&
+      screenshot !== "downloading" &&
+      screenshot !== "single" &&
+      screenshot !== "mix"
+    ) {
+      return;
+    }
     screenshotStarted.current = true;
     void (async () => {
-      const loaded = await readPlaylist(DEMO_PLAYLIST_URL, true);
+      const demoUrl =
+        screenshot === "single"
+          ? DEMO_SINGLE_URL
+          : screenshot === "mix"
+            ? DEMO_MIX_URL
+            : DEMO_PLAYLIST_URL;
+      const loaded = await readPlaylist(demoUrl, screenshot === "downloading");
       if (loaded === null) return;
       if (screenshot === "downloading") {
         const ids = loaded.items
@@ -124,13 +143,8 @@ export default function YoutubeSource({
       const loaded = await dataSource.youtubeResolvePlaylist(check.url);
       queryClient.setQueryData(keys.youtubePlaylist, loaded);
       setUrl(check.url);
-      setSelectedIds(
-        selectAll
-          ? loaded.items
-              .filter((item) => isPlaylistItemSelectable(item, library))
-              .map((item) => item.videoId)
-          : [],
-      );
+      setLinkKind(check.kind);
+      setSelectedIds(initialPlaylistSelection(loaded, check, library, selectAll));
       setDownloadItems([]);
       setProgress({});
       setDownloadResult(null);
@@ -158,8 +172,10 @@ export default function YoutubeSource({
     setCancelling(false);
 
     try {
+      // A single video has no playlist title; the library row must not invent one.
+      const context = downloadPlaylistContext(source, linkKind ?? "playlist");
       const result = await dataSource.youtubeDownload(
-        { videoIds: ids, playlist: playlistContext(source) },
+        { videoIds: ids, playlist: context },
         (event) => setProgress((current) => ({ ...current, [event.videoId]: event })),
       );
       setDownloadResult(result);
@@ -213,7 +229,7 @@ export default function YoutubeSource({
 
   if (tools.isPending) {
     return (
-      <Panel title="YouTube" note={note}>
+      <Panel title="YouTube & Music" note={note}>
         <LoadingBlock label="Checking the YouTube tools" />
       </Panel>
     );
@@ -221,7 +237,7 @@ export default function YoutubeSource({
 
   if (tools.isError) {
     return (
-      <Panel title="YouTube" note={note}>
+      <Panel title="YouTube & Music" note={note}>
         <ErrorBlock
           title="The tool check did not answer"
           message={errorMessage(tools.error)}
@@ -233,7 +249,7 @@ export default function YoutubeSource({
 
   if (status !== undefined && !status.noticeAccepted) {
     return (
-      <Panel title="YouTube" note="One-time network notice">
+      <Panel title="YouTube & Music" note="One-time network notice">
         <div className="stack">
           <div className="notice" role="note">
             <div className="stack-sm">
@@ -295,7 +311,7 @@ export default function YoutubeSource({
 
   return (
     <Panel
-      title="YouTube"
+      title="YouTube & Music"
       note={note}
     >
       <div className="stack">
@@ -338,6 +354,7 @@ export default function YoutubeSource({
         {playlist !== null && !downloadRunning ? (
           <PlaylistPreview
             playlist={playlist}
+            kind={linkKind ?? "playlist"}
             library={library}
             selectedIds={selectedIds}
             onToggle={togglePlaylistItem}

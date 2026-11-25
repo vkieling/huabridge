@@ -9,7 +9,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { IconClose } from "../../../components/icons";
-import { formatInt } from "../../../data/format";
+import { formatBytes, formatInt } from "../../../data/format";
 import type { LibraryTrack } from "../../../data/types";
 
 /** The dialog's wording, kept pure so its count and reach can be tested without a portal. */
@@ -65,7 +65,10 @@ export default function LibraryDeleteDialog({
                 <li key={track.id}>
                   <div className="list-title">{track.title}</div>
                   <div className="list-sub">
-                    {track.artist} · {formatInt(track.sizeBytes)} bytes
+                    {track.artist} ·{" "}
+                    <span title={`${formatInt(track.sizeBytes)} bytes`}>
+                      {formatBytes(track.sizeBytes)}
+                    </span>
                     {track.playlistTitle === null ? "" : ` · ${track.playlistTitle}`}
                   </div>
                 </li>

@@ -155,7 +155,7 @@ describe("Transfers tab", () => {
     expect(markup).toContain("No transfers yet");
     expect(markup).toContain("On this Mac");
     expect(markup).toContain("No YouTube downloads on this Mac yet");
-    expect(markup).toContain("Read a public playlist on the YouTube tab");
+    expect(markup).toContain("Read a public playlist, mix or video on the YouTube &amp; Music tab");
     expect(markup.indexOf("No transfers yet")).toBeLessThan(markup.indexOf("On this Mac"));
   });
 
@@ -180,7 +180,7 @@ describe("Transfers tab", () => {
     );
 
     expect(markup).toContain("Example Session One");
-    expect(markup).toContain("2 tracks · 6,416,000 bytes");
+    expect(markup).toContain('2 tracks · <span title="6,416,000 bytes">6.1 MB</span>');
     expect(markup).toContain("On watch");
     expect(buttonTag(markup, "Send to watch")).not.toContain("disabled");
     expect(buttonTag(markup, "Delete from this Mac")).not.toContain("disabled");

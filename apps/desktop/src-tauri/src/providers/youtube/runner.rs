@@ -6,8 +6,11 @@
 //! - fixed working directory: the app's `youtube-cache` directory, which the runner creates;
 //! - fixed flags: `--ignore-config --no-exec --no-plugin-dirs`; no config file, no `--exec`, no
 //!   third-party plugin directory can change what runs;
-//! - the URL is rebuilt from the validated playlist id / video id, never the pasted string;
-//! - the playlist read is `--flat-playlist -J` and only the documented fields are read;
+//! - the URL is rebuilt from the validated playlist, mix or video id, never the pasted string;
+//! - a playlist/mix read is `--flat-playlist -J` and only the documented fields are read; a mix
+//!   with a seed uses the canonical `watch?v=<seed>&list=<RD id>` form;
+//! - a single video read is the metadata invocation (`--no-playlist -J`) and becomes a one-item
+//!   playlist, so the panel handles it with the same rows;
 //! - the download is
 //!   `-f bestaudio -x --audio-format mp3 --audio-quality 128K --embed-metadata --newline
 //!   --progress-template <fixed> --ffmpeg-location <found ffmpeg> --paths <temp> --output <temp>/<id>.%(ext)s`;
@@ -48,7 +51,7 @@ use super::types::{
     LibraryTrack, YoutubeDownloadProgress, YoutubeDownloadStage, YoutubePlaylist,
     YoutubePlaylistItem, YoutubeSourceKind,
 };
-use super::url::{self, PlaylistRef};
+use super::url::{self, PlaylistRef, VideoRef};
 
 /// The fixed progress template. `yt-dlp` fills the two numbers; the runner parses them.
 pub const PROGRESS_TEMPLATE: &str =
@@ -170,6 +173,71 @@ async fn resolve_playlist_with(
         );
     }
     Ok(playlist)
+}
+
+/// Reads one video's metadata as a one-item playlist.
+///
+/// The panel accepts a single video next to playlists and mixes, so the resolve command returns the
+/// same [`YoutubePlaylist`] shape for it. `playlist_id` is the video id: it is a stable marker for
+/// the row, and the batch request only carries video ids. The read is the existing metadata
+/// invocation (`--no-playlist -J https://www.youtube.com/watch?v=<id>`), so it never resolves a
+/// playlist that a copied link happened to carry.
+///
+/// # Errors
+///
+/// [`YoutubeError::ToolMissing`] when `yt-dlp` is unusable, and [`YoutubeError::Failed`] for a
+/// non-zero exit, a timeout or unreadable metadata.
+pub async fn resolve_video(
+    tools: &YoutubeTools,
+    video: &VideoRef,
+    cache_root: &Path,
+) -> Result<YoutubePlaylist, YoutubeError> {
+    resolve_video_with(tools, video, cache_root, &Limits::default()).await
+}
+
+async fn resolve_video_with(
+    tools: &YoutubeTools,
+    video: &VideoRef,
+    cache_root: &Path,
+    limits: &Limits,
+) -> Result<YoutubePlaylist, YoutubeError> {
+    let yt_dlp = yt_dlp_path(tools)?;
+    ensure_directory(cache_root).map_err(|_| {
+        YoutubeError::Failed("The YouTube working directory could not be created.".to_owned())
+    })?;
+
+    let started = Instant::now();
+    let cancelled = AtomicBool::new(false);
+    let metadata = fetch_metadata(yt_dlp, &video.video_id, cache_root, &cancelled, limits).await?;
+    let estimated_bytes = metadata
+        .duration_seconds
+        .map(|seconds| u64::from(seconds).saturating_mul(ESTIMATED_BYTES_PER_SECOND));
+
+    if huawei_proto::trace::enabled() {
+        tracing::debug!(
+            target: "huawei_desktop_lib::providers",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "music youtube video read"
+        );
+    }
+
+    Ok(YoutubePlaylist {
+        // A single video has no playlist title; this id is only a marker for the one-item list.
+        playlist_id: video.video_id.clone(),
+        title: metadata.title.clone(),
+        uploader: Some(metadata.artist.clone()),
+        source: video.source,
+        items: vec![YoutubePlaylistItem {
+            video_id: video.video_id.clone(),
+            title: metadata.title,
+            artist: metadata.artist,
+            duration_seconds: metadata.duration_seconds,
+            estimated_bytes,
+            in_library: false,
+            available: true,
+        }],
+        unavailable_count: 0,
+    })
 }
 
 /// Reads a video's metadata and downloads it as a 128 kbps MP3 into the library directory.
@@ -1071,6 +1139,17 @@ mod tests {
         PlaylistRef {
             playlist_id: playlist_id.to_owned(),
             source: YoutubeSourceKind::Youtube,
+            kind: url::PlaylistKind::Playlist,
+            seed_video_id: None,
+        }
+    }
+
+    fn mix(playlist_id: &str, seed_video_id: Option<&str>) -> PlaylistRef {
+        PlaylistRef {
+            playlist_id: playlist_id.to_owned(),
+            source: YoutubeSourceKind::Youtube,
+            kind: url::PlaylistKind::Mix,
+            seed_video_id: seed_video_id.map(str::to_owned),
         }
     }
 
@@ -1244,6 +1323,103 @@ mod tests {
                 .iter()
                 .any(|argument| argument.contains("example.invalid")),
             "the pasted link is not forwarded"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mix_with_a_seed_is_read_through_the_watch_form() {
+        let cache = tempfile::tempdir().expect("a cache directory");
+        record_arguments(cache.path());
+        let playlist = resolve_playlist_with(
+            &tools(),
+            &mix("RDdemoMix000000000000000001", Some("demoTrack01")),
+            cache.path(),
+            &Limits::default(),
+        )
+        .await
+        .expect("the stub mix");
+
+        assert_eq!(playlist.playlist_id, "RDdemoMix000000000000000001");
+        assert_eq!(playlist.title, "Mix - Demo Channel");
+        assert_eq!(playlist.items.len(), 2);
+        assert_eq!(playlist.items[0].video_id, "demoTrack02");
+
+        let arguments = recorded_arguments(cache.path());
+        assert_eq!(
+            arguments.last().map(String::as_str),
+            Some("https://www.youtube.com/watch?v=demoTrack01&list=RDdemoMix000000000000000001")
+        );
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument == "--flat-playlist")
+        );
+        assert!(
+            !arguments.iter().any(|argument| argument.contains("si=")),
+            "tracking parameters are not forwarded"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mix_without_a_seed_uses_the_playlist_form() {
+        let cache = tempfile::tempdir().expect("a cache directory");
+        record_arguments(cache.path());
+        resolve_playlist_with(
+            &tools(),
+            &mix("RDdemoMix000000000000000001", None),
+            cache.path(),
+            &Limits::default(),
+        )
+        .await
+        .expect("the stub mix");
+
+        let arguments = recorded_arguments(cache.path());
+        assert_eq!(
+            arguments.last().map(String::as_str),
+            Some("https://www.youtube.com/playlist?list=RDdemoMix000000000000000001")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_single_video_uses_the_metadata_path_and_becomes_a_one_item_playlist() {
+        let cache = tempfile::tempdir().expect("a cache directory");
+        record_arguments(cache.path());
+        let video = VideoRef {
+            video_id: "demoTrack02".to_owned(),
+            source: YoutubeSourceKind::YoutubeMusic,
+        };
+        let playlist = resolve_video_with(&tools(), &video, cache.path(), &Limits::default())
+            .await
+            .expect("the stub video");
+
+        assert_eq!(playlist.playlist_id, "demoTrack02");
+        assert_eq!(playlist.title, "Example Session Two");
+        assert_eq!(playlist.uploader.as_deref(), Some("Demo Channel"));
+        assert_eq!(playlist.source, YoutubeSourceKind::YoutubeMusic);
+        assert_eq!(playlist.unavailable_count, 0);
+        assert_eq!(playlist.items.len(), 1);
+        let item = &playlist.items[0];
+        assert_eq!(item.video_id, "demoTrack02");
+        assert_eq!(item.title, "Example Session Two");
+        assert_eq!(item.artist, "Demo Channel");
+        assert_eq!(item.duration_seconds, Some(187));
+        assert_eq!(item.estimated_bytes, Some(187 * 16_000));
+        assert!(item.available);
+        assert!(!item.in_library);
+
+        let arguments = recorded_arguments(cache.path());
+        assert!(
+            arguments.iter().any(|argument| argument == "--no-playlist"),
+            "a copied list is never resolved: {arguments:?}"
+        );
+        assert!(arguments.iter().any(|argument| argument == "-J"));
+        assert_eq!(
+            arguments.last().map(String::as_str),
+            Some("https://www.youtube.com/watch?v=demoTrack02")
+        );
+        assert!(
+            !arguments.iter().any(|argument| argument.contains("list=")),
+            "the canonical video URL carries no list: {arguments:?}"
         );
     }
 

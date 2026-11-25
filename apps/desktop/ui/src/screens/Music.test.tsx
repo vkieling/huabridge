@@ -182,7 +182,7 @@ describe("Music screen", () => {
     expect(markup).toContain("On watch");
     expect(markup).toContain("Files");
     expect(markup).toContain("Pocket Casts");
-    expect(markup).toContain("YouTube");
+    expect(markup).toContain("YouTube &amp; Music");
     expect(markup).toContain("Transfers");
     expect(markup).not.toContain("Add music");
     expect(markup).not.toContain("Music sources");
@@ -199,7 +199,7 @@ describe("Music screen", () => {
     expect(markup).toContain(">On watch</span>");
     expect(markup).toContain(">Files</span>");
     expect(markup).toContain(">Pocket Casts</span>");
-    expect(markup).toContain(">YouTube</span>");
+    expect(markup).toContain(">YouTube &amp; Music</span>");
     expect(markup).toContain(">Spotify</span>");
     expect(markup).toContain(">Transfers</span>");
   });

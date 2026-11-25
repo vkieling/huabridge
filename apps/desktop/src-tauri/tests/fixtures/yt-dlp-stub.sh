@@ -15,6 +15,9 @@
 #     PLhuge                   print more bytes than the runner accepts (stdout cap)
 #     PLvideoonly              answer with a video document (not a playlist)
 #     PLunavailable            answer with a mixed playlist (private/deleted/duplicate/no id)
+#     RDdemoMix                answer with a two-item mix playlist (mix URL forms)
+#   a `v=` URL without `list=` is answered with the same one-video document, exactly like the
+#     metadata read a single-video resolve uses.
 #   a `v=` URL naming          demoFail01     fail with an error that carries a URL and a title
 #     demoBadMeta1             fail the metadata read
 #     demoHang01               sleep without printing progress (idle timeout)
@@ -79,6 +82,12 @@ if [ "$is_json" = "1" ] && [ "$is_playlist" = "1" ]; then
         *PLunavailable*)
             cat <<'JSON'
 {"_type":"playlist","id":"PLunavailable000000000000000","title":"Mixed Playlist","channel":"Demo Channel","entries":[{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel"},{"_type":"url","id":"demoGone001","title":"Gone Video","duration":100,"is_unavailable":true},{"_type":"url","id":"demoPriv001","title":"Private Video","availability":"private"},{"_type":"url","id":"demoTrack01","title":"A Duplicate","duration":1},{"id":null,"title":"No id at all","is_unavailable":true},{"_type":"url","id":"demoNoMeta1","title":"No Duration"}]}
+JSON
+            exit 0
+            ;;
+        *RDdemoMix*)
+            cat <<'JSON'
+{"_type":"playlist","id":"RDdemoMix000000000000000001","title":"Mix - Demo Channel","channel":"Demo Channel","entries":[{"_type":"url","id":"demoTrack02","title":"Example Session Two","duration":187,"uploader":"Demo Channel"},{"_type":"url","id":"demoTrack01","title":"Example Session One","duration":214,"uploader":"Demo Channel"}]}
 JSON
             exit 0
             ;;

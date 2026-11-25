@@ -22,7 +22,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { ErrorBlock, LoadingBlock, LoadingRows, Panel, Pill, Segmented } from "../../components/ui";
 import { dataSource, errorMessage, usingMockSource } from "../../data";
-import { formatDate, formatDuration, formatInt } from "../../data/format";
+import { formatBytes, formatDate, formatDuration, formatInt } from "../../data/format";
 import type { ProviderItem } from "../../data/types";import { keys } from "../../lib/keys";
 import { MUSIC_NOT_READ, MUSIC_UNSUPPORTED } from "../../lib/music";
 import {
@@ -564,9 +564,16 @@ function ProviderBrowser({
                               {item.durationSeconds !== null
                                 ? ` · ${formatDuration(item.durationSeconds)}`
                                 : ""}
-                              {item.sizeBytes !== null
-                                ? ` · ${formatInt(item.sizeBytes)} bytes`
-                                : " · size not reported"}
+                              {item.sizeBytes !== null ? (
+                                <>
+                                  {" · "}
+                                  <span title={`${formatInt(item.sizeBytes)} bytes`}>
+                                    {formatBytes(item.sizeBytes)}
+                                  </span>
+                                </>
+                              ) : (
+                                " · size not reported"
+                              )}
                             </span>
                             <span className="inline" style={{ marginTop: 4 }}>
                               {item.format ? (

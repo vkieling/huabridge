@@ -10,15 +10,17 @@
 import { useEffect, useRef } from "react";
 
 import { Pill } from "../../../components/ui";
-import { formatDuration, formatInt } from "../../../data/format";
+import { formatBytes, formatDuration, formatInt } from "../../../data/format";
 import type { MusicLibrary, YoutubePlaylist, YoutubePlaylistItem } from "../../../data/types";
 import { MUSIC_NOT_READ } from "../../../lib/music";
 import { estimateTransferSeconds } from "../../../lib/music-sources";
 import {
   isPlaylistItemSelectable,
+  MIX_NOTE,
   playlistItemFit,
   summarizePlaylistSelection,
 } from "./logic";
+import type { YoutubeLinkKind } from "./logic";
 
 /** A select-all checkbox that renders the mixed state of a partial selection. */
 function SelectAllCheckbox({
@@ -78,7 +80,7 @@ export function PlaylistForm({
     >
       <div className="field">
         <label className="field-label" htmlFor="youtube-playlist-url">
-          Playlist link
+          Playlist or video link
         </label>
         <div className="youtube-url-row">
           <input
@@ -88,7 +90,7 @@ export function PlaylistForm({
             name="youtube-playlist-url"
             value={url}
             onChange={(event) => onUrlChange(event.target.value)}
-            placeholder="https://www.youtube.com/playlist?list=…"
+            placeholder="https://www.youtube.com/watch?v=… or /playlist?list=…"
             spellCheck={false}
             autoComplete="off"
             disabled={disabled || resolving}
@@ -100,7 +102,7 @@ export function PlaylistForm({
             className="btn btn-primary"
             disabled={disabled || resolving || url.trim() === ""}
           >
-            {resolving ? "Reading…" : "Read playlist"}
+            {resolving ? "Reading…" : "Read link"}
           </button>
         </div>
       </div>
@@ -141,7 +143,11 @@ function PlaylistItemRow({
   const sizeLabel =
     item.estimatedBytes === null
       ? "size estimated after download"
-      : `~${formatInt(item.estimatedBytes)} bytes`;
+      : `~${formatBytes(item.estimatedBytes)}`;
+  const sizeTitle =
+    item.estimatedBytes === null
+      ? undefined
+      : `${formatInt(item.estimatedBytes)} bytes (estimated)`;
 
   return (
     <li
@@ -162,7 +168,8 @@ function PlaylistItemRow({
           <span className="list-sub">
             {item.artist}
             {item.durationSeconds === null ? "" : ` · ${formatDuration(item.durationSeconds)}`}
-            {` · ${sizeLabel}`}
+            {" · "}
+            <span title={sizeTitle}>{sizeLabel}</span>
           </span>
           <span className="youtube-item-badges">
             <Pill tone="outline">MP3</Pill>
@@ -192,6 +199,7 @@ function PlaylistItemRow({
 
 export function PlaylistPreview({
   playlist,
+  kind,
   library,
   selectedIds,
   onToggle,
@@ -201,6 +209,8 @@ export function PlaylistPreview({
   downloadBlockedReason,
 }: {
   playlist: YoutubePlaylist;
+  /** What the pasted link named: a playlist, a mix or one video. */
+  kind: YoutubeLinkKind;
   library: MusicLibrary;
   selectedIds: readonly string[];
   onToggle: (videoId: string, checked: boolean) => void;
@@ -226,6 +236,8 @@ export function PlaylistPreview({
               {playlist.title}
             </h3>
             <Pill tone="accent">{sourceLabel(playlist)}</Pill>
+            {kind === "video" ? <Pill tone="outline">Single video</Pill> : null}
+            {kind === "mix" ? <Pill tone="outline">Mix</Pill> : null}
           </div>
           <div className="list-sub">
             {playlist.uploader === null ? "Uploader not reported" : playlist.uploader}
@@ -240,6 +252,12 @@ export function PlaylistPreview({
           {formatInt(playlist.items.length)} {playlist.items.length === 1 ? "item" : "items"}
         </span>
       </div>
+
+      {kind === "mix" ? (
+        <p className="small muted" role="note">
+          {MIX_NOTE}
+        </p>
+      ) : null}
 
       {!library.synced ? (
         <div className="notice notice-warning" role="status">
@@ -286,7 +304,12 @@ export function PlaylistPreview({
           <div className="small">
             <strong>{formatInt(summary.count)}</strong>{" "}
             {summary.count === 1 ? "item" : "items"} selected
-            {summary.count === 0 ? "" : ` · ~${formatInt(summary.totalEstimatedBytes)} bytes`}
+            {summary.count === 0 ? "" : " · "}
+            {summary.count === 0 ? null : (
+              <span title={`${formatInt(summary.totalEstimatedBytes)} bytes (estimated)`}>
+                ~{formatBytes(summary.totalEstimatedBytes)}
+              </span>
+            )}
           </div>
           <div className="small muted">
             {summary.count === 0

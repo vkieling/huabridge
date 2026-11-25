@@ -10,7 +10,7 @@
 import { useEffect, useRef } from "react";
 
 import { EmptyState, ErrorBlock, LoadingRows, Pill } from "../../../components/ui";
-import { formatDuration, formatInt } from "../../../data/format";
+import { formatBytes, formatDuration, formatInt } from "../../../data/format";
 import type { LibrarySummary, LibraryTrack, MusicLibrary } from "../../../data/types";
 import { estimateTransferSeconds } from "../../../lib/music-sources";
 import { libraryTrackFit } from "./logic";
@@ -104,7 +104,14 @@ export default function LibrarySection({
         </div>
         <span className="small muted">
           {formatInt(tracks.length)} {tracks.length === 1 ? "track" : "tracks"}
-          {summary === undefined ? "" : ` · ${formatInt(summary.totalBytes)} bytes`}
+          {summary === undefined ? null : (
+            <>
+              {" · "}
+              <span title={`${formatInt(summary.totalBytes)} bytes`}>
+                {formatBytes(summary.totalBytes)}
+              </span>
+            </>
+          )}
         </span>
       </div>
 
@@ -116,8 +123,9 @@ export default function LibrarySection({
       {summary !== undefined ? (
         tracks.length === 0 ? (
           <EmptyState title="No YouTube downloads on this Mac yet">
-            Read a public playlist on the YouTube tab and download the items you want; they appear
-            here, and can be sent to the watch, even when the tools are missing.
+            Read a public playlist, mix or video on the YouTube &amp; Music tab and download the
+            items you want; they appear here, and can be sent to the watch, even when the tools are
+            missing.
           </EmptyState>
         ) : (
           <>
@@ -156,7 +164,10 @@ export default function LibrarySection({
                           {track.durationSeconds === null
                             ? ""
                             : ` · ${formatDuration(track.durationSeconds)}`}
-                          {` · ${formatInt(track.sizeBytes)} bytes`}
+                          {" · "}
+                          <span title={`${formatInt(track.sizeBytes)} bytes`}>
+                            {formatBytes(track.sizeBytes)}
+                          </span>
                           {track.playlistTitle === null ? "" : ` · ${track.playlistTitle}`}
                         </span>
                         <span className="youtube-item-badges">
@@ -189,7 +200,14 @@ export default function LibrarySection({
                 <div className="small">
                   <strong>{formatInt(selected.length)}</strong>{" "}
                   {selected.length === 1 ? "track" : "tracks"} selected
-                  {selected.length === 0 ? "" : ` · ${formatInt(selectedBytes)} bytes`}
+                  {selected.length === 0 ? null : (
+                    <>
+                      {" · "}
+                      <span title={`${formatInt(selectedBytes)} bytes`}>
+                        {formatBytes(selectedBytes)}
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="small muted">
                   {selected.length === 0

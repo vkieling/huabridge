@@ -1,8 +1,9 @@
 //! The desktop **YouTube** music source.
 //!
-//! Music → Add music → YouTube takes one public playlist link, reads it with the user's own
-//! Homebrew-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `ffmpeg`, keeps
-//! them in an app-local library, and hands a chosen track to the existing app-wide transfer queue.
+//! Music → YouTube & Music takes one public playlist, mix or video link, reads it with the user's
+//! own Homebrew-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `ffmpeg`,
+//! keeps them in an app-local library, and hands a chosen track to the existing app-wide transfer
+//! queue.
 //! It is desktop-only: the CLI has no YouTube command.
 //!
 //! The full design is `docs/desktop-youtube-source.md`. The invariants every lane keeps:
@@ -82,11 +83,11 @@ pub enum YoutubeError {
     ToolMissing(String),
     /// A network command ran before the one-time notice was accepted.
     #[error(
-        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist."
+        "YouTube network access is off. Read and accept the YouTube notice before loading a YouTube link."
     )]
     NoticeRequired,
-    /// The pasted link is not an allowed public playlist link.
-    #[error("Paste a public YouTube or YouTube Music playlist link.")]
+    /// The pasted link is not an allowed public playlist, mix or video link.
+    #[error("Paste a public YouTube or YouTube Music playlist, mix or video link.")]
     InvalidUrl,
     /// The local library or notice file could not be read or written.
     #[error("{0}")]
@@ -175,7 +176,8 @@ impl Youtube {
         self.status()
     }
 
-    /// Validates and reads one public playlist. The live path needs the notice and both tools.
+    /// Validates and reads one public playlist, mix or single video. The live path needs the notice
+    /// and both tools.
     ///
     /// **Owner: Y1.**
     ///
@@ -187,11 +189,18 @@ impl Youtube {
         if self.demo {
             return Ok(demo::playlist());
         }
-        let reference = url::parse_playlist_url(input)?;
+        let link = url::parse_playlist_url(input)?;
         self.require_notice()?;
         let tools = tools::detect();
         require_tools(&tools)?;
-        let mut playlist = runner::resolve_playlist(&tools, &reference, &self.cache_root).await?;
+        let mut playlist = match link {
+            url::YoutubeLink::Playlist(reference) => {
+                runner::resolve_playlist(&tools, &reference, &self.cache_root).await?
+            }
+            url::YoutubeLink::Video(video) => {
+                runner::resolve_video(&tools, &video, &self.cache_root).await?
+            }
+        };
         self.annotate_in_library(&mut playlist);
         Ok(playlist)
     }
@@ -633,7 +642,7 @@ mod unit_tests {
         assert!(
             CommandError::from(YoutubeError::InvalidUrl)
                 .to_string()
-                .contains("public YouTube or YouTube Music playlist link")
+                .contains("playlist, mix or video link")
         );
         assert_eq!(
             CommandError::from(YoutubeError::Failed("The tool exited.".to_owned())).to_string(),
@@ -816,6 +825,8 @@ mod unit_tests {
         let reference = url::PlaylistRef {
             playlist_id: demo::DEMO_PLAYLIST_ID.to_owned(),
             source: YoutubeSourceKind::Youtube,
+            kind: url::PlaylistKind::Playlist,
+            seed_video_id: None,
         };
 
         let mut playlist = runner::resolve_playlist(&tools, &reference, &youtube.cache_root)
