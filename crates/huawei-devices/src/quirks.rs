@@ -46,6 +46,12 @@ pub struct Quirks {
     /// `<n>_pdr.bin` requests can be answered by a `2C/01` reply without a file id. Not reproduced
     /// after 2026-11-22: the earlier observation was most likely the `0x000186A4` session limit.
     pub pdr_reply_without_file_id: bool,
+
+    // --- docs/data/music-upload.md ----------------------------------------------------------
+    /// The watch can ask for a track's metadata under a different file name (its stored UUID)
+    /// than the one announced in `28/02`; the host answers it because exactly one upload is in
+    /// flight. Gadgetbridge only answers when the names match.
+    pub music_metadata_name_can_differ: bool,
 }
 
 impl Quirks {
@@ -62,6 +68,7 @@ impl Quirks {
         basic_sleep_stage_codes_differ: false,
         p2p_ack_is_not_data: false,
         pdr_reply_without_file_id: false,
+        music_metadata_name_can_differ: false,
     };
 
     /// Every quirk observed on the development Watch Fit 4.
@@ -77,6 +84,7 @@ impl Quirks {
         basic_sleep_stage_codes_differ: true,
         p2p_ack_is_not_data: true,
         pdr_reply_without_file_id: true,
+        music_metadata_name_can_differ: true,
     };
 
     /// Counts enabled flags; useful for registry tests and `--json` output.
@@ -93,6 +101,7 @@ impl Quirks {
             self.basic_sleep_stage_codes_differ,
             self.p2p_ack_is_not_data,
             self.pdr_reply_without_file_id,
+            self.music_metadata_name_can_differ,
         ]
         .into_iter()
         .filter(|flag| *flag)
@@ -107,9 +116,9 @@ mod tests {
     #[test]
     fn fit4_enables_every_documented_quirk() {
         assert_eq!(Quirks::NONE.enabled_count(), 0);
-        // Seven quirks from docs/data/fit4-observed.md and four from
-        // docs/fit4-connection-flow.md.
-        assert_eq!(Quirks::WATCH_FIT_4.enabled_count(), 11);
+        // Seven quirks from docs/data/fit4-observed.md, four from
+        // docs/fit4-connection-flow.md and one from docs/data/music-upload.md.
+        assert_eq!(Quirks::WATCH_FIT_4.enabled_count(), 12);
     }
 
     #[test]
@@ -126,5 +135,6 @@ mod tests {
         assert!(fit4.basic_sleep_stage_codes_differ);
         assert!(fit4.p2p_ack_is_not_data);
         assert!(fit4.pdr_reply_without_file_id);
+        assert!(fit4.music_metadata_name_can_differ);
     }
 }

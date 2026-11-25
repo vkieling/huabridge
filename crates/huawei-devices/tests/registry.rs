@@ -225,7 +225,7 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
     assert_eq!(fit4.profile.transport, TransportKind::Classic);
     assert_eq!(fit4.profile.auth_hint, AuthHint::HiChainClassic);
     assert_eq!(fit4.profile.quirks, Quirks::WATCH_FIT_4);
-    assert_eq!(fit4.profile.quirks.enabled_count(), 11);
+    assert_eq!(fit4.profile.quirks.enabled_count(), 12);
     assert!(fit4.profile.verified);
     assert_eq!(fit4.sdp, SdpService::Huawei);
     assert_eq!(fit4.sdp_service_uuid(), Some(HUAWEI_SDP_SERVICE_UUID));

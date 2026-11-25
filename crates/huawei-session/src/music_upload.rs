@@ -49,6 +49,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use huawei_devices::quirks::Quirks;
 use huawei_proto::codec::music::MusicRead;
 use huawei_proto::codec::music_upload::{self, CHUNK_HEADER_LEN, SUCCESS, UploadParams};
 use huawei_proto::crypto::primitives::sha256;
@@ -1418,12 +1419,14 @@ async fn attempt_connection(
             (music_upload::SERVICE_MUSIC, music_upload::COMMAND_MUSIC_FILE_INFO) => {
                 let request = music_upload::parse_music_file_info_request(&message.payload)
                     .map_err(|error| state.stopped(error.to_string(), run))?;
-                answer_metadata(session, run, &mut tally, metadata, &request)
+                if answer_metadata(session, run, &mut tally, metadata, &request)
                     .await
-                    .map_err(|error| state.failure(error, run))?;
-                song_index = Some(request.song_index);
-                watch_file_name = Some(request.file_name.clone());
-                progress(state.event(run, UploadStage::Metadata));
+                    .map_err(|error| state.failure(error, run))?
+                {
+                    song_index = Some(request.song_index);
+                    watch_file_name = Some(request.file_name.clone());
+                    progress(state.event(run, UploadStage::Metadata));
+                }
             }
             (music_upload::SERVICE_UPLOAD, music_upload::COMMAND_RESULT) => {
                 let Some(id) = file_id else {
@@ -1542,7 +1545,7 @@ async fn attempt_connection(
     }
 }
 
-/// Sends the watch the title and artist for the track it asked about (`25/09`).
+/// Sends the watch the title and artist for the track it asked about (`25/09`), when allowed.
 ///
 /// Port of `HuaweiMusicManager.uploadMusicInfo` and
 /// `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoResponse`; Gadgetbridge replies only when
@@ -1550,15 +1553,32 @@ async fn attempt_connection(
 /// `28/02` (`HuaweiMusicManager.java:61-74`). The Fit 4 stored the uploaded file under its own UUID
 /// name (`fetch music`, 2026-11-23), and a strict match would then leave the upload without
 /// metadata; this host always has exactly one upload in flight (one file per session, announced
-/// once per connection), so a `25/09` can only be about that file. The name is therefore recorded
-/// and logged, not enforced — see `docs/data/music-upload.md`, "Track metadata".
+/// once per connection), so a `25/09` can only be about that file. That deviation is
+/// `Quirks::music_metadata_name_can_differ`; without it the reply is skipped exactly as
+/// Gadgetbridge skips it. See `docs/data/music-upload.md`, "Track metadata".
+///
+/// Returns `true` when the metadata was sent, `false` when the name did not match a profile that
+/// keeps Gadgetbridge's strict rule.
 async fn answer_metadata(
     session: &mut AuthenticatedSession,
     run: &UploadRun,
     tally: &mut ConnectionTally,
     metadata: &MusicUploadMetadata,
     request: &music_upload::MusicFileInfoRequest,
-) -> Result<(), ChannelError> {
+) -> Result<bool, ChannelError> {
+    if !metadata_name_matches(
+        &metadata.file_name,
+        &request.file_name,
+        session.capabilities().quirks,
+    ) {
+        tracing::debug!(
+            connection = run.connection,
+            announced_len = metadata.file_name.len(),
+            watch_len = request.file_name.len(),
+            "the watch reports another name for the uploaded file; Gadgetbridge's strict match skips the answer"
+        );
+        return Ok(false);
+    }
     if request.file_name != metadata.file_name {
         tracing::debug!(
             connection = run.connection,
@@ -1576,7 +1596,15 @@ async fn answer_metadata(
         .send(response.service, response.command, &response.payload)
         .await?;
     tally.sent();
-    Ok(())
+    Ok(true)
+}
+
+/// True when a `25/09` request may be answered for the name announced in `28/02`.
+///
+/// Gadgetbridge requires an exact match. The Fit 4's stored-name deviation is the only reason to
+/// answer a different name; an unverified profile uses `Quirks::NONE` and keeps the strict rule.
+fn metadata_name_matches(announced: &str, watch_name: &str, quirks: Quirks) -> bool {
+    announced == watch_name || quirks.music_metadata_name_can_differ
 }
 
 /// Waits up to `wait` for the watch's `25/09` after the `28/07` ack, and answers it.
@@ -1626,16 +1654,20 @@ async fn await_metadata(
                     );
                     return false;
                 };
-                if let Err(error) = answer_metadata(session, run, tally, metadata, &request).await {
-                    tracing::debug!(
-                        connection = run.connection,
-                        reason = %error,
-                        "the track metadata answer could not be sent"
-                    );
-                    return false;
+                match answer_metadata(session, run, tally, metadata, &request).await {
+                    Ok(true) => {}
+                    Ok(false) => return false,
+                    Err(error) => {
+                        tracing::debug!(
+                            connection = run.connection,
+                            reason = %error,
+                            "the track metadata answer could not be sent"
+                        );
+                        return false;
+                    }
                 }
                 *song_index = Some(request.song_index);
-                *watch_file_name = Some(request.file_name);
+                *watch_file_name = Some(request.file_name.clone());
                 progress(UploadProgress {
                     sent: run.total,
                     total: run.total,
@@ -1877,6 +1909,25 @@ pub const fn chunk_header_len() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fit4_answers_a_metadata_request_under_its_stored_name() {
+        assert!(metadata_name_matches(
+            "sample-55s.mp3",
+            "sample-55s.mp3",
+            Quirks::NONE
+        ));
+        assert!(!metadata_name_matches(
+            "sample-55s.mp3",
+            "1F0B0C4E-0000-4000-8000-000000000000",
+            Quirks::NONE
+        ));
+        assert!(metadata_name_matches(
+            "sample-55s.mp3",
+            "1F0B0C4E-0000-4000-8000-000000000000",
+            Quirks::WATCH_FIT_4
+        ));
+    }
 
     #[test]
     fn a_zero_length_metadata_name_is_rejected_before_any_byte_is_sent() {

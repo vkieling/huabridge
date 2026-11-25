@@ -1089,6 +1089,11 @@ impl AppState {
     /// rules). Exact display labels and the display-only `SYA-B19` alias are not session decisions.
     /// The stored model is read from this exact address, so a profile for a watch that has not been
     /// selected yet cannot come from the previously selected watch.
+    ///
+    /// The final `watch_fit_4()` fallback covers a known Fit 4 whose wire metadata is missing, but
+    /// it is also reached by a truly unknown name and by a non-Fit 4 with only display metadata.
+    /// Those watches inherit Fit 4 quirks today; `docs/architecture.md`, "Selection at the front
+    /// ends", records this limitation and the proposed narrow fix.
     fn profile_for(&self, device_address: &str, profile_name: &str) -> DeviceProfile {
         if !profile_name.trim().is_empty()
             && let Some(profile) = huawei_devices::Registry::global().lookup(profile_name)
