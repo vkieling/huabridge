@@ -326,7 +326,9 @@ connection semantics and is left to the coordinator.
 - **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
   model means a real-watch trace for its transport, auth path, capability gates and every quirk
   before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
-  default. The desktop live fallback described above is the one current exception.
+  default. The desktop live fallback described above is the one current exception. The step-by-step
+  procedure, the `diagnose --report` summary and the evidence template are in
+  [`devices/verification.md`](devices/verification.md).
 
 ### Session (`huawei-session`)
 

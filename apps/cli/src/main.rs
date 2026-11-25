@@ -14,6 +14,7 @@
 mod backend;
 mod commands;
 mod output;
+mod report;
 mod samples;
 
 use std::path::PathBuf;
@@ -97,6 +98,9 @@ enum Command {
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
         device: Option<String>,
+        /// Print the verification report; with a verified credential it opens one read-only session.
+        #[arg(long)]
+        report: bool,
     },
     /// Authenticate, bind or reconnect, and submit the account id.
     Pair {
@@ -332,9 +336,9 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                 .await
                 .map(|()| done)
         }
-        Command::Diagnose { device } => {
-            let backend = options.backend("diagnose", device.as_deref(), true)?;
-            commands::diagnose(&backend, options.json)
+        Command::Diagnose { device, report } => {
+            let mut backend = options.backend("diagnose", device.as_deref(), true)?;
+            commands::diagnose(&mut backend, options.json, report)
                 .await
                 .map(|()| done)
         }

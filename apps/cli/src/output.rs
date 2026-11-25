@@ -99,7 +99,7 @@ Huawei Fit 4 CLI
 Usage:
   huawei-fit account status [--json]
   huawei-fit credentials status [--device address] [--json]
-  huawei-fit diagnose --device <address>
+  huawei-fit diagnose --device <address> [--report] [--json]
   huawei-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
          areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all
   huawei-fit pair --device <address> --confirm-same-account-pair [--timeout seconds]
@@ -122,6 +122,8 @@ request only. It does not authenticate, sync, pair through an API, or reset the 
 The Huawei user ID is read from HUAWEI_USER_ID (environment, else the nearest .env, else the app's ~/.config/huawei-fit/account.json); it is only shown masked.
 pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
 diagnose reads only state macOS already has. HUAWEI_FIT_TRACE=1 prints a redacted wire trace.
+diagnose --report also queries SDP and, with a verified credential, reads capabilities and product
+versions on one read-only session; it never binds. Its output is safe to paste into an issue.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.
 music upload writes one audio file to the watch's music storage; nothing else is written.
 music delete sends only the 25/08 deletes named by --track-id/--playlist-id; without --yes it lists them and does not connect.
