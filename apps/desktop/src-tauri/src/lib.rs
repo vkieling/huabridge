@@ -489,17 +489,17 @@ fn sleep_night(state: State<'_, Arc<AppState>>, date: String) -> CommandResult<S
     state.with_database(|database| queries::sleep_night(database, &cache, &address, &date))
 }
 
-/// The workouts in the cache, newest first.
+/// The workouts in the store, newest first.
 ///
 /// # Errors
 ///
-/// [`CommandError`] for a cache failure.
+/// [`CommandError`] for a cache or store failure.
 #[tauri::command]
 #[specta::specta]
 fn workouts(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<WorkoutSummary>> {
     let (address, _) = state.current_device();
     let cache = state.cache(&address)?;
-    queries::workouts(&cache)
+    state.with_database(|database| queries::workouts_durable(database, &cache, &address))
 }
 
 /// One workout's summary, samples, route and derived baselines.
