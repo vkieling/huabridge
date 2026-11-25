@@ -15,7 +15,9 @@
 //!     [`playlist_url`]; the validator does not infer one from a `watch?v=…&list=RD…` link because
 //!     that link names one video;
 //!   - a **single video**: `watch?v=<id>` (alone or with an `RD…` list), `m.`/`music.` hosts,
-//!     `youtu.be/<id>` or `youtube.com/shorts/<id>`;
+//!     `youtu.be/<id>` or `youtube.com/shorts/<id>`. A short link shared with a real `list=PL…`
+//!     reads that playlist and preselects the video, exactly like a watch link; an `RD…` list
+//!     stays the one video. `WL`/`LL`/`LM`/`RDMM…` beside any of these is refused;
 //! - Watch Later (`WL`), Liked (`LL`, `LM`) and My Mix (`RDMM…`) ids need a YouTube sign-in, which
 //!   this build does not read or store;
 //! - a video id is a single `[A-Za-z0-9_-]{1,64}` token, validated again before it becomes a file
@@ -145,7 +147,10 @@ pub fn parse_playlist_url(input: &str) -> Result<YoutubeLink, YoutubeError> {
                 let seed = query_value(query, "v")?;
                 playlist_link(list, source, seed)
             }
-            [video_id] => Ok(YoutubeLink::Video(video_ref(video_id, source)?)),
+            [video_id] => match query_value(query, "list")? {
+                Some(list) => video_with_list(video_id, list, source),
+                None => Ok(YoutubeLink::Video(video_ref(video_id, source)?)),
+            },
             _ => Err(YoutubeError::InvalidUrl),
         };
     }
@@ -160,34 +165,43 @@ pub fn parse_playlist_url(input: &str) -> Result<YoutubeLink, YoutubeError> {
             let video = query_value(query, "v")?;
             let list = query_value(query, "list")?;
             match list {
-                Some(list) => {
-                    if needs_sign_in(list) {
-                        return Err(YoutubeError::Failed(NEEDS_SIGN_IN_MESSAGE.to_owned()));
+                Some(list) => match video {
+                    Some(video_id) if !video_id.is_empty() => {
+                        video_with_list(video_id, list, source)
                     }
-                    // A copied watch link that carries an `RD…` list names one video. Only a bare
-                    // `/playlist?list=RD…` link is a Mix read.
-                    if is_mix(list) {
-                        return match video {
-                            Some(video_id) if !video_id.is_empty() => {
-                                Ok(YoutubeLink::Video(video_ref(video_id, source)?))
-                            }
-                            Some(_) => Err(YoutubeError::InvalidUrl),
-                            None => playlist_link(list, source, None),
-                        };
-                    }
-                    playlist_link(list, source, video)
-                }
+                    Some(_) => Err(YoutubeError::InvalidUrl),
+                    None => playlist_link(list, source, None),
+                },
                 None => {
                     let video_id = video.ok_or(YoutubeError::InvalidUrl)?;
                     Ok(YoutubeLink::Video(video_ref(video_id, source)?))
                 }
             }
         }
-        // Shorts are a single video. A `list=` query is ignored on this path: the link names one
-        // Short, not a playlist.
-        ["shorts", video_id] => Ok(YoutubeLink::Video(video_ref(video_id, source)?)),
+        // A Short with a shared list follows the same rule as a watch/short link: a real playlist
+        // is read and its video preselected, an `RD…` mix stays on the one Short, and an
+        // account-only list is refused.
+        ["shorts", video_id] => match query_value(query, "list")? {
+            Some(list) => video_with_list(video_id, list, source),
+            None => Ok(YoutubeLink::Video(video_ref(video_id, source)?)),
+        },
         _ => Err(YoutubeError::InvalidUrl),
     }
+}
+
+/// A video id shared together with a `list=`, as `watch?v=…&list=…`, `youtu.be/<id>?list=…` and
+/// `/shorts/<id>?list=…` all spell it.
+fn video_with_list(
+    video_id: &str,
+    list: &str,
+    source: YoutubeSourceKind,
+) -> Result<YoutubeLink, YoutubeError> {
+    if is_mix(list) {
+        return Ok(YoutubeLink::Video(video_ref(video_id, source)?));
+    }
+    // A real playlist is what is read; `playlist_link` validates the video for preselection and
+    // turns `WL`/`LL`/`LM`/`RDMM…` into the sign-in refusal.
+    playlist_link(list, source, Some(video_id))
 }
 
 /// Watch Later (`WL`), Liked videos/music (`LL`, `LM`) and personal My Mix (`RDMM…`) ids.
@@ -473,22 +487,30 @@ mod tests {
 
     #[test]
     fn a_video_with_a_real_playlist_reads_the_playlist_and_a_mix_reads_only_the_video() {
-        let real = playlist(&format!(
-            "https://www.youtube.com/watch?v=demoVideo01&list={PLAYLIST}"
-        ));
-        assert_eq!(real.playlist_id, PLAYLIST);
-        assert_eq!(real.seed_video_id, None);
+        for link in [
+            format!("https://www.youtube.com/watch?v=demoVideo01&list={PLAYLIST}"),
+            format!("https://youtu.be/demoVideo01?list={PLAYLIST}&si=tracking"),
+            format!("https://www.youtube.com/shorts/demoShort01?list={PLAYLIST}"),
+        ] {
+            let real = playlist(&link);
+            assert_eq!(real.playlist_id, PLAYLIST, "{link}");
+            assert_eq!(
+                real.seed_video_id, None,
+                "{link}: a real playlist drops the video seed"
+            );
+        }
 
-        let mix = video(&format!(
-            "https://www.youtube.com/watch?v=demoVideo01&list={MIX}"
-        ));
-        assert_eq!(mix.video_id, "demoVideo01");
-
-        // A Shorts link names the Short even when a share button adds a mix list.
-        let shorts = video(&format!(
-            "https://www.youtube.com/shorts/demoShort01?list={MIX}"
-        ));
-        assert_eq!(shorts.video_id, "demoShort01");
+        for link in [
+            format!("https://www.youtube.com/watch?v=demoVideo01&list={MIX}"),
+            format!("https://youtu.be/demoVideo01?list={MIX}"),
+            format!("https://www.youtube.com/shorts/demoShort01?list={MIX}"),
+        ] {
+            let mix = video(&link);
+            assert!(
+                matches!(mix.video_id.as_str(), "demoVideo01" | "demoShort01"),
+                "{link}"
+            );
+        }
     }
 
     #[test]
@@ -502,12 +524,21 @@ mod tests {
                 other => panic!("expected the sign-in refusal, got {other:?}"),
             }
         }
-        // The same list beside a video is still an account list.
-        let link = "https://www.youtube.com/watch?v=demoVideo01&list=WL".to_owned();
-        assert!(matches!(
-            parse_playlist_url(&link),
-            Err(YoutubeError::Failed(message)) if message == NEEDS_SIGN_IN_MESSAGE
-        ));
+        // The same list beside any short form is still an account list.
+        for link in [
+            "https://www.youtube.com/watch?v=demoVideo01&list=WL",
+            "https://youtu.be/demoVideo01?list=LL",
+            "https://www.youtube.com/shorts/demoShort01?list=LM",
+            "https://youtu.be/demoVideo01?list=RDMMdemoPersonal00000001",
+        ] {
+            assert!(
+                matches!(
+                    parse_playlist_url(link),
+                    Err(YoutubeError::Failed(message)) if message == NEEDS_SIGN_IN_MESSAGE
+                ),
+                "refused: {link}"
+            );
+        }
         assert!(!needs_sign_in(PLAYLIST));
         assert!(is_mix(MIX));
         assert!(!is_mix(PLAYLIST));
@@ -585,6 +616,9 @@ mod tests {
             "https://youtu.be/",
             "https://youtu.be/playlist",
             "https://youtu.be/demoVideo01/extra",
+            "https://youtu.be/demoVideo01?list=",
+            "https://www.youtube.com/shorts/demoShort01?list=",
+            "https://www.youtube.com/shorts/demoShort01?list=PLdemoPlaylist00000000&list=PLother000000000000000",
             "https://www.youtube.com/playlist?list=PLdemoPlaylist00000000&list=PLother000000000000000",
         ] {
             assert!(

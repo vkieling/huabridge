@@ -2048,7 +2048,7 @@ export const mockSource: DataSource = {
       (!url.includes("list=") && !url.includes("v=") && !url.includes("youtu.be/"))
     ) {
       throw new MockDataError(
-        "Paste a public YouTube or YouTube Music playlist or video link.",
+        "Paste a public YouTube or YouTube Music playlist, mix or video link.",
       );
     }
     if (mockYoutubeView === "missing-yt-dlp" || mockYoutubeView === "missing-ffmpeg") {
@@ -2058,7 +2058,7 @@ export const mockSource: DataSource = {
     }
     if (!youtubeNoticeAccepted) {
       throw new MockDataError(
-        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist.",
+        "YouTube network access is off. Read and accept the YouTube notice before loading a YouTube link.",
       );
     }
     const parsed = new URL(url);
@@ -2086,7 +2086,7 @@ export const mockSource: DataSource = {
     failIfAsked("The YouTube download");
     if (!youtubeNoticeAccepted) {
       throw new MockDataError(
-        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist.",
+        "YouTube network access is off. Read and accept the YouTube notice before loading a YouTube link.",
       );
     }
     const items: YoutubeDownloadResult["items"] = [];

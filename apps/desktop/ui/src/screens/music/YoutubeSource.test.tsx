@@ -304,6 +304,32 @@ describe("YouTube URL validation", () => {
     );
     expect(youtuPlaylist.ok).toBe(true);
     if (youtuPlaylist.ok) expect(youtuPlaylist.kind).toBe("playlist");
+
+    const sharedShort = checkPlaylistUrl(
+      `https://youtu.be/demoVideo01?list=${DEMO_PLAYLIST}&si=tracking`,
+    );
+    expect(sharedShort.ok).toBe(true);
+    if (sharedShort.ok) {
+      expect(sharedShort.kind).toBe("playlist");
+      expect(sharedShort.preselectVideoId).toBe("demoVideo01");
+    }
+
+    const sharedShorts = checkPlaylistUrl(
+      `https://www.youtube.com/shorts/demoShort01?list=${DEMO_PLAYLIST}`,
+    );
+    expect(sharedShorts.ok).toBe(true);
+    if (sharedShorts.ok) {
+      expect(sharedShorts.kind).toBe("playlist");
+      expect(sharedShorts.preselectVideoId).toBe("demoShort01");
+    }
+
+    const shortMix = checkPlaylistUrl(`https://youtu.be/demoVideo01?list=${MIX}`);
+    expect(shortMix.ok).toBe(true);
+    if (shortMix.ok) expect(shortMix.kind).toBe("video");
+
+    const shortsMix = checkPlaylistUrl(`https://www.youtube.com/shorts/demoShort01?list=${MIX}`);
+    expect(shortsMix.ok).toBe(true);
+    if (shortsMix.ok) expect(shortsMix.kind).toBe("video");
   });
 
   it("classifies curated, radio and bare mixes, but treats a watch mix link as one video", () => {
@@ -351,6 +377,15 @@ describe("YouTube URL validation", () => {
     };
     expect(initialPlaylistSelection(loaded, withVideo, LIBRARY)).toEqual(["demoTrack02"]);
 
+    const sharedShort = checkPlaylistUrl(
+      `https://youtu.be/demoTrack03?list=${DEMO_PLAYLIST}`,
+    );
+    expect(sharedShort.ok).toBe(true);
+    if (sharedShort.ok) {
+      expect(sharedShort.preselectVideoId).toBe("demoTrack03");
+      expect(initialPlaylistSelection(loaded, sharedShort, LIBRARY)).toEqual(["demoTrack03"]);
+    }
+
     const noPreselect = checkPlaylistUrl(`https://www.youtube.com/playlist?list=${DEMO_PLAYLIST}`);
     expect(noPreselect.ok).toBe(true);
     if (noPreselect.ok) {
@@ -372,6 +407,9 @@ describe("YouTube URL validation", () => {
       "https://www.youtube.com/shorts/",
       "https://youtu.be/playlist",
       "https://youtu.be/demoVideo01/extra",
+      "https://youtu.be/demoVideo01?list=",
+      "https://www.youtube.com/shorts/demoShort01?list=",
+      "https://www.youtube.com/shorts/demoShort01?list=PLdemoPlaylist00000001&list=PLotherPlaylist00000001",
       `https://www.youtube.com/playlist?list=${DEMO_PLAYLIST}&list=PLotherPlaylist00000001`,
       "not a url",
     ]) {
@@ -382,9 +420,17 @@ describe("YouTube URL validation", () => {
   });
 
   it("explains that Watch Later, Liked and My Mix lists need a sign-in", () => {
-    for (const id of ["WL", "LL", "LM", "RDMMdemoPersonal00000001"]) {
-      const check = checkPlaylistUrl(`https://www.youtube.com/playlist?list=${id}`);
-      expect(check.ok, id).toBe(false);
+    for (const url of [
+      "https://www.youtube.com/playlist?list=WL",
+      "https://www.youtube.com/playlist?list=LL",
+      "https://www.youtube.com/playlist?list=RDMMdemoPersonal00000001",
+      "https://www.youtube.com/watch?v=demoVideo01&list=WL",
+      "https://youtu.be/demoVideo01?list=LL",
+      "https://www.youtube.com/shorts/demoShort01?list=LM",
+      "https://youtu.be/demoVideo01?list=RDMMdemoPersonal00000001",
+    ]) {
+      const check = checkPlaylistUrl(url);
+      expect(check.ok, url).toBe(false);
       if (!check.ok) expect(check.message).toBe(UNSUPPORTED_PLAYLIST_URL);
     }
     expect(UNSUPPORTED_PLAYLIST_URL).toBe(

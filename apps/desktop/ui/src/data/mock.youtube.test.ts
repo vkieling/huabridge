@@ -34,7 +34,7 @@ describe("YouTube mock source", () => {
     expect(video.items).toHaveLength(1);
     expect(video.items[0].videoId).toBe("demoTrack02");
     await expect(mockSource.youtubeResolvePlaylist("https://example.com/video")).rejects.toThrow(
-      "Paste a public YouTube or YouTube Music playlist or video link.",
+      "Paste a public YouTube or YouTube Music playlist, mix or video link.",
     );
   });
 
