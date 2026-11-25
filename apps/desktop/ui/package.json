@@ -33,7 +33,7 @@
     "eslint": "^9",
     "eslint-plugin-react-hooks": "^7",
     "globals": "^16",
-    "jsdom": "^31.0.1",
+    "jsdom": "^28.1.0",
     "tailwindcss": "^4",
     "typescript": "~5.9",
     "typescript-eslint": "^8",
