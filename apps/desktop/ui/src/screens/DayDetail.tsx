@@ -71,6 +71,11 @@ const CHART_ORDER: DayDetailMetric[] = [
   "sleep",
 ];
 
+// Stable empty props: a fresh `[]` each render would make DayChart rebuild its uPlot instance
+// on every cursor move.
+const NO_RUNS: DayChartRun[] = [];
+const NO_STAGE_ROWS: string[] = [];
+
 interface DayModel {
   detail: DayDetailData;
   heart: (number | null)[];
@@ -505,7 +510,8 @@ function MetricPanel({
       ? model.stress
       : metric === "sleep"
         ? model.sleep
-        : [];
+        : NO_RUNS;
+  const stageRows = metric === "sleep" ? model.sleepRows : NO_STAGE_ROWS;
   return (
     <Panel
       className="day-detail-panel"
@@ -520,7 +526,7 @@ function MetricPanel({
             ariaLabel={`${label} on ${formatDay(model.detail.date)}`}
             runs={runs}
             runMode={metric === "stress" ? "stress" : metric === "sleep" ? "stage" : undefined}
-            stageRows={metric === "sleep" ? model.sleepRows : []}
+            stageRows={stageRows}
             workouts={model.workouts}
             formatY={(value) => axisLabel(metric, model, value)}
             formatY2={metric === "steps" ? (value) => formatInt(value) : undefined}
@@ -528,6 +534,7 @@ function MetricPanel({
             resetToken={resetToken}
             onCursor={onCursor}
             onRequestReset={onRequestReset}
+            tooltip={(minute) => tooltipValue(model, metric, minute)}
           />
         ) : (
           <div className="day-detail-nodata" role="status">

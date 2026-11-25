@@ -7,7 +7,7 @@
  * read CSS variables, so token names are resolved through `readCssVar` when the theme changes.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
@@ -64,6 +64,7 @@ export function DayChart({
   resetToken = 0,
   onRequestReset,
   reference,
+  tooltip,
 }: {
   series: DayChartSeries[];
   height?: number;
@@ -80,10 +81,14 @@ export function DayChart({
   resetToken?: number;
   onRequestReset?: () => void;
   reference?: { value: number; label: string } | null;
+  /** The hovered chart's value, printed in a small tooltip beside the cursor. */
+  tooltip?: (minute: number) => string;
 }) {
   const [ref, width] = useMeasure<HTMLDivElement>();
   const plotRef = useRef<uPlot | null>(null);
   const firstReset = useRef(resetToken);
+  const pointerInside = useRef(false);
+  const [hover, setHover] = useState<{ left: number; top: number } | null>(null);
   const { resolved } = useTheme();
 
   useEffect(() => {
@@ -222,6 +227,55 @@ export function DayChart({
         }
       : null;
 
+    // Every chart reserves the same left and right axis gutters, so 06:00, 12:00 and 18:00 land
+    // on the same vertical line in the whole stack. The right gutter is empty on a chart without
+    // a second scale; Steps uses it for the running total.
+    const axes: uPlot.Axis[] = [
+      {
+        stroke: muted,
+        font,
+        size: 26,
+        gap: 4,
+        grid: { show: true, stroke: grid, width: 1 },
+        ticks: { show: false },
+        border: { show: false },
+        splits: (_self, _axis, min, max) => {
+          const span = max - min;
+          const step = span > 720 ? 360 : span > 240 ? 120 : span > 60 ? 30 : 15;
+          const start = Math.ceil(min / step) * step;
+          const splits: number[] = [];
+          for (let value = start; value <= max + 0.1; value += step) splits.push(value);
+          return splits;
+        },
+        values: (_self, splits) => splits.map((value) => formatMinute(value)),
+      },
+      {
+        stroke: muted,
+        font,
+        size: 48,
+        gap: 6,
+        grid: { show: true, stroke: grid, width: 1 },
+        ticks: { show: false },
+        border: { show: false },
+        splits: runMode === "stage" ? () => stageRows.map((_, index) => index) : undefined,
+        values: (_self, splits) => splits.map((value) => formatY(value)),
+      },
+      {
+        scale: hasSecondAxis ? "y2" : "y",
+        side: 1,
+        stroke: muted,
+        font,
+        size: 48,
+        gap: 6,
+        grid: { show: false, stroke: grid, width: 1 },
+        ticks: { show: false },
+        border: { show: false },
+        values: hasSecondAxis
+          ? (_self, splits) => splits.map((value) => (formatY2 ?? formatY)(value))
+          : () => [],
+      },
+    ];
+
     const options: uPlot.Options = {
       width,
       height,
@@ -239,57 +293,7 @@ export function DayChart({
         y: { range: yRange },
         ...(hasSecondAxis ? { y2: { range: y2Range } } : {}),
       },
-      axes: [
-        {
-          stroke: muted,
-          font,
-          size: 26,
-          gap: 4,
-          grid: { show: true, stroke: grid, width: 1 },
-          ticks: { show: false },
-          border: { show: false },
-          splits: (_self, _axis, min, max) => {
-            const span = max - min;
-            const step = span > 720 ? 360 : span > 240 ? 120 : span > 60 ? 30 : 15;
-            const start = Math.ceil(min / step) * step;
-            const splits: number[] = [];
-            for (let value = start; value <= max + 0.1; value += step) splits.push(value);
-            return splits;
-          },
-          values: (_self, splits) => splits.map((value) => formatMinute(value)),
-        },
-        {
-          stroke: muted,
-          font,
-          size: 48,
-          gap: 6,
-          grid: { show: true, stroke: grid, width: 1 },
-          ticks: { show: false },
-          border: { show: false },
-          splits:
-            runMode === "stage"
-              ? () => stageRows.map((_, index) => index)
-              : undefined,
-          values: (_self, splits) => splits.map((value) => formatY(value)),
-        },
-        ...(hasSecondAxis
-          ? [
-              {
-                scale: "y2",
-                side: 1 as const,
-                stroke: muted,
-                font,
-                size: 48,
-                gap: 6,
-                grid: { show: false, stroke: grid, width: 1 },
-                ticks: { show: false },
-                border: { show: false },
-                values: (_self: uPlot, splits: number[]) =>
-                  splits.map((value) => (formatY2 ?? formatY)(value)),
-              },
-            ]
-          : []),
-      ],
+      axes,
       series: [
         {},
         ...series.map((entry) => ({
@@ -316,8 +320,9 @@ export function DayChart({
       hooks: {
         setCursor: [
           (self) => {
-            if (!onCursor) return;
+            if (!pointerInside.current) return;
             const left = self.cursor.left;
+            const top = self.cursor.top;
             // uPlot also calls this hook when the pointer leaves or while the chart mounts. Keep
             // the last read position then, so a keyboard or screenshot-selected minute survives.
             if (left === null || left === undefined || left < 0) return;
@@ -325,7 +330,11 @@ export function DayChart({
               DAY_MINUTES - 1,
               Math.max(0, Math.round(self.posToVal(left, "x"))),
             );
-            onCursor(minute);
+            setHover({
+              left: self.bbox.left + left,
+              top: self.bbox.top + (top ?? self.bbox.height / 2),
+            });
+            onCursor?.(minute);
           },
         ],
       },
@@ -379,36 +388,69 @@ export function DayChart({
     onCursor(Math.min(DAY_MINUTES - 1, Math.max(0, from + delta)));
   }
 
+  const hoverText =
+    hover && cursorMinute !== null && tooltip ? tooltip(cursorMinute) : null;
+  const tooltipLeft = hover
+    ? Math.max(4, Math.min(hover.left + 12, Math.max(4, width - 196)))
+    : 0;
+  const tooltipTop = hover
+    ? Math.max(4, Math.min(hover.top - 34, Math.max(4, height - 30)))
+    : 0;
+
   return (
     <div className="chart day-chart">
-      <div
-        ref={ref}
-        className="uplot-host day-chart-plot"
-        role="img"
-        aria-label={`${ariaLabel}. Focus and use the left and right arrow keys to move the cursor one minute.`}
-        tabIndex={0}
-        style={{ height }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowLeft") {
+      <div className="day-chart-stage">
+        <div
+          ref={ref}
+          className="uplot-host day-chart-plot"
+          role="img"
+          aria-label={`${ariaLabel}. Focus and use the left and right arrow keys to move the cursor one minute.`}
+          tabIndex={0}
+          style={{ height }}
+          onMouseEnter={() => {
+            pointerInside.current = true;
+          }}
+          onMouseMoveCapture={() => {
+            // Set before uPlot's own mousemove handler runs, so its cursor hook may show the
+            // floating tooltip on the very first move as well as on later ones.
+            pointerInside.current = true;
+          }}
+          onMouseLeave={() => {
+            pointerInside.current = false;
+            setHover(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              stepCursor(-1);
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              stepCursor(1);
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              onCursor?.(0);
+            } else if (event.key === "End") {
+              event.preventDefault();
+              onCursor?.(DAY_MINUTES - 1);
+            }
+          }}
+          onDoubleClick={(event) => {
             event.preventDefault();
-            stepCursor(-1);
-          } else if (event.key === "ArrowRight") {
-            event.preventDefault();
-            stepCursor(1);
-          } else if (event.key === "Home") {
-            event.preventDefault();
-            onCursor?.(0);
-          } else if (event.key === "End") {
-            event.preventDefault();
-            onCursor?.(DAY_MINUTES - 1);
-          }
-        }}
-        onDoubleClick={(event) => {
-          event.preventDefault();
-          onRequestReset?.();
-          plotRef.current?.setScale("x", { min: 0, max: DAY_MINUTES });
-        }}
-      />
+            onRequestReset?.();
+            plotRef.current?.setScale("x", { min: 0, max: DAY_MINUTES });
+          }}
+        />
+        {hoverText !== null && cursorMinute !== null ? (
+          <div
+            className="day-chart-tooltip"
+            style={{ left: tooltipLeft, top: tooltipTop }}
+            aria-hidden="true"
+          >
+            <strong>{formatMinute(cursorMinute)}</strong>
+            <span>{hoverText}</span>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
