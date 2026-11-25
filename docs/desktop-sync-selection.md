@@ -15,7 +15,7 @@ which decisions are deliberate.
 | `music` | on | Music library and upload checks |
 | `files` | on | Sleep detail (TruSleep dictionary), workout GPS routes |
 | `alarms` | off | Watch settings: alarm times |
-| `watchfaces` | off | Watch settings: installed faces and the current one |
+| `watchfaces` | off | Watchfaces screen: installed faces, names and flags; Watch settings count |
 | `apps` | off | Watch settings: installed apps |
 
 `p2p` is deliberately absent. It returns the data dictionary (temperature, HRV, emotion, apnea),

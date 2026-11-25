@@ -21,10 +21,15 @@ CLI reports the failure per sub-read.
 
 ## Watchfaces — `27`
 
+The full byte layouts, the `.hwt` package, the install path and the "can it be read back?" question
+are in [watchfaces.md](watchfaces.md). The read summary:
+
 - `27/01`: parameters `{ maxVersion, width, height, fileType, sort, otherVersions }`.
 - `27/02`: installed faces; request `01` empty and `06 = 3` (overseas non-test).
   Each `82` has `03` fileName, `04` version, `05` type flags, `07` expanded type.
-  Type bits: 0 current, 1 factory, 3 editable, 4 video, 5 photo, 6 trial, 7 kaleidoscope.
+  Type bits of `05`: 0 current, 1 factory, 2 unnamed, 3 editable, 4 video, 5 photo, 6 trial,
+  7 kaleidoscope. `07` is a separate field, not a family flag; see
+  [watchfaces.md](watchfaces.md) for the exact bytes and the install path.
 - `27/06`: display names; request `01 = 1`, `82 { 83 { 04 fileName } … }` → `82 { 83 { 04, 05 } }`.
 
 Names are only requested when faces were listed. Listing watchfaces is not the same as reading

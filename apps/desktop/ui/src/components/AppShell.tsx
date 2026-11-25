@@ -62,6 +62,7 @@ import {
   IconToday,
   IconTrends,
   IconWatch,
+  IconWatchface,
   IconWorkouts,
 } from "./icons";
 import { ConnectionPill } from "./ConnectionPill";
@@ -85,6 +86,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: typeof Ico
     group: "Watch",
     items: [
       { to: "/device", label: "Device", icon: IconWatch },
+      { to: "/watchfaces", label: "Watchfaces", icon: IconWatchface },
       { to: "/music", label: "Music", icon: IconMusic },
       { to: "/settings", label: "Settings", icon: IconSliders },
     ],
@@ -105,6 +107,7 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/sleep/, title: "Sleep" },
   { match: /^\/workouts/, title: "Workouts" },
   { match: /^\/device/, title: "Device" },
+  { match: /^\/watchfaces/, title: "Watchfaces" },
   { match: /^\/music/, title: "Music" },
   { match: /^\/settings/, title: "Watch settings" },
   { match: /^\/app-settings/, title: "App settings" },

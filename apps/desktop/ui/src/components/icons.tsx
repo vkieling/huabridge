@@ -66,6 +66,16 @@ export function IconWatch(props: IconProps) {
   );
 }
 
+export function IconWatchface(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+      <path d="M12 3.5v1M20.5 12h-1M12 20.5v-1M3.5 12h1" />
+    </svg>
+  );
+}
+
 export function IconMusic(props: IconProps) {
   return (
     <svg {...base(props)}>

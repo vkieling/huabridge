@@ -213,6 +213,14 @@ const FACE_FLAGS_CURRENT: u8 = 0x01 | 0x02 | 0x08;
 const FACE_FLAGS_FACTORY: u8 = 0x02;
 /// Factory plus photo.
 const FACE_FLAGS_PHOTO: u8 = 0x02 | 0x20;
+/// Tag `05` bit 0: the face the watch shows.
+const FACE_FLAG_CURRENT: u8 = 0x01;
+/// Tag `05` bit 1: shipped with the watch; phase 3 never deletes it.
+const FACE_FLAG_FACTORY: u8 = 0x02;
+/// `27/03` operation `1`: make the named face current.
+pub const WATCHFACE_OPERATION_ACTIVE: u32 = 1;
+/// `27/03` operation `2`: remove a non-factory face.
+pub const WATCHFACE_OPERATION_DELETE: u32 = 2;
 
 /// What a virtual watch echoes in a successful `25/08` reply.
 ///
@@ -275,6 +283,8 @@ pub struct OtherResponder {
     music_operation_echo: MusicOperationEcho,
     /// A deliberate `25/05` reply fault (see [`MusicPageFault`]).
     music_page_fault: MusicPageFault,
+    /// The installed faces this watch reports and mutates through `27/03`.
+    faces: Vec<Watchface>,
 }
 
 /// In-flight `28` upload state.
@@ -340,6 +350,7 @@ impl OtherResponder {
             music_library: MusicLibraryModel::default(),
             music_operation_echo: MusicOperationEcho::default(),
             music_page_fault: MusicPageFault::default(),
+            faces: watchfaces(),
         }
     }
 
@@ -415,6 +426,16 @@ impl OtherResponder {
     #[must_use]
     pub const fn with_music_page_fault(mut self, fault: MusicPageFault) -> Self {
         self.music_page_fault = fault;
+        self
+    }
+
+    /// Replaces the installed faces `27/02` and `27/06` report and `27/03` mutates.
+    ///
+    /// The default is the 19 synthetic faces; a test can seed a user face (no factory bit) to
+    /// exercise a successful delete, or a different flag mix.
+    #[must_use]
+    pub fn with_watchfaces(mut self, faces: Vec<Watchface>) -> Self {
+        self.faces = faces;
         self
     }
 
@@ -543,7 +564,7 @@ impl Responder for OtherResponder {
         let owned = match request.service {
             0x02 => [0x02, 0x05].contains(&request.command),
             0x08 => [0x03, 0x04].contains(&request.command),
-            0x27 => [0x01, 0x02, 0x06].contains(&request.command),
+            0x27 => [0x01, 0x02, 0x03, 0x06].contains(&request.command),
             0x2a => [0x03, 0x06].contains(&request.command),
             0x25 => [0x04, 0x05, 0x06, 0x08, 0x09, 0x0d].contains(&request.command),
             0x28 => [0x02, 0x03, 0x04, 0x06, 0x07].contains(&request.command),
@@ -576,7 +597,8 @@ impl Responder for OtherResponder {
             (0x08, 0x03) => event_alarms(),
             (0x08, 0x04) => self.smart_alarm(request),
             (0x27, 0x01) => watchface_parameters(),
-            (0x27, 0x02) => installed_watchfaces(),
+            (0x27, 0x02) => self.installed_watchfaces(),
+            (0x27, 0x03) => return Some(vec![self.watchface_operation(request)]),
             (0x27, 0x06) => self.watchface_names(request),
             (0x2a, 0x06) => app_parameters(),
             (0x2a, 0x03) => installed_apps(&self.dataset),
@@ -948,11 +970,62 @@ impl OtherResponder {
         )
     }
 
+    /// `27/02`: the installed faces, including any `27/03` activation or deletion.
+    fn installed_watchfaces(&self) -> Message {
+        installed_watchfaces(&self.faces)
+    }
+
+    /// `27/03`: activate (`1`) or delete (`2`) a face.
+    ///
+    /// A factory face is never deleted by this virtual watch, matching the phase-3 rule that the
+    /// client must not offer it. The reply is the generic `7f` result; Gadgetbridge does not parse
+    /// the operation reply and re-reads `27/02` to see the effect.
+    fn watchface_operation(&mut self, request: &Message) -> Message {
+        let Some(tlv) = request_tlv(request) else {
+            return error_reply(request, RESULT_NO_DATA);
+        };
+        let name = tlv
+            .first(0x01)
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .unwrap_or_default();
+        let version = tlv
+            .first(0x02)
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .unwrap_or_default();
+        let operation = tlv.first(0x03).and_then(be_int).unwrap_or(0);
+        let index = self.faces.iter().position(|face| {
+            face_identity(face) == name && (version.is_empty() || face.version == version)
+        });
+        let Some(index) = index else {
+            return error_reply(request, RESULT_NO_DATA);
+        };
+        match operation {
+            WATCHFACE_OPERATION_ACTIVE => {
+                for (position, face) in self.faces.iter_mut().enumerate() {
+                    if position == index {
+                        face.type_flags |= FACE_FLAG_CURRENT;
+                    } else {
+                        face.type_flags &= !FACE_FLAG_CURRENT;
+                    }
+                }
+                error_reply(request, RESULT_OK)
+            }
+            WATCHFACE_OPERATION_DELETE => {
+                if self.faces[index].type_flags & FACE_FLAG_FACTORY != 0 {
+                    return error_reply(request, RESULT_NO_DATA);
+                }
+                self.faces.remove(index);
+                error_reply(request, RESULT_OK)
+            }
+            _ => error_reply(request, RESULT_NO_DATA),
+        }
+    }
+
     /// `27/06`: display names for the requested file names, or every face when none parsed.
     fn watchface_names(&self, request: &Message) -> Message {
         let requested = request_watchface_names(request);
-        let faces = watchfaces();
-        let entries: Vec<TlvField> = faces
+        let entries: Vec<TlvField> = self
+            .faces
             .iter()
             .filter(|face| requested.is_empty() || requested.contains(&face.file_name))
             .map(|face| {
@@ -1070,9 +1143,9 @@ fn watchface_parameters() -> Message {
     )
 }
 
-/// `27/02`: the 19 installed faces.
-fn installed_watchfaces() -> Message {
-    let entries: Vec<TlvField> = watchfaces()
+/// `27/02`: the installed faces currently in the responder's state.
+fn installed_watchfaces(faces: &[Watchface]) -> Message {
+    let entries: Vec<TlvField> = faces
         .iter()
         .map(|face| {
             container(
@@ -1390,6 +1463,13 @@ fn contact_capacity() -> Message {
         0x02,
         Tlv::encode(&[TlvField::new(0x01, be16(MAX_CONTACTS))]),
     )
+}
+
+/// The name `27/03` uses for a face: its file name without the `.hwt` suffix.
+fn face_identity(face: &Watchface) -> &str {
+    face.file_name
+        .strip_suffix(".hwt")
+        .unwrap_or(&face.file_name)
 }
 
 /// Collects the file names a `27/06` request asks display names for.

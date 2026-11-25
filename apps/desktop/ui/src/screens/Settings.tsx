@@ -49,7 +49,7 @@ export default function Settings() {
                   {group.id === "display" ? (
                     <p className="settings-desc">
                       Current face:{" "}
-                      <strong>{device.data.watchfaces.find((face) => face.current)?.name ?? "not flagged"}</strong>
+                      <strong>{device.data.watchfaces.find((face) => face.active)?.name ?? "not flagged"}</strong>
                     </p>
                   ) : null}
                   {group.id === "apps" ? (
