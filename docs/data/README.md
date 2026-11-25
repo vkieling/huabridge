@@ -129,7 +129,9 @@ and the parsers. Not ported:
 Music upload is implemented separately from `fetch`, behind `Intent::UploadMusic`; its wire
 sequence and its open points are in [music-upload.md](music-upload.md). Music deletion is the
 separate `Intent::MusicManage` write over `25/08`; its layout and the live open points are in
-[other.md](other.md), "Music operations".
+[other.md](other.md), "Music operations". Watchface activation and deletion are the separate
+`Intent::WatchfaceManage` write over `27/03`; the host rules and the live runbook are in
+[watchfaces.md](watchfaces.md), "Phase 3". Installing a `.hwt` is still not ported.
 
 ## Privacy
 

@@ -1151,7 +1151,7 @@ fn region_name(code: u64) -> String {
     }
 }
 
-fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
+pub(crate) fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
     let Some(value) = cached(cache, "watchfaces")? else {
         return Ok(Vec::new());
     };
@@ -1160,12 +1160,20 @@ fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
             area: "watchfaces".to_owned(),
             detail: error.to_string(),
         })?;
-    let names = read.names.unwrap_or_default();
-    Ok(read
-        .faces
-        .into_iter()
+    Ok(watchface_infos(&read))
+}
+
+/// Maps one `27` read to the screen's rows.
+///
+/// The flags come from tag `05`; tag `07` (`expandedType`) is a different field and must not be
+/// read as a family flag (`docs/data/watchfaces.md`). Shared with the manage command so its
+/// post-operation list is built exactly like a cached read.
+pub(crate) fn watchface_infos(read: &WatchfacesRead) -> Vec<WatchfaceInfo> {
+    let names = read.names.clone().unwrap_or_default();
+    read.faces
+        .iter()
         .map(|face| {
-            let file_name = face.file_name.unwrap_or_default();
+            let file_name = face.file_name.clone().unwrap_or_default();
             let name = names.get(&file_name).cloned().unwrap_or_else(|| {
                 if file_name.is_empty() {
                     "Unnamed face".to_owned()
@@ -1173,8 +1181,6 @@ fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
                     file_name.clone()
                 }
             });
-            // Tag `05` is the type byte; tag `07` (`expandedType`) is a different field and
-            // must not be read as a family flag (`docs/data/watchfaces.md`).
             let type_byte = face.r#type.unwrap_or(0);
             let active = type_byte & 0x01 != 0;
             let factory = type_byte & 0x02 != 0;
@@ -1201,7 +1207,7 @@ fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
                 file_name,
                 current: active,
                 active,
-                version: face.version.unwrap_or_default(),
+                version: face.version.clone().unwrap_or_default(),
                 factory,
                 editable,
                 photo,
@@ -1211,7 +1217,7 @@ fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
                 kind,
             }
         })
-        .collect())
+        .collect()
 }
 
 fn apps(cache: &AreaCache) -> CommandResult<Vec<WatchAppInfo>> {

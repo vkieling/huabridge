@@ -1,8 +1,9 @@
 # Alarms, watchfaces, apps, music, contacts, DataSync config
 
-Read requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written. The one
-write in this page is the music delete (`25/08`), a separate intent
-([`Music operations`](#music-operations--2508)).
+Read requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written. The writes in
+this page are the music delete (`25/08`) and the watchface activate/delete (`27/03`), each a
+separate confirmed intent ([`Music operations`](#music-operations--2508),
+[`Watchfaces`](#watchfaces--27)).
 
 ## Alarms — `08`
 
@@ -31,6 +32,11 @@ are in [watchfaces.md](watchfaces.md). The read summary:
   7 kaleidoscope. `07` is a separate field, not a family flag; see
   [watchfaces.md](watchfaces.md) for the exact bytes and the install path.
 - `27/06`: display names; request `01 = 1`, `82 { 83 { 04 fileName } … }` → `82 { 83 { 04, 05 } }`.
+- `27/03`: activate or delete; `01` file name, `02` version, `03` operation (`1` activate,
+  `2` delete). The reply is any TLV, optionally `7f`. Only `Intent::WatchfaceManage` may send it,
+  and only for those two operation bytes; the host then re-reads `27/02` and `27/06`. See
+  [watchfaces.md](watchfaces.md) §1.5 for the host rules (no factory delete, no current-face
+  delete, no activating the active face, no unknown name) and "Phase 3" for the runbook.
 
 Names are only requested when faces were listed. Listing watchfaces is not the same as reading
 the active one; the `current` flag identifies it.

@@ -46,6 +46,8 @@ import type {
   SyncRequest,
   SyncRun,
   TraceEvent,
+  WatchfaceManageRequest,
+  WatchfaceManageResult,
   WorkoutDetail,
   WorkoutSummary,
   YoutubeDownloadProgress,
@@ -142,6 +144,15 @@ export interface DataSource {
    * changed after the last read; this never opens a second connection to re-read the list.
    */
   deleteMusic(request: MusicDeleteRequest): Promise<MusicDeleteResult>;
+  /**
+   * Activates or deletes one installed watchface (`27/03`).
+   *
+   * A real watch needs `request.confirmed`; the simulator does not. The backend re-reads the list
+   * on the same connection and writes it to the watchfaces cache, so a `deviceInfo()` refetch after
+   * the command shows the new state. A watch refusal rejects with its message, which the dialog
+   * shows inline.
+   */
+  manageWatchface(request: WatchfaceManageRequest): Promise<WatchfaceManageResult>;
 
   /* music providers (Pocket Casts) */
   /** Account state and the one-time network consent. Never a token. */

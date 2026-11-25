@@ -65,6 +65,8 @@ import type {
   SyncRun,
   TraceEvent,
   WatchSettingGroup,
+  WatchfaceManageRequest,
+  WatchfaceManageResult,
   HrZone,
   WorkoutDetail,
   WorkoutKind,
@@ -2358,6 +2360,44 @@ export const mockSource: DataSource = {
     return {
       trackIds: [...trackIds],
       playlistIds: [...playlistIds],
+      elapsedMs: 420,
+    };
+  },
+
+  async manageWatchface(request: WatchfaceManageRequest): Promise<WatchfaceManageResult> {
+    await latency();
+    failIfAsked("The watchface change");
+    const target = DEVICE.watchfaces.find((face) => face.fileName === request.fileName);
+    if (target === undefined) {
+      throw new MockDataError(
+        "That face is no longer in the saved watchface list. Use Sync now to read the watch again.",
+      );
+    }
+    if (request.operation === "delete") {
+      if (target.factory) {
+        throw new MockDataError(
+          "That is a factory watchface. This build never deletes a factory face.",
+        );
+      }
+      if (target.active) {
+        throw new MockDataError(
+          "That is the watchface the watch is showing. Switch to another face first.",
+        );
+      }
+      DEVICE.watchfaces = DEVICE.watchfaces.filter((face) => face.fileName !== request.fileName);
+    } else {
+      DEVICE.watchfaces = DEVICE.watchfaces.map((face) => ({
+        ...face,
+        active: face.fileName === request.fileName,
+        current: face.fileName === request.fileName,
+      }));
+    }
+    return {
+      operation: request.operation,
+      fileName: request.fileName,
+      acknowledged: true,
+      activeAfter: DEVICE.watchfaces.find((face) => face.active)?.fileName ?? null,
+      faces: DEVICE.watchfaces.map((face) => ({ ...face })),
       elapsedMs: 420,
     };
   },

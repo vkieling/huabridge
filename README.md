@@ -87,9 +87,10 @@ scripts/build-cli-app.sh
 target/HuaweiFit.app/Contents/MacOS/huawei-fit doctor
 ```
 
-The same binary runs straight from Cargo. Apart from `pair`, every command is read-only; live
-commands must run from the app wrapper because the bundle carries the Bluetooth usage description
-macOS requires:
+The same binary runs straight from Cargo. The read commands never write to the watch; `pair`,
+`music upload`, `music delete` and `watchfaces activate|delete` are the writes and each has its
+own explicit confirmation. Live commands must run from the app wrapper because the bundle carries
+the Bluetooth usage description macOS requires:
 
 ```sh
 cargo run -p huawei-fit -- doctor
@@ -103,6 +104,8 @@ cargo run -p huawei-fit -- pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confir
 cargo run -p huawei-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
 cargo run -p huawei-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
 cargo run -p huawei-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+cargo run -p huawei-fit -- watchfaces activate <file-name-or-display-name> --device AA:BB:CC:DD:EE:FF
+cargo run -p huawei-fit -- watchfaces delete <file-name-or-display-name> --confirm --device AA:BB:CC:DD:EE:FF
 ```
 
 `--sim <scenario>` replaces the watch with the in-process simulator (`docs/sim.md`), so the whole
@@ -142,6 +145,12 @@ each step with the bytes sent and the KB/s rate. Without `--confirm-upload` it r
 cargo run -p huawei-fit -- music upload track.mp3 --title "Track" --artist "Artist" \
   --confirm-upload --device AA:BB:CC:DD:EE:FF
 ```
+
+`watchfaces activate <name|filename>` and `watchfaces delete <name|filename> --confirm` read the
+installed list, apply the host rules (no factory delete, no delete of the active face, no
+activating the active face, no unknown name), send exactly one `27/03` and read the list again;
+nothing is retried. Installing a `.hwt` is not available. The wire layout, host rules and the
+live runbook are in [`docs/data/watchfaces.md`](docs/data/watchfaces.md).
 
 ## Reading data
 

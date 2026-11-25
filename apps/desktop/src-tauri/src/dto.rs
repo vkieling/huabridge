@@ -726,6 +726,44 @@ pub struct WatchfaceInfo {
     pub kind: WatchfaceKind,
 }
 
+/// The two `27/03` operations the Watchfaces screen may send.
+///
+/// Port of `Watchface.WatchfaceOperation.operationActive`/`operationDelete`
+/// (`devices/huawei/packets/Watchface.java`); the user-confirmed `WatchfaceManage` policy intent
+/// is the only path that reaches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WatchfaceOperation {
+    /// Make the face the watch shows.
+    Activate,
+    /// Remove the face from the watch.
+    Delete,
+}
+
+/// What one confirmed watchface activate/delete observed.
+///
+/// The backend re-reads `27/02`/`27/06` on the same connection after the operation and writes the
+/// new list to the watchfaces cache, so `faces` is the list the screen shows without another
+/// connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchfaceManageResult {
+    /// Operation that was sent.
+    pub operation: WatchfaceOperation,
+    /// The watch's file name for the face.
+    pub file_name: String,
+    /// True when the watch answered the operation.
+    pub acknowledged: bool,
+    /// The active face's file name after the re-read, when the watch flagged one.
+    #[specta(optional)]
+    pub active_after: Option<String>,
+    /// The installed faces after the re-read.
+    pub faces: Vec<WatchfaceInfo>,
+    /// Time from the first read to the final re-read.
+    #[specta(type = specta_typescript::Number)]
+    pub elapsed_ms: u32,
+}
+
 /// One installed app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

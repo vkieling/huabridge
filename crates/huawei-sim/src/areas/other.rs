@@ -285,6 +285,8 @@ pub struct OtherResponder {
     music_page_fault: MusicPageFault,
     /// The installed faces this watch reports and mutates through `27/03`.
     faces: Vec<Watchface>,
+    /// Refuse every otherwise-valid `27/03`, to exercise the client's rejection path.
+    watchface_operation_reject: bool,
 }
 
 /// In-flight `28` upload state.
@@ -351,6 +353,7 @@ impl OtherResponder {
             music_operation_echo: MusicOperationEcho::default(),
             music_page_fault: MusicPageFault::default(),
             faces: watchfaces(),
+            watchface_operation_reject: false,
         }
     }
 
@@ -437,6 +440,22 @@ impl OtherResponder {
     pub fn with_watchfaces(mut self, faces: Vec<Watchface>) -> Self {
         self.faces = faces;
         self
+    }
+
+    /// Refuses every `27/03` this virtual watch would otherwise accept.
+    ///
+    /// Models a watch that answers an operation with a non-success `7f`, which the client must
+    /// report without retrying or inventing a new list.
+    #[must_use]
+    pub const fn with_watchface_operation_rejection(mut self, reject: bool) -> Self {
+        self.watchface_operation_reject = reject;
+        self
+    }
+
+    /// The installed faces after any `27/03` this connection applied.
+    #[must_use]
+    pub fn watchfaces(&self) -> &[Watchface] {
+        &self.faces
     }
 
     /// Pushes the engine appends to the `1a/05` reply's batch.
@@ -993,12 +1012,18 @@ impl OtherResponder {
             .and_then(|value| std::str::from_utf8(value).ok())
             .unwrap_or_default();
         let operation = tlv.first(0x03).and_then(be_int).unwrap_or(0);
+        // A host may send the listed file name unchanged (`face002.hwt`) or Gadgetbridge's
+        // extensionless identity (`face002`); the virtual watch stored the listed name.
         let index = self.faces.iter().position(|face| {
-            face_identity(face) == name && (version.is_empty() || face.version == version)
+            (name == face.file_name || face_identity(face) == name)
+                && (version.is_empty() || face.version == version)
         });
         let Some(index) = index else {
             return error_reply(request, RESULT_NO_DATA);
         };
+        if self.watchface_operation_reject {
+            return error_reply(request, RESULT_NO_DATA);
+        }
         match operation {
             WATCHFACE_OPERATION_ACTIVE => {
                 for (position, face) in self.faces.iter_mut().enumerate() {

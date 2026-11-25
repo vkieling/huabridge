@@ -124,7 +124,7 @@ sequence. Both are ports of `HuaweiProtocol.swift`.
 ### Command policy (`huawei-proto::policy`)
 
 ```rust
-pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage }
+pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage, WatchfaceManage }
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
@@ -141,6 +141,8 @@ impl Experiment {
 pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool;
 pub fn is_allowed_with(intent: Intent, service: u8, command: u8, direction: Direction,
                        experiment: Experiment) -> bool;
+pub fn is_allowed_watchface_operation(intent: Intent, operation: u8) -> bool;
+pub const WATCHFACE_OPERATIONS: [u8; 2];
 pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3];
 ```
 
@@ -152,14 +154,17 @@ are refused for every intent. `UploadMusic` allows exactly the
 `28/02`–`28/08` music file transfer and the `25/09` metadata exchange
 (`docs/data/music-upload.md`); `MusicManage` allows exactly `25/08` in both directions and
 nothing else (`docs/data/other.md`, "Music operations"), and is offered only when the watch
-advertises `25/04`, like Gadgetbridge's music-management screen. It cannot read, upload or touch
-another service. Both write intents never bind (no stored credential means `CredentialRequired`),
-and no `Fetch` intent can send their commands. `Diagnose` allows nothing because it never opens
-RFCOMM. Every outgoing command in the session and the CLI passes through `is_allowed` before it
-reaches the transport.
+advertises `25/04`, like Gadgetbridge's music-management screen. `WatchfaceManage` allows the
+`27/01`, `27/02` and `27/06` reads plus `27/03` in both directions, and only for operation `1`
+(activate) or `2` (delete) through `is_allowed_watchface_operation`
+(`docs/data/watchfaces.md` §1.5); the `28` upload and `27/05` stay out. None of the write intents
+can read, upload or touch another service. All write intents never bind (no stored credential
+means `CredentialRequired`), and no `Fetch` intent can send their commands. `Diagnose` allows
+nothing because it never opens RFCOMM. Every outgoing command in the session and the CLI passes
+through `is_allowed` before it reaches the transport.
 
-Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`) carries the `1a/05`
-account submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
+Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`, `WatchfaceManage`)
+carries the `1a/05` account submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
 on every connection, and its absence was the Fit 4's ~26 s connection cut
 (`docs/data/fit4-observed.md` quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for
 diagnostics without changing the policy.

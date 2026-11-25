@@ -321,8 +321,8 @@ export default function Music() {
     <div className="section">
       <div className="notice notice-warning" role="status">
         <div>
-          A sync or a music delete is running and owns the watch's connection. Uploads wait until it
-          finishes.
+          A sync or another watch operation is running and owns the watch's connection. Uploads
+          wait until it finishes.
         </div>
       </div>
     </div>

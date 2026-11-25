@@ -127,6 +127,16 @@ pub enum Intent {
     /// sent by `MusicManagerActivity.deletePlaylistFromDevice` and `deleteMusicFromDevice`). It
     /// never sends a read or another write; see `docs/data/other.md`, "Music operations".
     MusicManage,
+    /// Authenticate with a stored credential and activate or delete one installed watchface
+    /// (`watchfaces activate|delete`).
+    ///
+    /// Its rows are the `27/01`, `27/02` and `27/06` reads (the current list and its names, before
+    /// and after the operation) plus `27/03` in both directions. `27/03` is allowed only for this
+    /// intent, and only with an operation value [`WATCHFACE_OPERATIONS`] names
+    /// (`Watchface.WatchfaceOperation.operationActive`/`operationDelete`); every other intent and
+    /// value is refused. The `28` upload and `27/05` confirmation stay out. See
+    /// `docs/data/watchfaces.md` §1.5 and "Phase 3".
+    WatchfaceManage,
 }
 
 /// Watch-initiated pushes Gadgetbridge routes to `AsynchronousResponse` and which this host
@@ -386,6 +396,84 @@ const MUSIC_MANAGE: &[PolicyRow] = &[
     ),
 ];
 
+/// The only `27/03` operation values this build can send.
+///
+/// `Watchface.WatchfaceOperation.operationActive` is `1` and `operationDelete` is `2`
+/// (`devices/huawei/packets/Watchface.java`). The intent row alone cannot inspect the payload, so
+/// [`is_allowed_watchface_operation`] is called by the session immediately before it builds the
+/// request; any other value is refused.
+pub const WATCHFACE_OPERATIONS: [u8; 2] = [1, 2];
+
+/// Whether `intent` may send `27/03` with `operation`.
+///
+/// Only [`Intent::WatchfaceManage`] may, and only for `activate` (`1`) or `delete` (`2`). This is
+/// the operation-level half of the watchface-write gate: `is_allowed` opens `27/03` for the manage
+/// intent, and this function refuses an arbitrary operation byte inside it. A read, sync, fetch,
+/// pair, music upload or music delete intent never reaches it.
+#[must_use]
+pub fn is_allowed_watchface_operation(intent: Intent, operation: u8) -> bool {
+    intent == Intent::WatchfaceManage && WATCHFACE_OPERATIONS.contains(&operation)
+}
+
+/// Watchface activate/delete over `27/03`, plus the reads needed before and after it.
+///
+/// Sources: `~/code/Gadgetbridge/.../devices/huawei/packets/Watchface.java`
+/// (`WatchfaceOperation`), `service/devices/huawei/requests/SendWatchfaceOperation.java` and
+/// `HuaweiWatchfaceManager.setWatchface`/`deleteWatchface` (both re-read `27/02` afterwards). The
+/// reads are the same `27/01`/`27/02`/`27/06` rows as [`area_rows`]'s `WATCHFACES`, repeated here
+/// so this intent stands on its own; the layout is in `docs/data/watchfaces.md` §1. No `28` upload
+/// row and no `27/05` confirmation: a plain activate/delete does not use either.
+const WATCHFACE_MANAGE: &[PolicyRow] = &[
+    row(
+        0x27,
+        0x01,
+        HOST,
+        "docs/data/watchfaces.md 1.1 parameters before/after a manage",
+    ),
+    row(
+        0x27,
+        0x02,
+        HOST,
+        "docs/data/watchfaces.md 1.2 installed faces before/after a manage",
+    ),
+    row(
+        0x27,
+        0x06,
+        HOST,
+        "docs/data/watchfaces.md 1.4 display names before/after a manage",
+    ),
+    row(
+        0x27,
+        0x03,
+        HOST,
+        "docs/data/watchfaces.md 1.5 activate/delete (WatchfaceOperation)",
+    ),
+    row(
+        0x27,
+        0x01,
+        WATCH,
+        "docs/data/watchfaces.md 1.1 parameters reply",
+    ),
+    row(
+        0x27,
+        0x02,
+        WATCH,
+        "docs/data/watchfaces.md 1.2 installed faces reply",
+    ),
+    row(
+        0x27,
+        0x06,
+        WATCH,
+        "docs/data/watchfaces.md 1.4 display names reply",
+    ),
+    row(
+        0x27,
+        0x03,
+        WATCH,
+        "docs/data/watchfaces.md 1.5 operation reply",
+    ),
+];
+
 /// Commands that are never sent, with the reason shown to callers.
 /// Sources: `docs/data/README.md` ("Not ported"), Gadgetbridge request classes, and
 /// `AGENTS.md` live-watch rules.
@@ -435,11 +523,6 @@ pub const DENIED: &[(u8, u8, &str)] = &[
         0x25,
         0x01,
         "music playback control (MusicControl.MusicStatusRequest)",
-    ),
-    (
-        0x27,
-        0x03,
-        "watchface install/upload (Watchface.InstallRequest)",
     ),
     (0x2a, 0x02, "app install/upload (App.InstallRequest)"),
     (
@@ -1275,6 +1358,13 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(MUSIC_MANAGE);
             push(PUSHES);
         }
+        Intent::WatchfaceManage => {
+            push(AUTH_RECONNECT);
+            push(CAPABILITIES);
+            push(ACCOUNT);
+            push(WATCHFACE_MANAGE);
+            push(PUSHES);
+        }
     }
 
     rows.into_iter()
@@ -1305,7 +1395,6 @@ mod tests {
         (0x09, 0x02), // OTA upload
         (0x19, 0x01), // live measurement
         (0x25, 0x01), // music playback
-        (0x27, 0x03), // watchface upload
         (0x2a, 0x02), // app upload
         (0x2c, 0x02), // file upload
         (0x1a, 0x01), // account switch
@@ -1319,6 +1408,7 @@ mod tests {
             Intent::Pair,
             Intent::UploadMusic,
             Intent::MusicManage,
+            Intent::WatchfaceManage,
         ];
         intents.extend(Area::ALL.into_iter().map(Intent::Fetch));
         intents
@@ -1653,11 +1743,11 @@ mod tests {
 
     #[test]
     fn fetch_and_upload_submit_the_account_but_never_bind_or_switch_it() {
-        for intent in Area::ALL
-            .into_iter()
-            .map(Intent::Fetch)
-            .chain([Intent::UploadMusic, Intent::MusicManage])
-        {
+        for intent in Area::ALL.into_iter().map(Intent::Fetch).chain([
+            Intent::UploadMusic,
+            Intent::MusicManage,
+            Intent::WatchfaceManage,
+        ]) {
             assert!(
                 is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
                 "{intent:?} must submit the account"
@@ -1916,12 +2006,110 @@ mod tests {
     }
 
     #[test]
+    fn watchface_manage_allows_only_27_03_and_the_reads_it_needs() {
+        let manage = Intent::WatchfaceManage;
+        // The operation and the list reads it brackets, both directions.
+        for (service, command) in [(0x27, 0x01), (0x27, 0x02), (0x27, 0x03), (0x27, 0x06)] {
+            assert!(
+                is_allowed(manage, service, command, Direction::HostToWatch),
+                "watchface manage should send {service:02x}/{command:02x}"
+            );
+            assert!(
+                is_allowed(manage, service, command, Direction::WatchToHost),
+                "watchface manage should accept {service:02x}/{command:02x}"
+            );
+        }
+        assert!(is_allowed(manage, 0x1a, 0x05, Direction::HostToWatch));
+
+        // No `28` upload, no `27/05` confirmation, no app, music or playback command.
+        for (service, command) in [
+            (0x27, 0x04),
+            (0x27, 0x05),
+            (0x28, 0x02),
+            (0x28, 0x06),
+            (0x2a, 0x02),
+            (0x25, 0x08),
+            (0x25, 0x01),
+        ] {
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(manage, service, command, direction),
+                    "watchface manage must not use {service:02x}/{command:02x}"
+                );
+            }
+        }
+
+        // Every other intent, reads included, refuses the operation in both directions.
+        for intent in every_intent() {
+            if intent == Intent::WatchfaceManage {
+                continue;
+            }
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(intent, 0x27, 0x03, direction),
+                    "intent {intent:?} must not use 27/03"
+                );
+            }
+        }
+        // It is no longer on the deny-list: the manage intent alone opens it, and the
+        // operation-level gate below narrows the bytes inside that intent.
+        assert_eq!(deny_reason(0x27, 0x03), None);
+        assert!(!is_allowed(
+            Intent::Fetch(Area::Watchfaces),
+            0x27,
+            0x03,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::UploadMusic,
+            0x27,
+            0x03,
+            Direction::HostToWatch
+        ));
+        assert!(!is_allowed(
+            Intent::MusicManage,
+            0x27,
+            0x03,
+            Direction::HostToWatch
+        ));
+    }
+
+    #[test]
+    fn watchface_operations_allow_only_activate_and_delete_in_the_manage_intent() {
+        assert_eq!(WATCHFACE_OPERATIONS, [1, 2]);
+        for operation in WATCHFACE_OPERATIONS {
+            assert!(is_allowed_watchface_operation(
+                Intent::WatchfaceManage,
+                operation
+            ));
+        }
+        for operation in [0, 3, 4, 0x7f, 0xff] {
+            assert!(
+                !is_allowed_watchface_operation(Intent::WatchfaceManage, operation),
+                "{operation} is not an operation Gadgetbridge defines"
+            );
+        }
+        for intent in every_intent() {
+            if intent == Intent::WatchfaceManage {
+                continue;
+            }
+            for operation in WATCHFACE_OPERATIONS {
+                assert!(
+                    !is_allowed_watchface_operation(intent, operation),
+                    "intent {intent:?} must not send a watchface operation"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ignorable_pushes_are_allowed_in_every_connecting_intent() {
         for intent in [
             Intent::Probe,
             Intent::Pair,
             Intent::UploadMusic,
             Intent::MusicManage,
+            Intent::WatchfaceManage,
         ]
         .into_iter()
         .chain(Area::ALL.into_iter().map(Intent::Fetch))
@@ -2250,7 +2438,11 @@ mod tests {
                 is_allowed_with(intent, 0x1a, 0x05, Direction::HostToWatch, all),
                 matches!(
                     intent,
-                    Intent::Pair | Intent::UploadMusic | Intent::MusicManage | Intent::Fetch(_)
+                    Intent::Pair
+                        | Intent::UploadMusic
+                        | Intent::MusicManage
+                        | Intent::WatchfaceManage
+                        | Intent::Fetch(_)
                 ),
                 "intent {intent:?} changed the account submission with every experiment on"
             );
