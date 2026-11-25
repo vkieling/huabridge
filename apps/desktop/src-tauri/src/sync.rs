@@ -16,7 +16,7 @@ use chrono::Utc;
 use huawei_proto::policy::Area;
 use huawei_session::fetch::{
     AreaOutcome, AreaStatus, FetchEvent, FetchOptions, FetchProgressSink, FetchReport, FetchWindow,
-    fetch_areas,
+    SYNC_TIMING_TARGET, fetch_areas, sync_timing_enabled,
 };
 use huawei_store::records::SyncOutcome;
 use huawei_transport::Discovery as _;
@@ -241,10 +241,12 @@ pub async fn start_sync(
 
     let mut opener = WatchOpener::new(setup);
     let mut cancel = cancel;
+    let fetch_started = Instant::now();
     let fetched = tokio::select! {
         report = fetch_areas(&mut opener, &areas, &options, &mut sink) => Some(report),
         _ = &mut cancel => None,
     };
+    let fetch_elapsed = fetch_started.elapsed();
     for line in opener.take_traces() {
         trace.connect_trace(line.area.name(), &line.event);
     }
@@ -263,17 +265,26 @@ pub async fn start_sync(
         // Huawei-Health hint; only a stopped run stores that hint as its note.
         unreachable = !report.unreachable_areas.is_empty();
         stopped_unreachable = report.stopped.is_some();
+        let store_started = Instant::now();
+        let mut stored_records = 0_i64;
+        let mut stored_areas = 0_u32;
         match persist_report_to_store(&state, &database, &address, &report, finished.timestamp()) {
-            Ok((records, areas_written)) => trace.event(
-                "store",
-                format!("stored {records} records from {areas_written} areas"),
-            ),
+            Ok((records, areas_written)) => {
+                stored_records = records;
+                stored_areas = areas_written;
+                trace.event(
+                    "store",
+                    format!("stored {records} records from {areas_written} areas"),
+                );
+            }
             Err(error) => {
                 persistence_failed = true;
                 note = Some(format!("The store rejected the read: {error}"));
                 trace.event("store", "the store rejected the read");
             }
         }
+        let store_elapsed = store_started.elapsed();
+        let rows_started = Instant::now();
         for (name, outcome) in &report.results {
             if let Some(area) = Area::from_name(name) {
                 // `FetchOptions::capture_capabilities` adds a capability document taken from the
@@ -310,6 +321,18 @@ pub async fn start_sync(
                     message.as_deref(),
                 );
             }
+        }
+        let rows_elapsed = rows_started.elapsed();
+        if sync_timing_enabled() {
+            let line = persist_timing_line(
+                !persistence_failed,
+                stored_records,
+                stored_areas,
+                store_elapsed,
+                rows_elapsed,
+                fetch_elapsed,
+            );
+            tracing::debug!(target: SYNC_TIMING_TARGET, "{line}");
         }
         if note.is_none() {
             note = report.results.values().find_map(|outcome| match outcome {
@@ -622,6 +645,29 @@ fn document_records(value: &serde_json::Value) -> i64 {
     } else {
         records
     }
+}
+
+/// The opt-in persistence timing line: durations, counts and no device address.
+///
+/// `store` is the report write (area documents, rows and raw files);
+/// `rows` is the per-area `sync_runs` loop; `fetch_ms` is the monotonic span around the
+/// `fetch_areas` call. It is emitted only when `HUAWEI_FIT_SYNC_TIMING=1`.
+fn persist_timing_line(
+    ok: bool,
+    records: i64,
+    areas: u32,
+    store: Duration,
+    rows: Duration,
+    fetch: Duration,
+) -> String {
+    format!(
+        "sync timing persist outcome={} records={records} areas={areas} store_ms={:.1} \
+         rows_ms={:.1} fetch_ms={:.1}",
+        if ok { "ok" } else { "error" },
+        store.as_secs_f64() * 1_000.0,
+        rows.as_secs_f64() * 1_000.0,
+        fetch.as_secs_f64() * 1_000.0,
+    )
 }
 
 fn persist_report_to_store(
@@ -1176,6 +1222,29 @@ mod tests {
                 .iter()
                 .all(|area| area.state != AreaState::Running && area.state != AreaState::Pending),
             "no area is still marked as running after the cancel"
+        );
+    }
+
+    #[test]
+    fn the_persist_timing_line_keeps_addresses_and_health_values_out() {
+        let line = persist_timing_line(
+            true,
+            7,
+            5,
+            Duration::from_millis(12),
+            Duration::from_millis(3),
+            Duration::from_millis(4_200),
+        );
+        assert_eq!(
+            line,
+            "sync timing persist outcome=ok records=7 areas=5 store_ms=12.0 rows_ms=3.0 fetch_ms=4200.0"
+        );
+        // The line is built from counts and durations only: no address and no message text.
+        assert!(!line.contains("AA:BB"));
+        assert!(!line.contains("timed out"));
+        assert!(
+            persist_timing_line(false, 0, 0, Duration::ZERO, Duration::ZERO, Duration::ZERO)
+                .contains("outcome=error")
         );
     }
 

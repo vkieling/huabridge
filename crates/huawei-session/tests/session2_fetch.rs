@@ -34,7 +34,8 @@ use huawei_session::credentials::{
 };
 use huawei_session::fetch::{
     AreaOutcome, AreaStatus, FETCH_ORDER, FetchEvent, FetchOptions, FetchReport, FetchStop,
-    FetchWindow, SessionOpener, UNREACHABLE_AREA_SKIP, fetch_all, fetch_areas,
+    FetchWindow, SessionOpener, SyncTiming, TimingOutcome, UNREACHABLE_AREA_SKIP, fetch_all,
+    fetch_areas, fetch_areas_with_timing,
 };
 use huawei_session::music_upload::{read_upload_capabilities, upload_problem};
 use huawei_sim::areas::RESULT_NO_DATA;
@@ -2700,6 +2701,193 @@ async fn a_stale_prior_page_alone_fails_closed() {
         matches!(error, AreaError::Channel(ChannelError::Timeout)),
         "expected a timeout, got {error:?}"
     );
+}
+
+#[tokio::test]
+async fn sync_timing_records_areas_files_subreads_and_bytes() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let mut progress = Vec::new();
+    let mut timing = SyncTiming::new(true);
+    let report = fetch_areas_with_timing(
+        &mut opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut progress,
+        &mut timing,
+    )
+    .await;
+
+    // The report and the wire behaviour are unchanged: only the recorder saw the timings.
+    assert_eq!(report.results.len(), Area::ALL.len());
+    assert_eq!(timing.areas().len(), Area::ALL.len());
+    assert_no_violations(&opener);
+    for area in timing.areas() {
+        assert!(
+            area.connections > 0,
+            "{:?} opened no connection: {area:?}",
+            area.area
+        );
+    }
+
+    let files = timing
+        .areas()
+        .iter()
+        .find(|area| area.area == Area::Files)
+        .expect("a files timing record");
+    assert_eq!(files.outcome, TimingOutcome::Ok);
+    let files = files.files.as_ref().expect("files timing detail");
+    assert!(files.total_bytes() > 0, "no file bytes were counted");
+    assert!(files.total_files() > 0, "no files were counted");
+    assert!(
+        files
+            .subreads
+            .iter()
+            .any(|entry| entry.subread == "sleep" && entry.bytes > 0),
+        "the dictionary sleep transfer is not timed: {files:?}"
+    );
+    assert!(
+        files.subreads.iter().any(|entry| entry.subread == "stress"),
+        "the stress sub-read is not timed: {files:?}"
+    );
+    assert!(
+        files
+            .subreads
+            .iter()
+            .any(|entry| entry.subread == "workoutFiles" && entry.bytes > 0),
+        "the workout files are not timed: {files:?}"
+    );
+    assert!(
+        files
+            .transfers
+            .iter()
+            .any(|entry| entry.kind == "gps" && entry.bytes > 0),
+        "GPS bytes are not split from the workout files total: {files:?}"
+    );
+
+    let summary = timing.summary();
+    assert!(summary.contains("sync timing run"), "{summary}");
+    assert!(summary.contains("files_bytes="), "{summary}");
+    // The summary must not carry a file name, workout number, address or health value.
+    assert!(!summary.contains(".bin"), "{summary}");
+    assert!(!summary.contains("AA:BB"), "{summary}");
+    assert!(!summary.contains("workout"), "{summary}");
+}
+
+#[tokio::test]
+async fn sync_timing_does_not_change_the_read_order_or_the_report() {
+    let mut baseline_opener = SimOpener::new(Scenario::Default);
+    let mut baseline_progress = Vec::new();
+    let baseline = fetch_areas(
+        &mut baseline_opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut baseline_progress,
+    )
+    .await;
+
+    let mut timed_opener = SimOpener::new(Scenario::Default);
+    let mut timed_progress = Vec::new();
+    let mut timing = SyncTiming::new(true);
+    let timed = fetch_areas_with_timing(
+        &mut timed_opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut timed_progress,
+        &mut timing,
+    )
+    .await;
+
+    // Instrumentation off versus on: the same documents, raw bytes, progress lines, area order
+    // and every command the watch served.
+    assert_eq!(baseline.results, timed.results);
+    assert_eq!(raw_files(&baseline), raw_files(&timed));
+    assert_eq!(baseline_progress, timed_progress);
+    assert_eq!(baseline_opener.opened, timed_opener.opened);
+    let baseline_commands: Vec<Vec<(u8, u8)>> = baseline_opener
+        .handles
+        .iter()
+        .map(|handle| handle.served_commands())
+        .collect();
+    let timed_commands: Vec<Vec<(u8, u8)>> = timed_opener
+        .handles
+        .iter()
+        .map(|handle| handle.served_commands())
+        .collect();
+    assert_eq!(baseline_commands, timed_commands);
+    assert_no_violations(&baseline_opener);
+    assert_no_violations(&timed_opener);
+}
+
+#[tokio::test]
+async fn a_disabled_sync_timing_recorder_keeps_no_records() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let mut progress = Vec::new();
+    let mut timing = SyncTiming::new(false);
+    let report = fetch_areas_with_timing(
+        &mut opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut progress,
+        &mut timing,
+    )
+    .await;
+
+    assert_eq!(report.results.len(), Area::ALL.len());
+    assert!(timing.areas().is_empty());
+    assert_no_violations(&opener);
+}
+
+/// Sanitized simulator benchmark: prints the area, Files sub-read and run lines.
+///
+/// Ignored so the normal suite does not print; run with
+/// `cargo test -p huawei-session --test session2_fetch sync_timing_benchmark -- --ignored --nocapture`.
+/// The numbers are in-process simulator times, not Bluetooth throughput.
+#[tokio::test]
+#[ignore = "sanitized benchmark: prints timing lines for the simulator"]
+#[allow(clippy::print_stdout)]
+async fn sync_timing_benchmark() {
+    let mut opener = SimOpener::new(Scenario::Default);
+    let mut progress = Vec::new();
+    let mut timing = SyncTiming::new(true);
+    let _ = fetch_areas_with_timing(
+        &mut opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut progress,
+        &mut timing,
+    )
+    .await;
+
+    for area in timing.areas() {
+        println!("{}", area.summary());
+        if let Some(files) = &area.files {
+            for subread in &files.subreads {
+                println!(
+                    "sync timing file area=files subread={} outcome={} elapsed_ms={:.1} \
+                     wait_ms={:.1} files={} bytes={}",
+                    subread.subread,
+                    subread.outcome,
+                    subread.elapsed.as_secs_f64() * 1_000.0,
+                    subread.wait.as_secs_f64() * 1_000.0,
+                    subread.files,
+                    subread.bytes,
+                );
+            }
+            for transfer in &files.transfers {
+                println!(
+                    "sync timing transfer area=files kind={} outcome={} elapsed_ms={:.1} \
+                     wait_ms={:.1} files={} bytes={}",
+                    transfer.kind,
+                    transfer.outcome,
+                    transfer.elapsed.as_secs_f64() * 1_000.0,
+                    transfer.wait.as_secs_f64() * 1_000.0,
+                    transfer.files,
+                    transfer.bytes,
+                );
+            }
+        }
+    }
+    println!("{}", timing.summary());
 }
 
 #[tokio::test]

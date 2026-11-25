@@ -573,6 +573,126 @@ fn fetch_files_stores_the_raw_downloads_below_raw() {
 }
 
 #[test]
+fn sync_timing_is_opt_in_and_visible_without_the_wire_trace() {
+    let timed_home = TempHome::new("sync-timing-on");
+    timed_home.seed_credential();
+    let timed = command(&timed_home)
+        .env("HUAWEI_FIT_SYNC_TIMING", "1")
+        .env_remove("HUAWEI_FIT_TRACE")
+        .env_remove("HUAWEI_FIT_UPLOAD_TIMING")
+        .args([
+            "fetch",
+            "files",
+            "--sim",
+            "default",
+            "--since",
+            "30d",
+            "--out",
+            timed_home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch with sync timing");
+    assert!(timed.status.success(), "{timed:?}");
+    let stderr = String::from_utf8_lossy(&timed.stderr);
+    assert!(
+        stderr.contains("sync timing area=files"),
+        "missing per-area timing: {stderr}"
+    );
+    assert!(
+        stderr.contains("sync timing file area=files subread=sleep"),
+        "missing Files sub-read timing: {stderr}"
+    );
+    assert!(
+        stderr.contains("sync timing run wall_ms="),
+        "missing run timing: {stderr}"
+    );
+    // Timing-only must not install the wire trace or the provider trace.
+    assert!(
+        !stderr.contains("huawei frame"),
+        "sync timing must not print per-frame trace: {stderr}"
+    );
+    assert!(
+        !stderr.contains("connect stage"),
+        "sync timing must not print the connect trace: {stderr}"
+    );
+    assert!(
+        !stderr.contains("upload timing "),
+        "sync timing must not enable upload timing: {stderr}"
+    );
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
+
+    // The same command without the switch stays quiet.
+    let plain_home = TempHome::new("sync-timing-off");
+    plain_home.seed_credential();
+    let plain = command(&plain_home)
+        .env_remove("HUAWEI_FIT_SYNC_TIMING")
+        .env_remove("HUAWEI_FIT_TRACE")
+        .env_remove("HUAWEI_FIT_UPLOAD_TIMING")
+        .args([
+            "fetch",
+            "files",
+            "--sim",
+            "default",
+            "--since",
+            "30d",
+            "--out",
+            plain_home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch without sync timing");
+    assert!(plain.status.success(), "{plain:?}");
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        !plain_stderr.contains("sync timing "),
+        "sync timing must be opt-in: {plain_stderr}"
+    );
+    assert!(
+        !plain_stderr.contains("huawei frame"),
+        "a normal run stays quiet: {plain_stderr}"
+    );
+}
+
+#[test]
+fn sync_timing_and_the_wire_trace_can_be_combined() {
+    let home = TempHome::new("sync-timing-trace");
+    home.seed_credential();
+    let output = command(&home)
+        .env("HUAWEI_FIT_SYNC_TIMING", "1")
+        .env("HUAWEI_FIT_TRACE", "1")
+        .args([
+            "fetch",
+            "files",
+            "--sim",
+            "default",
+            "--since",
+            "30d",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run fetch with sync timing and trace");
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("sync timing area=files"),
+        "the added switch must keep the timing line: {stderr}"
+    );
+    assert!(
+        stderr.contains("huawei frame"),
+        "sync timing must not disable the wire trace: {stderr}"
+    );
+    assert!(
+        stderr.contains("payload_len"),
+        "the wire trace keeps its fields: {stderr}"
+    );
+    assert!(
+        !stderr.contains("upload timing "),
+        "the sync switch does not turn on upload timing: {stderr}"
+    );
+}
+
+#[test]
 fn sim_files_serves_one_runs_raw_files_instead_of_the_generated_ones() {
     let home = TempHome::new("sim-files");
     home.seed_credential();

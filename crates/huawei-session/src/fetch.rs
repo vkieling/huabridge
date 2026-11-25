@@ -30,7 +30,7 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,32 @@ use crate::connect::{AuthenticatedSession, ConnectError, SessionIntent};
 
 /// Default cap on indexed records (`--max-records`), from `HuaweiFetchOptions.maxRecords`.
 pub const DEFAULT_MAX_RECORDS: usize = 2_000;
+
+/// Environment variable that turns on the opt-in sync timing summary.
+///
+/// Diagnostic only: read once per run and only the literal value `1` turns it on. It changes no
+/// command, window, deadline, pause, retry or byte; it only records durations, counts and byte
+/// sizes for the per-area and Files sub-read lines.
+pub const SYNC_TIMING_ENV: &str = "HUAWEI_FIT_SYNC_TIMING";
+
+/// Dedicated tracing target for the sync timing summary.
+///
+/// Kept separate from `huawei_proto::trace` so a timing-only run does not enable the per-frame
+/// wire output whose cost it measures. A front end installs it with
+/// `huawei_sync_timing=debug` when [`sync_timing_enabled`] is true.
+pub const SYNC_TIMING_TARGET: &str = "huawei_sync_timing";
+
+/// True when the timing environment value is the literal `1`.
+#[must_use]
+pub fn sync_timing_requested(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| value.trim() == "1")
+}
+
+/// Reads [`SYNC_TIMING_ENV`] once for one run.
+#[must_use]
+pub fn sync_timing_enabled() -> bool {
+    sync_timing_requested(std::env::var(SYNC_TIMING_ENV).ok().as_deref())
+}
 
 /// Per-connection time budget kept for diagnostics; live runs no longer set it.
 ///
@@ -405,6 +431,239 @@ impl FetchReport {
     }
 }
 
+/// How one timed area ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimingOutcome {
+    /// The area was read.
+    Ok,
+    /// A capability gate or the caller left it unread.
+    Skipped,
+    /// The area failed after its link opened.
+    Error,
+    /// The area's link never opened.
+    Unreachable,
+}
+
+impl TimingOutcome {
+    /// The label the summary prints.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Skipped => "skipped",
+            Self::Error => "error",
+            Self::Unreachable => "unreachable",
+        }
+    }
+}
+
+/// One area's timing, collected only for the opt-in summary.
+///
+/// `open` is everything [`SessionOpener::open`] does: the link, authentication, capability
+/// discovery and the account submission. `read` is the area reader itself. `pause` is the
+/// intentional host pause before the area and before a reconnect, not watch time. The three
+/// buckets are disjoint (`total = open + read + pause`). The Files area also carries its sub-read
+/// and transfer ledger; those lines are a breakdown inside `read`, not another bucket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaTiming {
+    /// The area this record belongs to.
+    pub area: Area,
+    /// How it ended.
+    pub outcome: TimingOutcome,
+    /// Connections opened for the area, including resumed attempts.
+    pub connections: u32,
+    /// Link open plus authentication and capability discovery.
+    pub open: Duration,
+    /// Area reader time across those connections.
+    pub read: Duration,
+    /// Host pause before the area and before each reconnect. Disjoint from `open` and `read`.
+    pub pause: Duration,
+    /// Files sub-reads and GPS/PDR transfers, for [`Area::Files`] only.
+    pub files: Option<areas::files::FilesTiming>,
+}
+
+impl AreaTiming {
+    /// A fresh record for `area` with the pause that preceded it.
+    fn new(area: Area, pause: Duration) -> Self {
+        Self {
+            area,
+            outcome: TimingOutcome::Error,
+            connections: 0,
+            open: Duration::ZERO,
+            read: Duration::ZERO,
+            pause,
+            files: None,
+        }
+    }
+
+    /// The one-line, privacy-safe summary for this area.
+    ///
+    /// Only the area label, outcome, counts and durations are printed. No address, account id,
+    /// file name, workout number or health value can appear here.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let total = self.open + self.read + self.pause;
+        let files = self.files.as_ref().map_or_else(String::new, |files| {
+            format!(
+                " files={} files_bytes={} subreads={}",
+                files.total_files(),
+                files.total_bytes(),
+                files.subreads.len()
+            )
+        });
+        format!(
+            "sync timing area={} outcome={} connections={} open_ms={:.1} read_ms={:.1} \
+             pause_ms={:.1} total_ms={:.1}{files}",
+            self.area.name(),
+            self.outcome.as_str(),
+            self.connections,
+            self.open.as_secs_f64() * 1_000.0,
+            self.read.as_secs_f64() * 1_000.0,
+            self.pause.as_secs_f64() * 1_000.0,
+            total.as_secs_f64() * 1_000.0,
+        )
+    }
+}
+
+/// The timing records of one fetch run, opt-in through [`SYNC_TIMING_ENV`].
+///
+/// A disabled recorder stores no area records and emits nothing; the area loop still takes a few
+/// monotonic timestamps, but no line is formatted and no report is kept. The recorder is also the
+/// test seam: [`fetch_areas_with_timing`] fills it even when no tracing subscriber is installed,
+/// so the simulator tests can check the accounting without a front end.
+#[derive(Debug)]
+pub struct SyncTiming {
+    enabled: bool,
+    started: Instant,
+    areas: Vec<AreaTiming>,
+    logged: bool,
+}
+
+impl SyncTiming {
+    /// A recorder; `enabled` mirrors [`sync_timing_enabled`] in production and is explicit in
+    /// tests.
+    #[must_use]
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            started: Instant::now(),
+            areas: Vec::new(),
+            logged: false,
+        }
+    }
+
+    /// The area records collected so far, in run order.
+    #[must_use]
+    pub fn areas(&self) -> &[AreaTiming] {
+        &self.areas
+    }
+
+    /// True when this recorder was built enabled.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Records one finished area and logs it when enabled.
+    fn record(&mut self, timing: AreaTiming) {
+        if !self.enabled {
+            return;
+        }
+        tracing::debug!(target: SYNC_TIMING_TARGET, "{}", timing.summary());
+        if let Some(files) = &timing.files {
+            for subread in &files.subreads {
+                tracing::debug!(
+                    target: SYNC_TIMING_TARGET,
+                    "sync timing file area=files subread={} outcome={} elapsed_ms={:.1} \
+                     wait_ms={:.1} files={} bytes={}",
+                    subread.subread,
+                    subread.outcome,
+                    subread.elapsed.as_secs_f64() * 1_000.0,
+                    subread.wait.as_secs_f64() * 1_000.0,
+                    subread.files,
+                    subread.bytes,
+                );
+            }
+            for transfer in &files.transfers {
+                tracing::debug!(
+                    target: SYNC_TIMING_TARGET,
+                    "sync timing transfer area=files kind={} outcome={} elapsed_ms={:.1} \
+                     wait_ms={:.1} files={} bytes={}",
+                    transfer.kind,
+                    transfer.outcome,
+                    transfer.elapsed.as_secs_f64() * 1_000.0,
+                    transfer.wait.as_secs_f64() * 1_000.0,
+                    transfer.files,
+                    transfer.bytes,
+                );
+            }
+        }
+        self.areas.push(timing);
+    }
+
+    /// The run summary; callers see it once at the end of a timed run.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        self.summary_for(self.started.elapsed())
+    }
+
+    /// The run summary with an explicit wall time, pure for tests.
+    fn summary_for(&self, wall: Duration) -> String {
+        let mut ok = 0_usize;
+        let mut skipped = 0_usize;
+        let mut error = 0_usize;
+        let mut unreachable = 0_usize;
+        let mut connections = 0_u32;
+        let mut open = Duration::ZERO;
+        let mut read = Duration::ZERO;
+        let mut pause = Duration::ZERO;
+        let mut files = 0_u32;
+        let mut files_bytes = 0_u64;
+        for area in &self.areas {
+            match area.outcome {
+                TimingOutcome::Ok => ok += 1,
+                TimingOutcome::Skipped => skipped += 1,
+                TimingOutcome::Error => error += 1,
+                TimingOutcome::Unreachable => unreachable += 1,
+            }
+            connections = connections.saturating_add(area.connections);
+            open += area.open;
+            read += area.read;
+            pause += area.pause;
+            if let Some(area_files) = &area.files {
+                files = files.saturating_add(area_files.total_files());
+                files_bytes = files_bytes.saturating_add(area_files.total_bytes());
+            }
+        }
+        format!(
+            "sync timing run wall_ms={:.1} areas={} ok={ok} skipped={skipped} error={error} \
+             unreachable={unreachable} connections={connections} open_ms={:.1} read_ms={:.1} \
+             pause_ms={:.1} files={files} files_bytes={files_bytes}",
+            wall.as_secs_f64() * 1_000.0,
+            self.areas.len(),
+            open.as_secs_f64() * 1_000.0,
+            read.as_secs_f64() * 1_000.0,
+            pause.as_secs_f64() * 1_000.0,
+        )
+    }
+
+    /// Logs the run summary once. A disabled recorder does nothing.
+    fn finish(&mut self) {
+        if !self.enabled || self.logged {
+            return;
+        }
+        self.logged = true;
+        tracing::debug!(target: SYNC_TIMING_TARGET, "{}", self.summary());
+    }
+}
+
+impl Drop for SyncTiming {
+    fn drop(&mut self) {
+        // A cancelled run (the future is dropped) still gets its bounded summary.
+        self.finish();
+    }
+}
+
 /// Opens one authenticated, read-only session per area.
 ///
 /// `fetch` never binds, so [`open`](Self::open) must use [`SessionIntent::Fetch`]; [`run_area`]
@@ -472,6 +731,24 @@ pub async fn fetch_areas<O: SessionOpener>(
     options: &FetchOptions,
     progress: &mut dyn FetchProgressSink,
 ) -> FetchReport {
+    let mut timing = SyncTiming::new(sync_timing_enabled());
+    fetch_areas_with_timing(opener, areas, options, progress, &mut timing).await
+}
+
+/// [`fetch_areas`] with an explicit timing recorder.
+///
+/// The recorder is the opt-in diagnostic seam: production callers use [`fetch_areas`], which
+/// turns it on only through [`SYNC_TIMING_ENV`], while tests can pass an enabled recorder and
+/// read the accounting back without a tracing subscriber. Nothing else changes: the requested
+/// areas, their order (Files last), the windows, pauses, budgets and resume behaviour are the
+/// same.
+pub async fn fetch_areas_with_timing<O: SessionOpener>(
+    opener: &mut O,
+    areas: &[Area],
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+    timing: &mut SyncTiming,
+) -> FetchReport {
     let mut report = FetchReport::new(&options.window);
     let mut workout_numbers: Option<Vec<WorkoutNumbers>> = None;
     // A requested `capabilities` area is a real read; only an unrequested one is captured from
@@ -479,11 +756,15 @@ pub async fn fetch_areas<O: SessionOpener>(
     let capture = options.capture_capabilities && !areas.contains(&Area::Capabilities);
     let mut captured_capabilities = None;
     let ordered = order_areas(areas);
+    let timing_enabled = timing.is_enabled();
     // Consecutive areas whose link never opened. Any area that answered resets it.
     let mut unreachable_run = 0_usize;
     for (position, area) in ordered.iter().copied().enumerate() {
+        let mut pause = Duration::ZERO;
         if position > 0 && !options.pause_between_areas.is_zero() {
+            let pause_started = Instant::now();
             sleep(options.pause_between_areas).await;
+            pause = pause_started.elapsed();
         }
         progress.event(FetchEvent::AreaStarted(area));
         let run = run_area(
@@ -494,6 +775,8 @@ pub async fn fetch_areas<O: SessionOpener>(
             &mut workout_numbers,
             capture,
             &mut captured_capabilities,
+            pause,
+            timing_enabled,
         )
         .await;
         progress.event(FetchEvent::AreaFinished {
@@ -502,6 +785,7 @@ pub async fn fetch_areas<O: SessionOpener>(
         });
         report.raw_files.extend(run.raw_files);
         report.results.insert(area.name().to_owned(), run.outcome);
+        timing.record(run.timing);
         if run.unreachable {
             unreachable_run += 1;
             if options.stop_when_unreachable {
@@ -533,6 +817,7 @@ pub async fn fetch_areas<O: SessionOpener>(
             .results
             .insert(Area::Capabilities.name().to_owned(), AreaOutcome::Ok(value));
     }
+    timing.finish();
     report
 }
 
@@ -571,6 +856,8 @@ struct AreaRun {
     raw_files: Vec<areas::files::RawFile>,
     /// True when the area's link never opened.
     unreachable: bool,
+    /// The opt-in timing record for this area.
+    timing: AreaTiming,
 }
 
 /// Resume state kept across connections for the long areas.
@@ -612,6 +899,7 @@ impl ResumeState {
 /// A resumable failure reconnects while the area's resume state grows. A connection that makes no
 /// progress is retried once; a second stall fails the area with the text the Swift fetcher used. At
 /// most [`MAX_CONNECTIONS_PER_AREA`] connections are opened per area.
+#[allow(clippy::too_many_arguments)]
 async fn run_area<O: SessionOpener>(
     opener: &mut O,
     area: Area,
@@ -620,6 +908,8 @@ async fn run_area<O: SessionOpener>(
     workout_numbers: &mut Option<Vec<WorkoutNumbers>>,
     capture_capabilities: bool,
     captured_capabilities: &mut Option<serde_json::Value>,
+    initial_pause: Duration,
+    timing_enabled: bool,
 ) -> AreaRun {
     // `fetch all` hands the files area the workout list it already read; a standalone
     // `fetch files` lists the workouts on its own connection inside the files reader.
@@ -627,17 +917,25 @@ async fn run_area<O: SessionOpener>(
     let mut resume = ResumeState::for_area(area);
     // Raw files accumulate across attempts: a resumed files run must keep what it already stored.
     let mut raw_files = Vec::new();
+    let mut timing = AreaTiming::new(area, initial_pause);
+    // Files timing also accumulates across reconnects, so a resumed transfer stays visible. When
+    // the summary is off, no enabled ledger is allocated; `read_area` falls back to a disabled one.
+    let mut files_timing =
+        (timing_enabled && area == Area::Files).then(areas::files::FilesTiming::enabled);
     let mut attempts = 0_usize;
     let mut stalled = false;
     let mut last_completed = resume.completed();
     loop {
         if attempts >= MAX_CONNECTIONS_PER_AREA {
+            timing.outcome = TimingOutcome::Error;
+            timing.files = files_timing;
             return AreaRun {
                 outcome: AreaOutcome::Error(format!(
                     "the area needed more than {MAX_CONNECTIONS_PER_AREA} connections"
                 )),
                 raw_files,
                 unreachable: false,
+                timing,
             };
         }
         attempts += 1;
@@ -653,6 +951,8 @@ async fn run_area<O: SessionOpener>(
             &mut raw_files,
             capture_capabilities,
             captured_capabilities,
+            &mut timing,
+            &mut files_timing,
         )
         .await;
         match attempt {
@@ -662,31 +962,43 @@ async fn run_area<O: SessionOpener>(
                 {
                     *workout_numbers = Some(numbers);
                 }
+                timing.outcome = TimingOutcome::Ok;
+                timing.files = files_timing;
                 return AreaRun {
                     outcome: AreaOutcome::Ok(value),
                     raw_files,
                     unreachable: false,
+                    timing,
                 };
             }
             Attempt::Skipped(reason) => {
+                timing.outcome = TimingOutcome::Skipped;
+                timing.files = files_timing;
                 return AreaRun {
                     outcome: AreaOutcome::Skipped(reason),
                     raw_files,
                     unreachable: false,
+                    timing,
                 };
             }
             Attempt::Failed(message) => {
+                timing.outcome = TimingOutcome::Error;
+                timing.files = files_timing;
                 return AreaRun {
                     outcome: AreaOutcome::Error(message),
                     raw_files,
                     unreachable: false,
+                    timing,
                 };
             }
             Attempt::Unreachable(message) => {
+                timing.outcome = TimingOutcome::Unreachable;
+                timing.files = files_timing;
                 return AreaRun {
                     outcome: AreaOutcome::Error(message),
                     raw_files,
                     unreachable: true,
+                    timing,
                 };
             }
             Attempt::Retry(reason) => {
@@ -696,17 +1008,22 @@ async fn run_area<O: SessionOpener>(
                         "connection ended after {completed} items ({reason}); reconnecting to resume"
                     )));
                     if !options.pause_between_areas.is_zero() {
+                        let pause_started = Instant::now();
                         sleep(options.pause_between_areas).await;
+                        timing.pause += pause_started.elapsed();
                     }
                     last_completed = completed;
                     stalled = false;
                 } else if stalled {
+                    timing.outcome = TimingOutcome::Error;
+                    timing.files = files_timing;
                     return AreaRun {
                         outcome: AreaOutcome::Error(
                             "the watch refused further commands on a fresh session".to_owned(),
                         ),
                         raw_files,
                         unreachable: false,
+                        timing,
                     };
                 } else {
                     progress.event(FetchEvent::Message(
@@ -747,13 +1064,19 @@ async fn attempt_area<O: SessionOpener>(
     raw_files: &mut Vec<areas::files::RawFile>,
     capture_capabilities: bool,
     captured_capabilities: &mut Option<serde_json::Value>,
+    timing: &mut AreaTiming,
+    files_timing: &mut Option<areas::files::FilesTiming>,
 ) -> Attempt {
     // The budget starts before `open()` so authentication is inside it.
     let mut budget = match deadline {
         Some(deadline) => ConnectionBudget::until(deadline),
         None => ConnectionBudget::unlimited(),
     };
-    let mut session = match opener.open(area).await {
+    timing.connections = timing.connections.saturating_add(1);
+    let open_started = Instant::now();
+    let opened = opener.open(area).await;
+    timing.open += open_started.elapsed();
+    let mut session = match opened {
         Ok(session) => session,
         Err(error) => {
             // The classification is typed, never parsed from the error's prose: an open that
@@ -785,6 +1108,7 @@ async fn attempt_area<O: SessionOpener>(
         .wire_mut()
         .set_allows_repeated_requests(true);
 
+    let read_started = Instant::now();
     let result = read_area(
         &mut session,
         area,
@@ -794,8 +1118,10 @@ async fn attempt_area<O: SessionOpener>(
         raw_files,
         resume,
         &mut budget,
+        files_timing,
     )
     .await;
+    timing.read += read_started.elapsed();
     session.close().await;
     match result {
         Ok((value, numbers)) => Attempt::Done(value, numbers),
@@ -819,6 +1145,7 @@ async fn read_area(
     raw_files: &mut Vec<areas::files::RawFile>,
     resume: &mut ResumeState,
     budget: &mut ConnectionBudget,
+    files_timing: &mut Option<areas::files::FilesTiming>,
 ) -> Result<(serde_json::Value, Option<Vec<WorkoutNumbers>>), AreaError> {
     let window = &options.window;
     let reader = options.reader;
@@ -874,7 +1201,8 @@ async fn read_area(
                     "files read has no resume state".to_owned(),
                 ));
             };
-            let files = areas::files::read_resuming(
+            let timing = files_timing.get_or_insert_with(areas::files::FilesTiming::disabled);
+            let files = areas::files::read_resuming_timed(
                 session,
                 window,
                 reader,
@@ -883,6 +1211,7 @@ async fn read_area(
                 raw_files,
                 state.as_mut(),
                 budget,
+                timing,
             )
             .await?;
             serialize(files)?
@@ -986,6 +1315,105 @@ mod tests {
         );
         assert_eq!(json["results"]["workouts"]["status"], "skipped");
         assert_eq!(json["results"]["workouts"]["detail"], UNREACHABLE_AREA_SKIP);
+    }
+
+    #[test]
+    fn the_sync_timing_switch_is_the_literal_one_only() {
+        assert!(sync_timing_requested(Some("1")));
+        assert!(sync_timing_requested(Some(" 1 ")));
+        assert!(!sync_timing_requested(None));
+        assert!(!sync_timing_requested(Some("")));
+        assert!(!sync_timing_requested(Some("0")));
+        assert!(!sync_timing_requested(Some("true")));
+        assert!(!sync_timing_requested(Some("2")));
+        assert_eq!(SYNC_TIMING_ENV, "HUAWEI_FIT_SYNC_TIMING");
+        assert_eq!(SYNC_TIMING_TARGET, "huawei_sync_timing");
+    }
+
+    fn timed_files(files: areas::files::FilesTiming) -> AreaTiming {
+        AreaTiming {
+            area: Area::Files,
+            outcome: TimingOutcome::Ok,
+            connections: 2,
+            open: Duration::from_millis(1_500),
+            read: Duration::from_millis(2_500),
+            pause: Duration::from_millis(150),
+            files: Some(files),
+        }
+    }
+
+    #[test]
+    fn an_area_summary_names_only_the_area_counts_and_durations() {
+        let mut files = areas::files::FilesTiming::default();
+        files.subreads.push(areas::files::FilesSubreadTiming {
+            subread: "sleep",
+            outcome: "ok",
+            elapsed: Duration::from_millis(900),
+            wait: Duration::from_millis(100),
+            files: 1,
+            bytes: 42,
+        });
+        files.transfers.push(areas::files::FileTransferTiming {
+            kind: "gps",
+            outcome: "ok",
+            elapsed: Duration::from_millis(300),
+            wait: Duration::from_millis(50),
+            files: 1,
+            bytes: 84,
+        });
+        let line = timed_files(files).summary();
+
+        assert!(
+            line.starts_with("sync timing area=files outcome=ok connections=2 "),
+            "{line}"
+        );
+        assert!(line.contains("open_ms=1500.0"), "{line}");
+        assert!(line.contains("read_ms=2500.0"), "{line}");
+        assert!(line.contains("pause_ms=150.0"), "{line}");
+        assert!(line.contains("total_ms=4150.0"), "{line}");
+        assert!(line.contains("files=1 files_bytes=42 subreads=1"), "{line}");
+        // The helper's labels are the only names that can appear: no file name, workout number,
+        // Bluetooth address or health value.
+        assert!(!line.contains(".bin"), "{line}");
+        assert!(!line.contains("AA:BB"), "{line}");
+        assert!(!line.contains("workout"), "{line}");
+    }
+
+    #[test]
+    fn the_run_summary_totals_every_area_and_stays_empty_when_disabled() {
+        let mut timing = SyncTiming::new(true);
+        let mut files = areas::files::FilesTiming::default();
+        files.subreads.push(areas::files::FilesSubreadTiming {
+            subread: "stress",
+            outcome: "ok",
+            elapsed: Duration::from_millis(10),
+            wait: Duration::ZERO,
+            files: 1,
+            bytes: 7,
+        });
+        timing.record(timed_files(files));
+        timing.record(AreaTiming {
+            area: Area::Activity,
+            outcome: TimingOutcome::Skipped,
+            connections: 0,
+            open: Duration::ZERO,
+            read: Duration::ZERO,
+            pause: Duration::from_millis(5),
+            files: None,
+        });
+        let line = timing.summary_for(Duration::from_millis(5_000));
+        assert!(line.contains("wall_ms=5000.0"), "{line}");
+        assert!(
+            line.contains("areas=2 ok=1 skipped=1 error=0 unreachable=0"),
+            "{line}"
+        );
+        assert!(line.contains("connections=2"), "{line}");
+        assert!(line.contains("files=1 files_bytes=7"), "{line}");
+
+        let mut disabled = SyncTiming::new(false);
+        disabled.record(timed_files(areas::files::FilesTiming::default()));
+        assert!(disabled.areas().is_empty());
+        assert!(disabled.summary_for(Duration::ZERO).contains("areas=0"));
     }
 
     #[test]
