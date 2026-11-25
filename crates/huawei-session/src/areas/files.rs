@@ -87,13 +87,15 @@ pub struct FilesSubreadTiming {
     pub subread: &'static str,
     /// `ok`, `error` or `skipped`.
     pub outcome: &'static str,
-    /// Wall time from the sub-read's first request to its result.
+    /// Wall time from the sub-read's first request to its result. **Includes `wait`.**
     pub elapsed: Duration,
-    /// Time inside block-push reads for this sub-read.
+    /// Time inside block-push reads for this sub-read. It is a subset of `elapsed`, not an
+    /// additional bucket.
     pub wait: Duration,
-    /// Files received completely while this sub-read ran.
+    /// Files received completely while this sub-read ran. A resumed file can be counted once per
+    /// attempt, so this is a transfer count rather than a unique-payload count.
     pub files: u32,
-    /// Bytes those files carried.
+    /// Bytes those transfers carried; the same transfer-count caveat applies.
     pub bytes: u64,
 }
 
@@ -107,13 +109,13 @@ pub struct FileTransferTiming {
     pub kind: &'static str,
     /// `ok` or `error`.
     pub outcome: &'static str,
-    /// Wall time from the block request to the verified `file complete`.
+    /// Wall time from the block request to the verified `file complete`. **Includes `wait`.**
     pub elapsed: Duration,
-    /// Time inside block-push reads.
+    /// Time inside block-push reads. It is a subset of `elapsed`, not an additional bucket.
     pub wait: Duration,
-    /// Files completed by this transfer.
+    /// Files completed by this transfer (zero for a failed transfer).
     pub files: u32,
-    /// Bytes this transfer carried.
+    /// Bytes this transfer carried (zero for a failed transfer).
     pub bytes: u64,
 }
 
@@ -123,15 +125,55 @@ pub struct FileTransferTiming {
 /// as the failed attempt and once as the successful one, so `files` and `bytes` count transfers
 /// rather than payloads. It is carried alongside the result for the opt-in
 /// [`crate::fetch::SYNC_TIMING_ENV`] summary and is never serialised or stored.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// `FilesTiming::default()` is the enabled ledger used by tests and the timed fetch path;
+/// [`FilesTiming::disabled`] makes every recording method a no-op and is what the untimed
+/// [`read_resuming`] wrapper uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesTiming {
+    enabled: bool,
     /// One entry per protocol step or sub-read that ran on a connection.
     pub subreads: Vec<FilesSubreadTiming>,
     /// One entry per GPS or PDR file transfer.
     pub transfers: Vec<FileTransferTiming>,
 }
 
+impl Default for FilesTiming {
+    fn default() -> Self {
+        Self::enabled()
+    }
+}
+
 impl FilesTiming {
+    /// A ledger that records every sub-read and transfer.
+    #[must_use]
+    pub fn enabled() -> Self {
+        Self {
+            enabled: true,
+            subreads: Vec::new(),
+            transfers: Vec::new(),
+        }
+    }
+
+    /// A ledger whose recording methods do nothing.
+    ///
+    /// The empty vectors do not allocate until something is pushed, and nothing is pushed in this
+    /// mode.
+    #[must_use]
+    pub fn disabled() -> Self {
+        Self {
+            enabled: false,
+            subreads: Vec::new(),
+            transfers: Vec::new(),
+        }
+    }
+
+    /// True when sub-reads and transfers are being recorded.
+    #[must_use]
+    pub(crate) const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     /// Files received completely, summed over sub-reads.
     #[must_use]
     pub fn total_files(&self) -> u32 {
@@ -164,6 +206,9 @@ impl FilesTiming {
         elapsed: Duration,
         stats: TransferStats,
     ) {
+        if !self.enabled {
+            return;
+        }
         self.subreads.push(FilesSubreadTiming {
             subread,
             outcome,
@@ -522,7 +567,7 @@ pub async fn read_resuming(
     state: &mut FilesResume,
     budget: &mut ConnectionBudget,
 ) -> Result<FilesRead, AreaError> {
-    let mut timing = FilesTiming::default();
+    let mut timing = FilesTiming::disabled();
     read_resuming_timed(
         session,
         window,
@@ -590,6 +635,7 @@ pub(crate) async fn read_resuming_timed(
             since: epoch_seconds(window.since),
             until: epoch_seconds(window.until),
             stats: TransferStats::default(),
+            timing_enabled: timing.is_enabled(),
         };
 
         if tru_sleep_supported {
@@ -734,6 +780,7 @@ pub(crate) async fn read_resuming_timed(
             since: epoch_seconds(window.since),
             until: epoch_seconds(window.until),
             stats: TransferStats::default(),
+            timing_enabled: timing.is_enabled(),
         };
         let numbers = state.numbers.clone().unwrap_or_default();
         let started = StdInstant::now();
@@ -1143,6 +1190,8 @@ struct Transfer<'a> {
     since: u32,
     until: u32,
     stats: TransferStats,
+    /// False when the ledger is disabled: skip the per-block `Instant` captures.
+    timing_enabled: bool,
 }
 
 impl Transfer<'_> {
@@ -1220,9 +1269,11 @@ impl Transfer<'_> {
                 if remaining.is_zero() {
                     break;
                 }
-                let wait_started = StdInstant::now();
+                let wait_started = self.timing_enabled.then(StdInstant::now);
                 let message = self.session.channel_mut().read_message(remaining).await;
-                self.stats.wait += wait_started.elapsed();
+                if let Some(wait_started) = wait_started {
+                    self.stats.wait += wait_started.elapsed();
+                }
                 let message = match message {
                     Ok(message) => message,
                     Err(ChannelError::Timeout) => {
@@ -1279,6 +1330,9 @@ impl Transfer<'_> {
         started: StdInstant,
         before: TransferStats,
     ) {
+        if !timing.is_enabled() {
+            return;
+        }
         let stats = self.stats.since(before);
         timing.transfers.push(FileTransferTiming {
             kind,
@@ -1373,9 +1427,11 @@ impl Transfer<'_> {
                     if remaining.is_zero() {
                         break;
                     }
-                    let wait_started = StdInstant::now();
+                    let wait_started = self.timing_enabled.then(StdInstant::now);
                     let message = self.session.channel_mut().read_message(remaining).await;
-                    self.stats.wait += wait_started.elapsed();
+                    if let Some(wait_started) = wait_started {
+                        self.stats.wait += wait_started.elapsed();
+                    }
                     let message = match message {
                         Ok(message) => message,
                         Err(ChannelError::Timeout) => {

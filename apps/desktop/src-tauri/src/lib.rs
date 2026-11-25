@@ -1752,22 +1752,55 @@ fn trim_trailing_whitespace(path: &str) -> std::io::Result<()> {
 }
 
 /// Builds and runs the desktop application.
+///
 /// With `HUAWEI_FIT_TRACE=1`, writes the same redacted wire trace as the CLI's `init_trace` to
-/// stderr: tags, lengths and JSON key names only.
+/// stderr: tags, lengths and JSON key names only. With `HUAWEI_FIT_SYNC_TIMING=1`, installs the
+/// dedicated sync timing target without enabling the wire or provider trace; the switches can be
+/// combined. With neither set, no subscriber is installed.
 fn init_trace() {
-    if !huawei_proto::trace::enabled() {
+    let Some(filter) = trace_filter(huawei_proto::trace::enabled(), sync_timing_enabled()) else {
         return;
-    }
+    };
     use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_session::music_manage=debug,huawei_transport::swift_helper=debug,huawei_desktop_lib::providers=debug",
-    );
+    let filter = EnvFilter::new(filter);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .with_target(false)
         .try_init();
+}
+
+/// The desktop diagnostic filter, or `None` when every switch is off.
+///
+/// Kept pure for the narrow tests: sync timing alone must not turn on the wire or provider trace,
+/// and adding it to the wire trace must keep every existing directive.
+fn trace_filter(trace: bool, sync_timing: bool) -> Option<String> {
+    if !trace && !sync_timing {
+        return None;
+    }
+    let mut directives = Vec::new();
+    if sync_timing {
+        directives.push(format!(
+            "{}=debug",
+            huawei_session::fetch::SYNC_TIMING_TARGET
+        ));
+    }
+    if trace {
+        directives.push(
+            "huawei_proto::trace=debug,huawei_session::channel=debug,\
+             huawei_session::connect=debug,huawei_session::music_upload=debug,\
+             huawei_session::music_manage=debug,huawei_transport::swift_helper=debug,\
+             huawei_desktop_lib::providers=debug"
+                .to_owned(),
+        );
+    }
+    Some(directives.join(","))
+}
+
+/// Reads `HUAWEI_FIT_SYNC_TIMING` at the desktop front end, the same rule the session uses.
+fn sync_timing_enabled() -> bool {
+    huawei_session::fetch::sync_timing_enabled()
 }
 
 pub fn run() {
@@ -2173,5 +2206,47 @@ mod tests {
         assert!(env.configured);
         assert_eq!(env.source, "environment");
         assert_eq!(env.masked.as_deref(), Some("•••••••••3333"));
+    }
+
+    #[test]
+    fn sync_timing_alone_does_not_enable_wire_or_provider_trace() {
+        assert_eq!(trace_filter(false, false), None);
+        let sync = trace_filter(false, true).expect("sync timing filter");
+        assert_eq!(sync, "huawei_sync_timing=debug");
+        assert!(!sync.contains("huawei_proto::trace"));
+        assert!(!sync.contains("huawei_session::channel"));
+        assert!(!sync.contains("huawei_transport::swift_helper"));
+        assert!(!sync.contains("huawei_desktop_lib::providers"));
+    }
+
+    #[test]
+    fn the_wire_trace_keeps_every_directive_when_sync_timing_is_added() {
+        let trace = trace_filter(true, false).expect("trace filter");
+        for directive in [
+            "huawei_proto::trace=debug",
+            "huawei_session::channel=debug",
+            "huawei_session::connect=debug",
+            "huawei_session::music_upload=debug",
+            "huawei_session::music_manage=debug",
+            "huawei_transport::swift_helper=debug",
+            "huawei_desktop_lib::providers=debug",
+        ] {
+            assert!(trace.contains(directive), "missing {directive}: {trace}");
+        }
+        assert!(!trace.contains("huawei_sync_timing"));
+
+        let both = trace_filter(true, true).expect("trace and sync timing");
+        assert!(both.starts_with("huawei_sync_timing=debug,"));
+        for directive in [
+            "huawei_proto::trace=debug",
+            "huawei_session::channel=debug",
+            "huawei_session::connect=debug",
+            "huawei_session::music_upload=debug",
+            "huawei_session::music_manage=debug",
+            "huawei_transport::swift_helper=debug",
+            "huawei_desktop_lib::providers=debug",
+        ] {
+            assert!(both.contains(directive), "missing {directive}: {both}");
+        }
     }
 }

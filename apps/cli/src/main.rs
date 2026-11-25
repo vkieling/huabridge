@@ -410,13 +410,17 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
 
 /// Install the requested diagnostic filters.
 ///
-/// Two independent switches: `HUAWEI_FIT_TRACE=1` installs the full redacted wire trace
-/// (per-frame/per-write debug output), and `HUAWEI_FIT_UPLOAD_TIMING=1` installs **only** the
-/// dedicated timing target. A timing-only run therefore does not enable the per-frame output whose
-/// stdio/IPC cost it is trying to measure. Both switches may be set together when the wire tags are
-/// needed as well.
+/// Three independent switches: `HUAWEI_FIT_TRACE=1` installs the full redacted wire trace
+/// (per-frame/per-write debug output), `HUAWEI_FIT_UPLOAD_TIMING=1` installs **only** the upload
+/// timing target and `HUAWEI_FIT_SYNC_TIMING=1` installs **only** the sync timing target. A
+/// timing-only run therefore does not enable the per-frame output whose stdio/IPC cost it is
+/// trying to measure. Any combination keeps every selected target.
 fn init_trace() {
-    let Some(filter) = trace_filter(huawei_proto::trace::enabled(), upload_timing_enabled()) else {
+    let Some(filter) = trace_filter(
+        huawei_proto::trace::enabled(),
+        upload_timing_enabled(),
+        sync_timing_enabled(),
+    ) else {
         return;
     };
     use tracing_subscriber::filter::EnvFilter;
@@ -429,18 +433,25 @@ fn init_trace() {
         .try_init();
 }
 
-/// The filter directives for the optional diagnostics, or `None` when both are off.
+/// The filter directives for the optional diagnostics, or `None` when all are off.
 ///
-/// Kept pure so tests can prove that timing-only cannot contain the per-frame modules.
-fn trace_filter(trace: bool, timing: bool) -> Option<String> {
-    if !trace && !timing {
+/// Kept pure so tests can prove that a timing-only run cannot contain the per-frame modules, and
+/// that enabling one timing switch never drops another switch's target.
+fn trace_filter(trace: bool, upload_timing: bool, sync_timing: bool) -> Option<String> {
+    if !trace && !upload_timing && !sync_timing {
         return None;
     }
     let mut directives = Vec::new();
-    if timing {
+    if upload_timing {
         directives.push(format!(
             "{}=debug",
             huawei_session::music_upload::UPLOAD_TIMING_TARGET
+        ));
+    }
+    if sync_timing {
+        directives.push(format!(
+            "{}=debug",
+            huawei_session::fetch::SYNC_TIMING_TARGET
         ));
     }
     if trace {
@@ -457,6 +468,11 @@ fn trace_filter(trace: bool, timing: bool) -> Option<String> {
 /// Reads `HUAWEI_FIT_UPLOAD_TIMING` at the front end, the same rule the session uses.
 fn upload_timing_enabled() -> bool {
     huawei_session::music_upload::upload_timing_enabled()
+}
+
+/// Reads `HUAWEI_FIT_SYNC_TIMING` at the front end, the same rule the session uses.
+fn sync_timing_enabled() -> bool {
+    huawei_session::fetch::sync_timing_enabled()
 }
 
 #[cfg(test)]
@@ -641,24 +657,46 @@ mod tests {
 
     #[test]
     fn timing_only_installs_no_per_frame_trace_modules() {
-        assert_eq!(trace_filter(false, false), None);
-        let timing = trace_filter(false, true).expect("timing filter");
-        assert_eq!(timing, "huawei_upload_timing=debug");
-        assert!(!timing.contains("huawei_proto::trace"));
-        assert!(!timing.contains("huawei_session::channel"));
-        assert!(!timing.contains("huawei_transport::swift_helper"));
+        assert_eq!(trace_filter(false, false, false), None);
+
+        let upload = trace_filter(false, true, false).expect("upload timing filter");
+        assert_eq!(upload, "huawei_upload_timing=debug");
+        assert!(!upload.contains("huawei_proto::trace"));
+        assert!(!upload.contains("huawei_session::channel"));
+        assert!(!upload.contains("huawei_transport::swift_helper"));
+
+        let sync = trace_filter(false, false, true).expect("sync timing filter");
+        assert_eq!(sync, "huawei_sync_timing=debug");
+        assert!(!sync.contains("huawei_proto::trace"));
+        assert!(!sync.contains("huawei_session::channel"));
+        assert!(!sync.contains("huawei_transport::swift_helper"));
+
+        let both = trace_filter(false, true, true).expect("both timing filters");
+        assert_eq!(both, "huawei_upload_timing=debug,huawei_sync_timing=debug");
+        assert!(!both.contains("huawei_proto::trace"));
     }
 
     #[test]
     fn the_wire_trace_stays_separately_optional() {
-        let trace = trace_filter(true, false).expect("trace filter");
+        let trace = trace_filter(true, false, false).expect("trace filter");
         assert!(trace.contains("huawei_proto::trace=debug"));
         assert!(trace.contains("huawei_transport::swift_helper=debug"));
         assert!(!trace.contains("huawei_upload_timing"));
+        assert!(!trace.contains("huawei_sync_timing"));
 
-        let both = trace_filter(true, true).expect("both filters");
-        assert!(both.starts_with("huawei_upload_timing=debug,"));
-        assert!(both.contains("huawei_proto::trace=debug"));
+        let with_upload = trace_filter(true, true, false).expect("trace and upload timing");
+        assert!(with_upload.starts_with("huawei_upload_timing=debug,"));
+        assert!(with_upload.contains("huawei_proto::trace=debug"));
+
+        let with_sync = trace_filter(true, false, true).expect("trace and sync timing");
+        assert!(with_sync.starts_with("huawei_sync_timing=debug,"));
+        assert!(with_sync.contains("huawei_proto::trace=debug"));
+
+        let all = trace_filter(true, true, true).expect("every switch");
+        assert!(all.starts_with(
+            "huawei_upload_timing=debug,huawei_sync_timing=debug,huawei_proto::trace=debug"
+        ));
+        assert!(all.contains("huawei_transport::swift_helper=debug"));
     }
 
     #[test]

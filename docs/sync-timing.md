@@ -15,28 +15,26 @@ The lines go to the dedicated `huawei_sync_timing` tracing target, not to
 therefore does not enable the per-frame wire output whose cost it is measuring. Both switches can
 be set together when the wire tags are also needed, but that run is a different measurement.
 
-A front end that wants the lines must install the target when the switch is set, the same way the
-CLI installs `huawei_upload_timing` for `HUAWEI_FIT_UPLOAD_TIMING=1`. That wiring is a
-front-end-only seam outside this lane's files:
+Both front ends install the target from the same session switch:
 
-- `apps/cli/src/main.rs`: `trace_filter`/`init_trace` should add
+- `apps/cli/src/main.rs`: `trace_filter`/`init_trace` add
   `huawei_session::fetch::SYNC_TIMING_TARGET` when
   `huawei_session::fetch::sync_timing_enabled()` is true.
-- `apps/desktop/src-tauri/src/lib.rs`: `init_trace` should include the same target under the same
-  condition.
+- `apps/desktop/src-tauri/src/lib.rs`: `init_trace` adds the same target under the same condition.
 
-Until that one-line wiring is applied, the simulator benchmark below is the runnable recipe; no
-live watch run is part of this phase.
+Sync timing alone installs only `huawei_sync_timing=debug`. `HUAWEI_FIT_UPLOAD_TIMING=1`,
+`HUAWEI_FIT_SYNC_TIMING=1` and `HUAWEI_FIT_TRACE=1` are independent: each selected target is kept
+when they are combined, and enabling sync timing never adds the per-frame wire or provider trace.
 
 ## What is measured
 
 | Line | Meaning |
 |---|---|
-| `sync timing area=…` | One requested area. `connections` counts every open including resumed attempts. `open_ms` is the link, authentication, capability discovery and account submission (`SessionOpener::open`). `read_ms` is the area reader itself. `wait_ms` is the intentional pause before the area plus every reconnect pause. `total_ms` is their sum. Files areas append `files=`, `files_bytes=` and `subreads=`. |
-| `sync timing file area=files subread=…` | One Files protocol step or document: `settings`, `sleep`, `sleepLegacy`, `stress`, `stressLegacy`, `ecg`, `workoutList`, `workoutFiles`. `elapsed_ms` is the step's wall time, `wait_ms` is time inside block-push reads, `files`/`bytes` count files completed inside the step. |
-| `sync timing transfer area=files kind=…` | One GPS or PDR file. `kind` is `gps`/`pdr`, never the file name. `elapsed_ms` is the block transfer, `wait_ms` is the block-push waits, `files`/`bytes` the completed transfer. |
-| `sync timing run …` | One run: wall time, area counts by outcome, connections, summed open/read/wait and Files bytes. A cancelled run still logs the partial summary when the future is dropped. |
-| `sync timing persist …` | Desktop only, around the store write: `store_ms` is `persist_report`, `rows_ms` is the per-area `sync_runs` loop, `fetch_ms` is fetch start to finish. |
+| `sync timing area=…` | One requested area. `connections` counts every open including resumed attempts. `open_ms` is the link, authentication, capability discovery and account submission (`SessionOpener::open`). `read_ms` is the area reader itself. `pause_ms` is the intentional host pause before the area plus every reconnect pause; it is not watch time. `total_ms = open_ms + read_ms + pause_ms`; the three are disjoint. Files areas append `files=`, `files_bytes=` and `subreads=`, which are a breakdown inside `read_ms`. |
+| `sync timing file area=files subread=…` | One Files protocol step or document: `settings`, `sleep`, `sleepLegacy`, `stress`, `stressLegacy`, `ecg`, `workoutList`, `workoutFiles`. `elapsed_ms` is the step's wall time **and includes `wait_ms`**; `wait_ms` is time inside block-push reads, a subset of `elapsed_ms`, not an additional bucket. `files`/`bytes` count completed transfers inside the step. |
+| `sync timing transfer area=files kind=…` | One GPS or PDR file. `kind` is `gps`/`pdr`, never the file name. `elapsed_ms` is the block transfer **including `wait_ms`**; `wait_ms` is the block-push subset. `files`/`bytes` describe the completed transfer. |
+| `sync timing run …` | One run: monotonic wall time, area counts by outcome, connections, summed open/read/pause and Files bytes. A cancelled run still logs the partial summary when the future is dropped. |
+| `sync timing persist …` | Desktop only, around the store write: `store_ms` is `persist_report`, `rows_ms` is the per-area `sync_runs` loop, `fetch_ms` is the monotonic span around `fetch_areas` (not a UTC timestamp difference). |
 
 Timed but not split in phase 1:
 
@@ -44,6 +42,9 @@ Timed but not split in phase 1:
   split needs the connect stage events in the `SessionOpener` contract.
 - Request round-trip time inside the command channel is part of `read_ms` for every non-Files
   area. File block-push waits are split because they dominate a File transfer.
+- The `file` and `transfer` lines are breakdowns of the Files `read_ms`; do not add them to the
+  area totals. A resumed transfer can appear once per attempt, so `files`/`files_bytes` count
+  transfers rather than unique payloads.
 - `close()` is not attributed to an area; it appears only in the run's residual wall time.
 - The simulator's numbers are in-process times, not Bluetooth throughput.
 
@@ -66,8 +67,19 @@ cargo test -p huawei-session --test session2_fetch sync_timing_benchmark \
 ```
 
 It is offline, opens no Bluetooth link, writes no sample and reads no credential. Use it to check
-the accounting and the relative cost of the Files sub-reads. The same shapes are visible in a live
-run only after the front-end target wiring above.
+the accounting and the relative cost of the Files sub-reads.
+
+The CLI exposes the same lines for a real command. With the app wrapper built:
+
+```sh
+HUAWEI_FIT_SYNC_TIMING=1 \
+  target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch capabilities \
+  --device AA:BB:CC:DD:EE:FF
+```
+
+That run installs only `huawei_sync_timing=debug`. Add `HUAWEI_FIT_TRACE=1` when the redacted wire
+tags are also needed; the timing lines stay. Add `HUAWEI_FIT_UPLOAD_TIMING=1` for an upload run;
+none of the three switches disables another.
 
 ## Files consumers (inventory)
 
@@ -152,6 +164,22 @@ The timing shows where a durable checkpoint could be placed without changing the
 - **Timing relation.** `sync timing area=…` is emitted as each area finishes; `sync timing
   persist=…` in the desktop measures the bulk write. A checkpoint implementation should add its
   own duration/count line and must not store the timing values as health data.
+
+## Off-mode overhead and read behaviour
+
+When `HUAWEI_FIT_SYNC_TIMING` is unset, the production path still creates one empty `SyncTiming`
+per run but never formats a line, calls tracing or stores an area record. Per open attempt it takes
+two monotonic timestamps (around `open` and `read`) and, when the live pause is non-zero, one around
+the pause; the Files area uses a disabled `FilesTiming` whose empty vectors do not allocate and
+whose recording methods are no-ops. The per-block `Instant` captures are skipped, so the only
+per-block addition is the saturating byte/file arithmetic. No command, await, deadline, pause,
+retry, read order or cancellation point differs; `sync_timing_does_not_change_the_read_order_or_the_report`
+compares the report, raw files, progress events, opened areas and the commands every simulator
+connection served with the recorder off and on.
+
+When enabled, the additional work is the formatted area/file/transfer strings and the ledger
+vectors. The file and transfer `elapsed_ms` include their `wait_ms`; the area `read_ms` includes
+those sub-reads, so the sub-read lines are a breakdown and must not be added to the area totals.
 
 ## Implementation notes
 

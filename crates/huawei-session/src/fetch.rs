@@ -460,9 +460,10 @@ impl TimingOutcome {
 /// One area's timing, collected only for the opt-in summary.
 ///
 /// `open` is everything [`SessionOpener::open`] does: the link, authentication, capability
-/// discovery and the account submission. `read` is the area reader itself. `wait` is the
-/// intentional pause before the area and before a reconnect, not watch time. The Files area also
-/// carries its sub-read and transfer ledger.
+/// discovery and the account submission. `read` is the area reader itself. `pause` is the
+/// intentional host pause before the area and before a reconnect, not watch time. The three
+/// buckets are disjoint (`total = open + read + pause`). The Files area also carries its sub-read
+/// and transfer ledger; those lines are a breakdown inside `read`, not another bucket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AreaTiming {
     /// The area this record belongs to.
@@ -475,22 +476,22 @@ pub struct AreaTiming {
     pub open: Duration,
     /// Area reader time across those connections.
     pub read: Duration,
-    /// Pause before the area and before each reconnect.
-    pub wait: Duration,
+    /// Host pause before the area and before each reconnect. Disjoint from `open` and `read`.
+    pub pause: Duration,
     /// Files sub-reads and GPS/PDR transfers, for [`Area::Files`] only.
     pub files: Option<areas::files::FilesTiming>,
 }
 
 impl AreaTiming {
     /// A fresh record for `area` with the pause that preceded it.
-    fn new(area: Area, wait: Duration) -> Self {
+    fn new(area: Area, pause: Duration) -> Self {
         Self {
             area,
             outcome: TimingOutcome::Error,
             connections: 0,
             open: Duration::ZERO,
             read: Duration::ZERO,
-            wait,
+            pause,
             files: None,
         }
     }
@@ -501,7 +502,7 @@ impl AreaTiming {
     /// file name, workout number or health value can appear here.
     #[must_use]
     pub fn summary(&self) -> String {
-        let total = self.open + self.read + self.wait;
+        let total = self.open + self.read + self.pause;
         let files = self.files.as_ref().map_or_else(String::new, |files| {
             format!(
                 " files={} files_bytes={} subreads={}",
@@ -512,13 +513,13 @@ impl AreaTiming {
         });
         format!(
             "sync timing area={} outcome={} connections={} open_ms={:.1} read_ms={:.1} \
-             wait_ms={:.1} total_ms={:.1}{files}",
+             pause_ms={:.1} total_ms={:.1}{files}",
             self.area.name(),
             self.outcome.as_str(),
             self.connections,
             self.open.as_secs_f64() * 1_000.0,
             self.read.as_secs_f64() * 1_000.0,
-            self.wait.as_secs_f64() * 1_000.0,
+            self.pause.as_secs_f64() * 1_000.0,
             total.as_secs_f64() * 1_000.0,
         )
     }
@@ -615,7 +616,7 @@ impl SyncTiming {
         let mut connections = 0_u32;
         let mut open = Duration::ZERO;
         let mut read = Duration::ZERO;
-        let mut wait = Duration::ZERO;
+        let mut pause = Duration::ZERO;
         let mut files = 0_u32;
         let mut files_bytes = 0_u64;
         for area in &self.areas {
@@ -628,7 +629,7 @@ impl SyncTiming {
             connections = connections.saturating_add(area.connections);
             open += area.open;
             read += area.read;
-            wait += area.wait;
+            pause += area.pause;
             if let Some(area_files) = &area.files {
                 files = files.saturating_add(area_files.total_files());
                 files_bytes = files_bytes.saturating_add(area_files.total_bytes());
@@ -637,12 +638,12 @@ impl SyncTiming {
         format!(
             "sync timing run wall_ms={:.1} areas={} ok={ok} skipped={skipped} error={error} \
              unreachable={unreachable} connections={connections} open_ms={:.1} read_ms={:.1} \
-             wait_ms={:.1} files={files} files_bytes={files_bytes}",
+             pause_ms={:.1} files={files} files_bytes={files_bytes}",
             wall.as_secs_f64() * 1_000.0,
             self.areas.len(),
             open.as_secs_f64() * 1_000.0,
             read.as_secs_f64() * 1_000.0,
-            wait.as_secs_f64() * 1_000.0,
+            pause.as_secs_f64() * 1_000.0,
         )
     }
 
@@ -755,14 +756,15 @@ pub async fn fetch_areas_with_timing<O: SessionOpener>(
     let capture = options.capture_capabilities && !areas.contains(&Area::Capabilities);
     let mut captured_capabilities = None;
     let ordered = order_areas(areas);
+    let timing_enabled = timing.is_enabled();
     // Consecutive areas whose link never opened. Any area that answered resets it.
     let mut unreachable_run = 0_usize;
     for (position, area) in ordered.iter().copied().enumerate() {
-        let mut wait = Duration::ZERO;
+        let mut pause = Duration::ZERO;
         if position > 0 && !options.pause_between_areas.is_zero() {
             let pause_started = Instant::now();
             sleep(options.pause_between_areas).await;
-            wait = pause_started.elapsed();
+            pause = pause_started.elapsed();
         }
         progress.event(FetchEvent::AreaStarted(area));
         let run = run_area(
@@ -773,7 +775,8 @@ pub async fn fetch_areas_with_timing<O: SessionOpener>(
             &mut workout_numbers,
             capture,
             &mut captured_capabilities,
-            wait,
+            pause,
+            timing_enabled,
         )
         .await;
         progress.event(FetchEvent::AreaFinished {
@@ -905,7 +908,8 @@ async fn run_area<O: SessionOpener>(
     workout_numbers: &mut Option<Vec<WorkoutNumbers>>,
     capture_capabilities: bool,
     captured_capabilities: &mut Option<serde_json::Value>,
-    initial_wait: Duration,
+    initial_pause: Duration,
+    timing_enabled: bool,
 ) -> AreaRun {
     // `fetch all` hands the files area the workout list it already read; a standalone
     // `fetch files` lists the workouts on its own connection inside the files reader.
@@ -913,9 +917,11 @@ async fn run_area<O: SessionOpener>(
     let mut resume = ResumeState::for_area(area);
     // Raw files accumulate across attempts: a resumed files run must keep what it already stored.
     let mut raw_files = Vec::new();
-    let mut timing = AreaTiming::new(area, initial_wait);
-    // Files timing also accumulates across reconnects, so a resumed transfer stays visible.
-    let mut files_timing = (area == Area::Files).then(areas::files::FilesTiming::default);
+    let mut timing = AreaTiming::new(area, initial_pause);
+    // Files timing also accumulates across reconnects, so a resumed transfer stays visible. When
+    // the summary is off, no enabled ledger is allocated; `read_area` falls back to a disabled one.
+    let mut files_timing =
+        (timing_enabled && area == Area::Files).then(areas::files::FilesTiming::enabled);
     let mut attempts = 0_usize;
     let mut stalled = false;
     let mut last_completed = resume.completed();
@@ -1004,7 +1010,7 @@ async fn run_area<O: SessionOpener>(
                     if !options.pause_between_areas.is_zero() {
                         let pause_started = Instant::now();
                         sleep(options.pause_between_areas).await;
-                        timing.wait += pause_started.elapsed();
+                        timing.pause += pause_started.elapsed();
                     }
                     last_completed = completed;
                     stalled = false;
@@ -1195,7 +1201,7 @@ async fn read_area(
                     "files read has no resume state".to_owned(),
                 ));
             };
-            let timing = files_timing.get_or_insert_with(areas::files::FilesTiming::default);
+            let timing = files_timing.get_or_insert_with(areas::files::FilesTiming::disabled);
             let files = areas::files::read_resuming_timed(
                 session,
                 window,
@@ -1331,7 +1337,7 @@ mod tests {
             connections: 2,
             open: Duration::from_millis(1_500),
             read: Duration::from_millis(2_500),
-            wait: Duration::from_millis(150),
+            pause: Duration::from_millis(150),
             files: Some(files),
         }
     }
@@ -1363,7 +1369,7 @@ mod tests {
         );
         assert!(line.contains("open_ms=1500.0"), "{line}");
         assert!(line.contains("read_ms=2500.0"), "{line}");
-        assert!(line.contains("wait_ms=150.0"), "{line}");
+        assert!(line.contains("pause_ms=150.0"), "{line}");
         assert!(line.contains("total_ms=4150.0"), "{line}");
         assert!(line.contains("files=1 files_bytes=42 subreads=1"), "{line}");
         // The helper's labels are the only names that can appear: no file name, workout number,
@@ -1392,7 +1398,7 @@ mod tests {
             connections: 0,
             open: Duration::ZERO,
             read: Duration::ZERO,
-            wait: Duration::from_millis(5),
+            pause: Duration::from_millis(5),
             files: None,
         });
         let line = timing.summary_for(Duration::from_millis(5_000));

@@ -241,10 +241,12 @@ pub async fn start_sync(
 
     let mut opener = WatchOpener::new(setup);
     let mut cancel = cancel;
+    let fetch_started = Instant::now();
     let fetched = tokio::select! {
         report = fetch_areas(&mut opener, &areas, &options, &mut sink) => Some(report),
         _ = &mut cancel => None,
     };
+    let fetch_elapsed = fetch_started.elapsed();
     for line in opener.take_traces() {
         trace.connect_trace(line.area.name(), &line.event);
     }
@@ -328,7 +330,7 @@ pub async fn start_sync(
                 stored_areas,
                 store_elapsed,
                 rows_elapsed,
-                (finished - started).num_milliseconds(),
+                fetch_elapsed,
             );
             tracing::debug!(target: SYNC_TIMING_TARGET, "{line}");
         }
@@ -648,22 +650,23 @@ fn document_records(value: &serde_json::Value) -> i64 {
 /// The opt-in persistence timing line: durations, counts and no device address.
 ///
 /// `store` is the report write (area documents, rows and raw files);
-/// `rows` is the per-area `sync_runs` loop; `fetch_ms` is the fetch span from the run's start to
-/// `finished`. It is emitted only when `HUAWEI_FIT_SYNC_TIMING=1`.
+/// `rows` is the per-area `sync_runs` loop; `fetch_ms` is the monotonic span around the
+/// `fetch_areas` call. It is emitted only when `HUAWEI_FIT_SYNC_TIMING=1`.
 fn persist_timing_line(
     ok: bool,
     records: i64,
     areas: u32,
     store: Duration,
     rows: Duration,
-    fetch_ms: i64,
+    fetch: Duration,
 ) -> String {
     format!(
         "sync timing persist outcome={} records={records} areas={areas} store_ms={:.1} \
-         rows_ms={:.1} fetch_ms={fetch_ms}",
+         rows_ms={:.1} fetch_ms={:.1}",
         if ok { "ok" } else { "error" },
         store.as_secs_f64() * 1_000.0,
         rows.as_secs_f64() * 1_000.0,
+        fetch.as_secs_f64() * 1_000.0,
     )
 }
 
@@ -1230,17 +1233,17 @@ mod tests {
             5,
             Duration::from_millis(12),
             Duration::from_millis(3),
-            4_200,
+            Duration::from_millis(4_200),
         );
         assert_eq!(
             line,
-            "sync timing persist outcome=ok records=7 areas=5 store_ms=12.0 rows_ms=3.0 fetch_ms=4200"
+            "sync timing persist outcome=ok records=7 areas=5 store_ms=12.0 rows_ms=3.0 fetch_ms=4200.0"
         );
         // The line is built from counts and durations only: no address and no message text.
         assert!(!line.contains("AA:BB"));
         assert!(!line.contains("timed out"));
         assert!(
-            persist_timing_line(false, 0, 0, Duration::ZERO, Duration::ZERO, 0)
+            persist_timing_line(false, 0, 0, Duration::ZERO, Duration::ZERO, Duration::ZERO)
                 .contains("outcome=error")
         );
     }

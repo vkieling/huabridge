@@ -2774,6 +2774,51 @@ async fn sync_timing_records_areas_files_subreads_and_bytes() {
 }
 
 #[tokio::test]
+async fn sync_timing_does_not_change_the_read_order_or_the_report() {
+    let mut baseline_opener = SimOpener::new(Scenario::Default);
+    let mut baseline_progress = Vec::new();
+    let baseline = fetch_areas(
+        &mut baseline_opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut baseline_progress,
+    )
+    .await;
+
+    let mut timed_opener = SimOpener::new(Scenario::Default);
+    let mut timed_progress = Vec::new();
+    let mut timing = SyncTiming::new(true);
+    let timed = fetch_areas_with_timing(
+        &mut timed_opener,
+        &Area::ALL,
+        &options(window(30, 2_000)),
+        &mut timed_progress,
+        &mut timing,
+    )
+    .await;
+
+    // Instrumentation off versus on: the same documents, raw bytes, progress lines, area order
+    // and every command the watch served.
+    assert_eq!(baseline.results, timed.results);
+    assert_eq!(raw_files(&baseline), raw_files(&timed));
+    assert_eq!(baseline_progress, timed_progress);
+    assert_eq!(baseline_opener.opened, timed_opener.opened);
+    let baseline_commands: Vec<Vec<(u8, u8)>> = baseline_opener
+        .handles
+        .iter()
+        .map(|handle| handle.served_commands())
+        .collect();
+    let timed_commands: Vec<Vec<(u8, u8)>> = timed_opener
+        .handles
+        .iter()
+        .map(|handle| handle.served_commands())
+        .collect();
+    assert_eq!(baseline_commands, timed_commands);
+    assert_no_violations(&baseline_opener);
+    assert_no_violations(&timed_opener);
+}
+
+#[tokio::test]
 async fn a_disabled_sync_timing_recorder_keeps_no_records() {
     let mut opener = SimOpener::new(Scenario::Default);
     let mut progress = Vec::new();
