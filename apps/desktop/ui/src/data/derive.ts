@@ -232,6 +232,50 @@ export function roundFor(value: number, digits: 0 | 1 | 2): number {
   return Math.round(value * factor) / factor;
 }
 
+/**
+ * True when a daily row carries a watch reading rather than the zero-filled placeholder the store
+ * emits for a day it has no samples for.
+ *
+ * A real zero-step day still has heart rate, stress or blood oxygen; a row with only zeros and
+ * nulls is a gap. Sleep score counts as a reading of its own, so a night-only row is not dropped.
+ */
+export function dayHasRecords(day: DayMetric): boolean {
+  return (
+    day.steps > 0 ||
+    day.kcal > 0 ||
+    day.distanceMeters > 0 ||
+    day.heartRateAvg !== null ||
+    day.restingHeartRate !== null ||
+    day.stressAvg !== null ||
+    day.spo2Avg !== null ||
+    day.sleepScore !== null
+  );
+}
+
+/**
+ * One value per calendar day in a fixed window ending on `last`.
+ *
+ * Unlike `aggregateMetric`, the window is anchored to the requested last day even when the store
+ * has no row for it (a day at the edge of a partial sync, or an empty range): a missing row is
+ * `null`, not a zero, so the chart can keep its seven-day frame and still distinguish "never
+ * recorded" from "recorded zero". The store returns a zero-filled placeholder for a day with no
+ * samples, so [`dayHasRecords`] decides whether the row is a real reading; a present zero-value
+ * row with any other reading stays zero.
+ */
+export function metricWindow(
+  days: DayMetric[],
+  metric: MetricId,
+  last: IsoDate,
+  length: number,
+): MetricPoint[] {
+  const byDate = new Map(days.map((entry) => [entry.date, entry]));
+  return Array.from({ length }, (_, index) => {
+    const date = addDays(last, index - (length - 1));
+    const entry = byDate.get(date);
+    return { date, value: entry && dayHasRecords(entry) ? metricValue(entry, metric) : null };
+  });
+}
+
 /** The mean for one weekday in a series, excluding a chosen date (today itself). */
 export function weekdayAverage(series: MetricSeries, weekday: number, excludeDate: string): number | null {
   const values = series.points

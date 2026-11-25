@@ -135,6 +135,15 @@ describe("AppShell navigation", () => {
     expect(watchSettings).not.toContain('<rect x="7" y="6"');
   });
 
+  it("keeps Today active on a historical day and links it back to the undated route", () => {
+    const history = renderAt("/?date=2026-11-16");
+    const health = groupOf(history, "Health");
+
+    expect(health).toMatch(
+      /class="nav-item active"[^>]*href="\/"|href="\/"[^>]*class="nav-item active"/,
+    );
+  });
+
   it("translates a router hash into the element id to reveal", () => {
     expect(hashTargetId("#maps")).toBe("maps");
     expect(hashTargetId("")).toBeNull();

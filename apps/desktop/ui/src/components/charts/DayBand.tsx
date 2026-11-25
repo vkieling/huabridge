@@ -37,19 +37,30 @@ function valuesRange(hourly: HourlySample[], key: "heartRate" | "stress"): [numb
   return [Math.min(...values), Math.max(...values)];
 }
 
+export interface DayBandWorkout {
+  startHour: number;
+  endHour: number;
+  label: string;
+}
+
 export function DayBand({
   hourly,
-  workout,
+  workout = null,
+  workouts = [],
+  isToday = true,
 }: {
   hourly: HourlySample[];
-  workout: { startHour: number; endHour: number; label: string } | null;
+  /** One workout span; kept for the single-workout callers and tests. */
+  workout?: DayBandWorkout | null;
+  /** Every workout recorded on the day, so two sessions shade two spans. */
+  workouts?: DayBandWorkout[];
+  /** Past days say "that day" rather than "today" in the readout. */
+  isToday?: boolean;
 }) {
+  const spans = workouts.length > 0 ? workouts : workout ? [workout] : [];
   const maxSteps = stepsMax(hourly);
   const [hrMin, hrMax] = valuesRange(hourly, "heartRate");
   const [stressMin, stressMax] = valuesRange(hourly, "stress");
-  const spanStart = workout ? Math.max(0, workout.startHour) : 0;
-  const spanEnd = workout ? Math.min(24, workout.endHour) : 0;
-  const span: [number, number] | null = workout ? [spanStart, spanEnd] : null;
 
   const steps = hourly.map((hour) => hour.steps ?? null);
   const heart = hourly.map((hour) => hour.heartRate ?? null);
@@ -58,10 +69,12 @@ export function DayBand({
 
   return (
     <div className="dayband">
-      {workout ? (
+      {spans.length > 0 ? (
         <div className="dayband-legend">
           <span className="dayband-legend-swatch" aria-hidden />
-          Workout · {workout.label}
+          {spans.length === 1
+            ? `Workout · ${spans[0].label}`
+            : `${spans.length} workouts · ${spans.map((span) => span.label).join(" · ")}`}
         </div>
       ) : null}
 
@@ -73,7 +86,7 @@ export function DayBand({
         values={steps}
         max={maxSteps}
         kind="bars"
-        span={span}
+        spans={spans}
       />
       <Channel
         label="Heart rate"
@@ -84,7 +97,7 @@ export function DayBand({
         min={hrMin}
         max={hrMax}
         kind="line"
-        span={span}
+        spans={spans}
       />
       {hasStress ? (
         <Channel
@@ -96,7 +109,7 @@ export function DayBand({
           min={0}
           max={100}
           kind="bars"
-          span={span}
+          spans={spans}
         />
       ) : (
         <div className="dayband-row">
@@ -121,7 +134,13 @@ export function DayBand({
       </div>
       <div className="chart-readout">
         <span>
-          {workout ? "Shaded time is inside the workout." : "No workout recorded today."}
+          {spans.length > 1
+            ? "Shaded time is inside the workouts."
+            : spans.length === 1
+              ? "Shaded time is inside the workout."
+              : isToday
+                ? "No workout recorded today."
+                : "No workout recorded that day."}
         </span>
       </div>
     </div>
@@ -137,7 +156,7 @@ function Channel({
   min = 0,
   max,
   kind,
-  span,
+  spans,
 }: {
   label: string;
   channel: ChannelKey;
@@ -147,7 +166,7 @@ function Channel({
   min?: number;
   max: number;
   kind: "bars" | "line";
-  span: [number, number] | null;
+  spans: DayBandWorkout[];
 }) {
   const height = HEIGHT;
   const colors = CHANNEL_COLORS[channel];
@@ -193,15 +212,21 @@ function Channel({
             vectorEffect="non-scaling-stroke"
             style={{ stroke: "var(--control)", strokeWidth: 1 }}
           />
-          {span ? (
-            <rect
-              x={(span[0] / 24) * VIEW_WIDTH}
-              y={0}
-              width={((span[1] - span[0]) / 24) * VIEW_WIDTH}
-              height={height}
-              style={{ fill: "var(--accent-soft)" }}
-            />
-          ) : null}
+          {spans.map((span, index) => {
+            const start = Math.max(0, span.startHour);
+            const end = Math.min(24, span.endHour);
+            if (end <= start) return null;
+            return (
+              <rect
+                key={`${start}-${end}-${index}`}
+                x={(start / 24) * VIEW_WIDTH}
+                y={0}
+                width={((end - start) / 24) * VIEW_WIDTH}
+                height={height}
+                style={{ fill: "var(--accent-soft)" }}
+              />
+            );
+          })}
           {kind === "bars"
             ? values.map((value, index) =>
                 value === null ? null : (

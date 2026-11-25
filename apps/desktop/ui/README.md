@@ -13,7 +13,7 @@ they are display types (kcal, metres, seconds, bpm, percent), not the Rust struc
 
 | Screen | Route |
 | --- | --- |
-| Today | `#/` |
+| Today | `#/`, `#/?date=YYYY-MM-DD` |
 | Trends | `#/trends`, `#/trends/:metric?range=week\|month\|year` |
 | Sleep | `#/sleep`, `#/sleep/:date` |
 | Workouts | `#/workouts` |
@@ -27,6 +27,12 @@ they are display types (kcal, metres, seconds, bpm, percent), not the Rust struc
 
 `HashRouter` keeps the built app working when it is opened from `dist/index.html` and inside the
 Tauri asset protocol.
+
+Today's date is URL state: the undated route is today, and `#/?date=YYYY-MM-DD` opens a past day
+with its own totals, sleep, workouts and seven-day chart. The date must be a real local calendar
+day and not in the future; an invalid or future value falls back to today with a notice. The
+controls use ordinary links and history entries, so browser back/forward walks the days and the
+sidebar's Today link resets to the undated route. Every read is local; opening a date never syncs.
 
 ## Mock flags
 
