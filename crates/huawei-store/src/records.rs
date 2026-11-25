@@ -367,6 +367,8 @@ pub struct WorkoutDetail {
     pub spo2: Vec<Spo2Block>,
     /// `17/16` sections.
     pub sections: Vec<Section>,
+    /// Whether the watch announced a GPS and/or PDR file (`17/07` tag `0e`), when known.
+    pub has_trajectory_file: Option<bool>,
     /// GPS points from `<n>_gps.bin`.
     pub gps: Vec<GpsPoint>,
     /// PDR points from `<n>_pdr.bin`.
@@ -443,6 +445,8 @@ pub struct DurableWorkoutDetail {
     pub spo2: Vec<Spo2Block>,
     /// `17/16` sections.
     pub sections: Vec<Section>,
+    /// `17/07` tag `0e`: a trajectory file was announced.
+    pub has_trajectory_file: Option<bool>,
 }
 
 /// The durable data recovered from a `workouts`/`files` area document.
@@ -920,10 +924,11 @@ impl Database {
         Ok(written)
     }
 
-    /// Stores or replaces a workout summary; returns the workout number.
+    /// Stores a workout summary, merging fields a partial later read omitted.
     ///
     /// The complete summary is kept as JSON as well as in columns, so fields this table does not
-    /// name (swim, jump rope, extra map) survive a round trip.
+    /// name (swim, jump rope, extra map) survive a round trip. A `None` column in the new summary
+    /// keeps the stored value instead of clearing it.
     ///
     /// # Errors
     ///
@@ -940,7 +945,7 @@ impl Database {
             .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))
     }
 
-    /// Stores workout samples keyed by their timestamp.
+    /// Stores workout samples keyed by their timestamp, merging a partial sample over the old one.
     ///
     /// # Errors
     ///
@@ -958,7 +963,7 @@ impl Database {
                 "INSERT INTO workout_samples (device_address, workout_number, ts, payload_json)
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(device_address, workout_number, ts) DO UPDATE SET
-                     payload_json = excluded.payload_json",
+                     payload_json = json_patch(workout_samples.payload_json, excluded.payload_json)",
             )?;
             for sample in samples {
                 statement.execute(params![
@@ -974,7 +979,7 @@ impl Database {
         Ok(written)
     }
 
-    /// Replaces the GPS points of one workout.
+    /// Replaces the GPS points of one workout. An empty list is a no-op, never a delete.
     ///
     /// Port of `HuaweiFileParsers.parseGPS`
     /// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`) for the fields
@@ -989,6 +994,11 @@ impl Database {
         workout_number: i64,
         points: &[GpsPoint],
     ) -> Result<usize, RecordError> {
+        // An empty read carries no points to replace: keep the earlier track instead of deleting
+        // it and inserting nothing.
+        if points.is_empty() {
+            return Ok(0);
+        }
         let transaction = self.connection().unchecked_transaction()?;
         transaction.execute(
             "DELETE FROM track_points
@@ -1021,7 +1031,7 @@ impl Database {
         Ok(points.len())
     }
 
-    /// Replaces the PDR points of one workout.
+    /// Replaces the PDR points of one workout. An empty list is a no-op, never a delete.
     ///
     /// # Errors
     ///
@@ -1032,6 +1042,10 @@ impl Database {
         workout_number: i64,
         points: &[PdrPoint],
     ) -> Result<usize, RecordError> {
+        // See `upsert_gps_points`: an empty read never erases an earlier track.
+        if points.is_empty() {
+            return Ok(0);
+        }
         let transaction = self.connection().unchecked_transaction()?;
         transaction.execute(
             "DELETE FROM track_points
@@ -1571,16 +1585,16 @@ impl Database {
         device_address: &str,
         workout_number: i64,
     ) -> Result<Option<WorkoutDetail>, RecordError> {
-        let detail: Option<String> = self
+        let row: Option<(String, Option<bool>)> = self
             .connection()
             .query_row(
-                "SELECT detail_json FROM workouts
+                "SELECT detail_json, has_trajectory_file FROM workouts
                  WHERE device_address = ?1 AND workout_number = ?2",
                 params![device_address, workout_number],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some(detail) = detail else {
+        let Some((detail, has_trajectory_file)) = row else {
             return Ok(None);
         };
         let summary: WorkoutSummary = serde_json::from_str(&detail)?;
@@ -1624,6 +1638,7 @@ impl Database {
             pace,
             spo2,
             sections,
+            has_trajectory_file,
             gps,
             pdr,
         }))
@@ -1669,6 +1684,17 @@ impl Database {
                             device_address,
                             detail.workout_number,
                             &detail.samples,
+                        )?);
+            }
+            if let Some(flag) = detail.has_trajectory_file {
+                imported.workout_rows =
+                    imported
+                        .workout_rows
+                        .saturating_add(write_workout_trajectory_flag(
+                            &transaction,
+                            device_address,
+                            detail.workout_number,
+                            flag,
                         )?);
             }
             imported.workout_rows = imported.workout_rows.saturating_add(write_workout_extras(
@@ -1862,7 +1888,19 @@ fn write_workout_summary(
     let number = summary
         .number
         .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))?;
-    let detail = serde_json::to_string(summary)?;
+    let incoming = serde_json::to_value(summary)?;
+    let existing: Option<String> = connection
+        .query_row(
+            "SELECT detail_json FROM workouts
+             WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, number],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let detail = match existing {
+        Some(existing) => merge_summary_json(&existing, &incoming)?,
+        None => serde_json::to_string(&incoming)?,
+    };
     connection.execute(
         "INSERT INTO workouts
              (device_address, workout_number, status, start_ts, end_ts, activity_type,
@@ -1874,28 +1912,35 @@ fn write_workout_summary(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                  ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
          ON CONFLICT(device_address, workout_number) DO UPDATE SET
-             status = excluded.status,
-             start_ts = excluded.start_ts,
-             end_ts = excluded.end_ts,
-             activity_type = excluded.activity_type,
-             type_name = excluded.type_name,
-             calories = excluded.calories,
-             distance_meters = excluded.distance_meters,
-             steps = excluded.steps,
-             duration_seconds = excluded.duration_seconds,
-             total_time = excluded.total_time,
-             elevation_gain_meters = excluded.elevation_gain_meters,
-             elevation_loss_meters = excluded.elevation_loss_meters,
-             max_altitude_meters = excluded.max_altitude_meters,
-             min_altitude_meters = excluded.min_altitude_meters,
-             min_heart_rate = excluded.min_heart_rate,
-             max_heart_rate = excluded.max_heart_rate,
-             workout_load = excluded.workout_load,
-             training_effect_aerobic = excluded.training_effect_aerobic,
-             training_effect_anaerobic = excluded.training_effect_anaerobic,
-             max_met = excluded.max_met,
-             vo2_max_ml_kg_min = excluded.vo2_max_ml_kg_min,
-             recovery_time_minutes = excluded.recovery_time_minutes,
+             status = COALESCE(excluded.status, workouts.status),
+             start_ts = COALESCE(excluded.start_ts, workouts.start_ts),
+             end_ts = COALESCE(excluded.end_ts, workouts.end_ts),
+             activity_type = COALESCE(excluded.activity_type, workouts.activity_type),
+             type_name = COALESCE(excluded.type_name, workouts.type_name),
+             calories = COALESCE(excluded.calories, workouts.calories),
+             distance_meters = COALESCE(excluded.distance_meters, workouts.distance_meters),
+             steps = COALESCE(excluded.steps, workouts.steps),
+             duration_seconds = COALESCE(excluded.duration_seconds, workouts.duration_seconds),
+             total_time = COALESCE(excluded.total_time, workouts.total_time),
+             elevation_gain_meters = COALESCE(
+                 excluded.elevation_gain_meters, workouts.elevation_gain_meters),
+             elevation_loss_meters = COALESCE(
+                 excluded.elevation_loss_meters, workouts.elevation_loss_meters),
+             max_altitude_meters = COALESCE(
+                 excluded.max_altitude_meters, workouts.max_altitude_meters),
+             min_altitude_meters = COALESCE(
+                 excluded.min_altitude_meters, workouts.min_altitude_meters),
+             min_heart_rate = COALESCE(excluded.min_heart_rate, workouts.min_heart_rate),
+             max_heart_rate = COALESCE(excluded.max_heart_rate, workouts.max_heart_rate),
+             workout_load = COALESCE(excluded.workout_load, workouts.workout_load),
+             training_effect_aerobic = COALESCE(
+                 excluded.training_effect_aerobic, workouts.training_effect_aerobic),
+             training_effect_anaerobic = COALESCE(
+                 excluded.training_effect_anaerobic, workouts.training_effect_anaerobic),
+             max_met = COALESCE(excluded.max_met, workouts.max_met),
+             vo2_max_ml_kg_min = COALESCE(excluded.vo2_max_ml_kg_min, workouts.vo2_max_ml_kg_min),
+             recovery_time_minutes = COALESCE(
+                 excluded.recovery_time_minutes, workouts.recovery_time_minutes),
              detail_json = excluded.detail_json",
         params![
             device_address,
@@ -1928,7 +1973,30 @@ fn write_workout_summary(
     Ok(number)
 }
 
-/// Inserts a summary only when this watch has no row for its number.
+/// Records the `17/07` trajectory announcement. A `true` value is sticky, because a later partial
+/// read that omits the flag must not erase the fact that the watch once announced a file.
+fn write_workout_trajectory_flag(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    workout_number: i64,
+    announced: bool,
+) -> Result<usize, RecordError> {
+    Ok(connection.execute(
+        "UPDATE workouts
+         SET has_trajectory_file = CASE
+             WHEN ?3 = 1 THEN 1
+             ELSE COALESCE(has_trajectory_file, ?3)
+         END
+         WHERE device_address = ?1 AND workout_number = ?2",
+        params![device_address, workout_number, announced],
+    )?)
+}
+
+/// Inserts a summary, or fills only the fields an existing row is missing.
+///
+/// A legacy cache document is older than the typed row it means to recover, so its non-null values
+/// must never replace what the store already has. When the row exists, its own values win and only
+/// keys it lacks are added.
 fn insert_workout_summary_if_absent(
     connection: &rusqlite::Connection,
     device_address: &str,
@@ -1937,16 +2005,48 @@ fn insert_workout_summary_if_absent(
     let Some(number) = summary.number else {
         return Ok(0);
     };
-    let exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM workouts WHERE device_address = ?1 AND workout_number = ?2)",
-        params![device_address, number],
-        |row| row.get(0),
-    )?;
-    if exists {
-        return Ok(0);
+    let existing: Option<String> = connection
+        .query_row(
+            "SELECT detail_json FROM workouts WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, number],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(existing) = existing else {
+        write_workout_summary(connection, device_address, summary)?;
+        return Ok(1);
+    };
+    let incoming = serde_json::to_value(summary)?;
+    let merged = fill_missing_summary_json(&existing, &incoming);
+    match serde_json::from_value::<WorkoutSummary>(merged) {
+        Ok(merged) => {
+            write_workout_summary(connection, device_address, &merged)?;
+        }
+        Err(_) => {
+            write_workout_summary(connection, device_address, summary)?;
+        }
     }
-    write_workout_summary(connection, device_address, summary)?;
     Ok(1)
+}
+
+/// Adds keys from `incoming` that `existing` does not have (or holds as `null`).
+fn fill_missing_summary_json(existing: &str, incoming: &Value) -> Value {
+    let Ok(existing) = serde_json::from_str::<Value>(existing) else {
+        return incoming.clone();
+    };
+    let (Some(mut merged), Some(incoming)) = (existing.as_object().cloned(), incoming.as_object())
+    else {
+        return incoming.clone();
+    };
+    for (key, value) in incoming {
+        if value.is_null() {
+            continue;
+        }
+        if merged.get(key).is_none_or(Value::is_null) {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(merged)
 }
 
 /// Inserts samples that are missing; never replaces a stored sample.
@@ -3040,6 +3140,123 @@ mod tests {
     }
 
     #[test]
+    fn partial_workout_reads_keep_older_summary_samples_and_tracks() {
+        let (_directory, database) = database();
+        let start = day_start(DAY) + 1_000;
+        let full = WorkoutSummary {
+            number: Some(7),
+            status: Some(1),
+            start: Some(start),
+            end: Some(start + 1_500),
+            calories: Some(300),
+            distance_meters: Some(5_000),
+            duration_seconds: Some(1_500),
+            activity_type: Some(1),
+            type_name: Some("running".to_owned()),
+            max_heart_rate: Some(180),
+            vo2_max_ml_kg_min: Some(45.0),
+            elevation_gain_meters: Some(12.5),
+            ..WorkoutSummary::default()
+        };
+        database
+            .upsert_workout(DEVICE, &full)
+            .expect("full summary");
+        database
+            .upsert_workout_samples(
+                DEVICE,
+                7,
+                &[WorkoutSample {
+                    t: start,
+                    heart_rate: Some(120),
+                    speed_meters_per_second: Some(2.5),
+                    altitude_meters: Some(10.0),
+                    ..WorkoutSample::default()
+                }],
+            )
+            .expect("sample");
+        let gps = vec![
+            GpsPoint {
+                t: start,
+                latitude: 48.0,
+                longitude: 11.0,
+                pause: false,
+                altitude: Some(500.0),
+            },
+            GpsPoint {
+                t: start + 10,
+                latitude: 48.1,
+                longitude: 11.1,
+                pause: false,
+                altitude: Some(501.0),
+            },
+        ];
+        database.upsert_gps_points(DEVICE, 7, &gps).expect("gps");
+
+        // A later, narrow read carries only the calories: every other value must survive.
+        database
+            .upsert_workout(
+                DEVICE,
+                &WorkoutSummary {
+                    number: Some(7),
+                    calories: Some(999),
+                    ..WorkoutSummary::default()
+                },
+            )
+            .expect("partial summary");
+        let detail = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(detail.summary.calories, Some(999));
+        assert_eq!(detail.summary.distance_meters, Some(5_000));
+        assert_eq!(detail.summary.type_name.as_deref(), Some("running"));
+        assert_eq!(detail.summary.max_heart_rate, Some(180));
+        assert_eq!(detail.summary.vo2_max_ml_kg_min, Some(45.0));
+        assert_eq!(detail.summary.elevation_gain_meters, Some(12.5));
+        assert_eq!(detail.samples[0].heart_rate, Some(120));
+        assert_eq!(detail.samples[0].speed_meters_per_second, Some(2.5));
+
+        // A partial sample keeps the fields it did not repeat.
+        database
+            .upsert_workout_samples(
+                DEVICE,
+                7,
+                &[WorkoutSample {
+                    t: start,
+                    heart_rate: Some(130),
+                    ..WorkoutSample::default()
+                }],
+            )
+            .expect("partial sample");
+        let detail = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(detail.samples[0].heart_rate, Some(130));
+        assert_eq!(detail.samples[0].speed_meters_per_second, Some(2.5));
+        assert_eq!(detail.samples[0].altitude_meters, Some(10.0));
+
+        // An empty track read never deletes a stored track.
+        assert_eq!(
+            database
+                .upsert_gps_points(DEVICE, 7, &[])
+                .expect("empty gps"),
+            0
+        );
+        assert_eq!(
+            database
+                .upsert_pdr_points(DEVICE, 7, &[])
+                .expect("empty pdr"),
+            0
+        );
+        let detail = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(detail.gps, gps);
+    }
+
+    #[test]
     fn sync_runs_record_each_area_and_the_last_finished_one() {
         let (_directory, database) = database();
         assert!(
@@ -3300,6 +3517,7 @@ mod tests {
             pace: pace.clone(),
             spo2: spo2.clone(),
             sections: sections.clone(),
+            has_trajectory_file: Some(true),
         };
         let batch = DurableBatch {
             workouts: vec![detail.clone()],
@@ -3309,9 +3527,8 @@ mod tests {
             .import_durable_batch(DEVICE, &batch, 100, None)
             .expect("first import");
         assert_eq!(
-            first.workout_rows,
-            3 + 1 + 1,
-            "summary, sample, pace, spo2, section"
+            first.workout_rows, 6,
+            "summary, sample, flag, pace, spo2, section"
         );
 
         let stored = database
@@ -3323,6 +3540,7 @@ mod tests {
         assert_eq!(stored.pace, pace);
         assert_eq!(stored.spo2, spo2);
         assert_eq!(stored.sections, sections);
+        assert_eq!(stored.has_trajectory_file, Some(true));
 
         // A later read that carried no extras must not erase them.
         let without_extras = DurableWorkoutDetail {
@@ -3332,6 +3550,7 @@ mod tests {
             pace: Vec::new(),
             spo2: Vec::new(),
             sections: Vec::new(),
+            has_trajectory_file: None,
         };
         database
             .import_durable_batch(
@@ -3365,6 +3584,7 @@ mod tests {
                 pace: Vec::new(),
                 spo2: Vec::new(),
                 sections: revised.clone(),
+                has_trajectory_file: Some(true),
             }],
             ..DurableBatch::default()
         };
@@ -3393,6 +3613,7 @@ mod tests {
                         pace: Vec::new(),
                         spo2: Vec::new(),
                         sections: older,
+                        has_trajectory_file: Some(false),
                     }],
                     ..DurableBatch::default()
                 },
@@ -3405,6 +3626,7 @@ mod tests {
             .expect("detail")
             .expect("workout");
         assert_eq!(stored.sections, revised);
+        assert_eq!(stored.has_trajectory_file, Some(true));
     }
 
     #[test]

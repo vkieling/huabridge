@@ -281,6 +281,15 @@ CREATE TABLE durable_imports (
 );
 "#;
 
+/// Fourth migration: remember that a workout announced a trajectory file.
+///
+/// The flag is separate from the stored track points: a partial file read can leave no points while
+/// the watch still announced a route, and the detail view uses the flag to say so. `NULL` means no
+/// read has reported it yet.
+const MIGRATION_4: &str = r#"
+ALTER TABLE workouts ADD COLUMN has_trajectory_file INTEGER;
+"#;
+
 /// Errors from opening or migrating the database.
 ///
 /// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
@@ -320,6 +329,7 @@ pub fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_1),
         M::up(MIGRATION_2),
         M::up(MIGRATION_3),
+        M::up(MIGRATION_4),
     ])
 }
 
@@ -485,7 +495,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("store.sqlite3");
         let database = Database::open(&path).expect("open empty database");
-        assert_eq!(database.schema_version().expect("version"), 3);
+        assert_eq!(database.schema_version().expect("version"), 4);
 
         let tables: Vec<String> = database
             .connection()
@@ -525,7 +535,7 @@ mod tests {
 
         // Re-opening the same file applies no migration and keeps the data.
         let reopened = Database::open(&path).expect("reopen database");
-        assert_eq!(reopened.schema_version().expect("version"), 3);
+        assert_eq!(reopened.schema_version().expect("version"), 4);
         assert_eq!(
             migrations()
                 .pending_migrations(reopened.connection())
@@ -558,7 +568,7 @@ mod tests {
         assert_eq!(database.raw_dir(), directory.path().join("raw"));
 
         let memory = Database::open_in_memory().expect("in-memory database");
-        assert_eq!(memory.schema_version().expect("version"), 3);
+        assert_eq!(memory.schema_version().expect("version"), 4);
         assert!(!memory.data_dir().as_os_str().is_empty());
     }
 
@@ -591,7 +601,7 @@ mod tests {
         }
 
         let database = Database::open(&path).expect("upgrade database");
-        assert_eq!(database.schema_version().expect("version"), 3);
+        assert_eq!(database.schema_version().expect("version"), 4);
         let stored: Option<i64> = database
             .connection()
             .query_row(

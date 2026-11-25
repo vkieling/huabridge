@@ -157,8 +157,10 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         "unparsed stress stays null in the trends rows"
     );
 
-    // Workouts come from the sim's 30-day history.
-    let workouts = queries::workouts(&cache).expect("workouts");
+    // The workouts command reads the typed store, the same path the UI command uses.
+    let workouts = state
+        .with_database(|database| queries::workouts_durable(database, &cache, &address))
+        .expect("workouts");
     assert!(!workouts.is_empty());
     let first = &workouts[0];
     let detail = state
@@ -194,6 +196,43 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_workouts_list_survives_losing_its_cache_document() {
+    let state = Arc::new(AppState::demo().expect("demo state"));
+    let _ = seed_demo(Arc::clone(&state), Arc::new(Quiet))
+        .await
+        .expect("seed");
+    let (address, _) = state.current_device();
+    let cache = state.cache(&address).expect("cache");
+    let before = state
+        .with_database(|database| queries::workouts_durable(database, &cache, &address))
+        .expect("workouts before");
+    assert!(!before.is_empty());
+
+    // Delete the raw snapshot: the command path must still list the typed rows.
+    let directory = state.demo_status().directory;
+    let document = std::path::Path::new(&directory)
+        .join("desktop-cache")
+        .join(address.replace(':', "-"))
+        .join("workouts.json");
+    std::fs::remove_file(document).expect("remove workouts cache");
+
+    let after = state
+        .with_database(|database| queries::workouts_durable(database, &cache, &address))
+        .expect("workouts after");
+    assert_eq!(
+        after
+            .iter()
+            .map(|workout| workout.number)
+            .collect::<Vec<_>>(),
+        before
+            .iter()
+            .map(|workout| workout.number)
+            .collect::<Vec<_>>()
+    );
+    assert!(after.iter().any(|workout| workout.has_route));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_partial_sync_reads_only_the_requested_areas() {
     let state = Arc::new(AppState::demo().expect("demo state"));
     let run = start_sync(
@@ -216,7 +255,12 @@ async fn a_partial_sync_reads_only_the_requested_areas() {
     let cache = state.cache(&address).expect("cache");
     assert!(cache.read("activity").expect("activity cache").is_some());
     assert!(cache.read("sleep").expect("sleep cache").is_none());
-    assert!(queries::workouts(&cache).expect("workouts").is_empty());
+    assert!(
+        state
+            .with_database(|database| queries::workouts_durable(database, &cache, &address))
+            .expect("workouts")
+            .is_empty()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -774,13 +774,18 @@ fn summary_from(
 ///
 /// A cache or store error.
 pub fn workouts(cache: &AreaCache) -> CommandResult<Vec<WorkoutSummary>> {
-    let mut rows: Vec<WorkoutSummary> = workout_docs(cache)?
+    Ok(workout_rows(&workout_docs(cache)?))
+}
+
+/// Builds the list rows from raw workout documents.
+fn workout_rows(docs: &[WorkoutDoc]) -> Vec<WorkoutSummary> {
+    let mut rows: Vec<WorkoutSummary> = docs
         .iter()
         .filter(|workout| workout.summary.is_some())
         .map(summary_of)
         .collect();
     rows.sort_by(|left, right| right.start.cmp(&left.start));
-    Ok(rows)
+    rows
 }
 
 /// The durable workout list, newest first.
@@ -799,7 +804,7 @@ pub fn workouts_durable(
     ensure_durable_documents(database, cache, device)?;
     let summaries = database.workout_summaries(device)?;
     if summaries.is_empty() {
-        return workouts(cache);
+        return Ok(workout_rows(&workout_docs(cache).unwrap_or_default()));
     }
     let docs = workout_docs(cache).unwrap_or_default();
     let mut rows = Vec::with_capacity(summaries.len());
@@ -813,7 +818,13 @@ pub fn workouts_durable(
             .filter(|samples| !samples.is_empty())
             .or_else(|| doc.map(samples_of))
             .unwrap_or_default();
-        let has_route = stored.as_ref().is_some_and(|detail| !detail.gps.is_empty())
+        let has_route = stored
+            .as_ref()
+            .and_then(|detail| detail.has_trajectory_file)
+            .unwrap_or(false)
+            || stored
+                .as_ref()
+                .is_some_and(|detail| !detail.gps.is_empty() || !detail.pdr.is_empty())
             || doc.is_some_and(|doc| doc.has_trajectory_file);
         rows.push(summary_from(summary, &samples, has_route));
     }
@@ -859,8 +870,14 @@ pub fn workout_detail(
         .filter(|sections| !sections.is_empty())
         .or_else(|| doc.and_then(|doc| doc.sections.clone()))
         .unwrap_or_default();
-    let has_trajectory_file = doc.is_some_and(|doc| doc.has_trajectory_file)
-        || stored.as_ref().is_some_and(|detail| !detail.gps.is_empty());
+    let has_trajectory_file = stored
+        .as_ref()
+        .and_then(|detail| detail.has_trajectory_file)
+        .unwrap_or(false)
+        || stored
+            .as_ref()
+            .is_some_and(|detail| !detail.gps.is_empty() || !detail.pdr.is_empty())
+        || doc.is_some_and(|doc| doc.has_trajectory_file);
     let summary = summary_from(&summary_raw, &samples, has_trajectory_file);
     let start = summary_raw.start.unwrap_or_default();
     let samples: Vec<WorkoutSample> = samples
@@ -1841,12 +1858,14 @@ mod tests {
 
     use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
     use huawei_session::fetch::{AreaOutcome, FetchReport};
-    use huawei_store::records::{DeviceRecord, SyncOutcome};
+    use huawei_store::records::{
+        DeviceRecord, DurableBatch, StressInterval, SyncOutcome, TruSleepNight, TruSleepStage,
+    };
     use huawei_store::schema::Database;
     use serde_json::json;
 
     use super::*;
-    use crate::persist::persist_report;
+    use crate::persist::{ensure_durable_documents, persist_report};
 
     const DEVICE: &str = "AA:BB:CC:DD:EE:FF";
 
@@ -2421,7 +2440,7 @@ mod tests {
                 "maxHeartRate": 180,
                 "vo2MaxMlKgMin": 45.0
             },
-            "hasTrajectoryFile": false,
+            "hasTrajectoryFile": true,
             "data": if extras {
                 json!([{
                     "dataNumber": 0,
@@ -2535,6 +2554,7 @@ mod tests {
         assert_eq!(before_nights[0].score, Some(80));
         let before_detail = workout_detail(&database, &cache, DEVICE, "7").expect("detail");
         assert_eq!(before_detail.sections.len(), 2);
+        assert!(before_detail.summary.has_route);
 
         drop(database);
         // The cache writes are not durable rows: deleting them must not change the views.
@@ -2553,10 +2573,31 @@ mod tests {
         assert_eq!(detail.summary.number, 7);
         assert_eq!(detail.samples.len(), 2, "samples survive the cache loss");
         assert_eq!(detail.sections.len(), 2);
+        assert!(
+            detail.summary.has_route,
+            "the announced trajectory survives"
+        );
+        assert_eq!(
+            detail.vo2_max_baseline,
+            Some(45.0),
+            "baselines come from the stored summaries"
+        );
+        assert_eq!(
+            detail, before_detail,
+            "the view is identical before and after losing the snapshot"
+        );
+        let stored = reopened
+            .workout_detail(DEVICE, 7)
+            .expect("stored detail")
+            .expect("workout");
+        assert_eq!(stored.pace.len(), 1);
+        assert_eq!(stored.spo2.len(), 1);
+        assert_eq!(stored.has_trajectory_file, Some(true));
         let workouts = workouts_durable(&reopened, &cache, DEVICE).expect("list");
         assert_eq!(workouts.len(), 1);
         assert_eq!(workouts[0].number, 7);
         assert_eq!(workouts[0].avg_heart_rate, Some(125));
+        assert!(workouts[0].has_route);
     }
 
     #[test]
@@ -2773,5 +2814,231 @@ mod tests {
         assert_eq!(list.len(), 1);
         let detail = workout_detail(&database, &cache, DEVICE, "7").expect("survives malformed");
         assert_eq!(detail.sections.len(), 2);
+    }
+
+    /// Gives an area document a deterministic write time.
+    fn set_document_modified(cache: &AreaCache, area: &str, seconds: i64) {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(cache.document_path(area))
+            .expect("open document");
+        file.set_modified(
+            SystemTime::UNIX_EPOCH
+                + Duration::from_secs(u64::try_from(seconds).expect("positive time")),
+        )
+        .expect("set mtime");
+    }
+
+    fn activity_report() -> FetchReport {
+        let window = huawei_session::fetch::FetchWindow::new(
+            chrono::Utc::now() - chrono::Duration::days(1),
+            chrono::Utc::now(),
+            2_000,
+        )
+        .expect("window");
+        let mut report = FetchReport::new(&window);
+        report.results.insert(
+            Area::Activity.name().to_owned(),
+            AreaOutcome::Ok(json!({ "records": [] })),
+        );
+        report
+    }
+
+    /// Stores a newer night and stress interval than a deliberately stale cache document.
+    fn store_revised_durable(database: &Database, captured_at: i64) {
+        database
+            .import_durable_batch(
+                DEVICE,
+                &DurableBatch {
+                    truesleep: vec![TruSleepNight {
+                        start: DURABLE_START,
+                        end: DURABLE_START + 8 * 3_600,
+                        summary: json!({ "sleepScore": 90, "sleepEfficiency": 95 }),
+                        stages: vec![TruSleepStage {
+                            start: DURABLE_START,
+                            minutes: 120,
+                            status: 1,
+                        }],
+                    }],
+                    stress: vec![StressInterval {
+                        start: DURABLE_START,
+                        end: DURABLE_START + 600,
+                        score: 55,
+                        level: Some(3),
+                        algorithm: Some(1),
+                        type_code: Some(3),
+                        payload: None,
+                    }],
+                    ..DurableBatch::default()
+                },
+                captured_at,
+                None,
+            )
+            .expect("newer durable rows");
+    }
+
+    #[test]
+    fn a_first_narrow_sync_imports_legacy_before_replacing_the_cache() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        cache
+            .write("workouts", &durable_workout_document(7, true))
+            .expect("legacy workouts");
+        cache
+            .write("files", &durable_files_document(80, 42))
+            .expect("legacy files");
+
+        // The first action after an upgrade is a narrow sync, before any history view ran.
+        let narrow_workouts = durable_workout_document(7, false);
+        persist_report(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_001_000,
+            &durable_report(narrow_workouts.clone(), durable_files_document(-1, -1)),
+        )
+        .expect("narrow sync");
+        assert_eq!(
+            cache.read("workouts").expect("cache"),
+            Some(narrow_workouts),
+            "the sync did replace the snapshot"
+        );
+
+        let detail = workout_detail(&database, &cache, DEVICE, "7").expect("detail");
+        assert_eq!(
+            detail.samples.len(),
+            2,
+            "legacy samples were recovered first"
+        );
+        assert_eq!(
+            detail.sections.len(),
+            2,
+            "legacy sections were recovered first"
+        );
+        let stored = database
+            .workout_detail(DEVICE, 7)
+            .expect("stored")
+            .expect("workout");
+        assert_eq!(stored.pace.len(), 1);
+        assert_eq!(stored.spo2.len(), 1);
+        assert_eq!(stored.has_trajectory_file, Some(true));
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(nights[0].score, Some(80));
+        let day = time::local_date(DURABLE_START);
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn a_stale_files_document_cannot_borrow_a_newer_workouts_mtime() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        store_revised_durable(&database, 1_700_002_000);
+
+        cache
+            .write("files", &durable_files_document(80, 42))
+            .expect("stale files");
+        cache
+            .write("workouts", &durable_workout_document(7, true))
+            .expect("newer workouts");
+        set_document_modified(&cache, "files", 1_700_000_000);
+        set_document_modified(&cache, "workouts", 1_700_003_000);
+
+        ensure_durable_documents(&database, &cache, DEVICE).expect("import");
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(
+            nights[0].score,
+            Some(90),
+            "the stale files document kept its own older time"
+        );
+        let day = time::local_date(DURABLE_START);
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(55)
+        );
+    }
+
+    #[test]
+    fn an_unrelated_sync_does_not_recapture_a_stale_files_document() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        store_revised_durable(&database, 1_700_002_000);
+
+        let stale = durable_files_document(80, 42);
+        cache.write("files", &stale).expect("stale files");
+        cache
+            .write("workouts", &durable_workout_document(7, true))
+            .expect("workouts");
+        set_document_modified(&cache, "files", 1_700_000_000);
+        set_document_modified(&cache, "workouts", 1_700_000_000);
+
+        // Only the activity area is part of this run. Its later finish time must not re-date the
+        // untouched files snapshot.
+        persist_report(&database, &cache, DEVICE, 1_700_004_000, &activity_report())
+            .expect("unrelated sync");
+        assert_eq!(
+            cache.read("files").expect("files cache"),
+            Some(stale),
+            "the untouched snapshot is not rewritten"
+        );
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(nights[0].score, Some(90));
+        let day = time::local_date(DURABLE_START);
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(55)
+        );
+    }
+
+    #[test]
+    fn a_malformed_workouts_document_does_not_block_the_files_migration() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let malformed = json!({ "workouts": "not a list" });
+        cache
+            .write("files", &durable_files_document(80, 42))
+            .expect("files");
+        cache
+            .write("workouts", &malformed)
+            .expect("malformed workouts");
+        set_document_modified(&cache, "workouts", 1_700_006_000);
+
+        persist_report(&database, &cache, DEVICE, 1_700_004_000, &activity_report())
+            .expect("sync survives a malformed legacy document");
+        assert_eq!(
+            cache.read("workouts").expect("workouts cache"),
+            Some(malformed),
+            "the unreadable document is left for a later retry"
+        );
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("migrated nights");
+        assert_eq!(nights[0].score, Some(80));
+        let day = time::local_date(DURABLE_START);
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(42)
+        );
+        assert!(
+            workouts_durable(&database, &cache, DEVICE)
+                .expect("list survives malformed workouts")
+                .is_empty()
+        );
     }
 }
