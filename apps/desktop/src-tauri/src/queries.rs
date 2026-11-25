@@ -2021,23 +2021,30 @@ pub fn is_address_like(value: &str) -> bool {
     })
 }
 
-/// The registry label for a recognized model string.
+/// The registry profile for a stored model string.
 ///
-/// The inputs the store holds are not always advertised names: a pair records the profile's
-/// display name (`HUAWEI WATCH FIT 4`) and the device document records the hardware product model
-/// (`SYA-B19`). Both must map back to the registry row without treating the value as a name.
-fn model_label(model: &str) -> Option<String> {
+/// The model inputs the store and the pairing flow hold are not always advertised names:
+///
+/// - a pair records the profile's display name (`HUAWEI WATCH FIT 4`);
+/// - the device document records the hardware product model (`SYA-B19`);
+/// - the registry id itself is a valid stored value (`watch-fit-4`).
+///
+/// All three map back to the registry row without treating the value as a Bluetooth name. This is
+/// the one model-resolution table used by both [`model_label`] (display) and
+/// `AppState::profile_for` (protocol behaviour), so a name can never show one model while the
+/// session runs another.
+#[must_use]
+pub fn profile_for_model(model: &str) -> Option<huawei_devices::DeviceProfile> {
     let registry = Registry::global();
     if let Some(profile) = registry.lookup(model) {
-        return Some(profile.display_name.clone());
+        return Some(profile.clone());
     }
     let model = model.trim();
-    let exact = registry.entries().iter().find(|entry| {
+    if let Some(entry) = registry.entries().iter().find(|entry| {
         entry.profile.id.eq_ignore_ascii_case(model)
             || entry.profile.display_name.eq_ignore_ascii_case(model)
-    });
-    if let Some(entry) = exact {
-        return Some(entry.profile.display_name.clone());
+    }) {
+        return Some(entry.profile.clone());
     }
     // Only documented hardware aliases belong here. `SYA-B19` is the Fit 4's product model in
     // `persist.rs`; it is the one real-watch product code this build has seen.
@@ -2051,7 +2058,12 @@ fn model_label(model: &str) -> Option<String> {
                 .iter()
                 .find(|entry| entry.profile.id == *id)
         })
-        .map(|entry| entry.profile.display_name.clone())
+        .map(|entry| entry.profile.clone())
+}
+
+/// The registry label for a recognized model string.
+fn model_label(model: &str) -> Option<String> {
+    profile_for_model(model).map(|profile| profile.display_name)
 }
 
 /// The watch name a live session shows: the registry label, or the advertised name.
@@ -2158,6 +2170,32 @@ mod tests {
             "HUAWEI WATCH FIT 4"
         );
         assert_eq!(model_name("AA:BB:CC:xx:xx:xx"), "Unknown");
+    }
+
+    #[test]
+    fn the_model_profile_table_is_the_one_the_label_uses() {
+        // Every identity `model_label` accepts resolves to the same registry row.
+        for model in [
+            "SYA-B19",
+            "HUAWEI WATCH FIT 4",
+            "watch-fit-4",
+            "HUAWEI WATCH FIT 4-EXAMPLE",
+        ] {
+            let profile = profile_for_model(model).expect(model);
+            assert_eq!(profile.id, "watch-fit-4", "{model}");
+            assert_eq!(Some(profile.display_name), model_label(model), "{model}");
+        }
+        // A known non-Fit 4 row keeps its own id and stays unverified.
+        let magicwatch = profile_for_model("honor magicwatch 2-C0FF").expect("registry name");
+        assert_eq!(magicwatch.id, "honor-magic-watch-2");
+        assert!(!magicwatch.verified);
+        assert_eq!(
+            profile_for_model("honor-magic-watch-2").map(|profile| profile.id),
+            Some("honor-magic-watch-2".to_owned())
+        );
+        // An unknown value claims nothing.
+        assert!(profile_for_model("SIM-XYZZY-9").is_none());
+        assert_eq!(model_name("SIM-XYZZY-9"), "Unknown");
     }
 
     #[test]

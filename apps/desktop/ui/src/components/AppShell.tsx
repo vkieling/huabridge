@@ -23,6 +23,7 @@ import type {
 } from "../data/types";
 import { dataScope } from "../lib/data-scope";
 import { keys } from "../lib/keys";
+import { setMusicUploadRate } from "../lib/music-sources";
 import {
   musicManageBusy,
   musicManageKind,
@@ -71,7 +72,7 @@ import { ConnectionPill } from "./ConnectionPill";
 import { StartupNotice } from "./StartupNotice";
 import { SyncDialog } from "./SyncDialog";
 import { SyncControl } from "./SyncMenu";
-import { Pill } from "./ui";
+import { Panel, Pill } from "./ui";
 import { WatchIdentity } from "./WatchIdentity";
 
 const NAV: { group: string; items: { to: string; label: string; icon: typeof IconToday; end?: boolean }[] }[] = [
@@ -267,6 +268,13 @@ export default function AppShell() {
   );
 
   const link = connection.data;
+  const model = link?.model ?? null;
+  // Music estimates come from the connected model, not a Fit 4 constant. A model without a
+  // measured rate publishes null, and the estimate helper falls back to its generic rate.
+  useEffect(() => {
+    setMusicUploadRate(model?.uploadRateBytesPerSecond ?? null);
+  }, [model?.uploadRateBytesPerSecond]);
+  const brandScope = model?.displayName ?? "Huawei watch";
   // The device/store scope is part of every watch-data query key that opts in. A different watch
   // starts in a fresh key space instead of showing the previous watch's cached day while its own
   // read is pending. The browser mock has its own source even when the demo label is on.
@@ -610,7 +618,7 @@ export default function AppShell() {
             </div>
             <div>
               <div className="brand-name">Fit Reader</div>
-              <div className="brand-scope">Watch Fit 4</div>
+              <div className="brand-scope">{brandScope}</div>
             </div>
           </div>
           {nav}
@@ -680,6 +688,22 @@ export default function AppShell() {
                     retrying={startupBusy}
                   />
                 ) : null}
+                {model && (!model.verified || model.connectionTimeLimitSeconds != null) ? (
+                  <div className="section">
+                    <Panel title={model.verified ? "Watch model" : "Unverified model"}>
+                      <p className="note-text" style={{ margin: 0 }}>
+                        {model.verified
+                          ? `${model.displayName} is verified with this build.`
+                          : "This model isn't verified yet; changes to the watch are disabled. Pairing, connecting and reads still work."}
+                      </p>
+                      {model.connectionTimeLimitSeconds != null ? (
+                        <p className="note-text" style={{ margin: "6px 0 0" }}>
+                          {`The watch may close a connection after about ${model.connectionTimeLimitSeconds} seconds; a long transfer can be interrupted and will report that failure instead of retrying.`}
+                        </p>
+                      ) : null}
+                    </Panel>
+                  </div>
+                ) : null}
                 <Outlet />
               </div>
             </div>
@@ -699,7 +723,7 @@ export default function AppShell() {
                 </div>
                 <div>
                   <div className="brand-name">Fit Reader</div>
-                  <div className="brand-scope">Watch Fit 4</div>
+                  <div className="brand-scope">{brandScope}</div>
                 </div>
               </div>
               <Dialog.Close asChild>

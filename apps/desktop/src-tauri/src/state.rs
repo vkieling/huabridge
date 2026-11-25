@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 use crate::cache::{AreaCache, CACHE_DIRECTORY};
 use crate::demo::{DEMO_DEVICE_NAME, DEMO_MODEL, DemoWorkspace};
 use crate::dto::{
-    AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus,
+    AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus, DeviceModel,
     LastSyncOutcome, LastSyncStatus, PairingStatus, StartupPhase, StartupStatus, SyncRun,
     TraceDirection, TraceEvent,
 };
@@ -187,6 +187,8 @@ struct Inner {
     /// Incremented whenever the selected watch changes, so a late startup result cannot land on a
     /// newer selection.
     selection_generation: u64,
+    /// Model facts for the selected watch, copied into every link snapshot.
+    model: Option<DeviceModel>,
 }
 
 impl AppState {
@@ -224,6 +226,7 @@ impl AppState {
                     startup: StartupState::disabled(),
                     startup_store: None,
                     selection_generation: 0,
+                    model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
                 }),
             })
         } else {
@@ -275,6 +278,7 @@ impl AppState {
                     charging: false,
                     pairing: PairingStatus::Unpaired,
                     last_sync: None,
+                    model: None,
                 },
                 pairing: PairingStatus::Unpaired,
                 last_sync: None,
@@ -286,6 +290,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store,
                 selection_generation: 0,
+                model: None,
             }),
         };
         state.restore_startup_watch();
@@ -321,6 +326,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store: None,
                 selection_generation: 0,
+                model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
             }),
         })
     }
@@ -353,6 +359,7 @@ impl AppState {
                     charging: false,
                     pairing: PairingStatus::Unpaired,
                     last_sync: None,
+                    model: None,
                 },
                 pairing: PairingStatus::Unpaired,
                 last_sync: None,
@@ -364,6 +371,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store: Some(StartupStore::at(directory.join("startup.json"))),
                 selection_generation: 0,
+                model: None,
             }),
         };
         state.restore_startup_watch();
@@ -456,11 +464,13 @@ impl AppState {
                 charging: false,
                 pairing: PairingStatus::Unpaired,
                 last_sync: None,
+                model: None,
             };
             inner.pairing = PairingStatus::Unpaired;
             inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
+            inner.model = None;
             inner.startup = StartupState::disabled();
             inner.selection_generation = inner.selection_generation.wrapping_add(1);
             drop(inner);
@@ -857,6 +867,14 @@ impl AppState {
         };
         let last_sync = self.cached_last_sync(address);
         let name = identity.text;
+        // Demo is the simulator's verified Fit 4; a live watch resolves through the same truthful
+        // table `profile_for` uses, so the shell can name the model and explain disabled writes.
+        let profile = if demo {
+            DeviceProfile::watch_fit_4()
+        } else {
+            self.profile_for(address, &name)
+        };
+        let model = DeviceModel::from(&profile);
         let mut inner = self.lock();
         inner.selection_generation = inner.selection_generation.wrapping_add(1);
         inner.device_address = address.to_owned();
@@ -865,6 +883,7 @@ impl AppState {
         inner.last_sync = last_sync.clone();
         inner.battery = None;
         inner.charging = false;
+        inner.model = Some(model.clone());
         inner.connection = ConnectionSnapshot {
             phase: ConnectionPhase::Disconnected,
             device_id: Some(address.to_owned()),
@@ -875,6 +894,7 @@ impl AppState {
             charging: false,
             pairing,
             last_sync,
+            model: Some(model),
         };
     }
 
@@ -940,6 +960,7 @@ impl AppState {
             charging: false,
             pairing: PairingStatus::Unpaired,
             last_sync: None,
+            model: None,
         });
     }
 
@@ -1195,6 +1216,7 @@ impl AppState {
         }
         snapshot.pairing = inner.pairing;
         snapshot.last_sync = inner.last_sync.clone();
+        snapshot.model = inner.model.clone();
         inner.device_name = name;
         inner.connection = snapshot;
     }
@@ -1381,6 +1403,7 @@ impl AppState {
             charging: false,
             pairing: PairingStatus::Paired,
             last_sync: None,
+            model: None,
         });
         self.record_authenticated_watch(device_id, device_name, &time::now_iso());
     }
@@ -1646,35 +1669,86 @@ impl AppState {
         ))
     }
 
-    /// The model profile for one live watch: the registry match for the advertised name, the
-    /// stored model, else the verified Fit 4.
+    /// The model profile for one live watch, resolved from the same table the shell's model label
+    /// uses.
     ///
-    /// Protocol-facing matching uses only [`huawei_devices::Registry::lookup`] (the original wire
-    /// rules). Exact display labels and the display-only `SYA-B19` alias are not session decisions.
-    /// The stored model is read from this exact address, so a profile for a watch that has not been
-    /// selected yet cannot come from the previously selected watch.
+    /// Precedence, highest first:
     ///
-    /// The final `watch_fit_4()` fallback covers a known Fit 4 whose wire metadata is missing, but
-    /// it is also reached by a truly unknown name and by a non-Fit 4 with only display metadata.
-    /// Those watches inherit Fit 4 quirks today; `docs/architecture.md`, "Selection at the front
-    /// ends", records this limitation and the proposed narrow fix.
+    /// 1. the advertised Bluetooth name, through the registry's original wire matching rules;
+    /// 2. a stored model that positively identifies a row: an exact registry id or display label,
+    ///    a documented product-model alias (`SYA-B19`), or an advertised name;
+    /// 3. `DeviceProfile::unverified` for everything else.
+    ///
+    /// Step 2 is [`queries::profile_for_model`], the table [`queries::model_label`] also uses, so a
+    /// watch's displayed model and its protocol profile cannot disagree. `watch_fit_4()` is only
+    /// returned when one of those inputs positively identifies the Fit 4 row; there is no blanket
+    /// Fit 4 fallback any more. The stored model is read from this exact address, so a profile for
+    /// a watch that has not been selected yet cannot come from the previously selected watch.
+    ///
+    /// An unrecognised watch keeps pairing, connecting and read-only reads, with `Quirks::NONE`,
+    /// and every front end refuses watch writes for it until its registry row is verified.
     fn profile_for(&self, device_address: &str, profile_name: &str) -> DeviceProfile {
         if !profile_name.trim().is_empty()
             && let Some(profile) = huawei_devices::Registry::global().lookup(profile_name)
         {
             return profile.clone();
         }
-        if let Ok(database) = self.database()
-            && let Ok(Some(record)) = database
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .device(device_address)
-            && let Some(model) = record.model
-            && let Some(profile) = huawei_devices::Registry::global().lookup(&model)
+        if !profile_name.trim().is_empty()
+            && let Some(profile) = queries::profile_for_model(profile_name)
         {
-            return profile.clone();
+            return profile;
         }
-        DeviceProfile::watch_fit_4()
+        let stored = self
+            .database()
+            .ok()
+            .and_then(|database| {
+                database
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .device(device_address)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|record| record.model);
+        if let Some(model) = stored.as_deref()
+            && let Some(profile) = queries::profile_for_model(model)
+        {
+            return profile;
+        }
+        DeviceProfile::unverified(if !profile_name.trim().is_empty() {
+            profile_name
+        } else {
+            stored.as_deref().unwrap_or_default()
+        })
+    }
+
+    /// Refuses a watch write unless the selected watch's model is verified.
+    ///
+    /// Music upload/delete and watchface activation/deletion change the watch; an unverified or
+    /// unknown model may have a different, untested write protocol. Reads stay available.
+    /// The front end shows the returned message verbatim.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::UnverifiedModel`] when the resolved profile is not verified.
+    pub(crate) fn require_verified_model(&self) -> CommandResult<()> {
+        let (address, name, demo) = {
+            let inner = self.lock();
+            (
+                inner.device_address.clone(),
+                inner.device_name.clone(),
+                inner.mode == Mode::Demo,
+            )
+        };
+        // The demo watch is the simulator's verified Fit 4 by construction.
+        if demo {
+            return Ok(());
+        }
+        if self.profile_for(&address, &name).verified {
+            Ok(())
+        } else {
+            Err(CommandError::UnverifiedModel)
+        }
     }
 
     /// The sync log for one watch.
@@ -1807,6 +1881,7 @@ fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
         charging: false,
         pairing: PairingStatus::Paired,
         last_sync: None,
+        model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
     }
 }
 
@@ -1918,6 +1993,7 @@ mod tests {
             charging: false,
             pairing: PairingStatus::Unpaired,
             last_sync: None,
+            model: None,
         }
     }
 
@@ -2517,11 +2593,12 @@ mod tests {
     }
 
     #[test]
-    fn a_display_exact_name_is_kept_but_original_registry_matching_decides_the_profile() {
+    fn a_display_exact_name_resolves_its_own_registry_row() {
         let state = AppState::demo().expect("demo state");
 
         // A genuine Bluetooth name may be textually identical to a registry label. It stays in the
-        // display/identity even with no stored model.
+        // display/identity, and the shared model table now maps it to that row instead of letting
+        // the old blanket Fit 4 fallback claim it.
         state.remember_discovered_name("FF:FF:FF:00:00:03", "Huawei Watch Fit 3");
         assert_eq!(
             state.display_name_for("FF:FF:FF:00:00:03"),
@@ -2531,8 +2608,8 @@ mod tests {
         assert_eq!(exact_name, "Huawei Watch Fit 3");
         assert_eq!(
             state.profile_for("FF:FF:FF:00:00:03", &exact_name).id,
-            "watch-fit-4",
-            "the display alias is not a wire profile; only the original registry lookup matches"
+            "huawei-watch-fit-3",
+            "an exact display label resolves through the same table as the model label"
         );
 
         // A real advertised name with the registry's own suffix is still interpreted by that lookup.
@@ -2553,7 +2630,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_display_label_does_not_select_a_wire_profile() {
+    fn a_stored_model_resolves_through_the_display_label_table() {
         let state = AppState::demo().expect("demo state");
         let mut record = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
         record.model = Some("Huawei Watch Fit 3".to_owned());
@@ -2563,8 +2640,8 @@ mod tests {
 
         assert_eq!(
             state.profile_for("FF:FF:FF:00:00:01", "").id,
-            "watch-fit-4",
-            "a stored display label keeps the pre-lane Registry::lookup-only behaviour"
+            "huawei-watch-fit-3",
+            "a stored display label resolves to its own row, not the Fit 4"
         );
 
         // A stored genuine advertised name is still read with the original registry rules.
@@ -2579,6 +2656,108 @@ mod tests {
             state.profile_for("FF:FF:FF:00:00:02", &profile_name).id,
             "huawei-watch-fit-3"
         );
+    }
+
+    /// Stores one model string for a fake address.
+    fn store_model(state: &AppState, address: &str, model: &str) {
+        let mut record = huawei_store::records::DeviceRecord::new(address);
+        record.model = Some(model.to_owned());
+        state
+            .with_database(|database| Ok(database.upsert_device(&record)?))
+            .expect("device record");
+    }
+
+    #[test]
+    fn every_positive_fit4_identity_resolves_the_verified_profile() {
+        let state = AppState::demo().expect("demo state");
+        // The stored hardware product model (device document tag `0a`).
+        store_model(&state, "FF:FF:FF:00:00:10", "SYA-B19");
+        // The profile's display name (what a pair records).
+        store_model(&state, "FF:FF:FF:00:00:11", "HUAWEI WATCH FIT 4");
+        // The registry id itself.
+        store_model(&state, "FF:FF:FF:00:00:12", "watch-fit-4");
+        // A real advertised name with a serial suffix.
+        state.remember_discovered_name("FF:FF:FF:00:00:13", "HUAWEI WATCH FIT 4-A1B2");
+
+        for address in [
+            "FF:FF:FF:00:00:10",
+            "FF:FF:FF:00:00:11",
+            "FF:FF:FF:00:00:12",
+        ] {
+            let profile = state.profile_for(address, "");
+            assert_eq!(profile.id, "watch-fit-4", "{address}");
+            assert!(profile.verified, "{address}");
+        }
+        let advertised = state.profile_name_for("FF:FF:FF:00:00:13");
+        let profile = state.profile_for("FF:FF:FF:00:00:13", &advertised);
+        assert_eq!(profile.id, "watch-fit-4");
+        assert!(profile.verified);
+    }
+
+    #[test]
+    fn a_known_non_fit4_model_keeps_its_own_unverified_row() {
+        let state = AppState::demo().expect("demo state");
+        store_model(&state, "FF:FF:FF:00:00:20", "Honor MagicWatch 2");
+
+        let profile = state.profile_for("FF:FF:FF:00:00:20", "");
+        assert_eq!(profile.id, "honor-magic-watch-2");
+        assert_eq!(profile.display_name, "Honor MagicWatch 2");
+        assert!(!profile.verified);
+        assert_eq!(profile.quirks, huawei_devices::Quirks::NONE);
+
+        // The advertised name still wins over a stale stored label.
+        state.remember_discovered_name("FF:FF:FF:00:00:20", "HONOR MagicWatch 2-C0FF");
+        let advertised = state.profile_name_for("FF:FF:FF:00:00:20");
+        assert_eq!(
+            state.profile_for("FF:FF:FF:00:00:20", &advertised).id,
+            "honor-magic-watch-2"
+        );
+    }
+
+    #[test]
+    fn an_unknown_watch_gets_a_truthful_unverified_profile() {
+        let state = AppState::demo().expect("demo state");
+        store_model(&state, "FF:FF:FF:00:00:30", "SIM-XYZZY-9");
+
+        let profile = state.profile_for("FF:FF:FF:00:00:30", "SIM Mystery Watch-1234");
+        assert_eq!(profile.id, "unverified");
+        assert_eq!(profile.display_name, "SIM Mystery Watch-1234");
+        assert!(!profile.verified);
+        assert_eq!(profile.quirks, huawei_devices::Quirks::NONE);
+
+        // With no advertised name the stored model is the best honest name.
+        let stored_only = state.profile_for("FF:FF:FF:00:00:30", "");
+        assert_eq!(stored_only.id, "unverified");
+        assert_eq!(stored_only.display_name, "SIM-XYZZY-9");
+
+        // No metadata at all stays neutral instead of becoming a Fit 4.
+        let bare = state.profile_for("FF:FF:FF:00:00:31", "");
+        assert_eq!(bare.id, "unverified");
+        assert_eq!(bare.display_name, "Huawei watch");
+        assert!(!bare.verified);
+    }
+
+    #[test]
+    fn an_unverified_model_refuses_watch_writes() {
+        // A live state: demo mode is the simulator's verified Fit 4 by construction.
+        let directory = tempfile::tempdir().expect("temp dir");
+        let state = AppState::for_test(directory.path());
+        store_model(&state, "FF:FF:FF:00:00:40", "SIM-XYZZY-9");
+        state.select_device("FF:FF:FF:00:00:40", "SIM Mystery Watch-1234");
+        assert!(matches!(
+            state.require_verified_model(),
+            Err(CommandError::UnverifiedModel)
+        ));
+
+        store_model(&state, "FF:FF:FF:00:00:41", "SYA-B19");
+        state.select_device("FF:FF:FF:00:00:41", "HUAWEI WATCH FIT 4-A1B2");
+        assert!(state.require_verified_model().is_ok());
+    }
+
+    #[test]
+    fn the_demo_watch_stays_a_verified_fit4() {
+        let state = AppState::demo().expect("demo state");
+        assert!(state.require_verified_model().is_ok());
     }
 
     #[test]

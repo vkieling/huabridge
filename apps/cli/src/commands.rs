@@ -13,6 +13,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
 use serde_json::{Map, Value};
 
+use huawei_devices::profile::DeviceProfile;
 use huawei_proto::codec::link;
 use huawei_proto::codec::music::{ALL_SONGS_PLAYLIST, OPERATION_SUCCESS};
 use huawei_proto::codec::watchface::WatchfaceOperation;
@@ -34,6 +35,7 @@ use huawei_store::credential_file::FileCredentialStore;
 
 use crate::backend::{Backend, HUAWEI_SERVICE_UUID, find_device, normalize_address};
 use crate::output::{CliError, emit};
+use crate::report::{self, SessionFacts};
 use crate::samples::{SampleStore, summary};
 
 /// Default sample root, `SampleStore`'s Swift default.
@@ -306,13 +308,22 @@ pub async fn probe(
 
 /// `diagnose`: what macOS already knows plus the stored-credential state.
 ///
-/// Port of the `diagnose` case and `credentialState(address:)`. Like Swift, the result is always
-/// JSON; `--json` changes nothing.
+/// Port of the `diagnose` case and `credentialState(address:)`. Like Swift, the plain result is
+/// always JSON; `--json` changes nothing there.
+///
+/// With `--report` the command also queries SDP and, when a verified credential exists, opens
+/// exactly one read-only `fetch device` session to collect the authentication path, LinkParams
+/// bytes, capability map and non-identifying product versions. It never binds and writes nothing.
+/// The report is human-readable by default and JSON with `--json`.
 ///
 /// # Errors
 ///
-/// The helper failure on macOS.
-pub async fn diagnose(backend: &Backend, _json: bool) -> Result<(), CliError> {
+/// The helper failure on macOS, or a simulator policy violation while reading the report.
+pub async fn diagnose(
+    backend: &mut Backend,
+    json: bool,
+    with_report: bool,
+) -> Result<(), CliError> {
     let mut result = backend.diagnose().await?;
     result.insert(
         "credentialState".to_owned(),
@@ -322,8 +333,76 @@ pub async fn diagnose(backend: &Backend, _json: bool) -> Result<(), CliError> {
         "credentialFile".to_owned(),
         Value::String(backend.store().url().display().to_string()),
     );
-    emit(&result, true, || {});
+    if !with_report {
+        emit(&result, true, || {});
+        return Ok(());
+    }
+
+    let profile = backend.report_profile().await;
+    let expected_sdp = report::expected_sdp(profile.as_ref());
+    let sdp = match backend.services().await {
+        Ok(records) => report::sdp_facts(&records, Some(expected_sdp)),
+        Err(error) => report::sdp_failure(&error),
+    };
+    let credential = credential_state(backend);
+    let session = report_session(backend, profile.as_ref(), &credential).await?;
+    let report = report::build(profile.as_ref(), &result, sdp, credential, session);
+    let object = report::to_json(&report);
+    emit(&object, json, || {
+        println!("{}", report::render_human(&report))
+    });
     Ok(())
+}
+
+/// Collects the report's one read-only session, or says why it cannot.
+async fn report_session(
+    backend: &Backend,
+    profile: Option<&huawei_devices::profile::DeviceProfile>,
+    credential: &str,
+) -> Result<SessionFacts, CliError> {
+    let Some(profile) = profile else {
+        return Ok(SessionFacts::Skipped {
+            reason: "unknownModel",
+        });
+    };
+    let Ok(resolved) = resolve_account() else {
+        return Ok(SessionFacts::Skipped {
+            reason: "accountIDNotConfigured",
+        });
+    };
+    if credential != "verified" {
+        return Ok(SessionFacts::Skipped {
+            reason: "noVerifiedCredential",
+        });
+    }
+    let lifecycle = CredentialLifecycle::new(backend.store());
+    match lifecycle.verified_credential(resolved.account.id(), Some(backend.address())) {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Ok(SessionFacts::Skipped {
+                reason: "noVerifiedCredential",
+            });
+        }
+        Err(_) => {
+            return Ok(SessionFacts::Skipped {
+                reason: "credentialUnreadable",
+            });
+        }
+    }
+
+    let mut opener = backend.opener(resolved.account, profile.clone())?;
+    match opener.open(Area::Device).await {
+        Ok(mut session) => {
+            let facts = report::connected_facts(&mut session).await;
+            session.close().await;
+            check_sim_policy(&opener)?;
+            Ok(SessionFacts::Connected(facts))
+        }
+        Err(error) => Ok(SessionFacts::Failed {
+            stage: error.stage().as_str().to_owned(),
+            detail: error.to_string(),
+        }),
+    }
 }
 
 /// `pair`: one same-account attempt, plus one stale-pairing recovery, with the on-watch prompt
@@ -592,6 +671,7 @@ pub async fn music_upload(
     }
 
     let profile = backend.prepare_session().await?;
+    require_verified_model(&profile)?;
     let capabilities = read_capabilities(backend, &resolved.account, &profile).await?;
     let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
     if let Some(problem) =
@@ -605,10 +685,10 @@ pub async fn music_upload(
         size.saturating_add(1023) / 1024
     );
     let started = std::time::Instant::now();
-    // With the account submitted on every connection a full song fits one connection
-    // (`docs/data/fit4-observed.md` quirk 8). The watch still restarts an upload on a reconnect,
-    // so one connection stays the live default and the watch decides when it ends.
-    let options = UploadOptions::new();
+    // With the account submitted on every connection a full song fits one connection for the Fit
+    // 4 (`docs/data/fit4-observed.md` quirk 8). A model whose profile documents a connection limit
+    // gets it as the per-connection budget; the watch still decides when the upload ends.
+    let options = UploadOptions::for_profile(&profile);
     let first = backend
         .open_upload(&resolved.account, &profile)
         .await
@@ -814,6 +894,7 @@ pub async fn music_delete(
     }
 
     let profile = backend.prepare_session().await?;
+    require_verified_model(&profile)?;
     eprintln!(
         "This writes to your watch: deletes {} track{} and {} playlist{}.",
         request.track_ids.len(),
@@ -927,6 +1008,7 @@ pub async fn watchface_manage(
         Err(error) => return Err(CliError::failure(error.to_string())),
     }
     let profile = backend.prepare_session().await?;
+    require_verified_model(&profile)?;
     eprintln!(
         "This changes your watch: {} one face.",
         match args.operation {
@@ -1244,6 +1326,21 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
             Ok(())
         }
         Err(error) => Err(CliError::failure(error.to_string())),
+    }
+}
+
+/// Refuses a watch write for a model whose profile is not verified.
+///
+/// Reads, pairing and connecting stay available; music upload/delete and watchface management
+/// change the watch and may use a different, untested write protocol on an unverified model. The
+/// desktop backend applies the same rule (`CommandError::UnverifiedModel`).
+fn require_verified_model(profile: &DeviceProfile) -> Result<(), CliError> {
+    if profile.verified {
+        Ok(())
+    } else {
+        Err(CliError::failure(
+            "This model isn't verified yet; changes to the watch are disabled.",
+        ))
     }
 }
 

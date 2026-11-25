@@ -4,7 +4,7 @@ Work from the cheapest, least intrusive tool upward. Every example uses a placeh
 Build the wrapper once with `scripts/build-cli-app.sh`; the Rust CLI is
 `target/HuaweiFit.app/Contents/MacOS/huawei-fit`.
 
-## 1. `diagnose`: no radio traffic
+## 1. `diagnose`: macOS state, and the paste-able report
 
 ```sh
 target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
@@ -17,6 +17,21 @@ Reports only what macOS already holds for this process:
 - `cachedServiceCount`, `cachedHuaweiRecord`, `cachedHuaweiRFCOMMChannel`, `lastServicesUpdate`: whether the SDP cache already holds the Huawei service. If it does, SDP is not on the critical path.
 
 `system_profiler SPBluetoothDataType` gives the system's connected/not-connected grouping for comparison. Redact addresses before sharing.
+
+### `diagnose --report`: the paste-able verification summary
+
+```sh
+target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+```
+
+Adds the registry row (id, `verified`, transport, auth hint, quirk count, expected SDP service),
+the live SDP answer (record found, RFCOMM channel present as a boolean), and — when a verified
+credential exists — one read-only `fetch device` session with the chosen auth path, LinkParams
+bytes, encryption expectation/observation, capability summary, non-identifying product versions and
+per-step results. It never binds and never prints an address, account id, serial, key, nonce,
+device name or health value, so its output (human or `--json`) is the sanctioned thing to paste
+into an issue. The promotion procedure is `docs/devices/verification.md`; the raw trace from §3 is
+still read locally and never pasted.
 
 ## 2. `probe`: one unencrypted LinkParams round trip
 

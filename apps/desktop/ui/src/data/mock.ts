@@ -1951,6 +1951,15 @@ const CONNECTION: ConnectionSnapshot = {
     readAreas: 6,
     totalAreas: 6,
   },
+  model: {
+    id: "watch-fit-4",
+    displayName: "HUAWEI WATCH FIT 4",
+    verified: true,
+    transactionsEncrypted: true,
+    uploadRateBytesPerSecond: 70 * 1024,
+    connectionTimeLimitSeconds: null,
+    watchfaceScreen: { width: 408, height: 480, hwHdCode: "HWHD13" },
+  },
 };
 
 /**

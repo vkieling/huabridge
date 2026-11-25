@@ -708,6 +708,13 @@ export type CommandError =
 "WatchfaceConfirmationRequired" |
 /**  The watchface operation failed or its target is unusable. */
 ({ Watchface: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+/**
+ *  The selected model has no verified profile, so watch writes stay off.
+ *
+ *  Reads, pairing and connecting remain available; see `docs/architecture.md`, "Selection at
+ *  the front ends".
+ */
+"UnverifiedModel" |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
@@ -770,6 +777,8 @@ export type ConnectionSnapshot = {
 	pairing: PairingStatus,
 	/**  Last finished sync, when the store has one. A closed link does not erase it. */
 	lastSync: LastSyncStatus | null,
+	/**  Resolved model facts, or `None` before a watch was chosen. */
+	model: DeviceModel | null,
 };
 
 /**  Contact capacity. */
@@ -1006,6 +1015,40 @@ export type DeviceInfo = {
 	settings: WatchSettingGroup[],
 	/**  When the device area was read. */
 	readAt: string,
+};
+
+/**
+ *  The model facts the shell and the music planner use.
+ *
+ *  Built from the resolved [`huawei_devices::DeviceProfile`]; `None` fields are honest gaps, not
+ *  Fit 4 defaults. The shell uses `verified` to explain why watch writes are disabled and the
+ *  brand scope to name the connected model instead of assuming a Fit 4.
+ */
+export type DeviceModel = {
+	/**  Registry id, or `unverified` for an unknown model. */
+	id: string,
+	/**  Marketing name, or the advertised name for an unknown model. */
+	displayName: string,
+	/**  True only when real hardware confirmed this model's profile. */
+	verified: boolean,
+	/**  Whether post-authentication payloads use the transaction envelope. */
+	transactionsEncrypted: boolean,
+	/**  Measured music transfer rate, when the model has one. */
+	uploadRateBytesPerSecond: number | null,
+	/**  Documented per-connection limit, when the model has one. */
+	connectionTimeLimitSeconds: number | null,
+	/**  Expected watchface screen, when a source documents it; the live value is `27/01`. */
+	watchfaceScreen: DeviceScreen | null,
+};
+
+/**  The expected watchface screen a profile documents. */
+export type DeviceScreen = {
+	/**  Screen width in pixels. */
+	width: number,
+	/**  Screen height in pixels. */
+	height: number,
+	/**  The `HWHD` code for `height*width`, when the documented table has one. */
+	hwHdCode: string | null,
 };
 
 /**  One watch the system knows. */

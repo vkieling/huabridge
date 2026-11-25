@@ -82,6 +82,8 @@ tags, lengths and JSON key names only. Keep new trace output to that shape. Neve
   session or credentials.
 - `docs/debugging.md`: diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and
   how each failure stage presents.
+- `docs/devices/verification.md`: the runbook for promoting one registry row from untested to
+  verified (authorization, `diagnose --report`, trace rules, per-area reads, quirks, evidence).
 - `docs/investigation-2026-11.md`: chronological record of how SDP and pairing were debugged;
   consult for why a guard or workaround exists.
 - `docs/data/README.md`: the data areas, capability gates and `fetch` options.

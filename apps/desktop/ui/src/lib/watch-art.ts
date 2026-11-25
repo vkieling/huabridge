@@ -64,7 +64,14 @@ export function watchModelKey(...names: Array<string | null | undefined>): Watch
   return "generic";
 }
 
-/** The catalog row for a link snapshot's safe display name. */
+/**
+ * The catalog row for a link snapshot.
+ *
+ * The connected model id is the authoritative key; the display-name matching stays as a fallback
+ * for older snapshots and mock data that predate the `model` field. A model without an
+ * illustration still gets the generic mark, never the Fit 4 drawing.
+ */
 export function watchArtwork(link: ConnectionSnapshot | null | undefined): WatchArtwork {
-  return WATCH_ARTWORK[watchModelKey(watchDisplayName(link))];
+  if (link?.model?.id === "watch-fit-4") return WATCH_ARTWORK["watch-fit-4"];
+  return WATCH_ARTWORK[watchModelKey(watchDisplayName(link), link?.model?.displayName)];
 }

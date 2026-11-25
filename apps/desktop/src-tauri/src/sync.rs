@@ -223,6 +223,7 @@ pub async fn start_sync(
         charging: false,
         pairing: PairingStatus::Unpaired,
         last_sync: None,
+        model: None,
     };
     state.set_connection(running.clone());
     observer.connection(&state.connection());
@@ -433,6 +434,7 @@ pub async fn start_sync(
             charging: false,
             pairing: PairingStatus::Unpaired,
             last_sync: None,
+            model: None,
         }
     };
     state.set_connection(final_connection);
