@@ -78,8 +78,14 @@ pub enum StartupPhase {
 pub struct StartupStatus {
     /// A live watch completed a pairing or authenticated read and is remembered.
     pub known_watch: bool,
-    /// Whether the app makes the one check when it opens.
+    /// Whether the user's setting asks for the one check when the app opens.
     pub check_on_open: bool,
+    /// Whether this launch may actually run the automatic check.
+    ///
+    /// It is false for an offline history restore, a missing/rejected credential, demo mode and a
+    /// check the user turned off. It never replaces [`Self::check_on_open`], so the setting stays
+    /// visible and preserved while an inferred watch is restored offline only.
+    pub automatic_check: bool,
     /// What is known now.
     pub phase: StartupPhase,
     /// One sentence for the shell and the App settings panel. No address, credential or health data.

@@ -31,6 +31,7 @@ const DEMO: DemoStatus = {
 const STARTUP: StartupStatus = {
   knownWatch: true,
   checkOnOpen: true,
+  automaticCheck: true,
   phase: "ready",
   detail: "Saved watch restored. Cached screens stay available.",
   checkedAt: "2026-11-22T16:29:00+01:00",

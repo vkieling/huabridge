@@ -33,7 +33,7 @@ import {
   useMusicQueue,
 } from "../lib/music-queue";
 import { refreshAfterWatchRead } from "../lib/refresh";
-import { startupNotice } from "../lib/startup";
+import { shouldRunStartupCheck, startupNotice } from "../lib/startup";
 import { allAreasSettled, cancelControl, canCancelSync, syncAccepted } from "../lib/sync-cancel";
 import {
   beginSyncRun,
@@ -212,7 +212,9 @@ export default function AppShell() {
   // backend's checking phase reaches the same query.
   const [retryBusy, setRetryBusy] = useState(false);
   const startupBusy = startup.data?.phase === "checking" || retryBusy;
-  const startupStartedRef = useRef(false);
+  // The automatic check is decided once per launch. A later settings toggle cannot schedule a
+  // second check, and a manual watch action supersedes the automatic one for this session.
+  const startupDecidedRef = useRef(false);
 
   // The queue is app-wide (lib/music-queue.ts), so its busy state survives leaving Music. The shell
   // is the only subscriber that always exists; it uses it to refuse and disable a second operation.
@@ -270,12 +272,19 @@ export default function AppShell() {
   // One automatic check per app session, only for a remembered watch whose saved credential is
   // still accepted. Demo and the browser mock never open a Bluetooth check.
   useEffect(() => {
-    if (startupStartedRef.current || usingMockSource) return;
-    if (syncBusy || uploadBusy || manageBusy) return;
+    if (usingMockSource || startupDecidedRef.current) return;
     const status = startup.data;
-    if (!status?.knownWatch || !status.checkOnOpen || status.phase !== "ready") return;
-    if (!link?.deviceId || link.phase !== "disconnected" || link.pairing !== "paired") return;
-    startupStartedRef.current = true;
+    if (!status) return;
+    startupDecidedRef.current = true;
+    if (
+      !shouldRunStartupCheck(status, {
+        demo: demoOn,
+        busy: syncBusy || uploadBusy || manageBusy,
+        link,
+      })
+    ) {
+      return;
+    }
     queryClient.setQueryData<StartupStatus>(keys.startup, {
       ...status,
       phase: "checking",
@@ -293,7 +302,7 @@ export default function AppShell() {
       .finally(() => {
         void queryClient.invalidateQueries({ queryKey: keys.connection });
       });
-  }, [link, manageBusy, queryClient, startup.data, syncBusy, uploadBusy]);
+  }, [demoOn, link, manageBusy, queryClient, startup.data, syncBusy, uploadBusy]);
 
   async function retryStartupCheck() {
     if (startupBusy) return;
@@ -419,7 +428,7 @@ export default function AppShell() {
     // even trying while the startup check, a confirmed music upload or a delete owns the watch.
     if (startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
     // A manual run is a newer, explicit wish: it supersedes the one startup check for this session.
-    startupStartedRef.current = true;
+    startupDecidedRef.current = true;
     // Claimed before the first `await`, so a second click in the same tick cannot also start.
     if (!claimSyncStart(syncRef)) return;
     try {

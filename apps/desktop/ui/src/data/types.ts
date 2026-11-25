@@ -119,8 +119,13 @@ export type StartupPhase =
 export interface StartupStatus {
   /** A live watch completed a pairing or authenticated read and is remembered. */
   knownWatch: boolean;
-  /** Whether the app makes the one read-only check when it opens. */
+  /** Whether the user's setting asks for the one check when the app opens. */
   checkOnOpen: boolean;
+  /**
+   * Whether this launch may run the automatic check. False for an offline history restore, a
+   * missing/rejected credential, demo mode or an explicit off setting.
+   */
+  automaticCheck: boolean;
   phase: StartupPhase;
   /** One sentence; never an address, credential or health value. */
   detail: string;

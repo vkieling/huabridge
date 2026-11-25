@@ -11,6 +11,24 @@ import { connectionStatusLabel } from "./connection";
 
 export type StartupAction = "retry" | "pair";
 
+/** Whether this launch may run the one automatic check for the restored watch. */
+export function shouldRunStartupCheck(
+  status: StartupStatus | null | undefined,
+  options: {
+    demo: boolean;
+    busy: boolean;
+    link: ConnectionSnapshot | null | undefined;
+  },
+): boolean {
+  if (!status || options.demo || options.busy) return false;
+  if (!status.knownWatch || !status.checkOnOpen || !status.automaticCheck) return false;
+  if (status.phase !== "ready") return false;
+  const link = options.link;
+  return Boolean(
+    link?.deviceId && link.phase === "disconnected" && link.pairing === "paired",
+  );
+}
+
 export interface StartupNoticeView {
   tone: "warning";
   title: string;
@@ -28,9 +46,9 @@ export function startupConnectionLabel(
     case "checking":
       return "Checking watch";
     case "unreachable":
-      return "Ready · watch not found";
+      return "Offline · watch not found";
     case "failed":
-      return "Ready · check failed";
+      return "Offline · check failed";
     case "ready":
       // Only a closed, verified link is Ready. A manual sync's own phase or a pairing problem keeps
       // its own honest words.

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ConnectionSnapshot, StartupStatus } from "../data/types";
 import {
   linkLabel,
+  shouldRunStartupCheck,
   startupConnectionLabel,
   startupNotice,
   startupSettingHint,
@@ -24,6 +25,7 @@ function status(overrides: Partial<StartupStatus> = {}): StartupStatus {
   return {
     knownWatch: true,
     checkOnOpen: true,
+    automaticCheck: true,
     phase: "ready",
     detail:
       "Ready; the watch answered one authenticated check and the Bluetooth link is closed. Cached screens stay available.",
@@ -48,7 +50,10 @@ describe("startup link words", () => {
   it("names the check and an unanswered watch without claiming a connection", () => {
     expect(startupConnectionLabel(LINK, status({ phase: "checking" }))).toBe("Checking watch");
     expect(startupConnectionLabel(LINK, status({ phase: "unreachable" }))).toBe(
-      "Ready · watch not found",
+      "Offline · watch not found",
+    );
+    expect(startupConnectionLabel(LINK, status({ phase: "failed" }))).toBe(
+      "Offline · check failed",
     );
   });
 
@@ -57,6 +62,29 @@ describe("startup link words", () => {
     expect(startupConnectionLabel({ ...LINK, pairing: "attention" }, status({ phase: "credentialRejected" }))).toBe(
       null,
     );
+  });
+});
+
+describe("startup automatic check", () => {
+  const options = { demo: false, busy: false, link: LINK };
+
+  it("runs only for an explicit verified ready watch", () => {
+    expect(shouldRunStartupCheck(status(), options)).toBe(true);
+    expect(shouldRunStartupCheck(status({ automaticCheck: false }), options)).toBe(false);
+    expect(shouldRunStartupCheck(status({ checkOnOpen: false }), options)).toBe(false);
+    expect(shouldRunStartupCheck(status({ phase: "unreachable" }), options)).toBe(false);
+  });
+
+  it("never runs in demo, during another operation or without a paired selection", () => {
+    expect(shouldRunStartupCheck(status(), { ...options, demo: true })).toBe(false);
+    expect(shouldRunStartupCheck(status(), { ...options, busy: true })).toBe(false);
+    expect(shouldRunStartupCheck(status(), { ...options, link: null })).toBe(false);
+    expect(
+      shouldRunStartupCheck(status(), {
+        ...options,
+        link: { ...LINK, pairing: "unpaired" },
+      }),
+    ).toBe(false);
   });
 });
 

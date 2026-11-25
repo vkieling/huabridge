@@ -26,11 +26,12 @@ use huawei_proto::policy::Area;
 use huawei_session::connect::ConnectError;
 use huawei_session::fetch::SessionOpener as _;
 
-use crate::dto::{ConnectionPhase, PairingStatus, StartupPhase, StartupStatus};
+use crate::dto::{PairingStatus, StartupPhase, StartupStatus};
 use crate::error::CommandResult;
 use crate::opener::{SessionSetup, WatchOpener};
 use crate::state::AppState;
 use crate::sync::{SyncObserver, TraceEmitter};
+use crate::time;
 
 /// File name inside the app's config directory.
 pub const STARTUP_FILE: &str = "startup.json";
@@ -201,27 +202,89 @@ impl StartupStore {
             path: self.path.clone(),
             detail: error.to_string(),
         })?;
-        let temporary = temporary_path(&self.path);
-        fs::write(&temporary, text).map_err(|source| StartupError::Io {
-            path: temporary.clone(),
-            source,
-        })?;
-        set_mode(&temporary, 0o600);
-        fs::rename(&temporary, &self.path).map_err(|source| StartupError::Io {
-            path: self.path.clone(),
-            source,
-        })?;
-        set_mode(&self.path, 0o600);
+        let temporary = write_private_temporary(&self.path, &text)?;
+        if let Err(source) = fs::rename(&temporary, &self.path) {
+            // A failed rename must not leave a private temporary behind.
+            let _ = fs::remove_file(&temporary);
+            return Err(StartupError::Io {
+                path: self.path.clone(),
+                source,
+            });
+        }
         Ok(())
     }
 }
 
+/// Writes a unique sibling temporary with mode 0600 from its first byte.
+fn write_private_temporary(path: &Path, text: &[u8]) -> Result<PathBuf, StartupError> {
+    for _ in 0..16 {
+        let temporary = temporary_path(path);
+        match write_private_new(&temporary, text) {
+            Ok(()) => return Ok(temporary),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(source) => {
+                return Err(StartupError::Io {
+                    path: temporary,
+                    source,
+                });
+            }
+        }
+    }
+    Err(StartupError::Io {
+        path: path.to_path_buf(),
+        source: io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "no unique startup temporary could be created",
+        ),
+    })
+}
+
+#[cfg(unix)]
+fn write_private_new(path: &Path, text: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(text)
+}
+
+#[cfg(not(unix))]
+fn write_private_new(path: &Path, text: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text)
+}
+
 /// Runtime view of the saved watch and the session-local check phase.
+/// Where the selected watch came from.
+///
+/// An explicit record is the watch the user last paired or read. A verification fallback is the
+/// only persistent credential for the configured account. History is a local successful read with
+/// no matching credential: it restores the cached screens offline and never starts a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreSource {
+    /// The explicit `startup.json` record.
+    Remembered,
+    /// The only verified credential for the configured account.
+    VerifiedCredential,
+    /// A single watch with a successful local read, without a matching credential.
+    History,
+}
+
 #[derive(Debug, Clone)]
 pub struct StartupState {
     record: StartupRecord,
     phase: StartupPhase,
     detail: String,
+    source: RestoreSource,
+    /// Whether the automatic check may run for this restore. A history-only restore is offline.
+    automatic_check: bool,
 }
 
 impl StartupState {
@@ -235,45 +298,62 @@ impl StartupState {
             },
             phase: StartupPhase::Off,
             detail: "Demo mode does not read or write the live startup setting.".to_owned(),
+            source: RestoreSource::Remembered,
+            automatic_check: false,
         }
     }
 
     /// Builds the state from a stored record and this Mac's saved pairing state.
     #[must_use]
     pub fn from_record(record: StartupRecord, pairing: PairingStatus) -> Self {
+        Self::from_record_source(record, pairing, RestoreSource::Remembered)
+    }
+
+    /// Builds the state from a record that may have been inferred locally.
+    #[must_use]
+    pub fn from_record_source(
+        record: StartupRecord,
+        pairing: PairingStatus,
+        source: RestoreSource,
+    ) -> Self {
         if record.watch.is_none() {
             return Self {
                 record,
                 phase: StartupPhase::Off,
                 detail: "No watch has completed a pairing on this Mac yet.".to_owned(),
+                source,
+                automatic_check: false,
             };
         }
+        let automatic_check = record.check_on_open
+            && pairing == PairingStatus::Paired
+            && source != RestoreSource::History;
         let (phase, detail) = if pairing == PairingStatus::Attention {
-            (
-                StartupPhase::CredentialRejected,
-                "The watch rejected the saved credential. Pair again to restore access.".to_owned(),
-            )
+            (StartupPhase::CredentialRejected, rejected_detail(source))
         } else if pairing != PairingStatus::Paired {
-            (
-                StartupPhase::CredentialMissing,
-                "No complete saved credential for the restored watch. Pair it to read the watch."
-                    .to_owned(),
-            )
-        } else if record.check_on_open {
+            (StartupPhase::CredentialMissing, missing_detail(source))
+        } else if !record.check_on_open {
             (
                 StartupPhase::Ready,
-                "Saved watch restored from its last authenticated session. Cached screens stay available; the Bluetooth link is closed.".to_owned(),
+                "Saved watch restored. The automatic startup check is off; cached screens stay available.".to_owned(),
+            )
+        } else if source == RestoreSource::VerifiedCredential {
+            (
+                StartupPhase::Ready,
+                "Saved watch restored from the only verified credential for the configured account. Cached screens stay available; the Bluetooth link is closed.".to_owned(),
             )
         } else {
             (
                 StartupPhase::Ready,
-                "Saved watch restored. The automatic startup check is off; cached screens stay available.".to_owned(),
+                "Saved watch restored from its last authenticated session. Cached screens stay available; the Bluetooth link is closed.".to_owned(),
             )
         };
         Self {
             record,
             phase,
             detail,
+            source,
+            automatic_check,
         }
     }
 
@@ -295,6 +375,7 @@ impl StartupState {
         StartupStatus {
             known_watch: self.record.watch.is_some(),
             check_on_open: self.record.check_on_open,
+            automatic_check: self.automatic_check,
             phase: self.phase,
             detail: self.detail.clone(),
             checked_at: self
@@ -312,15 +393,41 @@ impl StartupState {
         self.detail = detail.into();
     }
 
-    /// Replaces the persisted check setting.
+    /// Marks whether this launch may still run the automatic check.
+    pub fn set_automatic_check(&mut self, allowed: bool) {
+        self.automatic_check = allowed;
+    }
+
+    /// Replaces the persisted check setting without resetting the current session phase.
+    ///
+    /// A toggle is not a new restore: a failed or unanswered check keeps its words, and a Ready
+    /// watch stays Ready instead of being sent back through a fresh-looking restore.
     pub fn set_check_on_open(&mut self, enabled: bool) {
         self.record.check_on_open = enabled;
+        // A settings toggle is not a launch: it must never schedule another automatic check in
+        // this session. The saved setting still applies to the next launch.
+        self.automatic_check = false;
+        if self.phase == StartupPhase::Ready {
+            self.detail = if source_has_verified_credential(self.source) {
+                if enabled {
+                    "Saved watch restored. The one automatic check is on; cached screens stay available.".to_owned()
+                } else {
+                    "Saved watch restored. The automatic startup check is off; cached screens stay available.".to_owned()
+                }
+            } else {
+                missing_detail(self.source)
+            };
+        }
     }
 
     /// Records a watch that just completed a pairing or an authenticated read.
     pub fn remember_authenticated(&mut self, address: &str, name: &str, at: &str) {
         self.record.remember(address, name, at);
+        self.source = RestoreSource::Remembered;
         self.phase = StartupPhase::Ready;
+        // A pairing or read already authenticated this watch in this session; a later automatic
+        // check would be a duplicate.
+        self.automatic_check = false;
         self.detail =
             "Ready; the watch accepted the saved credential and the link is closed.".to_owned();
     }
@@ -328,7 +435,39 @@ impl StartupState {
     /// Recomputes the phase after the saved pairing state changed.
     pub fn set_pairing(&mut self, pairing: PairingStatus) {
         let record = self.record.clone();
-        *self = Self::from_record(record, pairing);
+        *self = Self::from_record_source(record, pairing, self.source);
+    }
+}
+
+fn source_has_verified_credential(source: RestoreSource) -> bool {
+    source != RestoreSource::History
+}
+
+fn rejected_detail(source: RestoreSource) -> String {
+    match source {
+        RestoreSource::History => {
+            "Restored offline from this Mac's last successful read, but its saved pairing was rejected. Pair the watch to read it again.".to_owned()
+        }
+        RestoreSource::VerifiedCredential => {
+            "The only verified credential for the configured account was rejected. Pair the watch again to restore access.".to_owned()
+        }
+        RestoreSource::Remembered => {
+            "The watch rejected the saved credential. Pair again to restore access.".to_owned()
+        }
+    }
+}
+
+fn missing_detail(source: RestoreSource) -> String {
+    match source {
+        RestoreSource::History => {
+            "Restored offline from this Mac's last successful read. No saved credential matches the configured account; pair the watch to read it again.".to_owned()
+        }
+        RestoreSource::VerifiedCredential => {
+            "The verified credential for the configured account is incomplete. Pair the watch again.".to_owned()
+        }
+        RestoreSource::Remembered => {
+            "No complete saved credential for the restored watch. Pair it to read the watch.".to_owned()
+        }
     }
 }
 
@@ -432,7 +571,11 @@ where
             )
         };
         state.set_startup_phase(&watch.address, phase, detail);
+        state.set_startup_automatic_check(&watch.address, false);
         return Ok(outcome);
+    }
+    if !manual && !status.automatic_check {
+        return Ok(CheckOutcome::Skipped);
     }
     let Some(lease) = state.try_begin_startup_check(&watch.address)? else {
         return Ok(CheckOutcome::Skipped);
@@ -443,9 +586,7 @@ where
         Ok(setup) => setup,
         Err(error) => {
             let detail = format!("The saved watch could not be checked: {error}");
-            if state.startup_check_is_current(&lease) {
-                state.set_startup_phase(&watch.address, StartupPhase::Failed, detail.clone());
-                state.set_startup_connection(&watch, ConnectionPhase::Disconnected, detail);
+            if state.complete_startup_failure(&lease, StartupPhase::Failed, &detail, false) {
                 publish(&state, &observer);
             }
             trace.event("startup", "saved watch check could not prepare a session");
@@ -461,34 +602,34 @@ where
     );
 
     let result = connect(setup).await;
-    let current = state.startup_check_is_current(&lease);
     match result {
         Ok(()) => {
-            if !current {
-                trace.event("startup", "saved watch check result was stale");
-                return Ok(CheckOutcome::Skipped);
-            }
             let name = if watch.name.trim().is_empty() {
                 state.display_name_for(&watch.address)
             } else {
                 watch.name.clone()
             };
-            state.finish_startup_success(&watch.address, &name);
+            if !state.complete_startup_success(&lease, &name, &time::now_iso()) {
+                trace.event("startup", "saved watch check result was stale");
+                return Ok(CheckOutcome::Skipped);
+            }
+            // The operation lease still excludes another app action, so clearing the old rejection
+            // cannot race a newer rejection for this watch.
+            state.clear_credential_rejection(&watch.address);
             trace.event("startup", "saved watch check succeeded; the link is closed");
             publish(&state, &observer);
             Ok(CheckOutcome::Ready)
         }
         Err(error) => {
-            if !current {
+            let (phase, detail, outcome) = classify_failure(&error);
+            let rejected = outcome == CheckOutcome::CredentialRejected;
+            if !state.complete_startup_failure(&lease, phase, &detail, rejected) {
                 trace.event("startup", "saved watch check result was stale");
                 return Ok(CheckOutcome::Skipped);
             }
-            let (phase, detail, outcome) = classify_failure(&error);
-            if outcome == CheckOutcome::CredentialRejected {
+            if rejected {
                 state.mark_credential_rejected(&watch.address);
             }
-            state.set_startup_phase(&watch.address, phase, detail.clone());
-            state.set_startup_connection(&watch, ConnectionPhase::Disconnected, detail);
             trace.event("startup", format!("saved watch check failed: {outcome:?}"));
             publish(&state, &observer);
             Ok(outcome)
@@ -570,7 +711,7 @@ fn set_mode(_path: &Path, _mode: u32) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::StartupPhase;
+    use crate::dto::{ConnectionPhase, StartupPhase};
     use crate::state::AppState;
     use crate::time;
 
@@ -611,6 +752,33 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600);
         }
+        let leftovers = fs::read_dir(directory.path())
+            .expect("directory")
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".startup.json.")
+            })
+            .count();
+        assert_eq!(leftovers, 0, "a successful rename leaves no temporary");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_is_private_from_its_first_byte() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("temp dir");
+        let target = directory.path().join("startup.json");
+        let temporary = write_private_temporary(&target, b"{}").expect("temporary");
+        let mode = fs::metadata(&temporary)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        fs::remove_file(temporary).expect("cleanup");
     }
 
     #[test]
@@ -693,6 +861,143 @@ mod tests {
     }
 
     #[test]
+    fn one_verified_credential_restores_without_a_startup_file() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_paired_state(directory.path(), "AA:BB:CC:DD:EE:FF", "Watch Fit 4");
+        let state = AppState::for_test(directory.path());
+        let (address, name) = state.current_device();
+        assert_eq!(address, "AA:BB:CC:DD:EE:FF");
+        assert_eq!(name, "Watch Fit 4");
+        let status = state.startup_status();
+        assert!(status.known_watch);
+        assert_eq!(status.phase, StartupPhase::Ready);
+        assert!(status.check_on_open);
+        assert!(status.automatic_check);
+        assert!(!directory.path().join("startup.json").exists());
+    }
+
+    #[test]
+    fn multiple_verified_credentials_are_ambiguous_and_select_nothing() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_paired_state(directory.path(), "AA:BB:CC:DD:EE:FF", "First watch");
+        seed_paired_state(directory.path(), "11:22:33:44:55:66", "Second watch");
+        let state = AppState::for_test(directory.path());
+        assert!(state.current_device().0.is_empty());
+        assert!(!state.startup_status().known_watch);
+    }
+
+    #[test]
+    fn an_account_mismatched_credential_selects_nothing() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_paired_state_with_account(
+            directory.path(),
+            "AA:BB:CC:DD:EE:FF",
+            "Other account watch",
+            "99999999999999999999",
+        );
+        let state = AppState::for_test(directory.path());
+        assert!(state.current_device().0.is_empty());
+        assert!(!state.startup_status().known_watch);
+    }
+
+    #[test]
+    fn one_reliable_history_restores_offline_and_never_checks() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_successful_history(directory.path(), "AA:BB:CC:DD:EE:FF", "Watch Fit 4");
+        let state = AppState::for_test(directory.path());
+        assert_eq!(state.current_device().0, "AA:BB:CC:DD:EE:FF");
+        let status = state.startup_status();
+        assert!(status.known_watch);
+        assert_eq!(status.phase, StartupPhase::CredentialMissing);
+        assert!(!status.automatic_check);
+        assert!(status.detail.contains("offline"));
+        assert!(status.detail.contains("No saved credential"));
+    }
+
+    #[test]
+    fn multiple_histories_are_ambiguous_and_select_nothing() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_successful_history(directory.path(), "AA:BB:CC:DD:EE:FF", "First watch");
+        seed_successful_history(directory.path(), "11:22:33:44:55:66", "Second watch");
+        let state = AppState::for_test(directory.path());
+        assert!(state.current_device().0.is_empty());
+        assert!(!state.startup_status().known_watch);
+    }
+
+    #[test]
+    fn a_fallback_preserves_an_explicit_off_setting() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_paired_state(directory.path(), "AA:BB:CC:DD:EE:FF", "Watch Fit 4");
+        let saved = StartupRecord {
+            check_on_open: false,
+            ..StartupRecord::default()
+        };
+        StartupStore::at(directory.path().join("startup.json"))
+            .save(&saved)
+            .expect("setting file");
+        let state = AppState::for_test(directory.path());
+        let status = state.startup_status();
+        assert_eq!(state.current_device().0, "AA:BB:CC:DD:EE:FF");
+        assert!(!status.check_on_open);
+        assert!(!status.automatic_check);
+        assert!(status.detail.contains("automatic startup check is off"));
+    }
+
+    #[test]
+    fn toggling_the_setting_keeps_the_current_phase_instead_of_resetting_it() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_paired_state(directory.path(), "AA:BB:CC:DD:EE:FF", "Watch Fit 4");
+        StartupStore::at(directory.path().join("startup.json"))
+            .save(&record("AA:BB:CC:DD:EE:FF", "Watch Fit 4"))
+            .expect("startup record");
+        let state = AppState::for_test(directory.path());
+        assert!(state.set_startup_phase(
+            "AA:BB:CC:DD:EE:FF",
+            StartupPhase::Unreachable,
+            "The saved watch did not answer.",
+        ));
+        let off = state.set_startup_check_enabled(false).expect("off");
+        assert_eq!(off.phase, StartupPhase::Unreachable);
+        assert!(!off.check_on_open);
+        let on = state.set_startup_check_enabled(true).expect("on");
+        assert_eq!(on.phase, StartupPhase::Unreachable);
+        assert!(on.check_on_open);
+        // The toggle never schedules another automatic check in this session.
+        assert!(!on.automatic_check);
+    }
+
+    #[test]
+    fn the_atomic_completion_rejects_a_stale_lease_without_writing() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        seed_paired_state(directory.path(), "AA:BB:CC:DD:EE:FF", "First watch");
+        let state = std::sync::Arc::new(AppState::for_test(directory.path()));
+        state.record_authenticated_watch(
+            "AA:BB:CC:DD:EE:FF",
+            "First watch",
+            "2026-11-25T10:00:00+01:00",
+        );
+        let lease = state
+            .try_begin_startup_check("AA:BB:CC:DD:EE:FF")
+            .expect("begin")
+            .expect("lease");
+        state.select_device("11:22:33:44:55:66", "Second watch");
+        assert!(!state.complete_startup_success(
+            &lease,
+            "Stale watch",
+            "2026-11-25T12:00:00+01:00"
+        ));
+        assert!(
+            !state.complete_startup_failure(&lease, StartupPhase::Unreachable, "stale", false,)
+        );
+        assert_eq!(state.current_device().0, "11:22:33:44:55:66");
+        assert_eq!(
+            state.startup_watch().expect("remembered").address,
+            "AA:BB:CC:DD:EE:FF"
+        );
+        assert!(!state.connection().detail.contains("stale"));
+    }
+
+    #[test]
     fn the_last_authenticated_watch_wins_over_a_newer_selection() {
         let directory = tempfile::tempdir().expect("temp dir");
         seed_paired_state(directory.path(), "AA:BB:CC:DD:EE:FF", "First watch");
@@ -729,9 +1034,13 @@ mod tests {
             .expect("begin")
             .expect("lease");
         state.select_device("11:22:33:44:55:66", "Second watch");
-        // The check's success and failure paths both read this fence before persisting or touching
-        // the link snapshot, so the old result cannot replace the newer selection.
-        assert!(!state.startup_check_is_current(&lease));
+        // The completion methods repeat the fence under the state lock; the old result is refused
+        // without touching the newer selection or the remembered watch.
+        assert!(!state.complete_startup_success(
+            &lease,
+            "Stale watch",
+            "2026-11-25T12:00:00+01:00"
+        ));
         assert_eq!(state.current_device().0, "11:22:33:44:55:66");
         assert_eq!(
             state.startup_watch().expect("remembered").address,
@@ -867,6 +1176,16 @@ mod tests {
 
     /// Writes a verified credential into the test directory's file store.
     fn seed_paired_state(directory: &Path, address: &str, name: &str) {
+        seed_paired_state_with_account(directory, address, name, &test_account_id());
+    }
+
+    /// Writes a verified credential for an explicit account fingerprint.
+    fn seed_paired_state_with_account(
+        directory: &Path,
+        address: &str,
+        name: &str,
+        account_id: &str,
+    ) {
         use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
         use huawei_proto::crypto::primitives::AuthToken;
         use huawei_session::credentials::{CredentialLifecycle, PromotionEvidence};
@@ -878,23 +1197,45 @@ mod tests {
             support_type: 4,
             authentication_mode: 4,
         };
-        let account_id = test_account_id();
         let lifecycle = CredentialLifecycle::new(&store);
         lifecycle
             .begin_registration(
                 &AuthToken::new(vec![0x11; 32]),
-                &account_id,
+                account_id,
                 Some(address),
                 Some(&mode),
             )
             .expect("pending credential");
         lifecycle
             .promote_pending(
-                &account_id,
+                account_id,
                 Some(address),
                 PromotionEvidence::ClassicHiChainBindProofsVerified,
             )
             .expect("persistent credential");
+        seed_database_device(directory, address, name);
+    }
+
+    /// Writes a successful sync log entry under the watch's desktop cache.
+    fn seed_successful_history(directory: &Path, address: &str, name: &str) {
+        use huawei_store::schema::Database;
+        let database = Database::open(directory.join("store.sqlite3")).expect("store");
+        let cache = crate::cache::AreaCache::new(database.data_dir(), address);
+        cache
+            .append_sync_run(&crate::dto::SyncRun {
+                id: "sync-history".to_owned(),
+                started_at: "2026-11-25T09:00:00+01:00".to_owned(),
+                finished_at: "2026-11-25T09:05:00+01:00".to_owned(),
+                ok: true,
+                trigger: crate::dto::SyncTrigger::Manual,
+                device_name: name.to_owned(),
+                areas: Vec::new(),
+                records: 1,
+                duration_ms: 300_000,
+                note: None,
+                unreachable: false,
+            })
+            .expect("sync log");
         seed_database_device(directory, address, name);
     }
 

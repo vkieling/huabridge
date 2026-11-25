@@ -1190,6 +1190,7 @@ function startupStatusValue(): StartupStatus {
   return {
     knownWatch: true,
     checkOnOpen: phase !== "off",
+    automaticCheck: phase === "ready",
     phase,
     detail,
     checkedAt: "2026-11-22T16:29:00+01:00",
@@ -1803,6 +1804,7 @@ export const mockSource: DataSource = {
       ...mockStartup,
       phase: "ready",
       checkOnOpen: true,
+      automaticCheck: true,
       detail:
         "Ready; the watch answered one authenticated check and the Bluetooth link is closed. Cached screens stay available.",
       checkedAt: MOCK_NOW,
