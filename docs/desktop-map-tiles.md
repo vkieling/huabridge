@@ -241,8 +241,9 @@ for the next one.
 - `RouteSketch.test.tsx` and `WorkoutDetail.test.tsx` use synthetic coordinates and assert the
   default route-only screen contains no tile host, that tiles-on names the host only while
   requesting, plus the invalid-URL reset state and the `/app-settings#maps` link.
-- The UI harness has no jsdom or WebGL, so no test mounts the React map component or clicks the
-  live warning; those paths are covered by the mocked MapLibre instance and the SSR state tests.
+- The UI harness has no WebGL and the jsdom lifecycle tests do not mount the React map component, so
+  no test mounts the map or clicks the live warning; those paths are covered by the mocked MapLibre
+  instance and the SSR state tests.
   A headless-Chrome run against the production bundle and a loopback tile server was used during
   development to check the frame size, native tile textures, legend, expand/close, focus and Escape; it is not
   part of the gate.

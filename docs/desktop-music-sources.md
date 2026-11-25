@@ -261,6 +261,34 @@ become spaces, and the stem is capped at 120 characters.
 `ProviderItem` is `{id, title, artist, url, durationSeconds, sizeBytes, format, publishedAt}`.
 `url` is public feed data, used only for the download and never shown or logged.
 
+### Tab lifecycle and refresh
+
+The Pocket Casts panel stays mounted after its first visit, like every Music tab, so a checked
+episode, the open show and the scroll position survive a look at another tab. `Music.tsx` passes the
+tab's active state to `PocketCastsSource`; only the list the visible panel is showing (Up Next, New
+releases, Podcasts, or the open show's episodes) has an enabled query. The account-status query is
+gated the same way, so a hidden tab answers no broad invalidation, starts no list request, polls
+nothing and makes no focus-triggered request.
+
+The first visit with a saved login reads the current list. A later visit reuses the cached list while
+it is younger than `POCKET_CASTS_LIST_STALE_MS` (30 seconds), so quickly switching tabs is free; after
+that window, becoming active refreshes only the current list. The visible **Refresh** button has the
+accessible name `Refresh this Pocket Casts list` and calls `refetch({cancelRefetch: false})`, which
+bypasses the stale window and keeps one manual refresh in flight across a list switch instead of
+restarting it.
+
+A failed refresh keeps the rows already on screen, keeps the checked ids and shows `The Pocket Casts
+list could not be refreshed` with a Retry action. The one exception is an expired session (`Sign in to
+Pocket Casts again.`): the panel follows the existing sign-in flow, hides the rows and disables Add
+until the account is restored. Selection is pruned only when a list update succeeds: an episode that
+disappears is forgotten, so if it later returns it is not silently checked again. A transient error
+does not prune the old data or selection.
+
+If a successful update changes the batch under an open confirmation, or the tab is hidden, the
+confirmation is cleared. The dialog shows only a batch whose signature matches the rows currently
+checked, so returning to the tab cannot pop the old dialog back open and confirmation can never send
+an unreviewed or stale batch.
+
 ### Consent, account and storage
 
 - Before the first request the panel shows a one-time notice naming `api.pocketcasts.com`,
@@ -512,6 +540,18 @@ against a live Pocket Casts account in this lane:
 - `apps/desktop/ui/src/screens/music/PocketCastsSource.test.tsx` covers the consent gate, the
   password input, list rows with fit reasons and the estimate, the empty and demo states, and
   `buildProviderJobs` producing one confirmed job per episode that the real queue runs.
+- `apps/desktop/ui/src/screens/music/PocketCastsSource.lifecycle.test.tsx` drives the real panel and
+  query cache: only the current list is requested while visible, a hidden tab requests nothing and
+  polls nothing, a hidden broad invalidation does not read the account status, a quick re-entry
+  reuses the cache, a return after the 30-second window revalidates only the current list, Refresh
+  bypasses the window, one manual refresh survives a list switch in flight, a failed refresh keeps
+  the old rows and selection with the warning, an expired session follows the sign-in flow without
+  stale rows, a vanished checked episode is dropped from the confirmation and stays unchecked when
+  it returns, a changed batch closes an open confirmation without sending, and hiding the tab does
+  not reopen it.
+- `apps/desktop/ui/src/screens/Music.lifecycle.test.tsx` drives the real Music tablist: a never-opened
+  Pocket Casts tab sends no request, the first visit fetches it, switching away and back keeps the
+  mounted row and its checkbox, and a return after the stale window revalidates only that list.
 - `lib/music-sources.test.ts` covers `providerFileName` and the download-to-queue progress mapping;
   `lib/refresh.test.ts` asserts the provider namespace survives a watch read.
 
