@@ -376,8 +376,25 @@ export interface SleepConsistency {
 export interface WatchfaceInfo {
   name: string;
   fileName: string;
+  /** Legacy alias of `active`, kept for the Settings screen. */
   current: boolean;
-  kind: "factory" | "editable" | "photo" | "video" | "trial";
+  /** Tag 05 bit 0: the face the watch shows. */
+  active: boolean;
+  /** Tag 04: the face version string. */
+  version: string;
+  /** Tag 05 bit 1. */
+  factory: boolean;
+  /** Tag 05 bit 3. */
+  editable: boolean;
+  /** Tag 05 bit 5. */
+  photo: boolean;
+  /** Tag 05 bit 4. */
+  video: boolean;
+  /** Tag 05 bit 6. */
+  trial: boolean;
+  /** Tag 05 bit 7. */
+  kaleidoscope: boolean;
+  kind: "factory" | "editable" | "photo" | "video" | "trial" | "other";
 }
 
 export interface WatchAppInfo {

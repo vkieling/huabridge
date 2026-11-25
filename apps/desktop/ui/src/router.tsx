@@ -19,6 +19,7 @@ import Settings from "./screens/Settings";
 import Sleep from "./screens/Sleep";
 import Today from "./screens/Today";
 import Trends from "./screens/Trends";
+import Watchfaces from "./screens/Watchfaces";
 import WorkoutDetail from "./screens/WorkoutDetail";
 import Workouts from "./screens/Workouts";
 
@@ -35,6 +36,7 @@ export const routes: RouteObject[] = [
       { path: "workouts", element: <Workouts /> },
       { path: "workouts/:id", element: <WorkoutDetail /> },
       { path: "device", element: <Device /> },
+      { path: "watchfaces", element: <Watchfaces /> },
       { path: "music", element: <Music /> },
       { path: "settings", element: <Settings /> },
       { path: "app-settings", element: <AppSettings /> },

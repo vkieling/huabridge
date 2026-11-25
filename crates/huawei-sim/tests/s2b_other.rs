@@ -16,7 +16,8 @@ use huawei_sim::areas::RESULT_NO_DATA;
 use huawei_sim::areas::other::{
     APP_COUNT, APP_PLATFORM_TYPE, APP_SCREEN_SHAPE, APP_WIDTH, App, MAX_CONTACTS,
     MUSIC_FRAME_COUNT, MUSIC_MAX_COUNT, OtherResponder, PLAYLIST_ID, PLAYLIST_NAME,
-    WATCHFACE_COUNT, WATCHFACE_MAX_VERSION, WATCHFACE_WIDTH, Watchface, account_pushes, watchfaces,
+    WATCHFACE_COUNT, WATCHFACE_MAX_VERSION, WATCHFACE_OPERATION_ACTIVE, WATCHFACE_OPERATION_DELETE,
+    WATCHFACE_WIDTH, Watchface, account_pushes, watchfaces,
 };
 use huawei_sim::{Responder, SimContext};
 
@@ -1010,6 +1011,91 @@ fn responder_lists_the_nineteen_watchfaces_and_their_names() {
         names.get("face019.hwt").map(String::as_str),
         Some("Synthetic Face 19")
     );
+}
+
+#[test]
+fn responder_activates_and_deletes_faces_through_27_03() {
+    let mut faces = watchfaces();
+    // Turn the second face into a user face (editable, no factory bit) so it can be deleted.
+    faces[1].type_flags = 0x08;
+    let mut responder = OtherResponder::new(dataset(41)).with_watchfaces(faces);
+    let mut ctx = context(true);
+
+    let operation = |operation: u8| {
+        huawei_proto::tlv::Tlv::encode(&[
+            huawei_proto::tlv::TlvField::new(0x01, b"face002".to_vec()),
+            huawei_proto::tlv::TlvField::new(0x02, b"1.0".to_vec()),
+            huawei_proto::tlv::TlvField::new(0x03, vec![operation]),
+        ])
+    };
+    let installed = || {
+        huawei_proto::tlv::Tlv::encode(&[
+            huawei_proto::tlv::TlvField::new(0x01, Vec::new()),
+            huawei_proto::tlv::TlvField::new(0x06, vec![0x03]),
+        ])
+    };
+
+    // Activate face002: it becomes current and the old face001 loses the bit.
+    let activated = handle_single(
+        &mut responder,
+        &request(0x27, 0x03, operation(WATCHFACE_OPERATION_ACTIVE as u8)),
+        &mut ctx,
+    );
+    assert_eq!(result_code(&activated), Some(100_000));
+    let reply = handle_single(&mut responder, &request(0x27, 0x02, installed()), &mut ctx);
+    let list = decode_watchfaces(&reply.payload);
+    assert_eq!(list.len(), WATCHFACE_COUNT);
+    assert!(list[1].flags.contains(&"current"));
+    assert!(!list[0].flags.contains(&"current"));
+
+    // A factory face is never deleted by the virtual watch.
+    let refused = handle_single(
+        &mut responder,
+        &request(
+            0x27,
+            0x03,
+            huawei_proto::tlv::Tlv::encode(&[
+                huawei_proto::tlv::TlvField::new(0x01, b"face001".to_vec()),
+                huawei_proto::tlv::TlvField::new(0x02, b"1.0".to_vec()),
+                huawei_proto::tlv::TlvField::new(0x03, vec![WATCHFACE_OPERATION_DELETE as u8]),
+            ]),
+        ),
+        &mut ctx,
+    );
+    assert_eq!(result_code(&refused), Some(RESULT_NO_DATA));
+
+    // The user face deletes, and the next 27/02 and 27/06 no longer know it.
+    let deleted = handle_single(
+        &mut responder,
+        &request(0x27, 0x03, operation(WATCHFACE_OPERATION_DELETE as u8)),
+        &mut ctx,
+    );
+    assert_eq!(result_code(&deleted), Some(100_000));
+    let reply = handle_single(&mut responder, &request(0x27, 0x02, installed()), &mut ctx);
+    let list = decode_watchfaces(&reply.payload);
+    assert_eq!(list.len(), WATCHFACE_COUNT - 1);
+    assert!(list.iter().all(|face| face.file_name != "face002.hwt"));
+
+    let names_request = huawei_proto::tlv::Tlv::encode(&[
+        huawei_proto::tlv::TlvField::new(0x01, vec![0x01]),
+        huawei_proto::tlv::TlvField::new(
+            0x82,
+            huawei_proto::tlv::Tlv::encode(&[huawei_proto::tlv::TlvField::new(
+                0x83,
+                huawei_proto::tlv::Tlv::encode(&[huawei_proto::tlv::TlvField::new(
+                    0x04,
+                    b"face002.hwt".to_vec(),
+                )]),
+            )]),
+        ),
+    ]);
+    let names = handle_single(
+        &mut responder,
+        &request(0x27, 0x06, names_request),
+        &mut ctx,
+    );
+    let names = decode_watchface_names(&names.payload);
+    assert!(names.is_empty(), "a deleted face has no name");
 }
 
 /// The faces as the decoder represents them, for comparison with the generated list.

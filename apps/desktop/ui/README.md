@@ -19,6 +19,7 @@ they are display types (kcal, metres, seconds, bpm, percent), not the Rust struc
 | Workouts | `#/workouts` |
 | One workout | `#/workouts/:id` |
 | Device | `#/device` |
+| Watchfaces | `#/watchfaces` |
 | Watch settings | `#/settings` |
 | App settings | `#/app-settings`, `#/app-settings#maps`, `#/app-settings?account=change` |
 | Huawei account help | `#/help/huawei-account` |
