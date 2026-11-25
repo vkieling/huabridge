@@ -66,15 +66,32 @@ on the development Watch Fit 4, see the connection-flow document).
 - **Every other model** — `Unknown`, which is accurate: the mode is negotiated per connection
   from LinkParams' device support type (4 → HiChain 3, 2/8 → HiChain Lite, 0/1/3 → HiChain).
 
+## Transaction encryption and the other profile fields
+
+`transactions_encrypted` comes from each coordinator's `isTransactionCrypted()`: the base
+`HuaweiCoordinator` returns `true`, and eight registry rows override it to `false`
+(`HonorMagicWatch2`, `HonorWatch4`, `HonorWatch5`, `HonorWatch5Pro`, `HonorWatch6`,
+`HonorWatchGS3`, `HonorWatchGSPro`, `HuaweiTalkBandB6`). Two more overrides
+(`HuaweiTalkBandB7`, `HuaweiBandA2`) have no registry row yet, and `HuaweiFreebudsCoordinator` is a
+headphone and deliberately absent. A plaintext model still authenticates and keeps the session
+key; only the post-auth envelope is skipped (`docs/architecture.md`, "Behaviour carried by the
+profile").
+
+`upload_rate_hint` and `connection_time_limit` are `None` for every row except the verified Fit 4's
+measured rate; `watchface_screen` is an optional expectation only and the live value comes from
+`27/01`.
+
 ## Quirks and verification
 
 Only the **Watch Fit 4** is `verified: true` and carries quirks (all twelve documented in the two
 Fit 4 documents and `docs/data/music-upload.md`). Every other row is `verified: false` with
-`Quirks::NONE`; the desktop live fallback described under "Unknown devices" is separate from these
-rows, and a quirk stays off until
-a trace of that model shows it. Gadgetbridge has per-model capability overrides in
-`HuaweiCoordinator`, but capability gating in this workspace comes from the watch itself (`01/02`,
-`01/03`, `01/37`), so the registry does not repeat them.
+`Quirks::NONE`; a quirk stays off until a trace of that model shows it. Gadgetbridge has per-model
+capability overrides in `HuaweiCoordinator`, but capability gating in this workspace comes from the
+watch itself (`01/02`, `01/03`, `01/37`), so the registry does not repeat them.
+
+Watch writes (music upload/delete and watchface activation/deletion) are refused for every row that
+is not `verified`, in both the desktop backend and the CLI. Pairing, connecting and read-only reads
+remain available.
 
 [`verification.md`](verification.md) is the runbook for promoting one row: authorization and
 watch prompts, the one-attempt rule, `diagnose --report`, the trace rules, the per-area read pass,
@@ -89,11 +106,13 @@ as read-only until that discovery has answered — the same rule the Fit 4 docum
 LinkParams and the capability exchange.
 
 The registry's `UnknownDevice` is not a promise about every front end. The CLI live path refuses
-an unmatched advertised name. The desktop live path (`AppState::profile_for`) currently falls back
-to `DeviceProfile::watch_fit_4()` after its name and stored-model lookups, so a truly unknown live
-name, or a known non-Fit 4 with only display metadata, inherits the Fit 4 profile today. This is a
-known desktop limitation described in `docs/architecture.md`, "Selection at the front ends"; the
-registry rows and the CLI do not make that assumption.
+an unmatched advertised name. The desktop live path (`AppState::profile_for`) cannot refuse the
+watch the user picked, so it returns `DeviceProfile::unverified(name)` instead: `Quirks::NONE`,
+`verified: false`, `AuthHint::Unknown` and no name patterns. That profile allows pairing,
+connecting and read-only reads (the watch's own capability answer still decides what is read) but
+every watch write is refused. `watch_fit_4()` is only returned when the advertised name, the stored
+model, an exact display label/id or the `SYA-B19` alias positively identifies the Fit 4; see
+`docs/architecture.md`, "Selection at the front ends".
 
 ## Models
 

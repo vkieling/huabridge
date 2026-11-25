@@ -102,6 +102,12 @@ pub enum CommandError {
     /// The watchface operation failed or its target is unusable.
     #[error("The watchface change failed: {0}")]
     Watchface(String),
+    /// The selected model has no verified profile, so watch writes stay off.
+    ///
+    /// Reads, pairing and connecting remain available; see `docs/architecture.md`, "Selection at
+    /// the front ends".
+    #[error("This model isn't verified yet; changes to the watch are disabled.")]
+    UnverifiedModel,
     /// Pairing is unavailable in demo mode.
     #[error(
         "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."

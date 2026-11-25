@@ -236,6 +236,10 @@ pub struct DeviceProfile {
     pub auth_hint: AuthHint,        // Unknown | Legacy | HiChainLite | HiChainClassic
     pub quirks: Quirks,
     pub verified: bool,
+    pub transactions_encrypted: bool,
+    pub upload_rate_hint: Option<u32>,          // bytes per second
+    pub connection_time_limit: Option<Duration>,
+    pub watchface_screen: Option<ScreenResolution>,
 }
 pub struct Quirks { /* 12 documented flags */ }
 ```
@@ -277,6 +281,39 @@ Plumbing rule: `huawei-proto` does not depend on `huawei-devices` (the graph has
 `Copy` `Quirks` value, or the boolean it needs, from `SessionCapabilities` to the consumer. The
 gated sites above read `session.capabilities().quirks`; the general sites take no flag.
 
+### Behaviour carried by the profile, not by constants
+
+The profile is the single source of model-specific behaviour. Besides transport, auth hint, quirks
+and verification, it carries:
+
+- `transactions_encrypted`. Source: `HuaweiCoordinator.isTransactionCrypted()` (default `true`; the
+  coordinators that override it return `false`). `huawei_session::channel` seals post-auth payloads
+  only when this is true, exactly as `HuaweiPacket.serialize`/`attemptDecrypt` honour
+  `areTransactionsCrypted`. The session key and the envelope layer still exist on a plaintext model,
+  because `Quirks::device_reads_must_be_encrypted` may force `01/07`/`01/08` into the envelope;
+  `EncryptedRequest::force_encryption` is that single exception. The channel's own watch-request
+  answers (`01/10`, `37/01`) follow the same switch.
+- `upload_rate_hint` (bytes per second). The verified Fit 4 records 70 KiB/s, rounded down from the
+  71.0 KiB/s observed live (`docs/data/music-upload.md`); other rows keep `None`.
+- `connection_time_limit`. The Fit 4's historical ~26 s cut was the missing `1a/05` account
+  submission and is fixed, so the verified row is `None`. A model with a real limit gets `Some`, and
+  `UploadOptions::for_profile` turns it into the per-connection upload budget.
+- `watchface_screen`. An optional expectation only; the live width/height always come from the
+  watch's `27/01` reply (`docs/data/watchfaces.md`). `ScreenResolution::hw_hd_code` maps the
+  documented `height*width` table, and an unknown resolution has no code.
+
+The desktop exposes these through `ConnectionSnapshot.model` (`DeviceModel` in
+`apps/desktop/src-tauri/src/dto.rs`): the shell names the connected model, the music planner uses
+its rate instead of a Fit 4 constant, and an unverified model shows the write-disabled message.
+`DeviceModel` values are the profile's own; a missing value is reported as `null`/`None`, never
+filled from Fit 4 defaults.
+
+`docs/data/music-upload.md`'s transfer rate is the only music constant left in the Fit 4 profile.
+Sync defaults are deliberately not model-specific: the standard six areas are gated by the watch's
+own capability answer (`01/02`/`01/03`/`01/37`) and a service a model does not advertise is skipped
+with a reason, so no per-model sync list is needed. The files-last order and the diagnostic
+file-start margin are protocol-generic, not Fit 4 facts.
+
 ### Selection at the front ends
 
 `Quirks::NONE` is what the registry returns for an unverified **row**; it is not what every front
@@ -288,22 +325,21 @@ end necessarily connects with when the name cannot be resolved.
   models the Fit 4.
 - **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses `DeviceProfile::watch_fit_4()`;
   that is correct because `huawei-sim` only models the Fit 4.
-- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) tries the
-  registry with the advertised name, then the stored model, and finally returns
-  `DeviceProfile::watch_fit_4()`. The final fallback is intentional for a known Fit 4 whose wire
-  name or model metadata is missing (for example a stored display label or the `SYA-B19` product
-  code), but it also applies to a known non-Fit 4 with only display metadata and to a truly
-  unknown live name. Those watches are currently given the Fit 4 quirks and connection
-  assumptions.
+- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) resolves,
+  in order: the advertised Bluetooth name through `Registry::lookup`; the advertised name and the
+  stored model through `queries::profile_for_model` (the same table `queries::model_label` renders:
+  registry name, exact id, exact display label and the documented `SYA-B19` product alias); and
+  finally `DeviceProfile::unverified(name)`. `watch_fit_4()` is returned only when one of those
+  inputs positively identifies the Fit 4 row. There is no blanket Fit 4 fallback.
 
-That fallback is the one place where the "unknown means `Quirks::NONE`" rule is not true today.
-It is a known limitation, not a registry result; the connection path is unchanged in this lane.
-A narrow fix is possible without touching selection or transport: resolve the stored model through
-the same alias/label table `queries::model_label` uses (`SYA-B19`, the exact display name or the
-profile id) before falling back, and only return `watch_fit_4()` when that evidence positively
-identifies a Fit 4. A truly unknown or non-Fit 4 name would then need a truthful non-Fit 4 profile
-(or a typed "unverified model" setup) instead of inheriting Fit 4 quirks; that decision changes
-connection semantics and is left to the coordinator.
+  An unknown watch therefore keeps pairing, connecting and read-only reads with `Quirks::NONE`
+  while `01/01`, `01/33` and the capability exchange decide its transport and supports. Watch
+  writes are the exception: `AppState::require_verified_model` refuses music upload/delete and
+  watchface activation/deletion unless the resolved profile is `verified`, with the message
+  "This model isn't verified yet; changes to the watch are disabled." The CLI applies the same
+  rule in `music upload`, `music delete` and `watchfaces`. This is stricter than the registry row
+  alone, and it is the one deliberate difference between the desktop and CLI live selection: the
+  CLI still refuses a name it cannot match instead of creating an unverified profile.
 
 ## Supporting other models
 
@@ -315,19 +351,26 @@ connection semantics and is left to the coordinator.
   quirks all match `Quirks::WATCH_FIT_4` (`SIM_PRODUCT_MODEL`). Tests that rely on a quirk build
   sessions with `DeviceProfile::watch_fit_4()`; `Scenario::UnknownModel` changes only the product
   identity, not the protocol behaviour.
-- **UI strings naming the Watch Fit 4.** These stay Fit 4-specific where they describe a verified
-  live behaviour, and are listed rather than changed: `apps/desktop/ui/src/components/AppShell.tsx`
-  (brand scope "Watch Fit 4"), `components/WatchArt.tsx` and `lib/watch-art.ts` (the only model
-  with a drawing), `components/WatchIdentity.tsx` (generic fallback for other models),
-  `screens/HuaweiAccountHelp.tsx` (the ~26 s account sentence),
-  `lib/music-sources.ts` (Fit 4 upload-rate planning), generated `bindings.ts` comments and the
-  mock/test fixtures. The identity and artwork helpers already fall back to a generic mark for
-  every other model.
+- **UI strings naming the Watch Fit 4.** They are driven by the connected profile or generic now:
+  `AppShell.tsx` uses `ConnectionSnapshot.model.displayName` for the brand scope and shows the
+  unverified-model / connection-limit notice; `WatchIdentity.tsx` and `lib/watch-art.ts` key the
+  drawing from `model.id` and fall back to the generic mark; `HuaweiAccountHelp.tsx` says "some
+  watches, including the verified Watch Fit 4"; `lib/music-sources.ts` takes the rate from the
+  connection DTO and uses generic copy when the model reports none. The only Fit 4-specific drawing
+  is the `watch-fit-4` catalog entry in `WatchArt.tsx`/`lib/watch-art.ts`, which is cosmetic and
+  selected by the model id, never by name matching alone.
+
+  Intentional Fit 4 leftovers outside tests/docs/fixtures: `DeviceProfile::watch_fit_4` and the
+  registry row (`crates/huawei-devices`), `SessionSetup::demo` (`apps/desktop/src-tauri/src/opener.rs`)
+  and `Backend::for_sim` (`apps/cli/src/backend.rs`), because the simulator models the Fit 4 only;
+  the Fit 4 fallback rate in `lib/music-sources.ts` (used only when no model rate is known); the
+  Fit 4 illustration catalog; and generated/comment text in `bindings.ts` and the mock data.
 - **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
   model means a real-watch trace for its transport, auth path, capability gates and every quirk
   before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
-  default. The desktop live fallback described above is the one current exception. The step-by-step
-  procedure, the `diagnose --report` summary and the evidence template are in
+  default. An unrecognised watch gets `DeviceProfile::unverified`, not a Fit 4 profile, and watch
+  writes stay disabled for every unverified model. The step-by-step procedure, the
+  `diagnose --report` summary and the evidence template are in
   [`devices/verification.md`](devices/verification.md).
 
 ### Session (`huawei-session`)

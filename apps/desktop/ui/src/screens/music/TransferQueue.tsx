@@ -11,7 +11,7 @@ import { StalePairingNotice } from "../../components/StalePairingNotice";
 import { formatBytes, formatDuration, formatInt } from "../../data/format";
 import type { MusicUploadProgress } from "../../data/types";
 import { uploadRateKbPerSecond } from "../../lib/music";
-import { MUSIC_UPLOAD_BYTES_PER_SECOND, estimateTransferSeconds } from "../../lib/music-sources";
+import { estimateTransferSeconds, musicUploadRate, musicUploadRateIsModel } from "../../lib/music-sources";
 import type { TransferItem, TransferQueueState } from "../../lib/transfer-queue";
 
 const STAGE_LABEL: Record<MusicUploadProgress["stage"], string> = {
@@ -40,12 +40,17 @@ export default function TransferQueue({
   onCancelPending: () => void;
   onClearFinished: () => void;
 }) {
-  const rate = Math.round(MUSIC_UPLOAD_BYTES_PER_SECOND / 1024);
+  const rate = Math.round(musicUploadRate() / 1024);
+  const modelRate = musicUploadRateIsModel();
 
   return (
     <Panel
       title="Transfer queue"
-      note={`One file at a time over Bluetooth. Estimates assume about ${rate} KB/s.`}
+      note={
+        modelRate
+          ? `One file at a time over Bluetooth. Estimates use the watch's measured ${rate} KB/s.`
+          : `One file at a time over Bluetooth. This model reports no measured transfer rate; estimates use a generic ${rate} KB/s.`
+      }
       actions={
         <div className="inline">
           {state.pending > 0 ? (

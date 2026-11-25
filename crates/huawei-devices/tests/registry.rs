@@ -275,6 +275,55 @@ fn registry_profile_agrees_with_the_contract_helper() -> Result<(), String> {
     assert_eq!(fit4.profile.auth_hint, contract.auth_hint);
     assert_eq!(fit4.profile.quirks, contract.quirks);
     assert_eq!(fit4.profile.verified, contract.verified);
+    assert_eq!(
+        fit4.profile.transactions_encrypted,
+        contract.transactions_encrypted
+    );
+    assert_eq!(fit4.profile.upload_rate_hint, contract.upload_rate_hint);
+    assert_eq!(
+        fit4.profile.connection_time_limit,
+        contract.connection_time_limit
+    );
+    assert_eq!(fit4.profile.watchface_screen, contract.watchface_screen);
+    Ok(())
+}
+
+#[test]
+fn only_the_coordinators_that_override_it_disable_transaction_encryption() -> Result<(), String> {
+    let registry = Registry::new();
+    // Source: `isTransactionCrypted()` overrides under `devices/huawei/*/*Coordinator.java`.
+    let plaintext = [
+        "HONOR MAGICWATCH 2-1A2B",
+        "HONOR WATCH 4-1A2B",
+        "honor watch 5-1A2B",
+        "honor watch 5 pro-1A2B",
+        "honor watch 6-1A2B",
+        "honor watch gs 3-1A2B",
+        "honor watch gs pro-1A2B",
+        "huawei b6-1A2B",
+    ];
+    for name in plaintext {
+        let model = entry(&registry, name)?;
+        assert!(
+            !model.profile.transactions_encrypted,
+            "{} ({name}) must use plaintext transactions",
+            model.profile.id
+        );
+    }
+    // Every other row keeps the base coordinator's `true`.
+    for entry in registry.entries() {
+        if plaintext
+            .iter()
+            .any(|name| entry.profile.matches_name(name))
+        {
+            continue;
+        }
+        assert!(
+            entry.profile.transactions_encrypted,
+            "{} must default to encrypted transactions",
+            entry.profile.id
+        );
+    }
     Ok(())
 }
 

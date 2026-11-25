@@ -287,6 +287,9 @@ pub struct Channel {
     closed: bool,
     min_request_interval: Duration,
     last_send: Option<Instant>,
+    /// Whether the model seals post-authentication payloads (Gadgetbridge
+    /// `areTransactionsCrypted`). Set by [`EncryptedChannel::set_transactions_encrypted`].
+    transactions_encrypted: bool,
 }
 
 /// The session cipher, shared with the watch-request hook in [`Channel`].
@@ -375,7 +378,23 @@ impl Channel {
             closed: false,
             min_request_interval: Duration::ZERO,
             last_send: None,
+            transactions_encrypted: true,
         }
+    }
+
+    /// Enables or disables sealing post-authentication payloads.
+    ///
+    /// Port of `HuaweiSupportProvider.setParamsProvider`'s `transactionsCrypted` decision:
+    /// `HuaweiCoordinator.isTransactionCrypted()` unless the user forces the other value. The
+    /// channel's own watch-request answers (`01/10`, `37/01`) follow the same switch.
+    pub fn set_transactions_encrypted(&mut self, encrypted: bool) {
+        self.transactions_encrypted = encrypted;
+    }
+
+    /// Whether post-authentication payloads are sealed.
+    #[must_use]
+    pub const fn transactions_encrypted(&self) -> bool {
+        self.transactions_encrypted
     }
 
     /// Grants (or revokes) the rows of a user-approved experiment.
@@ -688,7 +707,12 @@ impl Channel {
         };
 
         self.check_allowed(device_codec::SERVICE, device_codec::PHONE_INFO_COMMAND)?;
-        let sealed = envelope.seal(&device_codec::phone_info_reply_payload(&tags))?;
+        let plaintext = device_codec::phone_info_reply_payload(&tags);
+        let sealed = if self.transactions_encrypted {
+            envelope.seal(&plaintext)?
+        } else {
+            plaintext
+        };
         let reply = Message::new(
             device_codec::SERVICE,
             device_codec::PHONE_INFO_COMMAND,
@@ -776,7 +800,11 @@ impl Channel {
             device_codec::DATASYNC_SERVICE,
             device_codec::DATASYNC_CONFIG_COMMAND,
         )?;
-        let sealed = envelope.seal(&reply_payload)?;
+        let sealed = if self.transactions_encrypted {
+            envelope.seal(&reply_payload)?
+        } else {
+            reply_payload
+        };
         let reply = Message::new(
             device_codec::DATASYNC_SERVICE,
             device_codec::DATASYNC_CONFIG_COMMAND,
@@ -1047,6 +1075,7 @@ pub struct EncryptedRequest<'a> {
     command: u8,
     payload: &'a [u8],
     encrypted: bool,
+    force_encryption: bool,
     require_encryption: bool,
     correlation_id: Option<&'a [u8]>,
     matcher: Option<&'a dyn ResponseMatcher>,
@@ -1065,6 +1094,7 @@ impl<'a> EncryptedRequest<'a> {
             command,
             payload,
             encrypted: true,
+            force_encryption: false,
             require_encryption: false,
             correlation_id: None,
             matcher: None,
@@ -1079,6 +1109,18 @@ impl<'a> EncryptedRequest<'a> {
     #[must_use]
     pub fn plaintext(mut self) -> Self {
         self.encrypted = false;
+        self.force_encryption = false;
+        self
+    }
+
+    /// Seals this request even when the model normally uses plaintext transactions.
+    ///
+    /// Used by the `device_reads_must_be_encrypted` quirk: the Fit 4 refuses a plaintext `01/07`
+    /// or `01/08` regardless of its transaction setting.
+    #[must_use]
+    pub fn force_encryption(mut self) -> Self {
+        self.encrypted = true;
+        self.force_encryption = true;
         self
     }
 
@@ -1154,6 +1196,7 @@ impl std::fmt::Debug for EncryptedRequest<'_> {
             .field("command", &self.command)
             .field("payload_len", &self.payload.len())
             .field("encrypted", &self.encrypted)
+            .field("force_encryption", &self.force_encryption)
             .field("decrypted_matcher", &self.decrypted_matcher.is_some())
             .finish()
     }
@@ -1194,6 +1237,8 @@ pub struct EncryptedChannel {
     wire: Channel,
     envelope: SharedEnvelope,
     request_timeout: Duration,
+    /// Whether post-authentication payloads are sealed (Gadgetbridge `areTransactionsCrypted`).
+    transactions_encrypted: bool,
 }
 
 impl EncryptedChannel {
@@ -1228,7 +1273,26 @@ impl EncryptedChannel {
             envelope,
             wire,
             request_timeout,
+            transactions_encrypted: true,
         })
+    }
+
+    /// Selects the model's transaction-encryption behaviour.
+    ///
+    /// Port of `HuaweiSupportProvider`'s `paramsProvider.setTransactionsCrypted(...)`: the
+    /// coordinator's `isTransactionCrypted()` decides whether post-authentication payloads are
+    /// sealed. A plaintext model still keeps the session key and the envelope layer for the
+    /// forced-device-read quirk and for decrypting a sealed push, exactly like Gadgetbridge keeps
+    /// its secret key while skipping `HuaweiTLV.encrypt`.
+    pub fn set_transactions_encrypted(&mut self, encrypted: bool) {
+        self.transactions_encrypted = encrypted;
+        self.wire.set_transactions_encrypted(encrypted);
+    }
+
+    /// Whether post-authentication payloads are sealed.
+    #[must_use]
+    pub const fn transactions_encrypted(&self) -> bool {
+        self.transactions_encrypted
     }
 
     /// The framing channel underneath.
@@ -1304,7 +1368,8 @@ impl EncryptedChannel {
         if let Some(overall) = request.overall_deadline {
             deadline = deadline.min(overall);
         }
-        let sealed = if request.encrypted {
+        let seal = request.encrypted && (self.transactions_encrypted || request.force_encryption);
+        let sealed = if seal {
             // The outer trace line shows the sealed envelope (`7c`/`7d`/`7e`). Emit the plaintext
             // command too, so a session command such as `25/08` is visible with its own inner tags
             // and length. Values still never leave `trace::summarize`.
@@ -1367,7 +1432,7 @@ impl EncryptedChannel {
         payload: &[u8],
         encrypted: bool,
     ) -> Result<(), ChannelError> {
-        let sealed = if encrypted {
+        let sealed = if encrypted && self.transactions_encrypted {
             self.envelope.seal(payload)?
         } else {
             payload.to_vec()
@@ -1405,6 +1470,7 @@ impl std::fmt::Debug for EncryptedChannel {
         formatter
             .debug_struct("EncryptedChannel")
             .field("cipher", &self.envelope.cipher)
+            .field("transactions_encrypted", &self.transactions_encrypted)
             .field("slice_size", &self.wire.slice_size())
             .field("ignored_pushes", &self.wire.ignored_pushes())
             .finish()
@@ -1691,6 +1757,71 @@ mod tests {
             Duration::from_secs(1),
         )
         .expect("encrypted channel")
+    }
+
+    /// A model whose coordinator returns `isTransactionCrypted() == false` sends post-auth TLVs
+    /// clear, even though the session key exists.
+    #[tokio::test]
+    async fn a_plaintext_transaction_model_sends_and_accepts_clear_payloads() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = encrypted_pair_channel(transport);
+        channel.set_transactions_encrypted(false);
+        assert!(!channel.transactions_encrypted());
+
+        let responder = async move {
+            let bytes = watch.read().await.expect("request");
+            let mut decoder = FrameDecoder::new();
+            let messages = decoder.push(&bytes).expect("frame");
+            assert_eq!((messages[0].service, messages[0].command), (0x01, 0x01));
+            assert!(
+                !is_encrypted_envelope(&messages[0].payload),
+                "the request must be a plaintext TLV"
+            );
+            assert_eq!(messages[0].payload, Tlv::encode_empty_tags(&[0x01, 0x02]));
+            let reply = Message::new(0x01, 0x01, Tlv::encode_empty_tags(&[0x01, 0x02]));
+            for frame in encode_frames(&reply, 244).expect("encode") {
+                watch.write(&frame).await.expect("reply");
+            }
+        };
+        let payload = Tlv::encode_empty_tags(&[0x01, 0x02]);
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x01, &payload)),
+            responder
+        );
+        let response = response.expect("plaintext reply");
+        assert_eq!(response.payload, payload);
+    }
+
+    /// The device-read quirk forces the envelope even on a plaintext transaction model.
+    #[tokio::test]
+    async fn a_forced_request_is_sealed_on_a_plaintext_transaction_model() {
+        let (transport, mut watch) = MemoryLink::pair();
+        let mut channel = encrypted_pair_channel(transport);
+        channel.set_transactions_encrypted(false);
+
+        let responder = async move {
+            let bytes = watch.read().await.expect("request");
+            let mut decoder = FrameDecoder::new();
+            let messages = decoder.push(&bytes).expect("frame");
+            assert!(
+                is_encrypted_envelope(&messages[0].payload),
+                "a forced device read must be sealed"
+            );
+            let cipher = EnvelopeCipher::new(vec![0x42_u8; 32], 0x01, 0x04, 0).expect("cipher");
+            let plaintext = cipher.open(&messages[0].payload).expect("open request");
+            assert_eq!(plaintext, Tlv::encode_empty_tags(&[0x02]));
+            let reply = Message::new(0x01, 0x02, Tlv::encode_empty_tags(&[0x01]));
+            for frame in encode_frames(&reply, 244).expect("encode") {
+                watch.write(&frame).await.expect("plaintext reply");
+            }
+        };
+        let payload = Tlv::encode_empty_tags(&[0x02]);
+        let (response, ()) = tokio::join!(
+            channel.request(EncryptedRequest::new(0x01, 0x02, &payload).force_encryption()),
+            responder
+        );
+        let response = response.expect("reply");
+        assert_eq!(response.payload, Tlv::encode_empty_tags(&[0x01]));
     }
 
     #[tokio::test]

@@ -175,7 +175,9 @@ fn read_request<'a>(
 ) -> EncryptedRequest<'a> {
     let request = EncryptedRequest::new(service, command, payload);
     if quirks.device_reads_must_be_encrypted {
-        request
+        // Force the envelope even on a model whose transactions are normally plaintext: the Fit 4
+        // refuses a clear `01/07`/`01/08` whatever its own transaction setting is.
+        request.force_encryption()
     } else {
         request.plaintext()
     }

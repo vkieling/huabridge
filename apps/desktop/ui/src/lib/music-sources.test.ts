@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { MusicLibrary } from "../data/types";
 import {
@@ -7,8 +7,12 @@ import {
   downloadAsUploadProgress,
   estimateTransferSeconds,
   extensionOf,
+  musicUploadRateIsModel,
   providerFileName,
+  setMusicUploadRate,
 } from "./music-sources";
+
+afterEach(() => setMusicUploadRate(null));
 
 function library(overrides: Partial<MusicLibrary> = {}): MusicLibrary {
   return {
@@ -139,6 +143,21 @@ describe("estimateTransferSeconds", () => {
   it("accepts another measured rate and falls back from an unusable one", () => {
     expect(estimateTransferSeconds(2_000, 1_000)).toBe(2);
     expect(estimateTransferSeconds(2_000, 0)).toBe(estimateTransferSeconds(2_000));
+  });
+
+  it("uses the connected model's rate and marks a model without one as generic", () => {
+    expect(musicUploadRateIsModel()).toBe(false);
+    setMusicUploadRate(140 * 1024);
+    expect(musicUploadRateIsModel()).toBe(true);
+    expect(estimateTransferSeconds(880_266)).toBe(7);
+    // An explicit rate still wins over the connected model.
+    expect(estimateTransferSeconds(2_000, 1_000)).toBe(2);
+    // A missing or invalid model rate is the generic fallback, not a Fit 4 claim.
+    setMusicUploadRate(null);
+    expect(musicUploadRateIsModel()).toBe(false);
+    expect(estimateTransferSeconds(880_266)).toBe(13);
+    setMusicUploadRate(0);
+    expect(musicUploadRateIsModel()).toBe(false);
   });
 });
 

@@ -46,9 +46,10 @@ export default function HuaweiAccountHelp() {
             </p>
             <p className="note-text" style={{ margin: 0 }}>
               Every connection also submits the account to the watch right after the feature list.
-              Without that step the Fit 4 closes the link after roughly 26 seconds; the behaviour is
-              recorded as quirk 8 in <span className="mono">docs/data/fit4-observed.md</span>. The ID
-              is only used for pairing and for that submission.
+              Without that step some watches, including the verified Watch Fit 4, close the link
+              after roughly 26 seconds; the behaviour is recorded as quirk 8 in{" "}
+              <span className="mono">docs/data/fit4-observed.md</span>. The ID is only used for
+              pairing and for that submission.
             </p>
           </div>
         </Panel>

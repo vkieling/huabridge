@@ -87,6 +87,28 @@ export interface LastSyncStatus {
   unreachable?: boolean;
 }
 
+/** The expected watchface screen a profile documents; the live value comes from `27/01`. */
+export interface DeviceScreen {
+  width: number;
+  height: number;
+  /** `height*width` code from the documented table, when it has one. */
+  hwHdCode: string | null;
+}
+
+/** Resolved model facts. `null` values are honest gaps, not Fit 4 defaults. */
+export interface DeviceModel {
+  id: string;
+  displayName: string;
+  /** True only when real hardware confirmed this model's profile. */
+  verified: boolean;
+  transactionsEncrypted: boolean;
+  /** Measured music transfer rate, when the model has one. */
+  uploadRateBytesPerSecond: number | null;
+  /** Documented per-connection limit, when the model has one. */
+  connectionTimeLimitSeconds: number | null;
+  watchfaceScreen: DeviceScreen | null;
+}
+
 export interface ConnectionSnapshot {
   phase: ConnectionPhase;
   deviceId: string | null;
@@ -99,6 +121,12 @@ export interface ConnectionSnapshot {
   pairing: PairingStatus;
   /** Last finished sync, kept even while the link is closed. */
   lastSync: LastSyncStatus | null;
+  /**
+   * Resolved model facts, or null before a watch was chosen. Optional so older stored snapshots
+   * and test fixtures stay valid; a missing value is treated as "no model claim", never as a
+   * Fit 4.
+   */
+  model?: DeviceModel | null;
 }
 
 /**

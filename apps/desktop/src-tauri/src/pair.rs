@@ -82,6 +82,7 @@ pub async fn pair(
         charging: false,
         pairing: PairingStatus::Unpaired,
         last_sync: None,
+        model: None,
     };
     state.set_connection(connecting);
 
@@ -255,6 +256,7 @@ fn failed_outcome(
         charging: false,
         pairing: PairingStatus::Unpaired,
         last_sync: None,
+        model: None,
     };
     state.set_connection(failed);
     PairOutcome {

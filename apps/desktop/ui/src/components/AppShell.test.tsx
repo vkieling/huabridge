@@ -73,6 +73,40 @@ describe("AppShell demo indicator", () => {
   });
 });
 
+describe("AppShell model scope", () => {
+  const model = {
+    id: "unverified",
+    displayName: "HONOR MagicWatch 2-C0FF",
+    verified: false,
+    transactionsEncrypted: false,
+    uploadRateBytesPerSecond: null,
+    connectionTimeLimitSeconds: null,
+    watchfaceScreen: null,
+  };
+
+  it("names the connected model instead of a Fit 4 brand scope", () => {
+    const markup = render(LIVE, {
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HONOR MagicWatch 2-C0FF",
+      model,
+    });
+    expect(markup).toContain("HONOR MagicWatch 2-C0FF");
+    expect(markup).not.toContain("Watch Fit 4");
+  });
+
+  it("explains that writes are disabled for an unverified model", () => {
+    const markup = render(LIVE, {
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HONOR MagicWatch 2-C0FF",
+      model,
+    });
+    expect(markup).toContain("Unverified model");
+    expect(markup).toContain("changes to the watch are disabled");
+  });
+});
+
 describe("AppShell navigation", () => {
   /** Render the shell at a path without touching the shared helper lane 1 owns. */
   function renderAt(path: string): string {

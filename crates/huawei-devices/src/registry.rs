@@ -687,10 +687,37 @@ fn model(
             auth_hint,
             quirks: Quirks::NONE,
             verified: false,
+            transactions_encrypted: transactions_encrypted(id),
+            upload_rate_hint: None,
+            connection_time_limit: None,
+            watchface_screen: None,
         },
         source,
         sdp: family.sdp(),
     }
+}
+
+/// The models whose Gadgetbridge coordinator overrides `isTransactionCrypted()` with `false`.
+///
+/// Source: every `isTransactionCrypted()` override under
+/// `devices/huawei/*/*Coordinator.java`. Ten overrides exist: these eight registry rows plus
+/// `HuaweiTalkBandB7Coordinator` and `HuaweiBandA2Coordinator`, which have no registry row yet, and
+/// `HuaweiFreebudsCoordinator`, which is a headphone and deliberately absent. The base
+/// `HuaweiCoordinator` returns `true`, which is also the registry default.
+const PLAINTEXT_TRANSACTION_MODELS: [&str; 8] = [
+    "honor-magic-watch-2",
+    "honor-watch-4",
+    "honor-watch-5",
+    "honor-watch-5-pro",
+    "honor-watch-6",
+    "honor-watch-gs-3",
+    "honor-watch-gs-pro",
+    "huawei-talk-band-b6",
+];
+
+/// Whether a registry row uses the transaction envelope after authentication.
+fn transactions_encrypted(id: &str) -> bool {
+    !PLAINTEXT_TRANSACTION_MODELS.contains(&id)
 }
 
 /// `AuthHint` has no PAKE variant, so the Honor PAKE models (Watch 5, Watch 5 Pro, Watch 6)

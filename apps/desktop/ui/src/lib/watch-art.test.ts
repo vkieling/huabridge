@@ -49,4 +49,32 @@ describe("watch artwork catalog", () => {
     expect(watchArtwork(link()).key).toBe("watch-fit-4");
     expect(watchArtwork(null).key).toBe("generic");
   });
+
+  it("keys the drawing from the connected model id first", () => {
+    const model = {
+      id: "watch-fit-4",
+      displayName: "HUAWEI WATCH FIT 4",
+      verified: true,
+      transactionsEncrypted: true,
+      uploadRateBytesPerSecond: 70 * 1024,
+      connectionTimeLimitSeconds: null,
+      watchfaceScreen: null,
+    };
+    // A generic-looking name still gets the drawing when the resolved model says Fit 4.
+    expect(watchArtwork(link({ deviceName: "My watch", model })).key).toBe("watch-fit-4");
+    // An unverified model never inherits the Fit 4 drawing.
+    expect(
+      watchArtwork(
+        link({
+          deviceName: "HONOR MagicWatch 2-C0FF",
+          model: {
+            ...model,
+            id: "unverified",
+            displayName: "HONOR MagicWatch 2-C0FF",
+            verified: false,
+          },
+        }),
+      ).key,
+    ).toBe("generic");
+  });
 });
