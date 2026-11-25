@@ -11,8 +11,10 @@
 //! - device: the watch row (`devices`).
 //!
 //! Every successful area document is also written to the [`AreaCache`], because several view-model
-//! fields (capabilities, alarms, the TruSleep dictionary, stress entries, pace and sections) have
-//! no store table. A failed or skipped area leaves the previous rows alone.
+//! fields (capabilities, alarms, contacts, watchfaces, apps and music) still have no store table.
+//! Per-workout pace/SpO₂/sections, TruSleep nights and stress intervals are recovered from the
+//! `workouts` and `files` documents into the typed tables below, so a later snapshot cannot erase
+//! them. A failed or skipped area leaves the previous rows alone.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -20,12 +22,17 @@ use serde_json::Value;
 use huawei_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
 use huawei_proto::codec::p2p::{RecordOutput, ValueOutput};
 use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
-use huawei_proto::codec::workout::{SamplePage, WorkoutSample, WorkoutSummary};
+use huawei_proto::codec::workout::{
+    PaceBlock, SamplePage, Section, Spo2Block, WorkoutSample, WorkoutSummary,
+};
 use huawei_proto::parsers::gps::GpsTrack;
 use huawei_proto::parsers::pdr::PdrTrack;
 use huawei_proto::policy::Area;
 use huawei_session::fetch::{AreaOutcome, FetchReport};
-use huawei_store::records::{DeviceRecord, SyncOutcome};
+use huawei_store::records::{
+    DeviceRecord, DurableBatch, DurableImportMarker, DurableImportSummary, DurableWorkoutDetail,
+    StressInterval, SyncOutcome, TruSleepNight, TruSleepStage,
+};
 use huawei_store::schema::Database;
 
 use crate::cache::AreaCache;
@@ -109,7 +116,15 @@ struct WorkoutsDoc {
 struct WorkoutDoc {
     number: i64,
     summary: Option<WorkoutSummary>,
+    #[serde(default)]
     data: Option<Vec<SamplePage>>,
+    #[serde(default)]
+    pace: Option<Vec<PaceBlock>>,
+    #[serde(default)]
+    #[serde(rename = "spo2")]
+    spo2: Option<Vec<Spo2Block>>,
+    #[serde(default)]
+    sections: Option<Vec<Section>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -255,6 +270,11 @@ pub fn persist_report(
         )?;
         persisted.records += 1;
     }
+    // The typed rows above cover everything the store already models. The per-workout extras,
+    // TruSleep dictionary nights and stress intervals live only in the area documents, so recover
+    // them here in one transaction. The same importer runs when an older cache is opened offline.
+    let imported = import_durable_documents(database, cache, device_address, captured_at)?;
+    persisted.records += i64::try_from(imported.total()).unwrap_or(i64::MAX);
     Ok(persisted)
 }
 
@@ -276,6 +296,206 @@ pub fn record_area(
     let run = database.start_sync(device_address, area, started_at)?;
     database.finish_sync(run, outcome, Some(records), message, finished_at)?;
     Ok(())
+}
+
+/* ------------------------------------------------------- durable imports */
+
+/// Marker name for the per-watch recovery of the raw area documents.
+const DURABLE_IMPORT_SOURCE: &str = "legacy-cache";
+
+/// Recovers the per-record detail the typed tables did not have from the current area documents.
+///
+/// The cache is read after [`persist_report`] wrote the new documents, and again when an older
+/// store is opened without a sync. Empty, malformed or absent documents contribute nothing and
+/// never delete a reached row; every write is keyed by the watch address and guarded by the
+/// capture time, so re-running it is idempotent.
+///
+/// # Errors
+///
+/// [`CommandError::Store`] when the transaction fails.
+pub fn import_durable_documents(
+    database: &Database,
+    cache: &AreaCache,
+    device_address: &str,
+    captured_at: i64,
+) -> CommandResult<DurableImportSummary> {
+    let batch = durable_batch(cache);
+    let fingerprint = cache_fingerprint(cache);
+    let marker = DurableImportMarker {
+        source: DURABLE_IMPORT_SOURCE,
+        fingerprint: &fingerprint,
+        imported_at: captured_at,
+    };
+    Ok(database.import_durable_batch(device_address, &batch, captured_at, Some(&marker))?)
+}
+
+/// Imports the current area documents once, when this watch has not imported this revision yet.
+///
+/// The query path calls this before reading the durable views, so a database upgraded by a new
+/// build shows the last cache snapshot without waiting for another sync. The cache documents stay
+/// in place: this never deletes the originals.
+///
+/// # Errors
+///
+/// [`CommandError::Store`] when the transaction fails. A malformed cache document is skipped, so
+/// the stored rows remain readable.
+pub fn ensure_durable_documents(
+    database: &Database,
+    cache: &AreaCache,
+    device_address: &str,
+) -> CommandResult<()> {
+    let fingerprint = cache_fingerprint(cache);
+    if database
+        .durable_import_fingerprint(device_address, DURABLE_IMPORT_SOURCE)?
+        .as_deref()
+        == Some(fingerprint.as_str())
+    {
+        return Ok(());
+    }
+    let captured_at = cache
+        .modified("workouts")
+        .into_iter()
+        .chain(cache.modified("files"))
+        .max()
+        .map_or(0, |milliseconds| milliseconds.div_euclid(1_000));
+    import_durable_documents(database, cache, device_address, captured_at)?;
+    Ok(())
+}
+
+/// The document identity stored with a durable import.
+fn cache_fingerprint(cache: &AreaCache) -> String {
+    format!(
+        "workouts={};files={}",
+        cache.fingerprint("workouts"),
+        cache.fingerprint("files")
+    )
+}
+
+/// Reads the `workouts` and `files` documents into one durable batch.
+fn durable_batch(cache: &AreaCache) -> DurableBatch {
+    let mut batch = DurableBatch::default();
+    if let Some(value) = cache.read("workouts").ok().flatten()
+        && let Ok(doc) = serde_json::from_value::<WorkoutsDoc>(value)
+    {
+        for workout in doc.workouts {
+            let samples = workout
+                .data
+                .map(|pages| {
+                    pages
+                        .into_iter()
+                        .flat_map(|page| page.samples)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let pace = workout.pace.unwrap_or_default();
+            let spo2 = workout.spo2.unwrap_or_default();
+            let sections = workout.sections.unwrap_or_default();
+            if workout.summary.is_none()
+                && samples.is_empty()
+                && pace.is_empty()
+                && spo2.is_empty()
+                && sections.is_empty()
+            {
+                continue;
+            }
+            batch.workouts.push(DurableWorkoutDetail {
+                workout_number: workout.number,
+                summary: workout.summary,
+                samples,
+                pace,
+                spo2,
+                sections,
+            });
+        }
+    }
+    if let Some(value) = cache.read("files").ok().flatten() {
+        collect_truesleep(&value, &mut batch.truesleep);
+        collect_stress(&value, &mut batch.stress);
+    }
+    batch
+}
+
+/// Reads the dictionary nights out of a `files` document.
+fn collect_truesleep(value: &Value, nights: &mut Vec<TruSleepNight>) {
+    let Some(sleeps) = value
+        .get("sleep")
+        .and_then(|sleep| sleep.get("sleeps"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    for sleep in sleeps {
+        let start = sleep
+            .get("start")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        let end = sleep.get("end").and_then(Value::as_i64).unwrap_or_default();
+        if start <= 0 || end <= 0 {
+            continue;
+        }
+        let summary = sleep
+            .get("summary")
+            .cloned()
+            .unwrap_or(Value::Object(serde_json::Map::new()));
+        let stages = sleep
+            .get("stages")
+            .and_then(Value::as_array)
+            .map(|stages| {
+                stages
+                    .iter()
+                    .filter_map(|stage| {
+                        Some(TruSleepStage {
+                            start: stage.get("start")?.as_i64()?,
+                            minutes: i64::try_from(stage.get("minutes")?.as_u64()?).ok()?,
+                            status: stage
+                                .get("status")
+                                .and_then(Value::as_i64)
+                                .unwrap_or_default(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        nights.push(TruSleepNight {
+            start,
+            end,
+            summary,
+            stages,
+        });
+    }
+}
+
+/// Reads the stress entries out of a `files` document, keeping the whole entry as payload.
+fn collect_stress(value: &Value, entries: &mut Vec<StressInterval>) {
+    let Some(items) = value
+        .get("stress")
+        .and_then(|stress| stress.get("entries"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    for entry in items {
+        let start = entry
+            .get("start")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        let end = entry.get("end").and_then(Value::as_i64).unwrap_or_default();
+        if start <= 0 || end <= start {
+            continue;
+        }
+        entries.push(StressInterval {
+            start,
+            end,
+            score: entry
+                .get("score")
+                .and_then(Value::as_i64)
+                .unwrap_or_default(),
+            level: entry.get("level").and_then(Value::as_i64),
+            algorithm: entry.get("algorithm").and_then(Value::as_i64),
+            type_code: entry.get("type").and_then(Value::as_i64),
+            payload: Some(entry.clone()),
+        });
+    }
 }
 
 /* --------------------------------------------------------------- area kinds */

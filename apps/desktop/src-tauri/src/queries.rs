@@ -24,14 +24,17 @@ use huawei_proto::codec::apps::AppsRead;
 use huawei_proto::codec::contacts::ContactCapacity;
 use huawei_proto::codec::music::MusicRead;
 use huawei_proto::codec::watchface::WatchfacesRead;
-use huawei_proto::codec::workout::WorkoutSummary as RawWorkoutSummary;
+use huawei_proto::codec::workout::{
+    WorkoutSample as RawWorkoutSample, WorkoutSummary as RawWorkoutSummary,
+};
 use huawei_proto::policy::Area;
-use huawei_store::records::{Metric, SleepNight as StoreSleepNight};
+use huawei_store::records::{Metric, SleepNight as StoreSleepNight, TruSleepNight};
 use huawei_store::schema::Database;
 
 use crate::cache::AreaCache;
 use crate::dto::*;
 use crate::error::{CommandError, CommandResult};
+use crate::persist::ensure_durable_documents;
 use crate::time;
 
 /// Night shift the store uses: a period that starts before noon belongs to the previous day.
@@ -149,8 +152,9 @@ pub fn day_summary(
     day: &str,
 ) -> CommandResult<DaySummary> {
     let (start, end) = time::day_bounds(day).map_err(CommandError::BadDate)?;
+    ensure_durable_documents(database, cache, device)?;
     let aggregate = day_aggregate(database, device, start, end)?;
-    let stress_entries = stress_entries(cache)?;
+    let stress_entries = stress_entries(database, device, start, end)?;
     let today = time::local_date(time::now_utc().timestamp());
     let is_today = day == today;
     let now_hour = chrono::Local::now().hour();
@@ -318,12 +322,12 @@ pub fn daily_metrics(
     to: &str,
 ) -> CommandResult<Vec<DayMetric>> {
     let days = time::day_range(from, to).map_err(CommandError::BadDate)?;
-    let stress_entries = stress_entries(cache)?;
+    ensure_durable_documents(database, cache, device)?;
     let mut metrics = Vec::with_capacity(days.len());
     for day in days {
         let (start, end) = time::day_bounds(&day).map_err(CommandError::BadDate)?;
         let aggregate = day_aggregate(database, device, start, end)?;
-        let stress = day_stress(&stress_entries, start, end);
+        let stress = day_stress(&stress_entries(database, device, start, end)?, start, end);
         let score = night_for(database, cache, device, &day)?.and_then(|night| night.score);
         metrics.push(DayMetric {
             date: day,
@@ -353,10 +357,11 @@ pub fn sleep_nights(
     device: &str,
     limit: usize,
 ) -> CommandResult<Vec<SleepNight>> {
+    ensure_durable_documents(database, cache, device)?;
     let today = time::local_date(time::now_utc().timestamp());
     let from = time::shift_day(&today, -400).map_err(CommandError::BadDate)?;
     let basic = database.sleep_nights(device, &from, &today)?;
-    let dictionary = dictionary_nights(cache)?;
+    let dictionary = dictionary_nights(database, device)?;
 
     let mut by_date: BTreeMap<String, SleepNight> = BTreeMap::new();
     for night in &basic {
@@ -487,108 +492,72 @@ fn stage_label(code: i64, source: &str) -> String {
     }
 }
 
-/// One TruSleep night from the `sequence_data` document.
-fn dictionary_nights(cache: &AreaCache) -> CommandResult<Vec<SleepNight>> {
-    let Some(files) = cached(cache, "files")? else {
-        return Ok(Vec::new());
-    };
-    let Some(sleep) = files.get("sleep") else {
-        return Ok(Vec::new());
-    };
-    parse_dictionary_sleep(sleep)
+/// One TruSleep night from the durable store.
+fn dictionary_nights(database: &Database, device: &str) -> CommandResult<Vec<SleepNight>> {
+    Ok(database
+        .truesleep_nights(device)?
+        .iter()
+        .map(dictionary_night)
+        .collect())
 }
 
-fn parse_dictionary_sleep(value: &Value) -> CommandResult<Vec<SleepNight>> {
-    let Some(sleeps) = value.get("sleeps").and_then(Value::as_array) else {
-        // The legacy `sleep_state.bin` shape carries only windows; there is nothing to score.
-        return Ok(Vec::new());
-    };
-    let mut nights = Vec::new();
-    for sleep in sleeps {
-        let start = sleep
-            .get("start")
+fn dictionary_night(night: &TruSleepNight) -> SleepNight {
+    let score = night
+        .summary
+        .get("sleepScore")
+        .and_then(Value::as_i64)
+        .filter(|score| *score >= 0);
+    let efficiency = night
+        .summary
+        .get("sleepEfficiency")
+        .and_then(Value::as_i64)
+        .filter(|value| *value >= 0);
+    let stages: Vec<SleepStageRun> = night
+        .stages
+        .iter()
+        .map(|stage| SleepStageRun {
+            start: time::local_iso(stage.start),
+            end: time::local_iso(stage.start + stage.minutes * 60),
+            code: stage.status,
+            label: stage_label(stage.status, "truSleep"),
+        })
+        .collect();
+    let asleep_minutes = if stages.is_empty() {
+        night
+            .summary
+            .get("deepPart")
             .and_then(Value::as_i64)
-            .unwrap_or_default();
-        let end = sleep.get("end").and_then(Value::as_i64).unwrap_or_default();
-        if start == 0 || end == 0 {
-            continue;
-        }
-        let summary = sleep.get("summary");
-        let score = summary
-            .and_then(|summary| summary.get("sleepScore"))
-            .and_then(Value::as_i64)
-            .filter(|score| *score >= 0);
-        let efficiency = summary
-            .and_then(|summary| summary.get("sleepEfficiency"))
-            .and_then(Value::as_i64)
-            .filter(|value| *value >= 0);
-        let stages: Vec<SleepStageRun> = sleep
-            .get("stages")
-            .and_then(Value::as_array)
-            .map(|stages| {
-                stages
-                    .iter()
-                    .filter_map(|stage| {
-                        let stage_start = stage.get("start")?.as_i64()?;
-                        let minutes = stage.get("minutes")?.as_u64()?;
-                        let code = stage.get("status")?.as_i64().unwrap_or_default();
-                        Some(SleepStageRun {
-                            start: time::local_iso(stage_start),
-                            end: time::local_iso(
-                                stage_start + i64::try_from(minutes).unwrap_or_default() * 60,
-                            ),
-                            code,
-                            label: stage_label(code, "truSleep"),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let asleep_minutes = if stages.is_empty() {
-            summary
-                .and_then(|summary| summary.get("deepPart"))
+            .unwrap_or_default()
+            + night
+                .summary
+                .get("lightPart")
                 .and_then(Value::as_i64)
                 .unwrap_or_default()
-                + summary
-                    .and_then(|summary| summary.get("lightPart"))
-                    .and_then(Value::as_i64)
-                    .unwrap_or_default()
-        } else {
-            stages
-                .iter()
-                .filter_map(|stage| {
-                    chrono::DateTime::parse_from_rfc3339(&stage.end)
-                        .ok()
-                        .zip(chrono::DateTime::parse_from_rfc3339(&stage.start).ok())
-                        .map(|(end, start)| (end - start).num_minutes())
-                })
-                .sum()
-        };
-        let date = time::local_date(start - NIGHT_SHIFT_SECONDS);
-        nights.push(SleepNight {
-            date,
-            score,
-            efficiency,
-            asleep_minutes,
-            bed_time: time::local_iso(start),
-            wake_time: time::local_iso(end),
-            source: "dictionary".to_owned(),
-            stage_source: "truSleep".to_owned(),
-            awake_minutes: ((end - start).div_euclid(60) - asleep_minutes).max(0),
-            latency_minutes: 0,
-            resting_hr: None,
-            spo2: None,
-            breath_rate: None,
-            hrv: None,
-            stages,
-            notes: vec![
-                "The night comes from the watch's detailed sleep file.".to_owned(),
-                "Stages are named the way Gadgetbridge names this file's numbers: light, REM, deep, awake and nap."
-                    .to_owned(),
-            ],
-        });
+    } else {
+        night.stages.iter().map(|stage| stage.minutes).sum()
+    };
+    SleepNight {
+        date: time::local_date(night.start - NIGHT_SHIFT_SECONDS),
+        score,
+        efficiency,
+        asleep_minutes,
+        bed_time: time::local_iso(night.start),
+        wake_time: time::local_iso(night.end),
+        source: "dictionary".to_owned(),
+        stage_source: "truSleep".to_owned(),
+        awake_minutes: ((night.end - night.start).div_euclid(60) - asleep_minutes).max(0),
+        latency_minutes: 0,
+        resting_hr: None,
+        spo2: None,
+        breath_rate: None,
+        hrv: None,
+        stages,
+        notes: vec![
+            "The night comes from the watch's detailed sleep file.".to_owned(),
+            "Stages are named the way Gadgetbridge names this file's numbers: light, REM, deep, awake and nap."
+                .to_owned(),
+        ],
     }
-    Ok(nights)
 }
 
 /* ---------------------------------------------------------------- stress */
@@ -601,35 +570,21 @@ struct StressSpan {
     score: u8,
 }
 
-fn stress_entries(cache: &AreaCache) -> CommandResult<Vec<StressSpan>> {
-    let Some(files) = cached(cache, "files")? else {
-        return Ok(Vec::new());
-    };
-    let Some(stress) = files.get("stress") else {
-        return Ok(Vec::new());
-    };
-    let mut spans = Vec::new();
-    if let Some(entries) = stress.get("entries").and_then(Value::as_array) {
-        for entry in entries {
-            let start = entry
-                .get("start")
-                .and_then(Value::as_i64)
-                .unwrap_or_default();
-            let end = entry.get("end").and_then(Value::as_i64).unwrap_or_default();
-            let score = entry
-                .get("score")
-                .and_then(Value::as_u64)
-                .unwrap_or_default();
-            if start > 0 && end > start {
-                spans.push(StressSpan {
-                    start,
-                    end,
-                    score: u8::try_from(score).unwrap_or(u8::MAX),
-                });
-            }
-        }
-    }
-    Ok(spans)
+fn stress_entries(
+    database: &Database,
+    device: &str,
+    start: i64,
+    end: i64,
+) -> CommandResult<Vec<StressSpan>> {
+    Ok(database
+        .stress_intervals(device, start, end)?
+        .into_iter()
+        .map(|entry| StressSpan {
+            start: entry.start,
+            end: entry.end,
+            score: u8::try_from(entry.score).unwrap_or(u8::MAX),
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -769,7 +724,15 @@ fn average_heart_rate(samples: &[huawei_proto::codec::workout::WorkoutSample]) -
 
 fn summary_of(workout: &WorkoutDoc) -> WorkoutSummary {
     let summary = workout.summary.clone().unwrap_or_default();
-    let kind = kind_of(&summary);
+    summary_from(&summary, &samples_of(workout), workout.has_trajectory_file)
+}
+
+fn summary_from(
+    summary: &RawWorkoutSummary,
+    samples: &[RawWorkoutSample],
+    has_trajectory_file: bool,
+) -> WorkoutSummary {
+    let kind = kind_of(summary);
     let start = summary.start.unwrap_or_default();
     let duration = summary
         .duration_seconds
@@ -781,19 +744,18 @@ fn summary_of(workout: &WorkoutDoc) -> WorkoutSummary {
         })
         .unwrap_or_default();
     let distance = summary.distance_meters.unwrap_or_default();
-    let samples = samples_of(workout);
     let pace = (distance > 0 && duration > 0 && is_distance_kind(kind))
         .then(|| (duration * 1000).div_euclid(distance));
     WorkoutSummary {
-        id: workout.number.to_string(),
-        number: workout.number,
+        id: summary.number.unwrap_or_default().to_string(),
+        number: summary.number.unwrap_or_default(),
         kind,
         kind_label: kind_label(kind).to_owned(),
         start: time::local_iso(start),
         duration_seconds: duration,
         distance_meters: distance,
         kcal: summary.calories.unwrap_or_default(),
-        avg_heart_rate: average_heart_rate(&samples),
+        avg_heart_rate: average_heart_rate(samples),
         max_heart_rate: summary.max_heart_rate,
         min_heart_rate: summary.min_heart_rate,
         pace_seconds_per_km: pace,
@@ -802,7 +764,7 @@ fn summary_of(workout: &WorkoutDoc) -> WorkoutSummary {
         load: summary.workout_load,
         aerobic_te: summary.training_effect_aerobic,
         anaerobic_te: summary.training_effect_anaerobic,
-        has_route: workout.has_trajectory_file,
+        has_route: has_trajectory_file,
     }
 }
 
@@ -821,6 +783,44 @@ pub fn workouts(cache: &AreaCache) -> CommandResult<Vec<WorkoutSummary>> {
     Ok(rows)
 }
 
+/// The durable workout list, newest first.
+///
+/// Reads the stored summaries and samples, so a later, narrower sync no longer shrinks the list.
+/// The raw `workouts` document is only a fallback for a store that has no workout rows yet.
+///
+/// # Errors
+///
+/// A store error, or a cache error while importing the legacy documents.
+pub fn workouts_durable(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+) -> CommandResult<Vec<WorkoutSummary>> {
+    ensure_durable_documents(database, cache, device)?;
+    let summaries = database.workout_summaries(device)?;
+    if summaries.is_empty() {
+        return workouts(cache);
+    }
+    let docs = workout_docs(cache).unwrap_or_default();
+    let mut rows = Vec::with_capacity(summaries.len());
+    for summary in &summaries {
+        let number = summary.number.unwrap_or_default();
+        let doc = docs.iter().find(|doc| doc.number == number);
+        let stored = database.workout_detail(device, number).ok().flatten();
+        let samples = stored
+            .as_ref()
+            .map(|detail| detail.samples.clone())
+            .filter(|samples| !samples.is_empty())
+            .or_else(|| doc.map(samples_of))
+            .unwrap_or_default();
+        let has_route = stored.as_ref().is_some_and(|detail| !detail.gps.is_empty())
+            || doc.is_some_and(|doc| doc.has_trajectory_file);
+        rows.push(summary_from(summary, &samples, has_route));
+    }
+    rows.sort_by(|left, right| right.start.cmp(&left.start));
+    Ok(rows)
+}
+
 /// One workout with the series the detail screen derives from.
 ///
 /// # Errors
@@ -832,18 +832,38 @@ pub fn workout_detail(
     device: &str,
     id: &str,
 ) -> CommandResult<WorkoutDetailPayload> {
-    let docs = workout_docs(cache)?;
-    let Some(workout) = docs.iter().find(|workout| workout.number.to_string() == id) else {
+    ensure_durable_documents(database, cache, device)?;
+    let Ok(number) = id.parse::<i64>() else {
         return Ok(empty_workout());
     };
-    let number = workout.number;
-    let summary = summary_of(workout);
-    let start = workout
-        .summary
+    let docs = workout_docs(cache).unwrap_or_default();
+    let doc = docs.iter().find(|workout| workout.number == number);
+    let stored = database.workout_detail(device, number)?;
+    if stored.is_none() && doc.is_none() {
+        return Ok(empty_workout());
+    }
+    let summary_raw = stored
         .as_ref()
-        .and_then(|summary| summary.start)
+        .map(|detail| detail.summary.clone())
+        .or_else(|| doc.and_then(|doc| doc.summary.clone()))
         .unwrap_or_default();
-    let samples: Vec<WorkoutSample> = samples_of(workout)
+    let samples = stored
+        .as_ref()
+        .map(|detail| detail.samples.clone())
+        .filter(|samples| !samples.is_empty())
+        .or_else(|| doc.map(samples_of))
+        .unwrap_or_default();
+    let stored_sections = stored
+        .as_ref()
+        .map(|detail| detail.sections.clone())
+        .filter(|sections| !sections.is_empty())
+        .or_else(|| doc.and_then(|doc| doc.sections.clone()))
+        .unwrap_or_default();
+    let has_trajectory_file = doc.is_some_and(|doc| doc.has_trajectory_file)
+        || stored.as_ref().is_some_and(|detail| !detail.gps.is_empty());
+    let summary = summary_from(&summary_raw, &samples, has_trajectory_file);
+    let start = summary_raw.start.unwrap_or_default();
+    let samples: Vec<WorkoutSample> = samples
         .into_iter()
         .map(|sample| WorkoutSample {
             t: sample.t - start,
@@ -853,7 +873,6 @@ pub fn workout_detail(
             cadence: sample.step_rate.or(sample.cadence),
         })
         .collect();
-    let stored = database.workout_detail(device, number)?;
     let route: Vec<GeoPoint> = stored
         .as_ref()
         .map(|detail| {
@@ -868,34 +887,34 @@ pub fn workout_detail(
                 .collect()
         })
         .unwrap_or_default();
-    let sections: Vec<WorkoutSection> = workout
-        .sections
-        .as_ref()
-        .map(|sections| {
-            sections
-                .iter()
-                .enumerate()
-                .map(|(index, section)| WorkoutSection {
-                    index: u32::try_from(index + 1).unwrap_or(u32::MAX),
-                    label: section_label(index),
-                    seconds: section.time.unwrap_or_default(),
-                    distance_meters: section.distance,
-                    avg_heart_rate: section.heart_rate,
-                })
-                .collect()
+    let sections: Vec<WorkoutSection> = stored_sections
+        .iter()
+        .enumerate()
+        .map(|(index, section)| WorkoutSection {
+            index: u32::try_from(index + 1).unwrap_or(u32::MAX),
+            label: section_label(index),
+            seconds: section.time.unwrap_or_default(),
+            distance_meters: section.distance,
+            avg_heart_rate: section.heart_rate,
         })
-        .unwrap_or_default();
-    let raw = workout.summary.clone().unwrap_or_default();
-    let elevation = raw
+        .collect();
+    let elevation = summary_raw
         .elevation_gain_meters
-        .zip(raw.elevation_loss_meters)
+        .zip(summary_raw.elevation_loss_meters)
         .map(|(gain, loss)| WorkoutElevation {
             gain_meters: gain,
             loss_meters: loss,
-            min_meters: raw.min_altitude_meters.unwrap_or_default(),
-            max_meters: raw.max_altitude_meters.unwrap_or_default(),
+            min_meters: summary_raw.min_altitude_meters.unwrap_or_default(),
+            max_meters: summary_raw.max_altitude_meters.unwrap_or_default(),
         });
-    let (vo2_baseline, hr_baseline) = baselines(&docs, &summary);
+    let mut summaries = database.workout_summaries(device)?;
+    if summaries.is_empty() {
+        summaries = docs
+            .iter()
+            .filter_map(|workout| workout.summary.clone())
+            .collect();
+    }
+    let (vo2_baseline, hr_baseline) = baselines(&summaries, &summary);
     let mut notes = Vec::new();
     if summary.vo2_max.is_some() {
         notes.push(
@@ -903,7 +922,7 @@ pub fn workout_detail(
                 .to_owned(),
         );
     }
-    if route.is_empty() && workout.has_trajectory_file {
+    if route.is_empty() && has_trajectory_file {
         notes.push("The watch announced a track, but no GPS points were stored for it.".to_owned());
     }
     if samples.is_empty() {
@@ -925,10 +944,12 @@ fn section_label(index: usize) -> String {
     format!("Section {}", index + 1)
 }
 
-fn baselines(docs: &[WorkoutDoc], summary: &WorkoutSummary) -> (Option<f64>, Option<i64>) {
-    let mut same_kind: Vec<f64> = docs
+fn baselines(
+    summaries: &[RawWorkoutSummary],
+    summary: &WorkoutSummary,
+) -> (Option<f64>, Option<i64>) {
+    let mut same_kind: Vec<f64> = summaries
         .iter()
-        .filter_map(|workout| workout.summary.as_ref())
         .filter(|raw| kind_of(raw) == summary.kind)
         .filter_map(|raw| raw.vo2_max_ml_kg_min)
         .collect();
@@ -943,11 +964,7 @@ fn baselines(docs: &[WorkoutDoc], summary: &WorkoutSummary) -> (Option<f64>, Opt
             same_kind[middle]
         })
     };
-    let hr = docs
-        .iter()
-        .filter_map(|workout| workout.summary.as_ref())
-        .filter_map(|raw| raw.max_heart_rate)
-        .max();
+    let hr = summaries.iter().filter_map(|raw| raw.max_heart_rate).max();
     (baseline, hr)
 }
 
@@ -1823,11 +1840,13 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
+    use huawei_session::fetch::{AreaOutcome, FetchReport};
     use huawei_store::records::{DeviceRecord, SyncOutcome};
     use huawei_store::schema::Database;
     use serde_json::json;
 
     use super::*;
+    use crate::persist::persist_report;
 
     const DEVICE: &str = "AA:BB:CC:DD:EE:FF";
 
@@ -2379,5 +2398,380 @@ mod tests {
         let library = music_library(&cache).expect("library");
         assert!(library.synced);
         assert!(library.incomplete, "a prefix must not look authoritative");
+    }
+
+    const OTHER_DEVICE: &str = "FF:FF:FF:00:00:01";
+    const DURABLE_START: i64 = 1_700_000_000;
+
+    fn durable_workout_document(number: i64, extras: bool) -> Value {
+        let start = DURABLE_START;
+        let mut workout = json!({
+            "number": number,
+            "summary": {
+                "number": number,
+                "start": start,
+                "startISO": time::local_iso(start),
+                "end": start + 1_500,
+                "endISO": time::local_iso(start + 1_500),
+                "calories": 300,
+                "distanceMeters": 5_000,
+                "durationSeconds": 1_500,
+                "activityType": 1,
+                "typeName": "running",
+                "maxHeartRate": 180,
+                "vo2MaxMlKgMin": 45.0
+            },
+            "hasTrajectoryFile": false,
+            "data": if extras {
+                json!([{
+                    "dataNumber": 0,
+                    "baseTimestamp": start,
+                    "intervalSeconds": 10,
+                    "sampleCount": 2,
+                    "samples": [
+                        { "t": start, "heartRate": 120 },
+                        { "t": start + 10, "heartRate": 130 }
+                    ]
+                }])
+            } else {
+                Value::Null
+            }
+        });
+        if extras {
+            workout["pace"] = json!([{
+                "distance": 1_000,
+                "unit": "km",
+                "paceSeconds": 300,
+                "pointIndex": 0,
+                "correction": 1
+            }]);
+            workout["spo2"] = json!([{ "interval": 60, "value": 97 }]);
+            workout["sections"] = json!([
+                { "number": 1, "time": 300, "distance": 1_000, "heartRate": 140 },
+                { "number": 2, "time": 320, "distance": 1_000, "heartRate": 150 }
+            ]);
+        } else {
+            workout["pace"] = json!([]);
+            workout["spo2"] = json!([]);
+            workout["sections"] = json!([]);
+        }
+        json!({ "workouts": [workout] })
+    }
+
+    fn durable_files_document(score: i64, stress_score: i64) -> Value {
+        let start = DURABLE_START;
+        let sleeps = if score >= 0 {
+            json!([{
+                "start": start,
+                "startISO": time::local_iso(start),
+                "end": start + 8 * 3_600,
+                "endISO": time::local_iso(start + 8 * 3_600),
+                "summary": {
+                    "sleepScore": score,
+                    "sleepEfficiency": 90,
+                    "deepPart": 90,
+                    "lightPart": 240
+                },
+                "stages": [
+                    { "start": start, "minutes": 120, "status": 1 },
+                    { "start": start + 7_200, "minutes": 60, "status": 3 }
+                ]
+            }])
+        } else {
+            json!([])
+        };
+        let entries = if stress_score >= 0 {
+            json!([{
+                "start": start,
+                "end": start + 600,
+                "score": stress_score,
+                "level": 2,
+                "algorithm": 1,
+                "type": 3
+            }])
+        } else {
+            json!([])
+        };
+        json!({
+            "sleep": { "sleeps": sleeps },
+            "stress": { "entries": entries }
+        })
+    }
+
+    fn durable_report(workouts: Value, files: Value) -> FetchReport {
+        let window = huawei_session::fetch::FetchWindow::new(
+            chrono::Utc::now() - chrono::Duration::days(30),
+            chrono::Utc::now(),
+            2_000,
+        )
+        .expect("window");
+        let mut report = FetchReport::new(&window);
+        report
+            .results
+            .insert(Area::Workouts.name().to_owned(), AreaOutcome::Ok(workouts));
+        report
+            .results
+            .insert(Area::Files.name().to_owned(), AreaOutcome::Ok(files));
+        report
+    }
+
+    #[test]
+    fn durable_views_survive_a_reopen_and_removed_cache_documents() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("store.sqlite3");
+        let database = Database::open(&path).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let report = durable_report(
+            durable_workout_document(7, true),
+            durable_files_document(80, 42),
+        );
+        persist_report(&database, &cache, DEVICE, 1_700_000_100, &report).expect("persist");
+
+        let day = time::local_date(DURABLE_START);
+        let before = day_summary(&database, &cache, DEVICE, &day).expect("day before");
+        assert_eq!(before.stress.map(|stress| stress.avg), Some(42));
+        let before_nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(before_nights.len(), 1);
+        assert_eq!(before_nights[0].score, Some(80));
+        let before_detail = workout_detail(&database, &cache, DEVICE, "7").expect("detail");
+        assert_eq!(before_detail.sections.len(), 2);
+
+        drop(database);
+        // The cache writes are not durable rows: deleting them must not change the views.
+        std::fs::remove_file(cache.document_path("workouts")).expect("remove workouts cache");
+        std::fs::remove_file(cache.document_path("files")).expect("remove files cache");
+        let reopened = Database::open(&path).expect("reopen");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+
+        let day_after = day_summary(&reopened, &cache, DEVICE, &day).expect("day after");
+        assert_eq!(day_after.stress.map(|stress| stress.avg), Some(42));
+        let nights = sleep_nights(&reopened, &cache, DEVICE, 30).expect("nights after");
+        assert_eq!(nights.len(), 1);
+        assert_eq!(nights[0].score, Some(80));
+        assert_eq!(nights[0].stages.len(), 2);
+        let detail = workout_detail(&reopened, &cache, DEVICE, "7").expect("detail after");
+        assert_eq!(detail.summary.number, 7);
+        assert_eq!(detail.samples.len(), 2, "samples survive the cache loss");
+        assert_eq!(detail.sections.len(), 2);
+        let workouts = workouts_durable(&reopened, &cache, DEVICE).expect("list");
+        assert_eq!(workouts.len(), 1);
+        assert_eq!(workouts[0].number, 7);
+        assert_eq!(workouts[0].avg_heart_rate, Some(125));
+    }
+
+    #[test]
+    fn narrow_and_out_of_order_reads_keep_the_newer_useful_detail() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+
+        persist_report(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_100,
+            &durable_report(
+                durable_workout_document(7, true),
+                durable_files_document(80, 42),
+            ),
+        )
+        .expect("full report");
+
+        // A later, narrower read carries the summary but no extras and an empty dictionary.
+        persist_report(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_200,
+            &durable_report(
+                durable_workout_document(7, false),
+                durable_files_document(-1, -1),
+            ),
+        )
+        .expect("narrow report");
+        let detail = workout_detail(&database, &cache, DEVICE, "7").expect("detail");
+        assert_eq!(detail.samples.len(), 2, "a narrower read keeps the samples");
+        assert_eq!(
+            detail.sections.len(),
+            2,
+            "empty sections never erase detail"
+        );
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(nights[0].score, Some(80));
+        let day = time::local_date(DURABLE_START);
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(42),
+            "an empty stress list keeps the intervals"
+        );
+
+        // A revised read is newer and wins.
+        persist_report(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_300,
+            &durable_report(
+                durable_workout_document(7, false),
+                durable_files_document(90, 55),
+            ),
+        )
+        .expect("revised report");
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(nights[0].score, Some(90));
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(55)
+        );
+
+        // An out-of-order cache document cannot replace the newer rows.
+        persist_report(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_050,
+            &durable_report(
+                durable_workout_document(7, false),
+                durable_files_document(10, 5),
+            ),
+        )
+        .expect("older report");
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("nights");
+        assert_eq!(nights[0].score, Some(90));
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(55)
+        );
+        assert_eq!(
+            workout_detail(&database, &cache, DEVICE, "7")
+                .expect("detail")
+                .sections
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn durable_rows_are_strictly_per_watch() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let first = AreaCache::new(directory.path(), DEVICE);
+        let second = AreaCache::new(directory.path(), OTHER_DEVICE);
+        persist_report(
+            &database,
+            &first,
+            DEVICE,
+            1_700_000_100,
+            &durable_report(
+                durable_workout_document(7, true),
+                durable_files_document(80, 42),
+            ),
+        )
+        .expect("first watch");
+        persist_report(
+            &database,
+            &second,
+            OTHER_DEVICE,
+            1_700_000_100,
+            &durable_report(
+                durable_workout_document(8, true),
+                durable_files_document(70, 20),
+            ),
+        )
+        .expect("second watch");
+
+        let first_nights = sleep_nights(&database, &first, DEVICE, 30).expect("first nights");
+        let second_nights =
+            sleep_nights(&database, &second, OTHER_DEVICE, 30).expect("second nights");
+        assert_eq!(first_nights[0].score, Some(80));
+        assert_eq!(second_nights[0].score, Some(70));
+        assert!(
+            workout_detail(&database, &second, OTHER_DEVICE, "7")
+                .expect("missing")
+                .summary
+                .number
+                == 0,
+            "the first watch's workout is not borrowed"
+        );
+        let first_list = workouts_durable(&database, &first, DEVICE).expect("first list");
+        let second_list = workouts_durable(&database, &second, OTHER_DEVICE).expect("second list");
+        assert_eq!(first_list[0].number, 7);
+        assert_eq!(second_list[0].number, 8);
+    }
+
+    #[test]
+    fn an_offline_upgrade_migrates_the_cache_without_deleting_it() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let workouts = durable_workout_document(7, true);
+        let files = durable_files_document(80, 42);
+        cache.write("workouts", &workouts).expect("workouts cache");
+        cache.write("files", &files).expect("files cache");
+
+        let list = workouts_durable(&database, &cache, DEVICE).expect("migrated list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].number, 7);
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("migrated nights");
+        assert_eq!(nights[0].score, Some(80));
+        let day = time::local_date(DURABLE_START);
+        assert_eq!(
+            day_summary(&database, &cache, DEVICE, &day)
+                .expect("migrated day")
+                .stress
+                .map(|stress| stress.avg),
+            Some(42)
+        );
+        assert_eq!(
+            cache.read("workouts").expect("original workouts"),
+            Some(workouts),
+            "migration keeps the original cache document"
+        );
+        assert_eq!(cache.read("files").expect("original files"), Some(files));
+
+        // Number of rows before and after a second query: migration is idempotent.
+        let count = |table: &str| -> i64 {
+            database
+                .connection()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .expect("count")
+        };
+        let before = (
+            count("workout_sections"),
+            count("truesleep_nights"),
+            count("stress_intervals"),
+        );
+        let _ = sleep_nights(&database, &cache, DEVICE, 30).expect("nights again");
+        let _ = workouts_durable(&database, &cache, DEVICE).expect("list again");
+        assert_eq!(
+            before,
+            (
+                count("workout_sections"),
+                count("truesleep_nights"),
+                count("stress_intervals"),
+            )
+        );
+
+        // A malformed legacy document is skipped; the stored rows stay readable.
+        cache
+            .write("workouts", &json!({ "workouts": "not a list" }))
+            .expect("malformed cache");
+        let nights = sleep_nights(&database, &cache, DEVICE, 30).expect("survives malformed");
+        assert_eq!(nights[0].score, Some(80));
+        let list = workouts_durable(&database, &cache, DEVICE).expect("survives malformed");
+        assert_eq!(list.len(), 1);
+        let detail = workout_detail(&database, &cache, DEVICE, "7").expect("survives malformed");
+        assert_eq!(detail.sections.len(), 2);
     }
 }

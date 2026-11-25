@@ -18,7 +18,7 @@ use chrono::{DateTime, NaiveDate};
 use huawei_proto::codec::activity::{DailyTotals, StepRecord};
 use huawei_proto::codec::p2p::RecordOutput;
 use huawei_proto::codec::sleep::SleepRecord;
-use huawei_proto::codec::workout::{WorkoutSample, WorkoutSummary};
+use huawei_proto::codec::workout::{PaceBlock, Section, Spo2Block, WorkoutSample, WorkoutSummary};
 use huawei_proto::crypto::primitives::sha256;
 use huawei_proto::parsers::gps::GpsPoint;
 use huawei_proto::parsers::pdr::PdrPoint;
@@ -361,10 +361,139 @@ pub struct WorkoutDetail {
     pub summary: WorkoutSummary,
     /// Samples decoded from `17/0A`.
     pub samples: Vec<WorkoutSample>,
+    /// `17/0C` pace blocks.
+    pub pace: Vec<PaceBlock>,
+    /// `17/14` SpO₂ blocks.
+    pub spo2: Vec<Spo2Block>,
+    /// `17/16` sections.
+    pub sections: Vec<Section>,
     /// GPS points from `<n>_gps.bin`.
     pub gps: Vec<GpsPoint>,
     /// PDR points from `<n>_pdr.bin`.
     pub pdr: Vec<PdrPoint>,
+}
+
+/// One TruSleep dictionary night (`sequence_data`, dictionary 700013) as stored.
+///
+/// The summary stays a JSON object so a dictionary id this build does not name survives. Score,
+/// efficiency and the deep/light fallback are read from it when the night is queried
+/// (`docs/data/sleep.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TruSleepNight {
+    /// Window start, epoch seconds; the natural key.
+    pub start: i64,
+    /// Window end, epoch seconds.
+    pub end: i64,
+    /// Named summary values (`sleepScore`, `sleepEfficiency`, `deepPart`, …).
+    pub summary: Value,
+    /// Merged stages in file order.
+    pub stages: Vec<TruSleepStage>,
+}
+
+/// One merged TruSleep stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TruSleepStage {
+    /// Start of the merged stage, epoch seconds.
+    pub start: i64,
+    /// Length in minutes.
+    pub minutes: i64,
+    /// Raw stage code (1 light, 2 REM, 3 deep, 4 awake, 5 nap).
+    pub status: i64,
+}
+
+/// One stress interval from `rrisqi_data.bin`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StressInterval {
+    /// Measurement start, epoch seconds.
+    pub start: i64,
+    /// Measurement end, epoch seconds.
+    pub end: i64,
+    /// Stress score.
+    pub score: i64,
+    /// Watch-reported level, when the entry carried one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<i64>,
+    /// Algorithm id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<i64>,
+    /// Entry type byte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_code: Option<i64>,
+    /// The complete entry object, so undocumented features survive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Value>,
+}
+
+/// The per-workout detail that has no column of its own plus the fallback summary/samples a legacy
+/// cache document can still carry.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DurableWorkoutDetail {
+    /// Workout number from `17/08`.
+    pub workout_number: i64,
+    /// `17/08` summary, inserted only when the store has no row for that number yet.
+    pub summary: Option<WorkoutSummary>,
+    /// `17/0A` samples, inserted only when their timestamp is not stored yet.
+    pub samples: Vec<WorkoutSample>,
+    /// `17/0C` pace blocks.
+    pub pace: Vec<PaceBlock>,
+    /// `17/14` SpO₂ blocks.
+    pub spo2: Vec<Spo2Block>,
+    /// `17/16` sections.
+    pub sections: Vec<Section>,
+}
+
+/// The durable data recovered from a `workouts`/`files` area document.
+///
+/// A single batch keeps the import transactional: either every row in it lands or none does.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DurableBatch {
+    /// Pace, SpO₂ and section rows keyed by workout number.
+    pub workouts: Vec<DurableWorkoutDetail>,
+    /// TruSleep dictionary nights keyed by their window start.
+    pub truesleep: Vec<TruSleepNight>,
+    /// Stress intervals keyed by `(start, end)`.
+    pub stress: Vec<StressInterval>,
+}
+
+impl DurableBatch {
+    /// True when the batch carries nothing to write.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.workouts.is_empty() && self.truesleep.is_empty() && self.stress.is_empty()
+    }
+}
+
+/// How many rows one durable import wrote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DurableImportSummary {
+    /// Workout extras rows (pace + SpO₂ + sections).
+    pub workout_rows: usize,
+    /// TruSleep nights updated or inserted.
+    pub truesleep_nights: usize,
+    /// Stress intervals updated or inserted.
+    pub stress_intervals: usize,
+}
+
+impl DurableImportSummary {
+    /// Total rows written.
+    #[must_use]
+    pub fn total(self) -> usize {
+        self.workout_rows + self.truesleep_nights + self.stress_intervals
+    }
+}
+
+/// The cache marker written with a durable import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DurableImportMarker<'a> {
+    /// Marker name, for example `legacy-cache`.
+    pub source: &'a str,
+    /// Cheap document identity that caused this import.
+    pub fingerprint: &'a str,
+    /// Import time, epoch seconds.
+    pub imported_at: i64,
 }
 
 /// A raw protocol file stored beside the database.
@@ -805,73 +934,10 @@ impl Database {
         device_address: &str,
         summary: &WorkoutSummary,
     ) -> Result<i64, RecordError> {
-        let number = summary
+        write_workout_summary(self.connection(), device_address, summary)?;
+        summary
             .number
-            .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))?;
-        let detail = serde_json::to_string(summary)?;
-        self.connection().execute(
-            "INSERT INTO workouts
-                 (device_address, workout_number, status, start_ts, end_ts, activity_type,
-                  type_name, calories, distance_meters, steps, duration_seconds, total_time,
-                  elevation_gain_meters, elevation_loss_meters, max_altitude_meters,
-                  min_altitude_meters, min_heart_rate, max_heart_rate, workout_load,
-                  training_effect_aerobic, training_effect_anaerobic, max_met,
-                  vo2_max_ml_kg_min, recovery_time_minutes, detail_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
-             ON CONFLICT(device_address, workout_number) DO UPDATE SET
-                 status = excluded.status,
-                 start_ts = excluded.start_ts,
-                 end_ts = excluded.end_ts,
-                 activity_type = excluded.activity_type,
-                 type_name = excluded.type_name,
-                 calories = excluded.calories,
-                 distance_meters = excluded.distance_meters,
-                 steps = excluded.steps,
-                 duration_seconds = excluded.duration_seconds,
-                 total_time = excluded.total_time,
-                 elevation_gain_meters = excluded.elevation_gain_meters,
-                 elevation_loss_meters = excluded.elevation_loss_meters,
-                 max_altitude_meters = excluded.max_altitude_meters,
-                 min_altitude_meters = excluded.min_altitude_meters,
-                 min_heart_rate = excluded.min_heart_rate,
-                 max_heart_rate = excluded.max_heart_rate,
-                 workout_load = excluded.workout_load,
-                 training_effect_aerobic = excluded.training_effect_aerobic,
-                 training_effect_anaerobic = excluded.training_effect_anaerobic,
-                 max_met = excluded.max_met,
-                 vo2_max_ml_kg_min = excluded.vo2_max_ml_kg_min,
-                 recovery_time_minutes = excluded.recovery_time_minutes,
-                 detail_json = excluded.detail_json",
-            params![
-                device_address,
-                number,
-                summary.status,
-                summary.start,
-                summary.end,
-                summary.activity_type,
-                summary.type_name,
-                summary.calories,
-                summary.distance_meters,
-                summary.steps,
-                summary.duration_seconds,
-                summary.total_time,
-                summary.elevation_gain_meters,
-                summary.elevation_loss_meters,
-                summary.max_altitude_meters,
-                summary.min_altitude_meters,
-                summary.min_heart_rate,
-                summary.max_heart_rate,
-                summary.workout_load,
-                summary.training_effect_aerobic,
-                summary.training_effect_anaerobic,
-                summary.max_met,
-                summary.vo2_max_ml_kg_min,
-                summary.recovery_time_minutes,
-                detail,
-            ],
-        )?;
-        Ok(number)
+            .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))
     }
 
     /// Stores workout samples keyed by their timestamp.
@@ -1532,6 +1598,9 @@ impl Database {
             samples.push(serde_json::from_str(&payload?)?);
         }
 
+        let (pace, spo2, sections) =
+            read_workout_extras(self.connection(), device_address, workout_number)?;
+
         let mut track_statement = self.connection().prepare(
             "SELECT kind, ts, latitude, longitude, altitude, pause, yaw_degrees,
                     distance_meters, quality
@@ -1552,10 +1621,747 @@ impl Database {
         Ok(Some(WorkoutDetail {
             summary,
             samples,
+            pace,
+            spo2,
+            sections,
             gps,
             pdr,
         }))
     }
+
+    /// Imports one batch of durable per-record detail in a single transaction.
+    ///
+    /// A non-empty list replaces only that workout's rows; an empty list leaves the previous rows
+    /// alone, so a partial, narrow or failed read never erases a detail the watch supplied earlier.
+    /// A row whose stored `captured_at` is newer than this batch is kept, which is what lets an
+    /// older cache document migrate without regressing a newer typed read. The optional marker is
+    /// written inside the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn import_durable_batch(
+        &self,
+        device_address: &str,
+        batch: &DurableBatch,
+        captured_at: i64,
+        marker: Option<&DurableImportMarker<'_>>,
+    ) -> Result<DurableImportSummary, RecordError> {
+        let transaction = self.connection().unchecked_transaction()?;
+        let mut imported = DurableImportSummary::default();
+        for detail in &batch.workouts {
+            if let Some(summary) = &detail.summary {
+                imported.workout_rows =
+                    imported
+                        .workout_rows
+                        .saturating_add(insert_workout_summary_if_absent(
+                            &transaction,
+                            device_address,
+                            summary,
+                        )?);
+            }
+            if !detail.samples.is_empty() {
+                imported.workout_rows =
+                    imported
+                        .workout_rows
+                        .saturating_add(insert_workout_samples_if_absent(
+                            &transaction,
+                            device_address,
+                            detail.workout_number,
+                            &detail.samples,
+                        )?);
+            }
+            imported.workout_rows = imported.workout_rows.saturating_add(write_workout_extras(
+                &transaction,
+                device_address,
+                detail,
+                captured_at,
+            )?);
+        }
+        for night in &batch.truesleep {
+            if write_truesleep_night(&transaction, device_address, night, captured_at)? {
+                imported.truesleep_nights += 1;
+            }
+        }
+        for entry in &batch.stress {
+            if write_stress_interval(&transaction, device_address, entry, captured_at)? {
+                imported.stress_intervals += 1;
+            }
+        }
+        if let Some(marker) = marker {
+            transaction.execute(
+                "INSERT INTO durable_imports (device_address, source, fingerprint, imported_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(device_address, source) DO UPDATE SET
+                     fingerprint = excluded.fingerprint,
+                     imported_at = excluded.imported_at",
+                params![
+                    device_address,
+                    marker.source,
+                    marker.fingerprint,
+                    marker.imported_at
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(imported)
+    }
+
+    /// The fingerprint of the last durable import from `source` for this watch.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn durable_import_fingerprint(
+        &self,
+        device_address: &str,
+        source: &str,
+    ) -> Result<Option<String>, RecordError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT fingerprint FROM durable_imports
+                 WHERE device_address = ?1 AND source = ?2",
+                params![device_address, source],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Every TruSleep dictionary night for one watch, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn truesleep_nights(
+        &self,
+        device_address: &str,
+    ) -> Result<Vec<TruSleepNight>, RecordError> {
+        let mut stage_statement = self.connection().prepare(
+            "SELECT start_ts, stage_start_ts, minutes, status
+                 FROM truesleep_stages
+                 WHERE device_address = ?1
+                 ORDER BY start_ts, seq",
+        )?;
+        let stage_rows = stage_statement.query_map([device_address], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                TruSleepStage {
+                    start: row.get(1)?,
+                    minutes: row.get(2)?,
+                    status: row.get(3)?,
+                },
+            ))
+        })?;
+        let mut stages: BTreeMap<i64, Vec<TruSleepStage>> = BTreeMap::new();
+        for row in stage_rows {
+            let (night, stage) = row?;
+            stages.entry(night).or_default().push(stage);
+        }
+
+        let mut statement = self.connection().prepare(
+            "SELECT start_ts, end_ts, summary_json
+             FROM truesleep_nights
+             WHERE device_address = ?1
+             ORDER BY start_ts",
+        )?;
+        let rows = statement.query_map([device_address], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut nights = Vec::new();
+        for row in rows {
+            let (start, end, summary) = row?;
+            nights.push(TruSleepNight {
+                start,
+                end,
+                summary: serde_json::from_str(&summary)?,
+                stages: stages.remove(&start).unwrap_or_default(),
+            });
+        }
+        Ok(nights)
+    }
+
+    /// Stress intervals overlapping `[from, to)`, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`].
+    pub fn stress_intervals(
+        &self,
+        device_address: &str,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<StressInterval>, RecordError> {
+        if to <= from {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection().prepare(
+            "SELECT start_ts, end_ts, score, level, algorithm, type_code, payload_json
+             FROM stress_intervals
+             WHERE device_address = ?1 AND end_ts > ?2 AND start_ts < ?3
+             ORDER BY start_ts, end_ts",
+        )?;
+        let rows = statement.query_map(params![device_address, from, to], |row| {
+            Ok((
+                StressInterval {
+                    start: row.get(0)?,
+                    end: row.get(1)?,
+                    score: row.get(2)?,
+                    level: row.get(3)?,
+                    algorithm: row.get(4)?,
+                    type_code: row.get(5)?,
+                    payload: None,
+                },
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        let mut intervals = Vec::new();
+        for row in rows {
+            let (mut interval, payload) = row?;
+            if let Some(payload) = payload {
+                interval.payload = serde_json::from_str(&payload).ok();
+            }
+            intervals.push(interval);
+        }
+        Ok(intervals)
+    }
+
+    /// Every stored workout summary, newest first.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`] or [`RecordError::Json`] for a corrupted summary payload.
+    pub fn workout_summaries(
+        &self,
+        device_address: &str,
+    ) -> Result<Vec<WorkoutSummary>, RecordError> {
+        let mut statement = self.connection().prepare(
+            "SELECT detail_json FROM workouts
+             WHERE device_address = ?1
+             ORDER BY start_ts DESC NULLS LAST, workout_number DESC",
+        )?;
+        let rows = statement.query_map([device_address], |row| row.get::<_, String>(0))?;
+        let mut summaries = Vec::new();
+        for payload in rows {
+            summaries.push(serde_json::from_str(&payload?)?);
+        }
+        Ok(summaries)
+    }
+}
+
+/// Inserts or replaces a workout summary.
+fn write_workout_summary(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    summary: &WorkoutSummary,
+) -> Result<i64, RecordError> {
+    let number = summary
+        .number
+        .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))?;
+    let detail = serde_json::to_string(summary)?;
+    connection.execute(
+        "INSERT INTO workouts
+             (device_address, workout_number, status, start_ts, end_ts, activity_type,
+              type_name, calories, distance_meters, steps, duration_seconds, total_time,
+              elevation_gain_meters, elevation_loss_meters, max_altitude_meters,
+              min_altitude_meters, min_heart_rate, max_heart_rate, workout_load,
+              training_effect_aerobic, training_effect_anaerobic, max_met,
+              vo2_max_ml_kg_min, recovery_time_minutes, detail_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+         ON CONFLICT(device_address, workout_number) DO UPDATE SET
+             status = excluded.status,
+             start_ts = excluded.start_ts,
+             end_ts = excluded.end_ts,
+             activity_type = excluded.activity_type,
+             type_name = excluded.type_name,
+             calories = excluded.calories,
+             distance_meters = excluded.distance_meters,
+             steps = excluded.steps,
+             duration_seconds = excluded.duration_seconds,
+             total_time = excluded.total_time,
+             elevation_gain_meters = excluded.elevation_gain_meters,
+             elevation_loss_meters = excluded.elevation_loss_meters,
+             max_altitude_meters = excluded.max_altitude_meters,
+             min_altitude_meters = excluded.min_altitude_meters,
+             min_heart_rate = excluded.min_heart_rate,
+             max_heart_rate = excluded.max_heart_rate,
+             workout_load = excluded.workout_load,
+             training_effect_aerobic = excluded.training_effect_aerobic,
+             training_effect_anaerobic = excluded.training_effect_anaerobic,
+             max_met = excluded.max_met,
+             vo2_max_ml_kg_min = excluded.vo2_max_ml_kg_min,
+             recovery_time_minutes = excluded.recovery_time_minutes,
+             detail_json = excluded.detail_json",
+        params![
+            device_address,
+            number,
+            summary.status,
+            summary.start,
+            summary.end,
+            summary.activity_type,
+            summary.type_name,
+            summary.calories,
+            summary.distance_meters,
+            summary.steps,
+            summary.duration_seconds,
+            summary.total_time,
+            summary.elevation_gain_meters,
+            summary.elevation_loss_meters,
+            summary.max_altitude_meters,
+            summary.min_altitude_meters,
+            summary.min_heart_rate,
+            summary.max_heart_rate,
+            summary.workout_load,
+            summary.training_effect_aerobic,
+            summary.training_effect_anaerobic,
+            summary.max_met,
+            summary.vo2_max_ml_kg_min,
+            summary.recovery_time_minutes,
+            detail,
+        ],
+    )?;
+    Ok(number)
+}
+
+/// Inserts a summary only when this watch has no row for its number.
+fn insert_workout_summary_if_absent(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    summary: &WorkoutSummary,
+) -> Result<usize, RecordError> {
+    let Some(number) = summary.number else {
+        return Ok(0);
+    };
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workouts WHERE device_address = ?1 AND workout_number = ?2)",
+        params![device_address, number],
+        |row| row.get(0),
+    )?;
+    if exists {
+        return Ok(0);
+    }
+    write_workout_summary(connection, device_address, summary)?;
+    Ok(1)
+}
+
+/// Inserts samples that are missing; never replaces a stored sample.
+fn insert_workout_samples_if_absent(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    workout_number: i64,
+    samples: &[WorkoutSample],
+) -> Result<usize, RecordError> {
+    let mut statement = connection.prepare(
+        "INSERT INTO workout_samples (device_address, workout_number, ts, payload_json)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(device_address, workout_number, ts) DO NOTHING",
+    )?;
+    let mut written = 0;
+    for sample in samples {
+        written += statement.execute(params![
+            device_address,
+            workout_number,
+            sample.t,
+            serde_json::to_string(sample)?
+        ])?;
+    }
+    Ok(written)
+}
+
+/// The three per-workout detail tables.
+#[derive(Debug, Clone, Copy)]
+enum WorkoutExtraKind {
+    Pace,
+    Spo2,
+    Sections,
+}
+
+impl WorkoutExtraKind {
+    fn table(self) -> &'static str {
+        match self {
+            Self::Pace => "workout_pace",
+            Self::Spo2 => "workout_spo2",
+            Self::Sections => "workout_sections",
+        }
+    }
+}
+
+/// The three lists stored for one workout's extra detail.
+type WorkoutExtras = (Vec<PaceBlock>, Vec<Spo2Block>, Vec<Section>);
+
+/// Reads the pace, SpO₂ and section rows of one workout.
+fn read_workout_extras(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    workout_number: i64,
+) -> Result<WorkoutExtras, RecordError> {
+    let mut pace_statement = connection.prepare(
+        "SELECT distance, unit, pace_seconds, point_index, correction
+         FROM workout_pace
+         WHERE device_address = ?1 AND workout_number = ?2
+         ORDER BY seq",
+    )?;
+    let pace_rows = pace_statement.query_map(params![device_address, workout_number], |row| {
+        Ok(PaceBlock {
+            distance: row.get(0)?,
+            unit: row.get(1)?,
+            pace_seconds: row.get(2)?,
+            point_index: row.get(3)?,
+            correction: row.get(4)?,
+        })
+    })?;
+    let mut pace = Vec::new();
+    for row in pace_rows {
+        pace.push(row?);
+    }
+
+    let mut spo2_statement = connection.prepare(
+        "SELECT interval, value FROM workout_spo2
+         WHERE device_address = ?1 AND workout_number = ?2
+         ORDER BY seq",
+    )?;
+    let spo2_rows = spo2_statement.query_map(params![device_address, workout_number], |row| {
+        Ok(Spo2Block {
+            interval: row.get(0)?,
+            value: row.get(1)?,
+        })
+    })?;
+    let mut spo2 = Vec::new();
+    for row in spo2_rows {
+        spo2.push(row?);
+    }
+
+    let mut section_statement = connection.prepare(
+        "SELECT number, time_seconds, distance_meters, pace, heart_rate, cadence,
+                step_length, total_rise, total_descend, ground_contact_time, ground_impact,
+                swing_angle, eversion, avg_cadence, interval_type, dive_max_depth,
+                underwater_time, break_time
+         FROM workout_sections
+         WHERE device_address = ?1 AND workout_number = ?2
+         ORDER BY seq",
+    )?;
+    let section_rows =
+        section_statement.query_map(params![device_address, workout_number], |row| {
+            Ok(Section {
+                number: row.get(0)?,
+                time: row.get(1)?,
+                distance: row.get(2)?,
+                pace: row.get(3)?,
+                heart_rate: row.get(4)?,
+                cadence: row.get(5)?,
+                step_length: row.get(6)?,
+                total_rise: row.get(7)?,
+                total_descend: row.get(8)?,
+                ground_contact_time: row.get(9)?,
+                ground_impact: row.get(10)?,
+                swing_angle: row.get(11)?,
+                eversion: row.get(12)?,
+                avg_cadence: row.get(13)?,
+                interval_type: row.get(14)?,
+                dive_max_depth: row.get(15)?,
+                underwater_time: row.get(16)?,
+                break_time: row.get(17)?,
+            })
+        })?;
+    let mut sections = Vec::new();
+    for row in section_rows {
+        sections.push(row?);
+    }
+
+    Ok((pace, spo2, sections))
+}
+
+/// The newest `captured_at` in one of a workout's extra tables.
+fn newest_workout_extra_capture(
+    connection: &rusqlite::Connection,
+    kind: WorkoutExtraKind,
+    device_address: &str,
+    workout_number: i64,
+) -> Result<Option<i64>, RecordError> {
+    let sql = format!(
+        "SELECT MAX(captured_at) FROM {} WHERE device_address = ?1 AND workout_number = ?2",
+        kind.table()
+    );
+    Ok(connection
+        .query_row(&sql, params![device_address, workout_number], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+/// Writes a non-empty extra list, unless a newer read already owns that workout's rows.
+fn write_workout_extras(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    detail: &DurableWorkoutDetail,
+    captured_at: i64,
+) -> Result<usize, RecordError> {
+    let mut written = 0;
+    if !detail.pace.is_empty()
+        && newest_workout_extra_capture(
+            connection,
+            WorkoutExtraKind::Pace,
+            device_address,
+            detail.workout_number,
+        )?
+        .is_none_or(|old| old <= captured_at)
+    {
+        connection.execute(
+            "DELETE FROM workout_pace WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, detail.workout_number],
+        )?;
+        let mut statement = connection.prepare(
+            "INSERT INTO workout_pace
+                 (device_address, workout_number, seq, distance, unit, pace_seconds,
+                  point_index, correction, captured_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?;
+        for (sequence, block) in detail.pace.iter().enumerate() {
+            statement.execute(params![
+                device_address,
+                detail.workout_number,
+                i64::try_from(sequence)
+                    .map_err(|_| RecordError::InvalidInput("too many pace blocks".to_owned()))?,
+                block.distance,
+                block.unit,
+                block.pace_seconds,
+                block.point_index,
+                block.correction,
+                captured_at
+            ])?;
+            written += 1;
+        }
+    }
+
+    if !detail.spo2.is_empty()
+        && newest_workout_extra_capture(
+            connection,
+            WorkoutExtraKind::Spo2,
+            device_address,
+            detail.workout_number,
+        )?
+        .is_none_or(|old| old <= captured_at)
+    {
+        connection.execute(
+            "DELETE FROM workout_spo2 WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, detail.workout_number],
+        )?;
+        let mut statement = connection.prepare(
+            "INSERT INTO workout_spo2
+                 (device_address, workout_number, seq, interval, value, captured_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for (sequence, block) in detail.spo2.iter().enumerate() {
+            statement.execute(params![
+                device_address,
+                detail.workout_number,
+                i64::try_from(sequence)
+                    .map_err(|_| RecordError::InvalidInput("too many SpO2 blocks".to_owned()))?,
+                block.interval,
+                block.value,
+                captured_at
+            ])?;
+            written += 1;
+        }
+    }
+
+    if !detail.sections.is_empty()
+        && newest_workout_extra_capture(
+            connection,
+            WorkoutExtraKind::Sections,
+            device_address,
+            detail.workout_number,
+        )?
+        .is_none_or(|old| old <= captured_at)
+    {
+        connection.execute(
+            "DELETE FROM workout_sections WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, detail.workout_number],
+        )?;
+        let mut statement = connection.prepare(
+            "INSERT INTO workout_sections
+                 (device_address, workout_number, seq, number, time_seconds, distance_meters,
+                  pace, heart_rate, cadence, step_length, total_rise, total_descend,
+                  ground_contact_time, ground_impact, swing_angle, eversion, avg_cadence,
+                  interval_type, dive_max_depth, underwater_time, break_time, captured_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20, ?21, ?22)",
+        )?;
+        for (sequence, section) in detail.sections.iter().enumerate() {
+            statement.execute(params![
+                device_address,
+                detail.workout_number,
+                i64::try_from(sequence)
+                    .map_err(|_| RecordError::InvalidInput("too many sections".to_owned()))?,
+                section.number,
+                section.time,
+                section.distance,
+                section.pace,
+                section.heart_rate,
+                section.cadence,
+                section.step_length,
+                section.total_rise,
+                section.total_descend,
+                section.ground_contact_time,
+                section.ground_impact,
+                section.swing_angle,
+                section.eversion,
+                section.avg_cadence,
+                section.interval_type,
+                section.dive_max_depth,
+                section.underwater_time,
+                section.break_time,
+                captured_at
+            ])?;
+            written += 1;
+        }
+    }
+
+    Ok(written)
+}
+
+/// True when a summary carries no named values.
+fn summary_is_empty(summary: &Value) -> bool {
+    summary.is_null() || summary.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+/// Merges a revised summary over the stored one, so keys a partial read omitted survive.
+fn merge_summary_json(old: &str, new: &Value) -> Result<String, RecordError> {
+    let Ok(old) = serde_json::from_str::<Value>(old) else {
+        return Ok(serde_json::to_string(new)?);
+    };
+    let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
+        return Ok(serde_json::to_string(new)?);
+    };
+    let mut merged = old.clone();
+    merged.extend(new.clone());
+    Ok(serde_json::to_string(&Value::Object(merged))?)
+}
+
+/// Inserts or revises one TruSleep night, keeping newer rows and older/hidden detail.
+fn write_truesleep_night(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    night: &TruSleepNight,
+    captured_at: i64,
+) -> Result<bool, RecordError> {
+    let existing: Option<(i64, i64, String)> = connection
+        .query_row(
+            "SELECT captured_at, end_ts, summary_json
+             FROM truesleep_nights
+             WHERE device_address = ?1 AND start_ts = ?2",
+            params![device_address, night.start],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    if let Some((old_captured_at, _, _)) = &existing
+        && *old_captured_at > captured_at
+    {
+        return Ok(false);
+    }
+    let summary = if summary_is_empty(&night.summary) {
+        existing
+            .as_ref()
+            .map(|(_, _, summary)| summary.clone())
+            .unwrap_or_else(|| "{}".to_owned())
+    } else if let Some((_, _, old)) = &existing {
+        merge_summary_json(old, &night.summary)?
+    } else {
+        serde_json::to_string(&night.summary)?
+    };
+    let end = if night.end > 0 {
+        night.end
+    } else {
+        existing.as_ref().map_or(0, |(_, end, _)| *end)
+    };
+    connection.execute(
+        "INSERT INTO truesleep_nights (device_address, start_ts, end_ts, summary_json, captured_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(device_address, start_ts) DO UPDATE SET
+             end_ts = excluded.end_ts,
+             summary_json = excluded.summary_json,
+             captured_at = excluded.captured_at",
+        params![device_address, night.start, end, summary, captured_at],
+    )?;
+    if !night.stages.is_empty() {
+        connection.execute(
+            "DELETE FROM truesleep_stages WHERE device_address = ?1 AND start_ts = ?2",
+            params![device_address, night.start],
+        )?;
+        let mut statement = connection.prepare(
+            "INSERT INTO truesleep_stages
+                 (device_address, start_ts, seq, stage_start_ts, minutes, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for (sequence, stage) in night.stages.iter().enumerate() {
+            statement.execute(params![
+                device_address,
+                night.start,
+                i64::try_from(sequence)
+                    .map_err(|_| RecordError::InvalidInput("too many sleep stages".to_owned()))?,
+                stage.start,
+                stage.minutes,
+                stage.status
+            ])?;
+        }
+    }
+    Ok(true)
+}
+
+/// Inserts or revises one stress interval, keeping a newer row's values.
+fn write_stress_interval(
+    connection: &rusqlite::Connection,
+    device_address: &str,
+    entry: &StressInterval,
+    captured_at: i64,
+) -> Result<bool, RecordError> {
+    let old: Option<i64> = connection
+        .query_row(
+            "SELECT captured_at FROM stress_intervals
+             WHERE device_address = ?1 AND start_ts = ?2 AND end_ts = ?3",
+            params![device_address, entry.start, entry.end],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if old.is_some_and(|old| old > captured_at) {
+        return Ok(false);
+    }
+    let payload = entry
+        .payload
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    connection.execute(
+        "INSERT INTO stress_intervals
+             (device_address, start_ts, end_ts, score, level, algorithm, type_code,
+              payload_json, captured_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(device_address, start_ts, end_ts) DO UPDATE SET
+             score = excluded.score,
+             level = excluded.level,
+             algorithm = excluded.algorithm,
+             type_code = excluded.type_code,
+             payload_json = excluded.payload_json,
+             captured_at = excluded.captured_at",
+        params![
+            device_address,
+            entry.start,
+            entry.end,
+            entry.score,
+            entry.level,
+            entry.algorithm,
+            entry.type_code,
+            payload,
+            captured_at
+        ],
+    )?;
+    Ok(true)
 }
 
 /// One decoded track row.
@@ -2457,6 +3263,284 @@ mod tests {
                 .snapshot(DEVICE, SnapshotKind::Apps)
                 .expect("missing snapshot")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn workout_extras_round_trip_and_partial_reads_keep_older_detail() {
+        let (_directory, database) = database();
+        let summary = workout_summary();
+        let samples = vec![WorkoutSample {
+            t: summary.start.expect("start"),
+            heart_rate: Some(120),
+            ..WorkoutSample::default()
+        }];
+        let pace = vec![PaceBlock {
+            distance: Some(1_000),
+            unit: Some("km".to_owned()),
+            pace_seconds: Some(300),
+            point_index: Some(0),
+            correction: Some(1),
+        }];
+        let spo2 = vec![Spo2Block {
+            interval: Some(60),
+            value: Some(97),
+        }];
+        let sections = vec![Section {
+            number: Some(1),
+            time: Some(300),
+            distance: Some(1_000),
+            heart_rate: Some(140),
+            ..Section::default()
+        }];
+        let detail = DurableWorkoutDetail {
+            workout_number: 7,
+            summary: Some(summary.clone()),
+            samples: samples.clone(),
+            pace: pace.clone(),
+            spo2: spo2.clone(),
+            sections: sections.clone(),
+        };
+        let batch = DurableBatch {
+            workouts: vec![detail.clone()],
+            ..DurableBatch::default()
+        };
+        let first = database
+            .import_durable_batch(DEVICE, &batch, 100, None)
+            .expect("first import");
+        assert_eq!(
+            first.workout_rows,
+            3 + 1 + 1,
+            "summary, sample, pace, spo2, section"
+        );
+
+        let stored = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(stored.summary, summary);
+        assert_eq!(stored.samples, samples);
+        assert_eq!(stored.pace, pace);
+        assert_eq!(stored.spo2, spo2);
+        assert_eq!(stored.sections, sections);
+
+        // A later read that carried no extras must not erase them.
+        let without_extras = DurableWorkoutDetail {
+            workout_number: 7,
+            summary: Some(summary.clone()),
+            samples: Vec::new(),
+            pace: Vec::new(),
+            spo2: Vec::new(),
+            sections: Vec::new(),
+        };
+        database
+            .import_durable_batch(
+                DEVICE,
+                &DurableBatch {
+                    workouts: vec![without_extras],
+                    ..DurableBatch::default()
+                },
+                200,
+                None,
+            )
+            .expect("partial import");
+        let stored = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(stored.pace, pace);
+        assert_eq!(stored.sections, sections);
+
+        // A revised, newer section list replaces the old one.
+        let revised = vec![Section {
+            number: Some(2),
+            time: Some(120),
+            ..Section::default()
+        }];
+        let revised_batch = DurableBatch {
+            workouts: vec![DurableWorkoutDetail {
+                workout_number: 7,
+                summary: Some(summary.clone()),
+                samples: Vec::new(),
+                pace: Vec::new(),
+                spo2: Vec::new(),
+                sections: revised.clone(),
+            }],
+            ..DurableBatch::default()
+        };
+        database
+            .import_durable_batch(DEVICE, &revised_batch, 300, None)
+            .expect("revised import");
+        let stored = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(stored.sections, revised);
+
+        // An older cache document cannot replace the newer rows.
+        let older = vec![Section {
+            number: Some(9),
+            ..Section::default()
+        }];
+        database
+            .import_durable_batch(
+                DEVICE,
+                &DurableBatch {
+                    workouts: vec![DurableWorkoutDetail {
+                        workout_number: 7,
+                        summary: Some(summary),
+                        samples: Vec::new(),
+                        pace: Vec::new(),
+                        spo2: Vec::new(),
+                        sections: older,
+                    }],
+                    ..DurableBatch::default()
+                },
+                50,
+                None,
+            )
+            .expect("older import");
+        let stored = database
+            .workout_detail(DEVICE, 7)
+            .expect("detail")
+            .expect("workout");
+        assert_eq!(stored.sections, revised);
+    }
+
+    #[test]
+    fn truesleep_and_stress_imports_are_idempotent_per_watch_and_keep_detail() {
+        let (_directory, database) = database();
+        let night = TruSleepNight {
+            start: 1_700_000_000,
+            end: 1_700_025_200,
+            summary: serde_json::json!({
+                "sleepScore": 80,
+                "sleepEfficiency": 90,
+                "deepPart": 90,
+                "lightPart": 240,
+            }),
+            stages: vec![
+                TruSleepStage {
+                    start: 1_700_000_000,
+                    minutes: 120,
+                    status: 1,
+                },
+                TruSleepStage {
+                    start: 1_700_007_200,
+                    minutes: 60,
+                    status: 3,
+                },
+            ],
+        };
+        let stress = StressInterval {
+            start: 1_700_000_000,
+            end: 1_700_000_600,
+            score: 42,
+            level: Some(2),
+            algorithm: Some(1),
+            type_code: Some(3),
+            payload: Some(serde_json::json!({"start": 1_700_000_000})),
+        };
+        let batch = DurableBatch {
+            truesleep: vec![night.clone()],
+            stress: vec![stress.clone()],
+            ..DurableBatch::default()
+        };
+        let first = database
+            .import_durable_batch(
+                DEVICE,
+                &batch,
+                100,
+                Some(&DurableImportMarker {
+                    source: "legacy-cache",
+                    fingerprint: "abc",
+                    imported_at: 100,
+                }),
+            )
+            .expect("first import");
+        assert_eq!(first.truesleep_nights, 1);
+        assert_eq!(first.stress_intervals, 1);
+        assert_eq!(
+            database
+                .durable_import_fingerprint(DEVICE, "legacy-cache")
+                .expect("fingerprint"),
+            Some("abc".to_owned())
+        );
+
+        // Repeating the same batch is idempotent.
+        database
+            .import_durable_batch(DEVICE, &batch, 100, None)
+            .expect("duplicate import");
+        let nights = database.truesleep_nights(DEVICE).expect("nights");
+        assert_eq!(nights.len(), 1);
+        assert_eq!(nights[0], night);
+        let intervals = database
+            .stress_intervals(DEVICE, 1_699_999_000, 1_700_001_000)
+            .expect("stress");
+        assert_eq!(intervals.len(), 1);
+        assert_eq!(intervals[0].score, 42);
+
+        // A later night with an empty summary and no stages keeps both.
+        database
+            .import_durable_batch(
+                DEVICE,
+                &DurableBatch {
+                    truesleep: vec![TruSleepNight {
+                        start: night.start,
+                        end: night.end,
+                        summary: serde_json::json!({}),
+                        stages: Vec::new(),
+                    }],
+                    ..DurableBatch::default()
+                },
+                200,
+                None,
+            )
+            .expect("empty summary");
+        let nights = database.truesleep_nights(DEVICE).expect("nights");
+        assert_eq!(nights[0].summary, night.summary);
+        assert_eq!(nights[0].stages, night.stages);
+
+        // A partial revision keeps the keys it did not carry.
+        database
+            .import_durable_batch(
+                DEVICE,
+                &DurableBatch {
+                    truesleep: vec![TruSleepNight {
+                        start: night.start,
+                        end: night.end,
+                        summary: serde_json::json!({ "sleepScore": 81 }),
+                        stages: Vec::new(),
+                    }],
+                    ..DurableBatch::default()
+                },
+                300,
+                None,
+            )
+            .expect("partial summary");
+        let nights = database.truesleep_nights(DEVICE).expect("nights");
+        assert_eq!(nights[0].summary["sleepScore"], 81);
+        assert_eq!(nights[0].summary["sleepEfficiency"], 90);
+        assert_eq!(nights[0].summary["deepPart"], 90);
+
+        // Another watch never sees these rows.
+        assert!(
+            database
+                .truesleep_nights(OTHER_DEVICE)
+                .expect("other")
+                .is_empty()
+        );
+        assert!(
+            database
+                .stress_intervals(OTHER_DEVICE, 0, i64::MAX)
+                .expect("other")
+                .is_empty()
+        );
+        assert!(
+            database
+                .stress_intervals(DEVICE, 1_700_000_600, i64::MAX)
+                .expect("after the interval")
+                .is_empty()
         );
     }
 

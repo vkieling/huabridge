@@ -1,12 +1,13 @@
 //! Raw area cache and sync log, stored beside the SQLite database.
 //!
 //! The store owns the typed records the dashboard queries (per-minute activity, sleep periods,
-//! workouts, tracks, P2P rows) and the three typed snapshots. Several view-model fields come from
-//! area documents that have no table in the store — the device identity document, the capability
-//! map, alarms, contacts, the TruSleep dictionary, stress entries and the workout pace/section
-//! extras. Those documents are kept verbatim as JSON under
+//! workouts, tracks, P2P rows, the three typed snapshots, per-workout pace/SpO₂/sections, TruSleep
+//! nights and stress intervals). Several view-model fields still come from area documents that
+//! have no table in the store — the device identity document, the capability map, alarms,
+//! contacts, watchfaces, apps and music. Those documents are kept verbatim as JSON under
 //! `<data dir>/desktop-cache/<device>/<area>.json`, next to `store.sqlite3`, so a restart keeps the
-//! device screen and the sync history usable without re-reading the watch.
+//! device screen and the sync history usable without re-reading the watch. The durable import
+//! reads the cache but never deletes it.
 //!
 //! Nothing here is secret beyond what the store already holds: the files are created with mode
 //! 0600 in a 0700 directory, like the database.
@@ -115,6 +116,25 @@ impl AreaCache {
             .duration_since(UNIX_EPOCH)
             .ok()
             .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    /// A cheap identity for one area document: its modification time and byte length.
+    ///
+    /// The durable import stores this beside the rows it recovered, so an unchanged cache costs
+    /// two metadata calls instead of a parse. A missing document is a stable `"absent"`.
+    #[must_use]
+    pub fn fingerprint(&self, area: &str) -> String {
+        let path = self.root.join(format!("{}.json", sanitize(area)));
+        let Ok(metadata) = fs::metadata(path) else {
+            return "absent".to_owned();
+        };
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+            .unwrap_or_default();
+        format!("{modified}:{}", metadata.len())
     }
 
     /// The file one area document lives in, for tests that need to touch it.

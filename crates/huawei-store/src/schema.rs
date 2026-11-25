@@ -182,6 +182,105 @@ const MIGRATION_2: &str = r#"
 UPDATE activity_minutes SET resting_heart_rate = NULL WHERE resting_heart_rate <= 0;
 "#;
 
+/// Third migration: durable per-record workout detail, TruSleep nights and stress intervals.
+///
+/// Those fields used to live only in the desktop's raw area JSON, which is overwritten by every
+/// sync. The typed tables here keep the historical rows independent of the latest snapshot. Every
+/// table is keyed by the watch address and a natural timestamp/number, and `captured_at` lets an
+/// older cache document migrate without replacing a newer typed row.
+const MIGRATION_3: &str = r#"
+CREATE TABLE workout_pace (
+    device_address TEXT NOT NULL,
+    workout_number INTEGER NOT NULL,
+    seq            INTEGER NOT NULL,
+    distance       INTEGER,
+    unit           TEXT,
+    pace_seconds   INTEGER,
+    point_index    INTEGER,
+    correction     INTEGER,
+    captured_at    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (device_address, workout_number, seq)
+);
+
+CREATE TABLE workout_spo2 (
+    device_address TEXT NOT NULL,
+    workout_number INTEGER NOT NULL,
+    seq            INTEGER NOT NULL,
+    interval       INTEGER,
+    value          INTEGER,
+    captured_at    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (device_address, workout_number, seq)
+);
+
+CREATE TABLE workout_sections (
+    device_address      TEXT NOT NULL,
+    workout_number      INTEGER NOT NULL,
+    seq                 INTEGER NOT NULL,
+    number              INTEGER,
+    time_seconds        INTEGER,
+    distance_meters     INTEGER,
+    pace                INTEGER,
+    heart_rate          INTEGER,
+    cadence             INTEGER,
+    step_length         INTEGER,
+    total_rise          INTEGER,
+    total_descend       INTEGER,
+    ground_contact_time INTEGER,
+    ground_impact       INTEGER,
+    swing_angle         INTEGER,
+    eversion            INTEGER,
+    avg_cadence         INTEGER,
+    interval_type       INTEGER,
+    dive_max_depth      INTEGER,
+    underwater_time     INTEGER,
+    break_time          INTEGER,
+    captured_at         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (device_address, workout_number, seq)
+);
+
+CREATE TABLE truesleep_nights (
+    device_address TEXT NOT NULL,
+    start_ts       INTEGER NOT NULL,
+    end_ts         INTEGER NOT NULL,
+    summary_json   TEXT NOT NULL,
+    captured_at    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (device_address, start_ts)
+);
+CREATE INDEX truesleep_nights_end ON truesleep_nights (device_address, end_ts);
+
+CREATE TABLE truesleep_stages (
+    device_address TEXT NOT NULL,
+    start_ts       INTEGER NOT NULL,
+    seq            INTEGER NOT NULL,
+    stage_start_ts INTEGER NOT NULL,
+    minutes        INTEGER NOT NULL,
+    status         INTEGER NOT NULL,
+    PRIMARY KEY (device_address, start_ts, seq)
+);
+
+CREATE TABLE stress_intervals (
+    device_address TEXT NOT NULL,
+    start_ts       INTEGER NOT NULL,
+    end_ts         INTEGER NOT NULL,
+    score          INTEGER NOT NULL,
+    level          INTEGER,
+    algorithm      INTEGER,
+    type_code      INTEGER,
+    payload_json   TEXT,
+    captured_at    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (device_address, start_ts, end_ts)
+);
+CREATE INDEX stress_intervals_start ON stress_intervals (device_address, start_ts);
+
+CREATE TABLE durable_imports (
+    device_address TEXT NOT NULL,
+    source         TEXT NOT NULL,
+    fingerprint    TEXT NOT NULL,
+    imported_at    INTEGER NOT NULL,
+    PRIMARY KEY (device_address, source)
+);
+"#;
+
 /// Errors from opening or migrating the database.
 ///
 /// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
@@ -217,7 +316,11 @@ pub enum StoreError {
 /// by an older build is upgraded in place on the next open.
 #[must_use]
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(MIGRATION_1), M::up(MIGRATION_2)])
+    Migrations::new(vec![
+        M::up(MIGRATION_1),
+        M::up(MIGRATION_2),
+        M::up(MIGRATION_3),
+    ])
 }
 
 /// An open store: one SQLite connection plus the directory raw files live in.
@@ -382,7 +485,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("store.sqlite3");
         let database = Database::open(&path).expect("open empty database");
-        assert_eq!(database.schema_version().expect("version"), 2);
+        assert_eq!(database.schema_version().expect("version"), 3);
 
         let tables: Vec<String> = database
             .connection()
@@ -396,14 +499,21 @@ mod tests {
             "activity_minutes",
             "daily_totals",
             "devices",
+            "durable_imports",
             "p2p_records",
             "raw_files",
             "sleep_periods",
             "sleep_records",
             "snapshots",
+            "stress_intervals",
             "sync_runs",
             "track_points",
+            "truesleep_nights",
+            "truesleep_stages",
+            "workout_pace",
             "workout_samples",
+            "workout_sections",
+            "workout_spo2",
             "workouts",
         ] {
             assert!(
@@ -415,7 +525,7 @@ mod tests {
 
         // Re-opening the same file applies no migration and keeps the data.
         let reopened = Database::open(&path).expect("reopen database");
-        assert_eq!(reopened.schema_version().expect("version"), 2);
+        assert_eq!(reopened.schema_version().expect("version"), 3);
         assert_eq!(
             migrations()
                 .pending_migrations(reopened.connection())
@@ -448,7 +558,7 @@ mod tests {
         assert_eq!(database.raw_dir(), directory.path().join("raw"));
 
         let memory = Database::open_in_memory().expect("in-memory database");
-        assert_eq!(memory.schema_version().expect("version"), 2);
+        assert_eq!(memory.schema_version().expect("version"), 3);
         assert!(!memory.data_dir().as_os_str().is_empty());
     }
 
@@ -481,7 +591,7 @@ mod tests {
         }
 
         let database = Database::open(&path).expect("upgrade database");
-        assert_eq!(database.schema_version().expect("version"), 2);
+        assert_eq!(database.schema_version().expect("version"), 3);
         let stored: Option<i64> = database
             .connection()
             .query_row(
