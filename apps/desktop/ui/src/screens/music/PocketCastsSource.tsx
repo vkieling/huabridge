@@ -35,6 +35,7 @@ import type { TransferJob } from "../../lib/transfer-queue";
 import type { MusicSourceProps, UploadProviderEpisodeFn } from "./sources";
 import UploadDialog from "./UploadDialog";
 import type { PendingUpload } from "./UploadDialog";
+import { RowThumbnail } from "./RowThumbnail";
 
 const PROVIDER = "pocket-casts" as const;
 const LIST_OPTIONS = [
@@ -631,9 +632,12 @@ function ProviderBrowser({
             <ul className="stack-sm queue-confirm-list">
               {items.map((podcast) => (
                 <li key={podcast.id} className="spread">
-                  <div>
-                    <div className="list-title">{podcast.title}</div>
-                    <div className="list-sub">{podcast.artist || "Author not reported"}</div>
+                  <div className="inline" style={{ alignItems: "flex-start" }}>
+                    <RowThumbnail src={podcast.imageUrl} source="pocket-casts" />
+                    <div>
+                      <div className="list-title">{podcast.title}</div>
+                      <div className="list-sub">{podcast.artist || "Author not reported"}</div>
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -681,6 +685,7 @@ function ProviderBrowser({
                             });
                           }}
                         />
+                        <RowThumbnail src={item.imageUrl} source="pocket-casts" />
                         <span>
                           <span className="list-title" style={{ display: "block" }}>
                             {item.title}

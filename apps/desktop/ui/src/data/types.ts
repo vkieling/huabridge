@@ -376,8 +376,25 @@ export interface SleepConsistency {
 export interface WatchfaceInfo {
   name: string;
   fileName: string;
+  /** Legacy alias of `active`, kept for the Settings screen. */
   current: boolean;
-  kind: "factory" | "editable" | "photo" | "video" | "trial";
+  /** Tag 05 bit 0: the face the watch shows. */
+  active: boolean;
+  /** Tag 04: the face version string. */
+  version: string;
+  /** Tag 05 bit 1. */
+  factory: boolean;
+  /** Tag 05 bit 3. */
+  editable: boolean;
+  /** Tag 05 bit 5. */
+  photo: boolean;
+  /** Tag 05 bit 4. */
+  video: boolean;
+  /** Tag 05 bit 6. */
+  trial: boolean;
+  /** Tag 05 bit 7. */
+  kaleidoscope: boolean;
+  kind: "factory" | "editable" | "photo" | "video" | "trial" | "other";
 }
 
 export interface WatchAppInfo {
@@ -577,6 +594,8 @@ export interface ProviderItem {
   sizeBytes: number | null;
   format: string | null;
   publishedAt: string | null;
+  /** Public cover art on the Pocket Casts image host, when the listing named a valid UUID. */
+  imageUrl: string | null;
 }
 
 /** Publisher-download progress, before the watch connection opens. */
@@ -658,6 +677,8 @@ export interface YoutubePlaylistItem {
   estimatedBytes: number | null;
   inLibrary: boolean;
   available: boolean;
+  /** A small thumbnail on a YouTube image host, when the listing reported one. */
+  imageUrl: string | null;
 }
 
 /** A public playlist read with `yt-dlp --flat-playlist -J`. */
@@ -777,6 +798,8 @@ export interface SpotifyTrack {
   /** The durations differ by more than about 10 seconds or 10 percent. */
   durationMismatch: boolean;
   inLibrary: boolean;
+  /** Spotify cover art on a Spotify image host, when spotDL reported one. */
+  imageUrl: string | null;
 }
 
 /** A resolved Spotify playlist, album or single track. */

@@ -209,6 +209,7 @@ nothing else):
 | `entries[].title` | `title` | `Untitled video` |
 | `entries[].uploader` / `channel` | `artist` | the playlist uploader or `Unknown artist` |
 | `entries[].duration` | `durationSeconds` | `null`, so the estimate is unknown |
+| `entries[].thumbnails[]` / `thumbnail` | `imageUrl` | `null`; only `https` on `i.ytimg.com` or `*.ytimg.com` |
 | `entries[].availability` / `is_unavailable` / `_type == "url"` | `available`, `unavailableCount` | available |
 
 Rules:
@@ -220,6 +221,9 @@ Rules:
 - `estimatedBytes = 16 000 × durationSeconds` (128 kbps) when a duration exists, otherwise `null`
   and the row cannot claim to fit the watch until the real file exists;
 - `inLibrary` is computed from the manifest before the response is returned;
+- `imageUrl` is the smallest `thumbnails[]` entry at least 64 px wide (or the single `thumbnail`
+  string), and only when it is `https` on a YouTube image host; a refused URL is `null` and the row
+  shows the YouTube tab icon;
 - the parsed document is never written to disk, a log or the trace.
 
 A single video is read with the same metadata command the download uses:

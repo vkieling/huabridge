@@ -70,7 +70,7 @@ Options:
 | `sleep` | `07` | service `0x07` | [sleep.md](sleep.md) |
 | `workouts` | `17` | service `0x17`, `17/15` | [workouts.md](workouts.md) |
 | `alarms` | `08` | `08/03`, `08/04` | [other.md](other.md) |
-| `watchfaces` | `27` | `27/01`, `27/02` | [other.md](other.md) |
+| `watchfaces` | `27` | `27/01`, `27/02` | [watchfaces.md](watchfaces.md) |
 | `apps` | `2A` | `2A/06`, `2A/03` | [other.md](other.md) |
 | `music` | `25` | `25/04`, `25/05` | [other.md](other.md) |
 | `contacts` | `03` | `03/02` | [other.md](other.md) |

@@ -76,7 +76,8 @@ cat > "$save_file" <<'JSON'
         "song_id": "0000000000000000000001",
         "url": "https://open.spotify.com/track/0000000000000000000001",
         "list_name": "Example Spotify Playlist",
-        "download_url": "https://music.youtube.com/watch?v=demoTrack01"
+        "download_url": "https://music.youtube.com/watch?v=demoTrack01",
+        "cover_url": "https://i.scdn.co/image/example0000000000000000000000000000000001"
     },
     {
         "name": "Example Session Three (Live)",
@@ -87,7 +88,8 @@ cat > "$save_file" <<'JSON'
         "song_id": "0000000000000000000002",
         "url": "https://open.spotify.com/track/0000000000000000000002",
         "list_name": "Example Spotify Playlist",
-        "download_url": "https://www.youtube.com/watch?v=demoTrack03&list=RDdemo"
+        "download_url": "https://www.youtube.com/watch?v=demoTrack03&list=RDdemo",
+        "cover_url": "https://mosaic.scdn.co/640/example0000000000000000000000000000000002"
     },
     {
         "name": "Example Session Nine",
@@ -98,7 +100,8 @@ cat > "$save_file" <<'JSON'
         "song_id": "0000000000000000000003",
         "url": "https://open.spotify.com/track/0000000000000000000003",
         "list_name": "Example Spotify Playlist",
-        "download_url": "https://soundcloud.com/demo/example"
+        "download_url": "https://soundcloud.com/demo/example",
+        "cover_url": "https://images.example.com/cover.jpg"
     },
     {
         "name": "A Duplicate That Collapses",

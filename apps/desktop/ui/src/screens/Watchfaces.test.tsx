@@ -1,0 +1,139 @@
+/**
+ * The Watchfaces screen's two readable states.
+ *
+ * The screen is read-only and renders the cached `27/02` + `27/06` result through the device query,
+ * so the tests seed that query and render static markup like the Device tests do.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+
+import { AppActionsContext } from "../app-context";
+import type { DeviceInfo, WatchfaceInfo } from "../data/types";
+import { keys } from "../lib/keys";
+import Watchfaces from "./Watchfaces";
+
+function face(overrides: Partial<WatchfaceInfo>): WatchfaceInfo {
+  return {
+    name: "Synthetic face",
+    fileName: "face_a",
+    current: false,
+    active: false,
+    version: "1.0",
+    factory: false,
+    editable: false,
+    photo: false,
+    video: false,
+    trial: false,
+    kaleidoscope: false,
+    kind: "other",
+    ...overrides,
+  };
+}
+
+const FACES: WatchfaceInfo[] = [
+  face({
+    name: "Digital grid",
+    fileName: "face_a",
+    active: true,
+    current: true,
+    version: "2.10.5",
+    factory: true,
+    kind: "factory",
+  }),
+  face({
+    name: "Street photo",
+    fileName: "face_b",
+    version: "2.3.10",
+    factory: true,
+    editable: true,
+    photo: true,
+    kind: "photo",
+  }),
+  face({
+    name: "Trial bloom",
+    fileName: "face_c",
+    version: "2.1.1",
+    trial: true,
+    kind: "trial",
+  }),
+];
+
+function device(watchfaces: WatchfaceInfo[]): DeviceInfo {
+  return {
+    deviceId: "dev-fit4-01",
+    productModel: "Watch Fit 4",
+    firmware: "20.0.0.58",
+    hardware: "FT4-A",
+    packageName: "com.huawei.health.watch.fit4",
+    region: "Europe",
+    serialMasked: "FF:FF:FF:xx:xx:xx",
+    batteryPercent: 93,
+    charging: false,
+    serviceCount: 27,
+    watchfaces,
+    apps: [],
+    music: { tracks: 0, playlists: [], availableSpaceMb: 0 },
+    contacts: { supported: false, capacity: null },
+    alarms: [],
+    smartAlarmSupported: false,
+    wearStatus: "On the wrist",
+    settings: [],
+    readAt: "2026-11-22T16:38:00+01:00",
+  };
+}
+
+function render(watchfaces: WatchfaceInfo[]): string {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(keys.device, device(watchfaces));
+  const openSync = vi.fn();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/watchfaces"]}>
+        <AppActionsContext.Provider
+          value={{ openSync, syncBusy: false, uploadBusy: false, manageBusy: false }}
+        >
+          <Watchfaces />
+        </AppActionsContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Watchfaces", () => {
+  it("lists each installed face with its version and flag bits", () => {
+    const markup = render(FACES);
+
+    expect(markup).toContain("3 installed faces");
+    expect(markup).toContain("Digital grid");
+    expect(markup).toContain("2.10.5");
+    expect(markup).toContain("face_b");
+    expect(markup).toContain("Street photo");
+    expect(markup).toContain("Factory");
+    expect(markup).toContain("Editable");
+    expect(markup).toContain("Photo");
+    expect(markup).toContain("Trial");
+    expect(markup).toContain("Active");
+    expect(markup).toContain("This screen changes nothing on the watch.");
+  });
+
+  it("shows no named flag when tag 05 carries only the unnamed bit", () => {
+    const markup = render([face({ name: "Unnamed bits", fileName: "face_d" })]);
+
+    expect(markup).toContain("Unnamed bits");
+    expect(markup).toContain("No named flag");
+    expect(markup).not.toContain("Factory</span>");
+  });
+
+  it("points at the opt-in watchfaces read when the snapshot is empty", () => {
+    const markup = render([]);
+
+    expect(markup).toContain("No watchfaces have been read");
+    expect(markup).toContain("Read the watchface area");
+    expect(markup).toContain("opt-in in the sync selection");
+  });
+});

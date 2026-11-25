@@ -1136,17 +1136,41 @@ fn watchfaces(cache: &AreaCache) -> CommandResult<Vec<WatchfaceInfo>> {
                     file_name.clone()
                 }
             });
-            let kind = match face.expanded_type.or(face.r#type) {
-                Some(2) => WatchfaceKind::Editable,
-                Some(3) => WatchfaceKind::Photo,
-                Some(4) => WatchfaceKind::Video,
-                Some(5) => WatchfaceKind::Trial,
-                _ => WatchfaceKind::Factory,
+            // Tag `05` is the type byte; tag `07` (`expandedType`) is a different field and
+            // must not be read as a family flag (`docs/data/watchfaces.md`).
+            let type_byte = face.r#type.unwrap_or(0);
+            let active = type_byte & 0x01 != 0;
+            let factory = type_byte & 0x02 != 0;
+            let editable = type_byte & 0x08 != 0;
+            let video = type_byte & 0x10 != 0;
+            let photo = type_byte & 0x20 != 0;
+            let trial = type_byte & 0x40 != 0;
+            let kaleidoscope = type_byte & 0x80 != 0;
+            let kind = if trial {
+                WatchfaceKind::Trial
+            } else if video {
+                WatchfaceKind::Video
+            } else if photo {
+                WatchfaceKind::Photo
+            } else if editable {
+                WatchfaceKind::Editable
+            } else if factory {
+                WatchfaceKind::Factory
+            } else {
+                WatchfaceKind::Other
             };
             WatchfaceInfo {
                 name,
                 file_name,
-                current: false,
+                current: active,
+                active,
+                version: face.version.unwrap_or_default(),
+                factory,
+                editable,
+                photo,
+                video,
+                trial,
+                kaleidoscope,
                 kind,
             }
         })
@@ -3002,6 +3026,65 @@ mod tests {
                 .map(|stress| stress.avg),
             Some(55)
         );
+    }
+
+    #[test]
+    fn watchface_flags_come_from_tag_05_not_expanded_type() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let document = json!({
+            "faces": [
+                {
+                    "fileName": "face_a",
+                    "version": "2.4.11",
+                    "type": 1u64 | 2 | 8 | 32,
+                    "expandedType": 0u64
+                },
+                {
+                    "fileName": "face_b",
+                    "version": "2.3.6",
+                    "type": 2u64,
+                    "expandedType": 5u64
+                },
+                {
+                    "fileName": "face_c",
+                    "version": "2.3.7",
+                    "type": 4u64,
+                    "expandedType": 0u64
+                }
+            ],
+            "names": {
+                "face_a": "Active face",
+                "face_b": "Factory face",
+                "face_c": "Other face"
+            }
+        });
+        cache.write("watchfaces", &document).expect("watchfaces");
+
+        let faces = watchfaces(&cache).expect("mapped faces");
+        assert_eq!(faces.len(), 3);
+
+        let active = &faces[0];
+        assert_eq!(active.name, "Active face");
+        assert_eq!(active.version, "2.4.11");
+        assert!(active.active && active.current);
+        assert!(active.factory && active.editable && active.photo);
+        assert!(!active.video && !active.trial && !active.kaleidoscope);
+        assert_eq!(active.kind, WatchfaceKind::Photo);
+
+        let factory = &faces[1];
+        assert_eq!(factory.file_name, "face_b");
+        assert!(factory.factory);
+        assert!(!factory.active && !factory.editable && !factory.photo);
+        assert_eq!(factory.kind, WatchfaceKind::Factory);
+        assert_eq!(
+            factory.version, "2.3.6",
+            "tag 07 = 5 is expandedType, not the trial family bit"
+        );
+
+        let other = &faces[2];
+        assert_eq!(other.kind, WatchfaceKind::Other);
+        assert!(!other.factory && !other.editable && !other.photo);
     }
 
     #[test]

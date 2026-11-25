@@ -108,6 +108,8 @@ pub struct YoutubePlaylistItem {
     pub in_library: bool,
     /// The entry can be downloaded (not a deleted, private or members-only video).
     pub available: bool,
+    /// A small public thumbnail on a YouTube image host, when the listing reported one.
+    pub image_url: Option<String>,
 }
 
 /// A public playlist, read with `yt-dlp --flat-playlist -J`.

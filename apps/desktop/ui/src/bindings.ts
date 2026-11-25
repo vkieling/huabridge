@@ -148,11 +148,11 @@ export const commands = {
 	 */
 	sleepNight: (date: string, options?: InvokeOptions) => __TAURI_INVOKE<SleepNight>("sleep_night", { date }, options),
 	/**
-	 *  The workouts in the cache, newest first.
+	 *  The workouts in the store, newest first.
 	 *
 	 *  # Errors
 	 *
-	 *  [`CommandError`] for a cache failure.
+	 *  [`CommandError`] for a cache or store failure.
 	 */
 	workouts: (options?: InvokeOptions) => __TAURI_INVOKE<WorkoutSummary[]>("workouts", undefined, options),
 	/**
@@ -1277,6 +1277,11 @@ export type ProviderItem = {
 	format: string | null,
 	/**  Publication instant as the provider wrote it. */
 	publishedAt: string | null,
+	/**
+	 *  Public cover-art URL for this row, when the listing carried a podcast UUID this app can
+	 *  validate. `None` means the row shows the source's tab icon instead.
+	 */
+	imageUrl: string | null,
 };
 
 /**  Account state and consent, never the token. */
@@ -1528,6 +1533,8 @@ export type SpotifyTrack = {
 	durationMismatch: boolean,
 	/**  The matched YouTube video is already in this app's local library. */
 	inLibrary: boolean,
+	/**  Spotify's cover art on a Spotify image host, when spotDL reported one. */
+	imageUrl: string | null,
 };
 
 /**
@@ -1730,30 +1737,54 @@ export type WatchSettingRow = {
 	hint?: string | null,
 };
 
-/**  One installed watchface. */
+/**
+ *  One installed watchface.
+ *
+ *  The flags come from tag `05` of the `27/02` reply (`docs/data/watchfaces.md`). Tag `07`
+ *  (`expandedType`) is a separate field and is not a family flag; earlier desktop builds read it
+ *  as one, which labelled most store faces as factory faces.
+ */
 export type WatchfaceInfo = {
 	/**  Display name, or the file name when the watch named it nothing. */
 	name: string,
 	/**  File name on the watch. */
 	fileName: string,
-	/**  Whether the watch flagged it as current; no read in this model reports that. */
+	/**  Legacy alias of [`Self::active`], kept for the existing Settings screen. */
 	current: boolean,
-	/**  Watchface family. */
+	/**  Tag `05` bit 0: this is the face the watch shows. */
+	active: boolean,
+	/**  Tag `04`: the face version string. */
+	version: string,
+	/**  Tag `05` bit 1. */
+	factory: boolean,
+	/**  Tag `05` bit 3. */
+	editable: boolean,
+	/**  Tag `05` bit 5. */
+	photo: boolean,
+	/**  Tag `05` bit 4. */
+	video: boolean,
+	/**  Tag `05` bit 6. */
+	trial: boolean,
+	/**  Tag `05` bit 7. */
+	kaleidoscope: boolean,
+	/**  The strongest named family flag, in [`WatchfaceKind`] order. */
 	kind: WatchfaceKind,
 };
 
 /**  Watchface family the screens print. */
 export type WatchfaceKind =
-/**  Shipped with the watch. */
+/**  Shipped with the watch (tag `05` bit 1). */
 "factory" |
-/**  Editable face. */
+/**  Editable face (tag `05` bit 3). */
 "editable" |
-/**  Photo face. */
+/**  Photo face (tag `05` bit 5). */
 "photo" |
-/**  Video face. */
+/**  Video face (tag `05` bit 4). */
 "video" |
-/**  Trial face. */
-"trial";
+/**  Trial face (tag `05` bit 6). */
+"trial" |
+/**  A face whose type byte has none of the named family bits (only bit 2, unnamed). */
+"other";
 
 /**
  *  The raw detail the frontend turns into `WorkoutDetail` (splits and zones are derived in
@@ -1997,6 +2028,8 @@ export type YoutubePlaylistItem = {
 	inLibrary: boolean,
 	/**  The entry can be downloaded (not a deleted, private or members-only video). */
 	available: boolean,
+	/**  A small public thumbnail on a YouTube image host, when the listing reported one. */
+	imageUrl: string | null,
 };
 
 /**

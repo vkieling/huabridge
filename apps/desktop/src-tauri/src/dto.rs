@@ -666,19 +666,25 @@ pub struct WorkoutDetailPayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WatchfaceKind {
-    /// Shipped with the watch.
+    /// Shipped with the watch (tag `05` bit 1).
     Factory,
-    /// Editable face.
+    /// Editable face (tag `05` bit 3).
     Editable,
-    /// Photo face.
+    /// Photo face (tag `05` bit 5).
     Photo,
-    /// Video face.
+    /// Video face (tag `05` bit 4).
     Video,
-    /// Trial face.
+    /// Trial face (tag `05` bit 6).
     Trial,
+    /// A face whose type byte has none of the named family bits (only bit 2, unnamed).
+    Other,
 }
 
 /// One installed watchface.
+///
+/// The flags come from tag `05` of the `27/02` reply (`docs/data/watchfaces.md`). Tag `07`
+/// (`expandedType`) is a separate field and is not a family flag; earlier desktop builds read it
+/// as one, which labelled most store faces as factory faces.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchfaceInfo {
@@ -686,9 +692,25 @@ pub struct WatchfaceInfo {
     pub name: String,
     /// File name on the watch.
     pub file_name: String,
-    /// Whether the watch flagged it as current; no read in this model reports that.
+    /// Legacy alias of [`Self::active`], kept for the existing Settings screen.
     pub current: bool,
-    /// Watchface family.
+    /// Tag `05` bit 0: this is the face the watch shows.
+    pub active: bool,
+    /// Tag `04`: the face version string.
+    pub version: String,
+    /// Tag `05` bit 1.
+    pub factory: bool,
+    /// Tag `05` bit 3.
+    pub editable: bool,
+    /// Tag `05` bit 5.
+    pub photo: bool,
+    /// Tag `05` bit 4.
+    pub video: bool,
+    /// Tag `05` bit 6.
+    pub trial: bool,
+    /// Tag `05` bit 7.
+    pub kaleidoscope: bool,
+    /// The strongest named family flag, in [`WatchfaceKind`] order.
     pub kind: WatchfaceKind,
 }
 

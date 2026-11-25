@@ -95,6 +95,8 @@ pub struct TrackMetadata {
     pub artist: String,
     /// Duration in seconds, when known.
     pub duration_seconds: Option<u32>,
+    /// A small public thumbnail on a YouTube image host, when the document carried one.
+    pub image_url: Option<String>,
 }
 
 /// Timeouts and stdout caps. Production uses [`Limits::default`]; tests shrink them.
@@ -249,6 +251,7 @@ async fn resolve_video_with(
             estimated_bytes,
             in_library: false,
             available: true,
+            image_url: metadata.image_url,
         }],
         unavailable_count: 0,
     })
@@ -646,6 +649,7 @@ fn parse_metadata(bytes: &[u8]) -> Result<TrackMetadata, YoutubeError> {
             .or_else(|| text_field(object, "channel"))
             .unwrap_or_else(|| "Unknown artist".to_owned()),
         duration_seconds: duration_seconds(&value),
+        image_url: thumbnail_url(object),
     })
 }
 
@@ -718,6 +722,7 @@ fn parse_playlist(bytes: &[u8], reference: &PlaylistRef) -> Result<YoutubePlayli
                 .map(|seconds| u64::from(seconds).saturating_mul(ESTIMATED_BYTES_PER_SECOND)),
             in_library: false,
             available: !unavailable,
+            image_url: thumbnail_url(entry),
         });
     }
 
@@ -764,6 +769,71 @@ fn duration_of(value: Option<&Value>) -> Option<u32> {
         .and_then(Value::as_u64)
         .filter(|seconds| *seconds > 0)
         .map(|seconds| u32::try_from(seconds).unwrap_or(u32::MAX))
+}
+
+/// The smallest thumbnail worth showing at a 40 px row; anything smaller looks blurry.
+const THUMBNAIL_MIN_PIXELS: u64 = 64;
+
+/// A listing entry's thumbnail: the smallest `thumbnails[]` entry at least
+/// [`THUMBNAIL_MIN_PIXELS`] wide (or tall), then the single `thumbnail` string.
+///
+/// Only an `https` URL on a `*.ytimg.com` host is accepted, so a feed cannot make the webview
+/// request another host. A missing or refused URL is `None` and the row keeps the tab icon.
+fn thumbnail_url(object: &Map<String, Value>) -> Option<String> {
+    let mut best: Option<(u64, String)> = None;
+    if let Some(thumbnails) = object.get("thumbnails").and_then(Value::as_array) {
+        for thumbnail in thumbnails {
+            let Some(thumbnail) = thumbnail.as_object() else {
+                continue;
+            };
+            let Some(url) = thumbnail
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|url| is_youtube_image_url(url))
+            else {
+                continue;
+            };
+            let width = thumbnail.get("width").and_then(Value::as_u64).unwrap_or(0);
+            let height = thumbnail.get("height").and_then(Value::as_u64).unwrap_or(0);
+            let size = width.max(height);
+            if size < THUMBNAIL_MIN_PIXELS {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(best_size, _)| size < *best_size) {
+                best = Some((size, url.to_owned()));
+            }
+        }
+    }
+    if let Some((_, url)) = best {
+        return Some(url);
+    }
+    object
+        .get("thumbnail")
+        .and_then(Value::as_str)
+        .filter(|url| is_youtube_image_url(url))
+        .map(str::to_owned)
+}
+
+/// `https://` on `i.ytimg.com` or any `*.ytimg.com` host.
+fn is_youtube_image_url(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    // The authority ends at the first path, query or fragment. Userinfo is dropped first, so
+    // `https://i.ytimg.com@evil.example/` cannot pass as a YouTube host.
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .rsplit('@')
+        .next()
+        .unwrap_or_default();
+    let host = authority.split(':').next().unwrap_or_default();
+    let host = host.to_ascii_lowercase();
+    host == "i.ytimg.com" || host.ends_with(".ytimg.com")
 }
 
 fn valid_playlist_id(value: &str) -> bool {
@@ -1265,6 +1335,17 @@ mod tests {
         assert_eq!(playlist.items[0].estimated_bytes, Some(214 * 16_000));
         assert!(playlist.items[0].available);
         assert!(!playlist.items[0].in_library);
+        assert_eq!(
+            playlist.items[0].image_url.as_deref(),
+            Some("https://i.ytimg.com/vi/demoTrack01/default.jpg"),
+            "the smallest thumbnail at or above 64 px"
+        );
+        assert_eq!(
+            playlist.items[1].image_url.as_deref(),
+            Some("https://i.ytimg.com/vi/demoTrack02/mqdefault.jpg"),
+            "the single thumbnail string is the fallback"
+        );
+        assert_eq!(playlist.items[2].image_url, None);
     }
 
     #[tokio::test]
@@ -1302,6 +1383,23 @@ mod tests {
         assert_eq!(playlist.items[3].duration_seconds, None);
         assert_eq!(playlist.items[3].estimated_bytes, None);
         assert_eq!(playlist.items[2].duration_seconds, None);
+        assert_eq!(
+            playlist.items[0].image_url.as_deref(),
+            Some("https://i.ytimg.com/vi/demoTrack01/default.jpg")
+        );
+        assert_eq!(
+            playlist.items[1].image_url, None,
+            "an http thumbnail is refused"
+        );
+        assert_eq!(
+            playlist.items[2].image_url, None,
+            "a look-alike host is refused"
+        );
+        assert_eq!(
+            playlist.items[3].image_url.as_deref(),
+            Some("https://i9.ytimg.com/vi/demoNoMeta1/default.jpg"),
+            "another *.ytimg.com host is accepted"
+        );
     }
 
     #[tokio::test]
@@ -1481,6 +1579,10 @@ mod tests {
         assert_eq!(item.estimated_bytes, Some(187 * 16_000));
         assert!(item.available);
         assert!(!item.in_library);
+        assert_eq!(
+            item.image_url.as_deref(),
+            Some("https://i.ytimg.com/vi/demoTrack02/default.jpg")
+        );
 
         let arguments = recorded_arguments(cache.path());
         assert!(
@@ -1781,6 +1883,50 @@ mod tests {
         assert_eq!(parse_progress_line("[download] Destination: example"), None);
         assert_eq!(parse_progress_line("download:abc/1"), None);
         assert_eq!(parse_progress_line("download:12"), None);
+    }
+
+    #[test]
+    fn thumbnails_pick_the_smallest_usable_ytimg_url() {
+        let object = |value: serde_json::Value| value.as_object().expect("object").clone();
+        assert_eq!(
+            thumbnail_url(&object(serde_json::json!({
+                "thumbnails": [
+                    { "url": "https://i.ytimg.com/vi/x/too-small.jpg", "width": 48, "height": 48 },
+                    { "url": "https://i.ytimg.com/vi/x/default.jpg", "width": 120, "height": 90 },
+                    { "url": "https://i.ytimg.com/vi/x/hqdefault.jpg", "width": 480, "height": 360 }
+                ]
+            })))
+            .as_deref(),
+            Some("https://i.ytimg.com/vi/x/default.jpg")
+        );
+        assert_eq!(
+            thumbnail_url(&object(serde_json::json!({
+                "thumbnails": [
+                    { "url": "https://i.ytimg.com/vi/x/too-small.jpg", "width": 48, "height": 48 }
+                ]
+            }))),
+            None,
+            "nothing at or above 64 px is left"
+        );
+        assert_eq!(
+            thumbnail_url(&object(serde_json::json!({
+                "thumbnail": "https://i.ytimg.com/vi/x/mqdefault.jpg"
+            })))
+            .as_deref(),
+            Some("https://i.ytimg.com/vi/x/mqdefault.jpg")
+        );
+        for url in [
+            "http://i.ytimg.com/vi/x/default.jpg",
+            "https://i.ytimg.com.evil.example/vi/x/default.jpg",
+            "https://i.ytimg.com@evil.example/vi/x/default.jpg",
+            "https://evil.example/vi/x/default.jpg",
+            "",
+        ] {
+            assert!(!is_youtube_image_url(url), "refused: {url}");
+        }
+        assert!(is_youtube_image_url(
+            "https://i9.ytimg.com/vi/x/default.jpg"
+        ));
     }
 
     #[test]

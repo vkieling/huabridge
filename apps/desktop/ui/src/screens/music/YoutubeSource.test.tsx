@@ -118,6 +118,7 @@ function item(overrides: Partial<YoutubePlaylistItem>): YoutubePlaylistItem {
     estimatedBytes: 3_424_000,
     inLibrary: false,
     available: true,
+    imageUrl: null,
     ...overrides,
   };
 }
@@ -505,6 +506,35 @@ describe("YouTube playlist preview", () => {
     expect(markup).toContain("Download 1 to this Mac");
     expect(markup).toContain("send them to the watch from Transfers");
     expect(markup).not.toContain("disabled=\"\">Download 1 to this Mac");
+  });
+
+  it("renders a validated thumbnail and falls back to the YouTube icon", () => {
+    const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
+    const markup = renderToStaticMarkup(
+      <PlaylistPreview
+        playlist={{
+          ...PLAYLIST,
+          items: [
+            item({ videoId: "demoCover1", imageUrl: cover }),
+            item({ videoId: "demoCover2", imageUrl: null }),
+          ],
+        }}
+        kind="playlist"
+        library={LIBRARY}
+        selectedIds={[]}
+        onToggle={() => {}}
+        onToggleAll={() => {}}
+        onDownload={() => {}}
+        downloadRunning={false}
+        downloadBlockedReason={null}
+      />,
+    );
+
+    expect(markup).toContain(`src="${cover}"`);
+    expect(markup).toContain('loading="lazy"');
+    expect(markup.toLowerCase()).toContain('referrerpolicy="no-referrer"');
+    expect(markup).toContain('alt=""');
+    expect(markup).toContain('data-icon="youtube"');
   });
 
   it("marks a mix and says it changes on every read", () => {

@@ -100,6 +100,8 @@ pub struct SavedSong {
     pub album: Option<String>,
     /// The validated YouTube video id of the match, when the match was on a YouTube host.
     pub match_video_id: Option<String>,
+    /// Spotify's cover art URL, only when it is `https` on a Spotify image host.
+    pub cover_url: Option<String>,
 }
 
 /// The parsed save file.
@@ -339,6 +341,7 @@ fn parse_save_file(bytes: &[u8]) -> Result<SavedCollection, SpotifyError> {
                 .get("download_url")
                 .and_then(Value::as_str)
                 .and_then(youtube_match_id),
+            cover_url: text_field(entry, "cover_url").and_then(|url| spotify_image_url(&url)),
         });
     }
 
@@ -380,6 +383,38 @@ pub fn youtube_match_id(url: &str) -> Option<String> {
     youtube_url::validate_video_id(candidate)
         .ok()
         .map(str::to_owned)
+}
+
+/// A Spotify cover-art URL, only when it is `https` on a Spotify image host.
+///
+/// spotDL's `cover_url` is the album's largest image (`i.scdn.co/image/<hash>`); playlist mosaics
+/// come from `mosaic.scdn.co`, and the image CDN also serves `*.spotifycdn.com`. Any other host is
+/// refused, so the webview never requests an arbitrary URL from a save file.
+#[must_use]
+pub fn spotify_image_url(value: &str) -> Option<String> {
+    let (scheme, rest) = value.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .rsplit('@')
+        .next()
+        .unwrap_or_default();
+    let host = authority.split(':').next().unwrap_or_default();
+    let host = host.to_ascii_lowercase();
+    let allowed = host == "i.scdn.co"
+        || host == "mosaic.scdn.co"
+        || host.ends_with(".scdn.co")
+        || host.ends_with(".spotifycdn.com");
+    if !allowed {
+        return None;
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or_default();
+    let (_, tail) = path.split_once('/')?;
+    (!tail.trim().is_empty()).then(|| value.to_owned())
 }
 
 fn text_field(entry: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
@@ -761,6 +796,14 @@ mod tests {
         assert_eq!(first.duration_seconds, Some(214));
         assert_eq!(first.album.as_deref(), Some("Example Album"));
         assert_eq!(first.match_video_id.as_deref(), Some("demoTrack01"));
+        assert_eq!(
+            first.cover_url.as_deref(),
+            Some("https://i.scdn.co/image/example0000000000000000000000000000000001")
+        );
+        assert_eq!(
+            collection.songs[1].cover_url.as_deref(),
+            Some("https://mosaic.scdn.co/640/example0000000000000000000000000000000002")
+        );
         // The duration-mismatch row still has a match.
         assert_eq!(
             collection.songs[1].match_video_id.as_deref(),
@@ -889,6 +932,27 @@ mod tests {
             "",
         ] {
             assert!(youtube_match_id(url).is_none(), "refused: {url}");
+        }
+    }
+
+    #[test]
+    fn spotify_cover_art_must_be_https_on_a_spotify_image_host() {
+        for url in [
+            "https://i.scdn.co/image/example0000000000000000000000000000000001",
+            "https://mosaic.scdn.co/640/example0000000000000000000000000000000002",
+            "https://image-cdn-ak.spotifycdn.com/image/example",
+        ] {
+            assert_eq!(spotify_image_url(url).as_deref(), Some(url), "{url}");
+        }
+        for url in [
+            "http://i.scdn.co/image/example",
+            "https://images.example.com/cover.jpg",
+            "https://i.scdn.co.evil.example/image/example",
+            "https://i.scdn.co@evil.example/image/example",
+            "https://i.scdn.co/",
+            "",
+        ] {
+            assert!(spotify_image_url(url).is_none(), "refused: {url}");
         }
     }
 

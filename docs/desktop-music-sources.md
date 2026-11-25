@@ -287,8 +287,10 @@ become spaces, and the stem is capped at 120 characters.
 | `provider_new_releases(provider)` / `provider_up_next(provider)` | The two mixed episode lists. |
 | `upload_provider_episode(request)` | Downloads one enclosure, validates it, and runs the ordinary watch upload. |
 
-`ProviderItem` is `{id, title, artist, url, durationSeconds, sizeBytes, format, publishedAt}`.
-`url` is public feed data, used only for the download and never shown or logged.
+`ProviderItem` is `{id, title, artist, url, durationSeconds, sizeBytes, format, publishedAt, imageUrl}`.
+`url` is public feed data, used only for the download and never shown or logged. `imageUrl` is a
+validated public cover URL on the provider's image host, or `null`; the UI renders it at 40 px and
+falls back to the source's tab icon.
 
 ### Tab lifecycle and refresh
 

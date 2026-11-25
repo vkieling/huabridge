@@ -249,6 +249,7 @@ runner validates the video id again with `youtube::url::validate_video_id`.
    | `album_name` | `album` | `null` |
    | `list_name` | the collection `title` | `null` |
    | `download_url` | the YouTube match | `null` = no match |
+   | `cover_url` | `imageUrl` | `null`; only `https` on `i.scdn.co`, `*.scdn.co` or `*.spotifycdn.com` |
 
 5. Duplicate `song_id`s collapse to the first row; the list is capped at 500 songs.
 6. For every distinct matched video id, run `yt-dlp --ignore-config --no-exec --no-plugin-dirs
@@ -323,7 +324,7 @@ SpotifyTrack = {
   spotifyId: string, title: string, artists: string[], durationSeconds: number | null,
   album: string | null,
   match: { videoId: string, title: string | null, durationSeconds: number | null } | null,
-  durationMismatch: boolean, inLibrary: boolean,
+  durationMismatch: boolean, inLibrary: boolean, imageUrl: string | null,
 }
 
 SpotifyDownloadRequest = {
