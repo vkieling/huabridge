@@ -23,7 +23,7 @@ use tokio::sync::oneshot;
 use crate::cache::{AreaCache, CACHE_DIRECTORY};
 use crate::demo::{DEMO_DEVICE_NAME, DEMO_MODEL, DemoWorkspace};
 use crate::dto::{
-    AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus,
+    AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus, DeviceModel,
     LastSyncOutcome, LastSyncStatus, PairingStatus, StartupPhase, StartupStatus, SyncRun,
     TraceDirection, TraceEvent,
 };
@@ -187,6 +187,8 @@ struct Inner {
     /// Incremented whenever the selected watch changes, so a late startup result cannot land on a
     /// newer selection.
     selection_generation: u64,
+    /// Model facts for the selected watch, copied into every link snapshot.
+    model: Option<DeviceModel>,
 }
 
 impl AppState {
@@ -224,6 +226,7 @@ impl AppState {
                     startup: StartupState::disabled(),
                     startup_store: None,
                     selection_generation: 0,
+                    model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
                 }),
             })
         } else {
@@ -275,6 +278,7 @@ impl AppState {
                     charging: false,
                     pairing: PairingStatus::Unpaired,
                     last_sync: None,
+                    model: None,
                 },
                 pairing: PairingStatus::Unpaired,
                 last_sync: None,
@@ -286,6 +290,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store,
                 selection_generation: 0,
+                model: None,
             }),
         };
         state.restore_startup_watch();
@@ -321,6 +326,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store: None,
                 selection_generation: 0,
+                model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
             }),
         })
     }
@@ -353,6 +359,7 @@ impl AppState {
                     charging: false,
                     pairing: PairingStatus::Unpaired,
                     last_sync: None,
+                    model: None,
                 },
                 pairing: PairingStatus::Unpaired,
                 last_sync: None,
@@ -364,6 +371,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store: Some(StartupStore::at(directory.join("startup.json"))),
                 selection_generation: 0,
+                model: None,
             }),
         };
         state.restore_startup_watch();
@@ -456,11 +464,13 @@ impl AppState {
                 charging: false,
                 pairing: PairingStatus::Unpaired,
                 last_sync: None,
+                model: None,
             };
             inner.pairing = PairingStatus::Unpaired;
             inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
+            inner.model = None;
             inner.startup = StartupState::disabled();
             inner.selection_generation = inner.selection_generation.wrapping_add(1);
             drop(inner);
@@ -857,6 +867,14 @@ impl AppState {
         };
         let last_sync = self.cached_last_sync(address);
         let name = identity.text;
+        // Demo is the simulator's verified Fit 4; a live watch resolves through the same truthful
+        // table `profile_for` uses, so the shell can name the model and explain disabled writes.
+        let profile = if demo {
+            DeviceProfile::watch_fit_4()
+        } else {
+            self.profile_for(address, &name)
+        };
+        let model = DeviceModel::from(&profile);
         let mut inner = self.lock();
         inner.selection_generation = inner.selection_generation.wrapping_add(1);
         inner.device_address = address.to_owned();
@@ -865,6 +883,7 @@ impl AppState {
         inner.last_sync = last_sync.clone();
         inner.battery = None;
         inner.charging = false;
+        inner.model = Some(model.clone());
         inner.connection = ConnectionSnapshot {
             phase: ConnectionPhase::Disconnected,
             device_id: Some(address.to_owned()),
@@ -875,6 +894,7 @@ impl AppState {
             charging: false,
             pairing,
             last_sync,
+            model: Some(model),
         };
     }
 
@@ -940,6 +960,7 @@ impl AppState {
             charging: false,
             pairing: PairingStatus::Unpaired,
             last_sync: None,
+            model: None,
         });
     }
 
@@ -1195,6 +1216,7 @@ impl AppState {
         }
         snapshot.pairing = inner.pairing;
         snapshot.last_sync = inner.last_sync.clone();
+        snapshot.model = inner.model.clone();
         inner.device_name = name;
         inner.connection = snapshot;
     }
@@ -1381,6 +1403,7 @@ impl AppState {
             charging: false,
             pairing: PairingStatus::Paired,
             last_sync: None,
+            model: None,
         });
         self.record_authenticated_watch(device_id, device_name, &time::now_iso());
     }
@@ -1858,6 +1881,7 @@ fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
         charging: false,
         pairing: PairingStatus::Paired,
         last_sync: None,
+        model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
     }
 }
 
@@ -1969,6 +1993,7 @@ mod tests {
             charging: false,
             pairing: PairingStatus::Unpaired,
             last_sync: None,
+            model: None,
         }
     }
 

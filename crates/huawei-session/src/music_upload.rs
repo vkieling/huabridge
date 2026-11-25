@@ -49,6 +49,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use huawei_devices::profile::DeviceProfile;
 use huawei_devices::quirks::Quirks;
 use huawei_proto::codec::music::MusicRead;
 use huawei_proto::codec::music_upload::{self, CHUNK_HEADER_LEN, SUCCESS, UploadParams};
@@ -416,6 +417,20 @@ impl UploadOptions {
             max_connections: 1,
             stall_before_first_chunk: None,
             metadata_wait: None,
+        }
+    }
+
+    /// The live defaults adjusted for the model's documented connection limit.
+    ///
+    /// The Fit 4 profile carries no limit (its historical ~26 s cut was the missing `1a/05`
+    /// account submission), so this is exactly [`UploadOptions::new`] for it. A model whose
+    /// profile says the watch ends a connection after a known time gets that as the per-connection
+    /// budget, so the host stops asking for chunks before the watch cuts the link.
+    #[must_use]
+    pub fn for_profile(profile: &DeviceProfile) -> Self {
+        Self {
+            session_budget: profile.connection_time_limit,
+            ..Self::new()
         }
     }
 
@@ -1909,6 +1924,20 @@ pub const fn chunk_header_len() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_pacing_comes_from_the_profile_and_the_fit4_has_no_limit() {
+        let fit4 = UploadOptions::for_profile(&DeviceProfile::watch_fit_4());
+        assert_eq!(fit4.session_budget, None);
+        assert_eq!(fit4.max_connections, UploadOptions::new().max_connections);
+
+        let mut limited = DeviceProfile::unverified("a model with a limit");
+        limited.connection_time_limit = Some(Duration::from_secs(20));
+        assert_eq!(
+            UploadOptions::for_profile(&limited).session_budget,
+            Some(Duration::from_secs(20))
+        );
+    }
 
     #[test]
     fn the_fit4_answers_a_metadata_request_under_its_stored_name() {

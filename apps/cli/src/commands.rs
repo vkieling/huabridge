@@ -607,10 +607,10 @@ pub async fn music_upload(
         size.saturating_add(1023) / 1024
     );
     let started = std::time::Instant::now();
-    // With the account submitted on every connection a full song fits one connection
-    // (`docs/data/fit4-observed.md` quirk 8). The watch still restarts an upload on a reconnect,
-    // so one connection stays the live default and the watch decides when it ends.
-    let options = UploadOptions::new();
+    // With the account submitted on every connection a full song fits one connection for the Fit
+    // 4 (`docs/data/fit4-observed.md` quirk 8). A model whose profile documents a connection limit
+    // gets it as the per-connection budget; the watch still decides when the upload ends.
+    let options = UploadOptions::for_profile(&profile);
     let first = backend
         .open_upload(&resolved.account, &profile)
         .await

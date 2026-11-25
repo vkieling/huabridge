@@ -66,6 +66,21 @@ on the development Watch Fit 4, see the connection-flow document).
 - **Every other model** — `Unknown`, which is accurate: the mode is negotiated per connection
   from LinkParams' device support type (4 → HiChain 3, 2/8 → HiChain Lite, 0/1/3 → HiChain).
 
+## Transaction encryption and the other profile fields
+
+`transactions_encrypted` comes from each coordinator's `isTransactionCrypted()`: the base
+`HuaweiCoordinator` returns `true`, and eight registry rows override it to `false`
+(`HonorMagicWatch2`, `HonorWatch4`, `HonorWatch5`, `HonorWatch5Pro`, `HonorWatch6`,
+`HonorWatchGS3`, `HonorWatchGSPro`, `HuaweiTalkBandB6`). Two more overrides
+(`HuaweiTalkBandB7`, `HuaweiBandA2`) have no registry row yet, and `HuaweiFreebudsCoordinator` is a
+headphone and deliberately absent. A plaintext model still authenticates and keeps the session
+key; only the post-auth envelope is skipped (`docs/architecture.md`, "Behaviour carried by the
+profile").
+
+`upload_rate_hint` and `connection_time_limit` are `None` for every row except the verified Fit 4's
+measured rate; `watchface_screen` is an optional expectation only and the live value comes from
+`27/01`.
+
 ## Quirks and verification
 
 Only the **Watch Fit 4** is `verified: true` and carries quirks (all twelve documented in the two

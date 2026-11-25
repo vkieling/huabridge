@@ -152,6 +152,62 @@ pub struct LastSyncStatus {
     pub unreachable: bool,
 }
 
+/// The model facts the shell and the music planner use.
+///
+/// Built from the resolved [`huawei_devices::DeviceProfile`]; `None` fields are honest gaps, not
+/// Fit 4 defaults. The shell uses `verified` to explain why watch writes are disabled and the
+/// brand scope to name the connected model instead of assuming a Fit 4.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceModel {
+    /// Registry id, or `unverified` for an unknown model.
+    pub id: String,
+    /// Marketing name, or the advertised name for an unknown model.
+    pub display_name: String,
+    /// True only when real hardware confirmed this model's profile.
+    pub verified: bool,
+    /// Whether post-authentication payloads use the transaction envelope.
+    pub transactions_encrypted: bool,
+    /// Measured music transfer rate, when the model has one.
+    pub upload_rate_bytes_per_second: Option<u32>,
+    /// Documented per-connection limit, when the model has one.
+    pub connection_time_limit_seconds: Option<u32>,
+    /// Expected watchface screen, when a source documents it; the live value is `27/01`.
+    pub watchface_screen: Option<DeviceScreen>,
+}
+
+/// The expected watchface screen a profile documents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceScreen {
+    /// Screen width in pixels.
+    pub width: u16,
+    /// Screen height in pixels.
+    pub height: u16,
+    /// The `HWHD` code for `height*width`, when the documented table has one.
+    pub hw_hd_code: Option<String>,
+}
+
+impl From<&huawei_devices::DeviceProfile> for DeviceModel {
+    fn from(profile: &huawei_devices::DeviceProfile) -> Self {
+        Self {
+            id: profile.id.clone(),
+            display_name: profile.display_name.clone(),
+            verified: profile.verified,
+            transactions_encrypted: profile.transactions_encrypted,
+            upload_rate_bytes_per_second: profile.upload_rate_hint,
+            connection_time_limit_seconds: profile
+                .connection_time_limit
+                .map(|limit| u32::try_from(limit.as_secs()).unwrap_or(u32::MAX)),
+            watchface_screen: profile.watchface_screen.map(|screen| DeviceScreen {
+                width: screen.width,
+                height: screen.height,
+                hw_hd_code: screen.hw_hd_code().map(str::to_owned),
+            }),
+        }
+    }
+}
+
 /// One snapshot of the link. Also the `connection-change` event payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +231,8 @@ pub struct ConnectionSnapshot {
     pub pairing: PairingStatus,
     /// Last finished sync, when the store has one. A closed link does not erase it.
     pub last_sync: Option<LastSyncStatus>,
+    /// Resolved model facts, or `None` before a watch was chosen.
+    pub model: Option<DeviceModel>,
 }
 
 /// One watch the system knows.

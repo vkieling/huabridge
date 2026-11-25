@@ -699,6 +699,9 @@ async fn perform_music_upload(
         Arc::new(AppObserver { app: app.clone() }),
     );
     trace.event("music", "upload session requested");
+    // Profile-driven pacing: the verified Fit 4 has no limit, so this is the old live behaviour;
+    // a model whose profile documents a connection limit gets it as the per-connection budget.
+    let options = huawei_session::music_upload::UploadOptions::for_profile(&setup.profile);
     let mut opener = WatchOpener::new(setup);
     let session = match opener.open_upload().await {
         Ok(session) => session,
@@ -718,9 +721,6 @@ async fn perform_music_upload(
         title: title.clone(),
         artist: artist.clone(),
     };
-    // The Fit 4 starts an upload over on every reconnect, so an upload is one connection with no
-    // host-imposed budget; the watch decides when it ends (`docs/data/music-upload.md`).
-    let options = huawei_session::music_upload::UploadOptions::new();
     let max_connections = options.max_connections;
     let mut progress = |event: huawei_session::music_upload::UploadProgress| {
         let transfer = event.transfer();

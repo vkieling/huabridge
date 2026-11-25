@@ -1,8 +1,60 @@
 //! Device profile record used by discovery, authentication and capability gating.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::quirks::Quirks;
+
+/// A model's expected watchface screen, when a source states it.
+///
+/// The live value always comes from the watch's own `27/01` reply
+/// (`docs/data/watchfaces.md`); this is only an optional expectation a front end may compare
+/// against. It is never a substitute for the reply, and an unverified model keeps `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenResolution {
+    /// Screen width in pixels (`27/01` tag `02`).
+    pub width: u16,
+    /// Screen height in pixels (`27/01` tag `03`).
+    pub height: u16,
+}
+
+impl ScreenResolution {
+    /// The `height*width` string Gadgetbridge's resolution table keys on.
+    #[must_use]
+    pub fn resolution_key(&self) -> String {
+        format!("{}*{}", self.height, self.width)
+    }
+
+    /// The `HWHD` code for this resolution, from `docs/data/watchfaces.md`'s table.
+    ///
+    /// The table is a fixed, documented mapping; a resolution outside it has no code.
+    #[must_use]
+    pub fn hw_hd_code(&self) -> Option<&'static str> {
+        const CODES: &[(&str, &str)] = &[
+            ("390*390", "HWHD01"),
+            ("454*454", "HWHD02"),
+            ("240*120", "HWHD03"),
+            ("160*80", "HWHD04"),
+            ("460*188", "HWHD05"),
+            ("456*280", "HWHD06"),
+            ("368*194", "HWHD07"),
+            ("320*320", "HWHD08"),
+            ("466*466", "HWHD09"),
+            ("360*320", "HWHD10"),
+            ("480*336", "HWHD11"),
+            ("240*240", "HWHD12"),
+            ("480*408", "HWHD13"),
+            ("482*286", "HWHD14"),
+        ];
+        let key = self.resolution_key();
+        CODES
+            .iter()
+            .find(|(resolution, _)| *resolution == key)
+            .map(|(_, code)| *code)
+    }
+}
 
 /// How a model is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +105,36 @@ pub struct DeviceProfile {
     pub quirks: Quirks,
     /// True when real hardware confirmed the profile end to end.
     pub verified: bool,
+
+    // --- Protocol behaviour that Gadgetbridge keys off the coordinator, not LinkParams ----------
+    /// Whether post-authentication request payloads use the transaction envelope
+    /// (`7c`/`7d`/`7e`).
+    ///
+    /// Source: `HuaweiCoordinator.isTransactionCrypted()` defaults to `true`; the coordinators that
+    /// override it return `false` (see the registry rows). Gadgetbridge applies it to every
+    /// encrypted packet (`HuaweiPacket.serialize`/`attemptDecrypt`) once the secret key exists.
+    /// `Quirks::device_reads_must_be_encrypted` still forces the sealed envelope for `01/07` and
+    /// `01/08` on a model that advertises it.
+    pub transactions_encrypted: bool,
+    /// Planning rate for the music upload, in bytes per second, when a live run measured one.
+    ///
+    /// Source: the Fit 4's 71.0 KiB/s observed in desktop upload progress
+    /// (`docs/data/music-upload.md`); the UI rounds it down. `None` means the model has no
+    /// measured rate and the UI must say its estimate is generic.
+    pub upload_rate_hint: Option<u32>,
+    /// How long one connection may stay open before the watch ends it, when the model documents
+    /// such a limit.
+    ///
+    /// The Fit 4's historical ~26 s cut was the missing `1a/05` account submission and is fixed
+    /// by submitting the account on every connection (`docs/data/music-upload.md`, "Resolved
+    /// 2026-11-23"), so the verified Fit 4 carries `None`. A future model whose limit is real
+    /// carries `Some`; the session uses it as a per-connection upload budget.
+    pub connection_time_limit: Option<Duration>,
+    /// The watchface resolution a source documents for this model, when it does.
+    ///
+    /// The live value comes from `27/01` (`docs/data/watchfaces.md`); this is an optional
+    /// expectation, not an assumption. See [`ScreenResolution`].
+    pub watchface_screen: Option<ScreenResolution>,
 }
 
 impl DeviceProfile {
@@ -80,6 +162,15 @@ impl DeviceProfile {
             auth_hint: AuthHint::HiChainClassic,
             quirks: Quirks::WATCH_FIT_4,
             verified: true,
+            transactions_encrypted: true,
+            // 71.0 KiB/s observed live, rounded down.
+            upload_rate_hint: Some(70 * 1024),
+            // The ~26 s cut was the missing `1a/05` submission; every connection sends it now.
+            connection_time_limit: None,
+            watchface_screen: Some(ScreenResolution {
+                width: 408,
+                height: 480,
+            }),
         }
     }
 
@@ -114,6 +205,11 @@ impl DeviceProfile {
             auth_hint: AuthHint::Unknown,
             quirks: Quirks::NONE,
             verified: false,
+            // Gadgetbridge's default until a trace shows the model does not use the envelope.
+            transactions_encrypted: true,
+            upload_rate_hint: None,
+            connection_time_limit: None,
+            watchface_screen: None,
         }
     }
 }
@@ -131,6 +227,41 @@ mod tests {
         assert_eq!(profile.transport, TransportKind::Classic);
         assert_eq!(profile.auth_hint, AuthHint::HiChainClassic);
         assert!(profile.verified);
+        assert!(profile.transactions_encrypted);
+        assert_eq!(profile.upload_rate_hint, Some(70 * 1024));
+        assert_eq!(profile.connection_time_limit, None);
+        assert_eq!(
+            profile.watchface_screen,
+            Some(ScreenResolution {
+                width: 408,
+                height: 480
+            })
+        );
+    }
+
+    #[test]
+    fn the_fit4_screen_is_the_documented_hwhd13_resolution() {
+        let screen = DeviceProfile::watch_fit_4()
+            .watchface_screen
+            .expect("Fit 4 screen");
+        assert_eq!(screen.resolution_key(), "480*408");
+        assert_eq!(screen.hw_hd_code(), Some("HWHD13"));
+        assert_eq!(
+            ScreenResolution {
+                width: 466,
+                height: 466
+            }
+            .hw_hd_code(),
+            Some("HWHD09")
+        );
+        assert_eq!(
+            ScreenResolution {
+                width: 409,
+                height: 480
+            }
+            .hw_hd_code(),
+            None
+        );
     }
 
     #[test]

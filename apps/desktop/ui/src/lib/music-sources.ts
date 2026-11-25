@@ -36,27 +36,54 @@ export interface ProviderItem {
 }
 
 /**
- * Planning rate for the Fit 4, rounded down from the 71.0 KiB/s seen in live desktop progress
- * after the helper stopped polling. It estimates data transfer only, not connection setup.
+ * The verified Fit 4's planning rate, rounded down from the 71.0 KiB/s seen in live desktop
+ * progress after the helper stopped polling. It is only the fallback: a connected watch's
+ * `connection.model.uploadRateBytesPerSecond` is the value estimates use, and a model without a
+ * measured rate falls back here only so a demo/offline screen can still show a number.
  */
 export const MUSIC_UPLOAD_BYTES_PER_SECOND = 70 * 1024;
 
 /**
- * Estimated transfer seconds at the supplied or default rate.
+ * The connected model's transfer rate, or `null` when it has no measured rate.
+ *
+ * Set once per link change by the shell from the device/connection DTO. It is module state because
+ * providers and dialogs estimate before they have a link snapshot of their own, and every caller
+ * goes through `estimateTransferSeconds`.
+ */
+let connectedUploadRate: number | null = null;
+
+/** Records the connected model's rate; `null` means the model has none. */
+export function setMusicUploadRate(bytesPerSecond: number | null | undefined): void {
+  connectedUploadRate =
+    typeof bytesPerSecond === "number" &&
+    Number.isFinite(bytesPerSecond) &&
+    bytesPerSecond > 0
+      ? bytesPerSecond
+      : null;
+}
+
+/** True when the connected model supplied the rate, so copy can name it instead of a fallback. */
+export function musicUploadRateIsModel(): boolean {
+  return connectedUploadRate !== null;
+}
+
+/** The rate an estimate should use: explicit, then the connected model, then the Fit 4 fallback. */
+export function musicUploadRate(bytesPerSecond?: number | null): number {
+  if (typeof bytesPerSecond === "number" && Number.isFinite(bytesPerSecond) && bytesPerSecond > 0) {
+    return bytesPerSecond;
+  }
+  return connectedUploadRate ?? MUSIC_UPLOAD_BYTES_PER_SECOND;
+}
+
+/**
+ * Estimated transfer seconds at the supplied, connected or default rate.
  *
  * A positive file always predicts at least one second, and an empty or invalid size predicts none.
  * Fractional seconds are rounded up.
  */
-export function estimateTransferSeconds(
-  bytes: number,
-  bytesPerSecond: number = MUSIC_UPLOAD_BYTES_PER_SECOND,
-): number {
+export function estimateTransferSeconds(bytes: number, bytesPerSecond?: number): number {
   if (!Number.isFinite(bytes) || bytes <= 0) return 0;
-  const rate =
-    Number.isFinite(bytesPerSecond) && bytesPerSecond > 0
-      ? bytesPerSecond
-      : MUSIC_UPLOAD_BYTES_PER_SECOND;
-  return Math.max(1, Math.ceil(bytes / rate));
+  return Math.max(1, Math.ceil(bytes / musicUploadRate(bytesPerSecond)));
 }
 
 /** Lower-case extension of a file name, or `""` when it has none. */
