@@ -8,14 +8,14 @@
  */
 
 import { formatRelative } from "../data/format";
-import type { ConnectionSnapshot } from "../data/types";
+import type { ConnectionSnapshot, StartupStatus } from "../data/types";
 import {
   connectionLinkDetail,
   connectionStatusDetail,
-  connectionStatusLabel,
   hasActiveSession,
 } from "../lib/connection";
 import { watchDisplayName } from "../lib/identity";
+import { linkLabel, startupLinkDetail } from "../lib/startup";
 import { syncStatusView } from "../lib/sync-status";
 import type { SyncStatusView } from "../lib/sync-status";
 import { watchArtwork } from "../lib/watch-art";
@@ -32,13 +32,15 @@ interface WatchIdentityProps {
    * falls back to the saved last-sync history when the shell does not pass a live one.
    */
   sync?: SyncStatusView;
+  /** The remembered watch's startup state, when the shell has read it. */
+  startup?: StartupStatus | null;
 }
 
 /** The sidebar identity row: who the watch is, its link, and the last or current read. */
-export function WatchIdentity({ link, now, sync }: WatchIdentityProps) {
+export function WatchIdentity({ link, now, sync, startup }: WatchIdentityProps) {
   const name = watchDisplayName(link);
   const artwork = watchArtwork(link);
-  const statusLabel = connectionStatusLabel(link);
+  const statusLabel = linkLabel(link, startup);
   const syncView =
     sync ??
     syncStatusView({
@@ -56,8 +58,8 @@ export function WatchIdentity({ link, now, sync }: WatchIdentityProps) {
   // While the sync line is present, keep saved history out of the link line as well: the live or
   // terminal run is the one status that matters, not the previous run's relative time.
   const statusDetail = showSync
-    ? connectionLinkDetail(link)
-    : connectionStatusDetail(link, now);
+    ? (startupLinkDetail(link, startup) ?? connectionLinkDetail(link))
+    : (startupLinkDetail(link, startup) ?? connectionStatusDetail(link, now));
 
   return (
     <div className="device-row" data-model={artwork.key}>
@@ -69,9 +71,11 @@ export function WatchIdentity({ link, now, sync }: WatchIdentityProps) {
           {name}
         </div>
         <div className="device-meta" title={statusDetail}>
-          {hasActiveSession(link)
-            ? `${statusLabel} · ${link?.batteryPercent ?? "—"}% · ${formatRelative(link?.since ?? now, now)}`
-            : statusDetail}
+          {startup?.phase === "checking"
+            ? statusDetail
+            : hasActiveSession(link)
+              ? `${statusLabel} · ${link?.batteryPercent ?? "—"}% · ${formatRelative(link?.since ?? now, now)}`
+              : statusDetail}
         </div>
         {showSync ? (
           <div className="device-sync" data-sync-state={syncView.tone} title={syncView.detail}>

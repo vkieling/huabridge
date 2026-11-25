@@ -398,7 +398,7 @@ export function WatchPicker({
 
 export default function Connect() {
   const queryClient = useQueryClient();
-  const { openSync, syncBusy, uploadBusy } = useAppActions();
+  const { openSync, syncBusy, startupBusy, uploadBusy } = useAppActions();
   const [search, setSearch] = useSearchParams();
   const devices = useQuery({ queryKey: keys.devices, queryFn: () => dataSource.listDevices() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
@@ -420,7 +420,8 @@ export default function Connect() {
   const savedPairing = showsSavedPairing(chosen, view);
   const rejected = chosen?.pairing === "attention";
   const differentAccount = chosen?.accountMismatch === true;
-  const pairAllowed = canPairWithAccount(view, account.data);
+  // The startup check owns the watch's one operation until it closes; pairing waits for it.
+  const pairAllowed = canPairWithAccount(view, account.data) && !startupBusy;
   // The search param is the dialog's only state: a stale-notice link followed on this screen opens
   // it on the next render, and closing removes the param so a later visit stays closed. A rejected
   // watch gets the ordinary flow instead, so the dialog does not open for it.
@@ -484,7 +485,7 @@ export default function Connect() {
 
   async function pair() {
     const deviceId = selectedId;
-    if (pairingRef.current || deviceId === null || confirmedId !== deviceId) return;
+    if (startupBusy || pairingRef.current || deviceId === null || confirmedId !== deviceId) return;
     if (attempt?.deviceId === deviceId && (attempt.running || attempt.outcome?.ok === true)) return;
     if (attempt?.running === true) return;
 

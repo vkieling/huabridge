@@ -113,6 +113,14 @@ pub enum CommandError {
         "A music delete is already running. Wait for it to finish before starting a sync, an upload or another delete."
     )]
     MusicDeleteAlreadyRunning,
+    /// Pairing is already running.
+    #[error("A pairing is already running. Wait for it to finish before using the watch again.")]
+    PairingAlreadyRunning,
+    /// The one startup check is already running.
+    #[error(
+        "The saved watch is being checked. Wait a moment, then start the sync or pairing again."
+    )]
+    StartupCheckAlreadyRunning,
     /// The requested area is not one the session knows.
     #[error("Unknown area `{0}`.")]
     UnknownArea(String),

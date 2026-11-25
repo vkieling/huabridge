@@ -6,6 +6,7 @@
 //! duration of one query and never holds it across an await.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::fs;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -19,15 +20,17 @@ use huawei_store::credential_file::{
 use huawei_store::schema::Database;
 use tokio::sync::oneshot;
 
-use crate::cache::AreaCache;
+use crate::cache::{AreaCache, CACHE_DIRECTORY};
 use crate::demo::{DEMO_DEVICE_NAME, DEMO_MODEL, DemoWorkspace};
 use crate::dto::{
     AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus,
-    LastSyncOutcome, LastSyncStatus, PairingStatus, SyncRun, TraceDirection, TraceEvent,
+    LastSyncOutcome, LastSyncStatus, PairingStatus, StartupPhase, StartupStatus, SyncRun,
+    TraceDirection, TraceEvent,
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::{Mode, SessionSetup};
 use crate::queries;
+use crate::startup::{RememberedWatch, RestoreSource, StartupState, StartupStore};
 use crate::time;
 
 /// Environment variable that turns the simulator on. The app is live by default; only the exact
@@ -73,10 +76,14 @@ pub struct TraceLine<'a> {
 pub enum WatchOperationKind {
     /// A read run, which also carries the cancel receiver.
     Sync,
+    /// One pairing attempt.
+    Pair,
     /// One music upload.
     Upload,
     /// One music delete batch.
     Manage,
+    /// The one read-only authentication check the app runs after launch.
+    StartupCheck,
 }
 
 /// One operation's ownership of the single watch-operation slot.
@@ -107,6 +114,31 @@ impl Drop for WatchOperationLease {
     }
 }
 
+/// One startup check's ownership of the watch-operation slot.
+///
+/// Dropping it releases the slot on every return path, including a failed connection and a stale
+/// result that is deliberately ignored.
+pub struct StartupCheckLease {
+    state: Arc<AppState>,
+    address: String,
+    generation: u64,
+}
+
+impl StartupCheckLease {
+    /// The uppercase watch address this check was started for.
+    #[must_use]
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+}
+
+impl Drop for StartupCheckLease {
+    fn drop(&mut self) {
+        self.state
+            .finish_operation(WatchOperationKind::StartupCheck);
+    }
+}
+
 /// Refuses a second operation while one owns the watch.
 ///
 /// The error names the operation that already holds the slot, so a sync, an upload and a delete
@@ -116,6 +148,8 @@ fn ensure_operation_slot(inner: &Inner) -> CommandResult<()> {
         None => Ok(()),
         Some(WatchOperationKind::Upload) => Err(CommandError::UploadAlreadyRunning),
         Some(WatchOperationKind::Manage) => Err(CommandError::MusicDeleteAlreadyRunning),
+        Some(WatchOperationKind::Pair) => Err(CommandError::PairingAlreadyRunning),
+        Some(WatchOperationKind::StartupCheck) => Err(CommandError::StartupCheckAlreadyRunning),
         Some(WatchOperationKind::Sync) => Err(CommandError::SyncAlreadyRunning),
     }
 }
@@ -143,6 +177,13 @@ struct Inner {
     active_operation: Option<ActiveOperation>,
     battery: Option<u32>,
     charging: bool,
+    /// Last live watch that completed a pairing or an authenticated read.
+    startup: StartupState,
+    /// Persistent startup setting; `None` in demo mode.
+    startup_store: Option<StartupStore>,
+    /// Incremented whenever the selected watch changes, so a late startup result cannot land on a
+    /// newer selection.
+    selection_generation: u64,
 }
 
 impl AppState {
@@ -177,6 +218,9 @@ impl AppState {
                     active_operation: None,
                     battery: None,
                     charging: false,
+                    startup: StartupState::disabled(),
+                    startup_store: None,
+                    selection_generation: 0,
                 }),
             })
         } else {
@@ -202,7 +246,14 @@ impl AppState {
                 None
             }
         };
-        Self {
+        let startup_store = match StartupStore::from_environment() {
+            Ok(store) => Some(store),
+            Err(error) => {
+                tracing::warn!(%error, "the startup setting could not be opened; no watch is restored");
+                None
+            }
+        };
+        let state = Self {
             inner: Mutex::new(Inner {
                 mode: Mode::Live,
                 demo: None,
@@ -229,8 +280,13 @@ impl AppState {
                 active_operation: None,
                 battery: None,
                 charging: false,
+                startup: StartupState::disabled(),
+                startup_store,
+                selection_generation: 0,
             }),
-        }
+        };
+        state.restore_startup_watch();
+        state
     }
 
     /// A state backed by a fresh simulator workspace, for tests and demo mode.
@@ -259,6 +315,9 @@ impl AppState {
                 active_operation: None,
                 battery: None,
                 charging: false,
+                startup: StartupState::disabled(),
+                startup_store: None,
+                selection_generation: 0,
             }),
         })
     }
@@ -272,7 +331,7 @@ impl AppState {
         let now = time::now_iso();
         let database = Database::open(directory.join("store.sqlite3")).expect("test store");
         let credentials = FileCredentialStore::new(directory.join("credentials.json"));
-        Self {
+        let state = Self {
             inner: Mutex::new(Inner {
                 mode: Mode::Live,
                 demo: None,
@@ -299,8 +358,13 @@ impl AppState {
                 active_operation: None,
                 battery: None,
                 charging: false,
+                startup: StartupState::disabled(),
+                startup_store: Some(StartupStore::at(directory.join("startup.json"))),
+                selection_generation: 0,
             }),
-        }
+        };
+        state.restore_startup_watch();
+        state
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -358,16 +422,25 @@ impl AppState {
             inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
+            inner.startup = StartupState::disabled();
+            inner.selection_generation = inner.selection_generation.wrapping_add(1);
             Ok(())
         } else {
             let database = Arc::new(Mutex::new(Database::open_default()?));
             let credentials = FileCredentialStore::from_environment()
                 .map_err(|error| CommandError::Credentials(error.to_string()))?;
+            // Keep a caller-owned test path when there is one; a live app opens the real setting.
+            let startup_store = self
+                .lock()
+                .startup_store
+                .clone()
+                .or_else(|| StartupStore::from_environment().ok());
             let mut inner = self.lock();
             inner.mode = Mode::Live;
             inner.demo = None;
             inner.database = Some(database);
             inner.live_credentials = Some(Arc::new(credentials));
+            inner.startup_store = startup_store;
             inner.device_address.clear();
             inner.device_name = "No watch".to_owned();
             inner.connection = ConnectionSnapshot {
@@ -385,7 +458,173 @@ impl AppState {
             inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
+            inner.startup = StartupState::disabled();
+            inner.selection_generation = inner.selection_generation.wrapping_add(1);
+            drop(inner);
+            self.restore_startup_watch();
             Ok(())
+        }
+    }
+
+    /// Loads the remembered watch and selects it before any Bluetooth helper starts.
+    ///
+    /// The identity, saved pairing, last sync and cached area documents all come from local files,
+    /// so every screen can render while the watch is out of range or the check is still pending.
+    ///
+    /// When there is no explicit record yet (an older CLI or desktop pairing), a single
+    /// unambiguous watch is restored locally: the only verified credential for the configured
+    /// account, or, when no persistent credential exists at all, a single watch with a successful
+    /// local read. Multiple candidates never select anything, and a watch with a mismatched
+    /// credential is left alone. A history-only restore is offline and cannot start the automatic
+    /// check. The inferred watch is not written to `startup.json`; the next successful pairing or
+    /// authenticated read makes it explicit.
+    fn restore_startup_watch(&self) {
+        let (mode, store) = {
+            let inner = self.lock();
+            (inner.mode, inner.startup_store.clone())
+        };
+        if mode != Mode::Live {
+            return;
+        }
+        let Some(store) = store else {
+            return;
+        };
+        let mut record = store.load();
+        let mut source = RestoreSource::Remembered;
+        if record.watch.is_none()
+            && let Some((watch, inferred)) = self.infer_startup_watch()
+        {
+            record.watch = Some(watch);
+            source = inferred;
+        }
+        let watch = record.watch.clone();
+        let pairing = if let Some(watch) = watch.as_ref() {
+            let pairing = self.pairing_for(&watch.address);
+            self.select_device(&watch.address, &watch.name);
+            pairing
+        } else {
+            PairingStatus::Unpaired
+        };
+        let mut inner = self.lock();
+        inner.startup = StartupState::from_record_source(record, pairing, source);
+    }
+
+    /// Finds one conservative local restore candidate, or none.
+    fn infer_startup_watch(&self) -> Option<(RememberedWatch, RestoreSource)> {
+        match self.credential_fallback() {
+            CredentialFallback::Verified(watch) => {
+                return Some((watch, RestoreSource::VerifiedCredential));
+            }
+            CredentialFallback::NoCredentials => {}
+            CredentialFallback::Ambiguous
+            | CredentialFallback::AccountMismatch
+            | CredentialFallback::Unreadable => return None,
+        }
+        let candidates = self.history_candidates();
+        if candidates.len() != 1 {
+            return None;
+        }
+        Some((
+            self.remembered_watch_for(&candidates[0]),
+            RestoreSource::History,
+        ))
+    }
+
+    /// The verified credential state for the configured account.
+    fn credential_fallback(&self) -> CredentialFallback {
+        let Some(store) = self.lock().live_credentials.clone() else {
+            return CredentialFallback::NoCredentials;
+        };
+        let entries = match store.load_entries() {
+            Ok(entries) => entries,
+            Err(error) => {
+                tracing::warn!(%error, "the credential file could not be read for startup restore");
+                return CredentialFallback::Unreadable;
+            }
+        };
+        let expected = match resolve_desktop() {
+            Ok(resolved) => account_fingerprint(resolved.account.id()),
+            Err(_) => return CredentialFallback::AccountMismatch,
+        };
+        let mut matched = BTreeSet::new();
+        let mut any_persistent = false;
+        for key in entries.keys() {
+            let Some((slot_name, address)) = key.split_once(':') else {
+                continue;
+            };
+            if CredentialSlot::parse_name(slot_name)
+                != Some(CredentialSlot::PersistentAuthCredential)
+            {
+                continue;
+            }
+            let address = address.trim();
+            if !is_bluetooth_address(address) {
+                continue;
+            }
+            any_persistent = true;
+            let record = store
+                .read(CredentialSlot::PersistentAuthCredential, Some(address))
+                .ok()
+                .flatten()
+                .and_then(|bytes| AuthCredentialRecord::decode(&bytes).ok());
+            if record.is_some_and(|record| record.account_fingerprint == expected) {
+                matched.insert(address.to_ascii_uppercase());
+            }
+        }
+        if matched.len() == 1 {
+            let address = matched.into_iter().next().unwrap_or_default();
+            return CredentialFallback::Verified(self.remembered_watch_for(&address));
+        }
+        if !matched.is_empty() {
+            return CredentialFallback::Ambiguous;
+        }
+        if any_persistent {
+            return CredentialFallback::AccountMismatch;
+        }
+        CredentialFallback::NoCredentials
+    }
+
+    /// Addresses with at least one successful local read, from the desktop cache log.
+    ///
+    /// This is deliberately not the device row's `last_seen`: a listing or a failed attempt is not
+    /// a reliable read. The cache log is only written when a run finished, and only an `ok` run
+    /// counts here.
+    fn history_candidates(&self) -> Vec<String> {
+        let Ok(database) = self.database() else {
+            return Vec::new();
+        };
+        let data_dir = {
+            let guard = database
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.data_dir().to_path_buf()
+        };
+        let Ok(entries) = fs::read_dir(data_dir.join(CACHE_DIRECTORY)) else {
+            return Vec::new();
+        };
+        let mut candidates = BTreeSet::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(cache_address) = cache_address_from_directory(&name.to_string_lossy()) else {
+                continue;
+            };
+            let cache = AreaCache::new(&data_dir, &cache_address);
+            if cache.sync_log().iter().any(|run| run.ok) {
+                candidates.insert(cache_address.to_ascii_uppercase());
+            }
+        }
+        candidates.into_iter().collect()
+    }
+
+    /// Builds the offline identity for a locally inferred address.
+    fn remembered_watch_for(&self, address: &str) -> RememberedWatch {
+        RememberedWatch {
+            address: address.to_ascii_uppercase(),
+            name: self.display_name_for(address),
+            last_authenticated_at: String::new(),
         }
     }
 
@@ -616,6 +855,7 @@ impl AppState {
         let last_sync = self.cached_last_sync(address);
         let name = identity.text;
         let mut inner = self.lock();
+        inner.selection_generation = inner.selection_generation.wrapping_add(1);
         inner.device_address = address.to_owned();
         inner.device_name = name.clone();
         inner.pairing = pairing;
@@ -639,6 +879,271 @@ impl AppState {
     #[must_use]
     pub fn connection(&self) -> ConnectionSnapshot {
         self.lock().connection.clone()
+    }
+
+    /// The startup setting and this session's check result.
+    #[must_use]
+    pub fn startup_status(&self) -> StartupStatus {
+        self.lock().startup.status()
+    }
+
+    /// The watch the startup setting remembers.
+    #[must_use]
+    pub fn startup_watch(&self) -> Option<RememberedWatch> {
+        self.lock().startup.watch().cloned()
+    }
+
+    /// Replaces the session-local startup phase for one remembered watch.
+    ///
+    /// A result for a watch that is no longer remembered is ignored, so a late check cannot
+    /// describe a different watch than the one the user last authenticated.
+    pub fn set_startup_phase(
+        &self,
+        address: &str,
+        phase: StartupPhase,
+        detail: impl Into<String>,
+    ) -> bool {
+        let mut inner = self.lock();
+        if !inner
+            .startup
+            .watch()
+            .is_some_and(|watch| watch.address.eq_ignore_ascii_case(address))
+        {
+            return false;
+        }
+        inner.startup.set_phase(phase, detail);
+        true
+    }
+
+    /// Replaces the link snapshot after a startup transition without clearing the saved history.
+    pub fn set_startup_connection(
+        &self,
+        watch: &RememberedWatch,
+        phase: ConnectionPhase,
+        detail: impl Into<String>,
+    ) {
+        let name = if watch.name.trim().is_empty() {
+            self.lock().device_name.clone()
+        } else {
+            watch.name.clone()
+        };
+        self.set_connection(ConnectionSnapshot {
+            phase,
+            device_id: Some(watch.address.clone()),
+            device_name: name,
+            since: time::now_iso(),
+            detail: detail.into(),
+            battery_percent: self.battery(),
+            charging: false,
+            pairing: PairingStatus::Unpaired,
+            last_sync: None,
+        });
+    }
+
+    /// Marks the remembered watch as the one being checked.
+    pub fn set_startup_checking(&self, address: &str) {
+        let _ = self.set_startup_phase(
+            address,
+            StartupPhase::Checking,
+            "Checking the saved watch over one read-only connection. Cached screens stay available.",
+        );
+        if let Some(watch) = self.startup_watch()
+            && watch.address.eq_ignore_ascii_case(address)
+        {
+            self.set_startup_connection(
+                &watch,
+                ConnectionPhase::Connecting,
+                "Checking the saved watch; the Bluetooth link is only open for this one check",
+            );
+        }
+    }
+
+    /// Marks whether the automatic check may still run for one remembered watch.
+    pub fn set_startup_automatic_check(&self, address: &str, allowed: bool) {
+        let mut inner = self.lock();
+        if inner
+            .startup
+            .watch()
+            .is_some_and(|watch| watch.address.eq_ignore_ascii_case(address))
+        {
+            inner.startup.set_automatic_check(allowed);
+        }
+    }
+
+    /// Claims the watch-operation slot for one startup check.
+    ///
+    /// A manual operation that already owns the watch makes this a no-op: the startup check must
+    /// never interrupt a sync, upload, delete or pairing. The returned lease releases the slot on
+    /// every return path.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::Store`] only if the state cannot be read; expected busy states are `None`.
+    pub fn try_begin_startup_check(
+        self: &Arc<Self>,
+        address: &str,
+    ) -> CommandResult<Option<StartupCheckLease>> {
+        let mut inner = self.lock();
+        if inner.mode != Mode::Live {
+            return Ok(None);
+        }
+        if !inner
+            .startup
+            .watch()
+            .is_some_and(|watch| watch.address.eq_ignore_ascii_case(address))
+        {
+            return Ok(None);
+        }
+        if inner.active_operation.is_some() {
+            return Ok(None);
+        }
+        inner.active_operation = Some(ActiveOperation {
+            kind: WatchOperationKind::StartupCheck,
+            cancel: None,
+        });
+        Ok(Some(StartupCheckLease {
+            state: Arc::clone(self),
+            address: address.to_ascii_uppercase(),
+            generation: inner.selection_generation,
+        }))
+    }
+
+    /// Applies a successful startup check atomically, if the lease is still current.
+    ///
+    /// The marker, the user setting file and the link snapshot are updated under one lock, so a
+    /// selection or a newer pairing cannot land between the stale-result check and the write.
+    pub fn complete_startup_success(
+        &self,
+        lease: &StartupCheckLease,
+        name: &str,
+        at: &str,
+    ) -> bool {
+        let mut inner = self.lock();
+        if !startup_lease_is_current(&inner, lease) {
+            return false;
+        }
+        inner
+            .startup
+            .remember_authenticated(&lease.address, name, at);
+        if let Some(store) = inner.startup_store.clone()
+            && let Err(error) = store.save(inner.startup.record())
+        {
+            tracing::warn!(%error, "the startup setting could not be saved");
+        }
+        if inner.device_address.eq_ignore_ascii_case(&lease.address) {
+            inner.pairing = PairingStatus::Paired;
+            inner.connection.pairing = PairingStatus::Paired;
+            inner.connection.phase = ConnectionPhase::Disconnected;
+            inner.connection.detail = inner.startup.status().detail;
+            inner.connection.since = time::now_iso();
+        }
+        true
+    }
+
+    /// Applies a failed startup check atomically, if the lease is still current.
+    ///
+    /// `rejected` also records the watch's rejection in the link state; the cache marker itself is
+    /// written by the caller while the operation lease still excludes another app action.
+    pub fn complete_startup_failure(
+        &self,
+        lease: &StartupCheckLease,
+        phase: StartupPhase,
+        detail: &str,
+        rejected: bool,
+    ) -> bool {
+        let mut inner = self.lock();
+        if !startup_lease_is_current(&inner, lease) {
+            return false;
+        }
+        if rejected {
+            inner.startup.set_pairing(PairingStatus::Attention);
+        }
+        inner.startup.set_phase(phase, detail.to_owned());
+        inner.startup.set_automatic_check(false);
+        if inner.device_address.eq_ignore_ascii_case(&lease.address) {
+            inner.connection.phase = ConnectionPhase::Disconnected;
+            inner.connection.detail = detail.to_owned();
+            inner.connection.since = time::now_iso();
+            if rejected {
+                inner.pairing = PairingStatus::Attention;
+                inner.connection.pairing = PairingStatus::Attention;
+            }
+        }
+        true
+    }
+
+    /// Turns the automatic startup check on or off and persists the choice.
+    ///
+    /// The current session phase is preserved: toggling the setting is not a new restore, so an
+    /// unanswered or failed check keeps its words and a Ready watch stays Ready.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::Store`] when the setting file cannot be written.
+    pub fn set_startup_check_enabled(&self, enabled: bool) -> CommandResult<StartupStatus> {
+        let (mode, store, record) = {
+            let inner = self.lock();
+            (
+                inner.mode,
+                inner.startup_store.clone(),
+                inner.startup.record().clone(),
+            )
+        };
+        let Some(watch) = record.watch.as_ref() else {
+            return Ok(self.startup_status());
+        };
+        if mode != Mode::Live {
+            return Ok(self.startup_status());
+        }
+        let address = watch.address.clone();
+        let mut inner = self.lock();
+        if inner.mode != Mode::Live
+            || !inner
+                .startup
+                .watch()
+                .is_some_and(|current| current.address.eq_ignore_ascii_case(&address))
+        {
+            return Ok(inner.startup.status());
+        }
+        inner.startup.set_check_on_open(enabled);
+        if let Some(store) = store
+            && let Err(error) = store.save(inner.startup.record())
+        {
+            return Err(CommandError::Store(format!(
+                "the startup setting could not be saved: {error}"
+            )));
+        }
+        Ok(inner.startup.status())
+    }
+
+    /// Remembers the watch that just completed a pairing or authenticated a read.
+    ///
+    /// This is the explicit evidence startup uses; it is never written from a device listing, a
+    /// selection change or a failed attempt. Demo mode never writes the live setting. The record
+    /// and file update happen under one lock so two completions cannot interleave.
+    pub fn record_authenticated_watch(&self, address: &str, name: &str, at: &str) {
+        let mut inner = self.lock();
+        if inner.mode != Mode::Live {
+            return;
+        }
+        inner.startup.remember_authenticated(address, name, at);
+        if let Some(store) = inner.startup_store.clone()
+            && let Err(error) = store.save(inner.startup.record())
+        {
+            tracing::warn!(%error, "the startup setting could not be saved");
+        }
+    }
+
+    /// Recomputes the startup description when the saved pairing state changes.
+    fn set_startup_pairing(&self, address: &str, pairing: PairingStatus) {
+        let mut inner = self.lock();
+        if inner
+            .startup
+            .watch()
+            .is_some_and(|watch| watch.address.eq_ignore_ascii_case(address))
+        {
+            inner.startup.set_pairing(pairing);
+        }
     }
 
     /// Replaces the link snapshot, keeping the current pairing and last-sync evidence.
@@ -743,11 +1248,14 @@ impl AppState {
         {
             tracing::warn!(%error, "could not record the rejected pairing");
         }
-        let mut inner = self.lock();
-        if inner.device_address.eq_ignore_ascii_case(address) {
-            inner.pairing = PairingStatus::Attention;
-            inner.connection.pairing = PairingStatus::Attention;
+        {
+            let mut inner = self.lock();
+            if inner.device_address.eq_ignore_ascii_case(address) {
+                inner.pairing = PairingStatus::Attention;
+                inner.connection.pairing = PairingStatus::Attention;
+            }
         }
+        self.set_startup_pairing(address, PairingStatus::Attention);
         PairingStatus::Attention
     }
 
@@ -780,19 +1288,31 @@ impl AppState {
 
     /// Sets the current watch's saved pairing state.
     pub fn set_pairing(&self, pairing: PairingStatus) {
-        let mut inner = self.lock();
-        inner.pairing = pairing;
-        inner.connection.pairing = pairing;
+        let address = {
+            let inner = self.lock();
+            inner.device_address.clone()
+        };
+        {
+            let mut inner = self.lock();
+            inner.pairing = pairing;
+            inner.connection.pairing = pairing;
+        }
+        if !address.is_empty() {
+            self.set_startup_pairing(&address, pairing);
+        }
     }
 
     /// Re-reads the saved pairing state for one watch after a bind attempt.
     pub fn refresh_pairing(&self, address: &str) -> PairingStatus {
         let pairing = self.pairing_for(address);
-        let mut inner = self.lock();
-        if inner.device_address.eq_ignore_ascii_case(address) {
-            inner.pairing = pairing;
-            inner.connection.pairing = pairing;
+        {
+            let mut inner = self.lock();
+            if inner.device_address.eq_ignore_ascii_case(address) {
+                inner.pairing = pairing;
+                inner.connection.pairing = pairing;
+            }
         }
+        self.set_startup_pairing(address, pairing);
         pairing
     }
 
@@ -802,7 +1322,24 @@ impl AppState {
     /// wrong now. The slot state still decides between paired, pending and unpaired.
     pub fn mark_credential_accepted(&self, address: &str) -> PairingStatus {
         self.clear_credential_rejection(address);
-        self.refresh_pairing(address)
+        let pairing = self.refresh_pairing(address);
+        let name = {
+            let inner = self.lock();
+            if inner.device_address.eq_ignore_ascii_case(address) {
+                inner.device_name.clone()
+            } else {
+                inner
+                    .startup
+                    .watch()
+                    .filter(|watch| watch.address.eq_ignore_ascii_case(address))
+                    .map(|watch| watch.name.clone())
+                    .unwrap_or_default()
+            }
+        };
+        if !name.trim().is_empty() {
+            self.record_authenticated_watch(address, &name, &time::now_iso());
+        }
+        pairing
     }
 
     /// The last finished sync stored for the current watch.
@@ -842,6 +1379,7 @@ impl AppState {
             pairing: PairingStatus::Paired,
             last_sync: None,
         });
+        self.record_authenticated_watch(device_id, device_name, &time::now_iso());
     }
 
     /// Records the last battery level the watch reported.
@@ -908,6 +1446,15 @@ impl AppState {
             cancel: Some(sender),
         });
         Ok(receiver)
+    }
+
+    /// Claims the watch's one operation slot for a pairing attempt.
+    ///
+    /// # Errors
+    ///
+    /// The busy error of whichever operation already owns the watch.
+    pub fn begin_pair(self: &Arc<Self>) -> CommandResult<WatchOperationLease> {
+        self.begin_watch_operation(WatchOperationKind::Pair)
     }
 
     /// Claims the watch's one operation slot for a music upload.
@@ -1186,6 +1733,50 @@ fn mismatched_addresses(
 /// The key for the per-address in-memory name map.
 fn address_key(address: &str) -> String {
     address.trim().to_ascii_uppercase()
+}
+
+/// True while a startup lease still owns the same selection and remembered watch.
+fn startup_lease_is_current(inner: &Inner, lease: &StartupCheckLease) -> bool {
+    inner
+        .active_operation
+        .as_ref()
+        .is_some_and(|active| active.kind == WatchOperationKind::StartupCheck)
+        && inner.selection_generation == lease.generation
+        && inner
+            .startup
+            .watch()
+            .is_some_and(|watch| watch.address.eq_ignore_ascii_case(&lease.address))
+}
+
+/// One conservative answer to "which watch can be restored without a startup record?".
+enum CredentialFallback {
+    /// Exactly one verified credential belongs to the configured account.
+    Verified(RememberedWatch),
+    /// Multiple verified credentials belong to the configured account.
+    Ambiguous,
+    /// Persistent credentials exist, but none belongs to the configured account.
+    AccountMismatch,
+    /// No persistent credential exists at all, so reliable local history may be used.
+    NoCredentials,
+    /// The credential file or record could not be read; do not guess.
+    Unreadable,
+}
+
+/// A strict six-group Bluetooth address, as stored in credentials and cache directory names.
+fn is_bluetooth_address(address: &str) -> bool {
+    let parts = address.split(':').collect::<Vec<_>>();
+    parts.len() == 6
+        && parts.iter().all(|part| {
+            part.len() == 2 && part.chars().all(|character| character.is_ascii_hexdigit())
+        })
+}
+
+/// Recovers the cache key from an `AreaCache` directory name (`AA-BB-…` after sanitising `:`).
+///
+/// The original case is kept so [`AreaCache::new`] resolves the same directory again.
+fn cache_address_from_directory(name: &str) -> Option<String> {
+    let address = name.replace('-', ":");
+    is_bluetooth_address(&address).then_some(address)
 }
 
 fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {

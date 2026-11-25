@@ -14,6 +14,7 @@ import { switchDemoMode } from "../lib/demo";
 import { keys } from "../lib/keys";
 import { usePrefs } from "../lib/prefs";
 import { refreshEveryQuery } from "../lib/refresh";
+import { startupSettingHint } from "../lib/startup";
 import { useTheme, type ThemeChoice } from "../lib/theme";
 import { PageHeader, Panel, Pill, Segmented, Switch } from "../components/ui";
 import AccountSettingsPanel from "./AccountSettings";
@@ -46,6 +47,10 @@ export default function AppSettings() {
           </div>
         </div>
       </Panel>
+
+      <div className="section">
+        <StartupPanel />
+      </div>
 
       <div className="section">
         <AccountSettingsPanel />
@@ -95,6 +100,73 @@ export default function AppSettings() {
         </Panel>
       </div>
     </>
+  );
+}
+
+/**
+ * The remembered watch and its one startup check. The setting is on by default for a known watch,
+ * but it is only a read-only authenticated check: it never pairs or keeps a link open.
+ */
+function StartupPanel() {
+  const queryClient = useQueryClient();
+  const startup = useQuery({ queryKey: keys.startup, queryFn: () => dataSource.startupStatus() });
+  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const status = startup.data;
+  const demoOn = demo.data?.enabled === true;
+  const disabled =
+    demoOn || !status?.knownWatch || status.phase === "checking" || startup.isPending || saving;
+
+  async function toggle(next: boolean) {
+    setSaving(true);
+    setFailure(null);
+    try {
+      queryClient.setQueryData(keys.startup, await dataSource.setStartupCheck(next));
+    } catch (error) {
+      setFailure(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Panel
+      title="Startup"
+      note="The last watch that actually paired or authenticated is restored before Bluetooth starts."
+    >
+      <div className="settings-panel settings-panel-flat">
+        <div className="settings-field">
+          <div>
+            <div className="settings-field-label">Check the saved watch when Fit Reader opens</div>
+            <div className="settings-field-hint" id="startup-check-note">
+              {startup.isError
+                ? errorMessage(startup.error)
+                : startupSettingHint(status, demoOn)}
+            </div>
+            {status?.detail ? (
+              <div className="settings-field-hint">{status.detail}</div>
+            ) : null}
+          </div>
+          <Switch
+            checked={status?.checkOnOpen === true}
+            onChange={(next) => void toggle(next)}
+            label="Check the saved watch when Fit Reader opens"
+            describedBy="startup-check-note"
+            disabled={disabled}
+          />
+        </div>
+        <p className="settings-field-hint">
+          A failed check leaves the saved pairing, the last sync and every cached screen alone.
+          The recovery actions are on the screen you land on.
+        </p>
+        {failure ? (
+          <p className="settings-field-hint neg" role="alert">
+            {failure}
+          </p>
+        ) : null}
+      </div>
+    </Panel>
   );
 }
 

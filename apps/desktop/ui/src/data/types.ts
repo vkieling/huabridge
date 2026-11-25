@@ -101,6 +101,38 @@ export interface ConnectionSnapshot {
   lastSync: LastSyncStatus | null;
 }
 
+/**
+ * What the one startup check found for the remembered watch.
+ *
+ * Separate from `ConnectionPhase`: a successful check closes the link, so the honest word is
+ * `ready`, never `connected`.
+ */
+export type StartupPhase =
+  | "off"
+  | "ready"
+  | "checking"
+  | "unreachable"
+  | "credentialMissing"
+  | "credentialRejected"
+  | "failed";
+
+export interface StartupStatus {
+  /** A live watch completed a pairing or authenticated read and is remembered. */
+  knownWatch: boolean;
+  /** Whether the user's setting asks for the one check when the app opens. */
+  checkOnOpen: boolean;
+  /**
+   * Whether this launch may run the automatic check. False for an offline history restore, a
+   * missing/rejected credential, demo mode or an explicit off setting.
+   */
+  automaticCheck: boolean;
+  phase: StartupPhase;
+  /** One sentence; never an address, credential or health value. */
+  detail: string;
+  /** When the remembered watch last accepted this Mac's credential. */
+  checkedAt: IsoInstant | null;
+}
+
 /** Where the reads come from: the real watch or the in-process simulator. */
 export interface DemoStatus {
   enabled: boolean;

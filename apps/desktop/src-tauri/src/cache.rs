@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::dto::SyncRun;
 
 /// Directory under the store's data directory.
-const CACHE_DIRECTORY: &str = "desktop-cache";
+pub(crate) const CACHE_DIRECTORY: &str = "desktop-cache";
 /// File holding the recent sync runs.
 const SYNC_LOG_FILE: &str = "sync-log";
 /// File holding the watch's answer to this Mac's saved pairing.

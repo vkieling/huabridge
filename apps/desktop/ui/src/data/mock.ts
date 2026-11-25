@@ -58,6 +58,8 @@ import type {
   SpotifyResolveResult,
   SpotifyToolStatus,
   SpotifyTrack,
+  StartupPhase,
+  StartupStatus,
   SyncProgress,
   SyncRequest,
   SyncRun,
@@ -1127,6 +1129,76 @@ export const MOCK_ACCOUNT_ID = "1234567890123";
 let mockAccountId: string | null = mockAccountView === "none" ? null : MOCK_ACCOUNT_ID;
 let mockPairingsAffected = mockAccountView === "none" ? 0 : 1;
 
+/**
+ * The startup screenshot state: `?startup=checking|unreachable|credential-missing|
+ * credential-rejected|failed|off`. The default mock is a ready, remembered watch.
+ */
+type MockStartupView =
+  | "ready"
+  | "checking"
+  | "unreachable"
+  | "credential-missing"
+  | "credential-rejected"
+  | "failed"
+  | "off";
+
+function readStartupView(): MockStartupView | null {
+  if (typeof window === "undefined") return null;
+  const fromSearch = new URLSearchParams(window.location.search).get("startup");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("startup");
+  const value = fromHash ?? fromSearch;
+  switch (value) {
+    case "ready":
+    case "checking":
+    case "unreachable":
+    case "credential-missing":
+    case "credential-rejected":
+    case "failed":
+    case "off":
+      return value;
+    default:
+      return null;
+  }
+}
+
+const mockStartupView = readStartupView() ?? "ready";
+const mockStartupForced = readStartupView() !== null;
+
+function startupStatusValue(): StartupStatus {
+  const phase: StartupPhase =
+    mockStartupView === "credential-missing"
+      ? "credentialMissing"
+      : mockStartupView === "credential-rejected"
+        ? "credentialRejected"
+        : mockStartupView;
+  const detail =
+    phase === "unreachable"
+      ? "The saved watch did not answer the Bluetooth connection. Cached screens stay available; bring the watch close and try again."
+      : phase === "credentialMissing"
+        ? "No complete saved credential for the restored watch. Pair it to read the watch."
+        : phase === "credentialRejected"
+          ? "The watch rejected the saved credential. Pair again to restore access."
+          : phase === "checking"
+            ? "Checking the saved watch over one read-only connection. Cached screens stay available."
+            : phase === "failed"
+              ? "The saved watch could not be checked. Cached screens stay available; try again or pair the watch."
+              : phase === "off"
+                ? "Saved watch restored. The automatic startup check is off; cached screens stay available."
+                : "Ready; the watch answered one authenticated check and the Bluetooth link is closed. Cached screens stay available.";
+  return {
+    knownWatch: true,
+    checkOnOpen: phase !== "off",
+    automaticCheck: phase === "ready",
+    phase,
+    detail,
+    checkedAt: "2026-11-22T16:29:00+01:00",
+  };
+}
+
+let mockStartup = startupStatusValue();
+
 /** The same last-four mask the Rust helper prints. */
 function maskAccountId(id: string): string {
   const visible = id.length > 4 ? 4 : 0;
@@ -1690,12 +1762,61 @@ export const mockSource: DataSource = {
     if (emptyIfAsked()) {
       return { ...CONNECTION, phase: "disconnected", deviceId: null, deviceName: "No watch", batteryPercent: null };
     }
+    if (mockStartupForced) {
+      // The startup screenshot states show the honest closed-link words, not the mock's always-on
+      // session: the check closes the link by design.
+      const phase =
+        mockStartupView === "checking"
+          ? "authenticating"
+          : "disconnected";
+      const pairing =
+        mockStartupView === "credential-rejected"
+          ? "attention"
+          : mockStartupView === "credential-missing"
+            ? "unpaired"
+            : "paired";
+      return {
+        ...CONNECTION,
+        phase,
+        pairing,
+        detail: mockStartup.detail,
+      };
+    }
     return CONNECTION;
   },
 
   onConnectionChange(listener) {
     connectionListeners.add(listener);
     return () => connectionListeners.delete(listener);
+  },
+
+  async startupStatus() {
+    await latency();
+    failIfAsked("The startup setting");
+    return { ...mockStartup };
+  },
+
+  async startupCheck(manual = false) {
+    await latency();
+    failIfAsked("The startup check");
+    if (!manual && !mockStartup.checkOnOpen) return { ...mockStartup };
+    mockStartup = {
+      ...mockStartup,
+      phase: "ready",
+      checkOnOpen: true,
+      automaticCheck: true,
+      detail:
+        "Ready; the watch answered one authenticated check and the Bluetooth link is closed. Cached screens stay available.",
+      checkedAt: MOCK_NOW,
+    };
+    return { ...mockStartup };
+  },
+
+  async setStartupCheck(enabled) {
+    await latency();
+    failIfAsked("The startup setting");
+    mockStartup = { ...mockStartup, checkOnOpen: enabled };
+    return { ...mockStartup };
   },
 
   async demoStatus() {

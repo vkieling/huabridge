@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { AccountStatus, DemoStatus } from "../data/types";
+import type { AccountStatus, DemoStatus, StartupStatus } from "../data/types";
 import { keys } from "../lib/keys";
 import AppSettings from "./AppSettings";
 import { ACCOUNT_CONFIRMATION, ChangeAccountBody } from "./AccountSettings";
@@ -28,16 +28,26 @@ const DEMO: DemoStatus = {
   label: "Simulator · demo data",
   directory: "/tmp/huawei-desktop-demo-example",
 };
+const STARTUP: StartupStatus = {
+  knownWatch: true,
+  checkOnOpen: true,
+  automaticCheck: true,
+  phase: "ready",
+  detail: "Saved watch restored. Cached screens stay available.",
+  checkedAt: "2026-11-22T16:29:00+01:00",
+};
 
 function render(
   status?: DemoStatus,
   account: AccountStatus | null = ACCOUNT,
+  startup: StartupStatus | null = STARTUP,
 ): { markup: string; client: QueryClient } {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   if (status) client.setQueryData(keys.demo, status);
   if (account) client.setQueryData(keys.account, account);
+  if (startup) client.setQueryData(keys.startup, startup);
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -163,6 +173,28 @@ describe("App settings Huawei account", () => {
 
     expect(markup).toContain("Not set");
     expect(markup).not.toContain("Remove app value");
+  });
+});
+
+describe("App settings startup", () => {
+  it("shows the remembered watch with the check on by default", () => {
+    const { markup } = render(LIVE);
+
+    expect(markup).toContain("Startup");
+    expect(markup).toContain("Check the saved watch when Fit Reader opens");
+    expect(markup).toContain("One read-only authenticated check");
+    expect(markup).toMatch(
+      /role="switch"[^>]*aria-checked="true"[^>]*aria-label="Check the saved watch when Fit Reader opens"/,
+    );
+    expect(markup).toContain("never pairs");
+  });
+
+  it("disables the switch in demo mode and without a known watch", () => {
+    const demo = render(DEMO, ACCOUNT, STARTUP).markup;
+    expect(demo).toContain("Unavailable while demo data is selected");
+
+    const empty = render(LIVE, ACCOUNT, { ...STARTUP, knownWatch: false, checkOnOpen: false }).markup;
+    expect(empty).toContain("Available after a watch has completed a pairing");
   });
 });
 

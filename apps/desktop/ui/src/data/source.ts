@@ -41,6 +41,7 @@ import type {
   SpotifyDownloadResult,
   SpotifyResolveResult,
   SpotifyToolStatus,
+  StartupStatus,
   SyncProgress,
   SyncRequest,
   SyncRun,
@@ -63,6 +64,15 @@ export interface DataSource {
   connection(): Promise<ConnectionSnapshot>;
   /** Fires when the link state changes. Returns an unsubscribe function. */
   onConnectionChange(listener: (snapshot: ConnectionSnapshot) => void): () => void;
+  /** The remembered watch, the startup setting and this session's check result. */
+  startupStatus(): Promise<StartupStatus>;
+  /**
+   * Runs the one read-only authenticated check. `manual` is an explicit recovery action and runs
+   * even when the automatic setting is off. It never pairs or syncs.
+   */
+  startupCheck(manual?: boolean): Promise<StartupStatus>;
+  /** Turns the automatic startup check on or off. */
+  setStartupCheck(enabled: boolean): Promise<StartupStatus>;
   /** Whether reads come from the simulator or the watch. */
   demoStatus(): Promise<DemoStatus>;
   /**

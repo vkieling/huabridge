@@ -18,6 +18,29 @@ export const commands = {
 	listDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DeviceSummary[]>("list_devices", undefined, options),
 	/**  The current link snapshot. */
 	connection: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectionSnapshot>("connection", undefined, options),
+	/**  The remembered live watch, its startup setting and this session's check result. */
+	startupStatus: (options?: InvokeOptions) => __TAURI_INVOKE<StartupStatus>("startup_status", undefined, options),
+	/**
+	 *  Runs the one read-only authenticated check for the remembered watch.
+	 *
+	 *  `manual` is an explicit recovery action from the UI: it runs even when the automatic setting is
+	 *  off. The command never pairs, reads an area, keeps the link open or retries, and returns the
+	 *  status the shell should show afterwards.
+	 *
+	 *  # Errors
+	 *
+	 *  Only when the resulting status cannot be read back; expected transport and credential failures
+	 *  are reported in the returned status.
+	 */
+	startupCheck: (manual: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StartupStatus>("startup_check", { manual }, options),
+	/**
+	 *  Turns the automatic startup check on or off.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Store`] when the setting file cannot be written.
+	 */
+	setStartupCheck: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<StartupStatus>("set_startup_check", { enabled }, options),
 	/**  Demo-mode status. */
 	demoStatus: (options?: InvokeOptions) => __TAURI_INVOKE<DemoStatus>("demo_status", undefined, options),
 	/**
@@ -654,6 +677,10 @@ export type CommandError =
 "UploadAlreadyRunning" |
 /**  A music delete is already running. */
 "MusicDeleteAlreadyRunning" |
+/**  Pairing is already running. */
+"PairingAlreadyRunning" |
+/**  The one startup check is already running. */
+"StartupCheckAlreadyRunning" |
 /**  The requested area is not one the session knows. */
 ({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The device address is not the one this app is set up for. */
@@ -1501,6 +1528,50 @@ export type SpotifyTrack = {
 	durationMismatch: boolean,
 	/**  The matched YouTube video is already in this app's local library. */
 	inLibrary: boolean,
+};
+
+/**
+ *  What the one startup check found for the remembered watch.
+ *
+ *  This is separate from [`ConnectionPhase`] on purpose: after a successful startup check the link
+ *  is closed, so the honest state is `ready`, never `connected`.
+ */
+export type StartupPhase =
+/**  No watch is remembered, the app is in demo mode, or the startup check is off. */
+"off" |
+/**  The remembered identity and its cached screens are available. */
+"ready" |
+/**  The one read-only authenticated check is in progress. */
+"checking" |
+/**  The watch did not answer the Bluetooth connection. */
+"unreachable" |
+/**  The remembered watch has no complete saved credential. */
+"credentialMissing" |
+/**  The watch rejected the saved credential; pairing is the only repair. */
+"credentialRejected" |
+/**  Another session, account or helper failure stopped the check. */
+"failed";
+
+/**  The startup restore setting and the result of this session's check. */
+export type StartupStatus = {
+	/**  A live watch completed a pairing or authenticated read and is remembered. */
+	knownWatch: boolean,
+	/**  Whether the user's setting asks for the one check when the app opens. */
+	checkOnOpen: boolean,
+	/**
+	 *  Whether this launch may actually run the automatic check.
+	 *
+	 *  It is false for an offline history restore, a missing/rejected credential, demo mode and a
+	 *  check the user turned off. It never replaces [`Self::check_on_open`], so the setting stays
+	 *  visible and preserved while an inferred watch is restored offline only.
+	 */
+	automaticCheck: boolean,
+	/**  What is known now. */
+	phase: StartupPhase,
+	/**  One sentence for the shell and the App settings panel. No address, credential or health data. */
+	detail: string,
+	/**  When the remembered watch last accepted this Mac's credential, ISO 8601. */
+	checkedAt: string | null,
 };
 
 /**  Stress band the screens colour. */
