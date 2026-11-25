@@ -149,12 +149,12 @@ describe("Transfers tab", () => {
     expect(markup).not.toContain("No transfers yet");
   });
 
-  it("says there are no transfers yet and points an empty library at the YouTube tab", () => {
+  it("says there are no transfers yet and points an empty library at the sources", () => {
     const markup = renderTransfers({ summary: { tracks: [], totalBytes: 0 } });
 
     expect(markup).toContain("No transfers yet");
     expect(markup).toContain("On this Mac");
-    expect(markup).toContain("No YouTube downloads on this Mac yet");
+    expect(markup).toContain("No downloads on this Mac yet");
     expect(markup).toContain("Read a public playlist on the YouTube tab");
     expect(markup.indexOf("No transfers yet")).toBeLessThan(markup.indexOf("On this Mac"));
   });

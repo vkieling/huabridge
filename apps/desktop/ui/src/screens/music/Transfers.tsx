@@ -2,10 +2,10 @@
  * The Transfers tab: the one shared queue first, then the library on this Mac.
  *
  * The queue is the app-wide singleton, so its rows and progress survive a tab switch and a
- * navigation away from Music. The panel below it is the YouTube library moved out of the YouTube
- * tab: selecting, deleting from this Mac and sending to the watch all live here now, reusing the
- * same `LibrarySection`, delete dialog and confirmation dialog. Deletion changes only this Mac;
- * sending goes through the ordinary `UploadDialog` and queue.
+ * navigation away from Music. The panel below it is the one local library shared by the YouTube and
+ * Spotify sources: selecting, deleting from this Mac and sending to the watch all live here now,
+ * reusing the same `LibrarySection`, delete dialog and confirmation dialog. Deletion changes only
+ * this Mac; sending goes through the ordinary `UploadDialog` and queue.
  *
  * The mock-only `?queue=active` state seeds two jobs for screenshots: the first reports progress and
  * never finishes, the second waits. `?youtube=send` opens the send dialog for the first library
@@ -24,6 +24,7 @@ import type {
   MusicLibrary,
   MusicUploadProgress,
   MusicUploadResult,
+  SpotifyResolveResult,
   YoutubePlaylist,
 } from "../../data/types";
 import { keys } from "../../lib/keys";
@@ -209,6 +210,20 @@ export default function Transfers({
                 inLibrary: available.has(item.videoId),
               })),
             },
+      );
+      queryClient.setQueryData<SpotifyResolveResult | null>(
+        keys.spotifyResolve,
+        (current) =>
+          current === null || current === undefined
+            ? current
+            : {
+                ...current,
+                items: current.items.map((item) => ({
+                  ...item,
+                  inLibrary:
+                    item.match !== null && available.has(item.match.videoId),
+                })),
+              },
       );
       setLibrarySelected([]);
       setDeleteOpen(false);

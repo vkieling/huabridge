@@ -2,10 +2,10 @@
  * The music source registry.
  *
  * Every source is one top-level Music tab now; this module keeps the data the tabs and panels
- * share: an id, a label, a state and the one-line note that titles the panel. Files, Pocket Casts
- * and YouTube are available; Spotify stays a disabled "coming later" tab because its API provides
- * no downloadable audio. One YouTube entry covers normal YouTube, `youtu.be` and YouTube Music
- * links.
+ * share: an id, a label, a state and the one-line note that titles the panel. Files, Pocket Casts,
+ * YouTube and Spotify are available. One YouTube entry covers normal YouTube, `youtu.be` and
+ * YouTube Music links; Spotify resolves its own links with the user's spotDL and downloads the
+ * matched YouTube audio.
  *
  * A source receives the same library snapshot and the same upload functions the Files panel uses,
  * so a provider cannot invent a second transfer path. Its downloads are local work; the watch only
@@ -97,9 +97,8 @@ export const MUSIC_SOURCES: MusicSource[] = [
   {
     id: "spotify",
     label: "Spotify",
-    status: "coming-later",
-    badge: "Coming later",
-    note: "Its API exposes metadata and playback, not downloadable audio.",
+    status: "available",
+    note: "Paste a playlist, album or track link; your own spotDL finds each song on YouTube, and yt-dlp downloads it here.",
   },
 ];
 

@@ -590,10 +590,11 @@ export interface MusicDeleteResult {
 /* ------------------------------------------------------------------ youtube */
 
 /**
- * Which YouTube front end a playlist came from. One source covers both; a `music.youtube.com`
- * link keeps its badge.
+ * Which front end a playlist came from, or (for a library row) which source produced it. One entry
+ * covers YouTube and YouTube Music; a Spotify row records that its audio came from a matched
+ * YouTube video but its metadata came from Spotify.
  */
-export type YoutubeSource = "youtube" | "youtubeMusic";
+export type YoutubeSource = "youtube" | "youtubeMusic" | "spotify";
 
 /** One local executable the YouTube source depends on. */
 export interface YoutubeToolInfo {
@@ -704,6 +705,91 @@ export interface YoutubeDownloadItem {
 /** The result of one download batch. */
 export interface YoutubeDownloadResult {
   items: YoutubeDownloadItem[];
+  cancelled: boolean;
+}
+
+/* ------------------------------------------------------------------ spotify */
+
+/** Which kind of public Spotify page the pasted link names. */
+export type SpotifyLinkKind = "playlist" | "album" | "track";
+
+/** Tool discovery and the one-time Spotify notice flag. Never a Spotify account or token. */
+export interface SpotifyToolStatus {
+  /** The user's own spotDL; it resolves matches and never downloads audio. */
+  spotdl: YoutubeToolInfo;
+  /** The existing yt-dlp runner's executable. */
+  ytDlp: YoutubeToolInfo;
+  /** The existing ffmpeg. */
+  ffmpeg: YoutubeToolInfo;
+  noticeAccepted: boolean;
+}
+
+/** The YouTube video spotDL matched to one Spotify song. */
+export interface SpotifyMatch {
+  /** Matched YouTube video id; validated again before it becomes a path or an argument. */
+  videoId: string;
+  /** YouTube's own title, when the metadata read answered. */
+  title: string | null;
+  /** YouTube's duration, when the metadata read answered. */
+  durationSeconds: number | null;
+}
+
+/** One resolved Spotify song and the warnings the panel shows. */
+export interface SpotifyTrack {
+  spotifyId: string;
+  title: string;
+  artists: string[];
+  durationSeconds: number | null;
+  album: string | null;
+  match: SpotifyMatch | null;
+  /** The durations differ by more than about 10 seconds or 10 percent. */
+  durationMismatch: boolean;
+  inLibrary: boolean;
+}
+
+/** A resolved Spotify playlist, album or single track. */
+export interface SpotifyResolveResult {
+  kind: SpotifyLinkKind;
+  spotifyId: string;
+  title: string | null;
+  items: SpotifyTrack[];
+  unmatchedCount: number;
+}
+
+/** One checked row the Spotify panel asks to download. */
+export interface SpotifyDownloadTrack {
+  spotifyId: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  durationSeconds: number | null;
+}
+
+/** Display context for a Spotify download batch; never the pasted link. */
+export interface SpotifyCollectionContext {
+  kind: SpotifyLinkKind;
+  spotifyId: string;
+  title: string | null;
+}
+
+/** What the Spotify panel sends to start a download batch. */
+export interface SpotifyDownloadRequest {
+  items: SpotifyDownloadTrack[];
+  collection: SpotifyCollectionContext | null;
+}
+
+/** What happened to one requested Spotify row. */
+export interface SpotifyDownloadItem {
+  spotifyId: string;
+  videoId: string;
+  ok: boolean;
+  track: LibraryTrack | null;
+  error: string | null;
+}
+
+/** The result of one Spotify download batch. */
+export interface SpotifyDownloadResult {
+  items: SpotifyDownloadItem[];
   cancelled: boolean;
 }
 

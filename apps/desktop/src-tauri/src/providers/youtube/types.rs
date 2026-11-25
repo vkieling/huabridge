@@ -21,15 +21,19 @@ pub enum YoutubeSourceKind {
     Youtube,
     /// A `music.youtube.com` playlist link; the same download path, different display badge.
     YoutubeMusic,
+    /// The row came from the Spotify source and was downloaded from a matched YouTube video.
+    /// This variant is only ever a **library origin**; a YouTube link is never parsed as Spotify.
+    Spotify,
 }
 
 impl YoutubeSourceKind {
-    /// The wire id (`youtube` / `youtubeMusic`).
+    /// The wire id (`youtube` / `youtubeMusic` / `spotify`).
     #[must_use]
     pub fn id(self) -> &'static str {
         match self {
             Self::Youtube => "youtube",
             Self::YoutubeMusic => "youtubeMusic",
+            Self::Spotify => "spotify",
         }
     }
 }

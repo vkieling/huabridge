@@ -75,6 +75,20 @@ pub enum CommandError {
     /// A YouTube command or the local library failed.
     #[error("{0}")]
     Youtube(String),
+    /// The Spotify source needs a local tool that was not found.
+    #[error("{0}")]
+    SpotifyToolMissing(String),
+    /// The pasted link is not a public Spotify playlist, album or track URL.
+    #[error("Paste a public Spotify playlist, album or track link.")]
+    SpotifyInvalidUrl,
+    /// A Spotify network command ran before the one-time notice was accepted.
+    #[error(
+        "Spotify network access is off. Read and accept the Spotify notice before loading a link."
+    )]
+    SpotifyNoticeRequired,
+    /// A Spotify command or the local library failed.
+    #[error("{0}")]
+    Spotify(String),
     /// Deleting music from a real watch needs the explicit confirmation the dialog provides.
     #[error("Deleting music from a real watch needs the confirmation dialog.")]
     MusicDeleteConfirmationRequired,

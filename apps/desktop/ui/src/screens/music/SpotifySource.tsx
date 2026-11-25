@@ -1,39 +1,439 @@
 /**
- * The Spotify tab: a visible but disabled entry with its reason.
+ * The Spotify source panel.
  *
- * The tab is not selectable; this panel is reachable by `?tab=spotify` and by keyboard focus on the
- * disabled tab, so the explanation is not hidden behind an unreachable state. It is not a source
- * panel: nothing here can download or upload.
+ * One public `open.spotify.com` playlist, album or track link is read with the user's own spotDL.
+ * spotDL resolves each song to a YouTube match and never downloads audio; the existing YouTube
+ * runner downloads the checked matches into the same library on this Mac. The library, its delete
+ * action and "Send to watch" live on Transfers.
+ *
+ * The panel is gated in this order: the one-time notice, the three tools (a missing one is a state,
+ * not an error), the Spotify link and its list, then the download. Downloads are local network work
+ * and never take the watch lease.
  */
 
-import { Panel, Pill } from "../../components/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
-export default function SpotifySource({ note }: { note: string }) {
-  return (
-    <Panel
-      title={
-        <span className="inline" style={{ gap: 8 }}>
-          Spotify <Pill tone="warning">Coming later</Pill>
-        </span>
+import {
+  ErrorBlock,
+  LoadingBlock,
+  Panel,
+  PanelLink,
+} from "../../components/ui";
+import { dataSource, errorMessage, usingMockSource } from "../../data";
+import type {
+  SpotifyDownloadResult,
+  SpotifyResolveResult,
+  YoutubeDownloadProgress,
+  YoutubePlaylistItem,
+} from "../../data/types";
+import { keys } from "../../lib/keys";
+import DownloadStatus from "./youtube/DownloadStatus";
+import type { MusicSourceProps } from "./sources";
+import {
+  buildSpotifyRequest,
+  checkSpotifyUrl,
+  defaultSpotifySelection,
+  downloadStatusItems,
+  downloadStatusResult,
+  isSpotifyTrackSelectable,
+  SPOTIFY_NOTICE,
+} from "./spotify/logic";
+import TrackSection from "./spotify/TrackSection";
+import SpotifyToolStatusCard from "./spotify/ToolStatusCard";
+
+/** The mock's fixed public link, used only by the browser screenshot states. */
+const DEMO_SPOTIFY_URL = "https://open.spotify.com/playlist/demoSpotifyPlaylist001";
+
+export default function SpotifySource({ library, unsupported, note }: MusicSourceProps) {
+  const queryClient = useQueryClient();
+  const [search] = useSearchParams();
+
+  const tools = useQuery({
+    queryKey: keys.spotifyToolStatus,
+    queryFn: () => dataSource.spotifyToolStatus(),
+  });
+  // One resolved link at a time, kept across a tab switch. Its empty value is `null`.
+  const resolvedQuery = useQuery<SpotifyResolveResult | null>({
+    queryKey: keys.spotifyResolve,
+    queryFn: () => Promise.resolve(null),
+    initialData: null,
+    staleTime: Infinity,
+  });
+  const resolved = resolvedQuery.data ?? null;
+
+  const [noticeBusy, setNoticeBusy] = useState(false);
+  const [noticeError, setNoticeError] = useState<string | null>(null);
+  const [url, setUrl] = useState("");
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [downloadItems, setDownloadItems] = useState<YoutubePlaylistItem[]>([]);
+  const [progress, setProgress] = useState<Record<string, YoutubeDownloadProgress>>({});
+  const [downloadRunning, setDownloadRunning] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [downloadResult, setDownloadResult] = useState<SpotifyDownloadResult | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  const status = tools.data;
+  const toolsReady =
+    status !== undefined &&
+    status.spotdl.found &&
+    status.ytDlp.found &&
+    status.ffmpeg.found;
+
+  // Browser screenshot states; inert in the Tauri build.
+  const screenshot = usingMockSource ? search.get("spotify") : null;
+  const screenshotStarted = useRef(false);
+
+  useEffect(() => {
+    if (screenshot === null || screenshotStarted.current) return;
+    if (screenshot !== "resolved" && screenshot !== "downloading") return;
+    screenshotStarted.current = true;
+    void (async () => {
+      const loaded = await readLink(DEMO_SPOTIFY_URL);
+      if (loaded === null) return;
+      if (screenshot === "downloading") {
+        void beginDownload(
+          loaded,
+          loaded.items
+            .filter((track) => isSpotifyTrackSelectable(track, library))
+            .map((track) => track.spotifyId),
+        );
       }
-      note={note}
-    >
-      <div className="stack-sm">
-        <p className="note-text">
-          Spotify's Web API provides metadata, search and playback control, but not audio files.
-          Playback is DRM-protected and the developer terms forbid downloading or re-recording
-          tracks.
-        </p>
-        <p className="note-text">
-          A future integration could only show what you have and control playback on another
-          device; it cannot put a Spotify track on the watch.
-        </p>
-        <div className="notice">
-          <div>
-            <strong>Use Files meanwhile.</strong> An audio file already on this Mac can go to the
-            watch today, with the same limits and confirmation as every other source.
+    })();
+    // A mock-only one-shot; render closures are stable enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenshot]);
+
+  async function acceptNotice() {
+    setNoticeBusy(true);
+    setNoticeError(null);
+    try {
+      const updated = await dataSource.spotifyAcceptNotice();
+      queryClient.setQueryData(keys.spotifyToolStatus, updated);
+    } catch (error) {
+      setNoticeError(errorMessage(error));
+    } finally {
+      setNoticeBusy(false);
+    }
+  }
+
+  async function readLink(raw: string): Promise<SpotifyResolveResult | null> {
+    setUrlError(null);
+    const check = checkSpotifyUrl(raw);
+    if (!check.ok) {
+      setUrlError(check.message);
+      return null;
+    }
+    setResolving(true);
+    try {
+      const loaded = await dataSource.spotifyResolve(check.url);
+      queryClient.setQueryData(keys.spotifyResolve, loaded);
+      setUrl(check.url);
+      setSelectedIds(defaultSpotifySelection(loaded, library));
+      setDownloadItems([]);
+      setProgress({});
+      setDownloadResult(null);
+      setDownloadError(null);
+      return loaded;
+    } catch (error) {
+      setUrlError(errorMessage(error));
+      return null;
+    } finally {
+      setResolving(false);
+    }
+  }
+
+  async function beginDownload(source: SpotifyResolveResult, ids: string[]) {
+    if (ids.length === 0 || downloadRunning) return;
+    const request = buildSpotifyRequest(source, ids);
+    if (request === null) return;
+
+    setDownloadItems(downloadStatusItems(source.items, ids));
+    setProgress({});
+    setDownloadResult(null);
+    setDownloadError(null);
+    setDownloadRunning(true);
+    setCancelling(false);
+
+    try {
+      const result = await dataSource.spotifyDownload(request, (event) =>
+        setProgress((current) => ({ ...current, [event.videoId]: event })),
+      );
+      setDownloadResult(result);
+      const installed = new Set(
+        result.items.filter((item) => item.ok).map((item) => item.videoId),
+      );
+      queryClient.setQueryData<SpotifyResolveResult | null>(
+        keys.spotifyResolve,
+        (current) =>
+          current === null || current === undefined
+            ? current
+            : {
+                ...current,
+                items: current.items.map((item) =>
+                  item.match !== null && installed.has(item.match.videoId)
+                    ? { ...item, inLibrary: true }
+                    : item,
+                ),
+              },
+      );
+      await queryClient.invalidateQueries({ queryKey: keys.youtubeLibrary });
+      setSelectedIds([]);
+    } catch (error) {
+      setDownloadError(errorMessage(error));
+    } finally {
+      setDownloadRunning(false);
+      setCancelling(false);
+    }
+  }
+
+  async function cancelDownload() {
+    setCancelling(true);
+    try {
+      // The existing command stops the runner shared by both sources.
+      await dataSource.youtubeCancelDownload();
+    } catch (error) {
+      setCancelling(false);
+      setDownloadError(errorMessage(error));
+    }
+  }
+
+  function toggleTrack(spotifyId: string, checked: boolean) {
+    setSelectedIds((current) =>
+      checked
+        ? current.includes(spotifyId)
+          ? current
+          : [...current, spotifyId]
+        : current.filter((id) => id !== spotifyId),
+    );
+  }
+
+  if (tools.isPending) {
+    return (
+      <Panel title="Spotify" note={note}>
+        <LoadingBlock label="Checking the Spotify tools" />
+      </Panel>
+    );
+  }
+
+  if (tools.isError) {
+    return (
+      <Panel title="Spotify" note={note}>
+        <ErrorBlock
+          title="The tool check did not answer"
+          message={errorMessage(tools.error)}
+          onRetry={() => void tools.refetch()}
+        />
+      </Panel>
+    );
+  }
+
+  if (status !== undefined && !status.noticeAccepted) {
+    return (
+      <Panel title="Spotify" note="One-time network notice">
+        <div className="stack">
+          <div className="notice" role="note">
+            <div className="stack-sm">
+              <div>
+                <strong>Spotify needs network access.</strong>
+              </div>
+              <p>
+                This app runs your own <span className="mono">spotDL</span> to read the Spotify list
+                and find each song on YouTube. The audio comes from YouTube, not Spotify, and both
+                requests can see this Mac's IP address. Matches can be wrong: check the YouTube
+                title and duration before you download. Downloading audio may break YouTube's Terms
+                of Service. You are responsible for downloading only content you have the right to
+                keep and use. Nothing is requested until you accept this notice.
+              </p>
+              <p>
+                No Spotify account is used. spotDL may still use its own configuration and Spotify
+                API client; if it asks for a sign-in, run <span className="mono">spotdl</span> once
+                in a terminal yourself.
+              </p>
+              <p>
+                Only the accepted flag is stored, in a mode-0600 file. No Spotify account, token or
+                link is stored. Files stay in the library on this Mac until you send them to the
+                watch from Transfers. You can keep using Files without this.
+              </p>
+            </div>
+          </div>
+          {noticeError !== null ? (
+            <ErrorBlock title="The Spotify notice could not be saved" message={noticeError} />
+          ) : null}
+          <div className="inline" style={{ alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void acceptNotice()}
+              disabled={noticeBusy}
+            >
+              {noticeBusy ? "Saving…" : "I understand"}
+            </button>
+            <span className="small muted">
+              Your library on this Mac stays available in Transfers.
+            </span>
           </div>
         </div>
+      </Panel>
+    );
+  }
+
+  const downloadBlockedReason = downloadRunning
+    ? "A download is already running."
+    : !toolsReady
+      ? "Install spotDL, yt-dlp and ffmpeg above before downloading."
+      : null;
+  const readDisabled = !toolsReady || downloadRunning;
+  const readDisabledReason = downloadRunning
+    ? "Wait for the running download to finish before reading another link."
+    : !toolsReady
+      ? "Reading a Spotify link needs spotDL, yt-dlp and ffmpeg."
+      : null;
+  const mappedResult = downloadStatusResult(downloadResult);
+
+  return (
+    <Panel title="Spotify" note={note}>
+      <div className="stack">
+        {usingMockSource ? (
+          <div className="notice notice-accent" role="status">
+            <div>
+              <strong>Browser mock.</strong> The tools, Spotify list and library are synthetic and
+              no request leaves this Mac.
+            </div>
+          </div>
+        ) : null}
+
+        <div className="notice notice-warning" role="note">
+          <div>{SPOTIFY_NOTICE}</div>
+        </div>
+
+        {unsupported ? (
+          <div className="notice notice-warning" role="alert">
+            <div>
+              This watch does not advertise music storage, so a downloaded track cannot be sent to
+              it. Downloading and the library on this Mac still work.
+            </div>
+          </div>
+        ) : null}
+
+        {status !== undefined ? (
+          <SpotifyToolStatusCard
+            status={status}
+            checking={tools.isFetching}
+            onCheck={() => void tools.refetch()}
+          />
+        ) : null}
+
+        <section className="youtube-block stack-sm" aria-labelledby="spotify-link-heading">
+          <div className="spread">
+            <h3 className="section-title" id="spotify-link-heading">
+              Spotify link
+            </h3>
+            <span className="small muted">Public playlist, album or single track.</span>
+          </div>
+          <div className="stack-sm">
+            <label className="small muted" htmlFor="spotify-url">
+              Spotify playlist, album or track link
+            </label>
+            <div className="inline youtube-url-row">
+              <input
+                id="spotify-url"
+                type="url"
+                className="input"
+                placeholder="https://open.spotify.com/playlist/…"
+                value={url}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => {
+                  setUrl(event.target.value);
+                  setUrlError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !readDisabled && !resolving) {
+                    void readLink(url);
+                  }
+                }}
+                disabled={readDisabled}
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void readLink(url)}
+                disabled={readDisabled || resolving}
+                title={readDisabledReason ?? undefined}
+              >
+                {resolving ? "Reading…" : "Load"}
+              </button>
+            </div>
+            {urlError !== null ? (
+              <span className="small youtube-field-error" role="alert">
+                {urlError}
+              </span>
+            ) : null}
+            {readDisabledReason !== null ? (
+              <span className="small muted">{readDisabledReason}</span>
+            ) : null}
+            <span className="small muted">
+              spotDL matches each song on YouTube; songs without a match are listed but cannot be
+              downloaded.
+            </span>
+          </div>
+        </section>
+
+        {resolved !== null && !downloadRunning ? (
+          <TrackSection
+            result={resolved}
+            library={library}
+            selectedIds={selectedIds}
+            onToggle={toggleTrack}
+            onToggleAll={(checked) =>
+              setSelectedIds(
+                checked
+                  ? resolved.items
+                      .filter((track) => isSpotifyTrackSelectable(track, library))
+                      .map((track) => track.spotifyId)
+                  : [],
+              )
+            }
+            onDownload={() => void beginDownload(resolved, selectedIds)}
+            downloadRunning={downloadRunning}
+            downloadBlockedReason={downloadBlockedReason}
+            unsupported={unsupported}
+          />
+        ) : null}
+
+        {downloadItems.length > 0 || mappedResult !== null || downloadError !== null ? (
+          <>
+            <DownloadStatus
+              items={downloadItems}
+              progress={progress}
+              running={downloadRunning}
+              cancelling={cancelling}
+              result={mappedResult}
+              error={downloadError}
+              onCancel={() => void cancelDownload()}
+            />
+            {mappedResult !== null ? (
+              <div className="notice notice-accent" role="status">
+                <div>
+                  <strong>On this Mac now.</strong> The track is in the Transfers library, where
+                  “Send to watch” uses the ordinary confirmation and queue.{" "}
+                  <PanelLink to="?tab=transfers">Open Transfers</PanelLink>
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {!toolsReady && status !== undefined ? (
+          <p className="note-text">
+            The library in Transfers still works without spotDL; uploading an already downloaded
+            track needs no network request.
+          </p>
+        ) : null}
       </div>
     </Panel>
   );

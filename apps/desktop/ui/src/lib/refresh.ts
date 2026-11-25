@@ -29,9 +29,10 @@ import { keys } from "./keys";
  * Pocket Casts rather than the watch, so a watch read cannot change them either; a new episode is
  * found by the provider's own refresh, not by a sync.
  *
- * The YouTube tool status and the resolved playlist are local/network state, not watch state; only
- * `youtube/library` depends on the watch, because its `onWatch` is matched against the cached music
- * snapshot. A prefix match keeps the library in the refresh path while the other two stay put.
+ * The YouTube and Spotify tool statuses and resolved lists are local/network state, not watch state;
+ * only the shared `youtube/library` depends on the watch, because its `onWatch` is matched against
+ * the cached music snapshot. A prefix match keeps the library in the refresh path while the other
+ * keys stay put.
  */
 export const NOT_WATCH_DATA_KEYS: readonly (readonly unknown[])[] = [
   keys.demo,
@@ -39,6 +40,8 @@ export const NOT_WATCH_DATA_KEYS: readonly (readonly unknown[])[] = [
   keys.providers,
   keys.youtubeToolStatus,
   keys.youtubePlaylist,
+  keys.spotifyToolStatus,
+  keys.spotifyResolve,
 ];
 
 function keyStartsWith(queryKey: readonly unknown[], prefix: readonly unknown[]): boolean {

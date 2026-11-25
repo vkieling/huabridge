@@ -66,9 +66,9 @@ describe("music tab URL state", () => {
 });
 
 describe("tablist options", () => {
-  it("keeps Spotify visible but disabled", () => {
+  it("keeps Spotify visible and selectable", () => {
     const spotify = MUSIC_TAB_OPTIONS.find((option) => option.value === "spotify");
-    expect(spotify?.disabled).toBe(true);
+    expect(spotify?.disabled).toBeUndefined();
     expect(MUSIC_TAB_OPTIONS.map((option) => option.value)).toEqual([
       "library",
       "files",
@@ -94,17 +94,18 @@ describe("tablist options", () => {
     expect(tabIndexForKey("ArrowRight", 0, 0)).toBeNull();
   });
 
-  it("arrow movement skips the disabled Spotify tab", () => {
-    expect(nextMusicTab("youtube", "ArrowRight")).toBe("transfers");
+  it("arrow movement walks through every tab", () => {
+    expect(nextMusicTab("youtube", "ArrowRight")).toBe("spotify");
+    expect(nextMusicTab("spotify", "ArrowRight")).toBe("transfers");
     expect(nextMusicTab("transfers", "ArrowRight")).toBe("library");
-    expect(nextMusicTab("transfers", "ArrowLeft")).toBe("youtube");
+    expect(nextMusicTab("transfers", "ArrowLeft")).toBe("spotify");
     expect(nextMusicTab("youtube", "ArrowLeft")).toBe("pocket-casts");
     expect(nextMusicTab("library", "End")).toBe("transfers");
     expect(nextMusicTab("transfers", "Home")).toBe("library");
     expect(nextMusicTab("youtube", "Tab")).toBeNull();
   });
 
-  it("moves off Spotify when a URL selected the disabled tab", () => {
+  it("moves from Spotify like any other tab", () => {
     expect(nextMusicTab("spotify", "ArrowRight")).toBe("transfers");
     expect(nextMusicTab("spotify", "ArrowLeft")).toBe("youtube");
     expect(nextMusicTab("spotify", "Home")).toBe("library");

@@ -2884,6 +2884,15 @@ select.input {
   margin-top: 4px;
 }
 
+.spotify-match {
+  display: block;
+  margin-top: 4px;
+}
+
+.spotify-match .small {
+  overflow-wrap: anywhere;
+}
+
 .youtube-select-all {
   align-items: center;
   gap: 8px;

@@ -53,6 +53,11 @@ import type {
   RangeKey,
   SleepNight,
   SleepStageRun,
+  SpotifyDownloadRequest,
+  SpotifyDownloadResult,
+  SpotifyResolveResult,
+  SpotifyToolStatus,
+  SpotifyTrack,
   SyncProgress,
   SyncRequest,
   SyncRun,
@@ -1308,6 +1313,130 @@ function youtubeLibraryValue(): LibrarySummary {
   };
 }
 
+
+/* ------------------------------------------------------------------ spotify */
+
+/**
+ * The Spotify source's screenshot state: `?spotify=notice|missing|resolved|downloading|library`.
+ *
+ * `resolved` and `downloading` load the canned Spotify list; `downloading` then starts the batch and
+ * holds the first row mid-download. `library` seeds one Spotify-sourced row and selects Transfers.
+ * Only the mock honours this parameter; a Tauri build ignores it.
+ */
+type MockSpotifyView = "ready" | "notice" | "missing" | "resolved" | "downloading" | "library";
+
+function readSpotifyView(): MockSpotifyView {
+  if (typeof window === "undefined") return "ready";
+  const fromSearch = new URLSearchParams(window.location.search).get("spotify");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("spotify");
+  const value = fromHash ?? fromSearch;
+  if (
+    value === "notice" ||
+    value === "missing" ||
+    value === "resolved" ||
+    value === "downloading" ||
+    value === "library"
+  ) {
+    return value;
+  }
+  return "ready";
+}
+
+export const MOCK_SPOTDL_MISSING =
+  "spotDL was not found. Install it with `brew install spotdl` (or `pipx install spotdl`), then check again.";
+
+const mockSpotifyView = readSpotifyView();
+let spotifyNoticeAccepted = mockSpotifyView !== "notice";
+
+const SPOTIFY_PLAYLIST_ID = "demoSpotifyPlaylist001";
+const SPOTIFY_PLAYLIST_TITLE = "Example Spotify Playlist";
+const SPOTIFY_ARTIST = "Demo Artist";
+
+const SPOTIFY_ITEMS: Omit<SpotifyTrack, "inLibrary">[] = [
+  {
+    spotifyId: "demoSpotifyTrack000001",
+    title: "Example Session Three",
+    artists: [SPOTIFY_ARTIST],
+    durationSeconds: 245,
+    album: "Example Album",
+    match: { videoId: "demoTrack03", title: "Example Session Three", durationSeconds: 245 },
+    durationMismatch: false,
+  },
+  {
+    spotifyId: "demoSpotifyTrack000002",
+    title: "Example Session Three (Live)",
+    artists: [SPOTIFY_ARTIST],
+    durationSeconds: 232,
+    album: "Example Live Album",
+    match: { videoId: "demoTrack04", title: "Example Session Three (Live)", durationSeconds: 245 },
+    durationMismatch: true,
+  },
+  {
+    spotifyId: "demoSpotifyTrack000003",
+    title: "Example Session Nine",
+    artists: [SPOTIFY_ARTIST],
+    durationSeconds: 201,
+    album: null,
+    match: null,
+    durationMismatch: false,
+  },
+];
+
+function spotifyLibraryTrack(track: Omit<SpotifyTrack, "inLibrary">, onWatch: boolean): LibraryTrack {
+  return {
+    id: track.match?.videoId ?? track.spotifyId,
+    title: track.title,
+    artist: track.artists.join(", "),
+    durationSeconds: track.durationSeconds,
+    sizeBytes: (track.durationSeconds ?? 0) * 16_000,
+    format: "mp3",
+    source: "spotify",
+    playlistTitle: SPOTIFY_PLAYLIST_TITLE,
+    downloadedAt: MOCK_NOW,
+    onWatch,
+    watchFile: onWatch ? "00000000-0000-4000-8000-000000000004.mp3" : null,
+  };
+}
+
+if (mockSpotifyView === "library") {
+  youtubeLibrary = [spotifyLibraryTrack(SPOTIFY_ITEMS[1], false), ...youtubeLibrary];
+}
+
+function spotifyResolveValue(): SpotifyResolveResult {
+  return {
+    kind: "playlist",
+    spotifyId: SPOTIFY_PLAYLIST_ID,
+    title: SPOTIFY_PLAYLIST_TITLE,
+    items: SPOTIFY_ITEMS.map((item) => ({
+      ...item,
+      inLibrary:
+        item.match !== null &&
+        youtubeLibrary.some((track) => track.id === item.match?.videoId),
+    })),
+    unmatchedCount: SPOTIFY_ITEMS.filter((item) => item.match === null).length,
+  };
+}
+
+function spotifyToolStatusValue(): SpotifyToolStatus {
+  const installed = (path: string, version: string) => ({
+    found: true,
+    path,
+    version,
+    problem: null,
+  });
+  return {
+    spotdl:
+      mockSpotifyView === "missing"
+        ? { found: false, path: null, version: null, problem: MOCK_SPOTDL_MISSING }
+        : installed("/opt/homebrew/bin/spotdl", "4.2.11"),
+    ytDlp: installed("/opt/homebrew/bin/yt-dlp", "2026.11.23"),
+    ffmpeg: installed("/opt/homebrew/bin/ffmpeg", "8.0.1"),
+    noticeAccepted: spotifyNoticeAccepted,
+  };
+}
+
 /** The upload stages shared with the Files mock, so every queue row looks the same. */
 function mockUploadStages(total: number): MusicUploadProgress[] {
   return [
@@ -2080,6 +2209,99 @@ export const mockSource: DataSource = {
   async youtubeCancelDownload() {
     // The mock batch runs between awaits; a screenshot cannot observe a mid-batch cancel.
   },
+
+  async spotifyToolStatus() {
+    await latency();
+    failIfAsked("The Spotify tools");
+    return spotifyToolStatusValue();
+  },
+
+  async spotifyAcceptNotice() {
+    await latency();
+    failIfAsked("The Spotify notice");
+    spotifyNoticeAccepted = true;
+    return spotifyToolStatusValue();
+  },
+
+  async spotifyResolve(url) {
+    await latency();
+    failIfAsked("The Spotify link");
+    if (!url.includes("open.spotify.com")) {
+      throw new MockDataError("Paste a public Spotify playlist, album or track link.");
+    }
+    if (mockSpotifyView === "missing") {
+      throw new MockDataError(MOCK_SPOTDL_MISSING);
+    }
+    if (!spotifyNoticeAccepted) {
+      throw new MockDataError(
+        "Spotify network access is off. Read and accept the Spotify notice before loading a link.",
+      );
+    }
+    return spotifyResolveValue();
+  },
+
+  async spotifyDownload(
+    request: SpotifyDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ) {
+    failIfAsked("The Spotify download");
+    if (!spotifyNoticeAccepted) {
+      throw new MockDataError(
+        "Spotify network access is off. Read and accept the Spotify notice before loading a link.",
+      );
+    }
+    const items: SpotifyDownloadResult["items"] = [];
+    for (const requested of request.items) {
+      let track = youtubeLibrary.find((entry) => entry.id === requested.videoId);
+      if (!track) {
+        const seed = SPOTIFY_ITEMS.find((entry) => entry.spotifyId === requested.spotifyId);
+        track = {
+          id: requested.videoId,
+          title: requested.title,
+          artist: requested.artist,
+          durationSeconds: requested.durationSeconds,
+          sizeBytes: (requested.durationSeconds ?? (seed?.durationSeconds ?? 0)) * 16_000,
+          format: "mp3",
+          source: "spotify",
+          playlistTitle: request.collection?.title ?? SPOTIFY_PLAYLIST_TITLE,
+          downloadedAt: MOCK_NOW,
+          onWatch: false,
+          watchFile: null,
+        };
+      }
+      const total = track.sizeBytes;
+      const progress: YoutubeDownloadProgress[] = [
+        { videoId: requested.videoId, stage: "downloading", fraction: 0, bytes: 0, message: null },
+        { videoId: requested.videoId, stage: "downloading", fraction: 0.5, bytes: Math.round(total / 2), message: null },
+        { videoId: requested.videoId, stage: "downloading", fraction: 1, bytes: total, message: null },
+        { videoId: requested.videoId, stage: "converting", fraction: 1, bytes: total, message: null },
+        { videoId: requested.videoId, stage: "done", fraction: 1, bytes: total, message: null },
+      ];
+      for (const event of progress) {
+        onProgress(event);
+        if (
+          mockSpotifyView === "downloading" &&
+          requested === request.items[0] &&
+          event.fraction === 0.5
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 30_000));
+        }
+        await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 500 : 90));
+      }
+      if (!youtubeLibrary.some((entry) => entry.id === track.id)) {
+        youtubeLibrary = [track, ...youtubeLibrary];
+      }
+      items.push({
+        spotifyId: requested.spotifyId,
+        videoId: requested.videoId,
+        ok: true,
+        track,
+        error: null,
+      });
+    }
+    return { items, cancelled: false };
+  },
+
 
   async libraryTracks() {
     await latency();

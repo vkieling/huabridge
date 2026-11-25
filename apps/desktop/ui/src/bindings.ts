@@ -367,7 +367,8 @@ export const commands = {
 	 */
 	libraryDelete: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibrarySummary>("library_delete", { ids }, options),
 	/**
-	 *  Sends one YouTube library track to the watch through the ordinary music upload.
+	 *  Sends one library track (YouTube or Spotify-sourced) to the watch through the ordinary music
+	 *  upload.
 	 *
 	 *  This is the same body as Files: the cached `25/04` check, the one watch-operation lease, one
 	 *  Bluetooth connection and the same progress event. A real watch needs `confirmed` from the
@@ -383,6 +384,53 @@ export const commands = {
 	 *  missing.
 	 */
 	uploadLibraryTrack: (id: string, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_library_track", { id, confirmed }, options),
+	/**
+	 *  Tool discovery and the one-time Spotify notice state. Makes no request and starts no process.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Spotify`] when the notice file cannot be read.
+	 */
+	spotifyToolStatus: (options?: InvokeOptions) => __TAURI_INVOKE<SpotifyToolStatus>("spotify_tool_status", undefined, options),
+	/**
+	 *  Records the one-time Spotify notice and returns the new tool status.
+	 *
+	 *  The notice names spotDL, Spotify and YouTube, says that the audio comes from YouTube, that
+	 *  matches can be wrong, and that the user is responsible for having the right to the content. The
+	 *  backend refuses every resolve and download until the flag is stored.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Spotify`] when the notice file cannot be written.
+	 */
+	spotifyAcceptNotice: (options?: InvokeOptions) => __TAURI_INVOKE<SpotifyToolStatus>("spotify_accept_notice", undefined, options),
+	/**
+	 *  Resolves one public Spotify playlist, album or track link with the user's own `spotdl`.
+	 *
+	 *  The link is validated and never passed to the process; spotDL receives a URL rebuilt from the
+	 *  id. Each match is probed with `yt-dlp -J` for its YouTube title and duration so the panel can
+	 *  show a duration mismatch. Demo mode answers from the synthetic fixture and starts no process.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::SpotifyInvalidUrl`] for a refused link, [`CommandError::SpotifyNoticeRequired`]
+	 *  before the notice, [`CommandError::SpotifyToolMissing`] when `spotdl`, `yt-dlp` or `ffmpeg` is
+	 *  missing, and [`CommandError::Spotify`] for a process or parse failure.
+	 */
+	spotifyResolve: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<SpotifyResolveResult>("spotify_resolve", { url }, options),
+	/**
+	 *  Downloads the checked Spotify rows through the existing YouTube runner.
+	 *
+	 *  Progress arrives on the existing `youtube-download-progress` event, keyed by the matched YouTube
+	 *  video id. The command returns one result per requested Spotify row. Only one batch may run across
+	 *  both sources; `youtube_cancel_download` stops either.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::SpotifyNoticeRequired`], [`CommandError::SpotifyToolMissing`], the download's own
+	 *  [`CommandError::Spotify`] failures, or the busy refusal when a batch is already running.
+	 */
+	spotifyDownload: (request: SpotifyDownloadRequest, options?: InvokeOptions) => __TAURI_INVOKE<SpotifyDownloadResult>("spotify_download", { request }, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -546,22 +594,22 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The credential file could not be opened. */
-({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Changing the account would retire saved pairings without an explicit confirmation. */
 "AccountConfirmationRequired" |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
@@ -569,25 +617,33 @@ export type CommandError =
 /**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
 "UploadConfirmationRequired" |
 /**  The music upload failed. */
-({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A provider network command ran before the one-time notice was accepted. */
 "ProviderConsentRequired" |
 /**  A provider session expired or was refused; the next step is a new sign-in. */
-({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A provider request or download failed. */
-({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The YouTube source needs a local tool that was not found. */
-({ YoutubeToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never } |
+({ YoutubeToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never } |
 /**  The pasted link is not a public YouTube or YouTube Music playlist URL. */
 "YoutubeInvalidUrl" |
 /**  A YouTube network command ran before the one-time notice was accepted. */
 "YoutubeNoticeRequired" |
 /**  A YouTube command or the local library failed. */
-({ Youtube: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; YoutubeToolMissing?: never } |
+({ Youtube: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; YoutubeToolMissing?: never } |
+/**  The Spotify source needs a local tool that was not found. */
+({ SpotifyToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+/**  The pasted link is not a public Spotify playlist, album or track URL. */
+"SpotifyInvalidUrl" |
+/**  A Spotify network command ran before the one-time notice was accepted. */
+"SpotifyNoticeRequired" |
+/**  A Spotify command or the local library failed. */
+({ Spotify: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Deleting music from a real watch needs the explicit confirmation the dialog provides. */
 "MusicDeleteConfirmationRequired" |
 /**  The music delete failed or its selection is unusable. */
-({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
@@ -597,17 +653,17 @@ export type CommandError =
 /**  A music delete is already running. */
 "MusicDeleteAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -1321,6 +1377,130 @@ export type Spo2Range = {
 	avg: number,
 };
 
+/**  Display context for a Spotify download batch; never the pasted link. */
+export type SpotifyCollectionContext = {
+	/**  Which kind of Spotify page the batch came from. */
+	kind: SpotifyLinkKind,
+	/**  The validated Spotify id. */
+	spotifyId: string,
+	/**  The list name, when known; the library row records it as the playlist title. */
+	title: string | null,
+};
+
+/**  What happened to one requested Spotify row. */
+export type SpotifyDownloadItem = {
+	/**  Spotify id the result belongs to. */
+	spotifyId: string,
+	/**  YouTube video id that was downloaded, or would have been. */
+	videoId: string,
+	/**  True when the MP3 is in the local library. */
+	ok: boolean,
+	/**  The library row after a successful download. */
+	track: LibraryTrack | null,
+	/**  A message safe to show, for a failed or cancelled item. */
+	error: string | null,
+};
+
+/**  A download batch from the Spotify panel. */
+export type SpotifyDownloadRequest = {
+	/**  Checked rows, in panel order. Every `videoId` must be unique. */
+	items: SpotifyDownloadTrack[],
+	/**  The resolved collection, when the rows came from one. */
+	collection: SpotifyCollectionContext | null,
+};
+
+/**  The result of one Spotify download batch. */
+export type SpotifyDownloadResult = {
+	/**  One entry per requested row, in request order. */
+	items: SpotifyDownloadItem[],
+	/**  True when cancellation stopped the batch before it finished. */
+	cancelled: boolean,
+};
+
+/**  One checked row the panel asks to download. */
+export type SpotifyDownloadTrack = {
+	/**  Spotify track id the row came from. */
+	spotifyId: string,
+	/**  The validated YouTube video id that will be downloaded. */
+	videoId: string,
+	/**  Spotify title; stored as the library track's title. */
+	title: string,
+	/**  Spotify artists joined into one string; stored as the watch's artist. */
+	artist: string,
+	/**  Spotify duration in seconds, when known. */
+	durationSeconds: number | null,
+};
+
+/**  Which kind of public Spotify page the link names. */
+export type SpotifyLinkKind =
+/**  `open.spotify.com/playlist/<id>`. */
+"playlist" |
+/**  `open.spotify.com/album/<id>`. */
+"album" |
+/**  `open.spotify.com/track/<id>`. */
+"track";
+
+/**  The YouTube video spotDL matched to one Spotify song. */
+export type SpotifyMatch = {
+	/**  The matched YouTube video id. It is validated again before it becomes an argument or a path. */
+	videoId: string,
+	/**  YouTube's own title for the match, when the metadata read answered. */
+	title: string | null,
+	/**  YouTube's duration, when the metadata read answered. */
+	durationSeconds: number | null,
+};
+
+/**  A resolved Spotify playlist, album or single track. */
+export type SpotifyResolveResult = {
+	/**  Which kind of page the link named. */
+	kind: SpotifyLinkKind,
+	/**  The validated Spotify id. */
+	spotifyId: string,
+	/**  The list name spotDL reported, when it did. */
+	title: string | null,
+	/**  Songs in Spotify order, capped at 500. */
+	items: SpotifyTrack[],
+	/**  Rows without a usable YouTube match. They stay in `items` but cannot be selected. */
+	unmatchedCount: number,
+};
+
+/**
+ *  Tool discovery and the one-time notice, as the Spotify panel sees them.
+ *
+ *  `yt_dlp` and `ffmpeg` are the same executables the YouTube source uses: spotDL resolves the
+ *  matches, but the audio is downloaded by the app's own `yt-dlp` runner.
+ */
+export type SpotifyToolStatus = {
+	/**  The `spotdl` executable used to read the Spotify list and find YouTube matches. */
+	spotdl: ToolInfo,
+	/**  The `yt-dlp` that downloads the matched audio. */
+	ytDlp: ToolInfo,
+	/**  The `ffmpeg` used for the MP3 conversion. */
+	ffmpeg: ToolInfo,
+	/**  The one-time notice about Spotify, YouTube, spotDL and the user's responsibility. */
+	noticeAccepted: boolean,
+};
+
+/**  One resolved Spotify song, with its YouTube match and the warnings the panel shows. */
+export type SpotifyTrack = {
+	/**  Spotify track id from the save file. It is display data and a row key, never a path. */
+	spotifyId: string,
+	/**  Spotify's title. This is the title the library and the watch receive. */
+	title: string,
+	/**  Every credited artist, in Spotify order. */
+	artists: string[],
+	/**  Spotify duration in seconds. */
+	durationSeconds: number | null,
+	/**  Album name, when spotDL reported one. */
+	album: string | null,
+	/**  The YouTube match, or `null` when spotDL found none or the match was not a YouTube URL. */
+	match: SpotifyMatch | null,
+	/**  The Spotify and YouTube durations differ by more than about 10 seconds or 10 percent. */
+	durationMismatch: boolean,
+	/**  The matched YouTube video is already in this app's local library. */
+	inLibrary: boolean,
+};
+
 /**  Stress band the screens colour. */
 export type StressLevel =
 /**  Under 30. */
@@ -1756,7 +1936,12 @@ export type YoutubeSourceKind =
 /**  A normal YouTube playlist link. */
 "youtube" |
 /**  A `music.youtube.com` playlist link; the same download path, different display badge. */
-"youtubeMusic";
+"youtubeMusic" |
+/**
+ *  The row came from the Spotify source and was downloaded from a matched YouTube video.
+ *  This variant is only ever a **library origin**; a YouTube link is never parsed as Spotify.
+ */
+"spotify";
 
 /**  Tool discovery and the one-time notice, as the source panel sees them. */
 export type YoutubeToolStatus = {

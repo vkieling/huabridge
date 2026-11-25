@@ -41,8 +41,8 @@ Out of scope, deliberately:
 
 ## User flow
 
-1. **Open the tab.** Music lists On watch, Files, Pocket Casts, YouTube, the disabled Spotify tab and
-   Transfers. YouTube is an available tab; its note says it covers YouTube Music links too.
+1. **Open the tab.** Music lists On watch, Files, Pocket Casts, YouTube, Spotify and Transfers.
+   YouTube is an available tab; its note says it covers YouTube Music links too.
 2. **One-time notice.** The first time the panel opens it shows the notice in
    [ToS notice text](#tos-notice-text) and an accept button. The backend refuses every playlist
    read and download until the flag is stored, so the UI gate is not the only check. The flag lives
@@ -79,8 +79,9 @@ Out of scope, deliberately:
    compact `Sending 1 of 2 · 40%` status that links to Transfers; Transfers itself shows the queue
    progress instead, without a second copy of the line.
 
-The Spotify tab stays visible but disabled, with a `Coming later` tooltip; `?tab=spotify` still
-renders its explanation. Its API still provides no downloadable audio.
+The Spotify tab is a separate available source: it resolves a public Spotify link with the user's
+own spotDL and downloads the matched YouTube audio through this same runner
+([`desktop-spotify-source.md`](desktop-spotify-source.md)).
 
 ## Tool discovery
 
@@ -484,6 +485,7 @@ Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts 
 | **Y1** (done) | `providers/youtube/tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; in `mod.rs`: `status`, `accept_notice`, `resolve_playlist`, `download`, `require_notice`/`require_tools`; `tests/fixtures/yt-dlp-stub.sh` | discovery, versions, URL rules, playlist JSON, download, progress, cancel |
 | **Y2** (done) | `providers/youtube/library/{mod,manifest,upload}.rs`; in `mod.rs`: `library`, `delete`, `prepare_upload`, `mark_uploaded` | manifest and atomic write, files, dedup, delete, on-watch matching, upload preparation |
 | **Y3** (done) | `screens/music/YoutubeSource.tsx` and its test; `screens/music/Transfers.tsx` for the library, delete dialog and send-to-watch job | notice, tools, URL, playlist rows, selection, download progress + cancel; library rows, delete and send now on Transfers |
+| **Spotify** | `providers/spotify/**`, the four commands, `screens/music/SpotifySource.tsx`, `screens/music/spotify/**`, library `source` variant | spotDL metadata resolve, duration warning, Spotify metadata into the shared YouTube runner |
 
 Shared, coordinator-owned: `lib.rs` command bodies, `types.rs`, the DTOs and every command
 signature. A lane that needs a field or a signature change asks instead of editing them.

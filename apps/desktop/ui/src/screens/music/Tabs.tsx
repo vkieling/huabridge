@@ -6,9 +6,9 @@
  * navigation. Only the active panel's content is mounted by the caller, while every panel element
  * stays in the DOM so each tab's `aria-controls` target exists.
  *
- * A disabled option (Spotify) is `aria-disabled` and has no click handler, yet it stays focusable so
- * its reason can be read. Arrow movement and Home/End skip it; a URL may still select it, which
- * renders its panel and its "Coming later" explanation.
+ * A `disabled` option would be `aria-disabled` and have no click handler, while still staying
+ * focusable so its reason can be read. No Music tab is disabled today; the movement helpers keep the
+ * rule for a future source.
  */
 
 import { useRef } from "react";

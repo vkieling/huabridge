@@ -43,6 +43,10 @@ import type {
   RangeKey,
   SleepConsistency,
   SleepNight,
+  SpotifyDownloadRequest,
+  SpotifyDownloadResult,
+  SpotifyResolveResult,
+  SpotifyToolStatus,
   SyncProgress,
   SyncRequest,
   SyncRun,
@@ -442,6 +446,30 @@ export const tauriSource: DataSource = {
 
   async youtubeCancelDownload(): Promise<void> {
     await call(commands.youtubeCancelDownload());
+  },
+
+  async spotifyToolStatus(): Promise<SpotifyToolStatus> {
+    return call(commands.spotifyToolStatus());
+  },
+
+  async spotifyAcceptNotice(): Promise<SpotifyToolStatus> {
+    return call(commands.spotifyAcceptNotice());
+  },
+
+  async spotifyResolve(url: string): Promise<SpotifyResolveResult> {
+    return call(commands.spotifyResolve(url));
+  },
+
+  async spotifyDownload(
+    request: SpotifyDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<SpotifyDownloadResult> {
+    const stop = subscribe(events.youtubeDownloadProgress.listen, onProgress);
+    try {
+      return await call(commands.spotifyDownload(request));
+    } finally {
+      stop();
+    }
   },
 
   async libraryTracks(): Promise<LibrarySummary> {

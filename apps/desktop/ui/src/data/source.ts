@@ -37,6 +37,10 @@ import type {
   RangeKey,
   SleepConsistency,
   SleepNight,
+  SpotifyDownloadRequest,
+  SpotifyDownloadResult,
+  SpotifyResolveResult,
+  SpotifyToolStatus,
   SyncProgress,
   SyncRequest,
   SyncRun,
@@ -173,8 +177,30 @@ export interface DataSource {
     request: YoutubeDownloadRequest,
     onProgress: (progress: YoutubeDownloadProgress) => void,
   ): Promise<YoutubeDownloadResult>;
-  /** Asks the running batch to stop; a finished batch is a no-op. */
+  /** Asks the running batch to stop; a finished batch is a no-op. Also stops a Spotify batch. */
   youtubeCancelDownload(): Promise<void>;
+
+  /* Spotify source (desktop only) */
+  /**
+   * Tool discovery and the one-time Spotify notice state. Makes no request and starts no process.
+   * A missing spotDL/yt-dlp/ffmpeg is a state, not an error.
+   */
+  spotifyToolStatus(): Promise<SpotifyToolStatus>;
+  /** Records the one-time Spotify notice; every resolve and download refuses before it. */
+  spotifyAcceptNotice(): Promise<SpotifyToolStatus>;
+  /**
+   * Validates and resolves one public Spotify playlist, album or track with the user's own spotDL.
+   * The audio is always the matched YouTube video; nothing is downloaded here.
+   */
+  spotifyResolve(url: string): Promise<SpotifyResolveResult>;
+  /**
+   * Downloads the checked rows through the existing YouTube runner. Progress uses the same
+   * `youtubeDownloadProgress` event, keyed by the matched video id.
+   */
+  spotifyDownload(
+    request: SpotifyDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<SpotifyDownloadResult>;
   /** The app-local library, with `onWatch` reconciled against the cached watch list. */
   libraryTracks(): Promise<LibrarySummary>;
   /** Deletes library tracks and their files. This never touches the watch. */

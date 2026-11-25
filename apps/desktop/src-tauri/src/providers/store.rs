@@ -26,6 +26,9 @@ pub const PROVIDERS_DIRECTORY: &str = "providers";
 pub const POCKET_CASTS_FILE: &str = "pocketcasts.json";
 /// The YouTube record's file name. It holds only the one-time notice flag; no account or cookie.
 pub const YOUTUBE_FILE: &str = "youtube.json";
+/// The Spotify record's file name. It holds only the one-time notice flag; no Spotify account,
+/// token or link.
+pub const SPOTIFY_FILE: &str = "spotify.json";
 /// Environment override, used by tests and by a developer who wants a throwaway store.
 pub const PROVIDERS_DIRECTORY_ENV: &str = "HUAWEI_FIT_PROVIDERS_DIR";
 
@@ -116,6 +119,17 @@ impl ProviderStore {
     pub fn default_youtube() -> Self {
         Self {
             path: default_path(YOUTUBE_FILE),
+        }
+    }
+
+    /// The default Spotify notice store, honouring [`PROVIDERS_DIRECTORY_ENV`].
+    ///
+    /// Without that override the path is `<home>/.config/huawei-fit/providers/spotify.json`.
+    /// Only `consent` is ever written: the app never signs in to Spotify and stores no link.
+    #[must_use]
+    pub fn default_spotify() -> Self {
+        Self {
+            path: default_path(SPOTIFY_FILE),
         }
     }
 

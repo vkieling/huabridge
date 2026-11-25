@@ -80,6 +80,20 @@ pub struct DownloadContext {
     pub playlist_title: Option<String>,
 }
 
+/// The three fields one downloaded row stores from the video itself.
+///
+/// The YouTube source reads them with `yt-dlp -J`; the Spotify source supplies the Spotify title,
+/// artist and duration instead, because those are the metadata the watch should receive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackMetadata {
+    /// Title stored in the library and sent to the watch.
+    pub title: String,
+    /// Artist stored in the library and sent to the watch.
+    pub artist: String,
+    /// Duration in seconds, when known.
+    pub duration_seconds: Option<u32>,
+}
+
 /// Timeouts and stdout caps. Production uses [`Limits::default`]; tests shrink them.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -191,9 +205,10 @@ pub async fn download_track(
     cancelled: &AtomicBool,
     on_progress: &mut (dyn FnMut(YoutubeDownloadProgress) + Send),
 ) -> Result<LibraryTrack, YoutubeError> {
-    download_track_with(
+    download_track_inner(
         tools,
         video_id,
+        None,
         context,
         paths,
         cache_root,
@@ -204,10 +219,74 @@ pub async fn download_track(
     .await
 }
 
+/// Downloads one video and stores the supplied Spotify metadata instead of the video's own.
+///
+/// The audio path is identical to [`download_track`]; only the title, artist and duration that the
+/// library and the watch receive come from the caller. The video id is still validated here.
+///
+/// # Errors
+///
+/// The same failures as [`download_track`].
 #[allow(clippy::too_many_arguments)]
-async fn download_track_with(
+pub async fn download_track_with_metadata(
     tools: &YoutubeTools,
     video_id: &str,
+    metadata: &TrackMetadata,
+    context: &DownloadContext,
+    paths: &LibraryPaths,
+    cache_root: &Path,
+    cancelled: &AtomicBool,
+    on_progress: &mut (dyn FnMut(YoutubeDownloadProgress) + Send),
+) -> Result<LibraryTrack, YoutubeError> {
+    download_track_inner(
+        tools,
+        video_id,
+        Some(metadata),
+        context,
+        paths,
+        cache_root,
+        cancelled,
+        on_progress,
+        &Limits::default(),
+    )
+    .await
+}
+
+/// Reads one video's title, artist and duration without downloading it.
+///
+/// This is the Spotify panel's duration check: spotDL resolves the match, and this read reports what
+/// YouTube thinks the match is. The URL is rebuilt from the validated id.
+///
+/// # Errors
+///
+/// [`YoutubeError::ToolMissing`] when `yt-dlp` is unusable, and [`YoutubeError::Failed`] for a
+/// non-zero exit, a timeout or an unreadable answer.
+pub async fn probe_video(
+    tools: &YoutubeTools,
+    video_id: &str,
+    cache_root: &Path,
+) -> Result<TrackMetadata, YoutubeError> {
+    let video_id = url::validate_video_id(video_id)
+        .map_err(|_| YoutubeError::Failed("That video id is not valid.".to_owned()))?;
+    let yt_dlp = yt_dlp_path(tools)?;
+    ensure_directory(cache_root).map_err(|_| {
+        YoutubeError::Failed("The YouTube working directory could not be created.".to_owned())
+    })?;
+    fetch_metadata(
+        yt_dlp,
+        video_id,
+        cache_root,
+        &AtomicBool::new(false),
+        &Limits::default(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn download_track_inner(
+    tools: &YoutubeTools,
+    video_id: &str,
+    metadata_override: Option<&TrackMetadata>,
     context: &DownloadContext,
     paths: &LibraryPaths,
     cache_root: &Path,
@@ -220,13 +299,16 @@ async fn download_track_with(
     let yt_dlp = yt_dlp_path(tools)?;
     let ffmpeg_directory = ffmpeg_directory(tools)?;
 
-    let metadata = match fetch_metadata(yt_dlp, video_id, cache_root, cancelled, limits).await {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            let message = error.to_string();
-            report_failure(on_progress, video_id, &message, None);
-            return Err(error);
-        }
+    let metadata = match metadata_override {
+        Some(metadata) => metadata.clone(),
+        None => match fetch_metadata(yt_dlp, video_id, cache_root, cancelled, limits).await {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                let message = error.to_string();
+                report_failure(on_progress, video_id, &message, None);
+                return Err(error);
+            }
+        },
     };
 
     if cancelled.load(Ordering::SeqCst) {
@@ -446,20 +528,13 @@ async fn download_track_with(
 }
 
 /// The metadata read's result, only the three fields the watch row needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct VideoMetadata {
-    title: String,
-    artist: String,
-    duration_seconds: Option<u32>,
-}
-
 async fn fetch_metadata(
     yt_dlp: &Path,
     video_id: &str,
     cache_root: &Path,
     cancelled: &AtomicBool,
     limits: &Limits,
-) -> Result<VideoMetadata, YoutubeError> {
+) -> Result<TrackMetadata, YoutubeError> {
     let video_url = url::video_url(video_id)?;
     let mut command = Command::new(yt_dlp);
     command
@@ -485,7 +560,7 @@ async fn fetch_metadata(
     parse_metadata(&capture.stdout)
 }
 
-fn parse_metadata(bytes: &[u8]) -> Result<VideoMetadata, YoutubeError> {
+fn parse_metadata(bytes: &[u8]) -> Result<TrackMetadata, YoutubeError> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| {
         YoutubeError::Failed("YouTube's video answer could not be read.".to_owned())
     })?;
@@ -497,7 +572,7 @@ fn parse_metadata(bytes: &[u8]) -> Result<VideoMetadata, YoutubeError> {
             "YouTube returned a playlist instead of one video.".to_owned(),
         ));
     }
-    Ok(VideoMetadata {
+    Ok(TrackMetadata {
         title: text_field(object, "title").unwrap_or_else(|| "Untitled video".to_owned()),
         artist: text_field(object, "uploader")
             .or_else(|| text_field(object, "channel"))
@@ -1255,9 +1330,10 @@ mod tests {
         let paths = LibraryPaths::new(library_root.path().join("music-library"));
         let cancelled = AtomicBool::new(false);
         let mut events = Vec::new();
-        let track = download_track_with(
+        let track = download_track_inner(
             &tools(),
             "demoTrack02",
+            None,
             &DownloadContext {
                 source: YoutubeSourceKind::Youtube,
                 playlist_title: Some("Example Playlist".to_owned()),
@@ -1378,9 +1454,10 @@ mod tests {
         let paths = LibraryPaths::new(library_root.path().join("music-library"));
         let cancelled = AtomicBool::new(false);
         let mut events = Vec::new();
-        let error = download_track_with(
+        let error = download_track_inner(
             &tools(),
             "demoFail01",
+            None,
             &DownloadContext {
                 source: YoutubeSourceKind::Youtube,
                 playlist_title: None,
@@ -1419,9 +1496,10 @@ mod tests {
         let library_root = tempfile::tempdir().expect("a library directory");
         let paths = LibraryPaths::new(library_root.path().join("music-library"));
         let cancelled = AtomicBool::new(false);
-        let error = download_track_with(
+        let error = download_track_inner(
             &tools(),
             "demoBadMeta1",
+            None,
             &DownloadContext {
                 source: YoutubeSourceKind::Youtube,
                 playlist_title: None,
@@ -1447,9 +1525,10 @@ mod tests {
         let cancelled_ref = &cancelled;
         let mut events = Vec::new();
         let started = Instant::now();
-        let error = download_track_with(
+        let error = download_track_inner(
             &tools(),
             "demoCancel1",
+            None,
             &DownloadContext {
                 source: YoutubeSourceKind::Youtube,
                 playlist_title: None,
@@ -1490,9 +1569,10 @@ mod tests {
             ..Limits::default()
         };
         let started = Instant::now();
-        let error = download_track_with(
+        let error = download_track_inner(
             &tools(),
             "demoHang01",
+            None,
             &DownloadContext {
                 source: YoutubeSourceKind::Youtube,
                 playlist_title: None,

@@ -17,6 +17,7 @@ import type {
   DemoStatus,
   MusicLibrary,
   MusicUploadResult,
+  SpotifyToolStatus,
 } from "../data/types";
 import { keys } from "../lib/keys";
 import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
@@ -98,6 +99,17 @@ const LINK: ConnectionSnapshot = {
 };
 
 const DEMO_OFF: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
+
+const SPOTIFY_TOOLS: SpotifyToolStatus = {
+  spotdl: { found: true, path: "/opt/homebrew/bin/spotdl", version: "4.2.11", problem: null },
+  ytDlp: { found: true, path: "/opt/homebrew/bin/yt-dlp", version: "2026.11.23", problem: null },
+  ffmpeg: { found: true, path: "/opt/homebrew/bin/ffmpeg", version: "8.0.1", problem: null },
+  noticeAccepted: true,
+};
+
+function withSpotifyTools(client: QueryClient) {
+  client.setQueryData(keys.spotifyToolStatus, SPOTIFY_TOOLS);
+}
 
 const UPLOAD_RESULT: MusicUploadResult = {
   fileName: "demo.mp3",
@@ -204,17 +216,15 @@ describe("Music screen", () => {
     expect(markup).toContain(">Transfers</span>");
   });
 
-  it("shows Spotify as disabled with a tooltip while its explanation stays reachable", () => {
+  it("opens Spotify as an available source tab", () => {
     const defaultMarkup = render(LIBRARY);
-    expect(defaultMarkup).toMatch(/id="music-tab-spotify"[^>]*aria-disabled="true"/);
-    expect(defaultMarkup).toMatch(/id="music-tab-spotify"[^>]*title="Coming later"/);
+    expect(defaultMarkup).not.toMatch(/id="music-tab-spotify"[^>]*aria-disabled="true"/);
+    expect(defaultMarkup).not.toMatch(/id="music-tab-spotify"[^>]*title="Coming later"/);
 
-    const viaUrl = render(LIBRARY, [OK], undefined, "/music?tab=spotify");
+    const viaUrl = render(LIBRARY, [OK], withSpotifyTools, "/music?tab=spotify");
     expect(viaUrl).toMatch(/id="music-tab-spotify"[^>]*aria-selected="true"/);
-    expect(viaUrl).toMatch(/id="music-tab-spotify"[^>]*aria-disabled="true"/);
-    expect(viaUrl).toContain("DRM-protected and the developer terms forbid downloading");
-    expect(viaUrl).toContain("cannot put a Spotify track on the watch");
-    expect(viaUrl).toContain("Use Files meanwhile");
+    expect(viaUrl).toContain("Spotify playlist, album or track link");
+    expect(viaUrl).toContain("spotDL");
   });
 
   it("opens Files directly and no longer renders the Add music source rail", () => {
@@ -239,9 +249,9 @@ describe("Music screen", () => {
     const youtube = render(LIBRARY, [OK], undefined, "/music?tab=add&source=youtube");
     expect(youtube).toMatch(/id="music-tab-youtube"[^>]*aria-selected="true"/);
 
-    const spotify = render(LIBRARY, [OK], undefined, "/music?tab=add&source=spotify");
+    const spotify = render(LIBRARY, [OK], withSpotifyTools, "/music?tab=add&source=spotify");
     expect(spotify).toMatch(/id="music-tab-spotify"[^>]*aria-selected="true"/);
-    expect(spotify).toContain("cannot put a Spotify track on the watch");
+    expect(spotify).toContain("Spotify playlist, album or track link");
   });
 
   it("opens Pocket Casts on its one-time network notice", () => {

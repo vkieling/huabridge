@@ -26,7 +26,7 @@ export const MUSIC_TAB_OPTIONS: MusicTabOption[] = [
   { value: "files", label: "Files" },
   { value: "pocket-casts", label: "Pocket Casts" },
   { value: "youtube", label: "YouTube" },
-  { value: "spotify", label: "Spotify", disabled: true },
+  { value: "spotify", label: "Spotify" },
   { value: "transfers", label: "Transfers" },
 ];
 
@@ -59,6 +59,11 @@ export function musicTabFromSearch(search: URLSearchParams): MusicTab {
   if (explicit === "add") return legacySourceTab(search.get("source"));
   if (explicit === "watch") return "library";
   if (isMusicTab(explicit)) return explicit;
+
+  const spotify = search.get("spotify");
+  if (spotify !== null && spotify !== "") {
+    return spotify === "library" ? "transfers" : "spotify";
+  }
 
   const youtube = search.get("youtube");
   if (youtube !== null && youtube !== "") return youtube === "send" ? "transfers" : "youtube";

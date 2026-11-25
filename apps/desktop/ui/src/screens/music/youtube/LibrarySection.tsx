@@ -16,6 +16,7 @@ import { estimateTransferSeconds } from "../../../lib/music-sources";
 import { libraryTrackFit } from "./logic";
 
 function sourceLabel(track: LibraryTrack): string {
+  if (track.source === "spotify") return "Spotify → YouTube";
   return track.source === "youtubeMusic" ? "YouTube Music" : "YouTube";
 }
 
@@ -115,9 +116,10 @@ export default function LibrarySection({
 
       {summary !== undefined ? (
         tracks.length === 0 ? (
-          <EmptyState title="No YouTube downloads on this Mac yet">
-            Read a public playlist on the YouTube tab and download the items you want; they appear
-            here, and can be sent to the watch, even when the tools are missing.
+          <EmptyState title="No downloads on this Mac yet">
+            Read a public playlist on the YouTube tab or a link on the Spotify tab and download the
+            items you want; they appear here, and can be sent to the watch, even when the tools are
+            missing.
           </EmptyState>
         ) : (
           <>

@@ -39,6 +39,12 @@ export const keys = {
   youtubeToolStatus: ["youtube", "tools"] as const,
   youtubePlaylist: ["youtube", "playlist"] as const,
   youtubeLibrary: ["youtube", "library"] as const,
+  /**
+   * The Spotify source namespace: tool state and the one resolved link. The library is the same
+   * manifest as YouTube, so it reuses `youtubeLibrary`.
+   */
+  spotifyToolStatus: ["spotify", "tools"] as const,
+  spotifyResolve: ["spotify", "resolve"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,

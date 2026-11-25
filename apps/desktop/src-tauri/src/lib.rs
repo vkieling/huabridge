@@ -49,6 +49,9 @@ use dto::{
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
 use pair::{PairObserver, pair as run_pair};
+use providers::spotify::{
+    Spotify, SpotifyDownloadRequest, SpotifyDownloadResult, SpotifyResolveResult, SpotifyToolStatus,
+};
 use providers::youtube::{
     LibrarySummary, Youtube, YoutubeDownloadProgress, YoutubeDownloadRequest,
     YoutubeDownloadResult, YoutubeDownloads, YoutubePlaylist, YoutubeToolStatus,
@@ -1181,6 +1184,115 @@ fn youtube_cancel_download(downloads: State<'_, Arc<YoutubeDownloads>>) -> Comma
     Ok(())
 }
 
+/* ------------------------------------------------------------------ spotify */
+
+/// The Spotify service for the current app data directory and demo mode.
+///
+/// It shares the app-local music library with the YouTube source; only the cache directory and the
+/// notice file are its own.
+fn spotify_for(state: &Arc<AppState>) -> CommandResult<Spotify> {
+    let (library_root, cache_root) = state.with_database(|database| {
+        let root = database.data_dir();
+        Ok((
+            root.join(providers::youtube::LIBRARY_DIRECTORY),
+            root.join(providers::spotify::SPOTIFY_CACHE_DIRECTORY),
+        ))
+    })?;
+    Ok(Spotify::new(
+        library_root,
+        cache_root,
+        providers::store::ProviderStore::default_spotify(),
+        state.is_demo(),
+    ))
+}
+
+/// Tool discovery and the one-time Spotify notice state. Makes no request and starts no process.
+///
+/// # Errors
+///
+/// [`CommandError::Spotify`] when the notice file cannot be read.
+#[tauri::command]
+#[specta::specta]
+fn spotify_tool_status(state: State<'_, Arc<AppState>>) -> CommandResult<SpotifyToolStatus> {
+    let state = shared(&state);
+    Ok(spotify_for(&state)?.status()?)
+}
+
+/// Records the one-time Spotify notice and returns the new tool status.
+///
+/// The notice names spotDL, Spotify and YouTube, says that the audio comes from YouTube, that
+/// matches can be wrong, and that the user is responsible for having the right to the content. The
+/// backend refuses every resolve and download until the flag is stored.
+///
+/// # Errors
+///
+/// [`CommandError::Spotify`] when the notice file cannot be written.
+#[tauri::command]
+#[specta::specta]
+fn spotify_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<SpotifyToolStatus> {
+    let state = shared(&state);
+    Ok(spotify_for(&state)?.accept_notice()?)
+}
+
+/// Resolves one public Spotify playlist, album or track link with the user's own `spotdl`.
+///
+/// The link is validated and never passed to the process; spotDL receives a URL rebuilt from the
+/// id. Each match is probed with `yt-dlp -J` for its YouTube title and duration so the panel can
+/// show a duration mismatch. Demo mode answers from the synthetic fixture and starts no process.
+///
+/// # Errors
+///
+/// [`CommandError::SpotifyInvalidUrl`] for a refused link, [`CommandError::SpotifyNoticeRequired`]
+/// before the notice, [`CommandError::SpotifyToolMissing`] when `spotdl`, `yt-dlp` or `ffmpeg` is
+/// missing, and [`CommandError::Spotify`] for a process or parse failure.
+#[tauri::command]
+#[specta::specta]
+async fn spotify_resolve(
+    state: State<'_, Arc<AppState>>,
+    url: String,
+) -> CommandResult<SpotifyResolveResult> {
+    let state = shared(&state);
+    Ok(spotify_for(&state)?.resolve(&url).await?)
+}
+
+/// Downloads the checked Spotify rows through the existing YouTube runner.
+///
+/// Progress arrives on the existing `youtube-download-progress` event, keyed by the matched YouTube
+/// video id. The command returns one result per requested Spotify row. Only one batch may run across
+/// both sources; `youtube_cancel_download` stops either.
+///
+/// # Errors
+///
+/// [`CommandError::SpotifyNoticeRequired`], [`CommandError::SpotifyToolMissing`], the download's own
+/// [`CommandError::Spotify`] failures, or the busy refusal when a batch is already running.
+#[tauri::command]
+#[specta::specta]
+async fn spotify_download(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    downloads: State<'_, Arc<YoutubeDownloads>>,
+    request: SpotifyDownloadRequest,
+) -> CommandResult<SpotifyDownloadResult> {
+    let state = shared(&state);
+    let spotify = spotify_for(&state)?;
+    let control = Arc::clone(downloads.inner());
+    let _guard = control.begin().map_err(|_| {
+        CommandError::Spotify(
+            "A download is already running. Wait for it to finish or cancel it.".to_owned(),
+        )
+    })?;
+    let result = spotify
+        .download(
+            &request,
+            &control,
+            &mut |progress: YoutubeDownloadProgress| {
+                let _ = progress.emit(&app);
+            },
+        )
+        .await?;
+    Ok(result)
+}
+
 /// The app-local YouTube library, with `onWatch` reconciled against the cached watch list.
 ///
 /// # Errors
@@ -1218,7 +1330,8 @@ fn library_delete(
     Ok(youtube_for(&state)?.delete(&ids)?)
 }
 
-/// Sends one YouTube library track to the watch through the ordinary music upload.
+/// Sends one library track (YouTube or Spotify-sourced) to the watch through the ordinary music
+/// upload.
 ///
 /// This is the same body as Files: the cached `25/04` check, the one watch-operation lease, one
 /// Bluetooth connection and the same progress event. A real watch needs `confirmed` from the
@@ -1247,7 +1360,7 @@ async fn upload_library_track(
     let id = id.trim().to_owned();
     if id.is_empty() {
         return Err(CommandError::Youtube(
-            "No YouTube library track was named.".to_owned(),
+            "No library track was named.".to_owned(),
         ));
     }
     let state = shared(&state);
@@ -1264,7 +1377,7 @@ async fn upload_library_track(
         return Err(CommandError::Upload(problem));
     }
     let data = std::fs::read(&prepared.path).map_err(|_| {
-        CommandError::Youtube("The YouTube track could not be read back on this Mac.".to_owned())
+        CommandError::Youtube("The library track could not be read back on this Mac.".to_owned())
     })?;
     let _operation = state.begin_upload()?;
     let result = perform_music_upload(
@@ -1279,7 +1392,7 @@ async fn upload_library_track(
     if let Err(error) = youtube.mark_uploaded(&id, &result) {
         // The watch already stored the file; a manifest write failure must not turn a finished
         // upload into an error the queue would report as a failed transfer.
-        tracing::warn!(%error, "the YouTube library could not record the upload");
+        tracing::warn!(%error, "the library could not record the upload");
     }
     Ok(result)
 }
@@ -1592,6 +1705,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             library_tracks,
             library_delete,
             upload_library_track,
+            spotify_tool_status,
+            spotify_accept_notice,
+            spotify_resolve,
+            spotify_download,
             trace_events,
             pair,
         ])

@@ -13,8 +13,7 @@ logic from the old one-panel screen, and renders:
 - a header with the title, `Music stored on your watch`, a summary built from the snapshot (track
   count of the maximum, playlists, free space, advertised formats) and the existing read timestamp;
 - the existing stale, unsupported, failed-read and partial-library notices above the tabs;
-- six tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube**, **Spotify** (disabled) and
-  **Transfers**.
+- six tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube**, **Spotify** and **Transfers**.
 
 The tab is URL state: `?tab=files`, `?tab=pocket-casts`, `?tab=youtube`, `?tab=spotify` and
 `?tab=transfers`; the default On watch tab carries no parameter (`?tab=watch` and `?tab=library` are
@@ -27,15 +26,17 @@ opens tab X (`files` when X is missing or unknown) and the screen immediately re
 that mapping.
 
 The tabs are a real tablist (`role="tablist"`, `role="tab"`, `role="tabpanel"`), with a roving
-tabindex and Arrow/Home/End movement that skips the disabled Spotify tab. `screens/music/Tabs.tsx`
-holds the control; `screens/music/tab-state.ts` holds the URL mapping and the keyboard movement as
-pure functions. Every panel element stays in the DOM so each tab's `aria-controls` target exists;
-a panel's content mounts on first visit and stays mounted but hidden, so a chosen file or a resolved
-playlist survives a tab switch without starting another tab's queries on first open.
+tabindex and Arrow/Home/End movement. The movement helpers still skip a `disabled` option, but no
+Music tab is disabled today. `screens/music/Tabs.tsx` holds the control;
+`screens/music/tab-state.ts` holds the URL mapping and the keyboard movement as pure functions.
+Every panel element stays in the DOM so each tab's `aria-controls` target exists; a panel's content
+mounts on first visit and stays mounted but hidden, so a chosen file or a resolved playlist survives
+a tab switch without starting another tab's queries on first open.
 
-Spotify stays a visible disabled tab (`aria-disabled`, `title="Coming later"`). It cannot be
-selected by click or the arrow keys, but `?tab=spotify` still renders its coming-later panel, so the
-reason is reachable and readable.
+Spotify is an available tab. It resolves a public Spotify link with the user's own spotDL and
+downloads the matched YouTube audio through the existing runner; its design, notice and limits are
+in [`desktop-spotify-source.md`](desktop-spotify-source.md). `?tab=spotify` opens it, and the mock's
+`?spotify=` screenshot states select it (`library` selects Transfers instead).
 
 Each tab icon is decorative (`aria-hidden`) and the label stays text. Files uses the Tabler folder
 outline, On watch `device-watch`, Transfers `arrows-exchange`; YouTube and Spotify use the Tabler
@@ -67,7 +68,10 @@ build.
 | `screens/music/FilesSource.tsx` | The Files tab (pick, metadata, checks, estimate, confirmation) |
 | `screens/music/PocketCastsSource.tsx` | Consent, sign-in, Up Next / New releases / Podcasts, multi-select and the confirmed batch |
 | `screens/music/YoutubeSource.tsx` | The YouTube tab: notice, tools, playlist, download (design: [`desktop-youtube-source.md`](desktop-youtube-source.md)) |
-| `screens/music/SpotifySource.tsx` | The disabled Spotify tab's coming-later explanation |
+| `screens/music/SpotifySource.tsx` | The Spotify tab: notice, tools, link, matches, download (design: [`desktop-spotify-source.md`](desktop-spotify-source.md)) |
+| `screens/music/spotify/logic.ts` | Spotify URL rules, selection math, request shape (pure) |
+| `screens/music/spotify/TrackSection.tsx` | The resolved Spotify rows, match/duration warnings and download bar |
+| `screens/music/spotify/ToolStatusCard.tsx` | spotDL, yt-dlp and ffmpeg status card |
 | `screens/music/Transfers.tsx` | The Transfers tab: the shared queue, then the YouTube library on this Mac |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
 | `screens/music/UploadStatus.tsx` | The compact one-line upload status under the tabs |
@@ -144,16 +148,13 @@ interface MusicSourceProps {
 }
 ```
 
-Files, Pocket Casts and YouTube are `available` top-level tabs. Spotify stays a disabled
-`coming-later` tab with "Coming later", because its official API does not provide downloadable
-audio (see below). One YouTube entry covers `youtube.com`, `youtu.be` and `music.youtube.com` links:
-the app runs the user's own `yt-dlp`, so the "no official download API" objection does not apply.
-Its design, notice and limits are in
-[`desktop-youtube-source.md`](desktop-youtube-source.md).
-
-The disabled Spotify tab is `aria-disabled`, has no click handler, keeps a `Coming later` tooltip
-and is skipped by the roving tabindex, but it still renders its panel when `?tab=spotify` names it.
-That panel repeats the reason and points at Files. Available tabs change the URL with
+Files, Pocket Casts, YouTube and Spotify are `available` top-level tabs. One YouTube entry covers
+`youtube.com`, `youtu.be` and `music.youtube.com` links: the app runs the user's own `yt-dlp`, so the
+"no official download API" objection does not apply. Its design, notice and limits are in
+[`desktop-youtube-source.md`](desktop-youtube-source.md). Spotify has its own entry: the app runs
+the user's own spotDL to resolve a public link to YouTube matches and downloads the audio through
+that same `yt-dlp` runner. Its design, notice and limits are in
+[`desktop-spotify-source.md`](desktop-spotify-source.md). Tabs change the URL with
 `replace: true`, so Back does not walk through every tab click.
 
 ## Provider seam (Pocket Casts)
@@ -431,10 +432,14 @@ against a live Pocket Casts account in this lane:
   and queues the file. The token lives in the Rust side's 0600 file, is never logged, and the
   unofficial API is treated as changeable. Only password accounts work; Google/Apple SSO accounts
   are refused with an explanation.
-- **Spotify — placeholder.** The Web API offers metadata, search and playback control, not audio
-  files. Playback is DRM-protected and the developer terms forbid downloading or re-recording
-  tracks, so a connector could only show what you have or control another device. It cannot put a
-  Spotify track on the watch.
+- **Spotify — implemented source (desktop only).** The app never calls the Spotify Web API and
+  never signs in. It runs the user's own spotDL (`spotdl save --preload`) to read a **public**
+  Spotify playlist, album or track link and resolve each song to a YouTube match, then downloads the
+  matched video through the existing `yt-dlp`/`ffmpeg` runner. The audio comes from YouTube, not
+  Spotify; the row keeps Spotify's title, artist and duration. A one-time notice says matches can be
+  wrong and that downloading may break YouTube's terms. Short links, user-library links and a
+  Spotify account stay unsupported. Read
+  [`desktop-spotify-source.md`](desktop-spotify-source.md) before touching this path.
 - **YouTube — implemented source (desktop only).** The app does not call an official API and does
   not bundle an extractor: it runs the user's own Homebrew-installed `yt-dlp` (+ `ffmpeg`) against a
   **public** playlist link the user pastes, converts the checked items to MP3 128 kbps in an
@@ -448,10 +453,10 @@ against a live Pocket Casts account in this lane:
 ## Tests
 
 - `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the six-tab
-  accessible tablist with decorative icons, the disabled Spotify tab plus its `?tab=spotify` panel,
-  legacy `?tab=add&source=X` links, the Files/Pocket Casts/YouTube tab states, the Transfers count
-  and the one-line upload status, the busy-sync notice and the On watch delete selection (present
-  after a successful read, disabled for a partial or failed snapshot).
+  accessible tablist with decorative icons, the available Spotify tab and its `?tab=spotify` panel,
+  legacy `?tab=add&source=X` links, the Files/Pocket Casts/YouTube/Spotify tab states, the Transfers
+  count and the one-line upload status, the busy-sync notice and the On watch delete selection
+  (present after a successful read, disabled for a partial or failed snapshot).
 - `lib/music-refresh.test.ts` covers the write marker's scope and the read evidence, including a
   delete marker (the same rules as an upload).
 - `screens/music/tab-state.test.ts` covers URL mapping, the legacy rewrite, parameter preservation,
@@ -463,6 +468,9 @@ against a live Pocket Casts account in this lane:
 - `screens/music/YoutubeSource.test.tsx` covers the notice gate, the collapsed ready-tools line with
   its path disclosure, the full missing-tool cards, URL validation, selection math, the playlist
   preview and download progress, and that the library no longer renders on this tab.
+- `screens/music/SpotifySource.test.tsx` covers the notice gate, the three-tool line, a missing
+  spotDL, the Spotify link rules, default selection, the request shape and the mismatch/no-match row
+  treatment; `data/mock.spotify.test.ts` covers the mock states and Spotify metadata in the library.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished
   metadata outcome, failure and cancellation copy.
 - `lib/music-sources.test.ts` covers every `checkTrackFit` reason and the estimate, including the
@@ -472,6 +480,10 @@ against a live Pocket Casts account in this lane:
   stale-pairing detection, duplicate IDs and clearing rows.
 - `components/AppShell.test.tsx` covers the shell's “Uploading music” status and disabled `Sync now`
   while a queue item runs.
+- `apps/desktop/src-tauri/tests/spotify_bindings.rs` covers the four Spotify commands and their
+  DTOs in the generated bindings; the provider's own tests cover the URL rules, tool discovery,
+  spotDL argv and save-file parsing, duration mismatch, demo data and the metadata-preserving
+  download through the YouTube runner.
 - `apps/desktop/src-tauri/src/state.rs` and `sync.rs` test both orders of the operation slot:
   a sync claim refuses an upload and a sync start, an upload claim refuses another upload, a sync
   and a delete, a manage claim refuses a sync, an upload and another delete, and dropping each

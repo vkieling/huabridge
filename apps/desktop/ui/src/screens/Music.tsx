@@ -1,10 +1,10 @@
 /**
  * Music: what the watch stores, and one tab per way to add to it.
  *
- * "On watch" is the read-only library view. Files, Pocket Casts and YouTube are the sources, each
- * with its own tab and its one-line note as the panel subtitle. Spotify is visible but disabled
- * because its API has no downloadable audio. Transfers holds the shared upload queue and the
- * YouTube library on this Mac, which is where every "send to watch" starts.
+ * "On watch" is the read-only library view. Files, Pocket Casts, YouTube and Spotify are the
+ * sources, each with its own tab and its one-line note as the panel subtitle. Spotify resolves its
+ * link with spotDL and downloads the matched YouTube audio. Transfers holds the shared upload queue
+ * and the one library on this Mac, which is where every "send to watch" starts.
  *
  * The open tab is URL state (`?tab=files`, `?tab=transfers`) so it survives a reload. The removed
  * Add music tab's `?tab=add&source=X` links still work: they open tab X and the screen rewrites the
@@ -425,7 +425,7 @@ export default function Music() {
 
       <MusicTabPanel tab="spotify" active={tab === "spotify"}>
         {mounted("spotify") ? (
-          <SpotifySource note={findMusicSource("spotify").note} />
+          <SpotifySource {...sourceProps} note={findMusicSource("spotify").note} />
         ) : null}
       </MusicTabPanel>
 
