@@ -2,7 +2,7 @@
 
 Read requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written. The writes in
 this page are the music delete (`25/08`) and the watchface activate/delete (`27/03`), each a
-separate confirmed intent ([`Music operations`](#music-operations--2508),
+separate write intent ([`Music operations`](#music-operations--2508),
 [`Watchfaces`](#watchfaces--27)).
 
 ## Alarms — `08`

@@ -1,22 +1,21 @@
 /**
- * The confirmation dialog for activating or deleting one watchface.
+ * The confirmation dialog for deleting one watchface.
  *
- * It is the only place that sets `confirmed` for the watchface command. The copy names the face and
- * the exact effect: an activation can be undone by switching back, a delete cannot be undone here
- * and needs Huawei Health (or another installer) to reinstall the face. A watch refusal is shown
- * inside the dialog, so the user keeps the face they selected while reading the error.
+ * Activation is one explicit user action and starts from the row; only Delete asks here. The copy
+ * names the face and says the delete cannot be undone in the app and needs Huawei Health (or
+ * another installer) to reinstall it. A watch refusal is shown inside the dialog, so the user
+ * keeps the face they selected while reading the error.
  */
 
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { IconClose } from "../../components/icons";
-import type { WatchfaceInfo, WatchfaceOperation } from "../../data/types";
+import type { WatchfaceInfo } from "../../data/types";
 
 export default function WatchfaceManageDialog({
   open,
   onOpenChange,
   face,
-  operation,
   demoOn,
   busy,
   error,
@@ -25,13 +24,11 @@ export default function WatchfaceManageDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   face: WatchfaceInfo | null;
-  operation: WatchfaceOperation;
   demoOn: boolean;
   busy: boolean;
   error: string | null;
   onConfirm: () => void;
 }) {
-  const activate = operation === "activate";
   const label = face?.name || face?.fileName || "this face";
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -41,10 +38,10 @@ export default function WatchfaceManageDialog({
           <div className="dialog-head">
             <div>
               <Dialog.Title className="dialog-title">
-                {activate ? "Change the active face?" : "Delete this face from the watch?"}
+                Delete this face from the watch?
               </Dialog.Title>
               <Dialog.Description id="watchface-manage-confirm-sub" className="dialog-sub">
-                {activate ? `Set "${label}" as the active face?` : `Delete "${label}"?`}
+                {`Delete "${label}"?`}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -64,10 +61,9 @@ export default function WatchfaceManageDialog({
               </div>
             ) : null}
             <p className="note-text">
-              {activate
-                ? "The watch switches to this face. The previous face stays installed, so you can switch back from this screen."
-                : "The watch removes this face, and this cannot be undone here. To use it again, reinstall it with Huawei Health or another watchface installer."}{" "}
-              The watch connection takes a moment, and the watch must be in range.
+              The watch removes this face, and this cannot be undone here. To use it again,
+              reinstall it with Huawei Health or another watchface installer. The watch connection
+              takes a moment, and the watch must be in range.
               {demoOn ? " Demo mode changes the simulator, not a real watch." : ""}
             </p>
             {error !== null ? (
@@ -83,11 +79,11 @@ export default function WatchfaceManageDialog({
               </Dialog.Close>
               <button
                 type="button"
-                className={activate ? "btn" : "btn btn-danger"}
+                className="btn btn-danger"
                 onClick={onConfirm}
                 disabled={busy || face === null}
               >
-                {busy ? "Working…" : activate ? "Set as active" : "Delete face"}
+                {busy ? "Working…" : "Delete face"}
               </button>
             </div>
           </div>

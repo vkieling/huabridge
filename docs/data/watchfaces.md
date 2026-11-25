@@ -6,7 +6,8 @@ or its preview, be read back from the watch?** The answer is no with the documen
 evidence and the one plausible read-only experiment are below.
 
 What this build does today: `fetch watchfaces` sends `27/01`, `27/02` and `27/06`, and the
-confirmed `watchfaces activate|delete` commands send one `27/03` operation against the same list.
+`watchfaces activate|delete` commands send one `27/03` operation against the same list; both are
+explicit user actions, and delete asks for a confirmation.
 Installing a `.hwt` (`28` file type `1`) and the `27/05` upload confirmation are **not
 implemented**: the `28` watchface upload stays on the policy deny-list, and the desktop screen
 offers activate/delete but no install.
@@ -466,8 +467,8 @@ known command.
 
 ### Phase 3 — activate and delete user faces (implemented)
 
-Goal: switch to, or remove, a face the user installed, with a confirmation dialog, and never a
-factory face.
+Goal: switch to, or remove, a face the user installed, with an explicit user action (delete keeps
+its confirmation dialog), and never a factory face.
 
 Policy (`crates/huawei-proto/src/policy.rs`):
 
@@ -492,11 +493,13 @@ Code and UI:
   `huawei-fit watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
   `--confirm`; nothing is retried.
 - Desktop: the Watchfaces screen has "Set as active" on every non-current face and "Delete" only
-  on non-current, non-factory faces. Both go through a Radix confirmation dialog; the delete copy
-  says it cannot be undone there and needs Huawei Health to reinstall. The command holds the
-  shell's one watch-operation lease, shows the existing top-bar busy status, writes the fresh list
-  to the watchfaces cache in both the applied and not-applied cases, and refreshes the screen. A
-  not-applied or re-read error stays in the dialog.
+  on non-current, non-factory faces. "Set as active" starts immediately with the row showing
+  "Switching…"; Delete goes through a Radix confirmation dialog whose copy says it cannot be
+  undone there and needs Huawei Health to reinstall. The command holds the shell's one
+  watch-operation lease, shows the existing top-bar busy status, writes the fresh list to the
+  watchfaces cache in both the applied and not-applied cases, and refreshes the screen. An
+  activation error is an inline, dismissible alert above the table; a delete error stays in its
+  dialog.
 - Simulator: `27/03` mutates its list, refuses a factory delete and an unknown name, accepts the
   listed file name with or without `.hwt`, and can answer `7f = 0`, a non-success code, or a code
   that disagrees with the applied state. It can also make the first post-operation `27/02`
@@ -585,8 +588,8 @@ whether `27/05` arrived and the `27/02` list afterwards. No retry on a failure.
   `WatchfaceManage` session opener.
 - `apps/desktop/src-tauri/src/queries.rs`: maps a `27` read to `WatchfaceInfo`; the manage command
   reuses the same mapping for its post-operation list and writes it to the watchfaces cache.
-- `apps/desktop/ui/src/screens/Watchfaces.tsx`: the list with the two actions and the confirmation
-  dialog in `screens/watchfaces/WatchfaceManageDialog.tsx`.
+- `apps/desktop/ui/src/screens/Watchfaces.tsx`: the list with the two actions; activation starts
+  immediately and the delete confirmation is in `screens/watchfaces/WatchfaceManageDialog.tsx`.
 - `crates/huawei-sim/src/areas/other.rs`: independent `27/01`, `27/02`, `27/03` and `27/06`
   responders; `27/03` mutates the virtual watch's list, refuses a factory delete and an unknown
   name, and can be armed to refuse every operation.

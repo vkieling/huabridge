@@ -88,9 +88,9 @@ target/HuaweiFit.app/Contents/MacOS/huawei-fit doctor
 ```
 
 The same binary runs straight from Cargo. The read commands never write to the watch; `pair`,
-`music upload`, `music delete` and `watchfaces activate|delete` are the writes and each has its
-own explicit confirmation. Live commands must run from the app wrapper because the bundle carries
-the Bluetooth usage description macOS requires:
+`music upload`, `music delete` and `watchfaces activate|delete` are the writes and each is an
+explicit user command (`watchfaces delete` additionally requires `--confirm`). Live commands must
+run from the app wrapper because the bundle carries the Bluetooth usage description macOS requires:
 
 ```sh
 cargo run -p huawei-fit -- doctor
