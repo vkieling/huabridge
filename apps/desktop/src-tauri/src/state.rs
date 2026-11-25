@@ -82,6 +82,8 @@ pub enum WatchOperationKind {
     Upload,
     /// One music delete batch.
     Manage,
+    /// One watchface activate/delete command.
+    WatchfaceManage,
     /// The one read-only authentication check the app runs after launch.
     StartupCheck,
 }
@@ -148,6 +150,7 @@ fn ensure_operation_slot(inner: &Inner) -> CommandResult<()> {
         None => Ok(()),
         Some(WatchOperationKind::Upload) => Err(CommandError::UploadAlreadyRunning),
         Some(WatchOperationKind::Manage) => Err(CommandError::MusicDeleteAlreadyRunning),
+        Some(WatchOperationKind::WatchfaceManage) => Err(CommandError::WatchfaceAlreadyRunning),
         Some(WatchOperationKind::Pair) => Err(CommandError::PairingAlreadyRunning),
         Some(WatchOperationKind::StartupCheck) => Err(CommandError::StartupCheckAlreadyRunning),
         Some(WatchOperationKind::Sync) => Err(CommandError::SyncAlreadyRunning),
@@ -1483,6 +1486,20 @@ impl AppState {
     /// [`CommandError::UploadAlreadyRunning`] or [`CommandError::MusicDeleteAlreadyRunning`].
     pub fn begin_manage(self: &Arc<Self>) -> CommandResult<WatchOperationLease> {
         self.begin_watch_operation(WatchOperationKind::Manage)
+    }
+
+    /// Claims the watch's one operation slot for one watchface activate/delete.
+    ///
+    /// Same lease semantics as [`Self::begin_manage`]: the command may have many early returns
+    /// between the cached checks and the session, and dropping the lease frees the slot each time.
+    ///
+    /// # Errors
+    ///
+    /// The error of the operation that already owns the slot: [`CommandError::SyncAlreadyRunning`],
+    /// [`CommandError::UploadAlreadyRunning`], [`CommandError::MusicDeleteAlreadyRunning`] or
+    /// [`CommandError::WatchfaceAlreadyRunning`].
+    pub fn begin_watchface_manage(self: &Arc<Self>) -> CommandResult<WatchOperationLease> {
+        self.begin_watch_operation(WatchOperationKind::WatchfaceManage)
     }
 
     /// Refuses an account-setting change while a sync, upload or delete owns the watch.

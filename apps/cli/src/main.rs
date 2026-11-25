@@ -152,6 +152,11 @@ enum Command {
         #[command(subcommand)]
         command: MusicCommand,
     },
+    /// Activate or delete an installed watchface (`27/03`).
+    Watchfaces {
+        #[command(subcommand)]
+        command: WatchfacesCommand,
+    },
     /// Inspect the configured Huawei account (masked).
     Account {
         /// Only `status` is supported.
@@ -190,6 +195,30 @@ enum MusicCommand {
         /// Actually send the delete operations; without it nothing connects.
         #[arg(long)]
         yes: bool,
+        /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
+        #[arg(long)]
+        device: Option<String>,
+    },
+}
+
+/// Watchface subcommands.
+#[derive(Debug, Subcommand)]
+enum WatchfacesCommand {
+    /// Make an installed face the watch's active face.
+    Activate {
+        /// File name from `fetch watchfaces`, or its display name.
+        name: String,
+        /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Delete an installed face that was not shipped with the watch.
+    Delete {
+        /// File name from `fetch watchfaces`, or its display name.
+        name: String,
+        /// Acknowledge that this removes the face from the watch; it cannot be undone here.
+        #[arg(long)]
+        confirm: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
         device: Option<String>,
@@ -376,6 +405,35 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                     .map(|()| done)
             }
         },
+        Command::Watchfaces { command } => match command {
+            WatchfacesCommand::Activate { name, device } => {
+                let mut backend =
+                    options.backend("watchfaces activate", device.as_deref(), true)?;
+                let args = commands::WatchfaceManageArgs {
+                    name,
+                    operation: huawei_proto::codec::watchface::WatchfaceOperation::Activate,
+                    confirm: true,
+                };
+                commands::watchface_manage(&mut backend, &args, options.json)
+                    .await
+                    .map(|()| done)
+            }
+            WatchfacesCommand::Delete {
+                name,
+                confirm,
+                device,
+            } => {
+                let mut backend = options.backend("watchfaces delete", device.as_deref(), true)?;
+                let args = commands::WatchfaceManageArgs {
+                    name,
+                    operation: huawei_proto::codec::watchface::WatchfaceOperation::Delete,
+                    confirm,
+                };
+                commands::watchface_manage(&mut backend, &args, options.json)
+                    .await
+                    .map(|()| done)
+            }
+        },
     }
 }
 
@@ -458,7 +516,8 @@ fn trace_filter(trace: bool, upload_timing: bool, sync_timing: bool) -> Option<S
         directives.push(
             "huawei_proto::trace=debug,huawei_session::channel=debug,\
              huawei_session::connect=debug,huawei_session::music_upload=debug,\
-             huawei_session::music_manage=debug,huawei_transport::swift_helper=debug"
+             huawei_session::music_manage=debug,huawei_session::watchface_manage=debug,\
+             huawei_transport::swift_helper=debug"
                 .to_owned(),
         );
     }
@@ -582,6 +641,42 @@ mod tests {
         parse(&["huawei-fit", "music", "delete"]).expect("empty selection parses");
         // A music id is a u16.
         assert!(parse(&["huawei-fit", "music", "delete", "--track-id", "70000"]).is_err());
+    }
+
+    #[test]
+    fn watchfaces_take_a_name_and_delete_needs_its_confirmation() {
+        let cli = parse(&[
+            "huawei-fit",
+            "watchfaces",
+            "activate",
+            "face002",
+            "--device",
+            "AA:BB:CC:DD:EE:FF",
+        ])
+        .expect("watchfaces activate parses");
+        match cli.command {
+            Command::Watchfaces {
+                command: WatchfacesCommand::Activate { name, device },
+            } => {
+                assert_eq!(name, "face002");
+                assert_eq!(device.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+            }
+            other => panic!("expected watchfaces activate, got {other:?}"),
+        }
+
+        let cli = parse(&["huawei-fit", "watchfaces", "delete", "face002"]).expect("parses");
+        match cli.command {
+            Command::Watchfaces {
+                command: WatchfacesCommand::Delete { name, confirm, .. },
+            } => {
+                assert_eq!(name, "face002");
+                assert!(!confirm, "delete without --confirm is a dry refusal");
+            }
+            other => panic!("expected watchfaces delete, got {other:?}"),
+        }
+
+        parse(&["huawei-fit", "watchfaces", "delete", "face002", "--confirm"])
+            .expect("watchfaces delete with --confirm parses");
     }
 
     #[test]

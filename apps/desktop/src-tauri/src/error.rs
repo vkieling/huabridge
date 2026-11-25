@@ -95,6 +95,13 @@ pub enum CommandError {
     /// The music delete failed or its selection is unusable.
     #[error("The music delete failed: {0}")]
     MusicDelete(String),
+    /// Activating or deleting a watchface from a real watch needs the explicit confirmation the
+    /// dialog provides.
+    #[error("Changing a watchface on a real watch needs the confirmation dialog.")]
+    WatchfaceConfirmationRequired,
+    /// The watchface operation failed or its target is unusable.
+    #[error("The watchface change failed: {0}")]
+    Watchface(String),
     /// Pairing is unavailable in demo mode.
     #[error(
         "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."
@@ -113,6 +120,11 @@ pub enum CommandError {
         "A music delete is already running. Wait for it to finish before starting a sync, an upload or another delete."
     )]
     MusicDeleteAlreadyRunning,
+    /// A watchface change is already running.
+    #[error(
+        "A watchface change is already running. Wait for it to finish before using the watch again."
+    )]
+    WatchfaceAlreadyRunning,
     /// Pairing is already running.
     #[error("A pairing is already running. Wait for it to finish before using the watch again.")]
     PairingAlreadyRunning,

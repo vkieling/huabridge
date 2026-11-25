@@ -45,7 +45,7 @@ use dto::{
     DemoStatus, DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
     MusicUploadResult, PairOutcome, PairProgress, PairingStatus, ProviderDownloadProgress,
     SleepNight, StartupStatus, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent,
-    WorkoutDetailPayload, WorkoutSummary,
+    WatchfaceInfo, WatchfaceManageResult, WatchfaceOperation, WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
@@ -1634,6 +1634,167 @@ async fn delete_music(
     })
 }
 
+/// Checks a watchface change against the cached list before a connection opens.
+///
+/// The screen disables the impossible actions, and the session repeats these rules against a fresh
+/// `27/02`; this check closes the window between the rendered snapshot and the command. The cached
+/// list is only trusted when it contains the face; a delete of a factory or the current face is
+/// refused here with a message the screen can show.
+fn watchface_target(
+    faces: &[WatchfaceInfo],
+    file_name: &str,
+    operation: WatchfaceOperation,
+) -> CommandResult<()> {
+    let Some(face) = faces.iter().find(|face| face.file_name == file_name) else {
+        return Err(CommandError::Watchface(
+            "That face is no longer in the saved watchface list. Use Sync now to read the watch again."
+                .to_owned(),
+        ));
+    };
+    match operation {
+        WatchfaceOperation::Activate if face.active => Err(CommandError::Watchface(
+            "That watchface is already active.".to_owned(),
+        )),
+        WatchfaceOperation::Delete if face.active => Err(CommandError::Watchface(
+            "That is the watchface the watch is showing. Switch to another face first.".to_owned(),
+        )),
+        WatchfaceOperation::Delete if face.factory => Err(CommandError::Watchface(
+            "That is a factory watchface. This build never deletes a factory face.".to_owned(),
+        )),
+        WatchfaceOperation::Activate | WatchfaceOperation::Delete => Ok(()),
+    }
+}
+
+/// Maps the screen's operation to the wire operation.
+fn codec_watchface_operation(
+    operation: WatchfaceOperation,
+) -> huawei_proto::codec::watchface::WatchfaceOperation {
+    match operation {
+        WatchfaceOperation::Activate => {
+            huawei_proto::codec::watchface::WatchfaceOperation::Activate
+        }
+        WatchfaceOperation::Delete => huawei_proto::codec::watchface::WatchfaceOperation::Delete,
+    }
+}
+
+/// Activates or deletes one installed face on the watch, or on the simulator in demo mode.
+///
+/// A real watch needs `confirmed` from the screen's confirmation dialog; demo mode targets the
+/// in-process simulator and needs none. The cached list is checked before anything opens, then one
+/// `Intent::WatchfaceManage` session reads the list, sends one `27/03` and reads it again. The fresh
+/// list is written to the watchfaces cache, so the screen's next device query shows the new active
+/// face without a second connection. A refusal from the watch is returned as the command error and
+/// shown inline by the dialog; nothing is retried.
+///
+/// # Errors
+///
+/// [`CommandError::WatchfaceConfirmationRequired`] for an unconfirmed live change, the operation
+/// errors of the watch's slot ([`CommandError::SyncAlreadyRunning`],
+/// [`CommandError::UploadAlreadyRunning`], [`CommandError::MusicDeleteAlreadyRunning`],
+/// [`CommandError::WatchfaceAlreadyRunning`]), [`CommandError::UnknownDevice`] when no watch is
+/// selected, and [`CommandError::Watchface`] for an unusable target, a session error or the
+/// watch's own refusal.
+#[tauri::command]
+#[specta::specta]
+async fn manage_watchface(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    file_name: String,
+    operation: WatchfaceOperation,
+    confirmed: bool,
+) -> CommandResult<WatchfaceManageResult> {
+    let demo = state.is_demo();
+    if !watch_write_confirmed(demo, confirmed) {
+        return Err(CommandError::WatchfaceConfirmationRequired);
+    }
+    let file_name = file_name.trim().to_owned();
+    if file_name.is_empty() {
+        return Err(CommandError::Watchface(
+            "No watchface was named.".to_owned(),
+        ));
+    }
+    let (address, _) = state.current_device();
+    if address.is_empty() {
+        return Err(CommandError::UnknownDevice);
+    }
+    let cache = state.cache(&address)?;
+    let faces = queries::watchfaces(&cache)?;
+    watchface_target(&faces, &file_name, operation)?;
+    let profile_name = state.profile_name_for(&address);
+    let setup = state.session_setup(&address, &profile_name)?;
+    // A sync, upload, music delete or another watchface change blocks this before Bluetooth.
+    let _operation = shared(&state).begin_watchface_manage()?;
+    // The trace ring gets the operation, never a face name.
+    let trace = TraceEmitter::new(shared(&state), Arc::new(AppObserver { app: app.clone() }));
+    trace.event("watchface", "manage session requested");
+    let mut opener = WatchOpener::new(setup);
+    let mut session = match opener.open_watchface_manage().await {
+        Ok(session) => session,
+        Err(error) => {
+            if opener.take_credential_rejected() {
+                state.mark_credential_rejected(&address);
+            }
+            trace.event("watchface", "the manage session could not be opened");
+            return Err(if error.is_unreachable() {
+                CommandError::Watchface(
+                    huawei_session::watchface_manage::UNREACHABLE_MANAGE_NOTE.to_owned(),
+                )
+            } else {
+                error.into()
+            });
+        }
+    };
+    for line in opener.take_traces() {
+        trace.connect_trace(huawei_proto::policy::Area::Watchfaces.name(), &line.event);
+    }
+    let request = huawei_session::watchface_manage::WatchfaceManageRequest {
+        operation: codec_watchface_operation(operation),
+        target: file_name,
+    };
+    let result = huawei_session::watchface_manage::manage(&mut session, &request).await;
+    session.close().await;
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            trace.event("watchface", "manage failed");
+            if opener.take_credential_rejected() {
+                state.mark_credential_rejected(&address);
+            }
+            return Err(CommandError::Watchface(error.description()));
+        }
+    };
+    // A completed change proves the saved credential still works.
+    state.mark_credential_accepted(&address);
+    for line in opener.take_traces() {
+        trace.connect_trace(huawei_proto::policy::Area::Watchfaces.name(), &line.event);
+    }
+    // The post-operation read is the new cache document; no second connection is opened.
+    cache
+        .write("watchfaces", &outcome.read())
+        .map_err(|error| CommandError::Cache {
+            area: "watchfaces".to_owned(),
+            detail: error.to_string(),
+        })?;
+    trace.event(
+        "watchface",
+        format!(
+            "{} complete: {} installed face(s) in {} ms",
+            outcome.operation.name(),
+            outcome.faces.len(),
+            u32::try_from(outcome.elapsed.as_millis()).unwrap_or(u32::MAX)
+        ),
+    );
+    let faces = queries::watchface_infos(&outcome.read());
+    Ok(WatchfaceManageResult {
+        operation,
+        file_name: outcome.file_name,
+        acknowledged: outcome.acknowledged,
+        active_after: outcome.active_after,
+        faces,
+        elapsed_ms: u32::try_from(outcome.elapsed.as_millis()).unwrap_or(u32::MAX),
+    })
+}
+
 /* --------------------------------------------------------------- diagnostics */
 /// Trace lines newer than `after_seq`.
 #[tauri::command]
@@ -1737,6 +1898,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             music,
             upload_music,
             delete_music,
+            manage_watchface,
             provider_status,
             provider_accept_notice,
             pocketcasts_sign_in,

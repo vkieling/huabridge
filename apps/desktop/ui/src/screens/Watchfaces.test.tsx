@@ -85,7 +85,7 @@ function device(watchfaces: WatchfaceInfo[]): DeviceInfo {
   };
 }
 
-function render(watchfaces: WatchfaceInfo[]): string {
+function render(watchfaces: WatchfaceInfo[], busy = false): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -95,12 +95,18 @@ function render(watchfaces: WatchfaceInfo[]): string {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/watchfaces"]}>
         <AppActionsContext.Provider
-          value={{ openSync, syncBusy: false, uploadBusy: false, manageBusy: false }}
+          value={{ openSync, syncBusy: busy, uploadBusy: false, manageBusy: false }}
         >
           <Watchfaces />
         </AppActionsContext.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+function buttonLabels(markup: string): string[] {
+  return Array.from(markup.matchAll(/<button[^>]*>([^<]*)<\/button>/g)).map((match) =>
+    match[1].trim(),
   );
 }
 
@@ -118,7 +124,27 @@ describe("Watchfaces", () => {
     expect(markup).toContain("Photo");
     expect(markup).toContain("Trial");
     expect(markup).toContain("Active");
-    expect(markup).toContain("This screen changes nothing on the watch.");
+    expect(markup).toContain("Activating or deleting a face changes the watch.");
+  });
+
+  it("offers Set as active on every non-current face and Delete only on user faces", () => {
+    const markup = render(FACES);
+    // Digital grid is current, so it has no action; Street photo is a factory face (activate
+    // only); Trial bloom is a user face (both actions).
+    expect(buttonLabels(markup).filter((label) => label === "Set as active")).toHaveLength(2);
+    expect(buttonLabels(markup).filter((label) => label === "Delete")).toHaveLength(1);
+    expect(markup).toContain("Showing");
+  });
+
+  it("disables every face action while the watch is busy", () => {
+    const markup = render(FACES, true);
+    const actionButtons = Array.from(markup.matchAll(/<button[^>]*>([^<]*)<\/button>/g))
+      .filter((match) => match[1].trim() === "Set as active" || match[1].trim() === "Delete")
+      .map((match) => match[0]);
+    expect(actionButtons).toHaveLength(3);
+    for (const button of actionButtons) {
+      expect(button).toContain("disabled");
+    }
   });
 
   it("shows no named flag when tag 05 carries only the unnamed bit", () => {

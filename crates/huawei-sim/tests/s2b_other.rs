@@ -1098,6 +1098,34 @@ fn responder_activates_and_deletes_faces_through_27_03() {
     assert!(names.is_empty(), "a deleted face has no name");
 }
 
+#[test]
+fn responder_refuses_activating_an_unknown_face() {
+    let mut responder = OtherResponder::new(dataset(41));
+    let mut ctx = context(true);
+    let unknown = huawei_proto::tlv::Tlv::encode(&[
+        huawei_proto::tlv::TlvField::new(0x01, b"no-such-face".to_vec()),
+        huawei_proto::tlv::TlvField::new(0x02, b"1.0".to_vec()),
+        huawei_proto::tlv::TlvField::new(0x03, vec![WATCHFACE_OPERATION_ACTIVE as u8]),
+    ]);
+    let reply = handle_single(&mut responder, &request(0x27, 0x03, unknown), &mut ctx);
+    assert_eq!(result_code(&reply), Some(RESULT_NO_DATA));
+
+    // The list is unchanged.
+    let installed = huawei_proto::tlv::Tlv::encode(&[
+        huawei_proto::tlv::TlvField::new(0x01, Vec::new()),
+        huawei_proto::tlv::TlvField::new(0x06, vec![0x03]),
+    ]);
+    let reply = handle_single(&mut responder, &request(0x27, 0x02, installed), &mut ctx);
+    let list = decode_watchfaces(&reply.payload);
+    assert_eq!(list.len(), WATCHFACE_COUNT);
+    assert_eq!(
+        list.iter()
+            .filter(|face| face.flags.contains(&"current"))
+            .count(),
+        1
+    );
+}
+
 /// The faces as the decoder represents them, for comparison with the generated list.
 fn decoded_faces() -> Vec<Face> {
     watchfaces()

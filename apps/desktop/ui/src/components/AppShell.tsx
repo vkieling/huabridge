@@ -25,6 +25,7 @@ import { dataScope } from "../lib/data-scope";
 import { keys } from "../lib/keys";
 import {
   musicManageBusy,
+  musicManageKind,
   subscribeMusicManage,
 } from "../lib/music-manage";
 import {
@@ -401,13 +402,15 @@ export default function AppShell() {
     : null;
   const shellSyncStatus = uploadStatus ?? syncStatus;
 
-  // A running delete owns the same single status slot while it is in flight.
+  // A running delete or watchface change owns the same single status slot while it is in flight.
+  const manageIsWatchface = musicManageKind() === "watchface";
+  const manageNoun = manageIsWatchface ? "watchface change" : "music delete";
   const manageStatus: SyncStatusView | null = manageBusy
     ? {
-        label: "Deleting music",
+        label: manageIsWatchface ? "Changing watchface" : "Deleting music",
         detail: demoOn
-          ? "A music delete is running in the simulator. Sync now waits."
-          : "A music delete is running over the watch's one Bluetooth connection. Sync now waits.",
+          ? `A ${manageNoun} is running in the simulator. Sync now waits.`
+          : `A ${manageNoun} is running over the watch's one Bluetooth connection. Sync now waits.`,
         context: null,
         tone: "busy",
         busy: true,
@@ -421,7 +424,9 @@ export default function AppShell() {
   const syncDisabledReason = startupBusy
     ? "Checking the saved watch; wait for the one startup check to finish"
     : manageBusy
-      ? "A music delete is running; wait for it to finish before syncing"
+      ? manageIsWatchface
+        ? "A watchface change is running; wait for it to finish before syncing"
+        : "A music delete is running; wait for it to finish before syncing"
       : uploadBusy
         ? "A music upload is running; wait for it to finish before syncing"
         : syncBusy
@@ -434,7 +439,9 @@ export default function AppShell() {
       : uploadBusy
         ? "Uploading"
         : manageBusy
-          ? "Deleting"
+          ? manageIsWatchface
+            ? "Changing"
+            : "Deleting"
           : null;
 
   async function startSync(areas: AreaId[], background = false) {

@@ -14,6 +14,7 @@ pub mod credentials;
 pub mod fetch;
 pub mod music_manage;
 pub mod music_upload;
+pub mod watchface_manage;
 
 pub mod areas;
 

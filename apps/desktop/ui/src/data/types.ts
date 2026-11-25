@@ -404,6 +404,28 @@ export interface WatchfaceInfo {
   kind: "factory" | "editable" | "photo" | "video" | "trial" | "other";
 }
 
+/** The two `27/03` operations the Watchfaces screen may send. */
+export type WatchfaceOperation = "activate" | "delete";
+
+/** One confirmed watchface activate/delete. */
+export interface WatchfaceManageRequest {
+  fileName: string;
+  operation: WatchfaceOperation;
+  /** True only after the confirmation dialog; the simulator accepts it either way. */
+  confirmed: boolean;
+}
+
+/** What one watchface change observed, including the re-read list. */
+export interface WatchfaceManageResult {
+  operation: WatchfaceOperation;
+  fileName: string;
+  acknowledged: boolean;
+  /** The active face after the re-read, when the watch flagged one. */
+  activeAfter?: string | null;
+  faces: WatchfaceInfo[];
+  elapsedMs: number;
+}
+
 export interface WatchAppInfo {
   name: string;
   version: string;

@@ -5,9 +5,11 @@ type `1`), the `.hwt` package, and the one question the spike was asked: **can a
 or its preview, be read back from the watch?** The answer is no with the documented protocol; the
 evidence and the one plausible read-only experiment are below.
 
-What this build does today: `fetch watchfaces` sends `27/01`, `27/02` and `27/06` only. Activating,
-deleting, confirming and installing a face are **not implemented**; `27/03` and the `28` watchface
-upload stay on the policy deny-list, and the desktop screen is read-only.
+What this build does today: `fetch watchfaces` sends `27/01`, `27/02` and `27/06`, and the
+confirmed `watchfaces activate|delete` commands send one `27/03` operation against the same list.
+Installing a `.hwt` (`28` file type `1`) and the `27/05` upload confirmation are **not
+implemented**: the `28` watchface upload stays on the policy deny-list, and the desktop screen
+offers activate/delete but no install.
 
 Sources, all under
 `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
@@ -147,12 +149,23 @@ A face listed as file name `face002`, version `1.0` therefore sends:
 ```
 
 `WatchfaceOperation.Response` has no `parseTlv` in Gadgetbridge: any TLV reply is accepted and the
-manager re-reads `27/02` to see the effect. This simulator answers with `7f = 100000`; a production
-implementation must not trust `7f` alone and must re-read the list.
+manager re-reads `27/02` to see the effect. This simulator answers with `7f = 100000`; this build
+reports a non-success `7f` as a typed refusal and then does **not** trust the code alone: every
+successful operation re-reads `27/02` and `27/06` on the same connection and reports the observed
+active bit.
 
 Gadgetbridge never protects factory faces in code: `deleteWatchface(uuid)` sends operation `2` for
-whatever UUID the UI selected. The phase-3 plan below therefore puts the factory check in this
-client, before the request.
+whatever UUID the UI selected. This build applies the host rules before the request:
+
+- a delete of a face with tag-`05` bit `0x02` (factory) is refused;
+- a delete of the face with bit `0x01` (current/active) is refused; switch first;
+- an activation of the already-active face is a refused no-op;
+- a name that is not in the fresh `27/02`/`27/06` list is refused, and a display name shared by
+  more than one face needs the file name.
+
+Exactly one `27/03` is sent per command, with no retry and no second connection. The simulator
+accepts the listed file name with or without its `.hwt` suffix and refuses an unknown name or a
+factory delete independently of the host.
 
 ### 1.6 Confirmation — `27/05` (not `27/04`)
 
@@ -444,45 +457,67 @@ known command.
 
 ---
 
-## 4. Proposed phases 3 and 4 (not implemented)
+## 4. Phases 3 and 4
 
-### Phase 3 — activate and delete user faces
+### Phase 3 — activate and delete user faces (implemented)
 
 Goal: switch to, or remove, a face the user installed, with a confirmation dialog, and never a
 factory face.
 
 Policy (`crates/huawei-proto/src/policy.rs`):
 
-- New `Intent::WatchfaceManage` (does not touch the read-only `Fetch(Watchfaces)` rows).
-- Allow `27/03` in both directions for that intent only, plus the existing `27/01`, `27/02`,
-  `27/06` read rows so the client can refresh after the operation, and `27/05` in both directions
-  if a watch asks for confirmation. Remove `27/03` from `DENIED` only if the intent gate replaces
-  it; a safer alternative is to leave `DENIED` intact and have `WatchfaceManage` carry an explicit
-  allow-row, as `MUSIC_MANAGE` does for `25/08`.
-- Keep `27/03` refused for `Fetch`, `Pair`, `UploadMusic` and `MusicManage`. Do not add any `28`
-  row here; activation is a separate connection.
+- `Intent::WatchfaceManage` is the only intent that opens `27/03`, in both directions, together
+  with the `27/01`, `27/02` and `27/06` reads so the client can refresh before and after it.
+  `27/03` is no longer in `DENIED`; every other intent's table omits it, so `Fetch`, `Pair`,
+  `UploadMusic` and `MusicManage` still refuse it.
+- The intent row cannot inspect the payload, so `policy::is_allowed_watchface_operation(intent,
+  operation)` is the second gate: only `1` (activate) and `2` (delete) are values
+  (`WATCHFACE_OPERATIONS`), every other byte is refused. No `28` row is added and `27/05` stays
+  out; activation/delete is a separate connection from an install.
 
 Code and UI:
 
-- New `crates/huawei-session/src/watchface_manage.rs`: parse the cached/list `27/02` faces, build
-  `27/03` with the face's name and version, require the target's factory bit clear, re-read
-  `27/02` after the operation and report the observed active face. A delete of the active face is
-  allowed only after a second confirmation (the watch chooses a fallback).
-- New DTOs: `WatchfaceOperationResult { operation, fileName, acknowledged, activeAfter, faces }`.
-  The existing read DTO is already added in this spike (`version`, `active`, flag booleans).
-- CLI: `huawei-fit watchface activate <file> --confirm` / `watchface delete <file> --confirm`; the
-  argument is a cached face id/file name, never an arbitrary string.
-- Desktop: select a non-factory row on the Watchfaces screen, a Radix confirmation dialog that
-  names the face and says it changes the watch, then a refresh of the watchfaces area. No factory
-  row gets an action, even disabled, and the active row says what will happen.
-- Simulator: already mutates its `27/03` state; tests cover activate, factory-delete refusal and
-  successful delete.
+- `crates/huawei-session/src/watchface_manage.rs` reads the list, resolves the target by file name
+  or unique display name, applies the host rules of §1.5, sends exactly one `27/03`, and re-reads
+  `27/02`/`27/06`. The outcome is `{ operation, fileName, version, acknowledged, activeAfter,
+  faces, names }`; failures are typed (`FactoryProtected`, `CurrentFaceProtected`,
+  `AlreadyActive`, `UnknownFace`, `AmbiguousFace`, `Rejected { code }`, `RereadFailed`, …).
+- CLI: `huawei-fit watchfaces activate <name|filename>` and
+  `huawei-fit watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
+  `--confirm`; nothing is retried.
+- Desktop: the Watchfaces screen has "Set as active" on every non-current face and "Delete" only
+  on non-current, non-factory faces. Both go through a Radix confirmation dialog; the delete copy
+  says it cannot be undone there and needs Huawei Health to reinstall. The command holds the
+  shell's one watch-operation lease, shows the existing top-bar busy status, writes the fresh list
+  to the watchfaces cache and refreshes the screen. A watch refusal stays in the dialog.
+- Simulator: `27/03` mutates its list, refuses a factory delete and an unknown name, and has an
+  armed rejection mode for the client's watch-refusal test. It accepts the listed file name with
+  or without `.hwt`.
 
-Live validation (later, user present): one activation of a user-installed face, then restore the
-previous active face; one deletion of a user-installed face. Never select a factory face. One
-attempt per change, as `AGENTS.md` requires.
+Tests: policy allow/deny in `crates/huawei-proto/src/policy.rs`, codec bytes in
+`codec/watchface.rs`, session flows in
+`crates/huawei-session/tests/session2_watchface_manage.rs`, simulator behaviour in
+`crates/huawei-sim/tests/s2b_other.rs`, and the screen/dialog in
+`apps/desktop/ui/src/screens/Watchfaces.test.tsx` and
+`apps/desktop/ui/src/screens/watchfaces/WatchfaceManageDialog.test.tsx`.
 
-### Phase 4 — install a user `.hwt`
+Live validation runbook (not yet run; user present, one attempt per change):
+
+1. Read the list first (`fetch watchfaces`) and write down the active face's file name and one
+   *user* face's file name. Do not choose a factory face and do not choose the active face.
+2. Open one `watchfaces activate <user-face file name>` attempt, then `fetch watchfaces` and
+   confirm the user face is active. One attempt only; no automatic retry.
+3. Restore the previous active face with one `watchfaces activate <previous file name>` attempt
+   and read the list again. A factory face is acceptable for this restore step because it is only
+   being activated, not deleted.
+4. If the user wants a deletion validated, use one `watchfaces delete <user-face> --confirm`
+   attempt on a non-active user face, then read the list and confirm it is gone. Ask the user to
+   confirm Huawei Health still reconnects; the face can only be reinstalled from Huawei Health or
+   another installer.
+5. Stop on any `7f` refusal or malformed reply. Report the operation, the code and the list
+   before/after; never paste a face name into a commit or issue.
+
+### Phase 4 — install a user `.hwt` (not implemented)
 
 Goal: pick a local `.hwt`, validate it offline, upload its `watchface.bin`, answer the confirm and
 optionally activate the new face.
@@ -529,14 +564,21 @@ whether `27/05` arrived and the `27/02` list afterwards. No retry on a failure.
 
 ## 5. In this repository
 
-- `crates/huawei-proto/src/codec/watchface.rs`: `27/01`, `27/02`, `27/06` builders/parsers and
-  `TYPE_FLAGS`.
+- `crates/huawei-proto/src/codec/watchface.rs`: `27/01`, `27/02`, `27/06` builders/parsers,
+  `TYPE_FLAGS`, and the `27/03` `WatchfaceOperation` enum, request builder and reply parser.
 - `crates/huawei-session/src/areas/watchface.rs`: the read orchestration; parameter failure is
   non-fatal, the face list is required, names are best-effort.
-- `apps/desktop/src-tauri/src/queries.rs`: maps the cached read to `WatchfaceInfo`; the spike adds
-  `version`, the tag-`05` flag booleans and an `other` family.
-- `apps/desktop/ui/src/screens/Watchfaces.tsx`: the read-only list.
+- `crates/huawei-session/src/watchface_manage.rs`: the activate/delete orchestration, host rules,
+  list re-read and typed errors.
+- `apps/cli/src/main.rs` / `commands.rs` / `backend.rs`: `watchfaces activate|delete` and the
+  `WatchfaceManage` session opener.
+- `apps/desktop/src-tauri/src/queries.rs`: maps a `27` read to `WatchfaceInfo`; the manage command
+  reuses the same mapping for its post-operation list and writes it to the watchfaces cache.
+- `apps/desktop/ui/src/screens/Watchfaces.tsx`: the list with the two actions and the confirmation
+  dialog in `screens/watchfaces/WatchfaceManageDialog.tsx`.
 - `crates/huawei-sim/src/areas/other.rs`: independent `27/01`, `27/02`, `27/03` and `27/06`
-  responders; `27/03` mutates the virtual watch's list and refuses a factory delete.
-- `crates/huawei-proto/src/policy.rs`: `27/03` is still denied; the upload rows exist only for
+  responders; `27/03` mutates the virtual watch's list, refuses a factory delete and an unknown
+  name, and can be armed to refuse every operation.
+- `crates/huawei-proto/src/policy.rs`: `Intent::WatchfaceManage` opens `27/03` and the reads; the
+  operation-level gate is `is_allowed_watchface_operation`. The upload rows exist only for
   `Intent::UploadMusic`.

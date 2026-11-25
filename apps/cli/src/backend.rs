@@ -540,6 +540,53 @@ impl Backend {
         }
     }
 
+    /// Opens one watchface manage session for `watchfaces activate|delete`.
+    ///
+    /// The session's intent is [`SessionIntent::WatchfaceManage`], so `huawei_proto::policy` allows
+    /// only the `27/01`/`27/02`/`27/06` reads and the single `27/03` operation. The operation is
+    /// run on this one connection; the list is read before and after it. On `--sim` the virtual
+    /// watch is narrowed to `Intent::WatchfaceManage` as well.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectError`] when the helper cannot start or open the link, or the handshake fails.
+    pub async fn open_watchface_manage(
+        &self,
+        account: &Account,
+        profile: &DeviceProfile,
+    ) -> Result<Connected, ConnectError> {
+        let options = ConnectOptions::new(SessionIntent::WatchfaceManage, &SystemClock)
+            .with_device_address(&self.address)
+            .with_watch_name(&self.device_name)
+            .with_timeout(self.timeout)
+            .with_overall_timeout(overall_timeout(self.timeout))
+            .with_request_spacing(if self.is_sim() {
+                Duration::ZERO
+            } else {
+                LIVE_REQUEST_SPACING
+            });
+        match &self.kind {
+            Kind::Sim { scenario, replay } => {
+                let config = sim_config(*scenario, replay.as_ref())
+                    .with_intent(huawei_proto::policy::Intent::WatchfaceManage);
+                let (transport, _watch) = SimTransport::start(config)?;
+                let session =
+                    connect_with(transport, profile, &self.store, account, options).await?;
+                Ok(Connected { session })
+            }
+            Kind::Live => {
+                let helper = SwiftHelper::spawn_resolved().await?;
+                // The transport owns the child; it terminates it when the session closes.
+                let transport = helper
+                    .open(OpenOptions::new(self.address.clone(), self.timeout))
+                    .await?;
+                let session =
+                    connect_with(transport, profile, &self.store, account, options).await?;
+                Ok(Connected { session })
+            }
+        }
+    }
+
     /// Builds the per-area opener `fetch` uses.
     ///
     /// # Errors

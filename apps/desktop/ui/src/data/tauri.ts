@@ -52,6 +52,8 @@ import type {
   SyncRequest,
   SyncRun,
   TraceEvent,
+  WatchfaceManageRequest,
+  WatchfaceManageResult,
   WorkoutDetail,
   WorkoutSample,
   WorkoutSummary,
@@ -433,6 +435,12 @@ export const tauriSource: DataSource = {
   async deleteMusic(request: MusicDeleteRequest): Promise<MusicDeleteResult> {
     return call(
       commands.deleteMusic(request.trackIds, request.playlistIds, request.confirmed),
+    );
+  },
+
+  async manageWatchface(request: WatchfaceManageRequest): Promise<WatchfaceManageResult> {
+    return call(
+      commands.manageWatchface(request.fileName, request.operation, request.confirmed),
     );
   },
 

@@ -337,7 +337,7 @@ describe("Music screen", () => {
   it("blocks adding while the shell's sync is busy", () => {
     const markup = render(LIBRARY, [OK], undefined, "/music?tab=files", true);
 
-    expect(markup).toContain("A sync or a music delete is running");
+    expect(markup).toContain("A sync or another watch operation is running");
     expect(markup).toContain("Uploads wait until it finishes");
   });
 

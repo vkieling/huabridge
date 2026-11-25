@@ -1,10 +1,12 @@
-//! Watchface parameters, list and names (`27/01`, `27/02`, `27/06`). Lane C4.
+//! Watchface parameters, list, names and activate/delete (`27/01`, `27/02`, `27/06`, `27/03`).
+//! Lane C4.
 //!
-//! Read-only port of `HuaweiWatchfaceReader`
-//! (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-//! `devices/huawei/packets/Watchface.java` (`WatchfaceParams`, `DeviceWatchInfo`,
-//! `WatchfaceNameInfo`) and `docs/data/other.md`. Installing, activating, deleting or confirming
-//! a watchface (`27/03`, `27/05`) is a write path and stays out of scope.
+//! Read port of `HuaweiWatchfaceReader`
+//! (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`) plus the operation request and
+//! reply of `Watchface.WatchfaceOperation` (`devices/huawei/packets/Watchface.java`) and
+//! `SendWatchfaceOperation` (`service/devices/huawei/requests/SendWatchfaceOperation.java`); spec:
+//! `docs/data/watchfaces.md` §1.5 and `docs/data/other.md`. Installing a `.hwt` (`28` type `1`)
+//! and the upload confirmation (`27/05`) stay out of scope.
 
 use std::collections::BTreeMap;
 
@@ -24,11 +26,84 @@ pub const PARAMETERS: u8 = 0x01;
 /// Command id of the installed-watchface list.
 pub const INSTALLED: u8 = 0x02;
 
+/// Command id of the activate/delete operation.
+pub const OPERATION: u8 = 0x03;
+
 /// Command id of the watchface display names.
 pub const NAMES: u8 = 0x06;
 
 /// The `0x7f` result code that means "OK".
 const SUCCESS: u64 = 100_000;
+
+/// The `0x7f` result code that means "OK", for the operation reply.
+pub const OPERATION_SUCCESS: u32 = 100_000;
+
+/// The only two `27/03` operations Gadgetbridge defines.
+///
+/// Port of `Watchface.WatchfaceOperation.operationActive` (`1`) and `operationDelete` (`2`)
+/// (`devices/huawei/packets/Watchface.java`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WatchfaceOperation {
+    /// Make the named face the watch's active face.
+    Activate,
+    /// Remove the named face from the watch.
+    Delete,
+}
+
+impl WatchfaceOperation {
+    /// The operation byte for "make this face active".
+    pub const ACTIVATE: u8 = 1;
+    /// The operation byte for "remove this face".
+    pub const DELETE: u8 = 2;
+
+    /// The wire byte (`03` tag).
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Activate => Self::ACTIVATE,
+            Self::Delete => Self::DELETE,
+        }
+    }
+
+    /// Parses the wire byte; every other value is not an operation Gadgetbridge defines.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            Self::ACTIVATE => Some(Self::Activate),
+            Self::DELETE => Some(Self::Delete),
+            _ => None,
+        }
+    }
+
+    /// Short name used by diagnostics and the CLI's JSON.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Activate => "activate",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// The parsed reply to a `27/03` operation.
+///
+/// Gadgetbridge has no `parseTlv` for `WatchfaceOperation.Response`: any TLV reply is accepted and
+/// the manager re-reads `27/02` to see the effect. This type keeps the optional `7f` result so a
+/// caller can report a refusal while still re-reading the list; a missing `7f` means success, like
+/// every other Huawei TLV reader here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WatchfaceOperationReply {
+    /// The watch's `0x7f` result, when it sent one.
+    pub result_code: Option<u32>,
+}
+
+impl WatchfaceOperationReply {
+    /// True when the reply carried no result code or the documented success code.
+    #[must_use]
+    pub fn succeeded(&self) -> bool {
+        matches!(self.result_code, None | Some(OPERATION_SUCCESS))
+    }
+}
 
 /// Watchface type bits and their names, in bit order.
 ///
@@ -204,6 +279,45 @@ pub fn names_request(faces: &[WatchfaceFace]) -> Message {
         TlvField::new(0x82, entries),
     ]);
     Message::new(SERVICE, NAMES, payload)
+}
+
+/// Builds a `27/03` activate/delete request.
+///
+/// Port of `Watchface.WatchfaceOperation.Request`
+/// (`devices/huawei/packets/Watchface.java`) as used by `SendWatchfaceOperation`
+/// (`service/devices/huawei/requests/SendWatchfaceOperation.java`): tag `01` is the watch's file
+/// name, tag `02` its version and tag `03` the operation byte. Gadgetbridge builds both strings by
+/// splitting its `name_version` UUID label on `_`; this client already has the two `27/02` fields
+/// separately and sends them unchanged.
+#[must_use]
+pub fn operation_request(file_name: &str, version: &str, operation: WatchfaceOperation) -> Message {
+    Message::new(
+        SERVICE,
+        OPERATION,
+        Tlv::encode(&[
+            TlvField::new(0x01, file_name.as_bytes().to_vec()),
+            TlvField::new(0x02, version.as_bytes().to_vec()),
+            TlvField::new(0x03, vec![operation.code()]),
+        ]),
+    )
+}
+
+/// Parses a `27/03` reply.
+///
+/// Gadgetbridge's `WatchfaceOperation.Response` has no `parseTlv`, so the only documented field is
+/// the optional `0x7f` result. The caller must re-read `27/02`; the result code alone does not
+/// prove the operation happened (`docs/data/watchfaces.md` §1.5).
+///
+/// # Errors
+///
+/// [`WatchfaceError::Protocol`] when the payload is not valid TLV.
+pub fn parse_operation_reply(payload: &[u8]) -> Result<WatchfaceOperationReply, WatchfaceError> {
+    let tlv = Tlv::parse(payload)?;
+    let result_code = tlv
+        .first(0x7f)
+        .and_then(value_u64)
+        .map(|code| u32::try_from(code).unwrap_or(u32::MAX));
+    Ok(WatchfaceOperationReply { result_code })
 }
 
 /// Parses a `27/01` reply.
@@ -420,6 +534,60 @@ mod tests {
         ];
         let expected = hex::decode("010101820f830d040b666163653030312e687774").expect("hex");
         assert_eq!(names_request(&faces).payload, expected);
+    }
+
+    #[test]
+    fn operation_request_matches_the_gadgetbridge_layout() {
+        // Watchface.WatchfaceOperation.Request: 01 file, 02 version, 03 operation.
+        let message = operation_request("face002", "1.0", WatchfaceOperation::Activate);
+        assert_eq!(message.service, 0x27);
+        assert_eq!(message.command, 0x03);
+        assert_eq!(
+            message.payload,
+            hex::decode("0107666163653030320203312e30030101").expect("hex")
+        );
+        let delete = operation_request("face002", "1.0", WatchfaceOperation::Delete);
+        assert_eq!(delete.payload.last(), Some(&0x02));
+    }
+
+    #[test]
+    fn operation_codes_round_trip_and_reject_everything_else() {
+        assert_eq!(
+            WatchfaceOperation::from_code(1),
+            Some(WatchfaceOperation::Activate)
+        );
+        assert_eq!(
+            WatchfaceOperation::from_code(2),
+            Some(WatchfaceOperation::Delete)
+        );
+        for code in [0, 3, 4, 0xff] {
+            assert_eq!(WatchfaceOperation::from_code(code), None);
+        }
+        assert_eq!(WatchfaceOperation::Activate.code(), 1);
+        assert_eq!(WatchfaceOperation::Delete.code(), 2);
+        assert_eq!(WatchfaceOperation::Activate.name(), "activate");
+        assert_eq!(WatchfaceOperation::Delete.name(), "delete");
+    }
+
+    #[test]
+    fn operation_reply_treats_a_missing_result_as_success() {
+        assert!(
+            parse_operation_reply(&[])
+                .expect("empty TLV is accepted, like Gadgetbridge")
+                .succeeded()
+        );
+        let ok = Tlv::encode(&[TlvField::new(0x7f, 100_000_u32.to_be_bytes().to_vec())]);
+        let reply = parse_operation_reply(&ok).expect("successful reply");
+        assert_eq!(reply.result_code, Some(OPERATION_SUCCESS));
+        assert!(reply.succeeded());
+    }
+
+    #[test]
+    fn operation_reply_keeps_a_refusal_code() {
+        let refused = Tlv::encode(&[TlvField::new(0x7f, 0x0001_E079_u32.to_be_bytes().to_vec())]);
+        let reply = parse_operation_reply(&refused).expect("refusal is still valid TLV");
+        assert_eq!(reply.result_code, Some(0x0001_E079));
+        assert!(!reply.succeeded());
     }
 
     #[test]

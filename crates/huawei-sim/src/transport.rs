@@ -130,6 +130,12 @@ impl SimWatchHandle {
         self.lock().music_library().clone()
     }
 
+    /// The installed faces this connection holds after any `27/03` operations.
+    #[must_use]
+    pub fn watchfaces(&self) -> Vec<crate::areas::other::Watchface> {
+        self.lock().watchfaces().to_vec()
+    }
+
     /// Whether the engine closed the link.
     #[must_use]
     pub fn is_closed(&self) -> bool {
