@@ -33,8 +33,10 @@ are in [watchfaces.md](watchfaces.md). The read summary:
   [watchfaces.md](watchfaces.md) for the exact bytes and the install path.
 - `27/06`: display names; request `01 = 1`, `82 { 83 { 04 fileName } … }` → `82 { 83 { 04, 05 } }`.
 - `27/03`: activate or delete; `01` file name, `02` version, `03` operation (`1` activate,
-  `2` delete). The reply is any TLV, optionally `7f`. Only `Intent::WatchfaceManage` may send it,
-  and only for those two operation bytes; the host then re-reads `27/02` and `27/06`. See
+  `2` delete). The reply is any TLV, optionally `7f`; the Fit 4 answered an activation with
+  `7f = 0` on 2026-11-25 while really switching, so the client treats `0` and `100000` as
+  acknowledgements and decides by a re-read. Only `Intent::WatchfaceManage` may send it, and only
+  for those two operation bytes; the host then re-reads `27/02` and `27/06`. See
   [watchfaces.md](watchfaces.md) §1.5 for the host rules (no factory delete, no current-face
   delete, no activating the active face, no unknown name) and "Phase 3" for the runbook.
 

@@ -38,6 +38,14 @@ const SUCCESS: u64 = 100_000;
 /// The `0x7f` result code that means "OK", for the operation reply.
 pub const OPERATION_SUCCESS: u32 = 100_000;
 
+/// The second `27/03` acknowledgement the Fit 4 sends.
+///
+/// The live Fit 4 answered an activation with `7f = 0` on 2026-11-25 while the watch really
+/// switched face (`docs/data/watchfaces.md` §1.5). Gadgetbridge ignores the operation reply and
+/// re-reads `27/02`, so this client accepts zero as an acknowledgement too; the re-read decides
+/// whether the operation was applied.
+pub const OPERATION_ACK_ZERO: u32 = 0;
+
 /// The only two `27/03` operations Gadgetbridge defines.
 ///
 /// Port of `Watchface.WatchfaceOperation.operationActive` (`1`) and `operationDelete` (`2`)
@@ -89,8 +97,8 @@ impl WatchfaceOperation {
 ///
 /// Gadgetbridge has no `parseTlv` for `WatchfaceOperation.Response`: any TLV reply is accepted and
 /// the manager re-reads `27/02` to see the effect. This type keeps the optional `7f` result so a
-/// caller can report a refusal while still re-reading the list; a missing `7f` means success, like
-/// every other Huawei TLV reader here.
+/// caller can report what the watch answered while still re-reading the list; a missing `7f` and
+/// the Fit 4's `0` acknowledgement both count as success.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WatchfaceOperationReply {
     /// The watch's `0x7f` result, when it sent one.
@@ -98,10 +106,14 @@ pub struct WatchfaceOperationReply {
 }
 
 impl WatchfaceOperationReply {
-    /// True when the reply carried no result code or the documented success code.
+    /// True when the reply carried no result code, the Fit 4's zero acknowledgement, or the
+    /// documented success code.
     #[must_use]
     pub fn succeeded(&self) -> bool {
-        matches!(self.result_code, None | Some(OPERATION_SUCCESS))
+        matches!(
+            self.result_code,
+            None | Some(OPERATION_ACK_ZERO) | Some(OPERATION_SUCCESS)
+        )
     }
 }
 
@@ -583,7 +595,16 @@ mod tests {
     }
 
     #[test]
-    fn operation_reply_keeps_a_refusal_code() {
+    fn operation_reply_accepts_the_fit4_zero_acknowledgement() {
+        // Observed 2026-11-25: activation switched the watch and the reply carried 7f = 0.
+        let zero = Tlv::encode(&[TlvField::new(0x7f, 0_u32.to_be_bytes().to_vec())]);
+        let reply = parse_operation_reply(&zero).expect("zero is valid TLV");
+        assert_eq!(reply.result_code, Some(OPERATION_ACK_ZERO));
+        assert!(reply.succeeded());
+    }
+
+    #[test]
+    fn operation_reply_keeps_a_non_success_code() {
         let refused = Tlv::encode(&[TlvField::new(0x7f, 0x0001_E079_u32.to_be_bytes().to_vec())]);
         let reply = parse_operation_reply(&refused).expect("refusal is still valid TLV");
         assert_eq!(reply.result_code, Some(0x0001_E079));

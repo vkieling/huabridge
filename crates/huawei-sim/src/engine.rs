@@ -657,11 +657,14 @@ pub struct SimConfig {
     /// send an ordinal-free error after page 0, or `MatchingError` to reject page 1 with its
     /// ordinal echoed. See `docs/data/other.md`, "Page correlation".
     pub music_page_fault: crate::areas::other::MusicPageFault,
-    /// Refuses every `27/03` this watch would otherwise accept.
+    /// How this watch answers `27/03` and whether it applies it.
     ///
-    /// Off by default; a test arms it to exercise the client's typed watch-rejection path without
-    /// relying on a factory face (which the host refuses before sending).
-    pub watchface_operation_reject: bool,
+    /// The default is a successful, applied operation. A test arms
+    /// [`WatchfaceOperationModel::CodeZero`](crate::areas::other::WatchfaceOperationModel::CodeZero)
+    /// or one of the code/list disagreement variants to prove the client decides by the re-read.
+    pub watchface_operation: crate::areas::other::WatchfaceOperationModel,
+    /// Makes the first `27/02` after a `27/03` malformed, to exercise the re-read failure.
+    pub watchface_reread_fault: bool,
     /// The installed faces `27/02`/`27/06` report and `27/03` mutates.
     ///
     /// The default is [`other::watchfaces`](crate::areas::other::watchfaces); a test can seed a
@@ -728,7 +731,8 @@ impl Default for SimConfig {
             music_library: crate::areas::other::MusicLibraryModel::default(),
             music_operation_echo: crate::areas::other::MusicOperationEcho::default(),
             music_page_fault: crate::areas::other::MusicPageFault::default(),
-            watchface_operation_reject: false,
+            watchface_operation: crate::areas::other::WatchfaceOperationModel::default(),
+            watchface_reread_fault: false,
             watchfaces: crate::areas::other::watchfaces(),
             experiment_configure: false,
             main_device: None,
@@ -761,10 +765,8 @@ impl std::fmt::Debug for SimConfig {
             .field("music_library", &self.music_library)
             .field("music_operation_echo", &self.music_operation_echo)
             .field("music_page_fault", &self.music_page_fault)
-            .field(
-                "watchface_operation_reject",
-                &self.watchface_operation_reject,
-            )
+            .field("watchface_operation", &self.watchface_operation)
+            .field("watchface_reread_fault", &self.watchface_reread_fault)
             .field("watchfaces", &self.watchfaces.len())
             .field("experiment_configure", &self.experiment_configure)
             .field("main_device", &self.main_device)
@@ -945,10 +947,21 @@ impl SimConfig {
         self
     }
 
-    /// Refuses every `27/03` (see [`SimConfig::watchface_operation_reject`]).
+    /// Sets the `27/03` reply model (see [`SimConfig::watchface_operation`]).
     #[must_use]
-    pub const fn with_watchface_operation_rejection(mut self, reject: bool) -> Self {
-        self.watchface_operation_reject = reject;
+    pub const fn with_watchface_operation(
+        mut self,
+        model: crate::areas::other::WatchfaceOperationModel,
+    ) -> Self {
+        self.watchface_operation = model;
+        self
+    }
+
+    /// Makes the first `27/02` after a `27/03` malformed (see
+    /// [`SimConfig::watchface_reread_fault`]).
+    #[must_use]
+    pub const fn with_watchface_reread_fault(mut self, fault: bool) -> Self {
+        self.watchface_reread_fault = fault;
         self
     }
 
@@ -2003,7 +2016,8 @@ fn responders(
             .with_music_operation_echo(config.music_operation_echo)
             .with_music_page_fault(config.music_page_fault)
             .with_watchfaces(config.watchfaces.clone())
-            .with_watchface_operation_rejection(config.watchface_operation_reject)
+            .with_watchface_operation(config.watchface_operation)
+            .with_watchface_reread_fault(config.watchface_reread_fault)
             .with_main_device(config.main_device)
             .with_datasync_config(config.datasync_config),
     )

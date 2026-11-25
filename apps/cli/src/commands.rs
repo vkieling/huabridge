@@ -965,6 +965,10 @@ pub async fn watchface_manage(
     );
     result.insert("acknowledged".to_owned(), Value::Bool(outcome.acknowledged));
     result.insert(
+        "resultCode".to_owned(),
+        outcome.result_code.map_or(Value::Null, Value::from),
+    );
+    result.insert(
         "activeAfter".to_owned(),
         outcome
             .active_after

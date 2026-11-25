@@ -61,9 +61,12 @@ pub struct WatchfaceManageOutcome {
     pub file_name: String,
     /// The watch's version string for the face.
     pub version: String,
-    /// True when the watch answered the operation (success or an empty TLV, as Gadgetbridge
+    /// True when the watch answered the operation (any `7f` or an empty TLV, as Gadgetbridge
     /// accepts).
     pub acknowledged: bool,
+    /// The watch's `0x7f` code, when it sent one. `0` and `100000` are both acknowledgements; the
+    /// re-read decides whether the operation was applied.
+    pub result_code: Option<u32>,
     /// The active face's file name after the re-read, when the watch flagged one.
     pub active_after: Option<String>,
     /// The installed faces after the re-read, in listing order.
@@ -81,16 +84,29 @@ impl WatchfaceManageOutcome {
     /// this list exactly as a read would have produced it, without a second connection.
     #[must_use]
     pub fn read(&self) -> WatchfacesRead {
-        WatchfacesRead {
-            parameters: None,
-            parameters_error: None,
-            faces: self.faces.clone(),
-            names: if self.faces.is_empty() {
-                None
-            } else {
-                Some(self.names.clone())
-            },
-        }
+        read_document(&self.faces, &self.names)
+    }
+}
+
+/// Builds the cache document from one post-operation read.
+fn read_document(faces: &[WatchfaceFace], names: &BTreeMap<String, String>) -> WatchfacesRead {
+    WatchfacesRead {
+        parameters: None,
+        parameters_error: None,
+        faces: faces.to_vec(),
+        names: if faces.is_empty() {
+            None
+        } else {
+            Some(names.clone())
+        },
+    }
+}
+
+/// The `7f` result in a sentence, for the errors that still hold the re-read list.
+fn result_note(result_code: Option<u32>) -> String {
+    match result_code {
+        Some(code) => format!("7f = 0x{code:08x}"),
+        None => "no 7f result".to_owned(),
     }
 }
 
@@ -135,23 +151,33 @@ pub enum WatchfaceManageError {
     /// The list or operation reply did not have the documented shape.
     #[error(transparent)]
     Codec(#[from] WatchfaceError),
-    /// The watch refused the operation with a non-success `7f` code.
+    /// The watch answered but the re-read list shows the operation was not applied.
+    ///
+    /// The reply code is not trusted on its own: the Fit 4 answers a successful activation with
+    /// `7f = 0`, and Gadgetbridge's manager always re-reads `27/02`. The post-operation list is
+    /// carried here so the desktop can still cache the watch's real state.
     #[error(
-        "The watch refused the {operation} operation (0x{code:08x}). Nothing else was sent; read the watchfaces again to see the current state."
+        "The watch did not apply the {operation} operation ({result}). The list shows no change; read the watchfaces again to see the watch's current state."
     )]
-    Rejected {
-        /// Operation that was refused.
+    NotApplied {
+        /// Operation that was sent.
         operation: &'static str,
-        /// The watch's `0x7f` code.
-        code: u32,
+        /// The watch's `0x7f` code, when it sent one.
+        code: Option<u32>,
+        /// The `code` field phrased as `7f = 0x…` or `no 7f result`.
+        result: String,
+        /// The list after the operation, for the cache.
+        read: Box<WatchfacesRead>,
     },
     /// The watch answered the operation but the follow-up list read failed.
     #[error(
-        "The watch answered the {operation} operation, but the new list could not be read ({detail}). Read the watchfaces again to see what changed."
+        "The watch answered the {operation} operation ({result}), but the new list could not be read ({detail}). The change may have been applied; use Read watchfaces to see the watch's current state."
     )]
     RereadFailed {
         /// Operation that was sent.
         operation: &'static str,
+        /// The `7f` result in a sentence.
+        result: String,
         /// Redacted description of the failed read.
         detail: String,
     },
@@ -180,8 +206,9 @@ impl WatchfaceManageError {
 /// [`CurrentFaceProtected`](WatchfaceManageError::CurrentFaceProtected) or
 /// [`AlreadyActive`](WatchfaceManageError::AlreadyActive) for a refused host-side change,
 /// [`InvalidOperation`](WatchfaceManageError::InvalidOperation) for a value policy does not open,
-/// the channel/codec errors, [`Rejected`](WatchfaceManageError::Rejected) for a non-success `7f`
-/// and [`RereadFailed`](WatchfaceManageError::RereadFailed) when the post-operation read broke.
+/// the channel/codec errors, [`NotApplied`](WatchfaceManageError::NotApplied) when the re-read list
+/// shows no change (whatever the `7f` code was) and
+/// [`RereadFailed`](WatchfaceManageError::RereadFailed) when the post-operation read broke.
 pub async fn manage(
     session: &mut AuthenticatedSession,
     request: &WatchfaceManageRequest,
@@ -242,35 +269,60 @@ pub async fn manage(
                 .ignore_unsolicited(),
         )
         .await?;
-    let reply = watchface::parse_operation_reply(&reply.payload)?;
+    // Gadgetbridge does not parse this reply and always re-reads `27/02`, so neither the code nor
+    // a malformed TLV decides the outcome. Keep the code for the message and read the list once.
+    let result_code = match watchface::parse_operation_reply(&reply.payload) {
+        Ok(reply) => reply.result_code,
+        Err(error) => {
+            tracing::debug!(
+                operation = operation.name(),
+                error = %error,
+                "the watch's operation reply was not TLV; deciding by the re-read"
+            );
+            None
+        }
+    };
     tracing::debug!(
         operation = operation.name(),
-        code = ?reply.result_code,
+        code = ?result_code,
         "the watch answered a watchface operation"
     );
-    if !reply.succeeded() {
-        return Err(WatchfaceManageError::Rejected {
-            operation: operation.name(),
-            code: reply.result_code.unwrap_or(0),
-        });
-    }
 
     let (faces, names) =
         read_faces(session)
             .await
             .map_err(|error| WatchfaceManageError::RereadFailed {
                 operation: operation.name(),
+                result: result_note(result_code),
                 detail: error.to_string(),
             })?;
+    let applied = match operation {
+        WatchfaceOperation::Activate => faces.iter().any(|face| {
+            face.file_name.as_deref() == Some(file_name.as_str())
+                && face.r#type.unwrap_or(0) & 0x01 != 0
+        }),
+        WatchfaceOperation::Delete => faces
+            .iter()
+            .all(|face| face.file_name.as_deref() != Some(file_name.as_str())),
+    };
     let active_after = faces
         .iter()
         .find(|face| face.r#type.unwrap_or(0) & 0x01 != 0)
         .and_then(|face| face.file_name.clone());
+    if !applied {
+        return Err(WatchfaceManageError::NotApplied {
+            operation: operation.name(),
+            code: result_code,
+            result: result_note(result_code),
+            read: Box::new(read_document(&faces, &names)),
+        });
+    }
     Ok(WatchfaceManageOutcome {
         operation,
         file_name,
         version,
         acknowledged: true,
+        result_code,
         active_after,
         faces,
         names,
@@ -394,6 +446,7 @@ mod tests {
             file_name: "face_a".to_owned(),
             version: "1.0".to_owned(),
             acknowledged: true,
+            result_code: Some(0),
             active_after: None,
             faces: Vec::new(),
             names: BTreeMap::new(),
@@ -404,15 +457,41 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_names_the_operation_and_code_without_the_face() {
-        let error = WatchfaceManageError::Rejected {
+    fn a_not_applied_error_names_the_operation_and_code_without_the_face() {
+        let error = WatchfaceManageError::NotApplied {
             operation: "delete",
-            code: 0x0001_e079,
+            code: Some(0x0001_e079),
+            result: result_note(Some(0x0001_e079)),
+            read: Box::new(read_document(
+                &[face("face_a", "1.0", 0x01)],
+                &BTreeMap::from([("face_a".to_owned(), "Face".to_owned())]),
+            )),
         };
         assert_eq!(
             error.description(),
-            "The watch refused the delete operation (0x0001e079). Nothing else was sent; read the watchfaces again to see the current state."
+            "The watch did not apply the delete operation (7f = 0x0001e079). The list shows no change; read the watchfaces again to see the watch's current state."
         );
         assert!(!error.description().contains("face_"));
+        assert!(!error.description().contains("refused"));
+    }
+
+    #[test]
+    fn a_zero_code_is_not_called_a_refusal() {
+        let error = WatchfaceManageError::NotApplied {
+            operation: "activate",
+            code: Some(0),
+            result: result_note(Some(0)),
+            read: Box::new(read_document(&[], &BTreeMap::new())),
+        };
+        assert!(error.description().contains("did not apply"));
+        assert!(error.description().contains("7f = 0x00000000"));
+        assert!(!error.description().contains("refused"));
+    }
+
+    #[test]
+    fn result_notes_missing_and_present_codes() {
+        assert_eq!(result_note(None), "no 7f result");
+        assert_eq!(result_note(Some(0)), "7f = 0x00000000");
+        assert_eq!(result_note(Some(100_000)), "7f = 0x000186a0");
     }
 }

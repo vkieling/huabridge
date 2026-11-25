@@ -222,6 +222,48 @@ pub const WATCHFACE_OPERATION_ACTIVE: u32 = 1;
 /// `27/03` operation `2`: remove a non-factory face.
 pub const WATCHFACE_OPERATION_DELETE: u32 = 2;
 
+/// What a virtual watch answers to `27/03` and whether it applies the operation.
+///
+/// The default answers `7f = 100000` and applies it. [`Self::CodeZero`] is the Fit 4's observed
+/// activation acknowledgement (2026-11-25): `7f = 0` but the face really changes. The remaining
+/// variants model a code that disagrees with the list, which the client must decide by re-reading
+/// `27/02` instead of trusting the code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatchfaceOperationModel {
+    /// `7f = 100000`, operation applied.
+    #[default]
+    Success,
+    /// `7f = 0`, operation applied (the observed Fit 4 activation).
+    CodeZero,
+    /// A non-success `7f`, operation applied.
+    NonSuccessApplied,
+    /// `7f = 100000`, operation not applied.
+    SuccessNotApplied,
+    /// A non-success `7f`, operation not applied.
+    NonSuccessNotApplied,
+}
+
+impl WatchfaceOperationModel {
+    /// The `7f` code this model answers with.
+    #[must_use]
+    pub const fn code(self) -> u32 {
+        match self {
+            Self::Success | Self::SuccessNotApplied => RESULT_OK,
+            Self::CodeZero => 0,
+            Self::NonSuccessApplied | Self::NonSuccessNotApplied => RESULT_NO_DATA,
+        }
+    }
+
+    /// True when the virtual watch changes its list for the operation.
+    #[must_use]
+    pub const fn applies(self) -> bool {
+        matches!(
+            self,
+            Self::Success | Self::CodeZero | Self::NonSuccessApplied
+        )
+    }
+}
+
 /// What a virtual watch echoes in a successful `25/08` reply.
 ///
 /// The default is the documented behaviour: the reply carries `7f` and repeats the operation, the
@@ -285,8 +327,12 @@ pub struct OtherResponder {
     music_page_fault: MusicPageFault,
     /// The installed faces this watch reports and mutates through `27/03`.
     faces: Vec<Watchface>,
-    /// Refuse every otherwise-valid `27/03`, to exercise the client's rejection path.
-    watchface_operation_reject: bool,
+    /// How this watch answers and whether it applies an otherwise-valid `27/03`.
+    watchface_operation: WatchfaceOperationModel,
+    /// Make the first `27/02` after a `27/03` malformed, to exercise the re-read failure.
+    watchface_reread_fault: bool,
+    /// Set when a `27/03` was answered and the next `27/02` must be malformed.
+    watchface_reread_pending: bool,
 }
 
 /// In-flight `28` upload state.
@@ -353,7 +399,9 @@ impl OtherResponder {
             music_operation_echo: MusicOperationEcho::default(),
             music_page_fault: MusicPageFault::default(),
             faces: watchfaces(),
-            watchface_operation_reject: false,
+            watchface_operation: WatchfaceOperationModel::default(),
+            watchface_reread_fault: false,
+            watchface_reread_pending: false,
         }
     }
 
@@ -442,13 +490,18 @@ impl OtherResponder {
         self
     }
 
-    /// Refuses every `27/03` this virtual watch would otherwise accept.
-    ///
-    /// Models a watch that answers an operation with a non-success `7f`, which the client must
-    /// report without retrying or inventing a new list.
+    /// Sets how this watch answers `27/03` and whether it applies it
+    /// ([`WatchfaceOperationModel`]).
     #[must_use]
-    pub const fn with_watchface_operation_rejection(mut self, reject: bool) -> Self {
-        self.watchface_operation_reject = reject;
+    pub const fn with_watchface_operation(mut self, model: WatchfaceOperationModel) -> Self {
+        self.watchface_operation = model;
+        self
+    }
+
+    /// Makes the first `27/02` after a `27/03` malformed.
+    #[must_use]
+    pub const fn with_watchface_reread_fault(mut self, fault: bool) -> Self {
+        self.watchface_reread_fault = fault;
         self
     }
 
@@ -990,15 +1043,22 @@ impl OtherResponder {
     }
 
     /// `27/02`: the installed faces, including any `27/03` activation or deletion.
-    fn installed_watchfaces(&self) -> Message {
+    ///
+    /// With [`OtherResponder::with_watchface_reread_fault`], the first `27/02` after a `27/03` is
+    /// a malformed payload instead, so the client's re-read failure path is exercised.
+    fn installed_watchfaces(&mut self) -> Message {
+        if self.watchface_reread_pending {
+            self.watchface_reread_pending = false;
+            return Message::new(0x27, 0x02, vec![0xff]);
+        }
         installed_watchfaces(&self.faces)
     }
 
     /// `27/03`: activate (`1`) or delete (`2`) a face.
     ///
     /// A factory face is never deleted by this virtual watch, matching the phase-3 rule that the
-    /// client must not offer it. The reply is the generic `7f` result; Gadgetbridge does not parse
-    /// the operation reply and re-reads `27/02` to see the effect.
+    /// client must not offer it. The reply code comes from [`WatchfaceOperationModel`]; the client
+    /// must re-read `27/02` rather than trust it.
     fn watchface_operation(&mut self, request: &Message) -> Message {
         let Some(tlv) = request_tlv(request) else {
             return error_reply(request, RESULT_NO_DATA);
@@ -1021,29 +1081,33 @@ impl OtherResponder {
         let Some(index) = index else {
             return error_reply(request, RESULT_NO_DATA);
         };
-        if self.watchface_operation_reject {
-            return error_reply(request, RESULT_NO_DATA);
-        }
+        let model = self.watchface_operation;
         match operation {
             WATCHFACE_OPERATION_ACTIVE => {
-                for (position, face) in self.faces.iter_mut().enumerate() {
-                    if position == index {
-                        face.type_flags |= FACE_FLAG_CURRENT;
-                    } else {
-                        face.type_flags &= !FACE_FLAG_CURRENT;
+                if model.applies() {
+                    for (position, face) in self.faces.iter_mut().enumerate() {
+                        if position == index {
+                            face.type_flags |= FACE_FLAG_CURRENT;
+                        } else {
+                            face.type_flags &= !FACE_FLAG_CURRENT;
+                        }
                     }
                 }
-                error_reply(request, RESULT_OK)
             }
             WATCHFACE_OPERATION_DELETE => {
                 if self.faces[index].type_flags & FACE_FLAG_FACTORY != 0 {
                     return error_reply(request, RESULT_NO_DATA);
                 }
-                self.faces.remove(index);
-                error_reply(request, RESULT_OK)
+                if model.applies() {
+                    self.faces.remove(index);
+                }
             }
-            _ => error_reply(request, RESULT_NO_DATA),
+            _ => return error_reply(request, RESULT_NO_DATA),
         }
+        if self.watchface_reread_fault {
+            self.watchface_reread_pending = true;
+        }
+        error_reply(request, model.code())
     }
 
     /// `27/06`: display names for the requested file names, or every face when none parsed.

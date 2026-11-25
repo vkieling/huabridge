@@ -25,8 +25,8 @@ use huawei_session::credentials::{
     CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
 };
 use huawei_session::watchface_manage::{WatchfaceManageError, WatchfaceManageRequest, manage};
-use huawei_sim::areas::RESULT_NO_DATA;
-use huawei_sim::areas::other::{Watchface, watchfaces};
+use huawei_sim::areas::other::{Watchface, WatchfaceOperationModel, watchfaces};
+use huawei_sim::areas::{RESULT_NO_DATA, RESULT_OK};
 use huawei_sim::engine::SimConfig;
 use huawei_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 
@@ -157,8 +157,12 @@ fn config() -> SimConfig {
 }
 
 async fn open() -> (AuthenticatedSession, SimWatchHandle) {
+    open_with(config()).await
+}
+
+async fn open_with(config: SimConfig) -> (AuthenticatedSession, SimWatchHandle) {
     let store = store_with_verified();
-    let (transport, watch) = SimTransport::start(config()).expect("start simulator");
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
     let session = connect_with(
         transport,
         &DeviceProfile::watch_fit_4(),
@@ -199,6 +203,7 @@ async fn activate_switches_the_active_face_and_rereads_the_list() {
     assert_eq!(outcome.operation, WatchfaceOperation::Activate);
     assert_eq!(outcome.file_name, file_name);
     assert!(outcome.acknowledged);
+    assert_eq!(outcome.result_code, Some(RESULT_OK));
     assert_eq!(outcome.active_after.as_deref(), Some(file_name.as_str()));
     assert!(
         outcome
@@ -240,6 +245,7 @@ async fn delete_removes_a_user_face_and_rereads_the_list() {
     assert_eq!(outcome.operation, WatchfaceOperation::Delete);
     assert_eq!(outcome.file_name, file_name);
     assert!(outcome.acknowledged);
+    assert_eq!(outcome.result_code, Some(RESULT_OK));
     assert_eq!(outcome.faces.len(), faces().len() - 1);
     assert!(
         outcome
@@ -332,21 +338,57 @@ async fn an_unknown_name_is_refused_before_any_operation() {
 }
 
 #[tokio::test]
-async fn a_watch_rejection_is_typed_and_nothing_is_retried() {
-    let store = store_with_verified();
-    let (transport, watch) = SimTransport::start(config().with_watchface_operation_rejection(true))
-        .expect("start simulator");
-    let mut session = connect_with(
-        transport,
-        &DeviceProfile::watch_fit_4(),
-        &store,
-        &account(),
-        ConnectOptions::new(SessionIntent::WatchfaceManage, clock())
-            .with_device_address(SIM_ADDRESS),
+async fn code_zero_that_switched_the_face_is_success() {
+    let (mut session, watch) =
+        open_with(config().with_watchface_operation(WatchfaceOperationModel::CodeZero)).await;
+    let file_name = user_face_file();
+    let outcome = manage(
+        &mut session,
+        &WatchfaceManageRequest {
+            operation: WatchfaceOperation::Activate,
+            target: file_name.clone(),
+        },
     )
     .await
-    .expect("authenticated session");
+    .expect("7f = 0 with the face switched is success");
+    session.close().await;
 
+    assert_eq!(outcome.result_code, Some(0));
+    assert!(outcome.acknowledged);
+    assert_eq!(outcome.active_after.as_deref(), Some(file_name.as_str()));
+    assert_eq!(operation_count(&watch, 0x03), 1);
+    assert_eq!(operation_count(&watch, 0x02), 2);
+    assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_non_success_code_that_switched_the_face_is_still_success() {
+    let (mut session, watch) =
+        open_with(config().with_watchface_operation(WatchfaceOperationModel::NonSuccessApplied))
+            .await;
+    let file_name = user_face_file();
+    let outcome = manage(
+        &mut session,
+        &WatchfaceManageRequest {
+            operation: WatchfaceOperation::Activate,
+            target: file_name.clone(),
+        },
+    )
+    .await
+    .expect("the re-read shows the change, so the code does not decide");
+    session.close().await;
+
+    assert_eq!(outcome.result_code, Some(RESULT_NO_DATA));
+    assert_eq!(outcome.active_after.as_deref(), Some(file_name.as_str()));
+    assert_eq!(operation_count(&watch, 0x03), 1);
+    assert_eq!(operation_count(&watch, 0x02), 2);
+}
+
+#[tokio::test]
+async fn a_success_code_without_a_change_is_not_applied() {
+    let (mut session, watch) =
+        open_with(config().with_watchface_operation(WatchfaceOperationModel::SuccessNotApplied))
+            .await;
     let error = manage(
         &mut session,
         &WatchfaceManageRequest {
@@ -355,22 +397,105 @@ async fn a_watch_rejection_is_typed_and_nothing_is_retried() {
         },
     )
     .await
-    .expect_err("the watch refused");
+    .expect_err("the list still shows the old active face");
     session.close().await;
+
     match error {
-        WatchfaceManageError::Rejected { operation, code } => {
+        WatchfaceManageError::NotApplied {
+            operation,
+            code,
+            read,
+            ..
+        } => {
             assert_eq!(operation, "activate");
-            assert_eq!(code, RESULT_NO_DATA);
+            assert_eq!(code, Some(RESULT_OK));
+            let active = read
+                .faces
+                .iter()
+                .find(|face| face.r#type.unwrap_or(0) & 0x01 != 0)
+                .and_then(|face| face.file_name.clone());
+            assert_eq!(active.as_deref(), Some(current_face_file().as_str()));
         }
         other => panic!("unexpected error: {other}"),
     }
     assert_eq!(operation_count(&watch, 0x03), 1, "no retry");
     assert_eq!(
         operation_count(&watch, 0x02),
-        1,
-        "a rejection skips the follow-up read"
+        2,
+        "the not-applied path still re-reads once"
     );
     assert!(watch.violations().is_empty());
+}
+
+#[tokio::test]
+async fn a_non_success_code_without_a_change_is_not_applied() {
+    let (mut session, watch) =
+        open_with(config().with_watchface_operation(WatchfaceOperationModel::NonSuccessNotApplied))
+            .await;
+    let error = manage(
+        &mut session,
+        &WatchfaceManageRequest {
+            operation: WatchfaceOperation::Delete,
+            target: user_face_file(),
+        },
+    )
+    .await
+    .expect_err("the face is still listed");
+    session.close().await;
+
+    match error {
+        WatchfaceManageError::NotApplied {
+            operation,
+            code,
+            read,
+            ..
+        } => {
+            assert_eq!(operation, "delete");
+            assert_eq!(code, Some(RESULT_NO_DATA));
+            assert!(
+                read.faces
+                    .iter()
+                    .any(|face| face.file_name.as_deref() == Some(user_face_file().as_str()))
+            );
+        }
+        other => panic!("unexpected error: {other}"),
+    }
+    assert_eq!(operation_count(&watch, 0x03), 1, "no retry");
+    assert_eq!(operation_count(&watch, 0x02), 2);
+}
+
+#[tokio::test]
+async fn a_reread_failure_says_the_change_may_have_applied() {
+    let (mut session, watch) = open_with(
+        config()
+            .with_watchface_operation(WatchfaceOperationModel::CodeZero)
+            .with_watchface_reread_fault(true),
+    )
+    .await;
+    let error = manage(
+        &mut session,
+        &WatchfaceManageRequest {
+            operation: WatchfaceOperation::Activate,
+            target: user_face_file(),
+        },
+    )
+    .await
+    .expect_err("the post-operation read broke");
+    session.close().await;
+
+    let message = error.to_string();
+    assert!(
+        message.contains("may have been applied"),
+        "the copy must not claim it failed: {message}"
+    );
+    assert!(message.contains("Read watchfaces"), "{message}");
+    assert!(matches!(error, WatchfaceManageError::RereadFailed { .. }));
+    assert_eq!(operation_count(&watch, 0x03), 1);
+    assert_eq!(
+        operation_count(&watch, 0x02),
+        2,
+        "one read before the operation and one failed read after"
+    );
 }
 
 #[tokio::test]

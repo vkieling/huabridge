@@ -119,10 +119,10 @@ describe("WatchfaceManageDialog", () => {
   it("shows a watch rejection inline beside the selected face", () => {
     renderDialog({
       operation: "delete",
-      error: "The watch refused the delete operation (0x0001e079).",
+      error: "The watch did not apply the delete operation (7f = 0x0001e079).",
     });
     const alert = document.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain("The watch refused the delete operation");
+    expect(alert?.textContent).toContain("The watch did not apply the delete operation");
     expect(document.body.textContent).toContain("Trial bloom");
   });
 });

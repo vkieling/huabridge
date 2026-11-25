@@ -149,10 +149,15 @@ A face listed as file name `face002`, version `1.0` therefore sends:
 ```
 
 `WatchfaceOperation.Response` has no `parseTlv` in Gadgetbridge: any TLV reply is accepted and the
-manager re-reads `27/02` to see the effect. This simulator answers with `7f = 100000`; this build
-reports a non-success `7f` as a typed refusal and then does **not** trust the code alone: every
-successful operation re-reads `27/02` and `27/06` on the same connection and reports the observed
-active bit.
+manager re-reads `27/02` to see the effect. **The Fit 4 answered an activation with `7f = 0` on
+2026-11-25 while the face really switched**; `100000` (`0x000186A0`) is the other acknowledgement
+seen in this family. This build therefore accepts both `0` and `100000` (and a missing `7f`) as an
+acknowledgement, but never trusts the code to decide the outcome: after **any** `27/03` reply it
+re-reads `27/02` and `27/06` once on the same connection. Activation succeeded iff the target now
+has the current bit; deletion succeeded iff the target is no longer listed. A non-success code with
+the expected list change is reported as success; a success code without the change is a typed
+"not applied" error that includes the code. The simulator can answer either code and can ack
+without applying, which is how those paths are tested.
 
 Gadgetbridge never protects factory faces in code: `deleteWatchface(uuid)` sends operation `2` for
 whatever UUID the UI selected. This build applies the host rules before the request:
@@ -479,9 +484,10 @@ Code and UI:
 
 - `crates/huawei-session/src/watchface_manage.rs` reads the list, resolves the target by file name
   or unique display name, applies the host rules of §1.5, sends exactly one `27/03`, and re-reads
-  `27/02`/`27/06`. The outcome is `{ operation, fileName, version, acknowledged, activeAfter,
-  faces, names }`; failures are typed (`FactoryProtected`, `CurrentFaceProtected`,
-  `AlreadyActive`, `UnknownFace`, `AmbiguousFace`, `Rejected { code }`, `RereadFailed`, …).
+  `27/02`/`27/06` after any reply. The outcome is `{ operation, fileName, version, acknowledged,
+  resultCode, activeAfter, faces, names }`; failures are typed (`FactoryProtected`,
+  `CurrentFaceProtected`, `AlreadyActive`, `UnknownFace`, `AmbiguousFace`, `NotApplied { code,
+  read }`, `RereadFailed`, …). `NotApplied` still carries the list the watch really has.
 - CLI: `huawei-fit watchfaces activate <name|filename>` and
   `huawei-fit watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
   `--confirm`; nothing is retried.
@@ -489,10 +495,12 @@ Code and UI:
   on non-current, non-factory faces. Both go through a Radix confirmation dialog; the delete copy
   says it cannot be undone there and needs Huawei Health to reinstall. The command holds the
   shell's one watch-operation lease, shows the existing top-bar busy status, writes the fresh list
-  to the watchfaces cache and refreshes the screen. A watch refusal stays in the dialog.
-- Simulator: `27/03` mutates its list, refuses a factory delete and an unknown name, and has an
-  armed rejection mode for the client's watch-refusal test. It accepts the listed file name with
-  or without `.hwt`.
+  to the watchfaces cache in both the applied and not-applied cases, and refreshes the screen. A
+  not-applied or re-read error stays in the dialog.
+- Simulator: `27/03` mutates its list, refuses a factory delete and an unknown name, accepts the
+  listed file name with or without `.hwt`, and can answer `7f = 0`, a non-success code, or a code
+  that disagrees with the applied state. It can also make the first post-operation `27/02`
+  malformed for the re-read failure test.
 
 Tests: policy allow/deny in `crates/huawei-proto/src/policy.rs`, codec bytes in
 `codec/watchface.rs`, session flows in
@@ -501,12 +509,15 @@ Tests: policy allow/deny in `crates/huawei-proto/src/policy.rs`, codec bytes in
 `apps/desktop/ui/src/screens/Watchfaces.test.tsx` and
 `apps/desktop/ui/src/screens/watchfaces/WatchfaceManageDialog.test.tsx`.
 
-Live validation runbook (not yet run; user present, one attempt per change):
+Live validation runbook (user present, one attempt per change). The activation step was observed
+on 2026-11-25: the watch switched and answered `7f = 0`; the store must therefore be judged by the
+re-read, not by the code. The restore and delete steps are still open:
 
 1. Read the list first (`fetch watchfaces`) and write down the active face's file name and one
    *user* face's file name. Do not choose a factory face and do not choose the active face.
 2. Open one `watchfaces activate <user-face file name>` attempt, then `fetch watchfaces` and
-   confirm the user face is active. One attempt only; no automatic retry.
+   confirm the user face is active. One attempt only; no automatic retry. The observed reply was
+   `7f = 0`, so also confirm the app reports success from the re-read.
 3. Restore the previous active face with one `watchfaces activate <previous file name>` attempt
    and read the list again. A factory face is acceptable for this restore step because it is only
    being activated, not deleted.
@@ -514,8 +525,8 @@ Live validation runbook (not yet run; user present, one attempt per change):
    attempt on a non-active user face, then read the list and confirm it is gone. Ask the user to
    confirm Huawei Health still reconnects; the face can only be reinstalled from Huawei Health or
    another installer.
-5. Stop on any `7f` refusal or malformed reply. Report the operation, the code and the list
-   before/after; never paste a face name into a commit or issue.
+5. Stop on any malformed reply or a re-read that shows no change. Report the operation, the code
+   and the list before/after; never paste a face name into a commit or issue.
 
 ### Phase 4 — install a user `.hwt` (not implemented)
 

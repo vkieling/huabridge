@@ -1677,14 +1677,59 @@ fn codec_watchface_operation(
     }
 }
 
+/// Writes one post-operation watchface list to the cache.
+fn write_watchface_cache(
+    cache: &crate::cache::AreaCache,
+    read: &huawei_proto::codec::watchface::WatchfacesRead,
+) -> CommandResult<()> {
+    cache
+        .write("watchfaces", read)
+        .map_err(|error| CommandError::Cache {
+            area: "watchfaces".to_owned(),
+            detail: error.to_string(),
+        })
+}
+
+/// Turns a session outcome into the command result and always caches the re-read list.
+///
+/// A success writes the list. A [`WatchfaceManageError::NotApplied`] still carries the list the
+/// watch really has, so it is written before the error is returned; the screen invalidates its
+/// device query and shows the refreshed state while the dialog explains what happened. A re-read
+/// failure has no list and is returned unchanged.
+fn finish_watchface_manage(
+    cache: &crate::cache::AreaCache,
+    result: Result<
+        huawei_session::watchface_manage::WatchfaceManageOutcome,
+        huawei_session::watchface_manage::WatchfaceManageError,
+    >,
+) -> CommandResult<huawei_session::watchface_manage::WatchfaceManageOutcome> {
+    match result {
+        Ok(outcome) => {
+            write_watchface_cache(cache, &outcome.read())?;
+            Ok(outcome)
+        }
+        Err(error) => {
+            let message = error.description();
+            if let huawei_session::watchface_manage::WatchfaceManageError::NotApplied {
+                read, ..
+            } = &error
+            {
+                write_watchface_cache(cache, read)?;
+            }
+            Err(CommandError::Watchface(message))
+        }
+    }
+}
+
 /// Activates or deletes one installed face on the watch, or on the simulator in demo mode.
 ///
 /// A real watch needs `confirmed` from the screen's confirmation dialog; demo mode targets the
 /// in-process simulator and needs none. The cached list is checked before anything opens, then one
 /// `Intent::WatchfaceManage` session reads the list, sends one `27/03` and reads it again. The fresh
-/// list is written to the watchfaces cache, so the screen's next device query shows the new active
-/// face without a second connection. A refusal from the watch is returned as the command error and
-/// shown inline by the dialog; nothing is retried.
+/// list is written to the watchfaces cache in both the applied and not-applied cases, so the
+/// screen's next device query shows the watch's real state without a second connection. The
+/// not-applied or re-read failure is returned as the command error and shown inline by the dialog;
+/// nothing is retried.
 ///
 /// # Errors
 ///
@@ -1692,8 +1737,8 @@ fn codec_watchface_operation(
 /// errors of the watch's slot ([`CommandError::SyncAlreadyRunning`],
 /// [`CommandError::UploadAlreadyRunning`], [`CommandError::MusicDeleteAlreadyRunning`],
 /// [`CommandError::WatchfaceAlreadyRunning`]), [`CommandError::UnknownDevice`] when no watch is
-/// selected, and [`CommandError::Watchface`] for an unusable target, a session error or the
-/// watch's own refusal.
+/// selected, and [`CommandError::Watchface`] for an unusable target, a session error, a change
+/// the re-read shows was not applied, or a post-operation read that broke.
 #[tauri::command]
 #[specta::specta]
 async fn manage_watchface(
@@ -1753,28 +1798,28 @@ async fn manage_watchface(
     };
     let result = huawei_session::watchface_manage::manage(&mut session, &request).await;
     session.close().await;
-    let outcome = match result {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            trace.event("watchface", "manage failed");
-            if opener.take_credential_rejected() {
-                state.mark_credential_rejected(&address);
-            }
-            return Err(CommandError::Watchface(error.description()));
+    let answered = matches!(
+        &result,
+        Ok(_)
+            | Err(huawei_session::watchface_manage::WatchfaceManageError::NotApplied { .. })
+            | Err(huawei_session::watchface_manage::WatchfaceManageError::RereadFailed { .. })
+    );
+    if result.is_err() {
+        trace.event("watchface", "manage failed");
+        if opener.take_credential_rejected() {
+            state.mark_credential_rejected(&address);
         }
-    };
-    // A completed change proves the saved credential still works.
-    state.mark_credential_accepted(&address);
+    }
+    // A completed operation (even one the list did not apply) proves the saved credential works.
+    if answered {
+        state.mark_credential_accepted(&address);
+    }
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Watchfaces.name(), &line.event);
     }
-    // The post-operation read is the new cache document; no second connection is opened.
-    cache
-        .write("watchfaces", &outcome.read())
-        .map_err(|error| CommandError::Cache {
-            area: "watchfaces".to_owned(),
-            detail: error.to_string(),
-        })?;
+    // The post-operation read is the new cache document in the applied and not-applied cases; no
+    // second connection is opened.
+    let outcome = finish_watchface_manage(&cache, result)?;
     trace.event(
         "watchface",
         format!(
@@ -2426,6 +2471,88 @@ mod tests {
         assert!(!sync.contains("huawei_session::channel"));
         assert!(!sync.contains("huawei_transport::swift_helper"));
         assert!(!sync.contains("huawei_desktop_lib::providers"));
+    }
+
+    fn watchface_read(active: &str) -> huawei_proto::codec::watchface::WatchfacesRead {
+        use huawei_proto::codec::watchface::WatchfaceFace;
+        let face = |name: &str, kind: u64| WatchfaceFace {
+            file_name: Some(name.to_owned()),
+            version: Some("1.0".to_owned()),
+            r#type: Some(kind),
+            ..WatchfaceFace::default()
+        };
+        huawei_proto::codec::watchface::WatchfacesRead {
+            faces: vec![
+                face("face_a", if active == "face_a" { 0x01 } else { 0x00 }),
+                face("face_b", if active == "face_b" { 0x01 } else { 0x00 }),
+            ],
+            names: Some(std::collections::BTreeMap::from([
+                ("face_a".to_owned(), "Face A".to_owned()),
+                ("face_b".to_owned(), "Face B".to_owned()),
+            ])),
+            ..huawei_proto::codec::watchface::WatchfacesRead::default()
+        }
+    }
+
+    #[test]
+    fn a_not_applied_watchface_still_writes_the_reread_list_to_the_cache() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = crate::cache::AreaCache::new(directory.path(), "AA:BB:CC:DD:EE:FF");
+        write_watchface_cache(&cache, &watchface_read("face_a")).expect("seed cache");
+
+        let refreshed = watchface_read("face_b");
+        let error = finish_watchface_manage(
+            &cache,
+            Err(
+                huawei_session::watchface_manage::WatchfaceManageError::NotApplied {
+                    operation: "activate",
+                    code: Some(0),
+                    result: "7f = 0x00000000".to_owned(),
+                    read: Box::new(refreshed.clone()),
+                },
+            ),
+        )
+        .expect_err("a list that did not change is an error");
+        assert!(error.to_string().contains("did not apply"), "{error}");
+
+        let cached: huawei_proto::codec::watchface::WatchfacesRead = serde_json::from_value(
+            cache
+                .read("watchfaces")
+                .expect("cache read")
+                .expect("cache document"),
+        )
+        .expect("watchfaces document");
+        let active = cached
+            .faces
+            .iter()
+            .find(|face| face.r#type.unwrap_or(0) & 0x01 != 0)
+            .and_then(|face| face.file_name.clone());
+        assert_eq!(
+            active.as_deref(),
+            Some("face_b"),
+            "the dialog's error path still caches the watch's real active face"
+        );
+    }
+
+    #[test]
+    fn a_successful_watchface_operation_also_writes_the_cache() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let cache = crate::cache::AreaCache::new(directory.path(), "AA:BB:CC:DD:EE:FF");
+        let read = watchface_read("face_b");
+        let outcome = huawei_session::watchface_manage::WatchfaceManageOutcome {
+            operation: huawei_proto::codec::watchface::WatchfaceOperation::Activate,
+            file_name: "face_b".to_owned(),
+            version: "1.0".to_owned(),
+            acknowledged: true,
+            result_code: Some(0),
+            active_after: Some("face_b".to_owned()),
+            faces: read.faces.clone(),
+            names: read.names.clone().unwrap_or_default(),
+            elapsed: std::time::Duration::ZERO,
+        };
+        let finished = finish_watchface_manage(&cache, Ok(outcome)).expect("applied");
+        assert_eq!(finished.result_code, Some(0));
+        assert!(cache.read("watchfaces").expect("cache read").is_some());
     }
 
     #[test]

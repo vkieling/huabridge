@@ -125,8 +125,10 @@ export default function Watchfaces() {
           : `Deleted ${target.face.name || target.face.fileName} from the watch. Reinstall it with Huawei Health if you want it back.`,
       );
     } catch (failure) {
-      // The list stays as it was: the error is about the change, not the cached read.
       setDialogError(errorMessage(failure));
+      // A not-applied answer still carries the watch's real list; the backend cached it before
+      // returning the error. Refetch so the screen behind the dialog shows that state.
+      await queryClient.invalidateQueries({ queryKey: keys.device });
     } finally {
       setWorking(false);
       setMusicManageBusy(false);
