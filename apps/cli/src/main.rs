@@ -408,24 +408,55 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
     })
 }
 
-/// Installs the redacted wire trace when `HUAWEI_FIT_TRACE=1`.
+/// Install the requested diagnostic filters.
 ///
-/// The event shape comes from `huawei_proto::trace` (tags, lengths and JSON key names only); this
-/// only routes it to stderr at debug level, as the Swift CLI prints `[trace]` lines there.
+/// Two independent switches: `HUAWEI_FIT_TRACE=1` installs the full redacted wire trace
+/// (per-frame/per-write debug output), and `HUAWEI_FIT_UPLOAD_TIMING=1` installs **only** the
+/// dedicated timing target. A timing-only run therefore does not enable the per-frame output whose
+/// stdio/IPC cost it is trying to measure. Both switches may be set together when the wire tags are
+/// needed as well.
 fn init_trace() {
-    if !huawei_proto::trace::enabled() {
+    let Some(filter) = trace_filter(huawei_proto::trace::enabled(), upload_timing_enabled()) else {
         return;
-    }
+    };
     use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::new(
-        "huawei_proto::trace=debug,huawei_session::channel=debug,huawei_session::connect=debug,huawei_session::music_upload=debug,huawei_session::music_manage=debug,huawei_transport::swift_helper=debug",
-    );
+    let filter = EnvFilter::new(filter);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .with_target(false)
         .try_init();
+}
+
+/// The filter directives for the optional diagnostics, or `None` when both are off.
+///
+/// Kept pure so tests can prove that timing-only cannot contain the per-frame modules.
+fn trace_filter(trace: bool, timing: bool) -> Option<String> {
+    if !trace && !timing {
+        return None;
+    }
+    let mut directives = Vec::new();
+    if timing {
+        directives.push(format!(
+            "{}=debug",
+            huawei_session::music_upload::UPLOAD_TIMING_TARGET
+        ));
+    }
+    if trace {
+        directives.push(
+            "huawei_proto::trace=debug,huawei_session::channel=debug,\
+             huawei_session::connect=debug,huawei_session::music_upload=debug,\
+             huawei_session::music_manage=debug,huawei_transport::swift_helper=debug"
+                .to_owned(),
+        );
+    }
+    Some(directives.join(","))
+}
+
+/// Reads `HUAWEI_FIT_UPLOAD_TIMING` at the front end, the same rule the session uses.
+fn upload_timing_enabled() -> bool {
+    huawei_session::music_upload::upload_timing_enabled()
 }
 
 #[cfg(test)]
@@ -606,5 +637,47 @@ mod tests {
         assert!(run_options(&cli).is_err());
         let cli = parse(&["huawei-fit", "doctor", "--timeout", "35"]).expect("parses");
         assert_eq!(run_options(&cli).expect("options").timeout.as_secs(), 35);
+    }
+
+    #[test]
+    fn timing_only_installs_no_per_frame_trace_modules() {
+        assert_eq!(trace_filter(false, false), None);
+        let timing = trace_filter(false, true).expect("timing filter");
+        assert_eq!(timing, "huawei_upload_timing=debug");
+        assert!(!timing.contains("huawei_proto::trace"));
+        assert!(!timing.contains("huawei_session::channel"));
+        assert!(!timing.contains("huawei_transport::swift_helper"));
+    }
+
+    #[test]
+    fn the_wire_trace_stays_separately_optional() {
+        let trace = trace_filter(true, false).expect("trace filter");
+        assert!(trace.contains("huawei_proto::trace=debug"));
+        assert!(trace.contains("huawei_transport::swift_helper=debug"));
+        assert!(!trace.contains("huawei_upload_timing"));
+
+        let both = trace_filter(true, true).expect("both filters");
+        assert!(both.starts_with("huawei_upload_timing=debug,"));
+        assert!(both.contains("huawei_proto::trace=debug"));
+    }
+
+    #[test]
+    fn the_live_music_upload_accepts_the_documented_device_placeholder() {
+        let cli = parse(&[
+            "huawei-fit",
+            "music",
+            "upload",
+            "track.mp3",
+            "--device",
+            "AA:BB:CC:DD:EE:FF",
+            "--confirm-upload",
+        ])
+        .expect("music upload with --device parses");
+        match cli.command {
+            Command::Music {
+                command: MusicCommand::Upload { device, .. },
+            } => assert_eq!(device.as_deref(), Some("AA:BB:CC:DD:EE:FF")),
+            other => panic!("expected music upload, got {other:?}"),
+        }
     }
 }

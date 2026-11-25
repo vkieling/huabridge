@@ -191,8 +191,9 @@ whether the `25/09` request carries the announced name or the stored UUID name, 
 received none. This host answers **either**: it has exactly one upload in flight (one file per
 session, announced once per connection), so a `25/09` can only be about that file. The name from the
 request is recorded (`watch_file_name` in the outcome, `watchFileName` in the desktop result) and
-logged by length, never enforced. This is the one deliberate difference from Gadgetbridge, and it is
-what makes the Fit 4's rename harmless.
+logged by length, never enforced. This is the one deliberate difference from Gadgetbridge, gated by
+`Quirks::music_metadata_name_can_differ` so an unverified model keeps Gadgetbridge's strict match,
+and it is what makes the Fit 4's rename harmless.
 
 ### 6. Completion (`28/07`)
 
@@ -409,6 +410,8 @@ the watch accepted it.
 ### Live policy: one connection
 
 Live uploads use `UploadOptions::new()`: `session_budget: None`, `max_connections: 1`, no pause.
+The per-file overall deadline is 900 seconds (15 minutes); the 10-second wait for the next watch
+message is separate.
 The default stays one connection because the watch restarts an upload from zero on a reconnect, not
 because of a size limit. The watch decides when the connection ends:
 
@@ -451,7 +454,7 @@ model both behaviours. It is opt-in through `UploadOptions`:
    deleted and no command outside `28/02`–`28/08` and `25/09` is sent.
 5. A connection that stores no bytes is retried once, then the upload stops with "no bytes were
    stored on that connection" — never an endless reconnect loop. At most
-   `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 600 s.
+   `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 900 s.
 
 The command set is unchanged: `huawei_proto::policy` still allows exactly `28/02`–`28/08` and
 `25/09` for `Intent::UploadMusic` (plus the `1a/05` account submission every authenticated intent
@@ -492,6 +495,107 @@ the watch reports another name for the uploaded file     connection=1 announced_
 `answered=false` is the 2026-11-23 case: the watch never asked, the upload still succeeded and the
 outcome says `metadata_sent: false`. The second line appears only when the watch reports a name
 other than the one announced (its UUID); lengths only, never the names.
+
+### Timing the remaining bottleneck (`HUAWEI_FIT_UPLOAD_TIMING=1`)
+
+The transfer's average rate alone cannot say where the time goes. This opt-in summary splits one
+connection into measured buckets without changing any command, deadline, frame, size or retry
+behaviour. It is diagnostic only, read once per upload, and only the literal value `1` turns it on.
+There is no per-frame output and no query to the watch.
+
+Run it with the bundled CLI (the `--device` address is still required for a live upload):
+
+```sh
+HUAWEI_FIT_UPLOAD_TIMING=1 \
+  target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> \
+  --device <ADDRESS> --confirm-upload
+```
+
+Timing-only output uses the dedicated `huawei_upload_timing` tracing target. The CLI installs only
+that target when `HUAWEI_FIT_UPLOAD_TIMING=1` is set alone, so the ordinary per-frame wire trace is
+**not** enabled and does not perturb the stdio/IPC cost being measured. `HUAWEI_FIT_TRACE=1` stays a
+separate switch for the sanitized wire tags; use it only when those tags are needed, and treat that
+run as a different measurement because it adds per-frame debug output.
+
+The session summary line is:
+
+```
+upload timing conn=1 outcome=complete data_ms=… rounds=… frames=… bytes=… rate_kib_s=…
+chunk_send_total_ms=… chunk_send_max_ms=… gap_total_ms=… gap_max_ms=… gaps=…
+final_wait_ms=… local_residual_ms=… unit_size=… req_bytes_min=… req_bytes_max=…
+```
+
+| Field | Boundary and meaning |
+|---|---|
+| `data_ms` | First `28/05` received to the watch's `28/07` received. Setup (`28/02`–`28/04`), the diagnostic stall, the `28/07` ack and the `25/09` wait are outside. On a failure it runs to the failure instead of the `28/07`. |
+| `rounds` | `28/05` requests in the data phase. |
+| `frames` / `bytes` | `28/06` messages and the file bytes they carried (the 6-byte chunk header and envelope excluded). |
+| `rate_kib_s` | `bytes` over `data_ms`, in binary kibibytes per second. It is a data-phase rate, not the old end-to-end connection average. |
+| `chunk_send_total_ms` / `chunk_send_max_ms` | Time inside the Rust `channel.send` await for **`28/06` frames only**: seal, framing, helper write result and stdio. This is the Rust-observed chunk write cost, not the radio time. |
+| `gap_total_ms` / `gap_max_ms` / `gaps` | Sum and maximum of the tail from the last `28/06` completion of one round to the next `28/05`, plus the count of those intermediate tails. It includes receive, decode and dispatch, so it is **not** proof of watch processing time. |
+| `final_wait_ms` | Last `28/06` completion to the `28/07` receipt. The final wait is separate from the intermediate tails. `none` means the completion never arrived. |
+| `local_residual_ms` | `data_ms − chunk_send_total − gap_total − final_wait`: parse, chunk slicing, scheduling and the parts of dispatch outside the send await. It is labelled as a residual because it is measured by subtraction. |
+| `unit_size` / `req_bytes_min` / `req_bytes_max` | The consult's `unit_size` and the smallest/largest `28/05` request seen. These are observed per run; the Fit 4's historical 935-byte unit and 7,480-byte request are not assumed. |
+
+On the macOS helper the same switch also adds an optional `timing` object to a **successful**
+`write` result: `{"command_us":…,"fragment_us":…,"fragments":…}`. It is additive within helper
+protocol version 1; a client ignores unknown fields, and a helper that does not measure writes omits
+the object entirely (the simulator and an older helper are unchanged). At close the client logs one
+all-write transport line on the same dedicated target:
+
+```
+write timing helper_samples=… helper_command_total_ms=… helper_command_max_ms=…
+helper_fragment_total_ms=… helper_fragments=… rust_writes=… rust_ok=… rust_failed=…
+rust_ok_await_total_ms=… rust_ok_await_max_ms=…
+```
+
+- The helper and the Rust transport both cover **all successful writes on the connection**: auth,
+  capability/upload setup, every `28/06` frame and the metadata exchange. This is deliberately not
+  the `28/06`-only scope of `chunk_send_total_ms`.
+- `helper_samples` counts successful writes that carried a timing object. `rust_writes` counts every
+  `Transport::write` attempt; `rust_ok` and `rust_failed` split successes from failures/timeouts.
+  `rust_ok_await_total_ms` sums only successes, so it is the value comparable with
+  `helper_command_total_ms`. If `helper_samples < rust_ok`, some successful writes lacked timing
+  (for example an older helper). A helper success that arrives after the host's write deadline can
+  make `helper_samples > rust_ok`. If the counts differ in either direction, the run had a skip,
+  timeout or desync and the totals are only partial.
+- `helper_command_total_ms`/`max` run from the helper engine accepting the write to its completion,
+  including its queue. `helper_fragment_total_ms` is the first-RFCOMM-fragment-to-last-completion
+  time nested inside that command time; `helper_fragments` counts those fragments. The callback
+  proves IOBluetooth accepted the fragments, not that the watch received them over the air.
+- The helper summary is per helper process, which is per connection. Compare durations, never
+  absolute timestamps from the two processes.
+
+**What stays unmeasured.** The helper's stdin-arrival-to-dispatch wait has no timestamp (the
+mailbox stores lines only). The difference between `rust_ok_await_total_ms` and
+`helper_command_total_ms` is one matched all-write lump containing Rust seal/framing, the stdio pipes
+and helper scheduling; it is not a `28/06`-only number. There is no chunk-only helper attribution in
+this patch, so **do not subtract `chunk_send_total_ms` from any helper total**. The
+`gap_total_ms`/`final_wait_ms` tails include host receive and dispatch, so they do not isolate watch
+processing.
+
+**How to read it.** Start with the data phase, then use the all-write line for the IPC/helper share:
+
+- `chunk_send_total_ms` dominates the data phase → the `28/06` write awaits are the limit. Then check
+  whether `rust_ok_await_total_ms` is close to `helper_command_total_ms` (helper/IPC accounts for the
+  writes) and whether `helper_fragment_total_ms` is close to `helper_command_total_ms` (RFCOMM
+  fragment completion dominates the helper writes). These are all-write comparisons; use the
+  `helper_samples`/`rust_ok` counts before trusting them.
+- `gap_total_ms`/`final_wait_ms` dominate → the watch's next-request wait dominates; this is still
+  measured at the host and includes receive/dispatch, so it does not isolate watch processing.
+- Large `local_residual_ms` → local parse/slicing/scheduling.
+- Attribution of the helper times to `28/06` alone would need a chunk-write marker in the transport;
+  that is the next experiment if the all-write comparison shows helper/IPC dominates.
+
+Nothing here adds a command, a retry, a wait or a byte, and normal runs print nothing new. The
+2026-11-23 `17.8 KiB/s` connection average is an end-to-end baseline and is not comparable with
+`rate_kib_s`; the later 71.0 KB/s running average was observed after the event-driven helper removed
+the 20/50 ms polling and is not a phase measurement either. An offline run against the simulator
+validates this plumbing only: its numbers are not Bluetooth throughput.
+
+The live benchmark stays a separate, explicitly approved run with the same file the coordinator used;
+it is not part of the offline gate. Record both lines (`upload timing` and, when the Swift helper is
+bundled, `write timing`) before deciding the next experiment.
 
 ### no_encrypt and speed
 
@@ -566,8 +670,9 @@ These are gaps in the sources, not guessed behaviour:
   check (`upload_problem` over `UploadCapabilities`), the cut-off diagnostics (`UploadStep`,
   `TransferProgress`, `UploadCutStatus`, `UploadProgress.connection`/`elapsed`, the per-connection
   `ConnectionTally`), the diagnostic `HUAWEI_FIT_UPLOAD_STALL_MS` idle
-  (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`) and the post-completion metadata wait
-  (`UPLOAD_METADATA_WAIT`, `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent`
+  (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`), the opt-in bounded timing summary
+  (`HUAWEI_FIT_UPLOAD_TIMING=1`, "Timing the remaining bottleneck") and the post-completion metadata
+  wait (`UPLOAD_METADATA_WAIT`, `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent`
   and `watch_file_name`).
 - `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
   music capabilities live, applies the shared check and prints step, bytes and KB/s.

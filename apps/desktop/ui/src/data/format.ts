@@ -69,6 +69,31 @@ export function formatFixed(value: number, digits: 1 | 2 = 2): string {
   return digits === 1 ? oneDecimal.format(value) : twoDecimals.format(value);
 }
 
+const KIB = 1024;
+const MIB = 1024 * 1024;
+const GIB = 1024 * 1024 * 1024;
+
+/**
+ * A binary byte size: `0 B`, `512 B`, `780 KB`, `3.3 MB`, `1.2 GB`.
+ *
+ * KB is a rounded integer; MB and GB keep one decimal below 100 and round to an integer at or above
+ * it. The switch between units uses the raw byte count, so 1,048,575 bytes reads `1,024 KB` rather
+ * than exposing a half-finished MB. MB/GB are rounded half-up to one decimal before formatting.
+ * Sizes are non-negative; a negative or non-finite value reads `0 B`.
+ */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const value = Math.round(bytes);
+  if (value < KIB) return `${formatInt(value)} B`;
+  if (value < MIB) return `${formatInt(Math.round(value / KIB))} KB`;
+  if (value < GIB) {
+    const megabytes = value / MIB;
+    return `${megabytes < 100 ? formatDecimal(Math.round(megabytes * 10) / 10) : formatInt(megabytes)} MB`;
+  }
+  const gigabytes = value / GIB;
+  return `${gigabytes < 100 ? formatDecimal(Math.round(gigabytes * 10) / 10) : formatInt(gigabytes)} GB`;
+}
+
 /** A signed change with its sign in the text, e.g. `+412` or `−38`. */
 export function formatSigned(value: number, digits = 0): string {
   const rounded = digits === 0 ? Math.round(value) : Number(value.toFixed(digits));

@@ -27,6 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::super::youtube::ToolInfo;
 use super::super::youtube::tools::{ToolOverrides, YoutubeTools};
+use super::isolation::{self, PrivateEnvironment};
 
 /// Test-only override for the `spotdl` executable. When set, it is the only candidate.
 pub const SPOTDL_OVERRIDE_ENV: &str = "HUAWEI_FIT_SPOTDL_OVERRIDE";
@@ -37,7 +38,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_OUTPUT_CAP: u64 = 64 * 1024;
 
 /// The install hint the panel shows for a missing `spotdl`.
-pub const MISSING_SPOTDL: &str = "spotDL was not found. Install it with `brew install spotdl` (or `pipx install spotdl`), then check again.";
+pub const MISSING_SPOTDL: &str = "spotDL was not found. Install it with `brew install pipx`, then `pipx install spotdl`, then check again.";
 
 /// The three executables one Spotify import needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,15 +240,28 @@ fn probe_version_cached(path: &Path) -> Option<String> {
     value
 }
 
-/// Runs `spotdl --version`; stdout is capped and the child is killed after [`VERSION_TIMEOUT`].
+/// Runs `spotdl --version` in a private environment; stdout is capped and the child is killed after
+/// [`VERSION_TIMEOUT`].
+///
+/// `spotdl --version` still enters `console_entry_point`, which generates `~/.spotdl/config.json`
+/// before the parser exits on the version action. The private HOME/XDG tree keeps that away from the
+/// user's real state, including on this probe.
 fn probe_version(path: &Path) -> Option<String> {
-    let mut child = StdCommand::new(path)
+    probe_version_in(path, &std::env::temp_dir())
+}
+
+/// The testable probe: creates the private environment under `base` and uses it as the child's cwd.
+fn probe_version_in(path: &Path, base: &Path) -> Option<String> {
+    let environment = PrivateEnvironment::create(base).ok()?;
+    let mut command = StdCommand::new(path);
+    command
         .arg("--version")
+        .current_dir(base)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    isolation::apply_std(&mut command, &environment);
+    let mut child = command.spawn().ok()?;
     let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut limited = stdout.take(VERSION_OUTPUT_CAP);
@@ -327,7 +341,7 @@ mod tests {
         assert!(tools.spotdl.path.is_none());
         assert_eq!(
             MISSING_SPOTDL,
-            "spotDL was not found. Install it with `brew install spotdl` (or `pipx install spotdl`), then check again."
+            "spotDL was not found. Install it with `brew install pipx`, then `pipx install spotdl`, then check again."
         );
         // The YouTube tools still resolve independently.
         assert!(tools.yt_dlp.found);
@@ -341,6 +355,48 @@ mod tests {
         assert_eq!(tools.spotdl.version.as_deref(), Some("4.2.11"));
         assert_eq!(tools.spotdl.problem, None);
         assert_eq!(tools.spotdl_path(), Some(stub().as_path()));
+    }
+
+    fn env_value(text: &str, name: &str) -> String {
+        text.lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("{name} is missing from {text}"))
+            .to_owned()
+    }
+
+    #[test]
+    fn the_version_probe_gets_a_private_home_and_no_injected_state() {
+        let base = tempfile::tempdir().expect("a temporary directory");
+        std::fs::write(base.path().join(".spotdl-stub-record"), b"").expect("marker");
+        let version = probe_version_in(&stub(), base.path())
+            .as_deref()
+            .and_then(parse_version);
+        assert_eq!(version.as_deref(), Some("4.2.11"));
+
+        let text = std::fs::read_to_string(base.path().join(".spotdl-stub-env"))
+            .expect("the stub environment");
+        for name in [
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "TMPDIR",
+        ] {
+            let value = env_value(&text, name);
+            assert!(
+                Path::new(&value).starts_with(base.path()),
+                "{name} escaped the private tree: {value}"
+            );
+        }
+        assert_eq!(env_value(&text, "PYTHONPATH"), "<unset>");
+        assert_eq!(env_value(&text, "PYTHONHOME"), "<unset>");
+        assert_eq!(env_value(&text, "SPOTIPY_CLIENT_ID"), "<unset>");
+        assert_eq!(env_value(&text, "SPOTIPY_CACHE_PATH"), "<unset>");
+        assert_eq!(env_value(&text, "PRIVATE_CONFIG"), "yes");
+        assert!(
+            env_value(&text, "HOME").ends_with("/home"),
+            "the date probe must use the generated private home"
+        );
     }
 
     #[test]

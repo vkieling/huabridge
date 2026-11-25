@@ -308,7 +308,7 @@ export const commands = {
 	 *
 	 *  The notice names YouTube as a third party, says that downloading may be against YouTube's terms
 	 *  of service and that the user is responsible for having the right to the content. The backend
-	 *  refuses every playlist read and download until it is stored, so a UI mistake is not enough.
+	 *  refuses every YouTube read and download until it is stored, so a UI mistake is not enough.
 	 *
 	 *  # Errors
 	 *
@@ -316,14 +316,16 @@ export const commands = {
 	 */
 	youtubeAcceptNotice: (options?: InvokeOptions) => __TAURI_INVOKE<YoutubeToolStatus>("youtube_accept_notice", undefined, options),
 	/**
-	 *  Reads one public playlist with the user's own `yt-dlp`.
+	 *  Reads one public YouTube playlist, mix or video with the user's own `yt-dlp`.
 	 *
-	 *  The URL is validated and never passed to the process; the runner receives the playlist id.
-	 *  Demo mode answers from the synthetic fixture and starts no process.
+	 *  The URL is validated and never passed to the process; the runner receives a canonical URL built
+	 *  from the validated playlist, mix or video id. Demo mode answers from the synthetic fixture and
+	 *  starts no process.
 	 *
 	 *  # Errors
 	 *
-	 *  [`CommandError::YoutubeInvalidUrl`] for a non-playlist or non-allow-listed link,
+	 *  [`CommandError::YoutubeInvalidUrl`] for a link that is not an allow-listed public playlist, mix
+	 *  or video,
 	 *  [`CommandError::YoutubeNoticeRequired`] before the notice,
 	 *  [`CommandError::YoutubeToolMissing`] when `yt-dlp` or `ffmpeg` is missing, and
 	 *  [`CommandError::Youtube`] for a process or parse failure.
@@ -626,7 +628,7 @@ export type CommandError =
 ({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The YouTube source needs a local tool that was not found. */
 ({ YoutubeToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never } |
-/**  The pasted link is not a public YouTube or YouTube Music playlist URL. */
+/**  The pasted link is not a public YouTube or YouTube Music playlist, mix or video URL. */
 "YoutubeInvalidUrl" |
 /**  A YouTube network command ran before the one-time notice was accepted. */
 "YoutubeNoticeRequired" |

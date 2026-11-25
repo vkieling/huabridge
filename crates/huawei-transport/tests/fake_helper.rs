@@ -349,6 +349,49 @@ async fn a_helper_crash_mid_stream_fails_requests_and_reads() {
 }
 
 #[tokio::test]
+async fn a_write_result_can_carry_opt_in_timing_and_is_still_a_success() {
+    let address = open_address(7);
+    let (_directory, helper) = spawn(&["--write-timing", "1500:1200:3"]).await;
+    let mut transport = helper
+        .open(OpenOptions::new(&address, Duration::from_secs(1)))
+        .await
+        .expect("channel opens");
+
+    transport
+        .write(b"ping")
+        .await
+        .expect("timing is additive, never a write failure");
+    transport.close().await;
+}
+
+#[tokio::test]
+async fn a_write_result_without_timing_is_unchanged() {
+    let (_directory, path) = helper_script(&[]);
+    let mut helper = RawHelper::start(&path).await;
+    assert!(matches!(helper.event().await, Event::Hello(_)));
+
+    helper
+        .send(r#"{"request":"open","id":1,"address":"AA:BB:CC:DD:EE:FF"}"#)
+        .await;
+    assert!(matches!(helper.event().await, Event::Result(result) if result.ok));
+    helper
+        .send(r#"{"request":"write","id":2,"b64":"cGluZw=="}"#)
+        .await;
+    match helper.event().await {
+        Event::Result(result) => {
+            assert!(result.ok);
+            assert_eq!(result.timing, None, "no opt-in means no timing field");
+            assert_eq!(
+                result.mtu, None,
+                "a write result does not grow an MTU or a new event type"
+            );
+        }
+        other => panic!("expected a result event, got {other:?}"),
+    }
+    helper.finish().await;
+}
+
+#[tokio::test]
 async fn a_missing_helper_binary_is_an_error() {
     let result = SwiftHelper::spawn_with("/nonexistent/huawei-bt-helper", options()).await;
     assert!(matches!(result, Err(TransportError::Failed(_))));

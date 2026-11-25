@@ -162,7 +162,7 @@ export interface DataSource {
    * The panel reads this first: a missing `yt-dlp`/`ffmpeg` is a state, not an error.
    */
   youtubeToolStatus(): Promise<YoutubeToolStatus>;
-  /** Records the one-time YouTube notice; every playlist read and download refuses before it. */
+  /** Records the one-time YouTube notice; every YouTube read and download refuses before it. */
   youtubeAcceptNotice(): Promise<YoutubeToolStatus>;
   /**
    * Validates and reads one public playlist with the user's own `yt-dlp`.

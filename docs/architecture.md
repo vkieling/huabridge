@@ -232,12 +232,96 @@ pub struct DeviceProfile {
     pub quirks: Quirks,
     pub verified: bool,
 }
-pub struct Quirks { /* 11 documented flags */ }
+pub struct Quirks { /* 12 documented flags */ }
 ```
 
-`Quirks` carries the seven Fit 4 quirks from `docs/data/fit4-observed.md` and the four from
-`docs/fit4-connection-flow.md`, each documented on the field. `Quirks::WATCH_FIT_4` is the
-verified combination; an unverified model uses `Quirks::NONE` until a trace says otherwise.
+`Quirks` carries the seven Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
+`docs/fit4-connection-flow.md` and one from `docs/data/music-upload.md`, each documented on the
+field. `Quirks::WATCH_FIT_4` is the verified combination; a registry row for an unverified model
+uses `Quirks::NONE` until a trace says otherwise. That is a property of the registry profile, not
+a promise about how every front end resolves a name it cannot match (see
+[Selection at the front ends](#selection-at-the-front-ends)).
+
+## Model quirks
+
+A quirk is a per-model protocol deviation. `Quirks::WATCH_FIT_4` enables every row below;
+`Quirks::NONE` (every other registry row and `Registry::resolve`'s unrecognised device) keeps
+Gadgetbridge's behaviour. Only the rows marked **gated** make the consumer read the flag. The
+others are either
+exactly what Gadgetbridge does or a tolerant superset that is harmless for every model, and the
+flag documents the observation that proved it. Keeping a strict-superset behaviour general avoids
+weakening an unverified model for no benefit.
+
+| Flag | Effect | Where it is applied | Gadgetbridge default |
+|---|---|---|---|
+| `missing_link_parameter_security_tags` | Absent `08`/`0c` default to `0x00` | general: `huawei_proto::codec::link::parse_typed` | Same: `DeviceConfig.LinkParams.Response` defaults both to `0x00` |
+| `hichain_json_nul_terminated` | Trailing NUL bytes are stripped before JSON parsing | general: `huawei_proto::auth::hichain_classic::json_payload` | Android `org.json` ignores trailing bytes, so the effect matches |
+| `hichain_op2_result_zero_request_id` | A non-JSON result frame is matched by tag-`02` operation code | general: `ParsedResponse::correlates`, `OutboundRequest::matches` | Gadgetbridge never checks request IDs |
+| `unsolicited_pushes_share_read_batch` | A push in the reply's read batch is skipped, not fatal | general: `huawei_session::channel` request loop | Gadgetbridge routes pushes from a dedicated read thread |
+| `device_reads_must_be_encrypted` | `01/07` and `01/08` are sealed in the transaction envelope | **gated**: `huawei_session::areas::device::read_request` | Plaintext, like every other device read |
+| `sequence_data_block_needs_dictionary_id` | `2C/04` repeats tag `04 = 700013` for `sequence_data` | general: `huawei_proto::codec::file_transfer::block_request` | Same: `FileDownloadService2C.RequestBlock` adds tag `04` for `dictId > 0` and file id `0x16` |
+| `wide_workout_window_returns_error` | `17/07` `0x0001E079` splits the window and retries | general: `huawei_session::areas::workouts::{count_window, number_list}` | Same: `HuaweiWorkoutSyncManager.syncSmallerTimeslot` halves the window on a count error |
+| `dictionary_sleep_file_can_be_stale` | Both the dictionary and the `07/0D`/legacy sleep sources are kept | general: `huawei_session::areas::{files,sleep}` | Gadgetbridge reads basic sleep and the TruSleep file independently |
+| `basic_sleep_stage_codes_differ` | Only codes `6`/`7` count as sleep; other codes stay raw `typeCode` | general: `huawei_proto::codec::sleep::is_sleep`, `huawei-store` normalisation | Same: `HuaweiSampleProvider.normalizeType` maps every other code to `UNKNOWN` |
+| `p2p_ack_is_not_data` | A `cmd 3` code `0xCF` without data is `empty`, not an error | general: `huawei_proto::codec::p2p::P2pReader` | Same acknowledgement semantics |
+| `pdr_reply_without_file_id` | Reserved: no workaround remains. A `2C/01` reply without tag `03` is `MissingFileId` | none: `huawei_proto::codec::file_transfer::parse_init_response` still errors | Also requires tag `03`; the observation was not reproduced after 2026-11-22 |
+| `music_metadata_name_can_differ` | A `25/09` under the watch's stored name is answered for the one upload in flight | **gated**: `huawei_session::music_upload::answer_metadata` | Strict match against the name announced in `28/02`; a mismatch is skipped |
+
+Plumbing rule: `huawei-proto` does not depend on `huawei-devices` (the graph has
+`huawei-devices → huawei-proto`), so proto helpers never read `Quirks`. The session passes a
+`Copy` `Quirks` value, or the boolean it needs, from `SessionCapabilities` to the consumer. The
+gated sites above read `session.capabilities().quirks`; the general sites take no flag.
+
+### Selection at the front ends
+
+`Quirks::NONE` is what the registry returns for an unverified **row**; it is not what every front
+end necessarily connects with when the name cannot be resolved.
+
+- **CLI live path.** `Backend::resolve_profile` asks `Registry::global().lookup` for the paired
+  name and refuses an unknown name with an error. A truly unknown live watch is therefore never
+  silently treated as a Fit 4. `--sim` uses `DeviceProfile::watch_fit_4()` because the simulator
+  models the Fit 4.
+- **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses `DeviceProfile::watch_fit_4()`;
+  that is correct because `huawei-sim` only models the Fit 4.
+- **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) tries the
+  registry with the advertised name, then the stored model, and finally returns
+  `DeviceProfile::watch_fit_4()`. The final fallback is intentional for a known Fit 4 whose wire
+  name or model metadata is missing (for example a stored display label or the `SYA-B19` product
+  code), but it also applies to a known non-Fit 4 with only display metadata and to a truly
+  unknown live name. Those watches are currently given the Fit 4 quirks and connection
+  assumptions.
+
+That fallback is the one place where the "unknown means `Quirks::NONE`" rule is not true today.
+It is a known limitation, not a registry result; the connection path is unchanged in this lane.
+A narrow fix is possible without touching selection or transport: resolve the stored model through
+the same alias/label table `queries::model_label` uses (`SYA-B19`, the exact display name or the
+profile id) before falling back, and only return `watch_fit_4()` when that evidence positively
+identifies a Fit 4. A truly unknown or non-Fit 4 name would then need a truthful non-Fit 4 profile
+(or a typed "unverified model" setup) instead of inheriting Fit 4 quirks; that decision changes
+connection semantics and is left to the coordinator.
+
+## Supporting other models
+
+- **Transport.** The registry has both Classic (`HuaweiBR`/`HonorBR`) and LE families, but the
+  macOS helper (`macos/HuaweiWatchMacBT`) only opens RFCOMM through IOBluetooth. The LE rows
+  resolve by name and transport kind, yet there is no CoreBluetooth LE transport, so a live LE
+  watch cannot connect until one is added.
+- **Simulator.** `huawei-sim` models the Watch Fit 4: its dataset, auth peers, device responder and
+  quirks all match `Quirks::WATCH_FIT_4` (`SIM_PRODUCT_MODEL`). Tests that rely on a quirk build
+  sessions with `DeviceProfile::watch_fit_4()`; `Scenario::UnknownModel` changes only the product
+  identity, not the protocol behaviour.
+- **UI strings naming the Watch Fit 4.** These stay Fit 4-specific where they describe a verified
+  live behaviour, and are listed rather than changed: `apps/desktop/ui/src/components/AppShell.tsx`
+  (brand scope "Watch Fit 4"), `components/WatchArt.tsx` and `lib/watch-art.ts` (the only model
+  with a drawing), `components/WatchIdentity.tsx` (generic fallback for other models),
+  `screens/HuaweiAccountHelp.tsx` (the ~26 s account sentence),
+  `lib/music-sources.ts` (Fit 4 upload-rate planning), generated `bindings.ts` comments and the
+  mock/test fixtures. The identity and artwork helpers already fall back to a generic mark for
+  every other model.
+- **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
+  model means a real-watch trace for its transport, auth path, capability gates and every quirk
+  before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
+  default. The desktop live fallback described above is the one current exception.
 
 ### Session (`huawei-session`)
 

@@ -11,7 +11,7 @@
 import { useEffect, useRef } from "react";
 
 import { EmptyState, Pill } from "../../../components/ui";
-import { formatDuration, formatInt } from "../../../data/format";
+import { formatBytes, formatDuration, formatInt } from "../../../data/format";
 import type {
   MusicLibrary,
   SpotifyResolveResult,
@@ -181,7 +181,14 @@ export default function TrackSection({
                       ? ""
                       : ` · ${formatDuration(track.durationSeconds)}`}
                     {track.album === null ? "" : ` · ${track.album}`}
-                    {bytes === null ? "" : ` · about ${formatInt(bytes)} bytes`}
+                    {bytes === null ? null : (
+                      <>
+                        {" · "}
+                        <span title={`${formatInt(bytes)} bytes (estimated)`}>
+                          ~{formatBytes(bytes)}
+                        </span>
+                      </>
+                    )}
                   </span>
                   <span className="spotify-match">
                     <span className="small muted">YouTube match</span>{" "}
@@ -220,9 +227,14 @@ export default function TrackSection({
           <div className="small">
             <strong>{formatInt(summary.count)}</strong>{" "}
             {summary.count === 1 ? "song" : "songs"} selected
-            {summary.count === 0
-              ? ""
-              : ` · about ${formatInt(summary.totalEstimatedBytes)} bytes`}
+            {summary.count === 0 ? null : (
+              <>
+                {" · "}
+                <span title={`${formatInt(summary.totalEstimatedBytes)} bytes (estimated)`}>
+                  ~{formatBytes(summary.totalEstimatedBytes)}
+                </span>
+              </>
+            )}
           </div>
           <div className="small muted">
             {summary.count === 0

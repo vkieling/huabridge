@@ -11,6 +11,18 @@ enum HelperBackendClose: Equatable {
     case writeFailure(HelperErrorCode)
 }
 
+/// Optional timing of the write that just completed.
+///
+/// Durations and counts only: the helper turns them into the additive `timing` object on a
+/// successful `write` result when `HUAWEI_FIT_UPLOAD_TIMING=1` is set. It never carries payload
+/// bytes, names or addresses.
+struct HelperWriteStatistics: Equatable {
+    /// First fragment submission to the last fragment completion, in seconds.
+    let fragmentDuration: TimeInterval
+    /// Number of fragments the command was split into.
+    let fragments: Int
+}
+
 /// The helper's Bluetooth surface. `HelperEngine` talks only to this protocol, so the NDJSON
 /// codec and request dispatch can be tested with a fake backend and never touch IOBluetooth.
 ///
@@ -19,6 +31,12 @@ enum HelperBackendClose: Equatable {
 /// engine never polls or blocks on the radio.
 protocol BluetoothBackend: AnyObject {
     var isOpen: Bool { get }
+
+    /// Statistics for the write whose completion is running now, when the backend measured it.
+    ///
+    /// Set before the completion closure runs; nil when the write failed before a fragment or the
+    /// backend does not measure. `HelperEngine` reads it on success only.
+    var lastWriteStatistics: HelperWriteStatistics? { get }
 
     /// Called on the owner thread for each received chunk, in arrival order.
     var onData: ((Data) -> Void)? { get set }

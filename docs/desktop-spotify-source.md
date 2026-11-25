@@ -6,10 +6,13 @@ downloaded by spotDL: the existing YouTube runner downloads the matched YouTube 
 `yt-dlp`, stores it in the same app-local library, and the ordinary Transfers upload sends it to the
 watch. It is desktop-only: the CLI has no Spotify command and no new crate is added for it.
 
-**Status:** implemented for the desktop UI and tested offline. No spotDL installation was present on
-the development Mac, so no live Spotify request was made in this lane. The CLI contract below was
-read from spotDL's source (commit on `master`, consulted 2026-11-24); the tests use a stub `spotdl`
-and a stub `yt-dlp`.
+**Status:** implemented for the desktop UI and tested offline. After the isolated runner landed, one
+bounded metadata-only smoke test was made with the installed spotDL **4.6.0** (pipx in
+`~/.local/bin`) against a known public sample track: the app discovered it, the private environment
+and exact argument vector were accepted, and `spotdl save --preload` returned **1 song with 1
+YouTube Music match**, a duration and an album. No audio was downloaded and no title, URL or id was
+printed. The committed tests still use a stub `spotdl` and a stub `yt-dlp`; the CLI contract below
+was read from spotDL's source (commit on `master`, consulted 2026-11-24 and 2026-11-25).
 
 This source changes the earlier "Spotify is a placeholder" decision recorded in
 [`desktop-music-sources.md`](desktop-music-sources.md). The reason is the same as for YouTube: the
@@ -52,8 +55,9 @@ Out of scope, deliberately:
 3. **Tools.** The panel asks `spotify_tool_status`. When all three tools work they collapse into one
    line (`spotDL 4.2.11, yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready`) with a disclosure for the paths.
    A missing tool is a first-class state with the full card, not an error banner:
-   - *spotDL was not found. Install it with `brew install spotdl` (or `pipx install spotdl`), then
-     check again.*
+   - *spotDL was not found. Install it with `brew install pipx`, then `pipx install spotdl`, then
+     check again.* `pipx ensurepath` makes the command available in a terminal; the app finds the
+     usual `~/.local/bin/spotdl` itself.
    - *yt-dlp was not found. Install it with `brew install yt-dlp`, then check again.*
    - *ffmpeg was not found. Install it with `brew install ffmpeg`, then check again.*
    "Check again" re-reads discovery; nothing is installed for the user.
@@ -83,9 +87,9 @@ Out of scope, deliberately:
 
 ## What was relied on (spotDL research)
 
-No `spotdl` was installed locally (`/opt/homebrew/Cellar`, `/opt/homebrew/bin`, `~/.local/bin` and
-`python3 -c "import spotdl"` all came up empty). The contract was read from the spotDL source on
-`master` on 2026-11-24:
+At review time spotDL was not installed; after the isolation work it was installed with pipx and one
+bounded metadata-only smoke test was made with version 4.6.0 (see **Status**). The contract was read
+from the spotDL source on `master` on 2026-11-24/25:
 
 | File | What it establishes |
 |---|---|
@@ -107,17 +111,18 @@ Assumptions and uncertainty:
   the command fails cleanly instead of downloading anything.
 - **`--yt-dlp-args ""`.** An empty string overrides a config-provided argument string and parses to
   no options. `save` searches only; it never downloads.
-- **No config is not guaranteed.** `--config` is not passed, but `load_config` defaults to true and
-  spotDL has no ignore-config flag. A `~/.spotdl/config.json` may therefore still be read. Its
-  `audio_providers`, `save_file`, `preload`, `lyrics_providers`, `threads`, `max_retries`, `ffmpeg`,
-  `headless`, `no_cache`, `log_level` and `yt_dlp_args` are all overridden on the command line, so
-  the values that decide what this run does come from the app. A config `proxy` still applies; it is
-  the user's own network choice.
+- **Config isolation is by HOME, not by a flag.** `--config` is not passed, but `load_config`
+  defaults to true and spotDL has no ignore-config flag. A private `HOME`/XDG tree is therefore the
+  isolation mechanism: spotDL's own generated default config lives there and the user's
+  `~/.spotdl/config.json` is never opened. Nothing in the app reads, prints or copies that file.
+  The `--cache-path` flag and the private `HOME` also keep token state out of `~/.spotdl`.
 - **Built-in Spotify API client.** spotDL ships its own client id/secret for reading public
   metadata. If Spotify rejects it, the panel says *Spotify did not accept spotDL's API credentials.
   Update spotDL and try again.*; this app has no account or token to offer.
-- **No local live check.** The offline tests use `tests/fixtures/spotdl-stub.sh`; a live run is the
-  normal one-attempt project rule and is not evidence recorded here.
+- **One bounded live check.** spotDL 4.6.0 accepted the exact vector above for one public sample
+  track and returned one metadata row with one YouTube match. That is a one-attempt smoke result,
+  not a guarantee for every playlist, region or future spotDL version; no audio or watch path was
+  exercised.
 
 ## Link validation
 
@@ -153,6 +158,7 @@ with the URL interpolated. The exact `spotdl save` vector:
          --max-retries 1
          --headless
          --no-cache
+         --cache-path <private spotdl-env>/cache/spotipy-cache
          --log-level ERROR
          --yt-dlp-args ""
          --ffmpeg <path of the discovered ffmpeg>
@@ -166,12 +172,44 @@ with the URL interpolated. The exact `spotdl save` vector:
 | `--lyrics` with no value | disables spotDL's third-party lyric lookups during `save` |
 | fixed cwd = `<app data>/spotify-cache`, created 0700 | a child cannot write into the library or the config |
 | save file pre-created 0600 | a list of titles and matches is never world-readable, even briefly |
-| `--no-cache`, `--headless` | no spotipy token cache and no interactive OAuth browser |
-| no `--config` | the user's config is not explicitly requested; fields that matter are overridden anyway |
-| `--yt-dlp-args ""` | a config cannot inject a yt-dlp post-processing argument string |
-| `PYTHONPATH`, `PYTHONHOME`, `DYLD_INSERT_LIBRARIES`, `LD_PRELOAD` removed | the Python child cannot be redirected to another module tree or loader |
+| `--no-cache`, `--headless`, `--cache-path <private>` | no interactive OAuth browser and no token cache outside the private tree |
+| no `--config` **and** a private `HOME` | spotDL auto-loads `~/.spotdl/config.json` when it exists and has no ignore-config flag, so the private `HOME` is what actually keeps the user's file out of the run |
+| `--yt-dlp-args ""` | even the app-generated private config cannot contribute a yt-dlp post-processing argument string |
+| `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `SPOTIPY_*`, `SPOTDL_*`, `DYLD_INSERT_LIBRARIES`, `LD_PRELOAD` removed | the Python child cannot be redirected to another module tree, loader or user credential/cache variable |
 | no `--cookie-file`, `--proxy`, `--user-auth`, `--auth-token` | no account material is read, stored or forwarded |
 | only `download_url` hosts `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be` are matches | a SoundCloud/Bandcamp/Piped match becomes "no match" and is never downloaded |
+
+### Per-invocation isolation
+
+spotDL 4.x resolves its config, generated config, temp directory and token cache through
+`pathlib.Path.home()` (`spotdl/utils/config.py`), and `console_entry_point` calls
+`generate_initial_config()` before the argument parser — including for `spotdl --version`. Omitting
+`--config` is therefore **not** an isolation guarantee. Every spotDL subprocess, the version probe
+included, gets a fresh tree under the Spotify cache or the system temp directory:
+
+```text
+spotdl-env-<pid>-<n>/
+  home/    HOME
+  config/  XDG_CONFIG_HOME
+  cache/   XDG_CACHE_HOME (and the explicit --cache-path)
+  data/    XDG_DATA_HOME
+  tmp/     TMPDIR, TMP, TEMP
+```
+
+The tree is 0700, unique per invocation, and removed by a drop guard on success, failure, timeout
+and panic. `HOME` makes spotDL's generated config land inside it; because the generated config is
+spotDL's own default, a user's `~/.spotdl/config.json` is never read. `--cache-path` points at the
+private tree as a second lock on the token cache. `PATH` is preserved so the shebang interpreter and
+spotDL's own checks still work; the executable is an absolute path from discovery and `--ffmpeg` is
+absolute. `PYTHONUSERBASE` is preserved (or pinned to the original `~/.local`) so a `pip install
+--user` spotDL keeps its site-packages; that is code, not config or token state.
+
+This was confirmed from upstream: `spotdl/utils/config.py` (`get_spotdl_path`, `get_config_file`,
+`get_cache_path`, `create_settings`), `spotdl/utils/console.py` (`generate_initial_config`),
+`spotdl/console/entry_point.py` (the probe runs before argument parsing) and
+`spotdl/utils/spotify.py` (`get_cache_path`, `CacheFileHandler`). The stub tests record the child's
+actual `HOME`, `XDG_*`, `TMPDIR` and removed variables and assert the private tree is deleted; the
+version probe is tested the same way.
 
 Timeouts and process control:
 
@@ -312,8 +350,9 @@ Shown once, before any request; the accept button is the only place the flag is 
 > YouTube's Terms of Service. You are responsible for downloading only content you have the right
 > to keep and use. Nothing is requested until you accept this notice.
 >
-> No Spotify account is used. spotDL may still use its own configuration and Spotify API client; if
-> it asks for a sign-in, run `spotdl` once in a terminal yourself.
+> No Spotify account is used. spotDL runs in a private throw-away home with its own default
+> configuration, and this app only supports public links. If spotDL asks for a sign-in, the panel
+> reports it as an error; there is no account to add.
 >
 > Only the accepted flag is stored, in a mode-0600 file. No Spotify account, token or link is
 > stored. Files stay in the library on this Mac until you send them to the watch from Transfers.
@@ -374,11 +413,11 @@ YouTube runner gained only two additive entry points (`probe_video`,
 |---|---|
 | `src-tauri/tests/spotify_bindings.rs` | the four commands, calls and DTOs are in the generated bindings |
 | `providers/spotify/url.rs` tests | every accepted kind, locale, query/fragment, scheme/host/port/userinfo refusals, id charset, short and library refusals, canonical URL |
-| `providers/spotify/tools.rs` tests | missing hint, stub discovery and version, non-executable/directory/broken-symlink skip, first directory wins |
-| `providers/spotify/spotdl.rs` tests | exact argv (no download/output/config flags), stub save-file parse, duplicate and invalid rows, non-YouTube match rejection, timeout and save-file cleanup |
-| `providers/spotify/mod.rs` tests | error messages, duration rule, demo fixtures and library marking, duplicate video ids, stub resolve (match/mismatch/no match), stub download with Spotify metadata and the runner's `-J`-free argument vector, cancel |
+| `providers/spotify/tools.rs` tests | missing hint, stub discovery and version, non-executable/directory/broken-symlink skip, first directory wins, and the version probe's actual private `HOME`/`XDG_*`/`TMPDIR` with removed variables |
+| `providers/spotify/spotdl.rs` tests | exact argv (no download/output/config flags, explicit private cache path), stub save-file parse, duplicate and invalid rows, non-YouTube match rejection, timeout, save-file cleanup, and the child's actual private `HOME`/`XDG_*`/cache with the tree removed afterwards |
+| `providers/spotify/mod.rs` tests | error messages, duration rule, demo fixtures and library marking, duplicate video ids, repeated-download dedup, stub resolve (match/mismatch/no match), stub download with Spotify metadata and the runner's `-J`-free argument vector, cancel |
 | `data/mock.spotify.test.ts` | tool status, three-row list, refusal, Spotify metadata into the library |
-| `screens/music/SpotifySource.test.tsx` | notice gate, three-tool line, missing spotDL, link rules, default selection, request shape, mismatch unchecked and no-match disabled |
+| `screens/music/SpotifySource.test.tsx` | notice gate, three-tool line, missing spotDL with the pipx hint, link rules, default selection, request shape, binary size labels, mismatch unchecked, no-match disabled and the shared-library Spotify badge |
 | `screens/music/sources.test.ts` | Spotify is available and described as a spotDL-resolved YouTube download |
 | `screens/Music.test.tsx` | the Spotify tab is selectable and renders its link field |
 

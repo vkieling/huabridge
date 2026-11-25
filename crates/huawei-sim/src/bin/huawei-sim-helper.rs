@@ -334,6 +334,7 @@ impl Helper {
             devices: None,
             services: None,
             mtu: None,
+            timing: None,
         }))
     }
 
@@ -360,6 +361,7 @@ fn ok_result(id: u64) -> ResultEvent {
         devices: None,
         services: None,
         mtu: None,
+        timing: None,
     }
 }
 

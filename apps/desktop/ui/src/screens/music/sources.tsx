@@ -90,9 +90,9 @@ export const MUSIC_SOURCES: MusicSource[] = [
   },
   {
     id: "youtube",
-    label: "YouTube",
+    label: "YouTube & Music",
     status: "available",
-    note: "Paste a public playlist link; your own yt-dlp downloads it here. YouTube Music links work too.",
+    note: "Paste a public playlist, mix or video link; your own yt-dlp downloads it here. YouTube Music links work too.",
   },
   {
     id: "spotify",

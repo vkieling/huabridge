@@ -36,6 +36,24 @@ final class HelperProtocolTests: XCTestCase {
         XCTAssertNil(object["error"])
     }
 
+    /// The optional metrics are a nested object on the existing result, not a new stdout event.
+    func testWriteTimingRidesOnTheExistingResultEvent() throws {
+        let line = HelperProtocol.encodeLine(.result(
+            id: 8,
+            ok: true,
+            payload: ["timing": ["command_us": 1_500, "fragment_us": 1_200, "fragments": 3]],
+            failure: nil
+        ))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        XCTAssertEqual(object["event"] as? String, "result")
+        XCTAssertEqual(object["ok"] as? Bool, true)
+        let timing = try XCTUnwrap(object["timing"] as? [String: Any])
+        XCTAssertEqual(timing["command_us"] as? Int, 1_500)
+        XCTAssertEqual(timing["fragment_us"] as? Int, 1_200)
+        XCTAssertEqual(timing["fragments"] as? Int, 3)
+        XCTAssertNil(object["b64"], "timing must not reuse the data event shape")
+    }
+
     func testFailedResultLineCarriesTheErrorCodeAndMessage() throws {
         let failure = HelperFailure(code: .notOpen, message: "No channel is open")
         let line = HelperProtocol.encodeLine(.result(id: -3, ok: false, payload: [:], failure: failure))

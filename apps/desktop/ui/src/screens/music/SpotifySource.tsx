@@ -249,9 +249,9 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
                 keep and use. Nothing is requested until you accept this notice.
               </p>
               <p>
-                No Spotify account is used. spotDL may still use its own configuration and Spotify
-                API client; if it asks for a sign-in, run <span className="mono">spotdl</span> once
-                in a terminal yourself.
+                No Spotify account is used. spotDL runs in a private throw-away home with its own
+                default configuration, and this app only supports public links. If spotDL asks for a
+                sign-in, the panel reports it as an error; there is no account to add.
               </p>
               <p>
                 Only the accepted flag is stored, in a mode-0600 file. No Spotify account, token or

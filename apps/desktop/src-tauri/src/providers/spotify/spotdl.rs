@@ -17,6 +17,7 @@
 //!        --max-retries 1
 //!        --headless
 //!        --no-cache
+//!        --cache-path <private spotdl-env>/cache/spotipy-cache
 //!        --log-level ERROR
 //!        --yt-dlp-args ""
 //!        --ffmpeg <discovered ffmpeg>
@@ -35,17 +36,19 @@
 //!   post-processing hook to the search client.
 //! - `--ffmpeg <path>` uses the ffmpeg this app discovered; spotDL's downloader initialisation
 //!   refuses to start without one even when the operation saves metadata only.
-//! - `--config` is **not** passed. spotDL's default `load_config` is true, so a
-//!   `~/.spotdl/config.json` that exists may still be loaded (there is no ignore-config flag in
-//!   spotDL 4.x); every setting this run depends on is passed explicitly and wins over the file.
+//! - `--config` is **not** passed, and the child runs in a private `HOME`/XDG tree. spotDL's
+//!   `load_config` defaults to true and there is no ignore-config flag, so `--config` alone would
+//!   not keep a user's `~/.spotdl/config.json` out; the private home is the isolation mechanism.
+//!   spotDL's own generated default config lands inside that tree.
 //!
 //! # Other rules
 //!
 //! - argument vector, never a shell;
 //! - fixed working directory under the app data directory, mode 0700;
 //! - 10 minute wall clock, 2 MiB stdout cap, 8 KiB stderr tail;
-//! - `PYTHONPATH`/`PYTHONHOME` (and the dynamic-loader variables) are removed from the child, so
-//!   the Python process cannot be redirected to another module tree;
+//! - a private `HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`/`XDG_DATA_HOME`/`TMPDIR` replaces the
+//!   user's state, and module, loader and `SPOTIPY_*` variables are removed from the child; the
+//!   absolute executable, absolute `--ffmpeg`, `--cache-path` and `PATH` are preserved;
 //! - the save file is pre-created 0600 so its metadata is never world-readable;
 //! - only `download_url` values on the YouTube hosts are accepted as matches; a SoundCloud,
 //!   Bandcamp or Piped match becomes "no match" instead of being downloaded;
@@ -63,6 +66,7 @@ use tokio::process::Command;
 
 use super::super::youtube::url as youtube_url;
 use super::SpotifyError;
+use super::isolation::{self, PrivateEnvironment};
 use super::tools::SpotifyTools;
 use super::url::{self, SpotifyRef};
 
@@ -130,7 +134,12 @@ impl Default for Limits {
 /// Public so a test can assert that no download, output or config flag is present. The URL is
 /// always rebuilt from the validated id, never the pasted link.
 #[must_use]
-pub fn save_arguments(ffmpeg: &Path, save_file: &Path, reference: &SpotifyRef) -> Vec<String> {
+pub fn save_arguments(
+    ffmpeg: &Path,
+    save_file: &Path,
+    cache_path: &Path,
+    reference: &SpotifyRef,
+) -> Vec<String> {
     vec![
         "save".to_owned(),
         url::canonical_url(reference),
@@ -146,6 +155,8 @@ pub fn save_arguments(ffmpeg: &Path, save_file: &Path, reference: &SpotifyRef) -
         "1".to_owned(),
         "--headless".to_owned(),
         "--no-cache".to_owned(),
+        "--cache-path".to_owned(),
+        cache_path.display().to_string(),
         "--log-level".to_owned(),
         "ERROR".to_owned(),
         "--yt-dlp-args".to_owned(),
@@ -202,6 +213,9 @@ async fn save_with(
         })?;
 
     ensure_directory(cache_root)?;
+    let environment = PrivateEnvironment::create(cache_root).map_err(|_| {
+        SpotifyError::Library("The private spotDL workspace could not be created.".to_owned())
+    })?;
     let save_file = cache_root.join(format!(
         "spotify-{}-{}.spotdl",
         std::process::id(),
@@ -215,22 +229,21 @@ async fn save_with(
 
     let mut command = Command::new(spotdl);
     command
-        .args(save_arguments(ffmpeg, &save_file, reference))
+        .args(save_arguments(
+            ffmpeg,
+            &save_file,
+            &environment.spotify_cache_path(),
+            reference,
+        ))
         .current_dir(cache_root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // A hostile inherited module path or loader variable must not reach the Python child. HOME is
-    // kept: spotDL creates its own `~/.spotdl` directory and may use the user's config.
-    for variable in [
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "DYLD_INSERT_LIBRARIES",
-        "LD_PRELOAD",
-    ] {
-        command.env_remove(variable);
-    }
+    // A private HOME/XDG tree replaces the user's spotDL config and token locations; module and
+    // loader variables are removed. The absolute executable and `--ffmpeg` path stay explicit, and
+    // PATH is preserved for the interpreter and spotDL's own tool checks.
+    isolation::apply_tokio(&mut command, &environment);
     #[cfg(unix)]
     command.process_group(0);
 
@@ -415,7 +428,7 @@ impl CaptureError {
     fn into_error(self) -> SpotifyError {
         match self {
             Self::Spawn => SpotifyError::ToolMissing(
-                "spotDL was found but could not be started. Reinstall it with `brew install spotdl`, then check again."
+                "spotDL was found but could not be started. Reinstall it with `pipx install spotdl`, then check again."
                     .to_owned(),
             ),
             Self::Timeout => {
@@ -555,7 +568,7 @@ fn classify_failure(stderr: &[u8]) -> SpotifyError {
         || text.contains("sign in")
         || text.contains("login")
     {
-        "spotDL asked for a Spotify sign-in. Run `spotdl --user-auth` once in a terminal, then try again."
+        "spotDL asked for a Spotify sign-in, but this app supports public links only and never stores an account. Use a public playlist, album or track link."
     } else if text.contains("invalid client") || text.contains("unauthorized") {
         "Spotify did not accept spotDL's API credentials. Update spotDL and try again."
     } else if text.contains("429") || text.contains("rate limit") {
@@ -672,7 +685,8 @@ mod tests {
     fn the_arguments_save_metadata_and_never_download() {
         let ffmpeg = Path::new("/opt/homebrew/bin/ffmpeg");
         let save_file = Path::new("/tmp/example/spotify-1.spotdl");
-        let arguments = save_arguments(ffmpeg, save_file, &reference(DEMO_PLAYLIST));
+        let cache_path = Path::new("/tmp/example/cache/spotipy-cache");
+        let arguments = save_arguments(ffmpeg, save_file, cache_path, &reference(DEMO_PLAYLIST));
         assert_eq!(arguments[0], "save");
         assert_eq!(
             arguments[1],
@@ -686,6 +700,7 @@ mod tests {
             "--lyrics",
             "--headless",
             "--no-cache",
+            "--cache-path",
             "--ffmpeg",
         ] {
             assert!(
@@ -760,7 +775,63 @@ mod tests {
         assert_eq!(recorded[0], "save");
         assert!(recorded.contains(&"--preload"));
         assert!(recorded.contains(&"--save-file"));
+        assert!(recorded.contains(&"--cache-path"));
         assert!(!recorded.contains(&"download"));
+        assert!(!recorded.contains(&"--config"));
+        let cache_path = recorded
+            .windows(2)
+            .find_map(|pair| (pair[0] == "--cache-path").then_some(pair[1]))
+            .expect("the explicit spotipy cache path");
+        assert!(
+            std::path::Path::new(cache_path).starts_with(&cache),
+            "the token cache escaped the private tree: {cache_path}"
+        );
+
+        // The stub records what the child actually saw. Every state location is the private tree,
+        // never the user's home, and the module/credential variables are gone.
+        let environment = std::fs::read_to_string(cache.join(".spotdl-stub-env")).expect("env");
+        for name in [
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "TMPDIR",
+        ] {
+            let value = environment
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("{name}=")))
+                .unwrap_or_else(|| panic!("{name} is missing"));
+            assert!(
+                std::path::Path::new(value).starts_with(&cache),
+                "{name} escaped the private tree: {value}"
+            );
+        }
+        for name in [
+            "PYTHONPATH",
+            "PYTHONHOME",
+            "SPOTIPY_CLIENT_ID",
+            "SPOTIPY_CACHE_PATH",
+        ] {
+            assert!(
+                environment.contains(&format!("{name}=<unset>")),
+                "{name} reached the child"
+            );
+        }
+        assert!(environment.contains("PRIVATE_CONFIG=yes"));
+        let environment_directories = std::fs::read_dir(&cache)
+            .expect("cache")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("spotdl-env-")
+            })
+            .count();
+        assert_eq!(
+            environment_directories, 0,
+            "the private tree must be removed"
+        );
         // The temporary save file is gone on every return path.
         let leftovers = std::fs::read_dir(&cache)
             .expect("cache")

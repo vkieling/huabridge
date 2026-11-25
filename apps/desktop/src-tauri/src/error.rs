@@ -64,12 +64,12 @@ pub enum CommandError {
     /// The YouTube source needs a local tool that was not found.
     #[error("{0}")]
     YoutubeToolMissing(String),
-    /// The pasted link is not a public YouTube or YouTube Music playlist URL.
-    #[error("Paste a public YouTube or YouTube Music playlist link.")]
+    /// The pasted link is not a public YouTube or YouTube Music playlist, mix or video URL.
+    #[error("Paste a public YouTube or YouTube Music playlist, mix or video link.")]
     YoutubeInvalidUrl,
     /// A YouTube network command ran before the one-time notice was accepted.
     #[error(
-        "YouTube network access is off. Read and accept the YouTube notice before loading a playlist."
+        "YouTube network access is off. Read and accept the YouTube notice before loading a YouTube link."
     )]
     YoutubeNoticeRequired,
     /// A YouTube command or the local library failed.

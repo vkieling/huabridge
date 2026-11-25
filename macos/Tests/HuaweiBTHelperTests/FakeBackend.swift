@@ -19,6 +19,10 @@ final class FakeBackend: BluetoothBackend {
     var isOpen = false
     var onData: ((Data) -> Void)?
     var onClosed: ((HelperBackendClose) -> Void)?
+    /// Scripted statistics for the next successful write; `nil` models a backend that measured none.
+    var nextWriteStatistics: HelperWriteStatistics?
+    /// Statistics for the write whose completion is running now.
+    private(set) var lastWriteStatistics: HelperWriteStatistics?
     var diagnosis: [String: Any] = ["bluetoothAuthorization": "allowedAlways"]
     var pairedResult: [HelperDevice] = []
     var scanResult: [HelperDevice] = []
@@ -103,8 +107,10 @@ final class FakeBackend: BluetoothBackend {
     func write(_ data: Data, timeout: TimeInterval, completion: @escaping (Result<Void, HelperBackendError>) -> Void) {
         writes.append(data)
         writeTimeouts.append(timeout)
+        lastWriteStatistics = nil
         // The real session answers an empty command synchronously, without a fragment.
         if data.isEmpty {
+            lastWriteStatistics = HelperWriteStatistics(fragmentDuration: 0, fragments: 0)
             completion(.success(()))
             return
         }
@@ -114,9 +120,11 @@ final class FakeBackend: BluetoothBackend {
             return
         }
         if holdsWrites {
+            lastWriteStatistics = nextWriteStatistics
             heldWrite = HeldWrite(data: data, timeout: timeout, completion: completion)
             return
         }
+        lastWriteStatistics = nextWriteStatistics
         completion(.success(()))
     }
 
@@ -184,12 +192,13 @@ final class Harness {
     var now: TimeInterval = 1_000
     private(set) var engine: HelperEngine!
 
-    init() {
+    init(timingEnabled: Bool = false) {
         engine = HelperEngine(
             backend: backend,
             emit: { [weak self] event in self?.events.append(event) },
             now: { [weak self] in self?.now ?? 0 },
-            writeTimeout: 3
+            writeTimeout: 3,
+            timingEnabled: timingEnabled
         )
     }
 

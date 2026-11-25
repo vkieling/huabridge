@@ -25,7 +25,7 @@ export const MUSIC_TAB_OPTIONS: MusicTabOption[] = [
   { value: "library", label: "On watch" },
   { value: "files", label: "Files" },
   { value: "pocket-casts", label: "Pocket Casts" },
-  { value: "youtube", label: "YouTube" },
+  { value: "youtube", label: "YouTube & Music" },
   { value: "spotify", label: "Spotify" },
   { value: "transfers", label: "Transfers" },
 ];

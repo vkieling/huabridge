@@ -24,8 +24,9 @@
 //! # Verified models
 //!
 //! `verified` and [`Quirks`] stay off for every row except the Watch Fit 4, which is the only
-//! model with real-watch traces (`docs/fit4-connection-flow.md`, `docs/data/fit4-observed.md`).
-//! Gadgetbridge remains the spec for the rest.
+//! model with real-watch traces (`docs/fit4-connection-flow.md`, `docs/data/fit4-observed.md`,
+//! `docs/data/music-upload.md`). Gadgetbridge remains the spec for the rest, and a non-Fit 4
+//! profile uses `Quirks::NONE` until a trace says otherwise.
 
 use std::sync::OnceLock;
 

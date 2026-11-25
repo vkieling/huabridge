@@ -12,6 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import type {
+  LibraryTrack,
   MusicLibrary,
   SpotifyResolveResult,
   SpotifyToolStatus,
@@ -30,6 +31,7 @@ import {
   LIBRARY_SPOTIFY_URL,
   SHORT_SPOTIFY_URL,
 } from "./spotify/logic";
+import LibrarySection from "./youtube/LibrarySection";
 import TrackSection from "./spotify/TrackSection";
 
 const LIBRARY: MusicLibrary = {
@@ -63,7 +65,7 @@ const SPOTDL_MISSING: SpotifyToolStatus = {
     path: null,
     version: null,
     problem:
-      "spotDL was not found. Install it with `brew install spotdl` (or `pipx install spotdl`), then check again.",
+      "spotDL was not found. Install it with `brew install pipx`, then `pipx install spotdl`, then check again.",
   },
 };
 
@@ -180,7 +182,8 @@ describe("Spotify tools", () => {
     const markup = renderPanel(SPOTDL_MISSING);
 
     expect(markup).toContain("spotDL was not found");
-    expect(markup).toContain("<code>brew install spotdl</code>");
+    expect(markup).toContain("<code>brew install pipx</code>");
+    expect(markup).toContain("<code>pipx install spotdl</code>");
     expect(markup).toContain("Check again");
     expect(markup).not.toContain("Show paths");
     expect(buttonTag(markup, "Load")).toContain("disabled");
@@ -292,6 +295,8 @@ describe("Spotify track list", () => {
     expect(markup).toContain("Durations differ by");
     expect(markup).toContain("No YouTube match");
     expect(markup).toContain("About");
+    expect(markup).toContain("~3.3 MB");
+    expect(markup).toContain('title="3,424,000 bytes (estimated)"');
     expect(markup).toContain("Download 1 to this Mac");
 
     const mismatchRow = markup.slice(
@@ -303,5 +308,48 @@ describe("Spotify track list", () => {
       markup.indexOf('data-testid="spotify-track-demoSpotifyTrack000003"'),
     );
     expect(noMatchRow).toContain('disabled=""');
+  });
+});
+
+describe("Spotify in the shared library", () => {
+  it("labels a Spotify-sourced row and keeps the Transfers actions", () => {
+    const track: LibraryTrack = {
+      id: "demoTrack03",
+      title: "Example Session Three (Live)",
+      artist: "Demo Artist",
+      durationSeconds: 232,
+      sizeBytes: 3_712_000,
+      format: "mp3",
+      source: "spotify",
+      playlistTitle: "Example Spotify Playlist",
+      downloadedAt: "2026-11-22T16:38:00+01:00",
+      onWatch: false,
+      watchFile: null,
+    };
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <LibrarySection
+          summary={{ tracks: [track], totalBytes: track.sizeBytes }}
+          library={LIBRARY}
+          pending={false}
+          error={null}
+          onRetry={() => {}}
+          busy={false}
+          busyReason={null}
+          unsupported={false}
+          selectedIds={[]}
+          onToggle={() => {}}
+          onToggleAll={() => {}}
+          onSend={() => {}}
+          onDelete={() => {}}
+          onWatchHint={null}
+        />
+      </MemoryRouter>,
+    );
+    expect(markup).toContain("Spotify → YouTube");
+    expect(markup).toContain("Example Spotify Playlist");
+    expect(markup).toContain("3.5 MB");
+    expect(markup).toContain("Send to watch");
+    expect(markup).toContain("Delete from this Mac");
   });
 });

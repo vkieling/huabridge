@@ -1,6 +1,22 @@
 import Foundation
 import IOBluetooth
 
+/// Fragment count and RFCOMM window for one finished write.
+///
+/// Optional diagnostics: the helper attaches these to a successful `write` result only when
+/// `HUAWEI_FIT_UPLOAD_TIMING=1` is set. They are durations and counts, never bytes or names.
+public struct RFCOMMWriteStatistics: Equatable {
+    /// First fragment submission to the last fragment completion, in seconds.
+    public let fragmentDuration: TimeInterval
+    /// Fragments the command was split into; zero for an empty write or a first-fragment failure.
+    public let fragments: Int
+
+    public init(fragmentDuration: TimeInterval, fragments: Int) {
+        self.fragmentDuration = fragmentDuration
+        self.fragments = fragments
+    }
+}
+
 /// One write split into negotiated-MTU fragments, advanced by IOBluetooth write callbacks.
 ///
 /// The helper's steady state used to split and wait for every fragment inside
@@ -27,6 +43,11 @@ public final class RFCOMMWriteQueue {
     private var poisoned = false
     /// Explicit close/remote close: every later write fails without touching the stream.
     private var closed = false
+    /// Timing of the most recently finished write; nil before the first finish.
+    ///
+    /// Read by `HuaweiBluetoothSession` in the completion it receives, so the helper can attach the
+    /// optional metrics without changing the success type of `write`.
+    public private(set) var lastStatistics: RFCOMMWriteStatistics?
 
     public init(
         mtu: Int,
@@ -48,6 +69,7 @@ public final class RFCOMMWriteQueue {
         timeout: TimeInterval,
         completion: @escaping (Result<Void, RFCOMMWriteFailure>) -> Void
     ) {
+        lastStatistics = nil
         guard !closed else {
             completion(.failure(RFCOMMWriteFailure(error: .closed, streamUsable: false)))
             return
@@ -63,6 +85,7 @@ public final class RFCOMMWriteQueue {
             return
         }
         guard !data.isEmpty else {
+            lastStatistics = RFCOMMWriteStatistics(fragmentDuration: 0, fragments: 0)
             completion(.success(()))
             return
         }
@@ -119,6 +142,9 @@ public final class RFCOMMWriteQueue {
                 return
             }
             let bytes = attempt.data.subdata(in: attempt.offset..<(attempt.offset + length))
+            if attempt.firstFragmentAt == nil {
+                attempt.firstFragmentAt = scheduler.now
+            }
             attempt.outstandingLength = length
             attempt.hasOutstandingFragment = true
             attempt.inlineCompletion = nil
@@ -221,6 +247,12 @@ public final class RFCOMMWriteQueue {
         if self.attempt === attempt {
             self.attempt = nil
         }
+        let ended = scheduler.now
+        let started = attempt.firstFragmentAt ?? ended
+        lastStatistics = RFCOMMWriteStatistics(
+            fragmentDuration: max(0, ended - started),
+            fragments: attempt.acceptedFragments
+        )
         attempt.completion(result)
     }
 
@@ -231,6 +263,8 @@ public final class RFCOMMWriteQueue {
         var timer: RFCOMMWriteDeadline?
         var offset = 0
         var outstandingLength = 0
+        /// Monotonic time of the first fragment submission, for the opt-in statistics.
+        var firstFragmentAt: TimeInterval?
         var hasOutstandingFragment = false
         /// Fragments for which `submitFragment` returned success. They may already be on the
         /// stream, so any later failure poisons it.

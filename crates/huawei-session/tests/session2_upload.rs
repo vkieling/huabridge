@@ -156,12 +156,20 @@ fn metadata() -> MusicUploadMetadata {
     }
 }
 
+/// The same verified watch with Gadgetbridge's strict metadata name rule.
+fn strict_metadata_profile() -> DeviceProfile {
+    let mut profile = DeviceProfile::watch_fit_4();
+    profile.quirks.music_metadata_name_can_differ = false;
+    profile
+}
+
 /// One virtual watch per connection, all playing the same scenario.
 ///
 /// The upload's reconnect goes through this, so every connection is a real handshake on a fresh
 /// `SimTransport`, exactly like the CLI's `Backend::open_upload` or the desktop's `WatchOpener`.
 struct SimSessions {
     config: SimConfig,
+    profile: DeviceProfile,
     store: MemoryStore,
     account: Account,
     watches: Vec<SimWatchHandle>,
@@ -190,6 +198,7 @@ impl SimSessions {
     fn new(config: SimConfig) -> Self {
         Self {
             config,
+            profile: DeviceProfile::watch_fit_4(),
             store: store_with_verified(),
             account: account(),
             watches: Vec::new(),
@@ -204,6 +213,12 @@ impl SimSessions {
             submit_account: true,
             session_limit: None,
         }
+    }
+
+    /// Uses another model profile, e.g. one with the metadata-name quirk cleared.
+    fn with_profile(mut self, profile: DeviceProfile) -> Self {
+        self.profile = profile;
+        self
     }
 
     /// Runs the post-auth configure experiment on every upload connection.
@@ -293,7 +308,7 @@ impl UploadSessions for SimSessions {
         let session = if self.stall_after_a_chunk {
             connect_with(
                 StallAfterFirstChunk::new(transport),
-                &DeviceProfile::watch_fit_4(),
+                &self.profile,
                 &self.store,
                 &self.account,
                 upload_connect_options()
@@ -307,7 +322,7 @@ impl UploadSessions for SimSessions {
         } else {
             connect_with(
                 transport,
-                &DeviceProfile::watch_fit_4(),
+                &self.profile,
                 &self.store,
                 &self.account,
                 upload_connect_options()
@@ -472,6 +487,58 @@ async fn the_metadata_request_after_completion_is_answered_for_the_watchs_own_na
     assert_eq!(uploaded.title, metadata.title);
     assert_eq!(uploaded.artist, metadata.artist);
     assert_eq!(uploaded.bytes, file);
+}
+
+/// A strict profile skips a late request under another name and does not lend that name to the
+/// uploaded library row.
+#[tokio::test]
+async fn a_strict_profile_skips_a_late_random_name_and_keeps_the_library_row_unassociated() {
+    let file = track();
+    let metadata = metadata();
+    let config =
+        SimConfig::for_scenario(huawei_sim::Scenario::Default).with_intent(Intent::UploadMusic);
+    let sessions = SimSessions::new(config).with_profile(strict_metadata_profile());
+    let options = UploadOptions::new().with_metadata_wait(Some(Duration::from_secs(2)));
+    let (outcome, events, _, _) = upload_with(sessions, &options, &file, &metadata).await;
+    let outcome = outcome.expect("upload finishes without answering the request");
+
+    assert!(!outcome.metadata_sent);
+    assert_eq!(outcome.song_index, None);
+    assert_eq!(
+        outcome.watch_file_name, None,
+        "the rejected name must not be attached to the uploaded row"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.stage == UploadStage::Metadata),
+        "the strict path emits no metadata stage: {events:?}"
+    );
+}
+
+/// The same strict rule also covers a request that arrives before the completion.
+#[tokio::test]
+async fn a_strict_profile_skips_a_random_name_sent_before_completion() {
+    let file = track();
+    let metadata = metadata();
+    let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_intent(Intent::UploadMusic)
+        .with_music_metadata_timing(MusicMetadataTiming::BeforeCompletion);
+    let sessions = SimSessions::new(config).with_profile(strict_metadata_profile());
+    let options = UploadOptions::new().with_metadata_wait(Some(Duration::from_millis(300)));
+    let (outcome, events, _, uploaded) = upload_with(sessions, &options, &file, &metadata).await;
+    let outcome = outcome.expect("upload finishes without answering the request");
+
+    assert!(!outcome.metadata_sent);
+    assert_eq!(outcome.song_index, None);
+    assert_eq!(outcome.watch_file_name, None);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.stage == UploadStage::Metadata)
+    );
+    let uploaded = uploaded.expect("the watch stored the track");
+    assert_ne!(uploaded.title, metadata.title);
 }
 
 /// A watch that asks before the transfer still gets its metadata, and the upload does not idle.

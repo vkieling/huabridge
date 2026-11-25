@@ -13,7 +13,8 @@ logic from the old one-panel screen, and renders:
 - a header with the title, `Music stored on your watch`, a summary built from the snapshot (track
   count of the maximum, playlists, free space, advertised formats) and the existing read timestamp;
 - the existing stale, unsupported, failed-read and partial-library notices above the tabs;
-- six tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube**, **Spotify** and **Transfers**.
+- six tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube & Music**, **Spotify** and
+  **Transfers**.
 
 The tab is URL state: `?tab=files`, `?tab=pocket-casts`, `?tab=youtube`, `?tab=spotify` and
 `?tab=transfers`; the default On watch tab carries no parameter (`?tab=watch` and `?tab=library` are
@@ -39,9 +40,11 @@ in [`desktop-spotify-source.md`](desktop-spotify-source.md). `?tab=spotify` open
 `?spotify=` screenshot states select it (`library` selects Transfers instead).
 
 Each tab icon is decorative (`aria-hidden`) and the label stays text. Files uses the Tabler folder
-outline, On watch `device-watch`, Transfers `arrows-exchange`; YouTube and Spotify use the Tabler
-brand outlines and Pocket Casts the Simple Icons mark. `screens/music/MusicTabIcon.tsx` holds the
-geometry and `components/TABLER_ICONS_LICENSE.md` the licences.
+outline, On watch `device-watch`, Transfers `arrows-exchange`; YouTube & Music and Spotify use the
+Tabler brand outlines and Pocket Casts the Simple Icons mark. The YouTube tab keeps the id
+`youtube` and every URL (`?tab=youtube`); only its visible label changed.
+`screens/music/MusicTabIcon.tsx` holds the geometry and `components/TABLER_ICONS_LICENSE.md` the
+licences.
 
 When an upload is running or waiting in the current scope, a compact one-line status under the tabs
 says `Sending 1 of 2 · 40%`, `Downloading the episode` or `2 uploads waiting`, links to Transfers,
@@ -53,8 +56,9 @@ already shows the same progress. The Transfers tab label still adds the running-
 selected before the screen renders, and no tab introduces a separate data path. `?mock=normal`
 also remembers a delete in its in-memory library, so On watch can be exercised end to end without
 a watch. The YouTube screenshot states (`?youtube=notice|missing-yt-dlp|missing-ffmpeg|playlist|
-downloading|send`) select the YouTube tab, except `send`, whose dialog now lives on Transfers and
-therefore selects that tab. `?mock=normal&queue=active` seeds a running and a waiting mock job for
+downloading|single|mix|send`) select the YouTube & Music tab, except `send`, whose dialog now lives
+on Transfers and therefore selects that tab. `single` shows a one-item video result and `mix` a
+generated list with its note. `?mock=normal&queue=active` seeds a running and a waiting mock job for
 the Transfers screenshots; the seeded job never finishes and the parameter is inert in a Tauri
 build.
 
@@ -67,7 +71,7 @@ build.
 | `screens/music/MusicDeleteDialog.tsx` | The delete confirmation: what will be removed, the undo warning and the destructive action |
 | `screens/music/FilesSource.tsx` | The Files tab (pick, metadata, checks, estimate, confirmation) |
 | `screens/music/PocketCastsSource.tsx` | Consent, sign-in, Up Next / New releases / Podcasts, multi-select and the confirmed batch |
-| `screens/music/YoutubeSource.tsx` | The YouTube tab: notice, tools, playlist, download (design: [`desktop-youtube-source.md`](desktop-youtube-source.md)) |
+| `screens/music/YoutubeSource.tsx` | The YouTube & Music tab: notice, tools, playlist/mix/video, download (design: [`desktop-youtube-source.md`](desktop-youtube-source.md)) |
 | `screens/music/SpotifySource.tsx` | The Spotify tab: notice, tools, link, matches, download (design: [`desktop-spotify-source.md`](desktop-spotify-source.md)) |
 | `screens/music/spotify/logic.ts` | Spotify URL rules, selection math, request shape (pure) |
 | `screens/music/spotify/TrackSection.tsx` | The resolved Spotify rows, match/duration warnings and download bar |
@@ -148,12 +152,12 @@ interface MusicSourceProps {
 }
 ```
 
-Files, Pocket Casts, YouTube and Spotify are `available` top-level tabs. One YouTube entry covers
-`youtube.com`, `youtu.be` and `music.youtube.com` links: the app runs the user's own `yt-dlp`, so the
-"no official download API" objection does not apply. Its design, notice and limits are in
-[`desktop-youtube-source.md`](desktop-youtube-source.md). Spotify has its own entry: the app runs
-the user's own spotDL to resolve a public link to YouTube matches and downloads the audio through
-that same `yt-dlp` runner. Its design, notice and limits are in
+Files, Pocket Casts, YouTube & Music and Spotify are `available` top-level tabs. One YouTube entry
+covers `youtube.com`, `youtu.be` and `music.youtube.com` playlist, mix and video links: the app runs
+the user's own `yt-dlp`, so the "no official download API" objection does not apply. Its design,
+notice and limits are in [`desktop-youtube-source.md`](desktop-youtube-source.md). Spotify has its
+own entry: the app runs the user's own spotDL to resolve a public link to YouTube matches and
+downloads the audio through that same `yt-dlp` runner. Its design, notice and limits are in
 [`desktop-spotify-source.md`](desktop-spotify-source.md). Tabs change the URL with
 `replace: true`, so Back does not walk through every tab click.
 
@@ -343,6 +347,12 @@ The estimate is not a limit and not a promise. The watch requests every chunk, o
 the transfer, and a dropped link restarts the next attempt from zero. That is why the queue runs one
 item at a time and why no source may open a second connection.
 
+Every size the Music screen shows uses `formatBytes` in `data/format.ts` and binary units: `0 B`,
+`512 B`, `780 KB`, `3.3 MB`, `1.2 GB`. KB is a rounded integer; MB/GB keep one decimal below 100
+and round to an integer at 100 and above. The unit switch uses the raw byte count. An estimate keeps
+its `~` prefix, and a single displayed size carries the exact byte count in its `title` attribute.
+The `KB/s` speed display is unchanged and already 1024-based.
+
 ## Transfer queue
 
 `lib/transfer-queue.ts` is a small external-store class. `lib/music-queue.ts` owns the app's one
@@ -442,10 +452,11 @@ against a live Pocket Casts account in this lane:
   [`desktop-spotify-source.md`](desktop-spotify-source.md) before touching this path.
 - **YouTube — implemented source (desktop only).** The app does not call an official API and does
   not bundle an extractor: it runs the user's own Homebrew-installed `yt-dlp` (+ `ffmpeg`) against a
-  **public** playlist link the user pastes, converts the checked items to MP3 128 kbps in an
-  app-local library, and sends a chosen track through the ordinary upload. A one-time notice names
-  YouTube as the third party, says downloading may be against its terms of service and puts the
-  responsibility on the user. Private/Liked playlists need cookies and stay unsupported. Read
+  **public** playlist, generated `RD…` mix or single-video link the user pastes, converts the
+  checked items to MP3 128 kbps in an app-local library, and sends a chosen track through the
+  ordinary upload. A one-time notice names YouTube as the third party, says downloading may be
+  against its terms of service and puts the responsibility on the user. Private/Liked/Watch Later
+  and personal `RDMM…` lists need cookies and stay unsupported. Read
   [`desktop-youtube-source.md`](desktop-youtube-source.md) before touching this path.
 - **YouTube Music — covered by the YouTube source.** A `music.youtube.com` link is the same playlist
   and the same `yt-dlp` path; the panel keeps a YouTube Music badge. It is not a second source.
@@ -453,24 +464,29 @@ against a live Pocket Casts account in this lane:
 ## Tests
 
 - `screens/Music.test.tsx` covers the header, every read state, the default On watch tab, the six-tab
-  accessible tablist with decorative icons, the available Spotify tab and its `?tab=spotify` panel,
-  legacy `?tab=add&source=X` links, the Files/Pocket Casts/YouTube/Spotify tab states, the Transfers
-  count and the one-line upload status, the busy-sync notice and the On watch delete selection
-  (present after a successful read, disabled for a partial or failed snapshot).
+  accessible tablist with decorative icons and the YouTube & Music label, the available Spotify tab
+  and its `?tab=spotify` panel, legacy `?tab=add&source=X` links, the
+  Files/Pocket Casts/YouTube/Spotify tab states, the Transfers count and the one-line upload status,
+  the busy-sync notice and the On watch delete selection (present after a successful read, disabled
+  for a partial or failed snapshot).
 - `lib/music-refresh.test.ts` covers the write marker's scope and the read evidence, including a
   delete marker (the same rules as an upload).
 - `screens/music/tab-state.test.ts` covers URL mapping, the legacy rewrite, parameter preservation,
-  the disabled-tab skip in arrow/Home/End movement and the old `tabIndexForKey` arithmetic;
+  the current all-selectable tab order in arrow/Home/End movement and the old `tabIndexForKey`
+  arithmetic;
   `screens/music/sources.test.ts` covers registry order, states and fallback.
 - `screens/music/Transfers.test.tsx` covers queue-before-library order, the empty queue and empty
   library states, the library send/delete actions, the on-watch hint, the unsupported notice and
   `buildYoutubeLibraryJobs` producing one confirmed job per selected track that the real queue runs.
 - `screens/music/YoutubeSource.test.tsx` covers the notice gate, the collapsed ready-tools line with
-  its path disclosure, the full missing-tool cards, URL validation, selection math, the playlist
-  preview and download progress, and that the library no longer renders on this tab.
+  its path disclosure, the full missing-tool cards, URL validation (playlists, mixes, videos,
+  preselection and sign-in lists), selection math, the playlist/Mix/Single video previews and
+  download progress, and that the library no longer renders on this tab.
 - `screens/music/SpotifySource.test.tsx` covers the notice gate, the three-tool line, a missing
   spotDL, the Spotify link rules, default selection, the request shape and the mismatch/no-match row
   treatment; `data/mock.spotify.test.ts` covers the mock states and Spotify metadata in the library.
+- `data/format.test.ts` covers `formatBytes`: binary units, KB rounding, MB/GB decimals and the
+  exact unit boundaries used by the Music screens.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished
   metadata outcome, failure and cancellation copy.
 - `lib/music-sources.test.ts` covers every `checkTrackFit` reason and the estimate, including the

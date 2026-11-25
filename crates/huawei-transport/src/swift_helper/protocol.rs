@@ -21,6 +21,31 @@ use thiserror::Error;
 /// Protocol version this client speaks. The helper's `hello` must match it.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Environment variable that turns on the opt-in write and upload timing summaries.
+///
+/// Read once when a helper transport opens and once per upload. It does not change the protocol,
+/// the write deadline or any command; it only makes both sides record durations and counts.
+pub const UPLOAD_TIMING_ENV: &str = "HUAWEI_FIT_UPLOAD_TIMING";
+
+/// Dedicated tracing target for the timing summaries.
+///
+/// The CLI installs only this target for a timing-only run, so the ordinary per-frame wire trace
+/// (`huawei_proto::trace`, `huawei_session::*`, `huawei_transport::swift_helper`) stays off and the
+/// stdio/IPC cost being measured is not perturbed.
+pub const UPLOAD_TIMING_TARGET: &str = "huawei_upload_timing";
+
+/// True when the timing environment value is the literal `1`.
+#[must_use]
+pub fn timing_requested(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| value.trim() == "1")
+}
+
+/// Reads [`UPLOAD_TIMING_ENV`] once.
+#[must_use]
+pub fn upload_timing_enabled() -> bool {
+    timing_requested(std::env::var(UPLOAD_TIMING_ENV).ok().as_deref())
+}
+
 /// Canonical Huawei RFCOMM service UUID used when `open` does not name another one.
 pub const HUAWEI_SERVICE_UUID: &str = "82FF3820-8411-400C-B85A-55BDB32CF060";
 
@@ -286,6 +311,32 @@ pub enum ClosedReason {
     Error,
 }
 
+/// Optional timings a helper attaches to a successful `write` result.
+///
+/// Diagnostic only and additive within protocol version 1: a helper that does not measure writes
+/// omits the whole `timing` object, and a client that does not read it ignores the unknown field.
+/// Values are durations and counts, never payload bytes, names or addresses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriteTiming {
+    /// Time from the helper handling the request to the write completion, in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_us: Option<u64>,
+    /// Time from the first RFCOMM fragment submission to the last completion, in microseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment_us: Option<u64>,
+    /// Number of RFCOMM fragments the command was split into.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragments: Option<u32>,
+}
+
+impl WriteTiming {
+    /// True when the object carries no measurement at all.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.command_us.is_none() && self.fragment_us.is_none() && self.fragments.is_none()
+    }
+}
+
 /// First event of every helper session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelloEvent {
@@ -317,6 +368,9 @@ pub struct ResultEvent {
     /// `open` payload: the negotiated RFCOMM MTU.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mtu: Option<u16>,
+    /// `write` payload: opt-in diagnostic timings; absent on normal helpers and results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<WriteTiming>,
 }
 
 /// A chunk of received bytes.
@@ -635,6 +689,7 @@ mod tests {
                 devices: None,
                 services: None,
                 mtu: None,
+                timing: None,
             }),
             Event::Result(ResultEvent {
                 id: 2,
@@ -648,6 +703,7 @@ mod tests {
                 }]),
                 services: None,
                 mtu: None,
+                timing: None,
             }),
             Event::Result(ResultEvent {
                 id: 3,
@@ -661,6 +717,7 @@ mod tests {
                     rfcomm_channel: Some(5),
                 }]),
                 mtu: None,
+                timing: None,
             }),
             Event::Result(ResultEvent {
                 id: 4,
@@ -670,6 +727,7 @@ mod tests {
                 devices: None,
                 services: None,
                 mtu: Some(244),
+                timing: None,
             }),
             Event::Result(ResultEvent {
                 id: 5,
@@ -682,6 +740,7 @@ mod tests {
                 devices: None,
                 services: None,
                 mtu: None,
+                timing: None,
             }),
             Event::Data(DataEvent {
                 bytes: Payload::new(vec![1, 2, 3]),
@@ -713,6 +772,7 @@ mod tests {
             devices: None,
             services: None,
             mtu: Some(244),
+            timing: None,
         });
         let value = serde_json::to_value(event).expect("result serialises");
         assert_eq!(value["event"], Value::from("result"));
@@ -720,6 +780,63 @@ mod tests {
         assert_eq!(value["ok"], Value::from(true));
         assert_eq!(value["mtu"], Value::from(244));
         assert!(value.get("error").is_none());
+        assert!(
+            value.get("timing").is_none(),
+            "a normal helper result carries no timing object"
+        );
+    }
+
+    /// The optional helper metrics are additive in protocol version 1: a client that does not know
+    /// them ignores the field, and a helper that measures nothing omits it. Durations are
+    /// microseconds and counts only.
+    #[test]
+    fn an_opt_in_write_timing_object_is_read_and_unknown_fields_are_ignored() {
+        let event: Event = serde_json::from_str(
+            r#"{"event":"result","id":9,"ok":true,"timing":{"command_us":1200,"fragment_us":900,"fragments":3,"future_metric":7},"future_field":true}"#,
+        )
+        .expect("a result with optional timing and unknown fields parses");
+        let Event::Result(result) = event else {
+            panic!("expected a result event");
+        };
+        assert_eq!(result.id, 9);
+        assert_eq!(
+            result.timing,
+            Some(WriteTiming {
+                command_us: Some(1_200),
+                fragment_us: Some(900),
+                fragments: Some(3),
+            })
+        );
+
+        let absent: Event = serde_json::from_str(r#"{"event":"result","id":10,"ok":true}"#)
+            .expect("a result without timing parses");
+        let Event::Result(result) = absent else {
+            panic!("expected a result event");
+        };
+        assert_eq!(result.timing, None);
+    }
+
+    #[test]
+    fn an_empty_timing_object_is_not_mistaken_for_a_measurement() {
+        assert!(WriteTiming::default().is_empty());
+        assert!(
+            !WriteTiming {
+                fragments: Some(0),
+                ..WriteTiming::default()
+            }
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_timing_switch_and_its_dedicated_target_are_stable() {
+        assert_eq!(UPLOAD_TIMING_ENV, "HUAWEI_FIT_UPLOAD_TIMING");
+        assert_eq!(UPLOAD_TIMING_TARGET, "huawei_upload_timing");
+        assert!(timing_requested(Some("1")));
+        assert!(timing_requested(Some(" 1 ")));
+        assert!(!timing_requested(None));
+        assert!(!timing_requested(Some("0")));
+        assert!(!timing_requested(Some("true")));
     }
 
     #[test]

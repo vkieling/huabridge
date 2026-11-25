@@ -77,7 +77,7 @@ export default function SpotifyToolStatusCard({
   onCheck: () => void;
 }) {
   const rows: [string, string, YoutubeToolInfo][] = [
-    ["spotdl", "brew install spotdl", status.spotdl],
+    ["spotdl", "pipx install spotdl", status.spotdl],
     ["yt-dlp", "brew install yt-dlp", status.ytDlp],
     ["ffmpeg", "brew install ffmpeg", status.ffmpeg],
   ];

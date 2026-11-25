@@ -23,6 +23,7 @@
 //! - **Nothing personal reaches the trace.** Counts and durations only — no URL, title, id or path.
 
 pub mod demo;
+pub mod isolation;
 pub mod spotdl;
 pub mod tools;
 pub mod types;
@@ -724,7 +725,7 @@ mod unit_tests {
         assert!(
             CommandError::from(SpotifyError::ToolMissing(tools::MISSING_SPOTDL.to_owned()))
                 .to_string()
-                .contains("brew install spotdl")
+                .contains("pipx install spotdl")
         );
         assert!(
             CommandError::from(SpotifyError::NoticeRequired)
@@ -814,6 +815,41 @@ mod unit_tests {
         assert!(result.cancelled);
         assert!(result.items.iter().all(|item| !item.ok));
         assert!(!root.path().join("music-library").exists());
+    }
+
+    #[tokio::test]
+    async fn downloading_the_same_youtube_match_twice_replaces_one_library_row() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let spotify = service(root.path(), true);
+        let downloads = YoutubeDownloads::new();
+
+        let mut first = request();
+        first.items.truncate(1);
+        first.items[0].video_id = "demoTrack03".to_owned();
+        first.items[0].title = "First Spotify Title".to_owned();
+        let one = spotify
+            .download(&first, &downloads, &mut |_| {})
+            .await
+            .expect("the first demo download");
+        assert!(one.items[0].ok);
+
+        let mut second = first.clone();
+        second.items[0].title = "Second Spotify Title".to_owned();
+        let two = spotify
+            .download(&second, &downloads, &mut |_| {})
+            .await
+            .expect("the replacement download");
+        assert!(two.items[0].ok);
+
+        let summary = library::manifest::load(&spotify.library).expect("the library");
+        let rows: Vec<_> = summary
+            .tracks
+            .iter()
+            .filter(|track| track.id == "demoTrack03")
+            .collect();
+        assert_eq!(rows.len(), 1, "one YouTube id keeps one row");
+        assert_eq!(rows[0].title, "Second Spotify Title");
+        assert_eq!(rows[0].source, YoutubeSourceKind::Spotify);
     }
 
     #[tokio::test]

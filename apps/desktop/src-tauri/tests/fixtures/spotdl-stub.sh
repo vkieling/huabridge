@@ -14,6 +14,25 @@ set -eu
 
 if [ -f "$PWD/.spotdl-stub-record" ]; then
     printf '%s\n' "$@" > "$PWD/.spotdl-stub-args"
+    # Simulate spotDL's generate_initial_config(), which runs even for --version.
+    mkdir -p "$HOME/.spotdl"
+    printf '{"load_config":true}\n' > "$HOME/.spotdl/config.json"
+    {
+        printf 'HOME=%s\n' "${HOME:-<unset>}"
+        printf 'XDG_CONFIG_HOME=%s\n' "${XDG_CONFIG_HOME:-<unset>}"
+        printf 'XDG_CACHE_HOME=%s\n' "${XDG_CACHE_HOME:-<unset>}"
+        printf 'XDG_DATA_HOME=%s\n' "${XDG_DATA_HOME:-<unset>}"
+        printf 'TMPDIR=%s\n' "${TMPDIR:-<unset>}"
+        printf 'PYTHONPATH=%s\n' "${PYTHONPATH:-<unset>}"
+        printf 'PYTHONHOME=%s\n' "${PYTHONHOME:-<unset>}"
+        printf 'SPOTIPY_CLIENT_ID=%s\n' "${SPOTIPY_CLIENT_ID:-<unset>}"
+        printf 'SPOTIPY_CACHE_PATH=%s\n' "${SPOTIPY_CACHE_PATH:-<unset>}"
+        if [ -f "$HOME/.spotdl/config.json" ]; then
+            printf 'PRIVATE_CONFIG=yes\n'
+        else
+            printf 'PRIVATE_CONFIG=no\n'
+        fi
+    } > "$PWD/.spotdl-stub-env"
 fi
 
 if [ "${1:-}" = "--version" ]; then

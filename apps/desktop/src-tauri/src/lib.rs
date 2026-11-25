@@ -1105,7 +1105,7 @@ fn youtube_tool_status(state: State<'_, Arc<AppState>>) -> CommandResult<Youtube
 ///
 /// The notice names YouTube as a third party, says that downloading may be against YouTube's terms
 /// of service and that the user is responsible for having the right to the content. The backend
-/// refuses every playlist read and download until it is stored, so a UI mistake is not enough.
+/// refuses every YouTube read and download until it is stored, so a UI mistake is not enough.
 ///
 /// # Errors
 ///
@@ -1117,14 +1117,16 @@ fn youtube_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<Youtu
     Ok(youtube_for(&state)?.accept_notice()?)
 }
 
-/// Reads one public playlist with the user's own `yt-dlp`.
+/// Reads one public YouTube playlist, mix or video with the user's own `yt-dlp`.
 ///
-/// The URL is validated and never passed to the process; the runner receives the playlist id.
-/// Demo mode answers from the synthetic fixture and starts no process.
+/// The URL is validated and never passed to the process; the runner receives a canonical URL built
+/// from the validated playlist, mix or video id. Demo mode answers from the synthetic fixture and
+/// starts no process.
 ///
 /// # Errors
 ///
-/// [`CommandError::YoutubeInvalidUrl`] for a non-playlist or non-allow-listed link,
+/// [`CommandError::YoutubeInvalidUrl`] for a link that is not an allow-listed public playlist, mix
+/// or video,
 /// [`CommandError::YoutubeNoticeRequired`] before the notice,
 /// [`CommandError::YoutubeToolMissing`] when `yt-dlp` or `ffmpeg` is missing, and
 /// [`CommandError::Youtube`] for a process or parse failure.
