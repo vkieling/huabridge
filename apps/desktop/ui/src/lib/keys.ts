@@ -5,6 +5,7 @@ import type { IsoDate, MetricId, RangeKey } from "../data/types";
 export const keys = {
   devices: ["devices"] as const,
   connection: ["connection"] as const,
+  startup: ["startup-status"] as const,
   demo: ["demo-status"] as const,
   account: ["account-status"] as const,
   today: (date: IsoDate) => ["day", date] as const,

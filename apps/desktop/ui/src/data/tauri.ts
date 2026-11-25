@@ -47,6 +47,7 @@ import type {
   SpotifyDownloadResult,
   SpotifyResolveResult,
   SpotifyToolStatus,
+  StartupStatus,
   SyncProgress,
   SyncRequest,
   SyncRun,
@@ -205,6 +206,18 @@ export const tauriSource: DataSource = {
 
   onConnectionChange(listener: (snapshot: ConnectionSnapshot) => void): () => void {
     return subscribe(events.connectionChange.listen, listener);
+  },
+
+  async startupStatus(): Promise<StartupStatus> {
+    return call(commands.startupStatus());
+  },
+
+  async startupCheck(manual = false): Promise<StartupStatus> {
+    return call(commands.startupCheck(manual));
+  },
+
+  async setStartupCheck(enabled: boolean): Promise<StartupStatus> {
+    return call(commands.setStartupCheck(enabled));
   },
 
   async demoStatus(): Promise<DemoStatus> {

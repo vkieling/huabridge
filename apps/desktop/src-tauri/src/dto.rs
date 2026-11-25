@@ -49,6 +49,45 @@ pub enum PairingStatus {
     Attention,
 }
 
+/// What the one startup check found for the remembered watch.
+///
+/// This is separate from [`ConnectionPhase`] on purpose: after a successful startup check the link
+/// is closed, so the honest state is `ready`, never `connected`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupPhase {
+    /// No watch is remembered, the app is in demo mode, or the startup check is off.
+    Off,
+    /// The remembered identity and its cached screens are available.
+    Ready,
+    /// The one read-only authenticated check is in progress.
+    Checking,
+    /// The watch did not answer the Bluetooth connection.
+    Unreachable,
+    /// The remembered watch has no complete saved credential.
+    CredentialMissing,
+    /// The watch rejected the saved credential; pairing is the only repair.
+    CredentialRejected,
+    /// Another session, account or helper failure stopped the check.
+    Failed,
+}
+
+/// The startup restore setting and the result of this session's check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupStatus {
+    /// A live watch completed a pairing or authenticated read and is remembered.
+    pub known_watch: bool,
+    /// Whether the app makes the one check when it opens.
+    pub check_on_open: bool,
+    /// What is known now.
+    pub phase: StartupPhase,
+    /// One sentence for the shell and the App settings panel. No address, credential or health data.
+    pub detail: String,
+    /// When the remembered watch last accepted this Mac's credential, ISO 8601.
+    pub checked_at: Option<String>,
+}
+
 /// Note a cancelled run stores, so the persisted history and the derived status cannot drift.
 pub const CANCELLED_SYNC_NOTE: &str = "The sync was cancelled between areas.";
 

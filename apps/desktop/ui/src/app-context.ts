@@ -12,6 +12,12 @@ export interface AppActions {
    */
   syncBusy: boolean;
   /**
+   * True while the one startup authentication check owns the watch. It is read-only and closes the
+   * link, but it is still the watch's one operation, so every manual watch action waits. Optional
+   * because a screen's isolated test provider predates the startup check; the shell always sets it.
+   */
+  startupBusy?: boolean;
+  /**
    * True while the app's music queue is uploading or has confirmed items waiting.
    *
    * The watch accepts one operation at a time, so a sync control must be disabled while this is set
@@ -41,6 +47,7 @@ export const DEFAULT_SYNC_AREAS: AreaId[] = [...STANDARD_SYNC_AREAS];
 export const AppActionsContext = createContext<AppActions>({
   openSync: () => {},
   syncBusy: false,
+  startupBusy: false,
   uploadBusy: false,
   manageBusy: false,
 });

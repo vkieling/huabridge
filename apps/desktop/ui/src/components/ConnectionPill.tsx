@@ -8,12 +8,12 @@
  * that keeps changing.
  */
 
-import type { ConnectionSnapshot } from "../data/types";
+import type { ConnectionSnapshot, StartupStatus } from "../data/types";
 import {
   connectionLinkDetail,
   connectionStatusDetail,
-  connectionStatusLabel,
 } from "../lib/connection";
+import { linkLabel, startupLinkDetail } from "../lib/startup";
 import type { SyncStatusView } from "../lib/sync-status";
 import { IconRefresh } from "./icons";
 
@@ -21,19 +21,23 @@ export function ConnectionPill({
   link,
   now,
   sync,
+  startup,
 }: {
   link: ConnectionSnapshot | null | undefined;
   /** The shell's one clock reading for relative link and sync words. */
   now: string;
   sync: SyncStatusView;
+  /** The remembered watch's startup state, when the shell has read it. */
+  startup?: StartupStatus | null;
 }) {
-  const label = connectionStatusLabel(link);
-  const linkDetail = connectionLinkDetail(link);
+  const label = linkLabel(link, startup);
+  const linkDetail = startupLinkDetail(link, startup) ?? connectionLinkDetail(link);
   // No watch means no sync belonged to this pill. Saved history is already part of the link
   // tooltip, so the sync span carries no second tooltip in that case.
   const showSync = Boolean(link?.deviceId) && sync.source !== "none";
   const showSyncTooltip = showSync && sync.source !== "history";
-  const title = showSyncTooltip ? linkDetail : connectionStatusDetail(link, now);
+  const startupDetail = startupLinkDetail(link, startup);
+  const title = showSyncTooltip ? linkDetail : (startupDetail ?? connectionStatusDetail(link, now));
 
   return (
     <span className="connection-pill" title={title}>

@@ -12,8 +12,15 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 
 import { AppActionsContext } from "../app-context";
 import type { AppActions } from "../app-context";
-import { dataSource, errorMessage } from "../data";
-import type { AreaId, ConnectionSnapshot, SyncProgress, SyncRequest, SyncRun } from "../data/types";
+import { dataSource, errorMessage, usingMockSource } from "../data";
+import type {
+  AreaId,
+  ConnectionSnapshot,
+  StartupStatus,
+  SyncProgress,
+  SyncRequest,
+  SyncRun,
+} from "../data/types";
 import { keys } from "../lib/keys";
 import {
   musicManageBusy,
@@ -26,6 +33,7 @@ import {
   useMusicQueue,
 } from "../lib/music-queue";
 import { refreshAfterWatchRead } from "../lib/refresh";
+import { startupNotice } from "../lib/startup";
 import { allAreasSettled, cancelControl, canCancelSync, syncAccepted } from "../lib/sync-cancel";
 import {
   beginSyncRun,
@@ -57,6 +65,7 @@ import {
   IconWorkouts,
 } from "./icons";
 import { ConnectionPill } from "./ConnectionPill";
+import { StartupNotice } from "./StartupNotice";
 import { SyncDialog } from "./SyncDialog";
 import { SyncControl } from "./SyncMenu";
 import { Pill } from "./ui";
@@ -188,11 +197,22 @@ export default function AppShell() {
     queryKey: keys.connection,
     queryFn: () => dataSource.connection(),
   });
+  const startup = useQuery({
+    queryKey: keys.startup,
+    queryFn: () => dataSource.startupStatus(),
+  });
   const demo = useQuery({
     queryKey: keys.demo,
     queryFn: () => dataSource.demoStatus(),
   });
   const demoOn = demo.data?.enabled === true;
+  // The one startup check owns the watch until it closes. It never interrupts a manual operation,
+  // and the backend refuses a manual operation until its own slot is free. The automatic phase is
+  // carried by the status query; `retryBusy` covers the explicit recovery button before the
+  // backend's checking phase reaches the same query.
+  const [retryBusy, setRetryBusy] = useState(false);
+  const startupBusy = startup.data?.phase === "checking" || retryBusy;
+  const startupStartedRef = useRef(false);
 
   // The queue is app-wide (lib/music-queue.ts), so its busy state survives leaving Music. The shell
   // is the only subscriber that always exists; it uses it to refuse and disable a second operation.
@@ -237,6 +257,67 @@ export default function AppShell() {
   );
 
   const link = connection.data;
+  // The backend emits each link transition. Writing it into the query keeps the pill honest while
+  // a startup check runs, instead of waiting for the next screen refresh.
+  useEffect(
+    () =>
+      dataSource.onConnectionChange((snapshot) => {
+        queryClient.setQueryData(keys.connection, snapshot);
+      }),
+    [queryClient],
+  );
+
+  // One automatic check per app session, only for a remembered watch whose saved credential is
+  // still accepted. Demo and the browser mock never open a Bluetooth check.
+  useEffect(() => {
+    if (startupStartedRef.current || usingMockSource) return;
+    if (syncBusy || uploadBusy || manageBusy) return;
+    const status = startup.data;
+    if (!status?.knownWatch || !status.checkOnOpen || status.phase !== "ready") return;
+    if (!link?.deviceId || link.phase !== "disconnected" || link.pairing !== "paired") return;
+    startupStartedRef.current = true;
+    queryClient.setQueryData<StartupStatus>(keys.startup, {
+      ...status,
+      phase: "checking",
+      detail:
+        "Checking the saved watch over one read-only connection. Cached screens stay available.",
+    });
+    void dataSource
+      .startupCheck(false)
+      .then((next) => queryClient.setQueryData(keys.startup, next))
+      .catch(() => {
+        // A refused check leaves the restored status in place. The recovery controls read the
+        // backend status on the next refresh instead of inventing a failure.
+        void queryClient.invalidateQueries({ queryKey: keys.startup });
+      })
+      .finally(() => {
+        void queryClient.invalidateQueries({ queryKey: keys.connection });
+      });
+  }, [link, manageBusy, queryClient, startup.data, syncBusy, uploadBusy]);
+
+  async function retryStartupCheck() {
+    if (startupBusy) return;
+    setRetryBusy(true);
+    const status = startup.data;
+    if (status) {
+      queryClient.setQueryData<StartupStatus>(keys.startup, {
+        ...status,
+        phase: "checking",
+        detail:
+          "Checking the saved watch over one read-only connection. Cached screens stay available.",
+      });
+    }
+    try {
+      const next = await dataSource.startupCheck(true);
+      queryClient.setQueryData(keys.startup, next);
+    } catch {
+      void queryClient.invalidateQueries({ queryKey: keys.startup });
+    } finally {
+      setRetryBusy(false);
+      void queryClient.invalidateQueries({ queryKey: keys.connection });
+    }
+  }
+
   const now = dataSource.now();
   const uploadScope = musicUploadScope(link?.deviceId, demoOn);
   // A queued upload belongs to the watch it was confirmed for. If the selection changes before it
@@ -314,25 +395,31 @@ export default function AppShell() {
   const shellStatus = manageStatus ?? shellSyncStatus;
   // One reason for both halves of the split control; the upload and delete sentences match the
   // words the old single button used.
-  const syncDisabledReason = manageBusy
-    ? "A music delete is running; wait for it to finish before syncing"
-    : uploadBusy
-      ? "A music upload is running; wait for it to finish before syncing"
-      : syncBusy
-        ? "Syncing the watch"
-        : null;
+  const syncDisabledReason = startupBusy
+    ? "Checking the saved watch; wait for the one startup check to finish"
+    : manageBusy
+      ? "A music delete is running; wait for it to finish before syncing"
+      : uploadBusy
+        ? "A music upload is running; wait for it to finish before syncing"
+        : syncBusy
+          ? "Syncing the watch"
+          : null;
   const syncBusyLabel = syncBusy
     ? "Syncing"
-    : uploadBusy
-      ? "Uploading"
-      : manageBusy
-        ? "Deleting"
-        : null;
+    : startupBusy
+      ? "Checking"
+      : uploadBusy
+        ? "Uploading"
+        : manageBusy
+          ? "Deleting"
+          : null;
 
   async function startSync(areas: AreaId[]) {
     // The backend also refuses a second operation; this keeps the button and direct callers from
-    // even trying while a confirmed music upload or a delete owns the watch.
-    if (musicQueue.isBusy() || musicManageBusy()) return;
+    // even trying while the startup check, a confirmed music upload or a delete owns the watch.
+    if (startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
+    // A manual run is a newer, explicit wish: it supersedes the one startup check for this session.
+    startupStartedRef.current = true;
     // Claimed before the first `await`, so a second click in the same tick cannot also start.
     if (!claimSyncStart(syncRef)) return;
     try {
@@ -428,18 +515,23 @@ export default function AppShell() {
 
   const actions = useMemo<AppActions>(
     () => ({
-      syncBusy,
+      // Screens use `syncBusy` to disable watch controls. The startup check owns the same slot, so
+      // it joins that flag; the sync dialog keeps the separate `syncBusy` above.
+      syncBusy: syncBusy || startupBusy,
+      startupBusy,
       uploadBusy,
       manageBusy,
       openSync: (areas?: AreaId[]) => {
-        if (syncRef.current || musicQueue.isBusy() || musicManageBusy()) return;
+        if (syncRef.current || startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
         // A screen's explicit list wins; only a sync started without areas uses the saved choice.
         void startSync(resolveSyncAreas(areas, syncAreas));
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [syncBusy, uploadBusy, manageBusy, link?.deviceId, demoOn, navigate, syncAreas],
+    [syncBusy, startupBusy, uploadBusy, manageBusy, link?.deviceId, demoOn, navigate, syncAreas],
   );
+
+  const restoreNotice = startupNotice(startup.data, Boolean(link?.deviceId));
 
   const nav = (
     <nav className="nav" aria-label="Screens">
@@ -486,7 +578,7 @@ export default function AppShell() {
                 <Pill tone="accent">Demo data</Pill>
               </Link>
             ) : null}
-            <WatchIdentity link={link} now={now} sync={shellStatus} />
+            <WatchIdentity link={link} now={now} sync={shellStatus} startup={startup.data} />
           </div>
         </aside>
 
@@ -503,7 +595,7 @@ export default function AppShell() {
             <span className="topbar-title">{screenTitle}</span>
             <span className="topbar-spacer" />
             <div className="topbar-group">
-              <ConnectionPill link={link} now={now} sync={shellStatus} />
+              <ConnectionPill link={link} now={now} sync={shellStatus} startup={startup.data} />
               <button
                 type="button"
                 className="icon-button"
@@ -514,7 +606,7 @@ export default function AppShell() {
               </button>
               <SyncControl
                 areas={syncAreas}
-                disabled={syncBusy || uploadBusy || manageBusy}
+                disabled={syncBusy || startupBusy || uploadBusy || manageBusy}
                 disabledReason={syncDisabledReason}
                 busyLabel={syncBusyLabel}
                 onSync={(areas) => void startSync(areas)}
@@ -526,6 +618,14 @@ export default function AppShell() {
           <main className="sheet" id="main" tabIndex={-1}>
             <div className="sheet-scroll">
               <div className="page">
+                {restoreNotice ? (
+                  <StartupNotice
+                    startup={startup.data}
+                    hasWatch={Boolean(link?.deviceId)}
+                    onRetry={() => void retryStartupCheck()}
+                    retrying={startupBusy}
+                  />
+                ) : null}
                 <Outlet />
               </div>
             </div>
@@ -555,7 +655,7 @@ export default function AppShell() {
               </Dialog.Close>
             </div>
             <div className="sheet">{nav}</div>
-            <WatchIdentity link={link} now={now} sync={shellStatus} />
+            <WatchIdentity link={link} now={now} sync={shellStatus} startup={startup.data} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

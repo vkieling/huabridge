@@ -21,6 +21,7 @@ pub mod pair;
 pub mod persist;
 pub mod providers;
 pub mod queries;
+pub mod startup;
 pub mod state;
 pub mod sync;
 pub mod time;
@@ -43,8 +44,8 @@ use dto::{
     AccountStatus, AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayMetric, DaySummary,
     DemoStatus, DeviceInfo, DeviceSummary, MusicDeleteResult, MusicLibrary, MusicUploadProgress,
     MusicUploadResult, PairOutcome, PairProgress, PairingStatus, ProviderDownloadProgress,
-    SleepNight, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent, WorkoutDetailPayload,
-    WorkoutSummary,
+    SleepNight, StartupStatus, SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent,
+    WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
@@ -175,6 +176,49 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
 #[specta::specta]
 fn connection(state: State<'_, Arc<AppState>>) -> ConnectionSnapshot {
     state.connection()
+}
+
+/// The remembered live watch, its startup setting and this session's check result.
+#[tauri::command]
+#[specta::specta]
+fn startup_status(state: State<'_, Arc<AppState>>) -> StartupStatus {
+    state.startup_status()
+}
+
+/// Runs the one read-only authenticated check for the remembered watch.
+///
+/// `manual` is an explicit recovery action from the UI: it runs even when the automatic setting is
+/// off. The command never pairs, reads an area, keeps the link open or retries, and returns the
+/// status the shell should show afterwards.
+///
+/// # Errors
+///
+/// Only when the resulting status cannot be read back; expected transport and credential failures
+/// are reported in the returned status.
+#[tauri::command]
+#[specta::specta]
+async fn startup_check(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    manual: bool,
+) -> CommandResult<StartupStatus> {
+    let state = shared(&state);
+    let observer: Arc<dyn SyncObserver> = Arc::new(AppObserver { app });
+    startup::check_saved_watch(state, observer, manual).await
+}
+
+/// Turns the automatic startup check on or off.
+///
+/// # Errors
+///
+/// [`CommandError::Store`] when the setting file cannot be written.
+#[tauri::command]
+#[specta::specta]
+fn set_startup_check(
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> CommandResult<StartupStatus> {
+    state.set_startup_check_enabled(enabled)
 }
 
 /// Demo-mode status.
@@ -1670,6 +1714,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             ping,
             list_devices,
             connection,
+            startup_status,
+            startup_check,
+            set_startup_check,
             demo_status,
             account_status,
             set_account_id,

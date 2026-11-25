@@ -57,6 +57,9 @@ pub async fn pair(
     if !confirmed {
         return Err(CommandError::ConfirmationRequired);
     }
+    // Pairing opens the watch's one link, so it obeys the same slot as a sync, an upload, a delete
+    // or the one startup check. The lease releases it on every return path below.
+    let _operation = state.begin_pair()?;
 
     let identity = state.identity_for(&device_id);
     let persistable = identity.persistable();
