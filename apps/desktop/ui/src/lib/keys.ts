@@ -44,6 +44,10 @@ export const keys = {
     ["provider", provider, "list", list] as const,
   providerEpisodes: (provider: string, podcastId: string) =>
     ["provider", provider, "episodes", podcastId] as const,
+  providerPlaylists: (provider: string) =>
+    ["provider", provider, "playlists"] as const,
+  providerPlaylistEpisodes: (provider: string, playlistId: string) =>
+    ["provider", provider, "playlist-episodes", playlistId] as const,
   /**
    * The YouTube source namespace: tool state, the one resolved playlist and the app-local library.
    * A watch read can change the library's `onWatch`, so only that key stays in the default refresh

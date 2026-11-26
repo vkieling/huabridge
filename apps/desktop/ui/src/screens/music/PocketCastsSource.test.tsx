@@ -67,6 +67,7 @@ function item(overrides: Partial<ProviderItem>): ProviderItem {
     format: "mp3",
     publishedAt: "2026-11-21T09:00:00Z",
     imageUrl: null,
+    podcastId: null,
     ...overrides,
   };
 }
@@ -176,6 +177,19 @@ describe("Pocket Casts lists", () => {
       client.setQueryData(keys.providerList("pocket-casts", "up-next"), []);
     });
     expect(markup).toContain("The Up Next queue is empty.");
+  });
+
+  it("keeps the checkbox and cover centred on the title and subtitle pair", () => {
+    const markup = render(SIGNED_IN, (client) => {
+      client.setQueryData(keys.providerList("pocket-casts", "up-next"), [
+        item({ imageUrl: COVER }),
+      ]);
+    });
+    expect(markup).toContain('class="pc-select-row"');
+    expect(markup).toContain('class="pc-select-text"');
+    expect(markup).toContain('class="pc-select-extra"');
+    expect(markup).toContain('class="row-check"');
+    expect(markup).not.toContain("align-items:flex-start");
   });
 
   it("labels demo mode as synthetic and network-free", () => {

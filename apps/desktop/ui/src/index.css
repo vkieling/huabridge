@@ -1753,6 +1753,57 @@ select.input {
   cursor: pointer;
 }
 
+/* Pocket Casts episode rows: the checkbox and the cover centre on the title + subtitle pair,
+   while the format/estimate line and fit reasons below never shift them. */
+.pc-select-row {
+  display: grid;
+  flex: 1;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.pc-select-row > .row-check,
+.pc-select-row > .row-thumb {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.pc-select-row > .pc-select-text {
+  display: grid;
+  grid-column: 3;
+  grid-row: 1 / span 3;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+
+.pc-select-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Podcast rows have no checkbox; the 40 px cover centres on title + author. */
+.pc-podcast-row {
+  display: grid;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.pc-podcast-row > .row-thumb {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
 .music-selection-bar {
   align-items: center;
   gap: 12px;

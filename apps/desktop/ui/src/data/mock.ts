@@ -50,8 +50,10 @@ import type {
   MusicUploadRequest,
   PairOutcome,
   PairProgress,
+  ProviderArchiveItem,
   ProviderDownloadProgress,
   ProviderItem,
+  ProviderPlaylist,
   ProviderStatus,
   ProviderUploadRequest,
   RangeKey,
@@ -864,6 +866,7 @@ const PROVIDER_PODCASTS: ProviderItem[] = [
     sizeBytes: null,
     format: null,
     publishedAt: null,
+    podcastId: null,
     imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
@@ -875,6 +878,7 @@ const PROVIDER_PODCASTS: ProviderItem[] = [
     sizeBytes: null,
     format: null,
     publishedAt: null,
+    podcastId: null,
     imageUrl: mockCover("DH", "#8a5a3d"),
   },
 ];
@@ -889,6 +893,7 @@ const PROVIDER_UP_NEXT: ProviderItem[] = [
     sizeBytes: 780_000,
     format: "mp3",
     publishedAt: "2026-11-21T09:00:00Z",
+    podcastId: "11111111-1111-4111-8111-111111111111",
     imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
@@ -900,6 +905,7 @@ const PROVIDER_UP_NEXT: ProviderItem[] = [
     sizeBytes: 2_100_000,
     format: "mp3",
     publishedAt: "2026-11-20T09:00:00Z",
+    podcastId: "11111111-1111-4111-8111-111111111111",
     imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
@@ -911,6 +917,7 @@ const PROVIDER_UP_NEXT: ProviderItem[] = [
     sizeBytes: 1_540_000,
     format: "m4a",
     publishedAt: "2026-11-19T09:00:00Z",
+    podcastId: "22222222-2222-4222-8222-222222222222",
     imageUrl: mockCover("DH", "#8a5a3d"),
   },
 ];
@@ -925,6 +932,7 @@ const PROVIDER_NEW_RELEASES: ProviderItem[] = [
     sizeBytes: 3_200_000,
     format: "mp3",
     publishedAt: "2026-11-22T09:00:00Z",
+    podcastId: "11111111-1111-4111-8111-111111111111",
     imageUrl: mockCover("SS", "#3d6b8a"),
   },
   {
@@ -936,6 +944,7 @@ const PROVIDER_NEW_RELEASES: ProviderItem[] = [
     sizeBytes: 2_600_000,
     format: "aac",
     publishedAt: "2026-11-22T08:00:00Z",
+    podcastId: "22222222-2222-4222-8222-222222222222",
     imageUrl: mockCover("DH", "#8a5a3d"),
   },
 ];
@@ -950,6 +959,40 @@ const PROVIDER_EPISODES: Record<string, ProviderItem[]> = {
     (item) => item.artist === "Demo Harbour",
   ).concat(PROVIDER_NEW_RELEASES.filter((item) => item.artist === "Demo Harbour")),
 };
+
+/** The demo manual playlist. */
+const PROVIDER_PLAYLIST_MANUAL = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
+/** The demo smart playlist. */
+const PROVIDER_PLAYLIST_SMART = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2";
+
+const PROVIDER_PLAYLISTS: ProviderPlaylist[] = [
+  {
+    id: PROVIDER_PLAYLIST_MANUAL,
+    title: "Demo commute",
+    kind: "manual",
+    episodeCount: 2,
+    ignoredRules: false,
+  },
+  {
+    id: PROVIDER_PLAYLIST_SMART,
+    title: "Short unplayed episodes",
+    kind: "smart",
+    episodeCount: null,
+    ignoredRules: true,
+  },
+];
+
+const PROVIDER_PLAYLIST_EPISODES: Record<string, ProviderItem[]> = {
+  [PROVIDER_PLAYLIST_MANUAL]: [PROVIDER_UP_NEXT[0], PROVIDER_UP_NEXT[2]],
+  [PROVIDER_PLAYLIST_SMART]: [PROVIDER_UP_NEXT[1], PROVIDER_NEW_RELEASES[1]],
+};
+
+/** Archived ids the demo account has hidden until Undo restores them. */
+const mockArchivedEpisodes = new Set<string>();
+
+function withoutArchived(items: ProviderItem[]): ProviderItem[] {
+  return items.filter((item) => !mockArchivedEpisodes.has(item.id));
+}
 
 /** The mock's mutable copy, so `?mock=normal` demonstrates a delete like the app does. */
 let mockMusic: MusicLibrary = {
@@ -2818,21 +2861,47 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The Pocket Casts episodes");
     if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
-    return emptyIfAsked() ? [] : (PROVIDER_EPISODES[podcastId] ?? []);
+    return emptyIfAsked() ? [] : withoutArchived(PROVIDER_EPISODES[podcastId] ?? []);
   },
 
   async providerNewReleases() {
     await latency();
     failIfAsked("The Pocket Casts new releases");
     if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
-    return emptyIfAsked() ? [] : PROVIDER_NEW_RELEASES;
+    return emptyIfAsked() ? [] : withoutArchived(PROVIDER_NEW_RELEASES);
   },
 
   async providerUpNext() {
     await latency();
     failIfAsked("The Pocket Casts Up Next");
     if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
-    return emptyIfAsked() ? [] : PROVIDER_UP_NEXT;
+    return emptyIfAsked() ? [] : withoutArchived(PROVIDER_UP_NEXT);
+  },
+
+  async providerPlaylists() {
+    await latency();
+    failIfAsked("The Pocket Casts playlists");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    return emptyIfAsked() ? [] : PROVIDER_PLAYLISTS;
+  },
+
+  async providerPlaylistEpisodes(_provider, playlistId) {
+    await latency();
+    failIfAsked("The Pocket Casts playlist episodes");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    return emptyIfAsked()
+      ? []
+      : withoutArchived(PROVIDER_PLAYLIST_EPISODES[playlistId] ?? []);
+  },
+
+  async providerArchiveEpisodes(_provider, items: ProviderArchiveItem[], archive: boolean) {
+    await latency();
+    failIfAsked("The Pocket Casts archive");
+    if (!providerSignedIn) throw new MockDataError("Sign in to Pocket Casts again.");
+    for (const item of items) {
+      if (archive) mockArchivedEpisodes.add(item.id);
+      else mockArchivedEpisodes.delete(item.id);
+    }
   },
 
   async uploadProviderEpisode(

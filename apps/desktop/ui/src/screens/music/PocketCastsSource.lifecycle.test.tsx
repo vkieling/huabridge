@@ -19,6 +19,7 @@ import type {
   MusicLibrary,
   MusicUploadResult,
   ProviderItem,
+  ProviderPlaylist,
   ProviderStatus,
   ProviderUploadRequest,
 } from "../../data/types";
@@ -66,6 +67,7 @@ function item(overrides: Partial<ProviderItem>): ProviderItem {
     format: "mp3",
     publishedAt: "2026-11-21T09:00:00Z",
     imageUrl: null,
+    podcastId: PODCAST_ID,
     ...overrides,
   };
 }
@@ -95,7 +97,25 @@ const PODCAST = item({
   sizeBytes: null,
   format: null,
   publishedAt: null,
+  podcastId: null,
 });
+
+const PLAYLISTS: ProviderPlaylist[] = [
+  {
+    id: "playlist-manual",
+    title: "Demo commute",
+    kind: "manual",
+    episodeCount: 2,
+    ignoredRules: false,
+  },
+  {
+    id: "playlist-smart",
+    title: "Short unplayed episodes",
+    kind: "smart",
+    episodeCount: null,
+    ignoredRules: true,
+  },
+];
 
 const UPLOAD_RESULT: MusicUploadResult = {
   fileName: "Example Show - Episode A.mp3",
@@ -163,6 +183,9 @@ let upNext: ReturnType<typeof vi.spyOn>;
 let newReleases: ReturnType<typeof vi.spyOn>;
 let subscriptions: ReturnType<typeof vi.spyOn>;
 let podcastEpisodes: ReturnType<typeof vi.spyOn>;
+let playlists: ReturnType<typeof vi.spyOn>;
+let playlistEpisodes: ReturnType<typeof vi.spyOn>;
+let archiveEpisodes: ReturnType<typeof vi.spyOn>;
 let providerStatus: ReturnType<typeof vi.spyOn>;
 let signOut: ReturnType<typeof vi.spyOn>;
 
@@ -173,6 +196,13 @@ beforeEach(() => {
   podcastEpisodes = vi
     .spyOn(dataSource, "providerPodcastEpisodes")
     .mockResolvedValue([SHOW_EPISODE]);
+  playlists = vi.spyOn(dataSource, "providerPlaylists").mockResolvedValue(PLAYLISTS);
+  playlistEpisodes = vi
+    .spyOn(dataSource, "providerPlaylistEpisodes")
+    .mockResolvedValue([EPISODE_B]);
+  archiveEpisodes = vi
+    .spyOn(dataSource, "providerArchiveEpisodes")
+    .mockResolvedValue(undefined);
   providerStatus = vi.spyOn(dataSource, "providerStatus").mockResolvedValue(SIGNED_IN);
   signOut = vi.spyOn(dataSource, "providerSignOut").mockResolvedValue(SIGNED_OUT);
 });
@@ -473,5 +503,105 @@ describe("Pocket Casts tab lifecycle", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(enqueue).not.toHaveBeenCalled();
     expect((screen.getByLabelText("Select Episode A") as HTMLInputElement).checked).toBe(true);
+  });
+});
+
+describe("Pocket Casts playlists and archive", () => {
+  it("lists manual and smart playlists and opens one playlist's episodes", async () => {
+    const client = makeClient();
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+    expect(playlists).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Playlists" }));
+    expect(await screen.findByText("Demo commute")).toBeTruthy();
+    expect(screen.getByText("Manual")).toBeTruthy();
+    expect(screen.getByText("Smart")).toBeTruthy();
+    expect(screen.getByText("2 episodes")).toBeTruthy();
+    expect(screen.getByText(/Download rules are ignored/)).toBeTruthy();
+    expect(playlists).toHaveBeenCalledTimes(1);
+    expect(playlistEpisodes).not.toHaveBeenCalled();
+
+    const manualRow = screen.getByText("Demo commute").closest("li");
+    expect(manualRow).toBeTruthy();
+    fireEvent.click(within(manualRow as HTMLElement).getByRole("button", { name: "Episodes" }));
+
+    expect(await screen.findByText("Episode B")).toBeTruthy();
+    expect(playlistEpisodes).toHaveBeenCalledWith("pocket-casts", "playlist-manual");
+    expect(playlists).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "All playlists" }));
+    expect(await screen.findByText("Demo commute")).toBeTruthy();
+    expect(screen.getByText("Short unplayed episodes")).toBeTruthy();
+  });
+
+  it("archives one row after the dialog and restores it with Undo", async () => {
+    const client = makeClient();
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Archive Episode A" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        "Archive 1 episode in Pocket Casts? They leave Up Next and smart playlists.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive 1 episode" }));
+
+    await waitFor(() =>
+      expect(archiveEpisodes).toHaveBeenCalledWith(
+        "pocket-casts",
+        [{ id: "episode-a", podcastId: PODCAST_ID }],
+        true,
+      ),
+    );
+    expect(await screen.findByText(/Archived 1 episode in Pocket Casts/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(archiveEpisodes).toHaveBeenLastCalledWith(
+        "pocket-casts",
+        [{ id: "episode-a", podcastId: PODCAST_ID }],
+        false,
+      ),
+    );
+  });
+
+  it("archives the checked batch and disables the actions while busy", async () => {
+    const client = makeClient();
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Select Episode A"));
+    fireEvent.click(screen.getByRole("button", { name: "Archive selected" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive 1 episode" }));
+    await waitFor(() =>
+      expect(archiveEpisodes).toHaveBeenCalledWith(
+        "pocket-casts",
+        [{ id: "episode-a", podcastId: PODCAST_ID }],
+        true,
+      ),
+    );
+
+    cleanup();
+    render(panel(client, true, { syncBusy: true }));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+    const archive = screen.getByRole("button", {
+      name: "Archive Episode A",
+    }) as HTMLButtonElement;
+    expect(archive.disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Archive selected" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("shows a row action only when the episode names its podcast", async () => {
+    upNext.mockResolvedValue([{ ...EPISODE_A, podcastId: null }]);
+    const client = makeClient();
+    render(panel(client, true));
+    expect(await screen.findByText("Episode A")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Archive Episode A" })).toBeNull();
   });
 });

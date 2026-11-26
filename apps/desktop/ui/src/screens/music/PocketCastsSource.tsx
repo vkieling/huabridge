@@ -23,7 +23,8 @@ import { useSearchParams } from "react-router-dom";
 import { ErrorBlock, LoadingBlock, LoadingRows, Panel, Pill, Segmented } from "../../components/ui";
 import { dataSource, errorMessage, usingMockSource } from "../../data";
 import { formatBytes, formatDate, formatDuration, formatInt } from "../../data/format";
-import type { ProviderItem } from "../../data/types";import { keys } from "../../lib/keys";
+import type { ProviderArchiveItem, ProviderItem, ProviderPlaylist } from "../../data/types";
+import { keys } from "../../lib/keys";
 import { MUSIC_NOT_READ, MUSIC_UNSUPPORTED } from "../../lib/music";
 import {
   checkTrackFit,
@@ -33,6 +34,7 @@ import {
 } from "../../lib/music-sources";
 import type { TransferJob } from "../../lib/transfer-queue";
 import type { MusicSourceProps, UploadProviderEpisodeFn } from "./sources";
+import ArchiveDialog from "./ArchiveDialog";
 import UploadDialog from "./UploadDialog";
 import type { PendingUpload } from "./UploadDialog";
 import { RowThumbnail } from "./RowThumbnail";
@@ -42,6 +44,7 @@ const LIST_OPTIONS = [
   { value: "up-next" as const, label: "Up Next" },
   { value: "new-releases" as const, label: "New releases" },
   { value: "podcasts" as const, label: "Podcasts" },
+  { value: "playlists" as const, label: "Playlists" },
 ];
 
 /**
@@ -341,7 +344,7 @@ function SignInPanel({
   );
 }
 
-type ListView = "up-next" | "new-releases" | "podcasts";
+type ListView = "up-next" | "new-releases" | "podcasts" | "playlists";
 
 function ProviderBrowser({
   active,
@@ -368,14 +371,20 @@ function ProviderBrowser({
   onSignOut: () => void;
   onExpired: () => Promise<void>;
 }) {
+  const queryClient = useQueryClient();
   const [search] = useSearchParams();
   const screenshotConfirm = usingMockSource && search.get("provider") === "confirm";
   const [view, setView] = useState<ListView>("up-next");
   const [podcastId, setPodcastId] = useState<string | null>(null);
+  const [playlistId, setPlaylistId] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<{ signature: string } | null>(null);
   const [prunedVersion, setPrunedVersion] = useState<string | null>(null);
   const [screenshotDismissed, setScreenshotDismissed] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<ProviderArchiveItem[] | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveFailure, setArchiveFailure] = useState<string | null>(null);
+  const [archivedNotice, setArchivedNotice] = useState<ProviderArchiveItem[] | null>(null);
 
   // Only the list the tab currently shows is enabled. A hidden panel keeps its mounted state,
   // query cache, selection and scroll position, but starts no request and polls nothing. The
@@ -409,17 +418,37 @@ function ProviderBrowser({
     staleTime: POCKET_CASTS_LIST_STALE_MS,
     refetchOnWindowFocus: false,
   });
+  const playlists = useQuery({
+    queryKey: keys.providerPlaylists(PROVIDER),
+    queryFn: () => dataSource.providerPlaylists(PROVIDER),
+    enabled: active && view === "playlists" && playlistId === null,
+    staleTime: POCKET_CASTS_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
+  });
+  const playlistEpisodes = useQuery({
+    queryKey: keys.providerPlaylistEpisodes(PROVIDER, playlistId ?? ""),
+    queryFn: () => dataSource.providerPlaylistEpisodes(PROVIDER, playlistId ?? ""),
+    enabled: active && view === "playlists" && playlistId !== null,
+    staleTime: POCKET_CASTS_LIST_STALE_MS,
+    refetchOnWindowFocus: false,
+  });
 
   const list =
-    view === "podcasts"
-      ? podcastId === null
-        ? podcasts
-        : episodes
-      : view === "up-next"
-        ? upNext
-        : newReleases;
-  const listData = list.data;
-  const items = listData ?? [];
+    view === "playlists"
+      ? playlistId === null
+        ? playlists
+        : playlistEpisodes
+      : view === "podcasts"
+        ? podcastId === null
+          ? podcasts
+          : episodes
+        : view === "up-next"
+          ? upNext
+          : newReleases;
+  const listData = list.data as ProviderItem[] | ProviderPlaylist[] | undefined;
+  const playlistList = view === "playlists" && playlistId === null;
+  const items = playlistList ? [] : ((listData ?? []) as ProviderItem[]);
+  const playlistsData = playlistList ? ((listData ?? []) as ProviderPlaylist[]) : [];
   const hasData = listData !== undefined;
   const listError = list.isError ? errorMessage(list.error) : null;
   const expired = listError?.includes("Sign in to Pocket Casts again.") === true;
@@ -428,7 +457,7 @@ function ProviderBrowser({
   // episode that disappears and later reappears is not silently checked again. A failed refresh
   // leaves React Query's old data in place, so this runs only for a success (`isSuccess` is false
   // on a refetch error) and the old selection survives a transient failure.
-  const listVersion = `${view}:${podcastId ?? ""}:${list.dataUpdatedAt}`;
+  const listVersion = `${view}:${podcastId ?? ""}:${playlistId ?? ""}:${list.dataUpdatedAt}`;
   if (list.isSuccess && listVersion !== prunedVersion) {
     setPrunedVersion(listVersion);
     const present = new Set(items.map((item) => item.id));
@@ -441,6 +470,7 @@ function ProviderBrowser({
   function changeView(next: ListView) {
     setView(next);
     setPodcastId(null);
+    setPlaylistId(null);
     setSelected([]);
     setConfirm(null);
     setScreenshotDismissed(true);
@@ -448,6 +478,13 @@ function ProviderBrowser({
 
   function openPodcast(id: string) {
     setPodcastId(id);
+    setSelected([]);
+    setConfirm(null);
+    setScreenshotDismissed(true);
+  }
+
+  function openPlaylist(id: string) {
+    setPlaylistId(id);
     setSelected([]);
     setConfirm(null);
     setScreenshotDismissed(true);
@@ -541,6 +578,35 @@ function ProviderBrowser({
     setConfirm({ signature: batchSignature });
   }
 
+  // Archives need the podcast UUID on every row. Rows from the public feed carry it; a row without
+  // one is left out and the archive selection is refused rather than guessed.
+  const archiveSelection: ProviderArchiveItem[] = checked.flatMap((item) =>
+    item.podcastId ? [{ id: item.id, podcastId: item.podcastId }] : [],
+  );
+  const canArchiveSelection =
+    active &&
+    !syncBusy &&
+    !archiveBusy &&
+    checked.length > 0 &&
+    archiveSelection.length === checked.length;
+
+  async function runArchive(target: ProviderArchiveItem[], archive: boolean) {
+    setArchiveBusy(true);
+    setArchiveFailure(null);
+    try {
+      await dataSource.providerArchiveEpisodes(PROVIDER, target, archive);
+      setArchiveTarget(null);
+      setSelected([]);
+      if (archive) setArchivedNotice(target);
+      else setArchivedNotice(null);
+      void queryClient.invalidateQueries({ queryKey: [keys.providers[0], PROVIDER] });
+    } catch (error) {
+      setArchiveFailure(errorMessage(error));
+    } finally {
+      setArchiveBusy(false);
+    }
+  }
+
   return (
     <Panel
       title="Pocket Casts"
@@ -590,6 +656,20 @@ function ProviderBrowser({
                 All podcasts
               </button>
             ) : null}
+            {view === "playlists" && playlistId !== null ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setPlaylistId(null);
+                  setSelected([]);
+                  setConfirm(null);
+                  setScreenshotDismissed(true);
+                }}
+              >
+                All playlists
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn btn-sm"
@@ -636,7 +716,7 @@ function ProviderBrowser({
             <ul className="stack-sm queue-confirm-list">
               {items.map((podcast) => (
                 <li key={podcast.id} className="spread">
-                  <div className="inline" style={{ alignItems: "flex-start" }}>
+                  <div className="pc-podcast-row">
                     <RowThumbnail src={podcast.imageUrl} source="pocket-casts" />
                     <div>
                       <div className="list-title">{podcast.title}</div>
@@ -656,26 +736,66 @@ function ProviderBrowser({
           )
         ) : null}
 
-        {hasData && !expired && (view !== "podcasts" || podcastId !== null) ? (
+        {hasData && !expired && view === "playlists" && playlistId === null ? (
+          playlistsData.length === 0 ? (
+            <p className="note-text">No manual or smart playlists were returned.</p>
+          ) : (
+            <ul className="stack-sm queue-confirm-list">
+              {playlistsData.map((playlist) => (
+                <li key={playlist.id} className="spread">
+                  <div className="stack-sm" style={{ gap: 2, minWidth: 0 }}>
+                    <div className="inline">
+                      <span className="list-title">{playlist.title}</span>
+                      <Pill tone={playlist.kind === "manual" ? "outline" : "accent"}>
+                        {playlist.kind === "manual" ? "Manual" : "Smart"}
+                      </Pill>
+                    </div>
+                    <div className="list-sub">
+                      {playlist.episodeCount !== null
+                        ? `${playlist.episodeCount} ${
+                            playlist.episodeCount === 1 ? "episode" : "episodes"
+                          }`
+                        : "Episodes follow the smart rules"}
+                      {playlist.ignoredRules ? " · Download rules are ignored" : ""}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openPlaylist(playlist.id)}
+                  >
+                    Episodes
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : null}
+
+        {hasData && !expired && !playlistList && (view !== "podcasts" || podcastId !== null) ? (
           items.length === 0 ? (
             <p className="note-text">
               {view === "up-next"
                 ? "The Up Next queue is empty."
                 : view === "new-releases"
                   ? "No new releases were returned."
-                  : "This podcast returned no episodes."}
+                  : view === "playlists"
+                    ? "This playlist returned no episodes."
+                    : "This podcast returned no episodes."}
             </p>
           ) : (
             <ul className="stack-sm queue-confirm-list">
               {items.map((item) => {
                 const fit = fitFor(item);
                 const disabled = !fit.ok || unsupported;
+                const podcastIdForItem = item.podcastId;
                 return (
                   <li key={item.id}>
-                    <label className="spread" style={{ alignItems: "flex-start" }}>
-                      <span className="inline" style={{ alignItems: "flex-start" }}>
+                    <div className="spread">
+                      <label className="pc-select-row">
                         <input
                           type="checkbox"
+                          className="row-check"
                           checked={activeIds.includes(item.id)}
                           disabled={disabled}
                           aria-label={`Select ${item.title}`}
@@ -690,11 +810,9 @@ function ProviderBrowser({
                           }}
                         />
                         <RowThumbnail src={item.imageUrl} source="pocket-casts" />
-                        <span>
-                          <span className="list-title" style={{ display: "block" }}>
-                            {item.title}
-                          </span>
-                          <span className="list-sub" style={{ display: "block" }}>
+                        <span className="pc-select-text">
+                          <span className="list-title">{item.title}</span>
+                          <span className="list-sub">
                             {item.artist}
                             {item.publishedAt ? ` · ${formatDate(item.publishedAt.slice(0, 10))}` : ""}
                             {item.durationSeconds !== null
@@ -711,36 +829,84 @@ function ProviderBrowser({
                               " · size not reported"
                             )}
                           </span>
-                          <span className="inline" style={{ marginTop: 4 }}>
-                            {item.format ? (
-                              <Pill tone="outline">{item.format.toUpperCase()}</Pill>
-                            ) : (
-                              <Pill tone="warning">Format unknown</Pill>
-                            )}
-                            {fit.ok && item.sizeBytes !== null ? (
-                              <span className="small muted">
-                                About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
-                                the watch
-                              </span>
-                            ) : null}
-                          </span>
-                          {fit.ok ? null : (
-                            <span className="small" role="note">
-                              {fit.reasons.map((reason) => (
-                                <span key={reason.code} className="small muted" style={{ display: "block" }}>
-                                  {reason.message}
+                          <span className="pc-select-extra">
+                            <span className="inline">
+                              {item.format ? (
+                                <Pill tone="outline">{item.format.toUpperCase()}</Pill>
+                              ) : (
+                                <Pill tone="warning">Format unknown</Pill>
+                              )}
+                              {fit.ok && item.sizeBytes !== null ? (
+                                <span className="small muted">
+                                  About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
+                                  the watch
                                 </span>
-                              ))}
+                              ) : null}
                             </span>
-                          )}
+                            {fit.ok ? null : (
+                              <span className="small" role="note">
+                                {fit.reasons.map((reason) => (
+                                  <span
+                                    key={reason.code}
+                                    className="small muted"
+                                    style={{ display: "block" }}
+                                  >
+                                    {reason.message}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </span>
                         </span>
-                      </span>
-                    </label>
+                      </label>
+                      {podcastIdForItem ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          aria-label={`Archive ${item.title}`}
+                          disabled={syncBusy || archiveBusy}
+                          onClick={() => {
+                            setArchiveFailure(null);
+                            setArchiveTarget([{ id: item.id, podcastId: podcastIdForItem }]);
+                          }}
+                        >
+                          Archive
+                        </button>
+                      ) : null}
+                    </div>
                   </li>
                 );
               })}
             </ul>
           )
+        ) : null}
+
+        {archivedNotice && archivedNotice.length > 0 ? (
+          <div className="notice notice-accent" role="status">
+            <div className="spread">
+              <span>
+                Archived {archivedNotice.length}{" "}
+                {archivedNotice.length === 1 ? "episode" : "episodes"} in Pocket Casts.
+              </span>
+              <span className="inline">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={archiveBusy}
+                  onClick={() => void runArchive(archivedNotice, false)}
+                >
+                  {archiveBusy ? "Undoing…" : "Undo"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setArchivedNotice(null)}
+                >
+                  Dismiss
+                </button>
+              </span>
+            </div>
+          </div>
         ) : null}
 
         <div className="inline">
@@ -751,6 +917,17 @@ function ProviderBrowser({
             disabled={!canAdd}
           >
             Add {selections.length === 0 ? "episodes" : selections.length === 1 ? "1 episode" : `${selections.length} episodes`} to watch
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setArchiveFailure(null);
+              setArchiveTarget(archiveSelection);
+            }}
+            disabled={!canArchiveSelection}
+          >
+            Archive selected
           </button>
           <span className="small muted">
             {expired
@@ -776,6 +953,22 @@ function ProviderBrowser({
         experimental={experimental}
         modelName={modelName}
         onConfirm={addToWatch}
+      />
+
+      <ArchiveDialog
+        open={archiveTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !archiveBusy) {
+            setArchiveTarget(null);
+            setArchiveFailure(null);
+          }
+        }}
+        count={archiveTarget?.length ?? 0}
+        busy={archiveBusy}
+        error={archiveFailure}
+        onConfirm={() => {
+          if (archiveTarget) void runArchive(archiveTarget, true);
+        }}
       />
     </Panel>
   );

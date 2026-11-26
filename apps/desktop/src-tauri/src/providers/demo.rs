@@ -5,12 +5,16 @@
 //! to the in-process simulator. The bytes are a real RIFF/WAVE file so the simulator stores
 //! something well-formed; they are not a copy of any podcast.
 
-use super::{POCKET_CASTS_ID, ProviderItem, ProviderStatus};
+use super::{POCKET_CASTS_ID, ProviderItem, ProviderPlaylist, ProviderStatus};
 
 /// Show one's id and title.
 pub const SHOW_ONE: &str = "11111111-1111-4111-8111-111111111111";
 /// Show two's id and title.
 pub const SHOW_TWO: &str = "22222222-2222-4222-8222-222222222222";
+/// The demo manual playlist's id.
+pub const PLAYLIST_MANUAL: &str = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
+/// The demo smart playlist's id.
+pub const PLAYLIST_SMART: &str = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2";
 /// The one-second silence's byte count: a 44-byte WAV header and 8,000 samples at 8 kHz.
 pub const DEMO_AUDIO_BYTES: u64 = 8_044;
 
@@ -45,13 +49,14 @@ fn podcast(id: &str, title: &str, author: &str) -> ProviderItem {
         published_at: None,
         // Demo mode never fetches a cover: the panel keeps the Pocket Casts tab icon.
         image_url: None,
+        podcast_id: None,
     }
 }
 
 fn episode(
     id: &str,
     title: &str,
-    _show_id: &str,
+    show_id: &str,
     show: &str,
     duration: u64,
     published: &str,
@@ -67,6 +72,7 @@ fn episode(
         published_at: Some(published.to_owned()),
         // Synthetic rows and no network: the cover falls back to the tab icon.
         image_url: None,
+        podcast_id: Some(show_id.to_owned()),
     }
 }
 
@@ -171,6 +177,71 @@ pub fn podcast_episodes(podcast_id: &str) -> Vec<ProviderItem> {
                 "Demo Harbour",
                 95,
                 "2026-11-19T09:00:00Z",
+            ),
+            episode(
+                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+                "The quiet pier",
+                SHOW_TWO,
+                "Demo Harbour",
+                150,
+                "2026-11-22T08:00:00Z",
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// The demo account's playlists: one manual and one smart.
+#[must_use]
+pub fn playlists() -> Vec<ProviderPlaylist> {
+    vec![
+        ProviderPlaylist {
+            id: PLAYLIST_MANUAL.to_owned(),
+            title: "Demo commute".to_owned(),
+            kind: "manual".to_owned(),
+            episode_count: Some(2),
+            ignored_rules: false,
+        },
+        ProviderPlaylist {
+            id: PLAYLIST_SMART.to_owned(),
+            title: "Short unplayed episodes".to_owned(),
+            kind: "smart".to_owned(),
+            episode_count: None,
+            ignored_rules: true,
+        },
+    ]
+}
+
+/// One demo playlist's episodes.
+#[must_use]
+pub fn playlist_episodes(playlist_id: &str) -> Vec<ProviderItem> {
+    match playlist_id {
+        PLAYLIST_MANUAL => vec![
+            episode(
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+                "Two minutes about demo data",
+                SHOW_ONE,
+                "The Synthetic Signal",
+                120,
+                "2026-11-20T09:00:00Z",
+            ),
+            episode(
+                "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+                "Harbour lights",
+                SHOW_TWO,
+                "Demo Harbour",
+                95,
+                "2026-11-19T09:00:00Z",
+            ),
+        ],
+        PLAYLIST_SMART => vec![
+            episode(
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+                "A one-second silence",
+                SHOW_ONE,
+                "The Synthetic Signal",
+                1,
+                "2026-11-21T09:00:00Z",
             ),
             episode(
                 "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",

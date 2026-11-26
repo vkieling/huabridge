@@ -35,13 +35,14 @@ pub mod youtube;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::error::CommandError;
-use pocketcasts::{PocketCastsClient, PocketCastsError};
+use pocketcasts::{EpisodeState, Playlist, PocketCastsClient, PocketCastsError, PodcastFeed};
 use store::{ProviderStore, ProviderStoreError};
 
 /// Stable identifier the UI and commands use for Pocket Casts.
@@ -53,6 +54,11 @@ pub const POCKET_CASTS_ID: &str = "pocket-casts";
 pub const MAX_PROVIDER_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
 /// The directory under the app's data directory that holds in-flight downloads.
 pub const DOWNLOAD_DIRECTORY: &str = "provider-cache";
+/// How many playlist feed/state requests may be in flight at once.
+///
+/// A smart playlist can name every subscribed podcast, and each needs a public feed plus a
+/// playing-state call. Four keeps a large playlist responsive without opening dozens of sockets.
+pub const MAX_PLAYLIST_REQUESTS: usize = 4;
 
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -124,6 +130,38 @@ pub struct ProviderItem {
     /// Public cover-art URL for this row, when the listing carried a podcast UUID this app can
     /// validate. `None` means the row shows the source's tab icon instead.
     pub image_url: Option<String>,
+    /// Podcast UUID this episode belongs to, when the listing carried one. The archive command
+    /// needs it; a podcast row leaves it empty.
+    pub podcast_id: Option<String>,
+}
+
+/// One manual or smart playlist the Pocket Casts account holds.
+///
+/// The UI shows this row; the episodes themselves come from `provider_playlist_episodes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPlaylist {
+    /// Playlist UUID.
+    pub id: String,
+    /// Playlist title.
+    pub title: String,
+    /// `manual` or `smart`.
+    pub kind: String,
+    /// Known episode count for a manual playlist; `None` where the smart rules must be evaluated.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub episode_count: Option<u64>,
+    /// A smart playlist has a phone-local download rule this app ignores.
+    pub ignored_rules: bool,
+}
+
+/// One episode the archive command addresses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderArchiveItem {
+    /// Episode UUID.
+    pub id: String,
+    /// Podcast UUID the episode belongs to.
+    pub podcast_id: String,
 }
 
 /// Account state and consent, never the token.
@@ -353,6 +391,193 @@ impl Providers {
             .podcast_episodes(podcast_id)
             .await
             .map_err(ProviderError::Api)
+    }
+
+    /// The account's manual and smart playlists as rows.
+    ///
+    /// # Errors
+    ///
+    /// Consent, sign-in, store or API failures.
+    pub async fn playlists(&self) -> Result<Vec<ProviderPlaylist>, ProviderError> {
+        let token = self.token()?;
+        let playlists = self.with_token(self.client.playlists(&token)).await?;
+        Ok(playlists
+            .into_iter()
+            .filter(|playlist| !playlist.is_deleted)
+            .map(|playlist| {
+                let kind = playlist.kind().to_owned();
+                let episode_count = playlist.episode_count();
+                let ignored_rules = playlist.ignored_download_rules();
+                ProviderPlaylist {
+                    id: playlist.id,
+                    title: playlist.title,
+                    kind,
+                    episode_count,
+                    ignored_rules,
+                }
+            })
+            .collect())
+    }
+
+    /// One playlist's episodes, evaluated for a smart playlist.
+    ///
+    /// Manual entries carry their own title and URL; the public feeds only fill missing duration,
+    /// size, format and artwork. A smart playlist's rules are applied against
+    /// `POST /user/podcast/episodes` and the public feeds, with one cached read per podcast per
+    /// refresh and at most [`MAX_PLAYLIST_REQUESTS`] requests in flight.
+    ///
+    /// # Errors
+    ///
+    /// Consent, sign-in, store or API failures, or an id that is no longer in the account.
+    pub async fn playlist_episodes(
+        &self,
+        playlist_id: &str,
+    ) -> Result<Vec<ProviderItem>, ProviderError> {
+        let token = self.token()?;
+        let playlists = self.with_token(self.client.playlists(&token)).await?;
+        let playlist = playlists
+            .iter()
+            .find(|playlist| playlist.id == playlist_id)
+            .ok_or_else(|| {
+                ProviderError::Invalid(
+                    "That Pocket Casts playlist is no longer in the account. Refresh the list."
+                        .to_owned(),
+                )
+            })?;
+        if playlist.manual {
+            let feeds = self.playlist_feeds(manual_feed_ids(playlist)).await?;
+            return Ok(pocketcasts::manual_playlist_items(playlist, &feeds));
+        }
+        let subscriptions = if playlist.all_podcasts {
+            self.with_token(self.client.subscriptions(&token)).await?
+        } else {
+            Vec::new()
+        };
+        let podcast_ids = smart_podcast_ids(playlist, &subscriptions);
+        let feeds = self.playlist_feeds(podcast_ids.clone()).await?;
+        let states = self.playlist_states(&token, podcast_ids).await?;
+        Ok(pocketcasts::smart_playlist_items(
+            playlist,
+            &subscriptions,
+            &feeds,
+            &states,
+            chrono::Utc::now(),
+        ))
+    }
+
+    /// Archives or restores the supplied episodes in the user's Pocket Casts account.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::Invalid`] for an empty selection or a missing podcast id, or consent,
+    /// sign-in, store or API failures.
+    pub async fn archive_episodes(
+        &self,
+        items: &[ProviderArchiveItem],
+        archive: bool,
+    ) -> Result<(), ProviderError> {
+        if items.is_empty() {
+            return Err(ProviderError::Invalid(
+                "Choose at least one episode to archive.".to_owned(),
+            ));
+        }
+        let token = self.token()?;
+        let mut pairs = Vec::with_capacity(items.len());
+        for item in items {
+            let episode = item.id.trim();
+            let podcast = item.podcast_id.trim();
+            if episode.is_empty() || podcast.is_empty() {
+                return Err(ProviderError::Invalid(
+                    "An episode is missing the podcast it belongs to.".to_owned(),
+                ));
+            }
+            pairs.push((episode.to_owned(), podcast.to_owned()));
+        }
+        self.with_token(self.client.archive_episodes(&token, &pairs, archive))
+            .await
+    }
+
+    /// Reads each podcast's public feed once, with bounded concurrency.
+    async fn playlist_feeds(
+        &self,
+        ids: Vec<String>,
+    ) -> Result<std::collections::HashMap<String, PodcastFeed>, ProviderError> {
+        let mut unique = ids;
+        unique.sort();
+        unique.dedup();
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_PLAYLIST_REQUESTS));
+        let mut tasks = tokio::task::JoinSet::new();
+        for id in unique {
+            let client = self.client.clone();
+            let semaphore = Arc::clone(&semaphore);
+            tasks.spawn(async move {
+                let Ok(_permit) = semaphore.acquire_owned().await else {
+                    return (id, Err(PocketCastsError::Network));
+                };
+                let result = client.podcast_feed(&id).await;
+                (id, result)
+            });
+        }
+        let mut feeds = std::collections::HashMap::new();
+        while let Some(joined) = tasks.join_next().await {
+            let Ok((id, result)) = joined else {
+                continue;
+            };
+            match result {
+                Ok(feed) => {
+                    feeds.insert(id, feed);
+                }
+                Err(PocketCastsError::Unauthorized) => {
+                    self.store.clear_token()?;
+                    return Err(ProviderError::Expired);
+                }
+                // One dead show must not hide the rest of a playlist.
+                Err(_) => {}
+            }
+        }
+        Ok(feeds)
+    }
+
+    /// Reads each podcast's playing state once, with bounded concurrency.
+    async fn playlist_states(
+        &self,
+        token: &str,
+        ids: Vec<String>,
+    ) -> Result<std::collections::HashMap<String, Vec<EpisodeState>>, ProviderError> {
+        let mut unique = ids;
+        unique.sort();
+        unique.dedup();
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_PLAYLIST_REQUESTS));
+        let mut tasks = tokio::task::JoinSet::new();
+        for id in unique {
+            let client = self.client.clone();
+            let token = token.to_owned();
+            let semaphore = Arc::clone(&semaphore);
+            tasks.spawn(async move {
+                let Ok(_permit) = semaphore.acquire_owned().await else {
+                    return (id, Err(PocketCastsError::Network));
+                };
+                let result = client.episode_states(&token, &id).await;
+                (id, result)
+            });
+        }
+        let mut states = std::collections::HashMap::new();
+        while let Some(joined) = tasks.join_next().await {
+            let Ok((id, result)) = joined else {
+                continue;
+            };
+            match result {
+                Ok(episodes) => {
+                    states.insert(id, episodes);
+                }
+                Err(PocketCastsError::Unauthorized) => {
+                    self.store.clear_token()?;
+                    return Err(ProviderError::Expired);
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(states)
     }
 
     /// Downloads a publisher enclosure into `path`.
@@ -637,6 +862,30 @@ fn set_mode(path: &Path, mode: u32) {
 /// Permissions are not modelled on non-Unix platforms.
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) {}
+
+/// Podcasts whose feeds a manual playlist needs to enrich its entries.
+fn manual_feed_ids(playlist: &Playlist) -> Vec<String> {
+    if playlist.episodes.is_empty() {
+        return playlist.podcast_uuids.clone();
+    }
+    let mut ids: Vec<String> = playlist
+        .episodes
+        .iter()
+        .map(|entry| entry.podcast.clone())
+        .filter(|id| !id.trim().is_empty())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Podcasts a smart playlist evaluates.
+fn smart_podcast_ids(playlist: &Playlist, subscriptions: &[ProviderItem]) -> Vec<String> {
+    if playlist.all_podcasts {
+        return subscriptions.iter().map(|show| show.id.clone()).collect();
+    }
+    playlist.podcast_uuids.clone()
+}
 
 #[cfg(test)]
 mod unit_tests {
