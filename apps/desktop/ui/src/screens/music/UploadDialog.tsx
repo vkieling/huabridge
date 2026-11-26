@@ -10,6 +10,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 
 import { IconClose } from "../../components/icons";
 import { formatBytes, formatDuration, formatInt } from "../../data/format";
+import {
+  EXPERIMENTAL_DETAIL,
+  experimentalWarning,
+} from "../../lib/model-support";
 import { estimateTransferSeconds } from "../../lib/music-sources";
 
 /** One item the dialog describes and the caller will queue on confirmation. */
@@ -26,6 +30,8 @@ export default function UploadDialog({
   uploads,
   demoOn,
   syncBusy,
+  experimental = false,
+  modelName = "This watch",
   onConfirm,
 }: {
   open: boolean;
@@ -33,6 +39,10 @@ export default function UploadDialog({
   uploads: PendingUpload[];
   demoOn: boolean;
   syncBusy: boolean;
+  /** The connected model is experimental and needs the extra confirmation. */
+  experimental?: boolean;
+  /** The model name the experimental warning names. */
+  modelName?: string;
   onConfirm: () => void;
 }) {
   const total = uploads.reduce((sum, upload) => sum + upload.bytes, 0);
@@ -69,6 +79,14 @@ export default function UploadDialog({
                   <li key={`${upload.fileName}-${index}`}>{upload.fileName}</li>
                 ))}
               </ol>
+            ) : null}
+            {experimental ? (
+              <div className="notice notice-warning" role="status">
+                <div>{experimentalWarning(modelName)}</div>
+                <div className="note-text" style={{ marginTop: 6 }}>
+                  {EXPERIMENTAL_DETAIL}
+                </div>
+              </div>
             ) : null}
             {demoOn ? (
               <div className="notice notice-accent" role="status">

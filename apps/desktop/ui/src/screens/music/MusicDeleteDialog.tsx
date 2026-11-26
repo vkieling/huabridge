@@ -12,6 +12,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 
 import { IconClose } from "../../components/icons";
 import type { MusicPlaylistInfo, MusicTrackInfo } from "../../data/types";
+import { EXPERIMENTAL_DETAIL, experimentalWarning } from "../../lib/model-support";
 
 export default function MusicDeleteDialog({
   open,
@@ -22,6 +23,8 @@ export default function MusicDeleteDialog({
   busy,
   error,
   stalePairing,
+  experimental = false,
+  modelName = "This watch",
   onConfirm,
 }: {
   open: boolean;
@@ -32,6 +35,10 @@ export default function MusicDeleteDialog({
   busy: boolean;
   error: string | null;
   stalePairing: boolean;
+  /** The connected model is experimental and needs the extra confirmation. */
+  experimental?: boolean;
+  /** The model name the experimental warning names. */
+  modelName?: string;
   onConfirm: () => void;
 }) {
   const itemCount = tracks.length + playlists.length;
@@ -64,6 +71,14 @@ export default function MusicDeleteDialog({
                 : ""}
               {demoOn ? " Demo mode changes the simulator, not a real watch." : ""}
             </p>
+            {experimental ? (
+              <div className="notice notice-warning" role="status">
+                <div>{experimentalWarning(modelName)}</div>
+                <div className="note-text" style={{ marginTop: 6 }}>
+                  {EXPERIMENTAL_DETAIL}
+                </div>
+              </div>
+            ) : null}
             <ul className="stack-sm queue-confirm-list">
               {tracks.map((track, index) => (
                 <li key={`track-${track.index ?? "none"}-${index}`}>

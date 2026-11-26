@@ -17,9 +17,9 @@ export function createLibraryUpload(
   queryClient: QueryClient,
   onUploaded: () => void,
 ): UploadLibraryTrackFn {
-  return async (id, confirmed, onProgress) => {
+  return async (id, confirmed, experimentalConfirmed, onProgress) => {
     const result = await withWatchWrite(queryClient, () =>
-      dataSource.uploadLibraryTrack(id, confirmed, onProgress),
+      dataSource.uploadLibraryTrack(id, confirmed, experimentalConfirmed, onProgress),
     );
     onUploaded();
     return result;

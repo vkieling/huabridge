@@ -337,7 +337,7 @@ end necessarily connects with when the name cannot be resolved.
   silently treated as a Fit 4. `--sim` resolves `--sim-model`: `watch-fit-4` (the default) uses
   `DeviceProfile::watch_fit_4()`; `magicwatch2` looks its advertised name up in the registry, so
   the session runs the MagicWatch 2 row (`Quirks::NONE`, `transactions_encrypted: false`,
-  `verified: false`).
+  `Support::Unverified`).
 - **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses the profile of the workspace's
   `SimModel`; the Fit 4 is the default and keeps its verified profile, while `magicwatch2` resolves
   its own unverified row. The App settings demo section persists the choice and recreates the

@@ -9,8 +9,6 @@ pub mod profile;
 pub mod quirks;
 pub mod registry;
 
-pub use profile::{
-    AuthHint, DeviceProfile, ModelFamily, QuirksSource, Support, TransportKind,
-};
+pub use profile::{AuthHint, DeviceProfile, ModelFamily, QuirksSource, Support, TransportKind};
 pub use quirks::Quirks;
 pub use registry::{DeviceMatch, Registry, RegistryEntry, UnknownDevice};

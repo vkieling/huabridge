@@ -1710,7 +1710,10 @@ mod tests {
             .expect("experimental Fit 3");
         let error = require_write_support(experimental, false).expect_err("needs the flag");
         let text = error.to_string();
-        assert!(text.contains("Experimental support: Huawei Watch Fit 3"), "{text}");
+        assert!(
+            text.contains("Experimental support: Huawei Watch Fit 3"),
+            "{text}"
+        );
         assert!(text.contains("hasn't been tested with this app"), "{text}");
         assert!(text.contains("--experimental-ok"), "{text}");
         assert!(require_write_support(experimental, true).is_ok());
@@ -1720,7 +1723,10 @@ mod tests {
             .expect("unverified MagicWatch 2");
         for flag in [false, true] {
             let error = require_write_support(unverified, flag).expect_err("blocked");
-            assert!(error.to_string().contains("isn't verified yet"), "flag={flag}");
+            assert!(
+                error.to_string().contains("isn't verified yet"),
+                "flag={flag}"
+            );
         }
     }
 }

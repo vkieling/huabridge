@@ -776,7 +776,10 @@ pub fn render_human(report: &VerificationReport) -> String {
                 .model
                 .quirk_count
                 .map_or_else(|| "unknown".to_owned(), |count| count.to_string()),
-            match (report.model.quirks_source, &report.model.quirks_inherited_from) {
+            match (
+                report.model.quirks_source,
+                &report.model.quirks_inherited_from
+            ) {
                 ("inherited", Some(from)) => format!("inherited from {from}"),
                 (source, _) => source.to_owned(),
             },
@@ -1161,6 +1164,10 @@ mod tests {
         );
         assert_eq!(report.model.id, "unknown");
         assert!(!report.model.verified);
+        assert_eq!(report.model.support, "unverified");
+        assert_eq!(report.model.family, "other");
+        assert_eq!(report.model.quirks_source, "none");
+        assert_eq!(report.model.quirks_inherited_from, None);
         assert_eq!(report.model.transport, None);
         assert_eq!(report.session.transactions_encrypted.expected, None);
         assert_eq!(

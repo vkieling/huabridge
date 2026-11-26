@@ -93,7 +93,7 @@ impl ModelFamily {
 ///   behaviour ([`QuirksSource::InheritedFrom`]) but has no trace of its own. Writes need an
 ///   explicit per-operation warning confirmation in every front end.
 /// - [`Support::Unverified`]: no source states the model's protocol behaviour. Read-only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Support {
     /// Real hardware confirmed the profile end to end.
@@ -101,6 +101,7 @@ pub enum Support {
     /// Shipped by Gadgetbridge as experimental and modelled on a verified family member.
     Experimental,
     /// No source states the model's behaviour; watch writes stay blocked.
+    #[default]
     Unverified,
 }
 
@@ -125,12 +126,6 @@ impl Support {
             Support::Experimental => "experimental",
             Support::Unverified => "unverified",
         }
-    }
-}
-
-impl Default for Support {
-    fn default() -> Self {
-        Support::Unverified
     }
 }
 

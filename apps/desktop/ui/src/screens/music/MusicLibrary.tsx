@@ -108,6 +108,8 @@ export default function MusicLibrary({
   incomplete,
   staleKind,
   demoOn,
+  experimental,
+  modelName,
   onDeleted,
 }: {
   library: MusicLibrary;
@@ -120,6 +122,10 @@ export default function MusicLibrary({
   /** Why the snapshot is newer than the last read: a local upload or a local delete. */
   staleKind: "upload" | "delete" | null;
   demoOn: boolean;
+  /** The connected model is experimental; the delete dialog shows the warning. */
+  experimental: boolean;
+  /** The connected model's display name for the experimental warning. */
+  modelName: string;
   /** Removes the acknowledged rows from the screen's cached snapshot and marks it changed. */
   onDeleted: (result: MusicDeleteResult) => void;
 }) {
@@ -201,6 +207,7 @@ export default function MusicLibrary({
         trackIds: activeTrackIds,
         playlistIds: activePlaylistIds,
         confirmed: true,
+        experimentalConfirmed: true,
       });
       onDeleted(result);
       setSelectedTrackIds([]);
@@ -497,6 +504,8 @@ export default function MusicLibrary({
         busy={deleting}
         error={error}
         stalePairing={stalePairing}
+        experimental={experimental}
+        modelName={modelName}
         onConfirm={() => void confirmDelete()}
       />
     </>

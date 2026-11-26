@@ -43,6 +43,7 @@ export type UploadProviderEpisodeFn = (
 export type UploadLibraryTrackFn = (
   id: string,
   confirmed: boolean,
+  experimentalConfirmed: boolean,
   onProgress: (progress: MusicUploadProgress) => void,
 ) => Promise<MusicUploadResult>;
 
@@ -53,6 +54,10 @@ export interface MusicSourceProps {
   unsupported: boolean;
   /** A sync or music delete is running; the shell's one connection belongs to it. */
   syncBusy: boolean;
+  /** The connected model is experimental; every write needs the extra confirmation. */
+  experimental?: boolean;
+  /** The connected model's display name for the experimental warning. */
+  modelName?: string;
   /** The panel's one-line subtitle. */
   note: string;
   /** The confirmed upload path; it closes its connection before returning. */

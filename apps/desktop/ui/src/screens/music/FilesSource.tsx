@@ -50,6 +50,8 @@ export default function FilesSource({
   library,
   unsupported,
   syncBusy,
+  experimental,
+  modelName,
   note,
   uploadMusic,
   enqueue,
@@ -114,8 +116,9 @@ export default function FilesSource({
       title: chosen.title.trim(),
       artist: chosen.artist.trim(),
       // Set only here, after the dialog the user accepted. The command refuses a live upload whose
-      // flag is false.
+      // flag is false, and an experimental model whose warning was not acknowledged.
       confirmed: true,
+      experimentalConfirmed: true,
     };
     const bytes = chosen.bytes.length;
     const detail = `${chosen.title.trim()} · ${chosen.artist.trim()}`;
@@ -244,6 +247,8 @@ export default function FilesSource({
         uploads={pending}
         demoOn={demo.data?.enabled === true}
         syncBusy={syncBusy}
+        experimental={experimental}
+        modelName={modelName}
         onConfirm={confirmUpload}
       />
     </Panel>

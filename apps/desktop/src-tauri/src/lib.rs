@@ -644,6 +644,7 @@ fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary)
 /// upload's own failure.
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 async fn upload_music(
     state: State<'_, Arc<AppState>>,
     app: AppHandle,

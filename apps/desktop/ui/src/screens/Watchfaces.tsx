@@ -22,6 +22,7 @@ import { dataSource, errorMessage, usingMockSource } from "../data";
 import { formatInt, formatRelative } from "../data/format";
 import type { WatchfaceInfo, WatchfaceOperation } from "../data/types";
 import { keys } from "../lib/keys";
+import { isExperimentalModel } from "../lib/model-support";
 import { setMusicManageBusy } from "../lib/music-manage";
 import { IconRefresh } from "../components/icons";
 import {
@@ -71,9 +72,14 @@ export default function Watchfaces() {
   const queryClient = useQueryClient();
   const device = useQuery({ queryKey: keys.device, queryFn: () => dataSource.deviceInfo() });
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
+  const connection = useQuery({ queryKey: keys.connection, queryFn: () => dataSource.connection() });
   const now = dataSource.now();
   const busy = syncBusy || uploadBusy || manageBusy || startupBusy === true;
-  const [deleteTarget, setDeleteTarget] = useState<WatchfaceInfo | null>(null);
+  const model = connection.data?.model;
+  const experimental = isExperimentalModel(model);
+  const modelName = model?.displayName ?? "This watch";
+  const [manageTarget, setManageTarget] = useState<WatchfaceInfo | null>(null);
+  const [manageOperation, setManageOperation] = useState<WatchfaceOperation>("delete");
   const [screenshotDismissed, setScreenshotDismissed] = useState(false);
   const [pendingOperation, setPendingOperation] = useState<PendingOperation | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -88,7 +94,9 @@ export default function Watchfaces() {
     screenshot === "delete" && !screenshotDismissed
       ? (faces.find((face) => !face.active && !face.factory) ?? null)
       : null;
-  const target = deleteTarget ?? screenshotDeleteTarget;
+  const target = manageTarget ?? screenshotDeleteTarget;
+  const targetOperation: WatchfaceOperation =
+    manageTarget === null ? "delete" : manageOperation;
   const screenshotPending: PendingOperation | null =
     screenshot === "switching" && !screenshotDismissed && pendingOperation === null
       ? (() => {
@@ -122,6 +130,8 @@ export default function Watchfaces() {
         fileName: face.fileName,
         operation,
         confirmed: true,
+        // Set only after the dialog that names the experimental model.
+        experimentalConfirmed: true,
       });
       await queryClient.invalidateQueries({ queryKey: keys.device });
       setNotice(
@@ -149,7 +159,16 @@ export default function Watchfaces() {
 
   function activate(face: WatchfaceInfo) {
     if (busy || working) return;
-    void runOperation(face, "activate");
+    if (!experimental) {
+      void runOperation(face, "activate");
+      return;
+    }
+    // An experimental model borrows the Fit 4 write path, so the first activation asks once.
+    setScreenError(null);
+    setDialogError(null);
+    setNotice(null);
+    setManageOperation("activate");
+    setManageTarget(face);
   }
 
   function startDelete(face: WatchfaceInfo) {
@@ -157,14 +176,15 @@ export default function Watchfaces() {
     setScreenError(null);
     setDialogError(null);
     setNotice(null);
-    setDeleteTarget(face);
+    setManageOperation("delete");
+    setManageTarget(face);
   }
 
-  async function confirmDelete() {
+  async function confirmManage() {
     if (target === null || working) return;
-    const applied = await runOperation(target, "delete");
+    const applied = await runOperation(target, targetOperation);
     if (applied) {
-      setDeleteTarget(null);
+      setManageTarget(null);
       setScreenshotDismissed(true);
       setDialogError(null);
     }
@@ -295,16 +315,19 @@ export default function Watchfaces() {
         open={target !== null}
         onOpenChange={(open) => {
           if (!open && !working) {
-            setDeleteTarget(null);
+            setManageTarget(null);
             setScreenshotDismissed(true);
             setDialogError(null);
           }
         }}
         face={target}
+        operation={targetOperation}
         demoOn={demo.data?.enabled === true}
-        busy={pending?.operation === "delete"}
+        busy={pending?.operation === targetOperation}
         error={dialogError}
-        onConfirm={() => void confirmDelete()}
+        experimental={experimental}
+        modelName={modelName}
+        onConfirm={() => void confirmManage()}
       />
     </>
   );

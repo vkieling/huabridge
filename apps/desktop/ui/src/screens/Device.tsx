@@ -12,8 +12,14 @@ import { Link } from "react-router-dom";
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage, isNotReadError } from "../data";
 import { formatDuration, formatInt, formatRelative, isoClock } from "../data/format";
-import type { CapabilityRow, CapabilityStatus, SyncRun } from "../data/types";
+import type {
+  CapabilityRow,
+  CapabilityStatus,
+  DeviceModel,
+  SyncRun,
+} from "../data/types";
 import { keys } from "../lib/keys";
+import { modelSupport } from "../lib/model-support";
 import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import { syncRunSummary, UNREACHABLE_SYNC_NOTE } from "../lib/sync-status";
 import { IconBattery, IconClock, IconRefresh } from "../components/icons";
@@ -41,6 +47,37 @@ const FILTERS: { value: CapabilityFilter; label: string }[] = [
 /** The sessions the Sync log panel reads and how many it shows before "Show all". */
 const SYNC_LOG_LIMIT = 20;
 export const SYNC_PREVIEW_COUNT = 5;
+
+/** The support tier as the Device screen spells it. */
+function supportLabel(model: DeviceModel | null | undefined): string {
+  switch (modelSupport(model)) {
+    case "verified":
+      return "Verified";
+    case "experimental":
+      return "Experimental";
+    case "unverified":
+      return "Unverified";
+  }
+}
+
+/** The model id shown in a quirk-inheritance note, or null when the quirks are its own. */
+function inheritedQuirksFrom(model: DeviceModel | null | undefined): string | null {
+  const from = model?.quirksInheritedFrom;
+  if (!from) return null;
+  return from === "watch-fit-4" ? "Watch Fit 4" : from;
+}
+
+/** The Device capability note, driven by the model's `device_reads_must_be_encrypted` quirk. */
+export function deviceReadNote(model: DeviceModel | null | undefined): string {
+  if (!model?.deviceReadsMustBeEncrypted) {
+    return "Device reads use this model's normal transaction envelope.";
+  }
+  const inherited = inheritedQuirksFrom(model);
+  if (inherited !== null) {
+    return `Inherited from ${inherited}: 01/07 and 01/08 are sent inside the transaction envelope.`;
+  }
+  return "01/07 and 01/08 must be encrypted.";
+}
 
 /** The sessions the panel shows: the newest five, or every read session after "Show all". */
 export function previewSyncRuns(runs: SyncRun[], showAll: boolean): SyncRun[] {
@@ -81,7 +118,13 @@ export default function Device() {
   });
   const connection = useQuery({ queryKey: keys.connection, queryFn: () => dataSource.connection() });
 
-  const rows = capabilities.data?.rows ?? [];
+  const model = connection.data?.model;
+  const quirkSource = inheritedQuirksFrom(model);
+  // The capability note comes from the model's own quirk, not from the Fit 4 default. An
+  // experimental row inherits the quirk from the Watch Fit 4, so the note says so.
+  const rows = (capabilities.data?.rows ?? []).map((row) =>
+    row.id === "device" ? { ...row, note: deviceReadNote(model) } : row,
+  );
   const visible = rows.filter((row) => filter === "all" || row.status === filter);
   const counts = {
     all: rows.length,
@@ -267,6 +310,22 @@ export default function Device() {
             <div className="kv-row">
               <dt>Serial</dt>
               <dd className="mono">{data.serialMasked}</dd>
+            </div>
+            <div className="kv-row">
+              <dt>Support</dt>
+              <dd>{supportLabel(model)}</dd>
+            </div>
+            <div className="kv-row">
+              <dt>Family</dt>
+              <dd>{model?.family === "harmonyFit" ? "HarmonyOS Watch Fit" : "—"}</dd>
+            </div>
+            <div className="kv-row">
+              <dt>Quirks</dt>
+              <dd>
+                {quirkSource === null
+                  ? "Observed on this model"
+                  : `Inherited from ${quirkSource}`}
+              </dd>
             </div>
           </dl>
         </Panel>

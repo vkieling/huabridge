@@ -211,6 +211,13 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
     assert_eq!(value["formatVersion"], 1);
     assert_eq!(value["model"]["id"], "watch-fit-4");
     assert_eq!(value["model"]["verified"], true);
+    assert_eq!(value["model"]["support"], "verified");
+    assert_eq!(value["model"]["family"], "harmonyFit");
+    assert_eq!(value["model"]["quirksSource"], "observed");
+    assert_eq!(
+        value["model"]["quirksInheritedFrom"],
+        serde_json::Value::Null
+    );
     assert_eq!(value["model"]["transport"], "classic");
     assert_eq!(value["model"]["quirkCount"], 12);
     assert_eq!(value["model"]["expectedSdp"], "huawei");
@@ -299,6 +306,8 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
     let value = stdout_json(&output);
     assert_eq!(value["model"]["id"], "honor-magic-watch-2");
     assert_eq!(value["model"]["verified"], false);
+    assert_eq!(value["model"]["support"], "unverified");
+    assert_eq!(value["model"]["family"], "other");
     assert_eq!(value["model"]["quirkCount"], 0);
     assert_eq!(value["model"]["transport"], "classic");
     assert_eq!(value["model"]["expectedSdp"], "huawei");

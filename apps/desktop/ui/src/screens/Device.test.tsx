@@ -25,7 +25,12 @@ import type {
   SyncRun,
 } from "../data/types";
 import { keys } from "../lib/keys";
-import Device, { SYNC_PREVIEW_COUNT, SyncSessions, previewSyncRuns } from "./Device";
+import Device, {
+  SYNC_PREVIEW_COUNT,
+  SyncSessions,
+  deviceReadNote,
+  previewSyncRuns,
+} from "./Device";
 
 const NOT_READ = "The capabilities read has not been made for this watch.";
 
@@ -410,5 +415,46 @@ describe("Device sync log", () => {
     expect(markup).toContain("Sync cancelled");
     expect(markup).toContain("Activity not read");
     expect(markup).not.toContain("failed");
+  });
+});
+
+describe("Device capability copy", () => {
+  const MODEL = {
+    id: "watch-fit-4",
+    displayName: "HUAWEI WATCH FIT 4",
+    verified: true,
+    transactionsEncrypted: true,
+    uploadRateBytesPerSecond: 70 * 1024,
+    connectionTimeLimitSeconds: null,
+    watchfaceScreen: null,
+  };
+
+  it("uses the model's encryption quirk instead of the Fit 4 default", () => {
+    expect(deviceReadNote({ ...MODEL, deviceReadsMustBeEncrypted: true })).toBe(
+      "01/07 and 01/08 must be encrypted.",
+    );
+    expect(deviceReadNote({ ...MODEL, deviceReadsMustBeEncrypted: false })).toBe(
+      "Device reads use this model's normal transaction envelope.",
+    );
+    expect(deviceReadNote(null)).toBe(
+      "Device reads use this model's normal transaction envelope.",
+    );
+  });
+
+  it("says when an experimental model inherited the encryption quirk", () => {
+    expect(
+      deviceReadNote({
+        ...MODEL,
+        id: "huawei-watch-fit-3",
+        displayName: "Huawei Watch Fit 3",
+        verified: false,
+        support: "experimental",
+        family: "harmonyFit",
+        quirksInheritedFrom: "watch-fit-4",
+        deviceReadsMustBeEncrypted: true,
+      }),
+    ).toBe(
+      "Inherited from Watch Fit 4: 01/07 and 01/08 are sent inside the transaction envelope.",
+    );
   });
 });

@@ -724,7 +724,6 @@ mod tests {
         match cli.command {
             Command::Watchfaces {
                 command: WatchfacesCommand::Delete { name, confirm, .. },
-
             } => {
                 assert_eq!(name, "face002");
                 assert!(!confirm, "delete without --confirm is a dry refusal");
@@ -739,9 +738,27 @@ mod tests {
     #[test]
     fn every_watch_write_takes_the_experimental_acknowledgement() {
         let cases = [
-            vec!["huawei-fit", "music", "upload", "track.mp3", "--experimental-ok"],
-            vec!["huawei-fit", "music", "delete", "--yes", "--experimental-ok"],
-            vec!["huawei-fit", "watchfaces", "activate", "face002", "--experimental-ok"],
+            vec![
+                "huawei-fit",
+                "music",
+                "upload",
+                "track.mp3",
+                "--experimental-ok",
+            ],
+            vec![
+                "huawei-fit",
+                "music",
+                "delete",
+                "--yes",
+                "--experimental-ok",
+            ],
+            vec![
+                "huawei-fit",
+                "watchfaces",
+                "activate",
+                "face002",
+                "--experimental-ok",
+            ],
             vec![
                 "huawei-fit",
                 "watchfaces",
@@ -755,16 +772,28 @@ mod tests {
             let cli = parse(&arguments).expect("experimental flag parses");
             match cli.command {
                 Command::Music {
-                    command: MusicCommand::Upload { experimental_ok, .. },
+                    command:
+                        MusicCommand::Upload {
+                            experimental_ok, ..
+                        },
                 }
                 | Command::Music {
-                    command: MusicCommand::Delete { experimental_ok, .. },
+                    command:
+                        MusicCommand::Delete {
+                            experimental_ok, ..
+                        },
                 }
                 | Command::Watchfaces {
-                    command: WatchfacesCommand::Activate { experimental_ok, .. },
+                    command:
+                        WatchfacesCommand::Activate {
+                            experimental_ok, ..
+                        },
                 }
                 | Command::Watchfaces {
-                    command: WatchfacesCommand::Delete { experimental_ok, .. },
+                    command:
+                        WatchfacesCommand::Delete {
+                            experimental_ok, ..
+                        },
                 } => assert!(experimental_ok, "{arguments:?}"),
                 other => panic!("unexpected command {other:?}"),
             }

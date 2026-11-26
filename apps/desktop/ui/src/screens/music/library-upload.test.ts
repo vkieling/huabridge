@@ -45,6 +45,7 @@ describe("YouTube library upload path", () => {
     const result = await createLibraryUpload(queryClient, onUploaded)(
       "demoTrack01",
       true,
+      true,
       () => {},
     );
 
@@ -64,7 +65,7 @@ describe("YouTube library upload path", () => {
     const onUploaded = vi.fn();
 
     await expect(
-      createLibraryUpload(client(), onUploaded)("demoTrack01", true, () => {}),
+      createLibraryUpload(client(), onUploaded)("demoTrack01", true, true, () => {}),
     ).rejects.toThrow("The watch stopped answering.");
 
     expect(onUploaded).not.toHaveBeenCalled();

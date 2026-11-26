@@ -83,6 +83,8 @@ export default function Transfers({
   syncBusy,
   uploadScope,
   demoOn,
+  experimental,
+  modelName,
   uploadLibraryTrack,
   enqueue,
 }: {
@@ -92,6 +94,10 @@ export default function Transfers({
   /** `live:<address>` or `demo:<id>` for the selected watch; other scopes are hidden. */
   uploadScope: string;
   demoOn: boolean;
+  /** The connected model is experimental; the dialog shows the warning. */
+  experimental: boolean;
+  /** The connected model's display name for the experimental warning. */
+  modelName: string;
   uploadLibraryTrack: UploadLibraryTrackFn;
   enqueue: (jobs: TransferJob[]) => void;
 }) {
@@ -184,7 +190,7 @@ export default function Transfers({
 
   function sendToWatch() {
     if (selectedTracks.length === 0) return;
-    enqueue(buildYoutubeLibraryJobs(selectedTracks, uploadLibraryTrack));
+    enqueue(buildYoutubeLibraryJobs(selectedTracks, uploadLibraryTrack, experimental));
     setSentIds((current) => Array.from(new Set([...current, ...selectedTracks.map((track) => track.id)])));
     setLibrarySelected([]);
     setUploadOpen(false);
@@ -303,6 +309,8 @@ export default function Transfers({
         uploads={pendingUploads}
         demoOn={demoOn}
         syncBusy={watchBusy}
+        experimental={experimental}
+        modelName={modelName}
         onConfirm={sendToWatch}
       />
 

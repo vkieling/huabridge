@@ -299,8 +299,8 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
 }
 
 #[test]
-fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_values(
-) -> Result<(), String> {
+fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_values()
+-> Result<(), String> {
     let registry = Registry::new();
     for (name, id) in [
         ("HUAWEI WATCH FIT 3-1A2B", "huawei-watch-fit-3"),
@@ -320,8 +320,14 @@ fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_value
             "{name}"
         );
         assert_eq!(model.profile.quirks, Quirks::WATCH_FIT_4, "{name}");
-        assert!(model.profile.quirks.device_reads_must_be_encrypted, "{name}");
-        assert!(model.profile.quirks.music_metadata_name_can_differ, "{name}");
+        assert!(
+            model.profile.quirks.device_reads_must_be_encrypted,
+            "{name}"
+        );
+        assert!(
+            model.profile.quirks.music_metadata_name_can_differ,
+            "{name}"
+        );
         assert!(model.profile.transactions_encrypted, "{name}");
         assert_eq!(model.profile.upload_rate_hint, None, "{name}");
         assert_eq!(model.profile.connection_time_limit, None, "{name}");

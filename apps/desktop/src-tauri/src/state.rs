@@ -1759,10 +1759,7 @@ impl AppState {
     ///
     /// [`CommandError::ExperimentalModelConfirmationRequired`] when an experimental model was not
     /// confirmed, or [`CommandError::UnverifiedModel`] when the profile has no write support.
-    pub(crate) fn require_write_support(
-        &self,
-        experimental_confirmed: bool,
-    ) -> CommandResult<()> {
+    pub(crate) fn require_write_support(&self, experimental_confirmed: bool) -> CommandResult<()> {
         let (address, name, demo, demo_model) = {
             let inner = self.lock();
             (

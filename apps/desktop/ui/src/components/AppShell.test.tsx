@@ -190,6 +190,32 @@ describe("AppShell model scope", () => {
     expect(markup).toContain("about 26 seconds");
     expect(markup).toContain('class="page-notice"');
   });
+
+  it("shows the experimental notice with the Fit 4 basis and the runbook path", () => {
+    const markup = renderPage({
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HUAWEI WATCH FIT 3-EXAMPLE",
+      model: {
+        ...VERIFIED,
+        id: "huawei-watch-fit-3",
+        displayName: "Huawei Watch Fit 3",
+        verified: false,
+        support: "experimental",
+        family: "harmonyFit",
+        quirksInheritedFrom: "watch-fit-4",
+        uploadRateBytesPerSecond: null,
+      },
+    });
+    expect(markup).toContain("Experimental support.");
+    expect(markup).toContain("Huawei Watch Fit 3 hasn");
+    expect(markup).toContain("been tested with this app");
+    expect(markup).toContain("Watch Fit 4 behaviour");
+    expect(markup).toContain("docs/devices/verification.md");
+    expect(markup).toContain('class="notice notice-warning"');
+    expect(markup).not.toContain("Unverified model");
+    expect(markup).not.toContain("changes to the watch are disabled");
+  });
 });
 
 describe("AppShell navigation", () => {

@@ -343,8 +343,10 @@ export function buildYoutubeLibraryJobs(
   upload: (
     id: string,
     confirmed: boolean,
+    experimentalConfirmed: boolean,
     onProgress: (progress: MusicUploadProgress) => void,
   ) => Promise<MusicUploadResult>,
+  experimentalConfirmed = true,
 ): TransferJob[] {
   return tracks.map((track) => {
     nextLibraryJob += 1;
@@ -353,7 +355,7 @@ export function buildYoutubeLibraryJobs(
       label: libraryTrackFileName(track),
       detail: `${track.title} · ${track.artist}`,
       bytes: track.sizeBytes,
-      run: (onProgress) => upload(track.id, true, onProgress),
+      run: (onProgress) => upload(track.id, true, experimentalConfirmed, onProgress),
     };
   });
 }

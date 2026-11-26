@@ -97,6 +97,8 @@ export function buildProviderJobs(
             expectedSizeBytes: item.sizeBytes,
             expectedFormat: item.format,
             confirmed: true,
+            // The dialog is the only caller, and it shows the experimental warning first.
+            experimentalConfirmed: true,
           },
           (download) =>
             onProgress(downloadAsUploadProgress(download, Date.now() - started)),
@@ -349,6 +351,8 @@ function ProviderBrowser({
   note,
   uploadProviderEpisode,
   enqueue,
+  experimental,
+  modelName,
   demo,
   demoNote,
   signingOut,
@@ -769,6 +773,8 @@ function ProviderBrowser({
         uploads={pending}
         demoOn={demo}
         syncBusy={syncBusy}
+        experimental={experimental}
+        modelName={modelName}
         onConfirm={addToWatch}
       />
     </Panel>

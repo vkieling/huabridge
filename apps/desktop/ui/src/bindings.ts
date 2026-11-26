@@ -215,7 +215,7 @@ export const commands = {
 	 *  already busy, [`CommandError::UnknownDevice`] when no watch is selected, a session error, or the
 	 *  upload's own failure.
 	 */
-	uploadMusic: (fileName: string, data: number[], title: string | null, artist: string | null, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_music", { fileName, data, title, artist, confirmed }, options),
+	uploadMusic: (fileName: string, data: number[], title: string | null, artist: string | null, confirmed: boolean, experimentalConfirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_music", { fileName, data, title, artist, confirmed, experimentalConfirmed }, options),
 	/**
 	 *  Deletes the selected songs and playlists from the watch, or from the simulator in demo mode.
 	 *
@@ -234,7 +234,7 @@ export const commands = {
 	 *  [`CommandError::UnknownDevice`] when no watch is selected, [`CommandError::MusicDelete`] for an
 	 *  unusable selection, a session error, or the delete's own failure.
 	 */
-	deleteMusic: (trackIds: number[], playlistIds: number[], confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicDeleteResult>("delete_music", { trackIds, playlistIds, confirmed }, options),
+	deleteMusic: (trackIds: number[], playlistIds: number[], confirmed: boolean, experimentalConfirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicDeleteResult>("delete_music", { trackIds, playlistIds, confirmed, experimentalConfirmed }, options),
 	/**
 	 *  Activates or deletes one installed face on the watch, or on the simulator in demo mode.
 	 *
@@ -255,7 +255,7 @@ export const commands = {
 	 *  selected, and [`CommandError::Watchface`] for an unusable target, a session error, a change
 	 *  the re-read shows was not applied, or a post-operation read that broke.
 	 */
-	manageWatchface: (fileName: string, operation: WatchfaceOperation, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<WatchfaceManageResult>("manage_watchface", { fileName, operation, confirmed }, options),
+	manageWatchface: (fileName: string, operation: WatchfaceOperation, confirmed: boolean, experimentalConfirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<WatchfaceManageResult>("manage_watchface", { fileName, operation, confirmed, experimentalConfirmed }, options),
 	/**
 	 *  The provider's account state. This makes no request.
 	 *
@@ -437,7 +437,7 @@ export const commands = {
 	 *  watch's own upload errors, or [`CommandError::Youtube`] when the library track or its file is
 	 *  missing.
 	 */
-	uploadLibraryTrack: (id: string, confirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_library_track", { id, confirmed }, options),
+	uploadLibraryTrack: (id: string, confirmed: boolean, experimentalConfirmed: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MusicUploadResult>("upload_library_track", { id, confirmed, experimentalConfirmed }, options),
 	/**
 	 *  Tool discovery and the one-time Spotify notice state. Makes no request and starts no process.
 	 *
@@ -651,22 +651,22 @@ export type CapabilityStatus =
 /**  A command failed. */
 export type CommandError =
 /**  The store rejected a read or write. */
-({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Store: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  One area's cache file could not be read. */
 ({ Cache: {
 	/**  Area name. */
 	area: string,
 	/**  I/O or JSON failure. */
 	detail: string,
-} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+} }) & { Account?: never; BadDate?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The demo workspace could not be created. */
-({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Demo: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The credential file could not be opened. */
-({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Credentials: string }) & { Account?: never; BadDate?: never; Cache?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The watch session failed. */
-({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Session: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The account id is missing or malformed. */
-({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Account: string }) & { BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Changing the account would retire saved pairings without an explicit confirmation. */
 "AccountConfirmationRequired" |
 /**  A pairing request needs the explicit confirmation the CLI requires. */
@@ -674,40 +674,40 @@ export type CommandError =
 /**  A music upload to a real watch needs the explicit confirmation the dialog provides. */
 "UploadConfirmationRequired" |
 /**  The music upload failed. */
-({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Upload: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A provider network command ran before the one-time notice was accepted. */
 "ProviderConsentRequired" |
 /**  A provider session expired or was refused; the next step is a new sign-in. */
-({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ ProviderAuth: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  A provider request or download failed. */
-({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Provider: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The YouTube source needs a local tool that was not found. */
-({ YoutubeToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never } |
+({ YoutubeToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never } |
 /**  The pasted link is not a public YouTube or YouTube Music playlist, mix or video URL. */
 "YoutubeInvalidUrl" |
 /**  A YouTube network command ran before the one-time notice was accepted. */
 "YoutubeNoticeRequired" |
 /**  A YouTube command or the local library failed. */
-({ Youtube: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; YoutubeToolMissing?: never } |
+({ Youtube: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; YoutubeToolMissing?: never } |
 /**  The Spotify source needs a local tool that was not found. */
-({ SpotifyToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ SpotifyToolMissing: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The pasted link is not a public Spotify playlist, album or track URL. */
 "SpotifyInvalidUrl" |
 /**  A Spotify network command ran before the one-time notice was accepted. */
 "SpotifyNoticeRequired" |
 /**  A Spotify command or the local library failed. */
-({ Spotify: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Spotify: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Deleting music from a real watch needs the explicit confirmation the dialog provides. */
 "MusicDeleteConfirmationRequired" |
 /**  The music delete failed or its selection is unusable. */
-({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ MusicDelete: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**
  *  Activating or deleting a watchface from a real watch needs the explicit confirmation the
  *  dialog provides.
  */
 "WatchfaceConfirmationRequired" |
 /**  The watchface operation failed or its target is unusable. */
-({ Watchface: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Watchface: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**
  *  The selected model has no verified profile, so watch writes stay off.
  *
@@ -715,6 +715,13 @@ export type CommandError =
  *  the front ends".
  */
 "UnverifiedModel" |
+/**
+ *  An experimental model needs its one-time warning confirmation before a write.
+ *
+ *  The message names the model; it is the same sentence every front end shows. The payload is
+ *  the model's display name, never an address or another identifier.
+ */
+({ ExperimentalModelConfirmationRequired: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Pairing is unavailable in demo mode. */
 "PairingDisabledInDemo" |
 /**  A sync is already running. */
@@ -730,17 +737,17 @@ export type CommandError =
 /**  The one startup check is already running. */
 "StartupCheckAlreadyRunning" |
 /**  The requested area is not one the session knows. */
-({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ UnknownArea: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The device address is not the one this app is set up for. */
 "UnknownDevice" |
 /**  A timestamp or date could not be parsed. */
-({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ BadDate: string }) & { Account?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The Bluetooth helper is not available. */
-({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ Helper: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The capability or device cache was empty for this area. */
-({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
+({ NotRead: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  The watch has no sleep record for that night. */
-({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never };
+({ SleepNightNotFound: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; Spotify?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never };
 
 /**  Link phase the shell and the device screen show. */
 export type ConnectionPhase =
@@ -977,6 +984,13 @@ export type DemoStatus = {
 	model: string,
 };
 
+/**  Product line whose members are expected to share protocol behaviour. */
+export type DeviceFamily =
+/**  No shared-behaviour family is claimed. */
+"other" |
+/**  The HarmonyOS Watch Fit line. */
+"harmonyFit";
+
 /**  Everything the device screen and watch-settings screen print. */
 export type DeviceInfo = {
 	/**  Bluetooth address (the screens mask it before printing). */
@@ -1023,8 +1037,8 @@ export type DeviceInfo = {
  *  The model facts the shell and the music planner use.
  *
  *  Built from the resolved [`huawei_devices::DeviceProfile`]; `None` fields are honest gaps, not
- *  Fit 4 defaults. The shell uses `verified` to explain why watch writes are disabled and the
- *  brand scope to name the connected model instead of assuming a Fit 4.
+ *  Fit 4 defaults. The shell uses `support` to explain the write policy and the brand scope to
+ *  name the connected model instead of assuming a Fit 4.
  */
 export type DeviceModel = {
 	/**  Registry id, or `unverified` for an unknown model. */
@@ -1033,6 +1047,18 @@ export type DeviceModel = {
 	displayName: string,
 	/**  True only when real hardware confirmed this model's profile. */
 	verified: boolean,
+	/**  Verification tier; absent in snapshots written before the tier existed. */
+	support?: DeviceSupport | null,
+	/**  Product line, when one is known; absent in older snapshots. */
+	family?: DeviceFamily | null,
+	/**  The registry id whose quirks this row borrows; `None` means its own observations. */
+	quirksInheritedFrom?: string | null,
+	/**
+	 *  True when `01/07` and `01/08` must be sent inside the transaction envelope.
+	 *
+	 *  The Device screen's capability note uses this instead of assuming the Fit 4 quirk.
+	 */
+	deviceReadsMustBeEncrypted?: boolean,
 	/**  Whether post-authentication payloads use the transaction envelope. */
 	transactionsEncrypted: boolean,
 	/**  Measured music transfer rate, when the model has one. */
@@ -1083,6 +1109,15 @@ export type DeviceSummary = {
 	/**  Last successful command, ISO 8601. */
 	lastSeen: string | null,
 };
+
+/**  Verification tier of a connected model. */
+export type DeviceSupport =
+/**  Real hardware confirmed the profile end to end. */
+"verified" |
+/**  Shipped by Gadgetbridge as experimental and modelled on a verified family member. */
+"experimental" |
+/**  No source states the model's behaviour; watch writes stay blocked. */
+"unverified";
 
 /**  One expanded-capability bit. */
 export type ExpandedBit = {
@@ -1496,6 +1531,8 @@ export type ProviderUploadRequest = {
 	expectedFormat: string | null,
 	/**  Set only by the confirmation dialog, exactly as for `upload_music`. */
 	confirmed: boolean,
+	/**  Set only after the experimental-model warning, exactly as for `upload_music`. */
+	experimentalConfirmed?: boolean,
 };
 
 /**  One advertised service. */

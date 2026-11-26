@@ -30,6 +30,7 @@ import { dataSource, errorMessage } from "../data";
 import type { MusicDeleteResult, MusicLibrary as MusicLibraryData } from "../data/types";
 import { formatInt, formatRelative } from "../data/format";
 import { keys } from "../lib/keys";
+import { isExperimentalModel } from "../lib/model-support";
 import {
   applyMusicMarker,
   forgetMusicUpload,
@@ -300,10 +301,13 @@ export default function Music() {
   const enqueueUploads = (jobs: TransferJob[]) =>
     musicQueue.enqueue(jobs.map((job) => ({ ...job, scope: uploadScope })));
 
+  const connectedModel = connection.data?.model;
   const sourceProps: MusicSourceProps = {
     library,
     unsupported: watchReadSkipped,
     syncBusy: watchBusy,
+    experimental: isExperimentalModel(connectedModel),
+    modelName: connectedModel?.displayName ?? "This watch",
     note: "",
     uploadMusic,
     uploadProviderEpisode,
@@ -440,6 +444,8 @@ export default function Music() {
           incomplete={incomplete}
           staleKind={staleKind}
           demoOn={demo.data?.enabled === true}
+          experimental={isExperimentalModel(connectedModel)}
+          modelName={connectedModel?.displayName ?? "This watch"}
           onDeleted={rememberDelete}
         />
       </MusicTabPanel>
@@ -486,6 +492,8 @@ export default function Music() {
             syncBusy={watchBusy}
             uploadScope={uploadScope}
             demoOn={demo.data?.enabled === true}
+            experimental={isExperimentalModel(connectedModel)}
+            modelName={connectedModel?.displayName ?? "This watch"}
             uploadLibraryTrack={uploadLibraryTrack}
             enqueue={enqueueUploads}
           />

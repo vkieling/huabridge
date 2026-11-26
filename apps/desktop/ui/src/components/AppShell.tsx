@@ -24,6 +24,7 @@ import type {
 } from "../data/types";
 import { dataScope } from "../lib/data-scope";
 import { keys } from "../lib/keys";
+import { modelSupport } from "../lib/model-support";
 import { setMusicUploadRate } from "../lib/music-sources";
 import {
   musicManageBusy,
@@ -133,23 +134,42 @@ export function hashTargetId(hash: string): string | null {
  * The shell's model advisory, placed by `PageHeader` under every screen's title and subtitle.
  *
  * A compact notice rather than a panel: it is one sentence about the selected model, and the
- * screen's own first panel is what the eye should land on. An unverified model uses the same
- * warning callout as the Spotify limit; a verified model only appears here to name its
- * connection-time limit.
+ * screen's own first panel is what the eye should land on. An experimental or unverified model
+ * uses the same warning callout as the Spotify limit; a verified model only appears here to name
+ * its connection-time limit.
  */
 export function ModelNotice({ model }: { model: DeviceModel | null }) {
-  if (!model || (model.verified && model.connectionTimeLimitSeconds == null)) return null;
+  if (!model) return null;
+  const support = modelSupport(model);
+  if (support === "verified" && model.connectionTimeLimitSeconds == null) return null;
+  const limit =
+    model.connectionTimeLimitSeconds != null
+      ? ` The watch may close a connection after about ${model.connectionTimeLimitSeconds} seconds; a long transfer can be interrupted and will report that failure instead of retrying.`
+      : "";
   return (
     <div className="page-notice">
-      <div className={model.verified ? "notice" : "notice notice-warning"} role="note">
+      <div className={support === "verified" ? "notice" : "notice notice-warning"} role="note">
         <div>
-          <strong>{model.verified ? "Watch model." : "Unverified model."}</strong>{" "}
-          {model.verified
-            ? `${model.displayName} is verified with this build.`
-            : "This model isn't verified yet; changes to the watch are disabled. Pairing, connecting and reads still work."}
-          {model.connectionTimeLimitSeconds != null
-            ? ` The watch may close a connection after about ${model.connectionTimeLimitSeconds} seconds; a long transfer can be interrupted and will report that failure instead of retrying.`
-            : null}
+          {support === "verified" ? (
+            <>
+              <strong>Watch model.</strong> {model.displayName} is verified with this build.
+              {limit}
+            </>
+          ) : support === "experimental" ? (
+            <>
+              <strong>Experimental support.</strong> {model.displayName} hasn't been tested with
+              this app; it borrows Watch Fit 4 behaviour. Watch writes ask for a confirmation
+              first. See docs/devices/verification.md for what verification means and how a model
+              is promoted.
+              {limit}
+            </>
+          ) : (
+            <>
+              <strong>Unverified model.</strong> This model isn't verified yet; changes to the
+              watch are disabled. Pairing, connecting and reads still work.
+              {limit}
+            </>
+          )}
         </div>
       </div>
     </div>

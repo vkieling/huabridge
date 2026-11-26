@@ -171,6 +171,7 @@ describe("Watchfaces actions", () => {
         fileName: "face_b",
         operation: "activate",
         confirmed: true,
+        experimentalConfirmed: true,
       }),
     );
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -229,6 +230,7 @@ describe("Watchfaces actions", () => {
         fileName: "face_c",
         operation: "delete",
         confirmed: true,
+        experimentalConfirmed: true,
       }),
     );
   });

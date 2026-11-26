@@ -63,12 +63,16 @@ function renderDialog({
   uploads = [SINGLE],
   demoOn = false,
   syncBusy = false,
+  experimental = false,
+  modelName = "HUAWEI WATCH FIT 4",
   onOpenChange = vi.fn<(open: boolean) => void>(),
   onConfirm = vi.fn<() => void>(),
 }: {
   uploads?: PendingUpload[];
   demoOn?: boolean;
   syncBusy?: boolean;
+  experimental?: boolean;
+  modelName?: string;
   onOpenChange?: (open: boolean) => void;
   onConfirm?: () => void;
 } = {}) {
@@ -84,6 +88,8 @@ function renderDialog({
         uploads={uploads}
         demoOn={demoOn}
         syncBusy={syncBusy}
+        experimental={experimental}
+        modelName={modelName}
         onConfirm={onConfirm}
       />,
     );
@@ -188,6 +194,19 @@ describe("UploadDialog", () => {
 
     click("Upload");
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the experimental warning only for the experimental tier", () => {
+    renderDialog();
+    expect(document.body.textContent).not.toContain("Experimental support");
+
+    renderDialog({ experimental: true, modelName: "Huawei Watch Fit 3" });
+    expect(document.body.textContent).toContain(
+      "Experimental support: Huawei Watch Fit 3 hasn't been tested with this app; it uses Watch Fit 4 behaviour. Continue?",
+    );
+    expect(document.body.textContent).toContain("docs/devices/verification.md");
+    // Uploading still needs the confirmation; the warning adds a sentence, not a second step.
+    expect(button("Upload").disabled).toBe(false);
   });
 
   it("keeps Upload disabled when there is nothing to send", () => {

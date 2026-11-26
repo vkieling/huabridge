@@ -37,6 +37,9 @@ function renderDialog({
   demoOn = false,
   busy = false,
   error = null as string | null,
+  operation = "delete" as const,
+  experimental = false,
+  modelName = "HUAWEI WATCH FIT 4",
   onOpenChange = vi.fn<(open: boolean) => void>(),
   onConfirm = vi.fn<() => void>(),
 } = {}) {
@@ -49,9 +52,12 @@ function renderDialog({
         open
         onOpenChange={onOpenChange}
         face={face}
+        operation={operation}
         demoOn={demoOn}
         busy={busy}
         error={error}
+        experimental={experimental}
+        modelName={modelName}
         onConfirm={onConfirm}
       />,
     );
