@@ -10,17 +10,18 @@
 
 import type { HourlySample } from "../../data/types";
 import { formatInt } from "../../data/format";
+import { areaColor, areaSoft, areaTint } from "../../lib/palette";
 
 const HEIGHT = 72;
 const VIEW_WIDTH = 240;
 
 type ChannelKey = "steps" | "heartRate" | "stress";
 
-/** Each channel has one hue family; the bar channels keep a strong/soft pair within it. */
+/** Each channel has one hue family; the bar channels keep a strong/mid pair within it. */
 const CHANNEL_COLORS: Record<ChannelKey, { strong: string; soft: string }> = {
-  steps: { strong: "var(--chart-1)", soft: "var(--chart-1-80)" },
-  heartRate: { strong: "var(--metric-heart)", soft: "var(--metric-heart)" },
-  stress: { strong: "var(--metric-stress)", soft: "var(--metric-stress-soft)" },
+  steps: { strong: areaColor("activity"), soft: areaTint("activity") },
+  heartRate: { strong: areaColor("heart"), soft: areaTint("heart") },
+  stress: { strong: areaColor("stress"), soft: areaTint("stress") },
 };
 
 function stepsMax(hourly: HourlySample[]): number {
@@ -230,7 +231,7 @@ function Channel({
                 y={0}
                 width={((end - start) / 24) * VIEW_WIDTH}
                 height={height}
-                style={{ fill: "var(--accent-soft)" }}
+                style={{ fill: areaSoft("workouts") }}
               />
             );
           })}

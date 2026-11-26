@@ -40,18 +40,84 @@
   --chart-1-40: #a8c9cf;
   --chart-1-20: #d3e5e8;
 
-  /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
-     stage marks keep at least 3:1 on --surface. */
-  --metric-heart: #a15463;
-  --metric-heart-soft: #c9878f;
-  --metric-stress: #69706a;
-  --metric-stress-soft: #767c76;
-  --sleep-deep: #1f4a6d;
-  --sleep-light: #5f88ab;
-  --sleep-rem: #33638b;
-  --sleep-nap: #7095ae;
-  --sleep-awake: #7d817c;
-  --sleep-unknown: #5f645e;
+  /* Colour vocabulary (docs/desktop-colour.md). Every base hue used as text or an icon keeps
+     >= 4.5:1 on --surface; the `-soft` value is a tint for a badge, active row or checked chip.
+     The app stays neutral; these are small cues, never fills for whole panels. */
+  --area-activity: #17795b;
+  --area-activity-soft: #e3efeb;
+  --area-calories: #c2410c;
+  --area-calories-soft: #f8e8e2;
+  --area-heart: #b02a4a;
+  --area-heart-soft: #f6e5e9;
+  --area-stress: #96650a;
+  --area-stress-soft: #f2ede2;
+  --area-spo2: #1d5fa8;
+  --area-spo2-soft: #e4ecf5;
+  --area-sleep: #4b4ea8;
+  --area-sleep-soft: #e9eaf5;
+  --area-workouts: #8f3f2b;
+  --area-workouts-soft: #f2e8e6;
+  --area-device: #41546e;
+  --area-device-soft: #e8eaee;
+  --area-watchfaces: #6b3fa0;
+  --area-watchfaces-soft: #ede8f4;
+  --area-music: #a1289a;
+  --area-music-soft: #f4e5f3;
+  --area-neutral: #5c625c;
+  --area-neutral-soft: #ebeceb;
+
+  /* Sleep stages: deep is the darkest indigo, REM violet, light sky blue, awake amber; a nap or an
+     unrecognised stage stays neutral so a missing stage never claims a hue. Marks need >= 3:1. */
+  --sleep-deep: #303a8c;
+  --sleep-deep-soft: #e6e7f1;
+  --sleep-rem: #6d3f9e;
+  --sleep-rem-soft: #ede8f3;
+  --sleep-light: #3a78a0;
+  --sleep-light-soft: #e7eff4;
+  --sleep-awake: #a06a12;
+  --sleep-awake-soft: #f4ede3;
+  --sleep-nap: #7b8a97;
+  --sleep-nap-soft: #eff1f3;
+  --sleep-unknown: #6b716b;
+  --sleep-unknown-soft: #edeeed;
+
+  /* Sport families. Hiking shares walking and the indoor variants share their outdoor sport. */
+  --sport-run: #1a7d3d;
+  --sport-run-soft: #e4efe8;
+  --sport-walk: #5f6b12;
+  --sport-walk-soft: #ecede3;
+  --sport-cycle: #1d5fa8;
+  --sport-cycle-soft: #e4ecf5;
+  --sport-strength: #b45309;
+  --sport-strength-soft: #f6eae1;
+  --sport-swim: #0f6f7a;
+  --sport-swim-soft: #e2eeef;
+  --sport-other: #5c625c;
+  --sport-other-soft: #ebeceb;
+
+  /* Heart-rate zones 1 (easy) to 5 (hard): blue, green, yellow, orange, red. */
+  --hr-zone-1: #2563a8;
+  --hr-zone-1-soft: #e5ecf5;
+  --hr-zone-2: #147a4f;
+  --hr-zone-2-soft: #e3efea;
+  --hr-zone-3: #7d6200;
+  --hr-zone-3-soft: #efece0;
+  --hr-zone-4: #b45309;
+  --hr-zone-4-soft: #f6eae1;
+  --hr-zone-5: #b32636;
+  --hr-zone-5-soft: #f6e5e7;
+
+  /* Music-source marks: the services' own colours, darkened enough to read on --surface. */
+  --brand-pocketcasts: #d92e27;
+  --brand-youtube: #cc0000;
+  --brand-spotify: #12843c;
+  --brand-applemusic: #d81e34;
+
+  /* Older names stay alive: existing readers and charts keep working unchanged. */
+  --metric-heart: var(--area-heart);
+  --metric-heart-soft: var(--area-heart-soft);
+  --metric-stress: var(--area-stress);
+  --metric-stress-soft: var(--area-stress-soft);
 
   --positive: #1e7b4f;
   --negative: #c4242a;
@@ -130,18 +196,77 @@
   --chart-1-40: #2b5660;
   --chart-1-20: #1d3a40;
 
-  /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
-     stage marks keep at least 3:1 on --surface. */
-  --metric-heart: #e0a0ab;
-  --metric-heart-soft: #b8838d;
-  --metric-stress: #848a84;
-  --metric-stress-soft: #747a74;
-  --sleep-deep: #5f93c4;
-  --sleep-light: #a3c6e0;
-  --sleep-rem: #82b6d9;
-  --sleep-nap: #b9d1e4;
-  --sleep-awake: #b4b8b1;
-  --sleep-unknown: #929790;
+  /* See the light block for the rules. Dark bases are lighter so each keeps >= 4.5:1 on the dark
+     surface; `-soft` is a low-chroma tint mixed towards the dark surface. */
+  --area-activity: #4fd1a5;
+  --area-activity-soft: #1f352f;
+  --area-calories: #f59e68;
+  --area-calories-soft: #3a2d25;
+  --area-heart: #f08a9b;
+  --area-heart-soft: #39292d;
+  --area-stress: #e0b44e;
+  --area-stress-soft: #363021;
+  --area-spo2: #7fb6f0;
+  --area-spo2-soft: #27303b;
+  --area-sleep: #a5a8f0;
+  --area-sleep-soft: #2d2e3b;
+  --area-workouts: #e2937a;
+  --area-workouts-soft: #372b28;
+  --area-device: #9fb4d0;
+  --area-device-soft: #2c3035;
+  --area-watchfaces: #c0a3f5;
+  --area-watchfaces-soft: #312d3b;
+  --area-music: #e999e7;
+  --area-music-soft: #382c39;
+  --area-neutral: #b6bab6;
+  --area-neutral-soft: #303131;
+
+  --sleep-deep: #8f97e8;
+  --sleep-deep-soft: #292b39;
+  --sleep-rem: #c3a3ef;
+  --sleep-rem-soft: #322d3a;
+  --sleep-light: #9cc9e8;
+  --sleep-light-soft: #2b3339;
+  --sleep-awake: #e2b862;
+  --sleep-awake-soft: #373124;
+  --sleep-nap: #a9b4bd;
+  --sleep-nap-soft: #2e3032;
+  --sleep-unknown: #a0a59e;
+  --sleep-unknown-soft: #2c2e2d;
+
+  --sport-run: #5ecf9e;
+  --sport-run-soft: #22342d;
+  --sport-walk: #d4d97a;
+  --sport-walk-soft: #343628;
+  --sport-cycle: #7fb6f0;
+  --sport-cycle-soft: #27303b;
+  --sport-strength: #f59e68;
+  --sport-strength-soft: #3a2d25;
+  --sport-swim: #6fd3d8;
+  --sport-swim-soft: #243537;
+  --sport-other: #b6bab6;
+  --sport-other-soft: #303131;
+
+  --hr-zone-1: #7cb0e8;
+  --hr-zone-1-soft: #262f39;
+  --hr-zone-2: #5ecf9e;
+  --hr-zone-2-soft: #22342d;
+  --hr-zone-3: #e3c35a;
+  --hr-zone-3-soft: #373323;
+  --hr-zone-4: #f0a05f;
+  --hr-zone-4-soft: #392d23;
+  --hr-zone-5: #f28b96;
+  --hr-zone-5-soft: #392a2c;
+
+  --brand-pocketcasts: #ff8b86;
+  --brand-youtube: #ff6b6b;
+  --brand-spotify: #1ed760;
+  --brand-applemusic: #ff6b7d;
+
+  --metric-heart: var(--area-heart);
+  --metric-heart-soft: var(--area-heart-soft);
+  --metric-stress: var(--area-stress);
+  --metric-stress-soft: var(--area-stress-soft);
 
   --positive: #4bbf82;
   --negative: #e56a76;
@@ -370,6 +495,7 @@ button {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -388,15 +514,32 @@ button {
   stroke: currentColor;
 }
 
+/* The route's area tint lives on the icon only; the label stays ink. */
+.nav-item .nav-icon {
+  color: var(--nav-area, var(--muted));
+}
+
 .nav-item:hover {
   background: var(--active);
   color: var(--ink);
 }
 
 .nav-item.active {
-  background: var(--active);
+  background: var(--nav-area-soft, var(--active));
   color: var(--ink);
   font-weight: 500;
+}
+
+/* A 3px bar in the area hue, inset from the rounded row so it reads as a marker, not a border. */
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--nav-area, var(--accent));
 }
 
 .nav-item .nav-count {
@@ -838,6 +981,36 @@ button {
   margin-bottom: var(--space-section);
 }
 
+.page-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.page-heading-copy {
+  min-width: 0;
+}
+
+/* The area badge: a soft rounded square with the route's icon in its base hue. */
+.area-badge {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--area-soft, var(--raised));
+  color: var(--area-color, var(--muted));
+  flex: none;
+  margin-top: 1px;
+}
+
+.area-badge svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+}
+
 .page-title {
   font-size: var(--fs-title);
   font-weight: 600;
@@ -1120,6 +1293,27 @@ a.kpi:hover {
   width: 14px;
   height: 14px;
   stroke: currentColor;
+}
+
+/* An optional area cue before a stat's label; the value itself always stays ink. */
+.stat-area-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--area-color);
+}
+
+.stat-area-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+}
+
+.stat-area-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--area-color);
+  flex: none;
 }
 
 .stat-value {
@@ -2586,8 +2780,8 @@ select.input {
   width: 18px;
   height: 9px;
   flex: none;
-  background: var(--accent-soft);
-  border: 1px solid var(--chart-1-40);
+  background: var(--area-workouts-soft);
+  border: 1px solid var(--area-workouts);
 }
 
 .dayband-row,
@@ -3610,9 +3804,9 @@ select.input {
 }
 
 .chip-toggle[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  border-color: var(--area-color, var(--accent));
+  background: var(--area-soft, var(--accent-soft));
+  color: var(--ink);
 }
 
 .chip-toggle[aria-pressed="false"] {
@@ -3622,7 +3816,7 @@ select.input {
 
 .chip-toggle-mark {
   font-size: 11px;
-  color: var(--accent);
+  color: var(--area-color, var(--accent));
 }
 
 .chip-toggle[aria-pressed="false"] .chip-toggle-mark {

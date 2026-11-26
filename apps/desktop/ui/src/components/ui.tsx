@@ -9,6 +9,9 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import type { AreaKey } from "../lib/palette";
+import { AREA_ICONS, areaStyle, useRouteChrome } from "./areas";
+import type { AreaIcon } from "./areas";
 import { IconAlert, IconRefresh } from "./icons";
 import { usePageNotice } from "./page-notice";
 
@@ -17,19 +20,33 @@ export function PageHeader({
   subtitle,
   actions,
   freshness,
+  area,
+  icon,
 }: {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
   freshness?: ReactNode;
+  /** Override the route's area; normally the shell supplies it from the route table. */
+  area?: AreaKey;
+  /** Override the route's icon. */
+  icon?: AreaIcon;
 }) {
   const notice = usePageNotice();
+  const route = useRouteChrome();
+  const resolvedArea = area ?? route.area;
+  const BadgeIcon = icon ?? (area ? AREA_ICONS[area] : route.Icon);
   return (
     <>
       <header className="page-header">
-        <div>
-          <h1 className="page-title">{title}</h1>
-          {subtitle ? <div className="page-sub">{subtitle}</div> : null}
+        <div className="page-heading" style={areaStyle(resolvedArea)}>
+          <span className="area-badge" aria-hidden>
+            <BadgeIcon size={18} />
+          </span>
+          <div className="page-heading-copy">
+            <h1 className="page-title">{title}</h1>
+            {subtitle ? <div className="page-sub">{subtitle}</div> : null}
+          </div>
         </div>
         {actions || freshness ? (
           <div className="page-actions">
@@ -220,15 +237,32 @@ export function Stat({
   value,
   unit,
   sub,
+  area,
+  icon,
 }: {
   label: string;
   value: ReactNode;
   unit?: string;
   sub?: ReactNode;
+  /** Optional area cue before the label; the value stays ink. */
+  area?: AreaKey;
+  /** A small icon instead of the default dot. */
+  icon?: ReactNode;
 }) {
   return (
     <div className="stat">
-      <div className="stat-label">{label}</div>
+      <div className="stat-label" style={area ? areaStyle(area) : undefined}>
+        {area ? (
+          icon ? (
+            <span className="stat-area-icon" aria-hidden>
+              {icon}
+            </span>
+          ) : (
+            <span className="stat-area-dot" aria-hidden />
+          )
+        ) : null}
+        {label}
+      </div>
       <div className="stat-value">
         {value}
         {unit ? <span className="unit">{unit}</span> : null}

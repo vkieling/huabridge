@@ -814,6 +814,7 @@ function WeekPanel({
           goal={{ value: 10_000, label: "10,000" }}
           highlightKey={selected}
           onSelectKey={onSelectDay}
+          area="activity"
           formatValue={(value) => formatInt(value)}
         />
       )}

@@ -11,7 +11,7 @@ import "uplot/dist/uPlot.min.css";
 
 import { useMeasure } from "../../lib/useMeasure";
 import { useTheme } from "../../lib/theme";
-import { readCssVar } from "./scale";
+import { readToken } from "../../lib/palette";
 
 export interface SeriesPoint {
   /** Seconds from the start of the workout. */
@@ -46,11 +46,11 @@ export function TimeSeriesChart({
   useEffect(() => {
     const host = ref.current;
     if (!host || width < 40 || points.length === 0) return;
-    const accent = readCssVar("--chart-1", "#1b6c80");
-    const muted = readCssVar("--muted", "#5b615d");
-    const grid = readCssVar("--grid", "#e7e9e2");
-    const faint = readCssVar("--faint", "#6c726e");
-    const font = `11px ${readCssVar("--font-sans", "sans-serif")}`;
+    const accent = readToken("--chart-1");
+    const muted = readToken("--muted");
+    const grid = readToken("--grid");
+    const faint = readToken("--faint");
+    const font = `11px ${readToken("--font-sans")}`;
     const xs = points.map((point) => point.t);
     const ys = points.map((point) => point.value);
     const finite = ys.filter((value): value is number => value !== null);

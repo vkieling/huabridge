@@ -14,7 +14,12 @@ import "uplot/dist/uPlot.min.css";
 import { useMeasure } from "../../lib/useMeasure";
 import { useTheme } from "../../lib/theme";
 import { formatMinute } from "../../lib/day-detail";
-import { readCssVar } from "./scale";
+import {
+  areaSoft,
+  readToken,
+  resolveColor,
+  sleepStageColor,
+} from "../../lib/palette";
 
 const DAY_MINUTES = 24 * 60;
 /** The narrowest x span a drag or a screenshot zoom may select, in minutes. */
@@ -163,16 +168,16 @@ export function DayChart({
   useEffect(() => {
     const host = ref.current;
     if (!host || width < 40) return;
-    const muted = readCssVar("--muted", "#5b615d");
-    const grid = readCssVar("--grid", "#e7e9e2");
-    const faint = readCssVar("--faint", "#6c726e");
-    const ink = readCssVar("--ink", "#15171a");
-    const font = `11px ${readCssVar("--font-sans", "sans-serif")}`;
-    const workoutFill = readCssVar("--accent-soft", "#e8f1f2");
+    const muted = readToken("--muted");
+    const grid = readToken("--grid");
+    const faint = readToken("--faint");
+    const ink = readToken("--ink");
+    const font = `11px ${readToken("--font-sans")}`;
+    const workoutFill = resolveColor(areaSoft("activity"));
     const levelFill = {
-      low: readCssVar("--positive", "#1e7b4f"),
-      normal: readCssVar("--warning", "#92400e"),
-      high: readCssVar("--negative", "#c4242a"),
+      low: readToken("--positive"),
+      normal: readToken("--warning"),
+      high: readToken("--negative"),
     };
     /** The x span currently drawn, so overlay marks can be clamped to the visible zoom. */
     const viewBounds = (self: uPlot): [number, number] => {
@@ -189,21 +194,8 @@ export function DayChart({
       self.ctx.rect(self.bbox.left, self.bbox.top, self.bbox.width, self.bbox.height);
       self.ctx.clip();
     };
-    const stageFill = (label: string) =>
-      resolveToken(
-        label === "Light"
-          ? "var(--sleep-light)"
-          : label === "Deep"
-            ? "var(--sleep-deep)"
-            : label === "REM"
-              ? "var(--sleep-rem)"
-              : label === "Awake"
-                ? "var(--sleep-awake)"
-                : label === "Nap"
-                  ? "var(--sleep-nap)"
-                  : "var(--sleep-unknown)",
-      );
-    const resolveSeries = (value: string) => resolveToken(value);
+    const stageFill = (label: string) => resolveColor(sleepStageColor(label));
+    const resolveSeries = (value: string) => resolveColor(value);
 
     const xs = Array.from({ length: DAY_MINUTES }, (_, minute) => minute);
     const data: uPlot.AlignedData = [
@@ -627,13 +619,6 @@ export function DayChart({
       </div>
     </div>
   );
-}
-
-/** Resolve a `var(--token)` string to the canvas-visible colour it names. */
-function resolveToken(value: string): string {
-  const match = /^var\((--[\w-]+)\)$/.exec(value.trim());
-  if (!match) return value;
-  return readCssVar(match[1], value);
 }
 
 /**

@@ -25,6 +25,7 @@ import {
 import { aggregateMetric, METRIC_CONFIG, type DayMetric } from "../data/derive";
 import type { MetricId, MetricSeries, RangeKey } from "../data/types";
 import { dataScopeKey } from "../lib/data-scope";
+import { metricArea } from "../lib/palette";
 import { keys } from "../lib/keys";
 import { BarChart, type BarDatum } from "../components/charts/BarChart";
 import { LineChart, type LineDatum } from "../components/charts/LineChart";
@@ -350,6 +351,7 @@ function SeriesBlock({ series }: { series: MetricSeries }) {
           digits={config.digits}
           formatValue={formatValue}
           highlightKey={series.points.at(-1)?.date}
+          area={metricArea(series.metric)}
           goal={series.metric === "steps" && series.bucket === "day" ? { value: 10_000, label: "10,000" } : null}
         />
       ) : (
@@ -360,6 +362,7 @@ function SeriesBlock({ series }: { series: MetricSeries }) {
           unit={unit}
           digits={config.digits}
           formatValue={formatValue}
+          area={metricArea(series.metric)}
           reference={
             series.baseline !== null
               ? { value: series.baseline, label: "30-day mean" }
@@ -418,6 +421,7 @@ function RestingHrBlock({ series }: { series: MetricSeries }) {
         }))}
         ariaLabel="Resting heart rate for the last 30 days"
         height={150}
+        area="heart"
         unit="bpm"
         digits={0}
         reference={series.average !== null ? { value: series.average, label: "30-day mean" } : null}

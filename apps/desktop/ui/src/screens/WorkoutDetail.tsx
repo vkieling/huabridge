@@ -36,14 +36,9 @@ import {
   Panel,
   PanelLink,
 } from "../components/ui";
+import { hrZoneColor } from "../lib/palette";
 
-const ZONE_FILLS = [
-  "var(--chart-1-20)",
-  "var(--chart-1-40)",
-  "var(--chart-1-60)",
-  "var(--chart-1-80)",
-  "var(--chart-1)",
-];
+const ZONE_FILLS = [1, 2, 3, 4, 5].map((zone) => hrZoneColor(zone));
 
 export default function WorkoutDetail() {
   const params = useParams();

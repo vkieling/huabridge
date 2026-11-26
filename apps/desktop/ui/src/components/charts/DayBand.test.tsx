@@ -1,7 +1,7 @@
 /**
- * The day band keeps its three channels visually separate: steps stay in the teal family, heart
- * rate is a muted rose line, and stress is a neutral bar series. When stress is absent the channel
- * keeps its label and hint instead of inventing a mark.
+ * The day band keeps its three channels visually separate: steps use the activity family, heart
+ * rate the heart rose, and stress the amber bar series. When stress is absent the channel keeps
+ * its label and hint instead of inventing a mark.
  */
 
 import { renderToStaticMarkup } from "react-dom/server";
@@ -30,22 +30,22 @@ function count(markup: string, token: string): number {
 }
 
 describe("DayBand series styling", () => {
-  it("keeps steps teal while heart rate and stress use their semantic tokens", () => {
+  it("keeps one hue family per channel through the area tokens", () => {
     const markup = rendered(hourly);
 
-    expect(count(markup, "fill:var(--chart-1-80)")).toBe(2);
-    expect(count(markup, "fill:var(--chart-1)")).toBe(1);
-    expect(count(markup, "stroke:var(--metric-heart)")).toBe(1);
-    expect(count(markup, "fill:var(--metric-stress-soft)")).toBe(2);
-    expect(count(markup, "fill:var(--metric-stress)")).toBe(1);
-    expect(markup).not.toContain("var(--chart-1-60)");
+    expect(count(markup, "var(--area-activity) 70%")).toBe(2);
+    expect(count(markup, "fill:var(--area-activity)")).toBe(1);
+    expect(count(markup, "stroke:var(--area-heart)")).toBe(1);
+    expect(count(markup, "var(--area-stress) 70%")).toBe(2);
+    expect(count(markup, "fill:var(--area-stress)")).toBe(1);
+    expect(markup).not.toContain("var(--chart-1");
     expect(markup).not.toContain("var(--negative)");
   });
 
   it("keeps the workout span a quiet band under every channel", () => {
     const markup = rendered(hourly, true);
 
-    expect(count(markup, "fill:var(--accent-soft)")).toBe(3);
+    expect(count(markup, "fill:var(--area-workouts-soft)")).toBe(3);
     expect(markup).toContain("Workout · Running · 6.87 km");
     expect(markup).toContain("Shaded time is inside the workout.");
   });
@@ -61,7 +61,7 @@ describe("DayBand series styling", () => {
       />,
     );
 
-    expect(count(markup, "fill:var(--accent-soft)")).toBe(6);
+    expect(count(markup, "fill:var(--area-workouts-soft)")).toBe(6);
     expect(markup).toContain("2 workouts · Running · 5.40 km · Walking · 2.10 km");
     expect(markup).toContain("Shaded time is inside the workouts.");
   });
@@ -79,13 +79,13 @@ describe("DayBand series styling", () => {
     expect(markup).toContain('<span class="dayband-name">Steps</span><span class="dayband-value">—</span>');
     expect(markup).toContain('<span class="dayband-hint">No data</span>');
     // Only the heart-rate line and stress bars remain; the steps channel has no bar rects.
-    expect(markup).not.toContain("fill:var(--chart-1-80)");
+    expect(markup).not.toContain("var(--area-activity) 70%");
   });
 
   it("names the absent stress channel without drawing a stress mark", () => {
     const markup = rendered(hourly.map((sample) => ({ ...sample, stress: null })));
 
     expect(markup).toContain("Not available from this watch");
-    expect(markup).not.toContain("var(--metric-stress");
+    expect(markup).not.toContain("var(--area-stress");
   });
 });

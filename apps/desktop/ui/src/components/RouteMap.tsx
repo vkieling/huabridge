@@ -25,7 +25,7 @@ import type { MapFailure } from "../lib/route-map-state";
 import { useTheme } from "../lib/theme";
 import { RouteMapFrame } from "./RouteMapFrame";
 import { mountRouteMap, type RouteMapInstance } from "./route-map-instance";
-import { readCssVar } from "./charts/scale";
+import { readToken } from "../lib/palette";
 
 export function RouteMap({
   route,
@@ -88,9 +88,9 @@ export function RouteMap({
       route,
       splits,
       tileUrl: tiles,
-      ground: readCssVar("--map-ground", "#e9ece6"),
-      routeColor: readCssVar("--map-route", "#d1196a"),
-      casingColor: readCssVar("--map-route-casing", "#ffffff"),
+      ground: readToken("--map-ground"),
+      routeColor: readToken("--map-route"),
+      casingColor: readToken("--map-route-casing"),
       onFailure: (kind) => failureCallback.current(kind),
       onTilesReady: () => readyCallback.current?.(),
     });
@@ -106,9 +106,9 @@ export function RouteMap({
 
   useEffect(() => {
     mounted.current?.setTheme(
-      readCssVar("--map-ground", "#e9ece6"),
-      readCssVar("--map-route", "#d1196a"),
-      readCssVar("--map-route-casing", "#ffffff"),
+      readToken("--map-ground"),
+      readToken("--map-route"),
+      readToken("--map-route-casing"),
     );
   }, [resolved]);
 

@@ -5,6 +5,7 @@
  */
 
 import type { SleepConsistency } from "../../data/types";
+import { areaTint } from "../../lib/palette";
 import { useMeasure } from "../../lib/useMeasure";
 
 const SPAN = 18 * 60;
@@ -63,7 +64,7 @@ export function SleepWindowChart({ consistency }: { consistency: SleepConsistenc
                 width={Math.max(2, right - Math.max(labelWidth, left))}
                 height={9}
                 rx={2}
-                style={{ fill: "var(--chart-1-40)" }}
+                style={{ fill: areaTint("sleep", 55) }}
               >
                 <title>{`${night.date}: asleep ${Math.floor(night.asleepMinutes / 60)} h ${night.asleepMinutes % 60} m`}</title>
               </rect>

@@ -26,6 +26,7 @@ import { dataScope } from "../lib/data-scope";
 import { keys } from "../lib/keys";
 import { modelSupport } from "../lib/model-support";
 import { setMusicUploadRate } from "../lib/music-sources";
+import type { AreaKey } from "../lib/palette";
 import {
   musicManageBusy,
   musicManageKind,
@@ -72,6 +73,7 @@ import {
   IconWorkouts,
 } from "./icons";
 import { ConnectionPill } from "./ConnectionPill";
+import { navAreaStyle, RouteChromeProvider } from "./areas";
 import { PageNoticeProvider } from "./page-notice";
 import { StartupNotice } from "./StartupNotice";
 import { SyncDialog } from "./SyncDialog";
@@ -79,31 +81,34 @@ import { SyncControl } from "./SyncMenu";
 import { Pill } from "./ui";
 import { WatchIdentity } from "./WatchIdentity";
 
-const NAV: { group: string; items: { to: string; label: string; icon: typeof IconToday; end?: boolean }[] }[] = [
+const NAV: {
+  group: string;
+  items: { to: string; label: string; icon: typeof IconToday; area: AreaKey; end?: boolean }[];
+}[] = [
   {
     group: "Health",
     items: [
-      { to: "/", label: "Today", icon: IconToday, end: true },
-      { to: "/trends", label: "Trends", icon: IconTrends },
-      { to: "/sleep", label: "Sleep", icon: IconSleep },
-      { to: "/workouts", label: "Workouts", icon: IconWorkouts },
+      { to: "/", label: "Today", icon: IconToday, area: "activity", end: true },
+      { to: "/trends", label: "Trends", icon: IconTrends, area: "activity" },
+      { to: "/sleep", label: "Sleep", icon: IconSleep, area: "sleep" },
+      { to: "/workouts", label: "Workouts", icon: IconWorkouts, area: "workouts" },
     ],
   },
   {
     group: "Watch",
     items: [
-      { to: "/device", label: "Device", icon: IconWatch },
-      { to: "/watchfaces", label: "Watchfaces", icon: IconWatchface },
-      { to: "/music", label: "Music", icon: IconMusic },
-      { to: "/settings", label: "Settings", icon: IconSliders },
+      { to: "/device", label: "Device", icon: IconWatch, area: "device" },
+      { to: "/watchfaces", label: "Watchfaces", icon: IconWatchface, area: "watchfaces" },
+      { to: "/music", label: "Music", icon: IconMusic, area: "music" },
+      { to: "/settings", label: "Settings", icon: IconSliders, area: "neutral" },
     ],
   },
   {
     group: "App",
     items: [
-      { to: "/app-settings", label: "App settings", icon: IconSliders },
-      { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal },
-      { to: "/connect", label: "Connect a watch", icon: IconPlug },
+      { to: "/app-settings", label: "App settings", icon: IconSliders, area: "neutral" },
+      { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal, area: "neutral" },
+      { to: "/connect", label: "Connect a watch", icon: IconPlug, area: "neutral" },
     ],
   },
 ];
@@ -641,6 +646,7 @@ export default function AppShell() {
               key={item.to}
               to={item.to}
               end={item.end}
+              style={navAreaStyle(item.area)}
               className={({ isActive }) =>
                 isActive || (item.to === "/" && todayDetailOpen)
                   ? "nav-item active"
@@ -648,7 +654,7 @@ export default function AppShell() {
               }
               onClick={() => setNavOpen(false)}
             >
-              <item.icon />
+              <item.icon className="nav-icon" />
               {item.label}
             </NavLink>
           ))}
@@ -741,7 +747,9 @@ export default function AppShell() {
                   />
                 ) : null}
                 <PageNoticeProvider notice={<ModelNotice model={model} />}>
-                  <Outlet />
+                  <RouteChromeProvider pathname={location.pathname}>
+                    <Outlet />
+                  </RouteChromeProvider>
                 </PageNoticeProvider>
               </div>
             </div>

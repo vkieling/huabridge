@@ -7,6 +7,8 @@
 import { useId, useState } from "react";
 
 import { useMeasure } from "../../lib/useMeasure";
+import type { AreaKey } from "../../lib/palette";
+import { areaColor } from "../../lib/palette";
 import { labelIndices, niceTicks } from "./scale";
 
 export interface LineDatum {
@@ -24,6 +26,7 @@ export function LineChart({
   reference,
   showDots,
   formatValue,
+  area,
 }: {
   data: LineDatum[];
   ariaLabel: string;
@@ -33,7 +36,10 @@ export function LineChart({
   reference?: { value: number; label: string } | null;
   showDots?: boolean;
   formatValue?: (value: number) => string;
+  /** The area whose hue this series takes; without one it keeps the chart teal. */
+  area?: AreaKey;
 }) {
+  const color = area ? areaColor(area) : "var(--chart-1)";
   const [ref, width] = useMeasure<HTMLDivElement>();
   const titleId = useId();
   const [hovered, setHovered] = useState<number | null>(null);
@@ -140,7 +146,7 @@ export function LineChart({
             key={index}
             d={path}
             fill="none"
-            style={{ stroke: "var(--chart-1)", strokeWidth: 2, strokeLinejoin: "round", strokeLinecap: "round" }}
+            style={{ stroke: color, strokeWidth: 2, strokeLinejoin: "round", strokeLinecap: "round" }}
           />
         ))}
 
@@ -152,7 +158,7 @@ export function LineChart({
                 cx={x(index)}
                 cy={y(entry.value)}
                 r={data.length <= 14 ? 2.2 : 1.6}
-                style={{ fill: "var(--chart-1)" }}
+                style={{ fill: color }}
               />
             ),
           )}

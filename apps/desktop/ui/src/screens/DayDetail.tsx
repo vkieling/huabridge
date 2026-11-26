@@ -59,6 +59,8 @@ import {
   type DayDetailMetric,
 } from "../lib/day-detail";
 import { dataScopeKey } from "../lib/data-scope";
+import { areaColor, areaTint, type AreaKey } from "../lib/palette";
+import { areaStyle } from "../components/areas";
 import { keys } from "../lib/keys";
 import {
   dayDetailHref,
@@ -78,6 +80,17 @@ const CHART_ORDER: DayDetailMetric[] = [
   "spo2",
   "sleep",
 ];
+
+/** The area hue each day-detail chip takes when it is checked. */
+const CHIP_AREA: Record<DayDetailMetric, AreaKey> = {
+  heartRate: "heart",
+  steps: "activity",
+  calories: "calories",
+  distance: "activity",
+  stress: "stress",
+  spo2: "spo2",
+  sleep: "sleep",
+};
 
 // Stable empty props: a fresh `[]` each render would make DayChart rebuild its uPlot instance
 // on every cursor move.
@@ -231,7 +244,7 @@ export default function DayDetail() {
           label: "Heart rate",
           values: model.heart,
           kind: "line",
-          color: "var(--metric-heart)",
+          color: areaColor("heart"),
         } satisfies DayChartSeries,
         ...(hasValue(model.resting)
           ? [
@@ -252,7 +265,7 @@ export default function DayDetail() {
                 label: "Heart rate from workout",
                 values: model.heartFill,
                 kind: "line",
-                color: "var(--metric-heart-soft)",
+                color: areaTint("heart"),
               } satisfies DayChartSeries,
             ]
           : []),
@@ -263,7 +276,7 @@ export default function DayDetail() {
           label: "Steps",
           values: model.steps,
           kind: "bars",
-          color: "var(--chart-1)",
+          color: areaColor("activity"),
         } satisfies DayChartSeries,
         ...(hasValue(model.stepsFill)
           ? [
@@ -272,7 +285,7 @@ export default function DayDetail() {
                 label: "Steps from workout",
                 values: model.stepsFill,
                 kind: "bars",
-                color: "var(--chart-1-40)",
+                color: areaTint("activity", 80),
               } satisfies DayChartSeries,
             ]
           : []),
@@ -281,7 +294,7 @@ export default function DayDetail() {
           label: "Running total",
           values: model.cumulative,
           kind: "line",
-          color: "var(--chart-1-60)",
+          color: areaTint("activity", 80),
           connectGaps: true,
           scale: "y2",
         } satisfies DayChartSeries,
@@ -292,7 +305,7 @@ export default function DayDetail() {
           label: "Calories",
           values: model.kcal,
           kind: "bars",
-          color: "var(--chart-1-60)",
+          color: areaColor("calories"),
         } satisfies DayChartSeries,
         ...(hasValue(model.kcalFill)
           ? [
@@ -301,7 +314,7 @@ export default function DayDetail() {
                 label: "Calories from workout",
                 values: model.kcalFill,
                 kind: "bars",
-                color: "var(--chart-1-40)",
+                color: areaTint("calories"),
               } satisfies DayChartSeries,
             ]
           : []),
@@ -312,7 +325,7 @@ export default function DayDetail() {
           label: "Distance",
           values: model.distance,
           kind: "bars",
-          color: "var(--chart-1-40)",
+          color: areaColor("activity"),
         } satisfies DayChartSeries,
       ],
       stress: [] as DayChartSeries[],
@@ -322,7 +335,7 @@ export default function DayDetail() {
           label: "SpO₂",
           values: model.spo2,
           kind: "points",
-          color: "var(--chart-1)",
+          color: areaColor("spo2"),
         } satisfies DayChartSeries,
       ],
       sleep: [] as DayChartSeries[],
@@ -474,6 +487,8 @@ export default function DayDetail() {
               key={metric}
               type="button"
               className="chip-toggle"
+              data-area={CHIP_AREA[metric]}
+              style={areaStyle(CHIP_AREA[metric])}
               aria-pressed={effective[metric]}
               aria-controls={`day-chart-${metric}`}
               onClick={() => toggleMetric(metric)}

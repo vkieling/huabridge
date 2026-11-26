@@ -18,6 +18,7 @@
 
 import type { ReactNode } from "react";
 
+import { brandColor } from "../../lib/palette";
 import type { MusicTab } from "./tab-state";
 
 interface TablerIcon {
@@ -93,8 +94,18 @@ const ICONS: Record<MusicTab, TablerIcon | SimpleIcon> = {
   },
 };
 
+/** Brand marks keep their service's colour; the neutral tabs inherit the surrounding text. */
+const BRAND: Partial<Record<MusicTab, "pocketcasts" | "youtube" | "spotify" | "applemusic">> = {
+  "pocket-casts": "pocketcasts",
+  youtube: "youtube",
+  spotify: "spotify",
+  "apple-music": "applemusic",
+};
+
 export function MusicTabIcon({ tab, size = 16 }: { tab: MusicTab; size?: number }) {
   const icon = ICONS[tab];
+  const brand = BRAND[tab];
+  const style = brand ? { color: brandColor(brand) } : undefined;
   if (icon.kind === "filled") {
     return (
       <svg
@@ -103,6 +114,7 @@ export function MusicTabIcon({ tab, size = 16 }: { tab: MusicTab; size?: number 
         height={size}
         viewBox="0 0 24 24"
         fill="currentColor"
+        style={style}
         aria-hidden="true"
         focusable="false"
         data-icon={tab}
@@ -119,6 +131,7 @@ export function MusicTabIcon({ tab, size = 16 }: { tab: MusicTab; size?: number 
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
+      style={style}
       strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"

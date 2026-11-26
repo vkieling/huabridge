@@ -254,7 +254,7 @@ export function BrandMark() {
       <rect x="9.5" y="4" width="11" height="22" rx="4" stroke="currentColor" strokeWidth="1.6" />
       <rect x="12" y="7.5" width="6" height="9" rx="2" fill="currentColor" opacity="0.16" />
       <path d="M12 20.5h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="15" cy="10.5" r="1.4" fill="#1b6c80" />
+      <circle cx="15" cy="10.5" r="1.4" fill="var(--chart-1)" />
     </svg>
   );
 }

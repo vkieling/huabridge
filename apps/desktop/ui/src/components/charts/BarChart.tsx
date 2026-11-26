@@ -8,6 +8,8 @@ import { useId, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { useMeasure } from "../../lib/useMeasure";
+import type { AreaKey } from "../../lib/palette";
+import { areaColor, areaTint } from "../../lib/palette";
 import { labelIndices, niceTicks } from "./scale";
 
 export interface BarDatum {
@@ -28,6 +30,7 @@ export function BarChart({
   highlightKey,
   onSelectKey,
   formatValue,
+  area,
 }: {
   data: BarDatum[];
   ariaLabel: string;
@@ -39,7 +42,11 @@ export function BarChart({
   /** Makes every bar a keyboard-operable shortcut for the day it represents. */
   onSelectKey?: (key: string) => void;
   formatValue?: (value: number) => string;
+  /** The area whose hue this series takes; without one it keeps the chart teal. */
+  area?: AreaKey;
 }) {
+  const color = area ? areaColor(area) : "var(--chart-1)";
+  const softColor = area ? areaTint(area) : "var(--chart-1-60)";
   const [ref, width] = useMeasure<HTMLDivElement>();
   const titleId = useId();
   const [hovered, setHovered] = useState<number | null>(null);
@@ -164,7 +171,7 @@ export function BarChart({
                   height={Math.max(1, margins.top + plotHeight - y(entry.value))}
                   rx={0}
                   style={{
-                    fill: highlighted ? "var(--chart-1)" : "var(--chart-1-60)",
+                    fill: highlighted ? color : softColor,
                     opacity: hovered === null || hovered === index ? 1 : 0.72,
                   }}
                 />
