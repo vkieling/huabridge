@@ -12,8 +12,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DayChart, dayChartXRange } from "./DayChart";
-import type { DayChartSeries, DayChartZoom } from "./DayChart";
+import { DayChart, barPath, dayChartXRange } from "./DayChart";
+import type { DayChartRun, DayChartSeries, DayChartZoom } from "./DayChart";
 
 const uplotMock = vi.hoisted(() => {
   // uPlot and the theme helper read matchMedia while their modules load.
@@ -119,6 +119,27 @@ const SERIES_REBUILT: DayChartSeries[] = [
     dashed: true,
   },
 ];
+
+const CLIP_RUNS: DayChartRun[] = [
+  { start: 540, end: 700, label: "Crossing both edges", score: 50, level: "normal" },
+  { start: 500, end: 560, label: "Before the zoom", score: 20, level: "low" },
+  { start: 680, end: 720, label: "After the zoom", score: 80, level: "high" },
+];
+
+function ClipHarness() {
+  return (
+    <DayChart
+      series={SERIES}
+      ariaLabel="clip chart"
+      formatY={(value) => String(value)}
+      zoom={{ min: 600, max: 660 }}
+      runs={CLIP_RUNS}
+      runMode="stress"
+      workouts={[{ start: 540, end: 720, label: "Running" }]}
+      reference={{ value: 50, label: "Ref" }}
+    />
+  );
+}
 
 function Harness() {
   const [zoom, setZoom] = useState<DayChartZoom | null>(null);
@@ -284,5 +305,105 @@ describe("day chart shared zoom", () => {
       }
     });
     expect(screen.getByTestId("zoom-reports").textContent).toBe("1");
+  });
+});
+
+describe("day chart overlay clipping", () => {
+  const bbox = { left: 50, top: 10, width: 300, height: 100 };
+
+  it("clips workout shading, stress runs and the reference line to the plot", async () => {
+    render(<ClipHarness />);
+    await waitFor(() => expect(uplotMock.FakePlot.instances).toHaveLength(1));
+    const plot = uplotMock.FakePlot.instances[0];
+
+    const clipRects: number[][] = [];
+    const fillRects: number[][] = [];
+    const ctx = {
+      save: () => {},
+      restore: () => {},
+      beginPath: () => {},
+      rect: (x: number, y: number, width: number, height: number) =>
+        clipRects.push([x, y, width, height]),
+      clip: () => {},
+      fillRect: (x: number, y: number, width: number, height: number) =>
+        fillRects.push([x, y, width, height]),
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      setLineDash: () => {},
+      fillText: () => {},
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textAlign: "",
+    };
+    const xMin = 600;
+    const xMax = 660;
+    const self = {
+      ctx,
+      bbox,
+      scales: { x: { min: xMin, max: xMax }, y: { min: 0, max: 100 } },
+      valToPos: (value: number, key: string) =>
+        key === "x"
+          ? bbox.left + ((value - xMin) / (xMax - xMin)) * bbox.width
+          : bbox.top + (1 - value / 100) * bbox.height,
+    };
+    type Hook = (self: unknown) => void;
+    const plugins = (
+      plot.options as unknown as {
+        plugins?: { hooks?: { drawClear?: Hook | Hook[]; draw?: Hook | Hook[] } }[];
+      }
+    ).plugins ?? [];
+    for (const plugin of plugins) {
+      for (const hook of [plugin.hooks?.drawClear, plugin.hooks?.draw]) {
+        if (Array.isArray(hook)) hook.forEach((entry) => entry(self));
+        else hook?.(self);
+      }
+    }
+
+    // Every plugin confines its painting to the plot rectangle.
+    expect(clipRects.length).toBeGreaterThanOrEqual(2);
+    for (const [x, y, width, height] of clipRects) {
+      expect([x, y, width, height]).toEqual([bbox.left, bbox.top, bbox.width, bbox.height]);
+    }
+    // The workout covers the whole visible range after clamping, not the minutes outside it.
+    expect(fillRects).toContainEqual([bbox.left, bbox.top, bbox.width, bbox.height]);
+    for (const [x, y, width, height] of fillRects) {
+      expect(x).toBeGreaterThanOrEqual(bbox.left);
+      expect(y).toBeGreaterThanOrEqual(bbox.top);
+      expect(x + width).toBeLessThanOrEqual(bbox.left + bbox.width);
+      expect(y + height).toBeLessThanOrEqual(bbox.top + bbox.height);
+    }
+    // A run wholly before or after the zoom draws nothing at all.
+    expect(fillRects).toHaveLength(2);
+  });
+
+  it("clamps a bar at the visible edge instead of overdrawing the axis", () => {
+    const rects: number[][] = [];
+    class RecordPath {
+      rect(x: number, y: number, width: number, height: number) {
+        rects.push([x, y, width, height]);
+      }
+    }
+    vi.stubGlobal("Path2D", RecordPath);
+
+    const xs = [599, 600, 601, 659, 660, 661];
+    const values = xs.map(() => 10);
+    const self = {
+      data: [xs, values],
+      bbox,
+      valToPos: (value: number, key: string) =>
+        key === "x"
+          ? bbox.left + ((value - 600) / 60) * bbox.width
+          : bbox.top + bbox.height - value * 5,
+    };
+    barPath(self as never, 1, 0, xs.length - 1);
+
+    expect(rects).toHaveLength(4);
+    for (const [x, , width] of rects) {
+      expect(x).toBeGreaterThanOrEqual(bbox.left);
+      expect(x + width).toBeLessThanOrEqual(bbox.left + bbox.width);
+    }
   });
 });

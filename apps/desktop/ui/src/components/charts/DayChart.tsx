@@ -174,6 +174,21 @@ export function DayChart({
       normal: readCssVar("--warning", "#92400e"),
       high: readCssVar("--negative", "#c4242a"),
     };
+    /** The x span currently drawn, so overlay marks can be clamped to the visible zoom. */
+    const viewBounds = (self: uPlot): [number, number] => {
+      const scale = self.scales.x;
+      return [
+        typeof scale.min === "number" ? scale.min : 0,
+        typeof scale.max === "number" ? scale.max : DAY_MINUTES,
+      ];
+    };
+    /** Confine a plugin's canvas work to the plot, never the axes or the gutters. */
+    const clipToPlot = (self: uPlot) => {
+      self.ctx.save();
+      self.ctx.beginPath();
+      self.ctx.rect(self.bbox.left, self.bbox.top, self.bbox.width, self.bbox.height);
+      self.ctx.clip();
+    };
     const stageFill = (label: string) =>
       resolveToken(
         label === "Light"
@@ -235,10 +250,15 @@ export function DayChart({
           const context = self.ctx;
           const top = self.bbox.top;
           const plotHeight = self.bbox.height;
+          const [viewMin, viewMax] = viewBounds(self);
           context.save();
+          clipToPlot(self);
           for (const span of workouts) {
-            const left = self.valToPos(Math.max(0, span.start), "x", true);
-            const right = self.valToPos(Math.min(DAY_MINUTES, span.end), "x", true);
+            const start = Math.max(viewMin, span.start);
+            const end = Math.min(viewMax, span.end);
+            if (end <= start) continue;
+            const left = self.valToPos(start, "x", true);
+            const right = self.valToPos(end, "x", true);
             context.fillStyle = workoutFill;
             context.fillRect(left, top, Math.max(0, right - left), plotHeight);
           }
@@ -253,11 +273,16 @@ export function DayChart({
           const context = self.ctx;
           const top = self.bbox.top;
           const plotHeight = self.bbox.height;
+          const [viewMin, viewMax] = viewBounds(self);
           context.save();
+          clipToPlot(self);
           if (runMode === "stress") {
             for (const run of runs) {
-              const left = self.valToPos(run.start, "x", true);
-              const right = self.valToPos(run.end, "x", true);
+              const start = Math.max(viewMin, run.start);
+              const end = Math.min(viewMax, run.end);
+              if (end <= start) continue;
+              const left = self.valToPos(start, "x", true);
+              const right = self.valToPos(end, "x", true);
               const y = self.valToPos(run.score ?? 0, "y", true);
               context.fillStyle =
                 run.level === "high"
@@ -271,8 +296,11 @@ export function DayChart({
           if (runMode === "stage" && stageRows.length > 0) {
             const rowHeight = plotHeight / stageRows.length;
             for (const run of runs) {
-              const left = self.valToPos(run.start, "x", true);
-              const right = self.valToPos(run.end, "x", true);
+              const start = Math.max(viewMin, run.start);
+              const end = Math.min(viewMax, run.end);
+              if (end <= start) continue;
+              const left = self.valToPos(start, "x", true);
+              const right = self.valToPos(end, "x", true);
               const y = top + (run.row ?? 0) * rowHeight;
               context.fillStyle = stageFill(run.label);
               context.fillRect(left, y + 2, Math.max(1, right - left), Math.max(4, rowHeight - 4));
@@ -293,6 +321,7 @@ export function DayChart({
               const left = self.bbox.left;
               const right = left + self.bbox.width;
               context.save();
+              clipToPlot(self);
               context.strokeStyle = faint;
               context.lineWidth = 1;
               context.setLineDash([4, 3]);
@@ -611,18 +640,22 @@ function resolveToken(value: string): string {
  * Bars at each minute with a fixed width in minutes.
  *
  * uPlot's stock bar builder scales a bar to the gap before the next point, so a lone point after
- * an hour-long gap would become a very wide block. A minute is always one minute wide here.
+ * an hour-long gap would become a very wide block. A minute is always one minute wide here. A bar
+ * whose edge falls outside the visible zoom is clipped to the plot, never drawn over an axis.
  */
-const barPath: uPlot.Series.PathBuilder = (self, seriesIdx, idx0, idx1) => {
+export const barPath: uPlot.Series.PathBuilder = (self, seriesIdx, idx0, idx1) => {
   const data = self.data as unknown as [number[], ...(number | null)[][]];
   const path = new Path2D();
   const zero = self.valToPos(0, "y", true);
+  const plotLeft = self.bbox.left;
+  const plotRight = plotLeft + self.bbox.width;
   for (let index = idx0; index <= idx1; index += 1) {
     const x = data[0][index];
     const value = data[seriesIdx]?.[index];
     if (x === undefined || value === null || value === undefined) continue;
-    const left = self.valToPos(x - 0.35, "x", true);
-    const right = self.valToPos(x + 0.35, "x", true);
+    const left = Math.max(plotLeft, self.valToPos(x - 0.35, "x", true));
+    const right = Math.min(plotRight, self.valToPos(x + 0.35, "x", true));
+    if (right <= left) continue;
     const top = self.valToPos(value, "y", true);
     path.rect(
       left,
