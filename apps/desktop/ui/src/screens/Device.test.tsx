@@ -194,8 +194,32 @@ describe("Device Link panel", () => {
     expect(markup).not.toContain("HUAWEI WATCH FIT 4 · firmware");
     expect(markup).toContain(">Pairing<");
     expect(markup).toContain(">Saved pairing<");
-    expect(markup).toContain(">Transaction envelope<");
-    expect(markup).toContain(">Sealed<");
+    expect(markup).toContain(">Encryption<");
+    expect(markup).toContain(">On<");
+    expect(markup).toContain(
+      'title="Messages after sign-in are encrypted, as the watch requires."',
+    );
+    expect(markup).not.toContain("Transaction envelope");
+  });
+
+  it("says Off with the plaintext explanation when transactions are not sealed", async () => {
+    const markup = await render({
+      connection: {
+        ...CONNECTION,
+        model: {
+          id: "unverified",
+          displayName: "HONOR MagicWatch 2-C0FF",
+          verified: false,
+          transactionsEncrypted: false,
+          uploadRateBytesPerSecond: null,
+          connectionTimeLimitSeconds: null,
+          watchfaceScreen: null,
+        },
+      },
+    });
+
+    expect(markup).toContain(">Off<");
+    expect(markup).toContain('title="Messages after sign-in are sent plaintext on this model."');
   });
 
   it("shows one battery reading: the stat, not a second progress block", async () => {

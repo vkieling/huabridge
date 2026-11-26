@@ -301,8 +301,18 @@ export default function Device() {
                 <dd>{pairingLabel(link?.pairing)}</dd>
               </div>
               <div className="kv-row">
-                <dt>Transaction envelope</dt>
-                <dd>{model ? (model.transactionsEncrypted ? "Sealed" : "Plaintext") : "—"}</dd>
+                <dt>Encryption</dt>
+                <dd
+                  title={
+                    model
+                      ? model.transactionsEncrypted
+                        ? "Messages after sign-in are encrypted, as the watch requires."
+                        : "Messages after sign-in are sent plaintext on this model."
+                      : undefined
+                  }
+                >
+                  {model ? (model.transactionsEncrypted ? "On" : "Off") : "—"}
+                </dd>
               </div>
             </dl>
             <p className="note-text">

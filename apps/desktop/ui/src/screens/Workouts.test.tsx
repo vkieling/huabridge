@@ -149,7 +149,7 @@ describe("Workouts table layout", () => {
     expect(markup).toContain('<th scope="col" class="col-kind">Workout</th>');
     expect(markup).toContain('<th scope="col" class="num col-vo2">VO₂max</th>');
     expect(markup).toContain('<td class="num col-date">');
-    // Date and Workout share the table's left edge; the columns keep their content widths.
+    // Date and Workout share the table's left edge; Workout absorbs the spare width.
     expect(markup).toContain('<td class="identity col-kind">');
   });
 

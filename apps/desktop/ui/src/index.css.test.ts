@@ -128,12 +128,14 @@ describe("selectable track rows", () => {
     expect(inert).toMatch(/background:\s*transparent/);
   });
 
-  it("tints a selected row with the accent-soft token and centres its checkbox", () => {
+  it("tints a selected row with the neutral active token and centres its checkbox", () => {
     const selected = declarations('.table-selectable tbody tr[data-selected="true"]');
     const hovered = declarations('.table-selectable tbody tr[data-selected="true"]:hover');
     const checkbox = declarations(".table-selectable td.check > .row-check");
 
-    expect(selected).toMatch(/background:\s*var\(--accent-soft\)/);
+    expect(selected).toMatch(/background:\s*var\(--active\)/);
+    // Selection is one neutral tone step, never the accent hue.
+    expect(selected).not.toMatch(/accent/);
     expect(hovered).toMatch(/background:\s*color-mix\(/);
     // A block checkbox fills its cell's content box, so the cell's middle alignment centres it.
     expect(checkbox).toMatch(/display:\s*block/);

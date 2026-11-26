@@ -1837,13 +1837,14 @@ select.input {
   background: transparent;
 }
 
+/* Selection stays neutral: one tone step off the surface, never the accent hue. */
 .table-selectable tbody tr[data-selected="true"] {
-  background: var(--accent-soft);
+  background: var(--active);
 }
 
 /* Hovering an already selected row still answers, a step towards the raised row colour. */
 .table-selectable tbody tr[data-selected="true"]:hover {
-  background: color-mix(in srgb, var(--accent-soft) 65%, var(--raised));
+  background: color-mix(in srgb, var(--active) 65%, var(--raised));
 }
 
 /* As an inline box the checkbox sits on the text baseline and reads high in the row; as a block it
@@ -1866,16 +1867,34 @@ select.input {
   margin-top: 2px;
 }
 
-/* The workout table reads from the left: the date sits beside the workout it belongs to, and the
-   table takes only the width its columns need. Stretching it to the panel's full width turned
-   every column into a band of empty space at 1440. */
+/* The workout table reads from the left: the date sits beside the workout it belongs to, the
+   Workout column takes the spare width, and the numeric columns stay compact at their content
+   width instead of spreading into bands of empty space. */
 .workout-table table {
-  width: auto;
+  width: 100%;
 }
 
 .workout-table th.col-date,
 .workout-table td.col-date {
   text-align: left;
+  width: 1%;
+}
+
+.workout-table th.col-kind,
+.workout-table td.col-kind {
+  width: 100%;
+}
+
+.workout-table th.num,
+.workout-table td.num {
+  width: 1%;
+}
+
+/* The totals line follows the table's cell padding, not the panel's: the range starts under Date
+   and the sums end under the last numeric column. */
+.workout-table + .table-foot {
+  padding-left: 12px;
+  padding-right: 12px;
 }
 
 .table tr.failed td {
@@ -3426,6 +3445,12 @@ select.input {
   .table th,
   .table td {
     padding: 9px 10px;
+  }
+
+  /* The tables are replaced by cards at this width; the totals keep the cell padding. */
+  .workout-table + .table-foot {
+    padding-left: 10px;
+    padding-right: 10px;
   }
 
   .table th {
