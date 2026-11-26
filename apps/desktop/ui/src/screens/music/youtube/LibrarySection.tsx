@@ -150,7 +150,7 @@ export default function LibrarySection({
                 const fit = libraryTrackFit(track, library);
                 return (
                   <li key={track.id} className="youtube-item" data-testid={`youtube-library-${track.id}`}>
-                    <label className="youtube-item-row">
+                    <label className="select-row">
                       <input
                         type="checkbox"
                         className="row-check"
@@ -159,7 +159,7 @@ export default function LibrarySection({
                         aria-label={`Select ${track.title}`}
                         onChange={(event) => onToggle(track.id, event.target.checked)}
                       />
-                      <span className="youtube-item-body">
+                      <span className="select-row-main">
                         <span className="list-title">{track.title}</span>
                         <span className="list-sub">
                           {track.artist}
@@ -172,6 +172,8 @@ export default function LibrarySection({
                           </span>
                           {track.playlistTitle === null ? "" : ` · ${track.playlistTitle}`}
                         </span>
+                      </span>
+                      <span className="select-row-extra">
                         <span className="youtube-item-badges">
                           <Pill tone="outline">{track.format.toUpperCase()}</Pill>
                           <Pill tone="accent">{sourceLabel(track)}</Pill>

@@ -102,6 +102,22 @@ describe("upload confirmation list", () => {
   });
 });
 
+describe("selectable music rows", () => {
+  it("centres the checkbox on the title pair and keeps extra lines below it", () => {
+    const row = declarations(".select-row");
+    const checkbox = declarations(".select-row > .row-check");
+    const main = declarations(".select-row-main");
+    const extra = declarations(".select-row-extra");
+
+    expect(row).toMatch(/display:\s*grid/);
+    expect(row).toMatch(/align-items:\s*center/);
+    expect(checkbox).toMatch(/grid-row:\s*1/);
+    expect(main).toMatch(/grid-row:\s*1/);
+    expect(extra).toMatch(/grid-column:\s*3/);
+    expect(extra).toMatch(/grid-row:\s*2/);
+  });
+});
+
 describe("page scroll ownership", () => {
   it("keeps the sheet the containing block for its absolutely positioned children", () => {
     const sheet = declarations(".sheet");

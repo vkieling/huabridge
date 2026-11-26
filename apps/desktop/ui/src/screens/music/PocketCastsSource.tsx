@@ -716,9 +716,9 @@ function ProviderBrowser({
             <ul className="stack-sm queue-confirm-list">
               {items.map((podcast) => (
                 <li key={podcast.id} className="spread">
-                  <div className="pc-podcast-row">
+                  <div className="select-row" style={{ flex: 1 }}>
                     <RowThumbnail src={podcast.imageUrl} source="pocket-casts" />
-                    <div>
+                    <div className="select-row-main">
                       <div className="list-title">{podcast.title}</div>
                       <div className="list-sub">{podcast.artist || "Author not reported"}</div>
                     </div>
@@ -792,7 +792,7 @@ function ProviderBrowser({
                 return (
                   <li key={item.id}>
                     <div className="spread">
-                      <label className="pc-select-row">
+                      <label className="select-row" style={{ flex: 1 }}>
                         <input
                           type="checkbox"
                           className="row-check"
@@ -810,7 +810,7 @@ function ProviderBrowser({
                           }}
                         />
                         <RowThumbnail src={item.imageUrl} source="pocket-casts" />
-                        <span className="pc-select-text">
+                        <span className="select-row-main">
                           <span className="list-title">{item.title}</span>
                           <span className="list-sub">
                             {item.artist}
@@ -829,34 +829,34 @@ function ProviderBrowser({
                               " · size not reported"
                             )}
                           </span>
-                          <span className="pc-select-extra">
-                            <span className="inline">
-                              {item.format ? (
-                                <Pill tone="outline">{item.format.toUpperCase()}</Pill>
-                              ) : (
-                                <Pill tone="warning">Format unknown</Pill>
-                              )}
-                              {fit.ok && item.sizeBytes !== null ? (
-                                <span className="small muted">
-                                  About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
-                                  the watch
-                                </span>
-                              ) : null}
-                            </span>
-                            {fit.ok ? null : (
-                              <span className="small" role="note">
-                                {fit.reasons.map((reason) => (
-                                  <span
-                                    key={reason.code}
-                                    className="small muted"
-                                    style={{ display: "block" }}
-                                  >
-                                    {reason.message}
-                                  </span>
-                                ))}
-                              </span>
+                        </span>
+                        <span className="select-row-extra">
+                          <span className="inline">
+                            {item.format ? (
+                              <Pill tone="outline">{item.format.toUpperCase()}</Pill>
+                            ) : (
+                              <Pill tone="warning">Format unknown</Pill>
                             )}
+                            {fit.ok && item.sizeBytes !== null ? (
+                              <span className="small muted">
+                                About {formatDuration(estimateTransferSeconds(item.sizeBytes))} to
+                                the watch
+                              </span>
+                            ) : null}
                           </span>
+                          {fit.ok ? null : (
+                            <span className="small" role="note">
+                              {fit.reasons.map((reason) => (
+                                <span
+                                  key={reason.code}
+                                  className="small muted"
+                                  style={{ display: "block" }}
+                                >
+                                  {reason.message}
+                                </span>
+                              ))}
+                            </span>
+                          )}
                         </span>
                       </label>
                       {podcastIdForItem ? (

@@ -185,9 +185,9 @@ describe("Pocket Casts lists", () => {
         item({ imageUrl: COVER }),
       ]);
     });
-    expect(markup).toContain('class="pc-select-row"');
-    expect(markup).toContain('class="pc-select-text"');
-    expect(markup).toContain('class="pc-select-extra"');
+    expect(markup).toContain('class="select-row"');
+    expect(markup).toContain('class="select-row-main"');
+    expect(markup).toContain('class="select-row-extra"');
     expect(markup).toContain('class="row-check"');
     expect(markup).not.toContain("align-items:flex-start");
   });
