@@ -251,6 +251,7 @@ async fn a_partial_sync_reads_only_the_requested_areas() {
             device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
             areas: vec!["device".to_owned(), "activity".to_owned()],
             since_days: 7,
+            full_resync: false,
         },
         SyncTrigger::Manual,
     )
@@ -510,6 +511,7 @@ async fn the_standard_sync_reads_music_into_the_view_model() {
             device_id: SIM_ADDRESS.to_owned(),
             areas,
             since_days: 7,
+            full_resync: false,
         },
         SyncTrigger::Manual,
     )
@@ -555,6 +557,7 @@ async fn the_standard_sync_captures_the_capability_map() {
             device_id: SIM_ADDRESS.to_owned(),
             areas,
             since_days: 7,
+            full_resync: false,
         },
         SyncTrigger::Manual,
     )
@@ -621,6 +624,7 @@ async fn a_sync_without_the_device_area_leaves_capabilities_not_read() {
             device_id: SIM_ADDRESS.to_owned(),
             areas: vec!["activity".to_owned()],
             since_days: 7,
+            full_resync: false,
         },
         SyncTrigger::Manual,
     )

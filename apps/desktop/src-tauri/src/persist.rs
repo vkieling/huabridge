@@ -117,6 +117,8 @@ struct WorkoutDoc {
     number: i64,
     summary: Option<WorkoutSummary>,
     #[serde(default)]
+    summary_error: Option<String>,
+    #[serde(default)]
     has_trajectory_file: Option<bool>,
     #[serde(default)]
     data: Option<Vec<SamplePage>>,
@@ -150,6 +152,8 @@ struct WorkoutFileDoc {
     workout_number: i64,
     gps: Option<GpsTrack>,
     pdr: Option<PdrTrack>,
+    #[serde(default)]
+    pdr_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -228,6 +232,36 @@ pub fn persist_report(
     captured_at: i64,
     report: &FetchReport,
 ) -> CommandResult<Persisted> {
+    persist_report_skipping(
+        database,
+        cache,
+        device_address,
+        captured_at,
+        report,
+        &[],
+        false,
+    )
+}
+
+/// [`persist_report`] minus the areas a per-area checkpoint already stored.
+///
+/// The desktop persists each area as soon as it finishes (crash safety), then calls this for the
+/// final report. Skipping the checkpointed areas keeps their documents, typed rows and `raw_files`
+/// from being written twice; `skip_raw_files` is set when the Files area was checkpointed, because
+/// its raw files travelled with it.
+///
+/// # Errors
+///
+/// The same errors as [`persist_report`].
+pub fn persist_report_skipping(
+    database: &Database,
+    cache: &AreaCache,
+    device_address: &str,
+    captured_at: i64,
+    report: &FetchReport,
+    skip_areas: &[Area],
+    skip_raw_files: bool,
+) -> CommandResult<Persisted> {
     let mut persisted = Persisted::default();
     // Recover the previous snapshots before any cache write can replace them. A first sync after an
     // upgrade is often narrow, and the pre-upgrade workouts/files documents are the only copy of
@@ -242,9 +276,53 @@ pub fn persist_report(
         let Some(area) = Area::from_name(area_name) else {
             continue;
         };
-        let AreaOutcome::Ok(value) = outcome else {
+        if skip_areas.contains(&area) {
             continue;
-        };
+        }
+        let area_persisted = persist_area(
+            database,
+            cache,
+            device_address,
+            captured_at,
+            area,
+            outcome,
+            &[],
+        )?;
+        persisted.records += area_persisted.records;
+        persisted.areas += area_persisted.areas;
+    }
+    if !skip_raw_files {
+        for file in &report.raw_files {
+            store_raw_file(database, device_address, file, captured_at)?;
+            persisted.records += 1;
+        }
+    }
+    Ok(persisted)
+}
+
+/// Persists one finished area: its cache document, its typed rows and its raw files.
+///
+/// This is the per-area checkpoint path: the desktop calls it from the fetch loop as soon as an
+/// area completes, so a later failure or cancel cannot lose the areas before it. It is also what
+/// [`persist_report_skipping`] calls per area. Calling it twice for the same document is
+/// idempotent for every table the store writes (the cache write replaces the document, the typed
+/// upserts are keyed by time/number and `store_raw_file` is keyed by name).
+///
+/// # Errors
+///
+/// [`CommandError::Store`] for a typed upsert, or [`CommandError::Cache`] when the area document
+/// cannot be written.
+pub fn persist_area(
+    database: &Database,
+    cache: &AreaCache,
+    device_address: &str,
+    captured_at: i64,
+    area: Area,
+    outcome: &AreaOutcome<Value>,
+    raw_files: &[huawei_session::areas::files::RawFile],
+) -> CommandResult<Persisted> {
+    let mut persisted = Persisted::default();
+    if let AreaOutcome::Ok(value) = outcome {
         cache
             .write(area.name(), value)
             .map_err(|error| CommandError::Cache {
@@ -281,17 +359,28 @@ pub fn persist_report(
             .unwrap_or(i64::MAX);
         }
     }
-    for file in &report.raw_files {
-        database.store_raw_file(
-            device_address,
-            Area::Files,
-            &file.name,
-            &file.data,
-            captured_at,
-        )?;
+    for file in raw_files {
+        store_raw_file(database, device_address, file, captured_at)?;
         persisted.records += 1;
     }
     Ok(persisted)
+}
+
+/// Stores one raw file for the Files area.
+fn store_raw_file(
+    database: &Database,
+    device_address: &str,
+    file: &huawei_session::areas::files::RawFile,
+    captured_at: i64,
+) -> CommandResult<()> {
+    database.store_raw_file(
+        device_address,
+        Area::Files,
+        &file.name,
+        &file.data,
+        captured_at,
+    )?;
+    Ok(())
 }
 
 /// Writes one area's `sync_runs` row and returns its id.
@@ -727,6 +816,12 @@ fn persist_workouts(
         };
         let number = database.upsert_workout(device_address, &summary)?;
         records += 1;
+        // The desktop's incremental sync skips a workout whose detail is marked complete, so the
+        // marker may only be set when the whole detail read finished. A failed summary stays
+        // unmarked and is retried on the next sync.
+        if workout.summary_error.is_none() {
+            database.set_workout_detail_complete(device_address, workout.number)?;
+        }
         if let Some(pages) = workout.data {
             let samples: Vec<WorkoutSample> =
                 pages.into_iter().flat_map(|page| page.samples).collect();
@@ -756,6 +851,7 @@ fn persist_files(
     let mut records = 0;
     if let Some(SubRead::Parsed(files)) = doc.workout_files {
         for file in files {
+            let gps_complete = file.gps.is_some();
             if let Some(track) = file.gps
                 && let Some(points) = track.points
             {
@@ -775,6 +871,12 @@ fn persist_files(
                     &points,
                 )?)
                 .unwrap_or(i64::MAX);
+            }
+            // The desktop fetches only the trajectories not marked here, so the marker means the
+            // whole trajectory read finished: GPS parsed and no PDR error. With PDR off (the
+            // desktop default) `pdrError` is absent and a parsed GPS is enough.
+            if gps_complete && file.pdr_error.is_none() {
+                database.set_workout_trajectory_complete(device_address, file.workout_number)?;
             }
         }
     }
@@ -942,6 +1044,90 @@ mod tests {
                 "{legacy:?} is not a name"
             );
         }
+    }
+
+    #[test]
+    fn persisting_one_area_twice_updates_instead_of_duplicating() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open_in_memory().expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let activity = serde_json::json!({
+            "records": [{
+                "index": 0,
+                "baseTimestamp": 1_700_000_000,
+                "samples": [{ "t": 1_700_000_000, "steps": 10 }]
+            }]
+        });
+        let outcome = AreaOutcome::Ok(activity);
+        let raw = huawei_session::areas::files::RawFile {
+            name: "1_gps.bin".to_owned(),
+            data: vec![1, 2, 3],
+        };
+        persist_area(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_100,
+            Area::Activity,
+            &outcome,
+            &[],
+        )
+        .expect("first checkpoint");
+        persist_area(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_200,
+            Area::Activity,
+            &outcome,
+            std::slice::from_ref(&raw),
+        )
+        .expect("repeated checkpoint");
+        let minutes: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM activity_minutes", [], |row| {
+                row.get(0)
+            })
+            .expect("minutes");
+        assert_eq!(minutes, 1, "the repeated area updated one minute");
+        let stored: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM raw_files", [], |row| row.get(0))
+            .expect("raw files");
+        assert_eq!(stored, 1, "the repeated file is one raw row");
+
+        // The final bulk write skips the checkpointed area and its raw file.
+        let window = huawei_session::fetch::FetchWindow::new(
+            chrono::Utc::now() - chrono::Duration::days(7),
+            chrono::Utc::now(),
+            2_000,
+        )
+        .expect("window");
+        let mut report = FetchReport::new(&window);
+        report.results.insert(
+            Area::Activity.name().to_owned(),
+            AreaOutcome::Ok(serde_json::json!({ "records": [] })),
+        );
+        let persisted = persist_report_skipping(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_300,
+            &report,
+            &[Area::Activity],
+            true,
+        )
+        .expect("bulk write");
+        assert_eq!(persisted.areas, 0, "the checkpointed area was skipped");
+        assert_eq!(
+            database
+                .connection()
+                .query_row("SELECT COUNT(*) FROM activity_minutes", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .expect("minutes"),
+            1
+        );
     }
 
     #[test]

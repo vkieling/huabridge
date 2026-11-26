@@ -109,6 +109,13 @@ one feeds. The menu's checkboxes are saved immediately as the default on this Ma
 - The menu never allows an empty selection; a corrupt or empty saved value falls back to all six.
 - The capability map is captured from the `device` session. Deselecting Device therefore leaves the
   capability list as of the last read: nothing else refreshes it.
+- Each run reads only what is new: activity since the newest stored minute minus 3 h, sleep and the
+  Files documents since their newest stored end minus 36 h, and a workout's detail or trajectory
+  only when the store has not marked it complete. The chevron menu's **Full resync** reads the full
+  `since_days` window and re-downloads every detail for recovery. The CLI keeps its fixed window.
+  See [../sync-timing.md](../sync-timing.md), "Phase 3: incremental windows".
+- The desktop does not download the ECG or PDR payloads because no screen or query consumes them;
+  the CLI keeps both. See [../sync-timing.md](../sync-timing.md), "Phase-2 payload split".
 
 `SyncDialog` counts only the areas the run requested, because the Rust app builds its per-area
 report from the request. See [../desktop-sync-selection.md](../desktop-sync-selection.md) for the

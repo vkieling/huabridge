@@ -197,6 +197,9 @@ struct Inner {
     selection_generation: u64,
     /// Model facts for the selected watch, copied into every link snapshot.
     model: Option<DeviceModel>,
+    /// Demo-mode command headers per area from the last sync; empty in live mode and tests that do
+    /// not read it. Plain `(service, command)` pairs, so no simulator type escapes into the state.
+    demo_requests: Vec<(String, Vec<(u8, u8)>)>,
 }
 
 impl AppState {
@@ -234,6 +237,7 @@ impl AppState {
                     last_sync: None,
                     trace: VecDeque::new(),
                     trace_seq: 0,
+                    demo_requests: Vec::new(),
                     active_operation: None,
                     battery: None,
                     charging: false,
@@ -299,6 +303,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
+                demo_requests: Vec::new(),
                 active_operation: None,
                 battery: None,
                 charging: false,
@@ -337,6 +342,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
+                demo_requests: Vec::new(),
                 active_operation: None,
                 battery: None,
                 charging: false,
@@ -383,6 +389,7 @@ impl AppState {
                 last_sync: None,
                 trace: VecDeque::new(),
                 trace_seq: 0,
+                demo_requests: Vec::new(),
                 active_operation: None,
                 battery: None,
                 charging: false,
@@ -425,6 +432,19 @@ impl AppState {
             }),
             model: inner.demo_model.name().to_owned(),
         }
+    }
+
+    /// Replaces the demo command log with the areas one sync served.
+    ///
+    /// Demo mode only; live opens leave it empty. It carries plain command headers, never payloads.
+    pub(crate) fn record_demo_requests(&self, requests: Vec<(String, Vec<(u8, u8)>)>) {
+        self.lock().demo_requests = requests;
+    }
+
+    /// The command headers the last demo sync's simulator connections served, per area.
+    #[must_use]
+    pub fn demo_requests(&self) -> Vec<(String, Vec<(u8, u8)>)> {
+        self.lock().demo_requests.clone()
     }
 
     /// Switches mode, creating the stores for the new mode.

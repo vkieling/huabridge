@@ -1152,6 +1152,7 @@ export interface SyncRequest {
   deviceId: string;
   areas: AreaId[];
   sinceDays: number;
+  fullResync: boolean;
 }
 
 export interface SyncRun {

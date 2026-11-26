@@ -14,11 +14,14 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 
 use huawei_proto::policy::Area;
+use huawei_session::areas::files::RawFile;
 use huawei_session::fetch::{
-    AreaOutcome, AreaStatus, FetchEvent, FetchOptions, FetchProgressSink, FetchReport, FetchWindow,
-    SYNC_TIMING_TARGET, fetch_areas, sync_timing_enabled,
+    AreaCheckpoint, AreaOutcome, AreaStatus, FetchEvent, FetchOptions, FetchProgressSink,
+    FetchReport, FetchWindow, SYNC_TIMING_TARGET, SyncTiming, fetch_areas_with_checkpoint,
+    sync_timing_enabled,
 };
 use huawei_store::records::SyncOutcome;
+use huawei_store::schema::Database;
 use huawei_transport::Discovery as _;
 
 use crate::dto::{
@@ -28,7 +31,7 @@ use crate::dto::{
 };
 use crate::error::{CommandError, CommandResult};
 use crate::opener::WatchOpener;
-use crate::persist::{persist_report, record_area};
+use crate::persist::{import_legacy_documents, persist_area, persist_report_skipping, record_area};
 use crate::queries;
 use crate::state::{AppState, LIVE_AREA_PAUSE};
 use crate::time;
@@ -153,6 +156,16 @@ pub async fn start_sync(
     let window = window_for(state.demo_now(), started, request.since_days)?;
     let setup = state.session_setup(&address, &profile_name)?;
     let database = state.database()?;
+    // Recover the pre-upgrade cache documents and derive the incremental starts before the one-run
+    // slot is claimed: a store failure here must leave the slot and the watch untouched. Recovery
+    // happens before the first per-area checkpoint can replace the cache document it reads.
+    let cache = state.cache(&address)?;
+    let (plan, legacy_records) = {
+        let guard = lock(&database);
+        let legacy = import_legacy_documents(&guard, &cache, &address)?;
+        let plan = incremental_plan(&guard, &address, &window, request.full_resync)?;
+        (plan, i64::try_from(legacy.total()).unwrap_or(i64::MAX))
+    };
     let cancel = state.begin_sync()?;
 
     // Only the run that owns the slot changes the shared selected watch and its record.
@@ -187,12 +200,17 @@ pub async fn start_sync(
             .with_pause(std::time::Duration::ZERO)
             .with_capture_capabilities(true)
             .with_stop_when_unreachable(true)
+            .with_ecg_file(false)
+            .with_pdr_files(false)
     } else {
         FetchOptions::new(window)
             .with_pause(LIVE_AREA_PAUSE)
             .with_capture_capabilities(true)
             .with_stop_when_unreachable(true)
+            .with_ecg_file(false)
+            .with_pdr_files(false)
     };
+    let options = plan.apply(options);
     let trace = Arc::new(TraceEmitter::new(Arc::clone(&state), Arc::clone(&observer)));
 
     let areas_state = Arc::new(Mutex::new(
@@ -242,12 +260,36 @@ pub async fn start_sync(
 
     let mut opener = WatchOpener::new(setup);
     let mut cancel = cancel;
+    let mut checkpoint = StoreCheckpoint::new(
+        Arc::clone(&state),
+        Arc::clone(&database),
+        &address,
+        started.timestamp(),
+        Arc::clone(&areas_state),
+    );
+    let mut timing = SyncTiming::new(sync_timing_enabled());
     let fetch_started = Instant::now();
     let fetched = tokio::select! {
-        report = fetch_areas(&mut opener, &areas, &options, &mut sink) => Some(report),
+        report = fetch_areas_with_checkpoint(
+            &mut opener,
+            &areas,
+            &options,
+            &mut sink,
+            &mut timing,
+            &mut checkpoint,
+        ) => Some(report),
         _ = &mut cancel => None,
     };
     let fetch_elapsed = fetch_started.elapsed();
+    if demo {
+        state.record_demo_requests(
+            opener
+                .take_demo_requests()
+                .into_iter()
+                .map(|(area, commands)| (area.name().to_owned(), commands))
+                .collect(),
+        );
+    }
     for line in opener.take_traces() {
         trace.connect_trace(line.area.name(), &line.event);
     }
@@ -267,15 +309,28 @@ pub async fn start_sync(
         unreachable = !report.unreachable_areas.is_empty();
         stopped_unreachable = report.stopped.is_some();
         let store_started = Instant::now();
-        let mut stored_records = 0_i64;
-        let mut stored_areas = 0_u32;
-        match persist_report_to_store(&state, &database, &address, &report, finished.timestamp()) {
+        let written = checkpoint.written().to_vec();
+        let skip_raw_files = written.contains(&Area::Files);
+        let mut stored_records = checkpoint.records() + legacy_records;
+        let mut stored_areas = checkpoint.areas();
+        if let Some(error) = checkpoint.failure() {
+            trace.event("store", format!("an area checkpoint failed: {error}"));
+        }
+        match persist_report_to_store(
+            &state,
+            &database,
+            &address,
+            &report,
+            finished.timestamp(),
+            &written,
+            skip_raw_files,
+        ) {
             Ok((records, areas_written)) => {
-                stored_records = records;
-                stored_areas = areas_written;
+                stored_records += records;
+                stored_areas += areas_written;
                 trace.event(
                     "store",
-                    format!("stored {records} records from {areas_written} areas"),
+                    format!("stored {stored_records} records from {stored_areas} areas"),
                 );
             }
             Err(error) => {
@@ -304,7 +359,12 @@ pub async fn start_sync(
                         entry.message = message.clone();
                     }
                 }
-                let outcome = match state_kind {
+                // A checkpoint already wrote this area's `sync_runs` row; writing it again would
+                // duplicate the history entry.
+                if written.contains(&area) {
+                    continue;
+                }
+                let row_outcome = match state_kind {
                     AreaState::Done => SyncOutcome::Ok,
                     AreaState::Skipped => SyncOutcome::Skipped,
                     _ => SyncOutcome::Error,
@@ -317,7 +377,7 @@ pub async fn start_sync(
                     &address,
                     area,
                     (started.timestamp(), finished.timestamp()),
-                    outcome,
+                    row_outcome,
                     records,
                     message.as_deref(),
                 );
@@ -362,13 +422,10 @@ pub async fn start_sync(
     }
 
     let areas = lock(&areas_state).clone();
-    // A cancelled run persists nothing (`fetch`'s future is dropped before `persist_report`), so a
-    // stored record count would claim rows the store never received.
-    let records: i64 = if cancelled {
-        0
-    } else {
-        areas.iter().filter_map(|area| area.records).sum()
-    };
+    // A completed area is stored by its checkpoint even when the user cancels later, so the count
+    // comes from the areas that settled; an area cut mid-read has no count. The run still reports
+    // `ok = false` for a cancellation below.
+    let records: i64 = areas.iter().filter_map(|area| area.records).sum();
     let done_areas = areas
         .iter()
         .filter(|area| area.state == AreaState::Done)
@@ -555,6 +612,7 @@ pub async fn seed_demo(
             device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
             areas,
             since_days: 30,
+            full_resync: false,
         },
         SyncTrigger::Connect,
     )
@@ -600,6 +658,285 @@ fn window_for(
     let since = now - chrono::Duration::days(days);
     let until = now + chrono::Duration::hours(1);
     FetchWindow::new(since, until, 2_000).map_err(|error| CommandError::Session(error.to_string()))
+}
+
+/// Safety overlap for the per-minute activity window.
+///
+/// The watch backfills the current hour while it is still being recorded, and a minute that was
+/// read just before the previous sync finished can be completed afterwards. Three hours covers the
+/// hourly flush plus the overlap of one `07/0B` container without asking for days again.
+const ACTIVITY_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(3);
+
+/// Safety overlap for sleep (both `07/0D` and the Files dictionary), stress and the Files window.
+///
+/// A night spans midnight and is finalised in the morning after the last sleep sample; Gadgetbridge
+/// starts its sleep/stress file read at the newest sleep timestamp for the same reason
+/// (`HuaweiSupportProvider.java:1730-1734`). 36 hours always covers the last complete night plus the
+/// night in progress, so a record read near midnight is not frozen in its partial form.
+const SLEEP_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(36);
+
+/// The per-area starts and workout skip sets one desktop sync uses.
+#[derive(Debug, Default)]
+struct IncrementalPlan {
+    /// Areas whose start is later than the run's shared `since`.
+    windows: Vec<(Area, FetchWindow)>,
+    /// Workouts whose detail this run need not read again.
+    skip_details: Vec<i64>,
+    /// Workouts whose trajectory files this run need not read again.
+    skip_trajectories: Vec<i64>,
+}
+
+impl IncrementalPlan {
+    /// Adds its windows and skip sets to a fresh [`FetchOptions`].
+    fn apply(self, mut options: FetchOptions) -> FetchOptions {
+        for (area, window) in self.windows {
+            options = options.with_area_window(area, window);
+        }
+        options
+            .with_skip_workout_details(self.skip_details)
+            .with_skip_workout_trajectories(self.skip_trajectories)
+    }
+}
+
+/// Builds the desktop's per-area windows from durable history.
+///
+/// `full_resync` (the Sync menu's recovery action) returns an empty plan: every area reads the full
+/// `base` window and every detail/trajectory is fetched again. Otherwise each area starts at its
+/// newest stored data point minus its safety overlap, clamped to the run's own `since`. Empty
+/// history (a first sync, a fresh store) therefore falls back to the full window area by area.
+///
+/// Areas without a durable history (device, alarms, watchfaces, apps, music, contacts,
+/// capabilities) keep the shared window; P2P does too because its dictionary query has no
+/// documented per-record start other than this window, and the desktop does not offer it.
+fn incremental_plan(
+    database: &Database,
+    address: &str,
+    base: &FetchWindow,
+    full_resync: bool,
+) -> CommandResult<IncrementalPlan> {
+    if full_resync {
+        return Ok(IncrementalPlan::default());
+    }
+    let mut plan = IncrementalPlan::default();
+
+    let activity_start = start_from_history(
+        database.latest_activity_timestamp(address)?,
+        ACTIVITY_WINDOW_OVERLAP,
+        base,
+    );
+    plan.push_window(Area::Activity, activity_start, base)?;
+
+    let sleep_start = start_from_history(
+        database.latest_sleep_timestamp(address)?,
+        SLEEP_WINDOW_OVERLAP,
+        base,
+    );
+    plan.push_window(Area::Sleep, sleep_start, base)?;
+
+    // Files carries the sleep dictionary, stress and the workout trajectories. One `2C/01` window
+    // covers all of them, so start at the earliest thing it still needs: a sleep or stress overlap,
+    // or an older workout whose route is still missing (a gap must not hide that route). A source
+    // with no stored row still gets its overlap once another source has history; only a store with
+    // no Files history at all falls back to the full window (a first sync).
+    let sleep_latest = database.latest_sleep_timestamp(address)?;
+    let stress_latest = database.latest_stress_timestamp(address)?;
+    let trajectory_start = database.oldest_incomplete_trajectory_start(address)?;
+    let files_start =
+        if sleep_latest.is_none() && stress_latest.is_none() && trajectory_start.is_none() {
+            base.since
+        } else {
+            let mut start = recent_start(sleep_latest, SLEEP_WINDOW_OVERLAP, base)
+                .min(recent_start(stress_latest, SLEEP_WINDOW_OVERLAP, base));
+            if let Some(seconds) = trajectory_start
+                && let Some(stored) = chrono::DateTime::from_timestamp(seconds, 0)
+            {
+                start = start.min(stored.max(base.since));
+            }
+            start
+        };
+    plan.push_window(Area::Files, files_start, base)?;
+
+    // The workout list stays on the full window: `17/07` is cheap and is the source of the numbers
+    // the Files area needs. Only the per-workout detail is skipped.
+    plan.skip_details = database.workout_numbers_with_detail(address)?;
+    plan.skip_trajectories = database.workout_numbers_with_trajectory(address)?;
+    Ok(plan)
+}
+
+impl IncrementalPlan {
+    /// Adds `area`'s narrowed window, or nothing when it equals the shared one.
+    fn push_window(
+        &mut self,
+        area: Area,
+        start: chrono::DateTime<Utc>,
+        base: &FetchWindow,
+    ) -> CommandResult<()> {
+        let start = start.clamp(base.since, base.until - chrono::Duration::milliseconds(1));
+        if start <= base.since {
+            return Ok(());
+        }
+        let window = FetchWindow::new(start, base.until, base.max_records)
+            .map_err(|error| CommandError::Session(error.to_string()))?;
+        self.windows.push((area, window));
+        Ok(())
+    }
+}
+
+/// The start for one area: its newest stored point minus `overlap`, never before the run's `since`.
+fn start_from_history(
+    latest: Option<i64>,
+    overlap: chrono::Duration,
+    base: &FetchWindow,
+) -> chrono::DateTime<Utc> {
+    latest
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or(base.since, |stored| (stored - overlap).max(base.since))
+}
+
+/// A Files sub-source's start: its newest stored point minus `overlap`.
+///
+/// Unlike [`start_from_history`], a sub-source with no stored row still gets the overlap (measured
+/// from the run's end) instead of the full window: the Files area is narrowed only when at least
+/// one sub-source already has history, so a store with sleep but no stress does not force a full
+/// re-read while a first sync still does.
+fn recent_start(
+    latest: Option<i64>,
+    overlap: chrono::Duration,
+    base: &FetchWindow,
+) -> chrono::DateTime<Utc> {
+    latest
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or((base.until - overlap).max(base.since), |stored| {
+            (stored - overlap).max(base.since)
+        })
+}
+
+/// Persists each finished area as soon as the fetch loop reports it.
+///
+/// A crash or cancel after area N leaves areas 1..=N in the store and the cache; the final bulk
+/// write then skips exactly those areas. Every write is idempotent, so a repeated area (a resumed
+/// run) cannot create a second row or a second raw file.
+struct StoreCheckpoint {
+    state: Arc<AppState>,
+    database: Arc<Mutex<Database>>,
+    address: String,
+    started_at: i64,
+    /// The dialog's per-area list, so a cancelled run still shows what its checkpoints stored.
+    progress: Arc<Mutex<Vec<AreaProgress>>>,
+    written: Vec<Area>,
+    records: i64,
+    areas: u32,
+    failure: Option<String>,
+}
+
+impl StoreCheckpoint {
+    fn new(
+        state: Arc<AppState>,
+        database: Arc<Mutex<Database>>,
+        address: &str,
+        started_at: i64,
+        progress: Arc<Mutex<Vec<AreaProgress>>>,
+    ) -> Self {
+        Self {
+            state,
+            database,
+            address: address.to_owned(),
+            started_at,
+            progress,
+            written: Vec::new(),
+            records: 0,
+            areas: 0,
+            failure: None,
+        }
+    }
+
+    fn written(&self) -> &[Area] {
+        &self.written
+    }
+
+    fn records(&self) -> i64 {
+        self.records
+    }
+
+    fn areas(&self) -> u32 {
+        self.areas
+    }
+
+    fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+}
+
+impl AreaCheckpoint for StoreCheckpoint {
+    fn area_finished(
+        &mut self,
+        area: Area,
+        outcome: &AreaOutcome<serde_json::Value>,
+        raw_files: &[RawFile],
+    ) {
+        if self.written.contains(&area) {
+            return;
+        }
+        let started = Instant::now();
+        let captured_at = Utc::now().timestamp();
+        let result = (|| -> CommandResult<(i64, u32)> {
+            let cache = self.state.cache(&self.address)?;
+            let guard = lock(&self.database);
+            let persisted = persist_area(
+                &guard,
+                &cache,
+                &self.address,
+                captured_at,
+                area,
+                outcome,
+                raw_files,
+            )?;
+            let (state_kind, records, message) = outcome_summary(outcome);
+            let sync_outcome = match state_kind {
+                AreaState::Done => SyncOutcome::Ok,
+                AreaState::Skipped => SyncOutcome::Skipped,
+                _ => SyncOutcome::Error,
+            };
+            record_area(
+                &guard,
+                &self.address,
+                area,
+                (self.started_at, captured_at),
+                sync_outcome,
+                records,
+                message.as_deref(),
+            )?;
+            Ok((persisted.records, persisted.areas))
+        })();
+        match result {
+            Ok((records, areas)) => {
+                self.records = self.records.saturating_add(records);
+                self.areas = self.areas.saturating_add(areas);
+                self.written.push(area);
+            }
+            Err(error) => {
+                if self.failure.is_none() {
+                    self.failure = Some(error.to_string());
+                }
+            }
+        }
+        // The dialog reads this list when the fetch is cancelled and no report returns; record the
+        // document's own row count and message now, exactly as the final report loop would.
+        let (state_kind, records, message) = outcome_summary(outcome);
+        {
+            let mut entries = lock(&self.progress);
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.area == area.name()) {
+                entry.records = Some(records);
+                if state_kind == AreaState::Failed {
+                    entry.message = message;
+                }
+            }
+        }
+        if sync_timing_enabled() {
+            let line = checkpoint_timing_line(area, started.elapsed());
+            tracing::debug!(target: SYNC_TIMING_TARGET, "{line}");
+        }
+    }
 }
 
 fn requested_areas(names: &[String]) -> CommandResult<Vec<Area>> {
@@ -672,18 +1009,37 @@ fn persist_timing_line(
     )
 }
 
+/// The opt-in per-area checkpoint line: the area name and its write time only.
+fn checkpoint_timing_line(area: Area, persist: Duration) -> String {
+    format!(
+        "sync timing checkpoint area={} persist_ms={:.1}",
+        area.name(),
+        persist.as_secs_f64() * 1_000.0,
+    )
+}
+
 fn persist_report_to_store(
     state: &AppState,
-    database: &Arc<Mutex<huawei_store::schema::Database>>,
+    database: &Arc<Mutex<Database>>,
     address: &str,
     report: &FetchReport,
     captured_at: i64,
+    skip_areas: &[Area],
+    skip_raw_files: bool,
 ) -> CommandResult<(i64, u32)> {
     let cache = state.cache(address)?;
     let guard = database
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let persisted = persist_report(&guard, &cache, address, captured_at, report)?;
+    let persisted = persist_report_skipping(
+        &guard,
+        &cache,
+        address,
+        captured_at,
+        report,
+        skip_areas,
+        skip_raw_files,
+    )?;
     Ok((persisted.records, persisted.areas))
 }
 
@@ -1277,6 +1633,7 @@ mod tests {
                 device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec!["activity".to_owned()],
                 since_days: 7,
+                full_resync: false,
             },
             SyncTrigger::Manual,
         )
@@ -1306,6 +1663,7 @@ mod tests {
                 device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec!["activity".to_owned()],
                 since_days: 7,
+                full_resync: false,
             },
             SyncTrigger::Manual,
         )
@@ -1337,6 +1695,7 @@ mod tests {
                 device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec!["not-an-area".to_owned()],
                 since_days: 7,
+                full_resync: false,
             },
             SyncTrigger::Manual,
         )
@@ -1396,5 +1755,455 @@ mod tests {
             Some(&run.finished_at),
             "the event carries the same last-sync evidence as the polled snapshot"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_desktop_sync_still_stores_sleep_and_routes_with_the_phase_two_flags_off() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        let run = seed_demo(Arc::clone(&state), Arc::new(Recorder::new()))
+            .await
+            .expect("demo sync");
+        assert!(run.ok);
+
+        let cache = state
+            .cache(huawei_sim::transport::SIM_ADDRESS)
+            .expect("cache");
+        let files = cache
+            .read("files")
+            .expect("files cache")
+            .expect("the files area was cached");
+        assert!(
+            files["sleep"]["sleeps"]
+                .as_array()
+                .is_some_and(|sleeps| !sleeps.is_empty()),
+            "the dictionary sleep still populates the cache: {files}"
+        );
+        assert!(
+            cache
+                .read("sleep")
+                .expect("sleep cache")
+                .is_some_and(|sleep| sleep["records"]
+                    .as_array()
+                    .is_some_and(|records| !records.is_empty())),
+            "the 07/0D sleep document still populates"
+        );
+        assert!(
+            stored_rows(&state, "track_points") > 0,
+            "the decoded GPS routes are still stored"
+        );
+        assert_eq!(
+            stored_rows(
+                &state,
+                "raw_files WHERE name LIKE '%_pdr.bin' OR name = 'ecg_analysis_data.bin'"
+            ),
+            0,
+            "the desktop does not store the PDR or ECG payload"
+        );
+    }
+
+    /// Counts one command header in the last run's demo request log.
+    fn demo_commands(state: &AppState, area: &str, service: u8, command: u8) -> usize {
+        state
+            .demo_requests()
+            .into_iter()
+            .filter(|(name, _)| name == area)
+            .flat_map(|(_, commands)| commands)
+            .filter(|(seen_service, seen_command)| {
+                (*seen_service, *seen_command) == (service, command)
+            })
+            .count()
+    }
+
+    /// One row count from the demo store.
+    fn stored_rows(state: &AppState, table: &str) -> i64 {
+        let database = state.database().expect("demo database");
+        let guard = lock(&database);
+        guard
+            .connection()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("row count")
+    }
+
+    /// Cancels the run as soon as `after` areas report Done.
+    struct CancelAfterAreas {
+        state: Arc<AppState>,
+        after: usize,
+        cancelled: std::sync::atomic::AtomicBool,
+    }
+
+    impl CancelAfterAreas {
+        fn new(state: Arc<AppState>, after: usize) -> Self {
+            Self {
+                state,
+                after,
+                cancelled: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl SyncObserver for CancelAfterAreas {
+        fn sync_progress(&self, progress: &SyncProgress) {
+            let done = progress
+                .areas
+                .iter()
+                .filter(|area| area.state == AreaState::Done)
+                .count();
+            if done >= self.after
+                && !self
+                    .cancelled
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let _ = self.state.cancel_sync();
+            }
+        }
+
+        fn connection(&self, _snapshot: &ConnectionSnapshot) {}
+        fn trace(&self, _event: &crate::dto::TraceEvent) {}
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_sync_keeps_the_areas_stored_before_it_and_a_rerun_does_not_duplicate() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        let observer: Arc<dyn SyncObserver> =
+            Arc::new(CancelAfterAreas::new(Arc::clone(&state), 3));
+        let request = |areas: Vec<&str>| SyncRequest {
+            device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            areas: areas.into_iter().map(str::to_owned).collect(),
+            since_days: 7,
+            full_resync: false,
+        };
+
+        let cancelled = start_sync(
+            Arc::clone(&state),
+            observer,
+            request(vec!["device", "activity", "sleep", "workouts"]),
+            SyncTrigger::Manual,
+        )
+        .await
+        .expect("cancelled sync returns its partial run");
+
+        assert!(!cancelled.ok, "a cancelled run is never ok");
+        assert_eq!(
+            cancelled.note.as_deref(),
+            Some(crate::dto::CANCELLED_SYNC_NOTE)
+        );
+        // The first three areas finished before the cancel and their checkpoints stored them.
+        assert!(
+            stored_rows(&state, "activity_minutes") > 0,
+            "activity was checkpointed before the cancel"
+        );
+        assert!(
+            stored_rows(&state, "sleep_periods") > 0,
+            "sleep was checkpointed before the cancel"
+        );
+        assert_eq!(
+            stored_rows(
+                &state,
+                "sync_runs WHERE area = 'activity' AND finished_at IS NOT NULL"
+            ),
+            1,
+            "the checkpoint wrote exactly one activity row"
+        );
+        let activity_rows = stored_rows(&state, "activity_minutes");
+        let sleep_rows = stored_rows(&state, "sleep_periods");
+
+        // A complete rerun upserts the same days instead of appending them.
+        let _ = start_sync(
+            Arc::clone(&state),
+            Arc::new(Recorder::new()),
+            request(vec!["device", "activity", "sleep", "workouts"]),
+            SyncTrigger::Manual,
+        )
+        .await
+        .expect("rerun");
+        assert_eq!(
+            stored_rows(&state, "activity_minutes"),
+            activity_rows,
+            "a rerun must not duplicate activity minutes"
+        );
+        assert_eq!(
+            stored_rows(&state, "sleep_periods"),
+            sleep_rows,
+            "a rerun must not duplicate sleep periods"
+        );
+        assert_eq!(
+            stored_rows(
+                &state,
+                "sync_runs WHERE area = 'activity' AND finished_at IS NOT NULL"
+            ),
+            2,
+            "each run records its own history row once"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_second_sync_requests_narrower_windows_and_keeps_the_same_history() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        // A complete first read of every area populates the durable history.
+        let _first = seed_demo(Arc::clone(&state), Arc::new(Recorder::new()))
+            .await
+            .expect("first sync");
+        let activity_before = demo_commands(&state, "activity", 0x07, 0x0b);
+        let sleep_before = demo_commands(&state, "sleep", 0x07, 0x0d);
+        let workout_samples_before = demo_commands(&state, "workouts", 0x17, 0x0a);
+        let file_inits_before = demo_commands(&state, "files", 0x2c, 0x01);
+        assert!(activity_before > 0 && sleep_before > 0);
+        assert!(
+            workout_samples_before > 0,
+            "the first sync reads workout samples"
+        );
+
+        let history: Vec<(&str, i64)> = [
+            "activity_minutes",
+            "sleep_periods",
+            "workouts",
+            "workout_samples",
+            "track_points",
+            "truesleep_nights",
+            "stress_intervals",
+        ]
+        .into_iter()
+        .map(|table| (table, stored_rows(&state, table)))
+        .collect();
+
+        let second = start_sync(
+            Arc::clone(&state),
+            Arc::new(Recorder::new()),
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: ["activity", "sleep", "workouts", "files"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                since_days: 7,
+                full_resync: false,
+            },
+            SyncTrigger::Manual,
+        )
+        .await
+        .expect("second sync");
+        assert!(second.ok);
+
+        assert!(
+            demo_commands(&state, "activity", 0x07, 0x0b) < activity_before,
+            "the second activity read must be narrower"
+        );
+        assert!(
+            demo_commands(&state, "sleep", 0x07, 0x0d) < sleep_before,
+            "the second sleep read must be narrower"
+        );
+        assert_eq!(
+            demo_commands(&state, "workouts", 0x17, 0x0a),
+            0,
+            "stored-complete workouts must not fetch sample pages again"
+        );
+        assert!(
+            demo_commands(&state, "files", 0x2c, 0x01) < file_inits_before,
+            "stored trajectories must not be downloaded again"
+        );
+        for (table, rows) in history {
+            assert_eq!(
+                stored_rows(&state, table),
+                rows,
+                "the second, narrower sync changed {table}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_resync_ignores_the_incremental_starts_and_workout_markers() {
+        let state = Arc::new(AppState::demo().expect("demo state"));
+        let _first = seed_demo(Arc::clone(&state), Arc::new(Recorder::new()))
+            .await
+            .expect("first sync");
+        let incremental = start_sync(
+            Arc::clone(&state),
+            Arc::new(Recorder::new()),
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec![
+                    "activity".to_owned(),
+                    "workouts".to_owned(),
+                    "files".to_owned(),
+                ],
+                since_days: 7,
+                full_resync: false,
+            },
+            SyncTrigger::Manual,
+        )
+        .await
+        .expect("incremental sync");
+        assert!(incremental.ok);
+        let narrow_activity = demo_commands(&state, "activity", 0x07, 0x0b);
+        let narrow_workout_samples = demo_commands(&state, "workouts", 0x17, 0x0a);
+        assert_eq!(
+            narrow_workout_samples, 0,
+            "an incremental sync skips stored-complete workout details"
+        );
+        let narrow_file_inits = demo_commands(&state, "files", 0x2c, 0x01);
+
+        let full = start_sync(
+            Arc::clone(&state),
+            Arc::new(Recorder::new()),
+            SyncRequest {
+                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                areas: vec![
+                    "activity".to_owned(),
+                    "workouts".to_owned(),
+                    "files".to_owned(),
+                ],
+                since_days: 7,
+                full_resync: true,
+            },
+            SyncTrigger::Manual,
+        )
+        .await
+        .expect("full resync");
+        assert!(full.ok);
+        assert!(
+            demo_commands(&state, "activity", 0x07, 0x0b) > narrow_activity,
+            "a full resync reads the whole activity window"
+        );
+        assert!(
+            demo_commands(&state, "workouts", 0x17, 0x0a) > 0,
+            "a full resync re-reads workout samples"
+        );
+        assert!(
+            demo_commands(&state, "files", 0x2c, 0x01) > narrow_file_inits,
+            "a full resync re-downloads the stored trajectories"
+        );
+    }
+
+    #[test]
+    fn a_gap_clamps_each_area_to_the_run_window() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let base = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("base window");
+        // Ten days old: older than the 7-day window, so every start clamps to `since`.
+        database
+            .connection()
+            .execute(
+                &format!(
+                    "INSERT INTO activity_minutes (device_address, ts, steps) \
+                     VALUES ('AA:BB:CC:DD:EE:FF', {}, 1)",
+                    (now - chrono::Duration::days(10)).timestamp()
+                ),
+                [],
+            )
+            .expect("old activity row");
+        let plan = incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, false).expect("plan");
+        assert!(
+            plan.windows.iter().all(|(area, _)| *area != Area::Activity),
+            "a 10-day gap must not narrow activity past the run window"
+        );
+
+        // A recent point narrows to the stored end minus the 3-hour overlap.
+        let recent = now - chrono::Duration::hours(1);
+        database
+            .connection()
+            .execute(
+                &format!(
+                    "INSERT INTO activity_minutes (device_address, ts, steps) \
+                     VALUES ('AA:BB:CC:DD:EE:FF', {}, 1)",
+                    recent.timestamp()
+                ),
+                [],
+            )
+            .expect("recent activity row");
+        let plan = incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, false).expect("plan");
+        let (_, window) = plan
+            .windows
+            .iter()
+            .find(|(area, _)| *area == Area::Activity)
+            .expect("activity window");
+        assert_eq!(
+            window.since,
+            recent - ACTIVITY_WINDOW_OVERLAP,
+            "activity starts at the newest minute minus the overlap"
+        );
+    }
+
+    #[test]
+    fn a_full_resync_plan_has_no_overrides_and_no_skip_sets() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let base = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("base window");
+        let plan =
+            incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, true).expect("full plan");
+        assert!(plan.windows.is_empty());
+        assert!(plan.skip_details.is_empty());
+        assert!(plan.skip_trajectories.is_empty());
+    }
+
+    #[test]
+    fn a_missing_trajectory_widens_the_files_window_to_its_workout() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let base = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("base window");
+        let workout_start = (now - chrono::Duration::days(4)).timestamp();
+        let night_end = (now - chrono::Duration::hours(1)).timestamp();
+        database
+            .connection()
+            .execute(
+                &format!(
+                    "INSERT INTO truesleep_nights
+                         (device_address, start_ts, end_ts, summary_json, captured_at)
+                     VALUES ('AA:BB:CC:DD:EE:FF', {}, {night_end}, '{{}}', 0)",
+                    night_end - 8 * 3_600
+                ),
+                [],
+            )
+            .expect("recent sleep");
+        database
+            .connection()
+            .execute(
+                &format!(
+                    "INSERT INTO workouts
+                         (device_address, workout_number, start_ts, detail_json,
+                          has_trajectory_file, trajectory_complete)
+                     VALUES ('AA:BB:CC:DD:EE:FF', 1, {workout_start}, '{{}}', 1, 0)"
+                ),
+                [],
+            )
+            .expect("pending trajectory");
+        let plan = incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, false).expect("plan");
+        let (_, window) = plan
+            .windows
+            .iter()
+            .find(|(area, _)| *area == Area::Files)
+            .expect("files window");
+        assert_eq!(
+            window.since,
+            chrono::DateTime::from_timestamp(workout_start, 0).expect("start"),
+            "a missing route must keep the files window open to its workout"
+        );
+        assert!(
+            plan.skip_details.is_empty(),
+            "a workout without the detail marker is read again"
+        );
+    }
+
+    #[test]
+    fn the_checkpoint_timing_line_keeps_values_and_addresses_out() {
+        let line = checkpoint_timing_line(Area::Sleep, Duration::from_millis(12));
+        assert_eq!(line, "sync timing checkpoint area=sleep persist_ms=12.0");
+        assert!(!line.contains("AA:BB"));
     }
 }

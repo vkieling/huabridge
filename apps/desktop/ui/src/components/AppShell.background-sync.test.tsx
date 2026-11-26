@@ -154,6 +154,7 @@ async function beginBackground() {
     deviceId: "AA:BB:CC:DD:EE:FF",
     areas: ["music"],
     sinceDays: 7,
+    fullResync: false,
   });
   return { view, gate };
 }

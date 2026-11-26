@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 /**
  * The split sync control's words and disabled states, rendered to static markup.
  *
@@ -6,7 +8,8 @@
  */
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AreaId } from "../data/types";
 import {
@@ -37,6 +40,7 @@ function control(
       disabledReason={options.disabledReason ?? null}
       busyLabel={options.busyLabel ?? null}
       onSync={() => {}}
+      onFullResync={() => {}}
       onChange={() => {}}
     />,
   );
@@ -130,5 +134,25 @@ describe("SyncControl", () => {
     );
     expect(markup.match(/disabled=""/g)).toHaveLength(2);
     expect(markup).toMatch(/class="btn btn-primary btn-sm sync-toggle[^"]*"[^>]*disabled=""/);
+  });
+
+  it("offers Full resync in the menu for the current selection", () => {
+    const onFullResync = vi.fn();
+    render(
+      <SyncControl
+        areas={["activity", "sleep"]}
+        disabled={false}
+        disabledReason={null}
+        busyLabel={null}
+        onSync={() => {}}
+        onFullResync={onFullResync}
+        onChange={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Choose which areas Sync now reads" }));
+    fireEvent.click(screen.getByRole("button", { name: "Full resync" }));
+
+    expect(onFullResync).toHaveBeenCalledWith(["activity", "sleep"]);
+    cleanup();
   });
 });

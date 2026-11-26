@@ -1404,6 +1404,13 @@ pub struct SyncRequest {
     pub areas: Vec<String>,
     /// Window length in days.
     pub since_days: u32,
+    /// Read the full window even when durable history allows a narrower start.
+    ///
+    /// The Sync menu's recovery action sets this: it ignores the per-area incremental starts and
+    /// the stored workout-detail/trajectory markers, so every requested area is read from
+    /// `since_days` again. Defaults to `false`, which keeps an older front end's request valid.
+    #[serde(default)]
+    pub full_resync: bool,
 }
 
 /// What started a sync.

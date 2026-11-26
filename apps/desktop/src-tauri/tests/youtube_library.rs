@@ -143,6 +143,7 @@ async fn a_library_track_uploads_to_the_simulator_and_lists_on_watch() {
             device_id: address.clone(),
             areas: vec![Area::Music.name().to_owned()],
             since_days: 7,
+            full_resync: false,
         },
         SyncTrigger::Manual,
     )

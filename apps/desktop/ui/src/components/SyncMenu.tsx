@@ -133,6 +133,7 @@ export function SyncControl({
   disabledReason,
   busyLabel,
   onSync,
+  onFullResync,
   onChange,
 }: {
   areas: AreaId[];
@@ -140,6 +141,7 @@ export function SyncControl({
   disabledReason: string | null;
   busyLabel: string | null;
   onSync: (areas: AreaId[]) => void;
+  onFullResync: (areas: AreaId[]) => void;
   onChange: (areas: AreaId[]) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -149,6 +151,11 @@ export function SyncControl({
 
   function sync() {
     onSync(areas);
+    setOpen(false);
+  }
+
+  function fullResync() {
+    onFullResync(areas);
     setOpen(false);
   }
 
@@ -205,13 +212,22 @@ export function SyncControl({
               <button
                 type="button"
                 className="btn"
+                onClick={fullResync}
+                disabled={disabled}
+                title="Read the full window again and re-download every workout detail"
+              >
+                Full resync
+              </button>
+              <span className="topbar-spacer" />
+              <button
+                type="button"
+                className="btn"
                 onClick={() => onChange([...DEFAULT_SYNC_SELECTION])}
                 disabled={isDefaultSelection(areas)}
                 title="Restore the six standard areas"
               >
                 Reset
               </button>
-              <span className="topbar-spacer" />
               <Dialog.Close asChild>
                 <button type="button" className="btn">
                   Close

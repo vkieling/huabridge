@@ -111,6 +111,8 @@ pub struct WatchOpener {
     setup: SessionSetup,
     traces: Vec<ConnectTrace>,
     credential_rejected: bool,
+    /// Demo-mode watch handles, kept only so a test can inspect the commands each area served.
+    demo_handles: Vec<(Area, huawei_sim::transport::SimWatchHandle)>,
 }
 
 impl WatchOpener {
@@ -121,12 +123,25 @@ impl WatchOpener {
             setup,
             traces: Vec::new(),
             credential_rejected: false,
+            demo_handles: Vec::new(),
         }
     }
 
     /// Drains the connect progress lines collected since the last call.
     pub fn take_traces(&mut self) -> Vec<ConnectTrace> {
         std::mem::take(&mut self.traces)
+    }
+
+    /// Drains the demo connections' served command headers, one entry per area.
+    ///
+    /// Live mode returns nothing: the helper's wire never exposes this to the app. Demo mode uses it
+    /// in tests to prove an incremental sync really asked the simulator for fewer records than the
+    /// previous run.
+    pub fn take_demo_requests(&mut self) -> Vec<(Area, Vec<(u8, u8)>)> {
+        std::mem::take(&mut self.demo_handles)
+            .into_iter()
+            .map(|(area, handle)| (area, handle.served_commands()))
+            .collect()
     }
 
     /// Whether any connection this run opened found the stored credential rejected.
@@ -146,6 +161,7 @@ impl WatchOpener {
             config = config.with_now(now);
         }
         let (transport, _watch) = SimTransport::start(config)?;
+        self.demo_handles.push((area, _watch.clone()));
         self.connect(transport, SessionIntent::Fetch(area), area)
             .await
     }

@@ -520,7 +520,12 @@ describe("AppShell sync request", () => {
   });
 });
 
-const REQUEST: SyncRequest = { deviceId: "AA:BB:CC:DD:EE:FF", areas: ["activity", "music"], sinceDays: 7 };
+const REQUEST: SyncRequest = {
+  deviceId: "AA:BB:CC:DD:EE:FF",
+  areas: ["activity", "music"],
+  sinceDays: 7,
+  fullResync: false,
+};
 
 const RUN: SyncRun = {
   id: "sync-test",

@@ -192,10 +192,11 @@ export function ModelNotice({ model }: { model: DeviceModel | null }) {
 export function syncRequestFor(
   link: ConnectionSnapshot | undefined,
   areas: AreaId[],
+  fullResync = false,
 ): SyncRequest | null {
   const deviceId = link?.deviceId?.trim();
   if (!deviceId) return null;
-  return { deviceId, areas, sinceDays: 7 };
+  return { deviceId, areas, sinceDays: 7, fullResync };
 }
 
 /**
@@ -510,7 +511,7 @@ export default function AppShell() {
             : "Deleting"
           : null;
 
-  async function startSync(areas: AreaId[], background = false) {
+  async function startSync(areas: AreaId[], background = false, fullResync = false) {
     // The backend also refuses a second operation; this keeps the button and direct callers from
     // even trying while the startup check, a confirmed music upload or a delete owns the watch.
     if (startupBusy || musicQueue.isBusy() || musicManageBusy()) return;
@@ -519,7 +520,7 @@ export default function AppShell() {
     // Claimed before the first `await`, so a second click in the same tick cannot also start.
     if (!claimSyncStart(syncRef)) return;
     try {
-      const request = syncRequestFor(link, areas);
+      const request = syncRequestFor(link, areas, fullResync);
       if (!request) {
         // No watch has been chosen yet; the Connect screen lists the paired devices and explains
         // the first read. Never fall back to a fixture id here.
@@ -730,6 +731,7 @@ export default function AppShell() {
                 disabledReason={syncDisabledReason}
                 busyLabel={syncBusyLabel}
                 onSync={(areas) => void startSync(areas)}
+                onFullResync={(areas) => void startSync(areas, false, true)}
                 onChange={setSyncAreas}
               />
             </div>
