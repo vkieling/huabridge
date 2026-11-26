@@ -271,6 +271,40 @@ impl FetchProgressSink for NullFetchProgress {
     fn event(&mut self, _event: FetchEvent) {}
 }
 
+/// Receives one finished area before the run's [`FetchReport`] is returned.
+///
+/// This is the persistence seam the desktop uses: an area's complete document and raw files exist
+/// as soon as its [`AreaRun`] returns, and a crash or cancel after that point must not lose it. The
+/// hook observes the same payload the report will carry; it cannot change the read, the order, the
+/// window, the pause or the retry rules. The public [`FetchReport`] keeps its shape.
+///
+/// A checkpoint may be called once per finished area, in run order. An implementation that persists
+/// rows must tolerate the same area twice (a resumed run can report it again) by keying its writes
+/// the way `huawei-store` does.
+pub trait AreaCheckpoint: Send {
+    /// One area completed: its outcome (ok, skipped or error) and the raw files it downloaded.
+    fn area_finished(
+        &mut self,
+        area: Area,
+        outcome: &AreaOutcome<serde_json::Value>,
+        raw_files: &[areas::files::RawFile],
+    );
+}
+
+/// An [`AreaCheckpoint`] that ignores every area.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NullAreaCheckpoint;
+
+impl AreaCheckpoint for NullAreaCheckpoint {
+    fn area_finished(
+        &mut self,
+        _area: Area,
+        _outcome: &AreaOutcome<serde_json::Value>,
+        _raw_files: &[areas::files::RawFile],
+    ) {
+    }
+}
+
 /// Everything one `fetch` run needs.
 ///
 /// Port of `HuaweiFetchOptions` without the raw-output directory (the CLI owns the sample store)
@@ -319,6 +353,22 @@ pub struct FetchOptions {
     /// This moves on to the next area; it never retries the same one, so the one-attempt rule
     /// holds. Off by default, so the CLI's behaviour and output are unchanged.
     pub stop_when_unreachable: bool,
+    /// Per-area window overrides for the desktop's incremental sync.
+    ///
+    /// Empty by default, which is the CLI's one shared window. A desktop run narrows the areas it
+    /// has durable history for ([`Self::window_for`]); every reader already takes its own
+    /// [`FetchWindow`], so the weighted areas are activity, sleep, workouts and files.
+    area_windows: Vec<(Area, FetchWindow)>,
+    /// Workout numbers whose summary and series are already stored completely.
+    ///
+    /// The reader still lists every workout in its window (that request is cheap and gives the
+    /// Files area its trajectory numbers) but only fetches the detail for a number not listed
+    /// here. Empty by default, so the CLI re-reads every workout exactly as before.
+    skip_workout_details: Vec<i64>,
+    /// Workout numbers whose trajectory is already stored completely.
+    ///
+    /// Used by the Files area to skip a GPS/PDR transfer it already has. Empty by default.
+    skip_workout_trajectories: Vec<i64>,
 }
 
 impl FetchOptions {
@@ -332,6 +382,9 @@ impl FetchOptions {
             session_budget: None,
             capture_capabilities: false,
             stop_when_unreachable: false,
+            area_windows: Vec::new(),
+            skip_workout_details: Vec::new(),
+            skip_workout_trajectories: Vec::new(),
         }
     }
 
@@ -346,6 +399,20 @@ impl FetchOptions {
     #[must_use]
     pub fn with_ecg_samples(mut self, include: bool) -> Self {
         self.reader.include_ecg_samples = include;
+        self
+    }
+
+    /// Fetches `ecg_analysis_data.bin` when the watch advertises bit 106 (default on).
+    #[must_use]
+    pub fn with_ecg_file(mut self, include: bool) -> Self {
+        self.reader.include_ecg_file = include;
+        self
+    }
+
+    /// Fetches each trajectory's `<n>_pdr.bin` after its GPS file (default on).
+    #[must_use]
+    pub fn with_pdr_files(mut self, include: bool) -> Self {
+        self.reader.include_pdr_files = include;
         self
     }
 
@@ -375,6 +442,40 @@ impl FetchOptions {
     #[must_use]
     pub fn with_stop_when_unreachable(mut self, stop: bool) -> Self {
         self.stop_when_unreachable = stop;
+        self
+    }
+
+    /// Overrides the window one area reads (see the field's docs).
+    #[must_use]
+    pub fn with_area_window(mut self, area: Area, window: FetchWindow) -> Self {
+        self.area_windows.retain(|(existing, _)| *existing != area);
+        self.area_windows.push((area, window));
+        self
+    }
+
+    /// The window `area` reads: its own override, or the run's shared window.
+    #[must_use]
+    pub fn window_for(&self, area: Area) -> &FetchWindow {
+        self.area_windows
+            .iter()
+            .find(|(existing, _)| *existing == area)
+            .map_or(&self.window, |(_, window)| window)
+    }
+
+    /// Workout numbers whose detail is already stored (see the field's docs).
+    #[must_use]
+    pub fn with_skip_workout_details(mut self, numbers: impl IntoIterator<Item = i64>) -> Self {
+        self.skip_workout_details = numbers.into_iter().collect();
+        self
+    }
+
+    /// Workout numbers whose trajectory is already stored (see the field's docs).
+    #[must_use]
+    pub fn with_skip_workout_trajectories(
+        mut self,
+        numbers: impl IntoIterator<Item = i64>,
+    ) -> Self {
+        self.skip_workout_trajectories = numbers.into_iter().collect();
         self
     }
 }
@@ -749,6 +850,24 @@ pub async fn fetch_areas_with_timing<O: SessionOpener>(
     progress: &mut dyn FetchProgressSink,
     timing: &mut SyncTiming,
 ) -> FetchReport {
+    let mut checkpoint = NullAreaCheckpoint;
+    fetch_areas_with_checkpoint(opener, areas, options, progress, timing, &mut checkpoint).await
+}
+
+/// [`fetch_areas_with_timing`] plus a per-area persistence checkpoint.
+///
+/// The checkpoint is called as soon as an area's [`AreaRun`] returns, with the same document and raw
+/// files that are then inserted into the report. Everything else — order, windows, pauses, budgets,
+/// retries, progress events and the report shape — is unchanged; a no-op checkpoint produces
+/// exactly the [`fetch_areas_with_timing`] result.
+pub async fn fetch_areas_with_checkpoint<O: SessionOpener>(
+    opener: &mut O,
+    areas: &[Area],
+    options: &FetchOptions,
+    progress: &mut dyn FetchProgressSink,
+    timing: &mut SyncTiming,
+    checkpoint: &mut dyn AreaCheckpoint,
+) -> FetchReport {
     let mut report = FetchReport::new(&options.window);
     let mut workout_numbers: Option<Vec<WorkoutNumbers>> = None;
     // A requested `capabilities` area is a real read; only an unrequested one is captured from
@@ -783,6 +902,9 @@ pub async fn fetch_areas_with_timing<O: SessionOpener>(
             area,
             status: run.outcome.status(),
         });
+        // The area's whole document exists here, before it is folded into the report: the desktop
+        // persists it now so a later failure or cancel cannot lose it.
+        checkpoint.area_finished(area, &run.outcome, &run.raw_files);
         report.raw_files.extend(run.raw_files);
         report.results.insert(area.name().to_owned(), run.outcome);
         timing.record(run.timing);
@@ -1147,7 +1269,7 @@ async fn read_area(
     budget: &mut ConnectionBudget,
     files_timing: &mut Option<areas::files::FilesTiming>,
 ) -> Result<(serde_json::Value, Option<Vec<WorkoutNumbers>>), AreaError> {
-    let window = &options.window;
+    let window = options.window_for(area);
     let reader = options.reader;
     let mut workout_numbers = None;
     let value = match area {
@@ -1181,6 +1303,7 @@ async fn read_area(
                 session,
                 window,
                 reader,
+                &options.skip_workout_details,
                 progress,
                 state.as_mut(),
                 budget,
@@ -1207,6 +1330,7 @@ async fn read_area(
                 window,
                 reader,
                 numbers,
+                &options.skip_workout_trajectories,
                 progress,
                 raw_files,
                 state.as_mut(),

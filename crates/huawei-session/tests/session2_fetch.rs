@@ -1431,6 +1431,181 @@ async fn refused_data_requests_resume_the_files_area() {
     assert_no_violations(&limited);
 }
 
+/// Phase 2: PDR off keeps the GPS state machine and skips only the second transfer.
+#[tokio::test]
+async fn the_files_area_resumes_with_pdr_off() {
+    let opts = options(window(7, 2_000))
+        .with_ecg_file(false)
+        .with_pdr_files(false);
+    let requested = [Area::Files];
+
+    let mut unlimited = SimOpener::new(Scenario::Default);
+    let baseline = fetch_areas(
+        &mut unlimited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let baseline_files = area_json(&baseline, Area::Files);
+    assert!(
+        baseline_files["workoutFiles"]
+            .as_array()
+            .is_some_and(|entries| entries.iter().all(|entry| entry.get("pdr").is_none())),
+        "PDR off must not fetch a PDR file: {baseline_files}"
+    );
+
+    // 15 requests land in the middle of the trajectory loop with PDR off.
+    let mut limited = SimOpener::new(Scenario::Default).limiting(25, LimitMode::Refuse);
+    let resumed = fetch_areas(
+        &mut limited,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+
+    assert_eq!(
+        area_json(&resumed, Area::Files),
+        baseline_files,
+        "the resumed files JSON differs with PDR off"
+    );
+    assert_eq!(
+        raw_files(&resumed),
+        raw_files(&baseline),
+        "the resumed raw files differ or repeat with PDR off"
+    );
+    assert!(
+        opened_for(&limited, Area::Files) > 1,
+        "the files area must span several connections with PDR off"
+    );
+    assert_no_violations(&limited);
+}
+
+/// Phase 2: both payload flags off remove the ECG and PDR transfers and their raw files.
+#[tokio::test]
+async fn the_phase_two_flags_off_skip_the_ecg_and_pdr_transfers() {
+    let opts = options(window(30, 2_000));
+    let flags_off = opts.clone().with_ecg_file(false).with_pdr_files(false);
+    let requested = [Area::Files];
+
+    let mut defaults = SimOpener::new(Scenario::Default);
+    let default_report = fetch_areas(
+        &mut defaults,
+        &requested,
+        &opts,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let mut off = SimOpener::new(Scenario::Default);
+    let off_report = fetch_areas(
+        &mut off,
+        &requested,
+        &flags_off,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    assert_no_violations(&defaults);
+    assert_no_violations(&off);
+
+    let default_files = area_json(&default_report, Area::Files);
+    let off_files = area_json(&off_report, Area::Files);
+    let trajectories = off_files["workoutFiles"]
+        .as_array()
+        .expect("workout files")
+        .len();
+    assert!(trajectories > 0, "the dataset must have trajectories");
+
+    // No PDR entry, no PDR error, no PDR raw file with the flag off.
+    assert!(
+        off_files["workoutFiles"]
+            .as_array()
+            .expect("workout files")
+            .iter()
+            .all(|entry| entry.get("pdr").is_none() && entry.get("pdrError").is_none()),
+        "{off_files}"
+    );
+    let off_names: Vec<&str> = off_report
+        .raw_files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert!(
+        off_names.iter().all(|name| !name.ends_with("_pdr.bin")),
+        "{off_names:?}"
+    );
+    // The observed Fit 4 has bit 106 clear, so ECG is a capability skip in both runs; the flag-off
+    // path adds no ECG transfer either, and the raw list proves it.
+    assert!(
+        off_names
+            .iter()
+            .all(|name| *name != "ecg_analysis_data.bin")
+    );
+    assert_eq!(
+        off_files["ecg"]["skipped"],
+        "expanded capability 106 (ECG) is not set"
+    );
+    // The default path keeps PDR and the Fit 4 quirk-7 error, so the CLI shape is unchanged.
+    let default_entries = default_files["workoutFiles"]
+        .as_array()
+        .expect("workout files");
+    assert!(
+        default_entries
+            .iter()
+            .any(|entry| entry.get("pdr").is_some()),
+        "the default must still fetch PDR"
+    );
+    assert_eq!(
+        default_entries
+            .iter()
+            .filter(|entry| entry.get("pdrError").is_some())
+            .count(),
+        1,
+        "quirk 7 still reports the missing PDR file id"
+    );
+
+    // One `2C/01` per file: the flag-off run saves exactly one init per trajectory.
+    let file_inits = |opener: &SimOpener| {
+        opener
+            .handles
+            .iter()
+            .map(|handle| {
+                handle
+                    .served_commands()
+                    .iter()
+                    .filter(|(service, command)| (*service, *command) == (0x2c, 0x01))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    assert_eq!(
+        file_inits(&defaults),
+        file_inits(&off) + trajectories,
+        "PDR off must skip one file init per trajectory"
+    );
+}
+
+/// Phase 2: the CLI's default reader options keep both payloads on.
+#[test]
+fn the_cli_reader_defaults_keep_the_ecg_and_pdr_files_on() {
+    let defaults = huawei_session::areas::ReaderOptions::default();
+    assert!(defaults.include_ecg_file);
+    assert!(defaults.include_pdr_files);
+    // The builders are opt-in, so the default `FetchOptions` matches the CLI exactly.
+    let window = FetchWindow::new(
+        DateTime::from_timestamp(1_700_000_000, 0).expect("timestamp"),
+        DateTime::from_timestamp(1_700_100_000, 0).expect("timestamp"),
+        2_000,
+    )
+    .expect("window");
+    let options = FetchOptions::new(window);
+    assert!(options.reader.include_ecg_file);
+    assert!(options.reader.include_pdr_files);
+    let flags_off = options.with_ecg_file(false).with_pdr_files(false);
+    assert!(!flags_off.reader.include_ecg_file);
+    assert!(!flags_off.reader.include_pdr_files);
+}
+
 /// Test 2: a connection that stops answering inside a download must resume, not lose files.
 #[tokio::test]
 async fn a_silent_connection_resumes_the_files_area() {
@@ -2888,6 +3063,119 @@ async fn sync_timing_benchmark() {
         }
     }
     println!("{}", timing.summary());
+}
+
+/// The desktop operating shape: flags off, then one incremental second read.
+///
+/// Run with `cargo test -p huawei-session --test session2_fetch sync_timing_desktop_benchmark
+/// -- --ignored --nocapture`. It prints the same privacy-safe lines with a `mode=` prefix; the
+/// second run's windows and skip sets are the ones `incremental_plan` derives from a populated
+/// store. Offline and in-process, like the other benchmark.
+#[tokio::test]
+#[ignore = "sanitized benchmark: prints the desktop first/second sync timing"]
+#[allow(clippy::print_stdout)]
+async fn sync_timing_desktop_benchmark() {
+    // The desktop's standard selection: device carries the capability map, files runs last.
+    let areas = [
+        Area::Device,
+        Area::Activity,
+        Area::Sleep,
+        Area::Workouts,
+        Area::Music,
+        Area::Files,
+    ];
+    let base = window(30, 2_000);
+    let first_options = options(base.clone())
+        .with_ecg_file(false)
+        .with_pdr_files(false);
+
+    let mut first_opener = SimOpener::new(Scenario::Default);
+    let mut first_timing = SyncTiming::new(true);
+    let first = fetch_areas_with_timing(
+        &mut first_opener,
+        &areas,
+        &first_options,
+        &mut Vec::new(),
+        &mut first_timing,
+    )
+    .await;
+    print_desktop_run("desktop-first", &first_timing);
+
+    // Derive the second run's plan from what the first stored: every workout detail and every
+    // trajectory is now complete, and the three time-ranged areas only need their overlaps.
+    let workouts = area_json(&first, Area::Workouts);
+    let entries = workouts["workouts"].as_array().cloned().unwrap_or_default();
+    let detail_numbers: Vec<i64> = entries
+        .iter()
+        .filter_map(|entry| entry["number"].as_i64())
+        .collect();
+    let trajectory_numbers: Vec<i64> = entries
+        .iter()
+        .filter(|entry| entry["hasTrajectoryFile"].as_bool() == Some(true))
+        .filter_map(|entry| entry["number"].as_i64())
+        .collect();
+    let overlap = |hours: i64| {
+        FetchWindow::new(
+            base.until - chrono::Duration::hours(hours),
+            base.until,
+            2_000,
+        )
+        .expect("narrow window")
+    };
+    let second_options = options(base.clone())
+        .with_ecg_file(false)
+        .with_pdr_files(false)
+        .with_area_window(Area::Activity, overlap(3))
+        .with_area_window(Area::Sleep, overlap(36))
+        .with_area_window(Area::Files, overlap(36))
+        .with_skip_workout_details(detail_numbers)
+        .with_skip_workout_trajectories(trajectory_numbers);
+
+    let mut second_opener = SimOpener::new(Scenario::Default);
+    let mut second_timing = SyncTiming::new(true);
+    let _ = fetch_areas_with_timing(
+        &mut second_opener,
+        &areas,
+        &second_options,
+        &mut Vec::new(),
+        &mut second_timing,
+    )
+    .await;
+    print_desktop_run("desktop-second", &second_timing);
+}
+
+#[allow(clippy::print_stdout)]
+fn print_desktop_run(mode: &str, timing: &SyncTiming) {
+    for area in timing.areas() {
+        println!("sync timing mode={mode} {}", area.summary());
+        if let Some(files) = &area.files {
+            for subread in &files.subreads {
+                println!(
+                    "sync timing mode={mode} file area=files subread={} outcome={} \
+                     elapsed_ms={:.1} wait_ms={:.1} files={} bytes={}",
+                    subread.subread,
+                    subread.outcome,
+                    subread.elapsed.as_secs_f64() * 1_000.0,
+                    subread.wait.as_secs_f64() * 1_000.0,
+                    subread.files,
+                    subread.bytes,
+                );
+            }
+            for transfer in &files.transfers {
+                println!(
+                    "sync timing mode={mode} transfer area=files kind={} outcome={} \
+                     elapsed_ms={:.1} wait_ms={:.1} files={} bytes={}",
+                    transfer.kind,
+                    transfer.outcome,
+                    transfer.elapsed.as_secs_f64() * 1_000.0,
+                    transfer.wait.as_secs_f64() * 1_000.0,
+                    transfer.files,
+                    transfer.bytes,
+                );
+            }
+        }
+    }
+    println!("sync timing mode={mode} {}", timing.summary());
 }
 
 #[tokio::test]

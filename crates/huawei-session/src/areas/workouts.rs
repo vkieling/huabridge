@@ -205,7 +205,16 @@ pub async fn read(
 ) -> Result<WorkoutsRead, AreaError> {
     let mut state = WorkoutsResume::default();
     let mut budget = ConnectionBudget::unlimited();
-    read_resuming(session, window, options, progress, &mut state, &mut budget).await
+    read_resuming(
+        session,
+        window,
+        options,
+        &[],
+        progress,
+        &mut state,
+        &mut budget,
+    )
+    .await
 }
 
 /// Reads (or continues reading) the workouts, keeping every completed item in `state`.
@@ -221,6 +230,7 @@ pub async fn read_resuming(
     session: &mut AuthenticatedSession,
     window: &FetchWindow,
     options: super::ReaderOptions,
+    skip_details: &[i64],
     progress: &mut dyn FetchProgressSink,
     state: &mut WorkoutsResume,
     budget: &mut ConnectionBudget,
@@ -260,7 +270,13 @@ pub async fn read_resuming(
         state.numbers = Some(number_list(session, window).await?);
     }
     let numbers = state.numbers.clone().unwrap_or_default();
-    let total = numbers.len().min(window.max_records);
+    // The list is always read over the window (it is one cheap `17/07`); the caller may already
+    // hold some workouts completely, and their summaries and series are not fetched again.
+    let selected: Vec<&WorkoutNumbers> = numbers
+        .iter()
+        .filter(|workout| !skip_details.contains(&workout.number))
+        .collect();
+    let total = selected.len().min(window.max_records);
 
     while state.done.len() < total {
         let position = state.done.len();
@@ -270,7 +286,7 @@ pub async fn read_resuming(
                 position + 1,
                 total
             )));
-            state.current = Some(new_partial(&numbers[position]));
+            state.current = Some(new_partial(selected[position]));
         }
         let finished = {
             let Some(partial) = state.current.as_mut() else {
@@ -280,7 +296,7 @@ pub async fn read_resuming(
             };
             read_partial(
                 session,
-                &numbers[position],
+                selected[position],
                 new_steps,
                 options,
                 partial,

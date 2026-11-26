@@ -54,6 +54,20 @@ pub struct ReaderOptions {
     pub include_workout_samples: bool,
     /// `--ecg-samples`: include the ECG waveform floats in the parsed result.
     pub include_ecg_samples: bool,
+    /// Fetch `ecg_analysis_data.bin` when expanded bit 106 is set.
+    ///
+    /// The CLI keeps this on so its files output and raw export are byte-compatible. The desktop
+    /// turns it off because no screen or query consumes the ECG document (see
+    /// `docs/sync-timing.md`, "Proposed phase-2 split"); the sub-read then reports a truthful
+    /// `skipped` reason instead of transferring the file.
+    pub include_ecg_file: bool,
+    /// Fetch `<n>_pdr.bin` after each trajectory's GPS file.
+    ///
+    /// The CLI keeps this on because its raw-file export writes whatever the watch returned. The
+    /// desktop turns it off: no UI field or export path reads PDR (see
+    /// `docs/sync-timing.md`). The GPS state machine, the `budget` checks and Fit 4 quirk 7 stay
+    /// untouched; with PDR off the entry simply carries `pdr: None` and no error.
+    pub include_pdr_files: bool,
 }
 
 impl Default for ReaderOptions {
@@ -61,6 +75,8 @@ impl Default for ReaderOptions {
         Self {
             include_workout_samples: true,
             include_ecg_samples: false,
+            include_ecg_file: true,
+            include_pdr_files: true,
         }
     }
 }

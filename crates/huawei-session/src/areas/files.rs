@@ -66,6 +66,12 @@ const DEFAULT_BLOCK_SIZE: usize = 4_096;
 /// Largest number of block requests one file may need, from the Swift `blocks <= 10_000` guard.
 const MAXIMUM_BLOCKS: usize = 10_000;
 
+/// Why the ECG sub-read did not run when the caller opted out of the file.
+///
+/// Distinct from the capability-gate sentence: on a watch that does advertise bit 106 the file
+/// would have been read, and saying "not set" would be false.
+pub const ECG_FILE_NOT_REQUESTED: &str = "ECG file was not requested by this sync";
+
 /// One raw file the reader stored in memory for the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawFile {
@@ -573,6 +579,7 @@ pub async fn read_resuming(
         window,
         options,
         numbers,
+        &[],
         progress,
         raw_files,
         state,
@@ -587,12 +594,16 @@ pub async fn read_resuming(
 /// The collector only observes durations, counts and byte sizes; it sends no command and changes
 /// no deadline, gate, fallback or file order. It is `pub(crate)` because
 /// [`crate::fetch`] is the only caller that can enable the diagnostic summary.
+///
+/// `skip_trajectories` lists workout numbers whose GPS/PDR files the caller already stored; the
+/// reader still lists them and simply does not transfer them again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn read_resuming_timed(
     session: &mut AuthenticatedSession,
     window: &FetchWindow,
     options: ReaderOptions,
     numbers: Option<&[WorkoutNumbers]>,
+    skip_trajectories: &[i64],
     progress: &mut dyn FetchProgressSink,
     raw_files: &mut Vec<RawFile>,
     state: &mut FilesResume,
@@ -728,19 +739,32 @@ pub(crate) async fn read_resuming_timed(
 
         if has_ecg {
             if state.ecg.is_none() {
-                budget.check()?;
-                let started = StdInstant::now();
-                let before = transfer.stats;
-                let result = read_ecg(&mut transfer, options, progress, raw_files).await;
-                let outcome = result.as_ref().map_or("error", |ecg| subread_outcome(ecg));
-                timing.record_subread(
-                    "ecg",
-                    outcome,
-                    started.elapsed(),
-                    transfer.stats.since(before),
-                );
-                state.ecg = Some(result?);
-                budget.completed_one();
+                if options.include_ecg_file {
+                    budget.check()?;
+                    let started = StdInstant::now();
+                    let before = transfer.stats;
+                    let result = read_ecg(&mut transfer, options, progress, raw_files).await;
+                    let outcome = result.as_ref().map_or("error", |ecg| subread_outcome(ecg));
+                    timing.record_subread(
+                        "ecg",
+                        outcome,
+                        started.elapsed(),
+                        transfer.stats.since(before),
+                    );
+                    state.ecg = Some(result?);
+                    budget.completed_one();
+                } else {
+                    // The caller opted out of the file itself (the desktop: no screen consumes
+                    // it). Bit 106 may still be set, so name the reason that actually applies.
+                    let started = StdInstant::now();
+                    state.ecg = Some(SubRead::skipped(ECG_FILE_NOT_REQUESTED));
+                    timing.record_subread(
+                        "ecg",
+                        "skipped",
+                        started.elapsed(),
+                        TransferStats::default(),
+                    );
+                }
             }
         } else if state.ecg.is_none() {
             state.ecg = Some(SubRead::skipped("expanded capability 106 (ECG) is not set"));
@@ -789,6 +813,8 @@ pub(crate) async fn read_resuming_timed(
             &mut transfer,
             window.max_records,
             &numbers,
+            options,
+            skip_trajectories,
             progress,
             raw_files,
             state,
@@ -1103,6 +1129,8 @@ async fn read_workout_files(
     transfer: &mut Transfer<'_>,
     max_records: usize,
     numbers: &[WorkoutNumbers],
+    options: ReaderOptions,
+    skip_trajectories: &[i64],
     progress: &mut dyn FetchProgressSink,
     raw: &mut Vec<RawFile>,
     state: &mut FilesResume,
@@ -1113,6 +1141,7 @@ async fn read_workout_files(
         .iter()
         .take(max_records)
         .filter(|workout| workout.has_trajectories)
+        .filter(|workout| !skip_trajectories.contains(&workout.number))
         .map(|workout| workout.number)
         .collect();
     while state.current.is_some() || state.workout_files.len() < targets.len() {
@@ -1157,26 +1186,28 @@ async fn read_workout_files(
             partial.gps_done = true;
             budget.completed_one();
         }
-        budget.check()?;
-        let pdr_name = format!("{}_pdr.bin", partial.entry.workout_number);
-        let started = StdInstant::now();
-        let before = transfer.stats;
-        let result = transfer
-            .download(&pdr_name, FileType::Pdr, 0, progress)
-            .await;
-        transfer.record_file(timing, "pdr", result_outcome(&result), started, before);
-        match result {
-            Ok(data) => {
-                raw.push(RawFile {
-                    name: pdr_name.clone(),
-                    data: data.clone(),
-                });
-                partial.entry.pdr = Some(pdr::parse(&data));
+        if options.include_pdr_files {
+            budget.check()?;
+            let pdr_name = format!("{}_pdr.bin", partial.entry.workout_number);
+            let started = StdInstant::now();
+            let before = transfer.stats;
+            let result = transfer
+                .download(&pdr_name, FileType::Pdr, 0, progress)
+                .await;
+            transfer.record_file(timing, "pdr", result_outcome(&result), started, before);
+            match result {
+                Ok(data) => {
+                    raw.push(RawFile {
+                        name: pdr_name.clone(),
+                        data: data.clone(),
+                    });
+                    partial.entry.pdr = Some(pdr::parse(&data));
+                }
+                Err(error) if error.is_resumable() => return Err(error),
+                Err(error) => partial.entry.pdr_error = Some(error.to_string()),
             }
-            Err(error) if error.is_resumable() => return Err(error),
-            Err(error) => partial.entry.pdr_error = Some(error.to_string()),
+            budget.completed_one();
         }
-        budget.completed_one();
         if let Some(partial) = state.current.take() {
             state.workout_files.push(partial.entry);
         }
