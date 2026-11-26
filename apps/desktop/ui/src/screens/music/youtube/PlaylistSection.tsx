@@ -22,6 +22,7 @@ import {
 } from "./logic";
 import type { YoutubeLinkKind } from "./logic";
 import { RowThumbnail } from "../RowThumbnail";
+import { MusicTabIcon } from "../MusicTabIcon";
 
 /** A select-all checkbox that renders the mixed state of a partial selection. */
 function SelectAllCheckbox({
@@ -239,7 +240,10 @@ export function PlaylistPreview({
             <h3 className="section-title" id="youtube-playlist-heading">
               {playlist.title}
             </h3>
-            <Pill tone="accent">{sourceLabel(playlist)}</Pill>
+            <Pill tone="accent">
+              <MusicTabIcon tab="youtube" size={11} />
+              {sourceLabel(playlist)}
+            </Pill>
             {kind === "video" ? <Pill tone="outline">Single video</Pill> : null}
             {kind === "mix" ? <Pill tone="outline">Mix</Pill> : null}
           </div>

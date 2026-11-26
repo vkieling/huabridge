@@ -71,6 +71,37 @@ pass an explicit `area` and `icon` to `PageHeader`.
 - Everywhere else: neutral surface, rule, border, ink, muted, faint. Primary buttons stay
   `--primary-bg` (near-black in light, near-white in dark).
 
+## The watch and app screens
+
+These screens add one small mark per idea; none of them paints a panel.
+
+- **Battery** — the top bar and the sidebar identity row draw the same small level icon before the
+  percentage. It takes `--positive` above 20%, `--warning` at or below 20% and `--negative` at or
+  below 10%; an unknown level is `--muted`. The thresholds live in `batteryTone()` in
+  `lib/connection.ts`, so the Device screen's Link stat cannot disagree with the top bar.
+- **Link dot** — a connected session is `--positive`, a phase in flight is `--accent`, a failed
+  session is `--negative`, and the saved-pairing-no-session state stays `--faint`. The dot names
+  the link phase only; it never claims the watch is paired.
+- **Device** — the three Link stats use `Stat area="device"`; capability rows and the Identity
+  Support value keep semantic pills (Verified positive, Experimental warning, Unverified neutral)
+  so they match the model notice under the title.
+- **Watchfaces** — the active face gets a `--area-watchfaces` badge (base text on its soft tint
+  with a thin matching ring) and a 3px inset edge on its row. Factory and the other flag chips stay
+  neutral outlines.
+- **Music** — the storage stats use `Stat area="music"`; upload and provider-download progress
+  bars fill with `--area-music` (the sync dialog keeps `--chart-1`). Every source mark is a
+  `MusicTabIcon`, so it always carries `--brand-*`; the same mark appears in the source panel
+  title, the source badge on a library row, and the row's 40px fallback cover. Selected rows and
+  format chips stay neutral.
+- **Connect** — the pairing walkthrough is a quiet step strip under the Pair panel. Earlier steps
+  are muted, the reported stage is the only `--accent` mark, and later steps stay faint. A failed
+  or idle stage has no current step, so the strip disappears.
+- **Diagnostics** — the trace has no level field, so `lib/trace-level.ts` reads the label's own
+  vocabulary: a failed or rejected step is `--negative`, a retry/busy/timeout line is `--warning`,
+  and everything else stays neutral. Only the label text takes the tone.
+- Settings, App settings, the Huawei account help and NotFound stay neutral; their notices keep
+  the existing notice styles.
+
 ## Adding a colour
 
 1. Add `--area-<name>` and `--area-<name>-soft` to both theme blocks in `index.css`, with a comment
@@ -92,4 +123,5 @@ A measure that is not a new area uses `metricArea` / `metricColor`; a new sport 
 - `lib/color-guard.test.ts` — no new hex/rgb/hsl literals in `.ts`/`.tsx`. Allowed: `palette.ts`
   fallbacks, tests, mock cover art, watch artwork.
 - Screenshots from the mock (`?mock=normal&theme=light|dark`) are the visual check; see the shot
-  script under `~/.cache/huawei-desktop/` for the loopback Chrome flow.
+  script under `~/.cache/huawei-desktop/` for the loopback Chrome flow. `?battery=low` (15%) and
+  `?battery=critical` (8%) are the mock's low-battery states.

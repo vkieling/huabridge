@@ -18,6 +18,22 @@ const PHASE_LABEL: Record<ConnectionPhase, string> = {
   failed: "Session failed",
 };
 
+/** The severity the battery mark carries. Unknown levels stay neutral in the stylesheet. */
+export type BatteryTone = "ok" | "warning" | "negative";
+
+/**
+ * A watch at or below 20% is worth a warning and at or below 10% a negative mark.
+ *
+ * The same thresholds drive the top bar's battery mark and the Device screen's reading, so the two
+ * places cannot disagree about when a level is low.
+ */
+export function batteryTone(level: number | null | undefined): BatteryTone {
+  if (level === null || level === undefined || Number.isNaN(level)) return "ok";
+  if (level <= 10) return "negative";
+  if (level <= 20) return "warning";
+  return "ok";
+}
+
 /** True while this app is opening, authenticating or holding a session. */
 export function hasActiveSession(link: ConnectionSnapshot | null | undefined): boolean {
   return (

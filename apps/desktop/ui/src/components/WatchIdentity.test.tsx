@@ -155,7 +155,19 @@ describe("WatchIdentity", () => {
       }),
     );
 
-    expect(markup).toContain("Connected · 93% ·");
+    expect(markup).toContain("Connected");
+    expect(markup).toContain("device-battery");
+    expect(markup).toContain("93%");
+    expect(markup).toContain('data-battery-tone="ok"');
+    expect(markup).toContain("1 min ago");
+  });
+
+  it("marks a low or critical battery with the state tokens", () => {
+    const low = render(link({ phase: "connected", batteryPercent: 15 }));
+    const critical = render(link({ phase: "connected", batteryPercent: 8 }));
+
+    expect(low).toContain('data-battery-tone="warning"');
+    expect(critical).toContain('data-battery-tone="negative"');
   });
 
   it("keeps the link line and the sync line separate", () => {

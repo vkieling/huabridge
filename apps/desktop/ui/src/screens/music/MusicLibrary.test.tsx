@@ -117,6 +117,17 @@ describe("DeleteFailureNotice", () => {
   });
 });
 
+describe("MusicLibrary storage stats", () => {
+  it("marks the storage figures with the music area cue", () => {
+    const markup = renderLibrary();
+
+    expect(markup.match(/class="stat-area-dot"/g)).toHaveLength(3);
+    expect(markup).toContain("--area-color:var(--area-music)");
+    expect(markup).toContain(">Tracks<");
+    expect(markup).toContain(">Free space<");
+  });
+});
+
 describe("MusicLibrary selectable rows", () => {
   it("centres each playlist checkbox on the title and track-count pair", () => {
     const markup = renderLibrary();

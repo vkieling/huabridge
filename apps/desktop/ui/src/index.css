@@ -605,6 +605,42 @@ button {
   white-space: nowrap;
 }
 
+/* The battery mark in the sidebar and the top bar is the same little icon, coloured by level. */
+.device-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: -1px;
+}
+
+.device-battery .battery-level {
+  width: 11px;
+  height: 11px;
+}
+
+.battery-level {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke: currentColor;
+}
+
+.battery-level[data-battery-tone="ok"] {
+  color: var(--positive);
+}
+
+.battery-level[data-battery-tone="warning"] {
+  color: var(--warning);
+}
+
+.battery-level[data-battery-tone="negative"] {
+  color: var(--negative);
+}
+
+.battery-level[data-battery-level="unknown"] {
+  color: var(--muted);
+}
+
 /* A long watch name wraps to two lines, then stops; the full name stays in the title. */
 .device-name-clamp {
   display: -webkit-box;
@@ -615,18 +651,28 @@ button {
   word-break: break-word;
 }
 
+/* The dot names the link phase only: a saved pairing with no session stays the calm neutral dot. */
 .device-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--positive);
+  background: var(--faint);
   flex: none;
   margin-left: auto;
 }
 
-.device-dot[data-phase="disconnected"],
+.device-dot[data-phase="connected"] {
+  background: var(--positive);
+}
+
+.device-dot[data-phase="discovering"],
+.device-dot[data-phase="connecting"],
+.device-dot[data-phase="authenticating"] {
+  background: var(--accent);
+}
+
 .device-dot[data-phase="failed"] {
-  background: var(--faint);
+  background: var(--negative);
 }
 
 .device-name {
@@ -890,9 +936,17 @@ button {
   height: 6px;
 }
 
-.connection-pill b {
+.connection-battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--ink);
   font-weight: 500;
+}
+
+.connection-pill .connection-battery .battery-level {
+  width: 14px;
+  height: 14px;
 }
 
 /* The sync status shares the pill but not the link's state: a closed RFCOMM link is normal after a
@@ -1506,6 +1560,14 @@ a.kpi:hover {
   color: var(--muted);
 }
 
+/* An area badge for a row that belongs to an area's own object, such as the active watchface.
+   It takes the area's base colour and tint through `areaStyle` and adds a thin matching ring. */
+.pill-area {
+  background: var(--area-soft);
+  color: var(--area-color);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--area-color) 35%, transparent);
+}
+
 .pill .dot {
   width: 5px;
   height: 5px;
@@ -1578,6 +1640,13 @@ a.kpi:hover {
 .tab-icon {
   display: block;
   flex: none;
+}
+
+/* A source panel's headline carries the same mark as its tab. */
+.source-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .tab[aria-disabled="true"] {
@@ -1818,6 +1887,51 @@ select.input {
   max-width: 760px;
 }
 
+/* The pairing walkthrough: small dots, one accent for the current step, no fills. */
+.pair-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--faint);
+}
+
+.pair-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pair-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--control);
+  flex: none;
+}
+
+.pair-step[data-state="done"] {
+  color: var(--muted);
+}
+
+.pair-step[data-state="done"] .pair-step-dot {
+  background: var(--muted);
+}
+
+.pair-step[data-state="current"] {
+  color: var(--accent-ink);
+  font-weight: 500;
+}
+
+.pair-step[data-state="current"] .pair-step-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .watch-picker {
   min-width: 0;
   margin: 0;
@@ -2056,6 +2170,11 @@ select.input {
 
 .table tbody tr[aria-current="true"] {
   background: var(--active);
+}
+
+/* The active watchface keeps the neutral row tint and adds one thin area edge on the left. */
+.watchface-table tbody tr[aria-current="true"] td:first-child {
+  box-shadow: inset 3px 0 0 var(--area-watchfaces);
 }
 
 /*
@@ -3134,6 +3253,15 @@ select.input {
   white-space: nowrap;
 }
 
+/* The trace has no level field; the label's own words carry the small status cue. */
+.trace-row[data-trace-tone="warning"] .trace-label {
+  color: var(--warning);
+}
+
+.trace-row[data-trace-tone="error"] .trace-label {
+  color: var(--negative);
+}
+
 .trace-length {
   font-size: 13px;
   color: var(--muted);
@@ -3222,6 +3350,11 @@ select.input {
   background: var(--chart-1);
   border-radius: 999px;
   transition: width 180ms ease;
+}
+
+/* Music transfers and provider downloads carry the Music area hue; sync progress stays teal. */
+.progress-track.progress-music .progress-fill {
+  background: var(--area-music);
 }
 
 .nav-sheet {
@@ -3567,7 +3700,7 @@ select.input {
     padding: 0 4px;
   }
 
-  .connection-pill b {
+  .connection-pill .connection-battery {
     display: none;
   }
 

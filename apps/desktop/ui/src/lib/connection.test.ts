@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConnectionSnapshot } from "../data/types";
 import {
+  batteryTone,
   connectionLinkDetail,
   connectionStatusDetail,
   connectionStatusLabel,
@@ -122,5 +123,21 @@ describe("connection status words", () => {
     expect(connectionStatusDetail(link({ deviceId: null, deviceName: "No watch" }), NOW)).toBe(
       "No watch selected",
     );
+  });
+});
+
+describe("batteryTone", () => {
+  it("warns at 20% and turns negative at 10%", () => {
+    expect(batteryTone(21)).toBe("ok");
+    expect(batteryTone(20)).toBe("warning");
+    expect(batteryTone(11)).toBe("warning");
+    expect(batteryTone(10)).toBe("negative");
+    expect(batteryTone(0)).toBe("negative");
+  });
+
+  it("keeps an unknown level calm", () => {
+    expect(batteryTone(null)).toBe("ok");
+    expect(batteryTone(undefined)).toBe("ok");
+    expect(batteryTone(Number.NaN)).toBe("ok");
   });
 });

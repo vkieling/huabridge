@@ -71,6 +71,17 @@ describe("ConnectionPill", () => {
     expect(markup.match(/synced 2 min ago/g)).toHaveLength(1);
   });
 
+  it("shows the battery as a small level mark coloured by state", () => {
+    const normal = render(undefined, LINK);
+    const low = render(undefined, { ...LINK, batteryPercent: 15 });
+    const critical = render(undefined, { ...LINK, batteryPercent: 8 });
+
+    expect(normal).toContain('class="connection-battery"');
+    expect(normal).toContain('data-battery-tone="ok"');
+    expect(low).toContain('data-battery-tone="warning"');
+    expect(critical).toContain('data-battery-tone="negative"');
+  });
+
   it("does not turn no selection into 'Not synced'", () => {
     const noWatch = { ...LINK, deviceId: null, deviceName: "No watch", batteryPercent: null };
     const markup = render(

@@ -246,6 +246,7 @@ export default function MusicLibrary({
             <div className="stack">
               <div className="row cols-3">
                 <Stat
+                  area="music"
                   label="Tracks"
                   value={formatInt(trackCount)}
                   sub={
@@ -254,8 +255,18 @@ export default function MusicLibrary({
                       : `of ${formatInt(library.maxTracks)} accepted`
                   }
                 />
-                <Stat label="Playlists" value={formatInt(library.playlists.length)} sub="Stored lists" />
-                <Stat label="Free space" value={formatSpace(library.availableSpaceMb)} sub="Reported by the watch" />
+                <Stat
+                  area="music"
+                  label="Playlists"
+                  value={formatInt(library.playlists.length)}
+                  sub="Stored lists"
+                />
+                <Stat
+                  area="music"
+                  label="Free space"
+                  value={formatSpace(library.availableSpaceMb)}
+                  sub="Reported by the watch"
+                />
               </div>
               <div className="inline">
                 <span className="small muted">Accepted formats</span>

@@ -32,6 +32,7 @@ import type {
 import { keys } from "../../lib/keys";
 import DownloadStatus from "./youtube/DownloadStatus";
 import type { MusicSourceProps } from "./sources";
+import { SourcePanelTitle } from "./sources";
 import {
   buildSpotifyRequest,
   checkSpotifyUrl,
@@ -232,7 +233,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
 
   if (tools.isPending) {
     return (
-      <Panel title="Spotify" note={note}>
+      <Panel title={<SourcePanelTitle tab="spotify" label="Spotify" />} note={note}>
         <LoadingBlock label="Checking the Spotify tools" />
       </Panel>
     );
@@ -240,7 +241,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
 
   if (tools.isError) {
     return (
-      <Panel title="Spotify" note={note}>
+      <Panel title={<SourcePanelTitle tab="spotify" label="Spotify" />} note={note}>
         <ErrorBlock
           title="The tool check did not answer"
           message={errorMessage(tools.error)}
@@ -252,7 +253,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
 
   if (status !== undefined && !status.noticeAccepted) {
     return (
-      <Panel title="Spotify" note="One-time network notice">
+      <Panel title={<SourcePanelTitle tab="spotify" label="Spotify" />} note="One-time network notice">
         <div className="stack">
           <div className="notice" role="note">
             <div className="stack-sm">
@@ -314,7 +315,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
   const mappedResult = downloadStatusResult(downloadResult);
 
   return (
-    <Panel title="Spotify" note={note}>
+    <Panel title={<SourcePanelTitle tab="spotify" label="Spotify" />} note={note}>
       <div className="stack">
         {usingMockSource ? (
           <div className="notice notice-accent" role="status">

@@ -23,6 +23,7 @@ import {
   extensionOf,
 } from "../../lib/music-sources";
 import type { MusicSourceProps } from "./sources";
+import { SourcePanelTitle } from "./sources";
 import UploadDialog from "./UploadDialog";
 import type { PendingUpload } from "./UploadDialog";
 
@@ -138,7 +139,7 @@ export default function FilesSource({
 
   return (
     <Panel
-      title="Files"
+      title={<SourcePanelTitle tab="files" label="Files" />}
       note={note}
     >
       <div className="stack">

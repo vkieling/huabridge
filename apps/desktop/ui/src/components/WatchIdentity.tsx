@@ -10,6 +10,7 @@
 import { formatRelative } from "../data/format";
 import type { ConnectionSnapshot, StartupStatus } from "../data/types";
 import {
+  batteryTone,
   connectionLinkDetail,
   connectionStatusDetail,
   hasActiveSession,
@@ -19,7 +20,7 @@ import { linkLabel, startupLinkDetail } from "../lib/startup";
 import { syncStatusView } from "../lib/sync-status";
 import type { SyncStatusView } from "../lib/sync-status";
 import { watchArtwork } from "../lib/watch-art";
-import { IconRefresh } from "./icons";
+import { IconBattery, IconRefresh } from "./icons";
 import { WatchArt } from "./WatchArt";
 
 interface WatchIdentityProps {
@@ -71,11 +72,25 @@ export function WatchIdentity({ link, now, sync, startup }: WatchIdentityProps) 
           {name}
         </div>
         <div className="device-meta" title={statusDetail}>
-          {startup?.phase === "checking"
-            ? statusDetail
-            : hasActiveSession(link)
-              ? `${statusLabel} · ${link?.batteryPercent ?? "—"}% · ${formatRelative(link?.since ?? now, now)}`
-              : statusDetail}
+          {startup?.phase === "checking" ? (
+            statusDetail
+          ) : hasActiveSession(link) ? (
+            <>
+              {statusLabel} ·{" "}
+              <span className="device-battery">
+                <IconBattery
+                  className="battery-level"
+                  level={link?.batteryPercent ?? null}
+                  charging={link?.charging}
+                  data-battery-tone={batteryTone(link?.batteryPercent)}
+                />
+                {link?.batteryPercent ?? "—"}%
+              </span>{" "}
+              · {formatRelative(link?.since ?? now, now)}
+            </>
+          ) : (
+            statusDetail
+          )}
         </div>
         {showSync ? (
           <div className="device-sync" data-sync-state={syncView.tone} title={syncView.detail}>

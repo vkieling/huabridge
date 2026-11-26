@@ -24,6 +24,7 @@ import type {
 } from "../../data/types";
 import { keys } from "../../lib/keys";
 import type { MusicSourceProps } from "./sources";
+import { SourcePanelTitle } from "./sources";
 import DownloadStatus from "./youtube/DownloadStatus";
 import {
   checkPlaylistUrl,
@@ -229,7 +230,7 @@ export default function YoutubeSource({
 
   if (tools.isPending) {
     return (
-      <Panel title="YouTube & Music" note={note}>
+      <Panel title={<SourcePanelTitle tab="youtube" label="YouTube & Music" />} note={note}>
         <LoadingBlock label="Checking the YouTube tools" />
       </Panel>
     );
@@ -237,7 +238,7 @@ export default function YoutubeSource({
 
   if (tools.isError) {
     return (
-      <Panel title="YouTube & Music" note={note}>
+      <Panel title={<SourcePanelTitle tab="youtube" label="YouTube & Music" />} note={note}>
         <ErrorBlock
           title="The tool check did not answer"
           message={errorMessage(tools.error)}
@@ -249,7 +250,7 @@ export default function YoutubeSource({
 
   if (status !== undefined && !status.noticeAccepted) {
     return (
-      <Panel title="YouTube & Music" note="One-time network notice">
+      <Panel title={<SourcePanelTitle tab="youtube" label="YouTube & Music" />} note="One-time network notice">
         <div className="stack">
           <div className="notice" role="note">
             <div className="stack-sm">
@@ -311,7 +312,7 @@ export default function YoutubeSource({
 
   return (
     <Panel
-      title="YouTube & Music"
+      title={<SourcePanelTitle tab="youtube" label="YouTube & Music" />}
       note={note}
     >
       <div className="stack">
