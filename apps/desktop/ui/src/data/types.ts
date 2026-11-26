@@ -721,6 +721,25 @@ export interface ProviderItem {
   publishedAt: string | null;
   /** Public cover art on the Pocket Casts image host, when the listing named a valid UUID. */
   imageUrl: string | null;
+  /** Podcast UUID the episode belongs to; the archive command needs it. */
+  podcastId: string | null;
+}
+
+/** One manual or smart playlist from Pocket Casts. */
+export interface ProviderPlaylist {
+  id: string;
+  title: string;
+  kind: "manual" | "smart";
+  /** Known count for a manual playlist; null where a smart filter must be evaluated. */
+  episodeCount: number | null;
+  /** A smart playlist has a phone-local download rule this app ignores. */
+  ignoredRules: boolean;
+}
+
+/** One episode the archive command addresses. */
+export interface ProviderArchiveItem {
+  id: string;
+  podcastId: string;
 }
 
 /** Publisher-download progress, before the watch connection opens. */

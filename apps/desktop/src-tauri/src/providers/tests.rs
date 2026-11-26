@@ -26,6 +26,10 @@ struct Route {
     delay: Duration,
     /// When false the mock omits `Content-Length`, like a chunked publisher response.
     content_length: bool,
+    /// Extra response headers, e.g. `Location` for a redirect or `Content-Encoding: gzip`.
+    headers: Vec<(&'static str, String)>,
+    /// When set, the route answers only a request carrying this `Content-Type`.
+    content_type: Option<&'static str>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +37,7 @@ struct Recorded {
     method: String,
     path: String,
     authorization: Option<String>,
+    content_type: Option<String>,
     body: String,
 }
 
@@ -61,29 +66,40 @@ async fn mock_server(routes: Vec<Route>) -> MockServer {
                 log.lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .push(request.clone());
-                let route = routes
-                    .iter()
-                    .find(|route| route.method == request.method && route.path == request.path);
-                let (status, body, delay, content_length) =
-                    route.map_or((404, b"{}".to_vec(), Duration::ZERO, true), |route| {
+                let route = routes.iter().find(|route| {
+                    route.method == request.method
+                        && route.path == request.path
+                        && route.content_type.is_none_or(|content_type| {
+                            request.content_type.as_deref() == Some(content_type)
+                        })
+                });
+                let (status, body, delay, content_length, headers) = route.map_or(
+                    (404, b"{}".to_vec(), Duration::ZERO, true, Vec::new()),
+                    |route| {
                         (
                             route.status,
                             route.body.clone(),
                             route.delay,
                             route.content_length,
+                            route.headers.clone(),
                         )
-                    });
+                    },
+                );
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
                 }
+                let extra: String = headers
+                    .iter()
+                    .map(|(name, value)| format!("{name}: {value}\r\n"))
+                    .collect();
                 let head = if content_length {
                     format!(
-                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
                         body.len()
                     )
                 } else {
                     format!(
-                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{extra}Connection: close\r\n\r\n"
                     )
                 };
                 let _ = socket.write_all(head.as_bytes()).await;
@@ -121,12 +137,16 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<Recorded> {
     let method = parts.next()?.to_owned();
     let path = parts.next()?.to_owned();
     let mut authorization = None;
+    let mut content_type = None;
     let mut content_length = 0_usize;
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
             let name = name.trim().to_ascii_lowercase();
             if name == "authorization" {
                 authorization = Some(value.trim().to_owned());
+            }
+            if name == "content-type" {
+                content_type = Some(value.trim().to_owned());
             }
             if name == "content-length" {
                 content_length = value.trim().parse().unwrap_or(0);
@@ -145,6 +165,7 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<Recorded> {
         method,
         path,
         authorization,
+        content_type,
         body,
     })
 }
@@ -163,6 +184,8 @@ fn json_route(method: &'static str, path: &str, body: &str) -> Route {
         body: body.as_bytes().to_vec(),
         delay: Duration::ZERO,
         content_length: true,
+        headers: Vec::new(),
+        content_type: None,
     }
 }
 
@@ -174,6 +197,8 @@ fn status_route(method: &'static str, path: &str, status: u16) -> Route {
         body: b"{}".to_vec(),
         delay: Duration::ZERO,
         content_length: true,
+        headers: Vec::new(),
+        content_type: None,
     }
 }
 
@@ -391,6 +416,8 @@ async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
         delay: Duration::ZERO,
         // No Content-Length: the cap has to stop the stream mid-write.
         content_length: false,
+        headers: Vec::new(),
+        content_type: None,
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
@@ -440,6 +467,8 @@ async fn an_empty_download_is_a_failure_and_removes_the_file() {
         body: Vec::new(),
         delay: Duration::ZERO,
         content_length: true,
+        headers: Vec::new(),
+        content_type: None,
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
@@ -486,6 +515,8 @@ async fn the_upload_lease_covers_the_download_window() {
         body: vec![b'a'; 64],
         delay: Duration::from_millis(150),
         content_length: true,
+        headers: Vec::new(),
+        content_type: None,
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
@@ -537,4 +568,303 @@ fn a_provider_file_name_is_watch_safe() {
         "The Synthetic Signal - A one second silence.wav"
     );
     assert!(episode_file_name("Über", "Café", "mp3").is_ascii());
+}
+
+/* ------------------------------------------------------- playlist requests */
+
+/// Gzip with stored (uncompressed) deflate blocks, so the test needs no compressor dependency.
+fn gzip_stored(bytes: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0xff];
+    let mut chunks = bytes.chunks(0xffff).peekable();
+    if chunks.peek().is_none() {
+        out.extend_from_slice(&[0x01, 0x00, 0x00, 0xff, 0xff]);
+    }
+    while let Some(chunk) = chunks.next() {
+        let last = chunks.peek().is_none();
+        out.push(u8::from(last));
+        let length = u16::try_from(chunk.len()).expect("stored block length");
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&(!length).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out.extend_from_slice(&crc32(bytes).to_le_bytes());
+    out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_le_bytes());
+    out
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn pb_varint(mut value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while value >= 0x80 {
+        out.push(u8::try_from(value & 0x7f).expect("byte") | 0x80);
+        value >>= 7;
+    }
+    out.push(u8::try_from(value).expect("byte"));
+    out
+}
+
+fn pb_field(field: u64, bytes: &[u8]) -> Vec<u8> {
+    let mut out = pb_varint((field << 3) | 2);
+    out.extend(pb_varint(u64::try_from(bytes.len()).expect("length")));
+    out.extend_from_slice(bytes);
+    out
+}
+
+fn pb_string(field: u64, value: &str) -> Vec<u8> {
+    pb_field(field, value.as_bytes())
+}
+
+fn pb_bool(value: bool) -> Vec<u8> {
+    let mut out = pb_varint(1 << 3);
+    out.extend(pb_varint(u64::from(value)));
+    out
+}
+
+fn protobuf_playlist() -> Vec<u8> {
+    let mut episode = pb_string(1, "episode-1");
+    episode.extend(pb_string(2, "show-1"));
+    episode.extend(pb_field(5, &pb_string(1, "Playlist title")));
+    episode.extend(pb_field(
+        6,
+        &pb_string(1, "https://publisher.example/one.mp3"),
+    ));
+    let mut playlist = pb_string(1, "manual-1");
+    playlist.extend(pb_field(2, &pb_bool(false)));
+    playlist.extend(pb_string(3, "Commute"));
+    playlist.extend(pb_field(12, &pb_bool(true)));
+    playlist.extend(pb_string(18, "show-1"));
+    playlist.extend(pb_string(24, "episode-1"));
+    playlist.extend(pb_field(25, &episode));
+    pb_field(1, &playlist)
+}
+
+#[tokio::test]
+async fn a_redirected_gzip_podcast_cache_body_parses() {
+    let json = r#"{"podcast":{"uuid":"11111111-1111-4111-8111-111111111111","title":"Example Show","episodes":[{"uuid":"ep-1","title":"One","url":"https://publisher.example/one.mp3","file_type":"audio/mpeg","file_size":123,"published":"2026-11-20T10:00:00Z"}]}}"#;
+    let server = mock_server(vec![
+        Route {
+            method: "GET",
+            path: "/podcast/full/11111111-1111-4111-8111-111111111111".to_owned(),
+            status: 302,
+            body: Vec::new(),
+            delay: Duration::ZERO,
+            content_length: true,
+            headers: vec![(
+                "Location",
+                "/cache/11111111-1111-4111-8111-111111111111.json".to_owned(),
+            )],
+            content_type: None,
+        },
+        Route {
+            method: "GET",
+            path: "/cache/11111111-1111-4111-8111-111111111111.json".to_owned(),
+            status: 200,
+            body: gzip_stored(json.as_bytes()),
+            delay: Duration::ZERO,
+            content_length: true,
+            headers: vec![("Content-Encoding", "gzip".to_owned())],
+            content_type: None,
+        },
+    ])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+
+    let episodes = providers
+        .podcast_episodes("11111111-1111-4111-8111-111111111111")
+        .await
+        .expect("gzip redirect");
+    assert_eq!(episodes.len(), 1);
+    assert_eq!(episodes[0].title, "One");
+    assert_eq!(episodes[0].size_bytes, Some(123));
+    assert_eq!(
+        episodes[0].podcast_id.as_deref(),
+        Some("11111111-1111-4111-8111-111111111111")
+    );
+    let requests = requests(&server);
+    assert_eq!(requests.len(), 2, "the redirect was followed once");
+}
+
+#[tokio::test]
+async fn playlists_fall_back_to_protobuf_when_json_has_no_manual_episodes() {
+    let mut json = json_route(
+        "POST",
+        "/user/playlist/list",
+        r#"{"playlists":[{"uuid":"manual-1","title":"Commute","manual":true,"podcastUuids":"show-1"},{"uuid":"smart-1","title":"Smart","manual":false,"unplayed":true,"podcastUuids":"show-1"}]}"#,
+    );
+    json.content_type = Some("application/json");
+    let server = mock_server(vec![
+        json,
+        Route {
+            method: "POST",
+            path: "/user/playlist/list".to_owned(),
+            status: 200,
+            body: protobuf_playlist(),
+            delay: Duration::ZERO,
+            content_length: true,
+            headers: Vec::new(),
+            content_type: Some("application/octet-stream"),
+        },
+    ])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+    providers.store().set_token("token-example").expect("token");
+
+    let playlists = providers.playlists().await.expect("playlists");
+    assert_eq!(
+        playlists.len(),
+        1,
+        "the protobuf fallback replaced the JSON list"
+    );
+    assert_eq!(playlists[0].id, "manual-1");
+    assert_eq!(playlists[0].kind, "manual");
+    assert_eq!(playlists[0].episode_count, Some(1));
+    assert!(!playlists[0].ignored_rules);
+
+    let requests = requests(&server);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].content_type.as_deref(),
+        Some("application/json")
+    );
+    assert_eq!(
+        requests[1].content_type.as_deref(),
+        Some("application/octet-stream")
+    );
+    assert_eq!(
+        requests[1].body.as_bytes(),
+        super::pocketcasts::encode_playlist_list_request(
+            super::pocketcasts::SYNC_API_VERSION,
+            super::pocketcasts::SYNC_API_MODEL,
+        )
+        .as_slice()
+    );
+}
+
+#[tokio::test]
+async fn a_smart_playlist_uses_the_episode_state_and_public_feed() {
+    let server = mock_server(vec![
+        json_route(
+            "POST",
+            "/user/playlist/list",
+            r#"{"playlists":[{"uuid":"smart-1","title":"Unplayed","manual":false,"unplayed":true,"podcastUuids":"11111111-1111-4111-8111-111111111111","sortType":0}]}"#,
+        ),
+        json_route(
+            "POST",
+            "/user/podcast/episodes",
+            r#"{"episodes":[{"uuid":"ep-1","duration":600,"playingStatus":1},{"uuid":"ep-2","duration":300,"playingStatus":3},{"uuid":"ep-3","duration":200,"playingStatus":1,"isDeleted":true}]}"#,
+        ),
+        json_route(
+            "GET",
+            "/podcast/full/11111111-1111-4111-8111-111111111111",
+            r#"{"podcast":{"uuid":"11111111-1111-4111-8111-111111111111","title":"Example Show","episodes":[{"uuid":"ep-1","title":"One","url":"https://publisher.example/one.mp3","file_type":"audio/mpeg","published":"2026-11-20T10:00:00Z"},{"uuid":"ep-2","title":"Two","url":"https://publisher.example/two.mp3","file_type":"audio/mpeg","published":"2026-11-21T10:00:00Z"},{"uuid":"ep-3","title":"Archived","url":"https://publisher.example/three.mp3","file_type":"audio/mpeg","published":"2026-11-22T10:00:00Z"}]}}"#,
+        ),
+    ])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+    providers.store().set_token("token-example").expect("token");
+
+    let episodes = providers
+        .playlist_episodes("smart-1")
+        .await
+        .expect("smart playlist");
+    assert_eq!(episodes.len(), 1);
+    assert_eq!(episodes[0].id, "ep-1");
+    assert_eq!(episodes[0].title, "One");
+    assert_eq!(episodes[0].duration_seconds, Some(600));
+}
+
+#[tokio::test]
+async fn archiving_posts_each_episode_with_its_podcast_and_can_be_undone() {
+    let server = mock_server(vec![json_route(
+        "POST",
+        "/sync/update_episodes_archive",
+        "{}",
+    )])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+    providers.store().set_token("token-example").expect("token");
+
+    let items = vec![
+        super::ProviderArchiveItem {
+            id: "ep-1".to_owned(),
+            podcast_id: "show-1".to_owned(),
+        },
+        super::ProviderArchiveItem {
+            id: "ep-2".to_owned(),
+            podcast_id: "show-2".to_owned(),
+        },
+    ];
+    providers
+        .archive_episodes(&items, true)
+        .await
+        .expect("archive");
+    providers
+        .archive_episodes(&items[..1], false)
+        .await
+        .expect("undo");
+
+    let requests = requests(&server);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer token-example")
+    );
+    let body: serde_json::Value = serde_json::from_str(&requests[0].body).expect("json");
+    assert_eq!(body["archive"], true);
+    assert_eq!(
+        body["episodes"],
+        serde_json::json!([
+            { "uuid": "ep-1", "podcast": "show-1" },
+            { "uuid": "ep-2", "podcast": "show-2" }
+        ])
+    );
+    let undo: serde_json::Value = serde_json::from_str(&requests[1].body).expect("json");
+    assert_eq!(undo["archive"], false);
+    assert_eq!(undo["episodes"].as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn an_empty_archive_selection_is_refused_without_a_request() {
+    let server = mock_server(vec![]).await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+    providers.store().set_token("token-example").expect("token");
+
+    let error = providers
+        .archive_episodes(&[], true)
+        .await
+        .expect_err("empty");
+    assert!(matches!(error, ProviderError::Invalid(_)));
+    assert!(requests(&server).is_empty());
+}
+
+#[test]
+fn demo_playlists_are_synthetic_and_have_episodes() {
+    let playlists = demo::playlists();
+    assert_eq!(playlists.len(), 2);
+    assert_eq!(playlists[0].kind, "manual");
+    assert_eq!(playlists[1].kind, "smart");
+    for playlist in playlists {
+        assert!(!demo::playlist_episodes(&playlist.id).is_empty());
+    }
 }

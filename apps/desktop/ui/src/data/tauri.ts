@@ -40,9 +40,11 @@ import type {
   MusicUploadResult,
   PairOutcome,
   PairProgress,
+  ProviderArchiveItem,
   ProviderDownloadProgress,
   ProviderId,
   ProviderItem,
+  ProviderPlaylist,
   ProviderStatus,
   ProviderUploadRequest,
   RangeKey,
@@ -424,6 +426,29 @@ export const tauriSource: DataSource = {
 
   async providerUpNext(provider: ProviderId): Promise<ProviderItem[]> {
     return call(commands.providerUpNext(provider));
+  },
+
+  async providerPlaylists(provider: ProviderId): Promise<ProviderPlaylist[]> {
+    const playlists = await call(commands.providerPlaylists(provider));
+    return playlists.map((playlist) => ({
+      ...playlist,
+      kind: playlist.kind === "manual" ? "manual" : "smart",
+    }));
+  },
+
+  async providerPlaylistEpisodes(
+    provider: ProviderId,
+    playlistId: string,
+  ): Promise<ProviderItem[]> {
+    return call(commands.providerPlaylistEpisodes(provider, playlistId));
+  },
+
+  async providerArchiveEpisodes(
+    provider: ProviderId,
+    items: ProviderArchiveItem[],
+    archive: boolean,
+  ): Promise<void> {
+    await call(commands.providerArchiveEpisodes(provider, items, archive));
   },
 
   async uploadProviderEpisode(

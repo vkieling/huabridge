@@ -34,9 +34,11 @@ import type {
   MusicUploadResult,
   PairOutcome,
   PairProgress,
+  ProviderArchiveItem,
   ProviderDownloadProgress,
   ProviderId,
   ProviderItem,
+  ProviderPlaylist,
   ProviderStatus,
   ProviderUploadRequest,
   RangeKey,
@@ -175,6 +177,19 @@ export interface DataSource {
   providerPodcastEpisodes(provider: ProviderId, podcastId: string): Promise<ProviderItem[]>;
   providerNewReleases(provider: ProviderId): Promise<ProviderItem[]>;
   providerUpNext(provider: ProviderId): Promise<ProviderItem[]>;
+  /** Manual and smart playlists, without their episodes. */
+  providerPlaylists(provider: ProviderId): Promise<ProviderPlaylist[]>;
+  /** One playlist's episodes; a smart playlist is evaluated by the backend. */
+  providerPlaylistEpisodes(provider: ProviderId, playlistId: string): Promise<ProviderItem[]>;
+  /**
+   * Archives (`archive: true`) or restores episodes in the user's Pocket Casts account.
+   * Never touches the watch; the panel confirms first and offers Undo.
+   */
+  providerArchiveEpisodes(
+    provider: ProviderId,
+    items: ProviderArchiveItem[],
+    archive: boolean,
+  ): Promise<void>;
   /**
    * Downloads one episode to a temporary file, then uploads it through the ordinary watch path.
    * The backend claims the watch operation before the download starts.

@@ -64,9 +64,9 @@ use providers::youtube::{
     YoutubeDownloadResult, YoutubeDownloads, YoutubePlaylist, YoutubeToolStatus,
 };
 use providers::{
-    DOWNLOAD_DIRECTORY, ProviderItem, ProviderKind, ProviderStatus, ProviderUploadRequest,
-    Providers, TempDownload, demo as provider_demo, download, episode_file_name, extension_from,
-    temporary_episode_path,
+    DOWNLOAD_DIRECTORY, ProviderArchiveItem, ProviderItem, ProviderKind, ProviderPlaylist,
+    ProviderStatus, ProviderUploadRequest, Providers, TempDownload, demo as provider_demo,
+    download, episode_file_name, extension_from, temporary_episode_path,
 };
 use state::AppState;
 use sync::{SyncObserver, TraceEmitter, demo_store_is_empty, seed_demo, start_sync as run_sync};
@@ -1014,6 +1014,72 @@ async fn provider_up_next(
         return Ok(provider_demo::up_next());
     }
     Ok(providers.up_next().await?)
+}
+
+/// The account's manual and smart playlists.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent/sign-in, an expired token (cleared), or a network failure.
+#[tauri::command]
+#[specta::specta]
+async fn provider_playlists(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+) -> CommandResult<Vec<ProviderPlaylist>> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::playlists());
+    }
+    Ok(providers.playlists().await?)
+}
+
+/// One playlist's episodes, with a smart playlist's rules applied.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent/sign-in, an expired token (cleared), a network failure, or
+/// a playlist id that is no longer in the account.
+#[tauri::command]
+#[specta::specta]
+async fn provider_playlist_episodes(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+    playlist_id: String,
+) -> CommandResult<Vec<ProviderItem>> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(provider_demo::playlist_episodes(&playlist_id));
+    }
+    Ok(providers.playlist_episodes(&playlist_id).await?)
+}
+
+/// Archives or restores episodes in the user's Pocket Casts account.
+///
+/// The watch is not touched. Demo mode answers without a request; the mock data source removes
+/// the episodes from its own lists.
+///
+/// # Errors
+///
+/// An unknown provider id, no consent/sign-in, an expired token (cleared), a network failure, or a
+/// selection missing its podcast id.
+#[tauri::command]
+#[specta::specta]
+async fn provider_archive_episodes(
+    state: State<'_, Arc<AppState>>,
+    providers: State<'_, Arc<Providers>>,
+    provider: String,
+    items: Vec<ProviderArchiveItem>,
+    archive: bool,
+) -> CommandResult<()> {
+    provider_kind(&provider)?;
+    if state.is_demo() {
+        return Ok(());
+    }
+    providers.archive_episodes(&items, archive).await?;
+    Ok(())
 }
 
 /// Downloads one episode, then uploads it through the ordinary watch music path.
@@ -2147,6 +2213,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             provider_podcast_episodes,
             provider_new_releases,
             provider_up_next,
+            provider_playlists,
+            provider_playlist_episodes,
+            provider_archive_episodes,
             upload_provider_episode,
             youtube_tool_status,
             youtube_accept_notice,

@@ -86,6 +86,7 @@ const EPISODE: ProviderItem = {
   format: "mp3",
   publishedAt: "2026-11-21T09:00:00Z",
   imageUrl: null,
+  podcastId: null,
 };
 
 let upNext: ReturnType<typeof vi.spyOn>;

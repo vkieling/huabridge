@@ -327,6 +327,35 @@ export const commands = {
 	 */
 	providerUpNext: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderItem[]>("provider_up_next", { provider }, options),
 	/**
+	 *  The account's manual and smart playlists.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent/sign-in, an expired token (cleared), or a network failure.
+	 */
+	providerPlaylists: (provider: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderPlaylist[]>("provider_playlists", { provider }, options),
+	/**
+	 *  One playlist's episodes, with a smart playlist's rules applied.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent/sign-in, an expired token (cleared), a network failure, or
+	 *  a playlist id that is no longer in the account.
+	 */
+	providerPlaylistEpisodes: (provider: string, playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderItem[]>("provider_playlist_episodes", { provider, playlistId }, options),
+	/**
+	 *  Archives or restores episodes in the user's Pocket Casts account.
+	 *
+	 *  The watch is not touched. Demo mode answers without a request; the mock data source removes
+	 *  the episodes from its own lists.
+	 *
+	 *  # Errors
+	 *
+	 *  An unknown provider id, no consent/sign-in, an expired token (cleared), a network failure, or a
+	 *  selection missing its podcast id.
+	 */
+	providerArchiveEpisodes: (provider: string, items: ProviderArchiveItem[], archive: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("provider_archive_episodes", { provider, items, archive }, options),
+	/**
 	 *  Downloads one episode, then uploads it through the ordinary watch music path.
 	 *
 	 *  The watch-operation lease is claimed **before** the download, so a sync cannot start while the
@@ -1623,6 +1652,14 @@ export type Pong = {
 	profile: string,
 };
 
+/**  One episode the archive command addresses. */
+export type ProviderArchiveItem = {
+	/**  Episode UUID. */
+	id: string,
+	/**  Podcast UUID the episode belongs to. */
+	podcastId: string,
+};
+
 /**
  *  Progress of one provider download, emitted before the watch upload starts.
  *
@@ -1676,6 +1713,29 @@ export type ProviderItem = {
 	 *  validate. `None` means the row shows the source's tab icon instead.
 	 */
 	imageUrl: string | null,
+	/**
+	 *  Podcast UUID this episode belongs to, when the listing carried one. The archive command
+	 *  needs it; a podcast row leaves it empty.
+	 */
+	podcastId: string | null,
+};
+
+/**
+ *  One manual or smart playlist the Pocket Casts account holds.
+ *
+ *  The UI shows this row; the episodes themselves come from `provider_playlist_episodes`.
+ */
+export type ProviderPlaylist = {
+	/**  Playlist UUID. */
+	id: string,
+	/**  Playlist title. */
+	title: string,
+	/**  `manual` or `smart`. */
+	kind: string,
+	/**  Known episode count for a manual playlist; `None` where the smart rules must be evaluated. */
+	episodeCount: number | null,
+	/**  A smart playlist has a phone-local download rule this app ignores. */
+	ignoredRules: boolean,
 };
 
 /**  Account state and consent, never the token. */
