@@ -16,6 +16,7 @@ import { dataSource, errorMessage, usingMockSource } from "../data";
 import type {
   AreaId,
   ConnectionSnapshot,
+  DeviceModel,
   StartupStatus,
   SyncProgress,
   SyncRequest,
@@ -69,10 +70,11 @@ import {
   IconWorkouts,
 } from "./icons";
 import { ConnectionPill } from "./ConnectionPill";
+import { PageNoticeProvider } from "./page-notice";
 import { StartupNotice } from "./StartupNotice";
 import { SyncDialog } from "./SyncDialog";
 import { SyncControl } from "./SyncMenu";
-import { Panel, Pill } from "./ui";
+import { Pill } from "./ui";
 import { WatchIdentity } from "./WatchIdentity";
 
 const NAV: { group: string; items: { to: string; label: string; icon: typeof IconToday; end?: boolean }[] }[] = [
@@ -125,6 +127,33 @@ export function hashTargetId(hash: string): string | null {
   if (!hash.startsWith("#")) return null;
   const id = hash.slice(1).trim();
   return id.length > 0 ? id : null;
+}
+
+/**
+ * The shell's model advisory, placed by `PageHeader` under every screen's title and subtitle.
+ *
+ * A compact notice rather than a panel: it is one sentence about the selected model, and the
+ * screen's own first panel is what the eye should land on. An unverified model uses the same
+ * warning callout as the Spotify limit; a verified model only appears here to name its
+ * connection-time limit.
+ */
+export function ModelNotice({ model }: { model: DeviceModel | null }) {
+  if (!model || (model.verified && model.connectionTimeLimitSeconds == null)) return null;
+  return (
+    <div className="page-notice">
+      <div className={model.verified ? "notice" : "notice notice-warning"} role="note">
+        <div>
+          <strong>{model.verified ? "Watch model." : "Unverified model."}</strong>{" "}
+          {model.verified
+            ? `${model.displayName} is verified with this build.`
+            : "This model isn't verified yet; changes to the watch are disabled. Pairing, connecting and reads still work."}
+          {model.connectionTimeLimitSeconds != null
+            ? ` The watch may close a connection after about ${model.connectionTimeLimitSeconds} seconds; a long transfer can be interrupted and will report that failure instead of retrying.`
+            : null}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -688,23 +717,9 @@ export default function AppShell() {
                     retrying={startupBusy}
                   />
                 ) : null}
-                {model && (!model.verified || model.connectionTimeLimitSeconds != null) ? (
-                  <div className="section">
-                    <Panel title={model.verified ? "Watch model" : "Unverified model"}>
-                      <p className="note-text" style={{ margin: 0 }}>
-                        {model.verified
-                          ? `${model.displayName} is verified with this build.`
-                          : "This model isn't verified yet; changes to the watch are disabled. Pairing, connecting and reads still work."}
-                      </p>
-                      {model.connectionTimeLimitSeconds != null ? (
-                        <p className="note-text" style={{ margin: "6px 0 0" }}>
-                          {`The watch may close a connection after about ${model.connectionTimeLimitSeconds} seconds; a long transfer can be interrupted and will report that failure instead of retrying.`}
-                        </p>
-                      ) : null}
-                    </Panel>
-                  </div>
-                ) : null}
-                <Outlet />
+                <PageNoticeProvider notice={<ModelNotice model={model} />}>
+                  <Outlet />
+                </PageNoticeProvider>
               </div>
             </div>
           </main>

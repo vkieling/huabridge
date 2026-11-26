@@ -21,6 +21,7 @@ import { keys } from "../lib/keys";
 import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
 import { getSyncSelection, resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
 import AppShell, { hashTargetId, startSyncWithRefresh, syncRequestFor } from "./AppShell";
+import { PageHeader } from "./ui";
 
 const DEMO: DemoStatus = { enabled: true, label: "Simulator · demo data", directory: "/tmp/demo" };
 const LIVE: DemoStatus = { enabled: false, label: "Live watch", directory: "" };
@@ -83,6 +84,45 @@ describe("AppShell model scope", () => {
     connectionTimeLimitSeconds: null,
     watchfaceScreen: null,
   };
+  const VERIFIED = {
+    ...model,
+    id: "watch-fit-4",
+    displayName: "HUAWEI WATCH FIT 4",
+    verified: true,
+    transactionsEncrypted: true,
+    uploadRateBytesPerSecond: 71_680,
+    watchfaceScreen: { width: 408, height: 480, hwHdCode: "HWHD13" },
+  };
+
+  /** The shell around one page, so the header the notice belongs to is in the markup. */
+  function renderPage(connection: ConnectionSnapshot): string {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(keys.connection, connection);
+    client.setQueryData(keys.demo, LIVE);
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route
+                index
+                element={
+                  <>
+                    <PageHeader title="Device" subtitle="Probe page" />
+                    <section className="panel">
+                      <div className="panel-body">First panel</div>
+                    </section>
+                  </>
+                }
+              />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
 
   it("names the connected model instead of a Fit 4 brand scope", () => {
     const markup = render(LIVE, {
@@ -96,7 +136,7 @@ describe("AppShell model scope", () => {
   });
 
   it("explains that writes are disabled for an unverified model", () => {
-    const markup = render(LIVE, {
+    const markup = renderPage({
       ...CONNECTION,
       deviceId: "AA:BB:CC:DD:EE:FF",
       deviceName: "HONOR MagicWatch 2-C0FF",
@@ -104,6 +144,51 @@ describe("AppShell model scope", () => {
     });
     expect(markup).toContain("Unverified model");
     expect(markup).toContain("changes to the watch are disabled");
+    expect(markup).toContain('class="notice notice-warning"');
+  });
+
+  it("places the notice between the page header and the first panel", () => {
+    const markup = renderPage({
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HONOR MagicWatch 2-C0FF",
+      model,
+    });
+    const headerStart = markup.indexOf('class="page-header"');
+    const headerEnd = markup.indexOf("</header>", headerStart);
+    const notice = markup.indexOf('class="page-notice"');
+    const panel = markup.indexOf("First panel");
+
+    expect(headerStart).toBeGreaterThan(-1);
+    expect(headerEnd).toBeGreaterThan(headerStart);
+    expect(notice).toBeGreaterThan(headerEnd);
+    expect(panel).toBeGreaterThan(notice);
+    // It is a compact callout now, not a panel titled after the model.
+    expect(markup).not.toContain("panel-title");
+  });
+
+  it("stays silent for a verified model with no connection limit", () => {
+    const markup = renderPage({
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HUAWEI WATCH FIT 4",
+      model: VERIFIED,
+    });
+    expect(markup).not.toContain("page-notice");
+    expect(markup).not.toContain("Watch model");
+  });
+
+  it("still names a verified model's connection limit", () => {
+    const markup = renderPage({
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HUAWEI WATCH FIT 4",
+      model: { ...VERIFIED, connectionTimeLimitSeconds: 26 },
+    });
+    expect(markup).toContain("Watch model.");
+    expect(markup).toContain("HUAWEI WATCH FIT 4 is verified with this build.");
+    expect(markup).toContain("about 26 seconds");
+    expect(markup).toContain('class="page-notice"');
   });
 });
 
