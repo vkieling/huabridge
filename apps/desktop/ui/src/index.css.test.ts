@@ -86,6 +86,23 @@ describe("route map tokens", () => {
   });
 });
 
+describe("health colour cues", () => {
+  it("marks the selected night with a thin sleep-coloured edge, not only the grey row", () => {
+    const selected = declarations('.night-list .list-row[aria-current="true"]');
+
+    expect(selected).toMatch(/box-shadow:\s*inset 2px 0 0 var\(--area-sleep\)/);
+  });
+
+  it("keeps the steps goal bar thin and activity-coloured", () => {
+    const track = declarations(".kpi-progress");
+    const fill = declarations(".kpi-progress span");
+
+    expect(track).toMatch(/height:\s*2px/);
+    expect(track).toMatch(/background:\s*var\(--area-activity-soft\)/);
+    expect(fill).toMatch(/background:\s*var\(--area-activity\)/);
+  });
+});
+
 describe("upload confirmation list", () => {
   it("scrolls a long batch and wraps long file names inside the dialog", () => {
     const list = declarations(".upload-confirm-list");

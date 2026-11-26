@@ -182,7 +182,8 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; label: string }[];
+  /** A `mark` is an optional small cue (a sport dot) before the option's label. */
+  options: { value: T; label: string; mark?: ReactNode }[];
   onChange: (value: T) => void;
   disabled?: boolean;
 }) {
@@ -196,6 +197,11 @@ export function Segmented<T extends string>({
           onClick={() => onChange(option.value)}
           disabled={disabled}
         >
+          {option.mark ? (
+            <span className="segmented-mark" aria-hidden>
+              {option.mark}
+            </span>
+          ) : null}
           {option.label}
         </button>
       ))}

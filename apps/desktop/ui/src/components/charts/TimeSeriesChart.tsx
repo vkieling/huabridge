@@ -11,7 +11,7 @@ import "uplot/dist/uPlot.min.css";
 
 import { useMeasure } from "../../lib/useMeasure";
 import { useTheme } from "../../lib/theme";
-import { readToken } from "../../lib/palette";
+import { readToken, resolveColor } from "../../lib/palette";
 
 export interface SeriesPoint {
   /** Seconds from the start of the workout. */
@@ -19,11 +19,23 @@ export interface SeriesPoint {
   value: number | null;
 }
 
+/** A horizontal value band drawn under the series, e.g. one heart-rate zone. */
+export interface SeriesBand {
+  from: number;
+  to: number;
+  /** CSS token or literal colour; usually a `-soft` zone tint. */
+  color: string;
+}
+
+const NO_BANDS: SeriesBand[] = [];
+
 export function TimeSeriesChart({
   points,
   height = 220,
   ariaLabel,
   unit,
+  color,
+  bands = NO_BANDS,
   formatX,
   formatY,
   formatValue,
@@ -33,6 +45,10 @@ export function TimeSeriesChart({
   height?: number;
   ariaLabel: string;
   unit?: string;
+  /** The series hue; without one it keeps the chart teal. */
+  color?: string;
+  /** Optional value bands behind the line, such as heart-rate zones. */
+  bands?: SeriesBand[];
   formatX: (seconds: number) => string;
   formatY: (value: number) => string;
   formatValue?: (value: number) => string;
@@ -46,7 +62,7 @@ export function TimeSeriesChart({
   useEffect(() => {
     const host = ref.current;
     if (!host || width < 40 || points.length === 0) return;
-    const accent = readToken("--chart-1");
+    const accent = resolveColor(color ?? "var(--chart-1)");
     const muted = readToken("--muted");
     const grid = readToken("--grid");
     const faint = readToken("--faint");
@@ -57,6 +73,37 @@ export function TimeSeriesChart({
     const dataMax = finite.length > 0 ? Math.max(...finite) : 1;
     const dataMin = finite.length > 0 ? Math.min(...finite) : 0;
     const pad = Math.max(1, (dataMax - dataMin) * 0.12);
+
+    const bandPlugin: uPlot.Plugin | null =
+      bands.length > 0
+        ? {
+            hooks: {
+              // After the clear but before the grid and the series, so the line stays on top.
+              drawClear: (self) => {
+                const context = self.ctx;
+                context.save();
+                context.beginPath();
+                context.rect(self.bbox.left, self.bbox.top, self.bbox.width, self.bbox.height);
+                context.clip();
+                for (const band of bands) {
+                  const first = Math.min(band.from, band.to);
+                  const second = Math.max(band.from, band.to);
+                  const top = self.valToPos(second, "y", true);
+                  const bottom = self.valToPos(first, "y", true);
+                  if (!Number.isFinite(top) || !Number.isFinite(bottom)) continue;
+                  context.fillStyle = resolveColor(band.color);
+                  context.fillRect(
+                    self.bbox.left,
+                    Math.min(top, bottom),
+                    self.bbox.width,
+                    Math.max(0, Math.abs(bottom - top)),
+                  );
+                }
+                context.restore();
+              },
+            },
+          }
+        : null;
 
     const referencePlugin: uPlot.Plugin | null = reference
       ? {
@@ -133,7 +180,10 @@ export function TimeSeriesChart({
           spanGaps: false,
         },
       ],
-      plugins: referencePlugin ? [referencePlugin] : [],
+      plugins: [
+        ...(bandPlugin ? [bandPlugin] : []),
+        ...(referencePlugin ? [referencePlugin] : []),
+      ],
       hooks: {
         setCursor: [
           (self) => {
@@ -170,7 +220,7 @@ export function TimeSeriesChart({
     };
     // `resolved` swaps the CSS variable values the chart reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [width, height, points, resolved, reference?.value, reference?.label]);
+  }, [width, height, points, resolved, color, bands, reference?.value, reference?.label]);
 
   return (
     <div className="chart">

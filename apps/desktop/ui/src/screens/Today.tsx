@@ -50,6 +50,8 @@ import { DayBand } from "../components/charts/DayBand";
 import type { DayBandWorkout } from "../components/charts/DayBand";
 import { WorkoutKindIcon } from "../components/WorkoutKindIcon";
 import { IconArrowLeft, IconArrowRight } from "../components/icons";
+import { areaStyle } from "../components/areas";
+import { sportColor, type AreaKey } from "../lib/palette";
 import {
   EmptyState,
   ErrorBlock,
@@ -262,6 +264,8 @@ export default function Today() {
           value={coverage.steps ? formatInt(summary.steps) : "—"}
           unit={coverage.steps ? "steps" : undefined}
           sub={stepsSub(summary.steps, summary.stepsGoal, coverage.steps, isToday)}
+          area="activity"
+          progress={coverage.steps ? summary.steps / summary.stepsGoal : null}
         />
         <Kpi
           to="/trends/calories"
@@ -269,12 +273,14 @@ export default function Today() {
           value={coverage.kcal ? formatInt(summary.kcal) : "—"}
           unit={coverage.kcal ? "kcal" : undefined}
           sub={coverage.kcal ? `${formatDistance(summary.distanceMeters)} walked` : "No data"}
+          area="calories"
         />
         <Kpi
           to="/trends/heartRate"
           label="Heart rate"
           value={summary.heartRate.avg === null ? "—" : formatInt(summary.heartRate.avg)}
           unit={summary.heartRate.avg === null ? undefined : "bpm"}
+          area="heart"
           sub={
             summary.heartRate.avg === null
               ? "No data"
@@ -286,6 +292,7 @@ export default function Today() {
           label="Stress"
           value={summary.stress === null ? "—" : formatInt(summary.stress.avg)}
           unit={summary.stress === null ? undefined : "/ 100"}
+          area="stress"
           sub={
             summary.stress === null
               ? empty
@@ -299,6 +306,7 @@ export default function Today() {
           label="Blood oxygen"
           value={summary.spo2.avg === null ? "—" : formatInt(summary.spo2.avg)}
           unit={summary.spo2.avg === null ? undefined : "%"}
+          area="spo2"
           sub={
             summary.spo2.avg === null
               ? "No data"
@@ -310,6 +318,7 @@ export default function Today() {
           label="Sleep score"
           value={sleep?.score !== null && sleep?.score !== undefined ? formatInt(sleep.score) : "—"}
           unit={sleep?.score !== null && sleep?.score !== undefined ? "/ 100" : undefined}
+          area="sleep"
           sub={
             sleep
               ? sleep.score === null
@@ -372,19 +381,23 @@ export default function Today() {
               <div className="stat-row" style={{ marginTop: 16 }}>
                 <Stat
                   label="Distance"
+                  area="activity"
                   value={coverage.distanceMeters ? formatDistance(summary.distanceMeters) : "—"}
                 />
                 <Stat
                   label="Active minutes"
+                  area="activity"
                   value={coverage.steps ? formatInt(summary.activeMinutes) : "—"}
                 />
                 <Stat
                   label="Peak heart rate"
+                  area="heart"
                   value={summary.heartRate.max === null ? "—" : formatInt(summary.heartRate.max)}
                   unit={summary.heartRate.max === null ? undefined : "bpm"}
                 />
                 <Stat
                   label="Workouts"
+                  area="workouts"
                   value={workouts.data ? String(dayWorkouts.length) : "—"}
                   unit={isToday ? "today" : "that day"}
                 />
@@ -596,20 +609,34 @@ function Kpi({
   value,
   unit,
   sub,
+  area,
+  progress,
 }: {
   to: string;
   label: string;
   value: string;
   unit?: string;
   sub: string;
+  /** The measure's area cue before the label; the value stays ink. */
+  area: AreaKey;
+  /** A 0–1 fraction for a thin activity bar under the value. */
+  progress?: number | null;
 }) {
   return (
     <Link className="kpi" to={to}>
-      <span className="kpi-label">{label}</span>
+      <span className="kpi-label" style={areaStyle(area)}>
+        <span className="stat-area-dot" aria-hidden />
+        {label}
+      </span>
       <span className="kpi-value">
         {value}
         {unit ? <span className="unit">{unit}</span> : null}
       </span>
+      {progress !== null && progress !== undefined ? (
+        <span className="kpi-progress" aria-hidden>
+          <span style={{ width: `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%` }} />
+        </span>
+      ) : null}
       <span className="kpi-sub">{sub}</span>
     </Link>
   );
@@ -656,12 +683,14 @@ function SleepMini({ sleep, selected }: { sleep: SleepNightSummary; selected: st
       <div className="inline" style={{ gap: 20 }}>
         <Stat
           label="Score"
+          area="sleep"
           value={sleep.score === null ? "—" : formatInt(sleep.score)}
           unit={sleep.score === null ? undefined : "/ 100"}
         />
-        <Stat label="Asleep" value={formatMinutes(sleep.asleepMinutes)} />
+        <Stat label="Asleep" area="sleep" value={formatMinutes(sleep.asleepMinutes)} />
         <Stat
           label="Efficiency"
+          area="sleep"
           value={sleep.efficiency === null ? "—" : `${sleep.efficiency}%`}
         />
       </div>
@@ -739,7 +768,7 @@ function WorkoutList({ workouts }: { workouts: WorkoutSummary[] }) {
         <Link key={workout.id} className="list-row link-row" to={`/workouts/${workout.id}`}>
           <div className="grow">
             <div className="list-title workout-kind">
-              <WorkoutKindIcon kind={workout.kind} />
+              <WorkoutKindIcon kind={workout.kind} color={sportColor(workout.kind)} />
               {workout.kindLabel}
             </div>
             <div className="list-sub">{isoClock(workout.start)}</div>

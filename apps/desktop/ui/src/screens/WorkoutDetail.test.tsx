@@ -66,6 +66,34 @@ function render(detail: WorkoutDetail): string {
   );
 }
 
+describe("WorkoutDetail colour cues", () => {
+  it("puts an area cue before each summary label", () => {
+    const markup = render(DETAIL);
+
+    expect(markup.match(/stat-area-dot/g)?.length).toBeGreaterThanOrEqual(6);
+    expect(markup).toContain("--area-color:var(--area-activity)");
+    expect(markup).toContain("--area-color:var(--area-heart)");
+    expect(markup).toContain("--area-color:var(--area-calories)");
+    expect(markup).toContain("--area-color:var(--area-workouts)");
+  });
+
+  it("draws the zone bar, swatches and table from the heart-rate zone tokens", () => {
+    const zones = [1, 2, 3, 4, 5].map((zone) => ({
+      zone: zone as 1 | 2 | 3 | 4 | 5,
+      label: `Zone ${zone}`,
+      minBpm: 100 + (zone - 1) * 20,
+      maxBpm: 119 + (zone - 1) * 20,
+      seconds: zone * 60,
+    }));
+    const markup = render({ ...DETAIL, zones });
+
+    expect(markup).toContain('class="zone-bar"');
+    for (const zone of [1, 2, 3, 4, 5]) {
+      expect(markup).toContain(`background:var(--hr-zone-${zone})`);
+    }
+  });
+});
+
 describe("WorkoutDetail route tiles", () => {
   it("opens route-only and offers an explicit opt-in", () => {
     const markup = render(DETAIL);

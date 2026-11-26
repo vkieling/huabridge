@@ -272,13 +272,36 @@ export function readToken(name: string): string {
   return value.length > 0 ? value : (FALLBACK[key] ?? "currentColor");
 }
 
+function hexChannels(hex: string): [number, number, number] | null {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return null;
+  return [
+    Number.parseInt(match[1].slice(0, 2), 16),
+    Number.parseInt(match[1].slice(2, 4), 16),
+    Number.parseInt(match[1].slice(4, 6), 16),
+  ];
+}
+
 /**
- * Resolve a `var(--token)` string to the canvas-visible colour it names. Any other string (a
- * literal, a gradient) passes through untouched.
+ * Resolve a `var(--token)` or the `color-mix` that `areaTint` builds to the canvas-visible colour
+ * it names. Canvas cannot read either expression, so the theme's own values are mixed here. Any
+ * other string (a literal, a gradient) passes through untouched.
  */
 export function resolveColor(value: string): string {
-  const match = /^var\((--[\w-]+)\)$/.exec(value.trim());
-  return match ? readToken(match[1]) : value;
+  const trimmed = value.trim();
+  const tokenMatch = /^var\((--[\w-]+)\)$/.exec(trimmed);
+  if (tokenMatch) return readToken(tokenMatch[1]);
+  const mixMatch =
+    /^color-mix\(in srgb,\s*var\((--[\w-]+)\)\s+([\d.]+)%,\s*var\((--[\w-]+)\)\s*\)$/.exec(trimmed);
+  if (!mixMatch) return value;
+  const foreground = hexChannels(readToken(mixMatch[1]));
+  const background = hexChannels(readToken(mixMatch[3]));
+  if (!foreground || !background) return value;
+  const weight = Math.min(100, Math.max(0, Number(mixMatch[2]))) / 100;
+  const mixed = foreground.map((channel, index) =>
+    Math.round(channel * weight + background[index] * (1 - weight)),
+  );
+  return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** WCAG relative luminance of a `#rrggbb` colour. */

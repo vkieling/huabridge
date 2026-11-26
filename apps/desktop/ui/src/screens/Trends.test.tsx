@@ -205,6 +205,28 @@ describe("Trends daily reads", () => {
     expect(markup).not.toContain("This read failed");
   });
 
+  it("carries each measure's area into the rail and the tiles", async () => {
+    const client = newClient();
+    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    client.setQueryData(monthKey, await mockSource.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY));
+    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
+
+    const markup = render(client);
+    const railStart = markup.indexOf('class="rail"');
+    const rail = markup.slice(railStart, markup.indexOf("</div>", railStart));
+
+    // The rail names the measure's area, so its dot and the chart series agree.
+    for (const area of ["activity", "calories", "heart", "stress", "spo2", "sleep"]) {
+      expect(markup).toContain(`--area-color:var(--area-${area})`);
+    }
+    expect(rail).toContain("rail-name");
+    expect(rail).toContain("stat-area-dot");
+    // The tile row repeats the selected measure's cue.
+    expect(markup).toMatch(
+      /class="stat-label" style="--area-color:var\(--area-activity\)[\s\S]*?class="stat-value">10,366/,
+    );
+  });
+
   it("keeps a failed month read to the month panels and still draws a year chart", async () => {
     const client = newClient();
     const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);

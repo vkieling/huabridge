@@ -168,18 +168,21 @@ export function workoutRuns(detail: DayDetail): {
   start: number;
   end: number;
   label: string;
+  kind: DayDetailWorkout["kind"];
 }[] {
   return detail.workouts
     .map((workout: DayDetailWorkout) => ({
       start: minuteOfDay(workout.startTs, detail.date),
       end: minuteOfDay(workout.endTs, detail.date),
       label: workout.kindLabel,
+      kind: workout.kind,
     }))
     .filter((run) => run.end > 0 && run.start < 24 * 60)
     .map((run) => ({
       start: Math.max(0, run.start),
       end: Math.min(24 * 60, run.end),
       label: run.label,
+      kind: run.kind,
     }));
 }
 

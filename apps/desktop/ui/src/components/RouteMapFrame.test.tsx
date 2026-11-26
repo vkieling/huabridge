@@ -60,6 +60,21 @@ describe("RouteMapFrame", () => {
     expect(markup).toContain("Fit route");
   });
 
+  it("paints the sketch and legend swatch in the workout's sport colour", () => {
+    const markup = renderToStaticMarkup(
+      <RouteMapFrame
+        route={ROUTE}
+        height={320}
+        ariaLabel="Route of the run"
+        routeColor="var(--sport-run)"
+        legend="Route · drawn from the track"
+      />,
+    );
+
+    expect(markup).toContain("--map-route:var(--sport-run)");
+    expect(markup).toContain("data-route-sketch");
+  });
+
   it("passes split markers through to the sketch in both frame states", () => {
     const markup = renderToStaticMarkup(
       <RouteMapFrame

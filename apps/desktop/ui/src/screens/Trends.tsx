@@ -27,6 +27,7 @@ import type { MetricId, MetricSeries, RangeKey } from "../data/types";
 import { dataScopeKey } from "../lib/data-scope";
 import { metricArea } from "../lib/palette";
 import { keys } from "../lib/keys";
+import { areaStyle } from "../components/areas";
 import { BarChart, type BarDatum } from "../components/charts/BarChart";
 import { LineChart, type LineDatum } from "../components/charts/LineChart";
 import { SleepWindowChart } from "../components/charts/SleepWindowChart";
@@ -201,7 +202,10 @@ export default function Trends() {
                     to={`/trends/${entry.id}?range=${range}`}
                     aria-current={entry.id === metric ? "true" : undefined}
                   >
-                    <span>{entry.short}</span>
+                    <span className="rail-name" style={areaStyle(metricArea(entry.id))}>
+                      <span className="stat-area-dot" aria-hidden />
+                      {entry.short}
+                    </span>
                     <span className="rail-value">
                       {formatMetric(value, entry.id)}
                       {value === null ? "" : entry.id === "distance" ? " km" : entry.id === "spo2" ? "%" : ""}
@@ -278,10 +282,19 @@ export default function Trends() {
               <div className="inline" style={{ gap: 24 }}>
                 <Stat
                   label="Within 30 min of median"
+                  area="sleep"
                   value={`${consistency.data.withinHalfHour} of ${consistency.data.windowNights}`}
                 />
-                <Stat label="Median bedtime" value={clockFromOffset(consistency.data.medianBedMinutes)} />
-                <Stat label="Median wake-up" value={clockFromOffset(consistency.data.medianWakeMinutes)} />
+                <Stat
+                  label="Median bedtime"
+                  area="sleep"
+                  value={clockFromOffset(consistency.data.medianBedMinutes)}
+                />
+                <Stat
+                  label="Median wake-up"
+                  area="sleep"
+                  value={clockFromOffset(consistency.data.medianWakeMinutes)}
+                />
               </div>
               <SleepWindowChart consistency={consistency.data} />
             </div>
@@ -322,9 +335,15 @@ function SeriesBlock({ series }: { series: MetricSeries }) {
   return (
     <div className="stack-sm">
       <div className="stat-row">
-        <Stat label={isBar ? "Daily average" : "Average"} value={formatMetric(series.average, series.metric)} unit={unit} />
+        <Stat
+          label={isBar ? "Daily average" : "Average"}
+          area={metricArea(series.metric)}
+          value={formatMetric(series.average, series.metric)}
+          unit={unit}
+        />
         <Stat
           label={series.best ? `Best ${series.bucket === "month" ? "month" : "day"}` : "Best"}
+          area={metricArea(series.metric)}
           value={series.best ? formatMetric(series.best.value, series.metric) : "—"}
           unit={unit}
           sub={
@@ -337,6 +356,7 @@ function SeriesBlock({ series }: { series: MetricSeries }) {
         />
         <Stat
           label={isBar ? "Total" : "Readings"}
+          area={metricArea(series.metric)}
           value={isBar ? formatMetric(series.total, series.metric) : String(present.length)}
           unit={isBar ? unit : "days"}
         />
@@ -404,14 +424,25 @@ function RestingHrBlock({ series }: { series: MetricSeries }) {
   return (
     <div className="stack-sm">
       <div className="inline" style={{ gap: 24 }}>
-        <Stat label="7-day mean" value={recent === null ? "—" : formatInt(recent)} unit="bpm" />
+        <Stat
+          label="7-day mean"
+          area="heart"
+          value={recent === null ? "—" : formatInt(recent)}
+          unit="bpm"
+        />
         <Stat
           label="Against the week before"
+          area="heart"
           value={delta === null ? "—" : `${delta > 0 ? "+" : ""}${formatDecimal(delta)}`}
           unit={delta === null ? undefined : "bpm"}
           sub={delta === null ? "No comparison" : delta > 0 ? "Higher is worse for this measure" : "Lower or level"}
         />
-        <Stat label="Lowest day" value={series.best ? formatInt(series.best.value) : "—"} unit="bpm" />
+        <Stat
+          label="Lowest day"
+          area="heart"
+          value={series.best ? formatInt(series.best.value) : "—"}
+          unit="bpm"
+        />
       </div>
       <LineChart
         data={points.map((point) => ({

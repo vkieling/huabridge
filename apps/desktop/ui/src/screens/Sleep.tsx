@@ -256,19 +256,21 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
         <div className="stat-row">
           <Stat
             label="Score"
+            area="sleep"
             value={night.score === null ? "—" : formatInt(night.score)}
             unit={night.score === null ? undefined : "/ 100"}
             sub={night.score === null ? "Not scored on this night" : undefined}
           />
-          <Stat label="Asleep" value={formatMinutes(night.asleepMinutes)} />
+          <Stat label="Asleep" area="sleep" value={formatMinutes(night.asleepMinutes)} />
           <Stat
             label="Efficiency"
+            area="sleep"
             value={night.efficiency === null ? "—" : `${night.efficiency}%`}
             sub={night.efficiency === null ? "Not reported" : undefined}
           />
-          <Stat label="Bedtime" value={isoClock(night.bedTime)} />
-          <Stat label="Wake-up" value={isoClock(night.wakeTime)} />
-          <Stat label="Awake" value={formatMinutes(night.awakeMinutes)} />
+          <Stat label="Bedtime" area="sleep" value={isoClock(night.bedTime)} />
+          <Stat label="Wake-up" area="sleep" value={isoClock(night.wakeTime)} />
+          <Stat label="Awake" area="sleep" value={formatMinutes(night.awakeMinutes)} />
         </div>
         <div style={{ marginTop: 16 }}>
           <Hypnogram night={night} />

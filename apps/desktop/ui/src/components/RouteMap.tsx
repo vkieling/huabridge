@@ -25,7 +25,7 @@ import type { MapFailure } from "../lib/route-map-state";
 import { useTheme } from "../lib/theme";
 import { RouteMapFrame } from "./RouteMapFrame";
 import { mountRouteMap, type RouteMapInstance } from "./route-map-instance";
-import { readToken } from "../lib/palette";
+import { readToken, resolveColor } from "../lib/palette";
 
 export function RouteMap({
   route,
@@ -33,6 +33,7 @@ export function RouteMap({
   tileUrl,
   height = 340,
   ariaLabel,
+  routeColor,
   tilesReady = false,
   failure,
   onTilesLoading,
@@ -46,6 +47,8 @@ export function RouteMap({
   tileUrl?: string;
   height?: number;
   ariaLabel: string;
+  /** A CSS token or literal for the line; normally the workout's sport colour. */
+  routeColor?: string;
   /** A raster tile texture is on the canvas; the screen may name the provider. */
   tilesReady?: boolean;
   /** The map was replaced by the sketch; the frame and its expansion stay mounted. */
@@ -89,7 +92,7 @@ export function RouteMap({
       splits,
       tileUrl: tiles,
       ground: readToken("--map-ground"),
-      routeColor: readToken("--map-route"),
+      routeColor: resolveColor(routeColor ?? "var(--map-route)"),
       casingColor: readToken("--map-route-casing"),
       onFailure: (kind) => failureCallback.current(kind),
       onTilesReady: () => readyCallback.current?.(),
@@ -100,17 +103,18 @@ export function RouteMap({
       mounted.current = null;
       map?.destroy();
     };
-    // A route, split or tile-source change needs a new instance; theme changes recolour in place
-    // below. The callbacks are read through refs so inline parent callbacks cannot rebuild the map.
-  }, [route, splits, tiles, failure]);
+    // A route, split, sport-colour or tile-source change needs a new instance; theme changes
+    // recolour in place below. The callbacks are read through refs so inline parent callbacks
+    // cannot rebuild the map.
+  }, [route, splits, tiles, failure, routeColor]);
 
   useEffect(() => {
     mounted.current?.setTheme(
       readToken("--map-ground"),
-      readToken("--map-route"),
+      resolveColor(routeColor ?? "var(--map-route)"),
       readToken("--map-route-casing"),
     );
-  }, [resolved]);
+  }, [resolved, routeColor]);
 
   useEffect(() => {
     const element = container.current;
@@ -142,6 +146,7 @@ export function RouteMap({
       splits={splits}
       height={height}
       ariaLabel={ariaLabel}
+      routeColor={routeColor}
       legend={legend}
       canvas={failure ? undefined : <div className="map-canvas" ref={container} />}
       mapControls={

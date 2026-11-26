@@ -10,7 +10,7 @@
  * container (`.sheet-scroll`) as well as the page body.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import type { GeoPoint, WorkoutSplit } from "../data/types";
 import { RouteSketch } from "./RouteSketch";
@@ -22,6 +22,7 @@ export function RouteMapFrame({
   splits = [],
   height,
   ariaLabel,
+  routeColor,
   legend,
   canvas,
   mapControls,
@@ -31,6 +32,8 @@ export function RouteMapFrame({
   splits?: WorkoutSplit[];
   height: number;
   ariaLabel: string;
+  /** A CSS token or literal; the sketch and legend swatch inherit it as `--map-route`. */
+  routeColor?: string;
   legend: string;
   /** The MapLibre container, when the canvas is available. */
   canvas?: ReactNode;
@@ -105,7 +108,11 @@ export function RouteMapFrame({
     <div
       ref={frame}
       className={expanded ? "map map-expanded" : "map"}
-      style={{ height: expanded ? "auto" : height }}
+      style={
+        routeColor
+          ? ({ height: expanded ? "auto" : height, "--map-route": routeColor } as CSSProperties)
+          : { height: expanded ? "auto" : height }
+      }
       role={expanded ? "dialog" : "region"}
       aria-modal={expanded ? true : undefined}
       aria-label={expanded ? `${ariaLabel}, expanded` : ariaLabel}

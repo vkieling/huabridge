@@ -59,7 +59,7 @@ import {
   type DayDetailMetric,
 } from "../lib/day-detail";
 import { dataScopeKey } from "../lib/data-scope";
-import { areaColor, areaTint, type AreaKey } from "../lib/palette";
+import { areaColor, areaTint, sportColor, type AreaKey } from "../lib/palette";
 import { areaStyle } from "../components/areas";
 import { keys } from "../lib/keys";
 import {
@@ -528,7 +528,12 @@ export default function DayDetail() {
           <>
             <strong className="day-detail-time">{formatMinute(cursorMinute)}</strong>
             {CHART_ORDER.filter((metric) => effective[metric]).map((metric) => (
-              <span className="day-detail-value" key={metric}>
+              <span
+                className="day-detail-value"
+                key={metric}
+                style={areaStyle(CHIP_AREA[metric])}
+              >
+                <span className="stat-area-dot" aria-hidden />
                 <span className="day-detail-value-label">{DAY_DETAIL_LABELS[metric]}</span>
                 {tooltipValue(model, metric, cursorMinute)}
               </span>
@@ -539,7 +544,21 @@ export default function DayDetail() {
 
       {model.workouts.length > 0 ? (
         <div className="day-detail-workouts small muted">
-          Shaded time: {model.workouts.map((workout) => workout.label).join(" · ")}
+          Shaded time:
+          {model.workouts.map((workout, index) => (
+            <span
+              key={`${workout.start}-${workout.end}-${index}`}
+              className="workout-legend-item"
+              style={{ marginLeft: index === 0 ? 4 : 10 }}
+            >
+              <span
+                className="sport-dot"
+                style={{ background: sportColor(workout.kind) }}
+                aria-hidden
+              />
+              {workout.label}
+            </span>
+          ))}
         </div>
       ) : (
         <div className="day-detail-workouts small muted">

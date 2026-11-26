@@ -1260,6 +1260,22 @@ a.kpi:hover {
   line-height: 1.35;
 }
 
+/* Today's steps-to-goal: a 2px activity bar under the value, never a panel fill. */
+.kpi-progress {
+  display: block;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--area-activity-soft);
+}
+
+.kpi-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--area-activity);
+}
+
 .kpi-sub .pos {
   color: var(--positive);
 }
@@ -1314,6 +1330,15 @@ a.kpi:hover {
   border-radius: 50%;
   background: var(--area-color);
   flex: none;
+}
+
+/* A sport's own dot, for a filter mark or a workout label; the hue comes from the palette. */
+.sport-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  transform: translateY(1px);
 }
 
 .stat-value {
@@ -1650,6 +1675,9 @@ a.kpi:hover {
 }
 
 .segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 26px;
   padding: 0 10px;
   border: 1px solid transparent;
@@ -1660,6 +1688,19 @@ a.kpi:hover {
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* An optional small sport cue inside a filter option; the label still names the filter. */
+.segmented-mark {
+  display: inline-flex;
+  flex: none;
+}
+
+.segmented-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .segmented button:hover {
@@ -2178,6 +2219,11 @@ select.input {
   padding-right: 8px;
 }
 
+/* A selected night keeps the grey row and gains the sleep area's thin left marker. */
+.night-list .list-row[aria-current="true"] {
+  box-shadow: inset 2px 0 0 var(--area-sleep);
+}
+
 .list-row .grow {
   flex: 1;
   min-width: 0;
@@ -2278,6 +2324,13 @@ select.input {
   background: var(--active);
   color: var(--ink);
   font-weight: 500;
+}
+
+.rail-item .rail-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .rail-item .rail-value {
@@ -3883,6 +3936,10 @@ select.input {
   color: var(--ink);
 }
 
+.day-detail-value .stat-area-dot {
+  align-self: center;
+}
+
 .day-detail-value-label {
   color: var(--muted);
   font-size: 11px;
@@ -3892,6 +3949,12 @@ select.input {
 
 .day-detail-workouts {
   margin-bottom: 12px;
+}
+
+.day-detail-workouts .workout-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .day-detail-charts {

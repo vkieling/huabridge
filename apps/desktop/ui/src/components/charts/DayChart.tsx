@@ -14,12 +14,7 @@ import "uplot/dist/uPlot.min.css";
 import { useMeasure } from "../../lib/useMeasure";
 import { useTheme } from "../../lib/theme";
 import { formatMinute } from "../../lib/day-detail";
-import {
-  areaSoft,
-  readToken,
-  resolveColor,
-  sleepStageColor,
-} from "../../lib/palette";
+import { areaSoft, readToken, resolveColor, sleepStageColor } from "../../lib/palette";
 
 const DAY_MINUTES = 24 * 60;
 /** The narrowest x span a drag or a screenshot zoom may select, in minutes. */
@@ -171,14 +166,13 @@ export function DayChart({
     const muted = readToken("--muted");
     const grid = readToken("--grid");
     const faint = readToken("--faint");
-    const ink = readToken("--ink");
     const font = `11px ${readToken("--font-sans")}`;
-    const workoutFill = resolveColor(areaSoft("activity"));
-    const levelFill = {
-      low: readToken("--positive"),
-      normal: readToken("--warning"),
-      high: readToken("--negative"),
-    };
+    const workoutFill = resolveColor(areaSoft("workouts"));
+    // Stress intervals keep the stress area's hue and gain weight with the band; the semantic
+    // positive/warning/negative colours stay reserved for status, not for a chart series. Canvas
+    // cannot read `color-mix`, so the weight is alpha on the resolved base hue.
+    const stressFill = readToken("--area-stress");
+    const levelAlpha = { low: 0.45, normal: 0.7, high: 1 };
     /** The x span currently drawn, so overlay marks can be clamped to the visible zoom. */
     const viewBounds = (self: uPlot): [number, number] => {
       const scale = self.scales.x;
@@ -276,12 +270,8 @@ export function DayChart({
               const left = self.valToPos(start, "x", true);
               const right = self.valToPos(end, "x", true);
               const y = self.valToPos(run.score ?? 0, "y", true);
-              context.fillStyle =
-                run.level === "high"
-                  ? levelFill.high
-                  : run.level === "normal"
-                    ? levelFill.normal
-                    : levelFill.low;
+              context.fillStyle = stressFill;
+              context.globalAlpha = levelAlpha[run.level ?? "normal"];
               context.fillRect(left, y - 3, Math.max(1, right - left), 6);
             }
           }
@@ -425,7 +415,12 @@ export function DayChart({
           spanGaps: entry.connectGaps === true,
           points:
             entry.kind === "points"
-              ? { show: true, size: 4, fill: resolveSeries(entry.color), stroke: ink }
+              ? {
+                  show: true,
+                  size: 4,
+                  fill: resolveSeries(entry.color),
+                  stroke: resolveSeries(entry.color),
+                }
               : { show: false },
           paths:
             entry.kind === "bars"

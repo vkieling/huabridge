@@ -56,6 +56,8 @@ function render(status: AreaSyncStatus, nights: SleepNight[], busy = false): str
   });
   client.setQueryData(keys.nights(30), nights);
   client.setQueryData(keys.syncStatus, [status]);
+  // The screen selects the latest night, so seed that detail too; the tiles live there.
+  if (nights[0]) client.setQueryData(keys.night(nights[0].date), nights[0]);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/sleep"]}>
@@ -86,6 +88,15 @@ describe("Sleep night rows", () => {
     const markup = render(filesStatus("ok"), [night("2026-11-21")]);
 
     expect(markup).not.toContain("Times only");
+  });
+
+  it("marks the selected night and gives the summary tiles the sleep area cue", () => {
+    const markup = render(filesStatus("ok"), [night("2026-11-21"), night("2026-11-20")]);
+
+    expect(markup).toContain('aria-current="true"');
+    // Every summary tile carries the sleep hue before its label.
+    expect(markup).toContain("--area-color:var(--area-sleep)");
+    expect(markup.match(/stat-area-dot/g)?.length).toBeGreaterThanOrEqual(6);
   });
 
   it("drops the explanatory header caption", () => {

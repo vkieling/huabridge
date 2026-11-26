@@ -13,6 +13,7 @@ import { lazy, Suspense, useReducer, type ReactNode } from "react";
 import { formatDay, isoDateOf } from "../data/format";
 import type { WorkoutDetail as WorkoutDetailModel } from "../data/types";
 import { OSM_TILE_URL, describeTileProvider } from "../lib/map-tiles";
+import { sportColor } from "../lib/palette";
 import type { Prefs } from "../lib/prefs";
 import { initialRouteMapUiState, routeMapUiReducer } from "../lib/route-map-state";
 import { MapTilesWarning, TileAttribution } from "./MapTiles";
@@ -157,6 +158,7 @@ export function WorkoutRoutePanel({
             tileUrl={tilesOn ? prefs.tileUrl : undefined}
             height={MAP_HEIGHT}
             ariaLabel={mapAriaLabel}
+            routeColor={sportColor(detail.kind)}
             tilesReady={state.tilesReady}
             failure={failure}
             onTilesLoading={() => dispatch({ type: "loading" })}

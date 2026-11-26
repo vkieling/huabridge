@@ -28,6 +28,7 @@ import { usePrefs } from "../lib/prefs";
 import { routePanelKey } from "../lib/route-map-state";
 import { WorkoutRoutePanel } from "../components/WorkoutRoutePanel";
 import { TimeSeriesChart } from "../components/charts/TimeSeriesChart";
+import { areaStyle } from "../components/areas";
 import {
   EmptyState,
   ErrorBlock,
@@ -36,7 +37,7 @@ import {
   Panel,
   PanelLink,
 } from "../components/ui";
-import { hrZoneColor } from "../lib/palette";
+import { areaColor, areaTint, hrZoneColor, hrZoneSoftColor } from "../lib/palette";
 
 const ZONE_FILLS = [1, 2, 3, 4, 5].map((zone) => hrZoneColor(zone));
 
@@ -110,17 +111,26 @@ export default function WorkoutDetail() {
 
       <section className="kpi-strip" aria-label="Workout totals">
         <div className="kpi">
-          <span className="kpi-label">Distance</span>
+          <span className="kpi-label" style={areaStyle("activity")}>
+            <span className="stat-area-dot" aria-hidden />
+            Distance
+          </span>
           <span className="kpi-value">{detail.distanceMeters > 0 ? formatDistance(detail.distanceMeters) : "—"}</span>
           <span className="kpi-sub">{detail.hasRoute ? "Route recorded" : "No track recorded"}</span>
         </div>
         <div className="kpi">
-          <span className="kpi-label">Time</span>
+          <span className="kpi-label" style={areaStyle("activity")}>
+            <span className="stat-area-dot" aria-hidden />
+            Time
+          </span>
           <span className="kpi-value">{formatDuration(detail.durationSeconds)}</span>
           <span className="kpi-sub">Total time</span>
         </div>
         <div className="kpi">
-          <span className="kpi-label">Pace</span>
+          <span className="kpi-label" style={areaStyle("activity")}>
+            <span className="stat-area-dot" aria-hidden />
+            Pace
+          </span>
           <span className="kpi-value">
             {detail.paceSecondsPerKm === null ? "—" : formatPaceValue(detail.paceSecondsPerKm)}
             {detail.paceSecondsPerKm !== null ? <span className="unit">/km</span> : null}
@@ -128,7 +138,10 @@ export default function WorkoutDetail() {
           <span className="kpi-sub">{detail.splits.length > 0 ? `${detail.splits.length} km splits` : "Not a distance session"}</span>
         </div>
         <div className="kpi">
-          <span className="kpi-label">Average heart rate</span>
+          <span className="kpi-label" style={areaStyle("heart")}>
+            <span className="stat-area-dot" aria-hidden />
+            Average heart rate
+          </span>
           <span className="kpi-value">
             {detail.avgHeartRate === null ? "—" : formatInt(detail.avgHeartRate)}
             {detail.avgHeartRate !== null ? <span className="unit">bpm</span> : null}
@@ -138,12 +151,18 @@ export default function WorkoutDetail() {
           </span>
         </div>
         <div className="kpi">
-          <span className="kpi-label">Calories</span>
+          <span className="kpi-label" style={areaStyle("calories")}>
+            <span className="stat-area-dot" aria-hidden />
+            Calories
+          </span>
           <span className="kpi-value">{formatInt(detail.kcal)}</span>
           <span className="kpi-sub">Active calories</span>
         </div>
         <div className="kpi">
-          <span className="kpi-label">VO₂max</span>
+          <span className="kpi-label" style={areaStyle("workouts")}>
+            <span className="stat-area-dot" aria-hidden />
+            VO₂max
+          </span>
           <span className="kpi-value">
             {detail.vo2Max === null ? "—" : detail.vo2Max.toFixed(1)}
             {detail.vo2Max !== null ? <span className="unit">ml/kg/min</span> : null}
@@ -157,7 +176,9 @@ export default function WorkoutDetail() {
       <div className="section">
         <Panel
           title="Heart rate"
-          note={`${detail.samples.length} samples at the watch's interval · one series, no smoothing.`}
+          note={`${detail.samples.length} samples at the watch's interval · one series, no smoothing${
+            detail.zones.length > 0 ? "; shaded bands are the heart-rate zones" : ""
+          }.`}
         >
           {hasSamples ? (
             <TimeSeriesChart
@@ -167,6 +188,14 @@ export default function WorkoutDetail() {
               height={230}
               ariaLabel={`Heart rate during the ${detail.kindLabel.toLowerCase()}`}
               unit="bpm"
+              color={areaColor("heart")}
+              bands={detail.zones
+                .filter((zone) => zone.maxBpm > zone.minBpm)
+                .map((zone) => ({
+                  from: zone.minBpm,
+                  to: zone.maxBpm,
+                  color: hrZoneSoftColor(zone.zone),
+                }))}
               formatX={(seconds) => formatDuration(seconds)}
               formatY={(value) => String(Math.round(value))}
               formatValue={(value) => `${formatInt(value)} bpm`}
@@ -377,7 +406,13 @@ function SplitsBlock({ splits }: { splits: WorkoutSplit[] }) {
                 <span className="inline" style={{ gap: 8 }}>
                   <span
                     className={`bar-line${split.paceSecondsPerKm === fastest ? " top" : ""}`}
-                    style={{ width: `${Math.round((fastest / split.paceSecondsPerKm) * 72)}px` }}
+                    style={{
+                      width: `${Math.round((fastest / split.paceSecondsPerKm) * 72)}px`,
+                      background:
+                        split.paceSecondsPerKm === fastest
+                          ? areaColor("activity")
+                          : areaTint("activity"),
+                    }}
                     aria-hidden
                   />
                   <span className="num">{formatPace(split.paceSecondsPerKm)}</span>

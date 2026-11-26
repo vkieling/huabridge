@@ -11,8 +11,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAppActions } from "../app-context";
 import { dataSource, errorMessage } from "../data";
 import { formatDate, formatDay, formatDistance, formatDuration, formatInt, formatPace, isoClock, isoDateOf } from "../data/format";
-import type { WorkoutSummary } from "../data/types";
+import type { WorkoutKind, WorkoutSummary } from "../data/types";
 import { dataScopeKey } from "../lib/data-scope";
+import { sportColor } from "../lib/palette";
 import { keys } from "../lib/keys";
 import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import {
@@ -43,6 +44,15 @@ const SORTS: { value: Sort; label: string }[] = [
   { value: "distance", label: "Distance" },
   { value: "vo2", label: "VO₂max" },
 ];
+
+/** The kind each filter stands for, so its small mark carries that sport's hue. */
+const FILTER_KIND: Partial<Record<Filter, WorkoutKind>> = {
+  running: "running",
+  walking: "walking",
+  cycling: "cycling",
+  strength: "strengthTraining",
+  other: "unknown",
+};
 
 const STRENGTH_KINDS = new Set(["strengthTraining", "hiit", "yoga", "rowingMachine", "elliptical"]);
 
@@ -100,6 +110,15 @@ export default function Workouts() {
   const all = workouts.data ?? [];
   const totalTime = sum(all, (workout) => workout.durationSeconds);
   const totalDistance = sum(all, (workout) => workout.distanceMeters);
+  const filterOptions = FILTERS.map((option) => {
+    const kind = FILTER_KIND[option.value];
+    return {
+      ...option,
+      mark: kind ? (
+        <span className="segmented-dot" style={{ background: sportColor(kind) }} />
+      ) : undefined,
+    };
+  });
 
   return (
     <>
@@ -115,7 +134,7 @@ export default function Workouts() {
       />
 
       <div className="section-head" style={{ marginTop: 0 }}>
-        <Segmented label="Workout type" value={filter} options={FILTERS} onChange={setFilter} />
+        <Segmented label="Workout type" value={filter} options={filterOptions} onChange={setFilter} />
         <div className="inline">
           <label className="small muted" htmlFor="workout-sort">
             Sort
@@ -206,7 +225,7 @@ export default function Workouts() {
               <Link key={workout.id} className="workout-card" to={`/workouts/${workout.id}`}>
                 <div className="spread">
                   <span className="list-title workout-kind">
-                    <WorkoutKindIcon kind={workout.kind} />
+                    <WorkoutKindIcon kind={workout.kind} color={sportColor(workout.kind)} />
                     {workout.kindLabel}
                   </span>
                   <span className="num" style={{ fontWeight: 500 }}>
@@ -252,7 +271,7 @@ export default function Workouts() {
                     </td>
                     <td className="identity col-kind">
                       <span className="workout-kind">
-                        <WorkoutKindIcon kind={workout.kind} />
+                        <WorkoutKindIcon kind={workout.kind} color={sportColor(workout.kind)} />
                         <Link to={`/workouts/${workout.id}`}>{workout.kindLabel}</Link>
                       </span>
                       <div className="sub">

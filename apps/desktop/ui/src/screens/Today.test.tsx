@@ -18,6 +18,7 @@ import { addDays, isoDateOf } from "../data/format";
 import { MOCK_TODAY, mockSource } from "../data/mock";
 import type { DaySummary, WorkoutSummary } from "../data/types";
 import { dataScope, dataScopeKey, type DataScope } from "../lib/data-scope";
+import { sportColor } from "../lib/palette";
 import { keys } from "../lib/keys";
 import { selectDay } from "../lib/today-date";
 import Today from "./Today";
@@ -457,6 +458,52 @@ describe("Today history", () => {
     for (const workout of today) {
       expect(markup, workout.kindLabel).toContain(workout.kindLabel);
       expect(markup, workout.kindLabel).toContain(`data-sport="${sportSymbolFor(workout.kind)}"`);
+    }
+  });
+});
+
+describe("Today colour cues", () => {
+  const KPI_AREAS: [string, string][] = [
+    ["steps", "activity"],
+    ["calories", "calories"],
+    ["heartRate", "heart"],
+    ["stress", "stress"],
+    ["spo2", "spo2"],
+  ];
+
+  function kpiBlock(markup: string, href: string): string {
+    return new RegExp(`<a class="kpi" href="${href}"[\\s\\S]*?</a>`).exec(markup)?.[0] ?? "";
+  }
+
+  it("puts each measure's area cue before its KPI label", async () => {
+    const markup = await renderToday();
+
+    for (const [href, area] of KPI_AREAS) {
+      const block = kpiBlock(markup, `/trends/${href}`);
+      expect(block, href).toContain("stat-area-dot");
+      expect(block, href).toContain(`--area-color:var(--area-${area})`);
+    }
+    // Sleep score follows the night even when it links to the sleep route.
+    const sleep = /<a class="kpi" href="\/sleep[^"]*"[\s\S]*?<\/a>/.exec(markup)?.[0] ?? "";
+    expect(sleep).toContain("--area-color:var(--area-sleep)");
+  });
+
+  it("draws a thin activity progress bar under the steps value only", async () => {
+    const markup = await renderToday();
+    const steps = kpiBlock(markup, "/trends/steps");
+
+    expect(steps).toContain('class="kpi-progress"');
+    expect(steps).toMatch(/<span style="width:\d+%"><\/span>/);
+    expect(kpiBlock(markup, "/trends/calories")).not.toContain("kpi-progress");
+  });
+
+  it("tints each workout symbol with its sport token and leaves the label ink", async () => {
+    const workouts = await mockSource.workouts();
+    const today = workouts.filter((workout) => isoDateOf(workout.start) === MOCK_TODAY);
+    const markup = await renderToday();
+
+    for (const workout of today) {
+      expect(markup, workout.kindLabel).toContain(`style="color:${sportColor(workout.kind)}"`);
     }
   });
 });

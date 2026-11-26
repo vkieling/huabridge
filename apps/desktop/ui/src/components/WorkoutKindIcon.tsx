@@ -197,9 +197,11 @@ const SHAPES: Record<SportSymbol, ReactNode> = {
 interface WorkoutKindIconProps {
   kind: string | null | undefined;
   size?: number;
+  /** The sport hue for the mark; omit to inherit the neutral label colour. */
+  color?: string;
 }
 
-export function WorkoutKindIcon({ kind, size = 18 }: WorkoutKindIconProps) {
+export function WorkoutKindIcon({ kind, size = 18, color }: WorkoutKindIconProps) {
   const symbol = sportSymbolFor(kind);
   return (
     <svg
@@ -208,6 +210,7 @@ export function WorkoutKindIcon({ kind, size = 18 }: WorkoutKindIconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
+      style={color ? { color } : undefined}
       strokeWidth={1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
