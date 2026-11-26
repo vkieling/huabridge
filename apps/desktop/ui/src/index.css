@@ -1747,8 +1747,53 @@ select.input {
   cursor: not-allowed;
 }
 
-.music-select-row {
+/*
+ * A selectable music row: checkbox (column 1), optional cover (column 2), then the text block
+ * (column 3). The first grid row holds the checkbox, the cover and the title + subtitle block, so
+ * all three centre on the same two lines. Badges, progress and error lines go in `.select-row-extra`
+ * in the text column's second row: they extend the row downwards without moving the checkbox. A row
+ * without a cover leaves the second column at zero width, so a single-line row centres on that line.
+ */
+.select-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
   align-items: center;
+  min-width: 0;
+}
+
+.select-row > .row-check {
+  grid-column: 1;
+  grid-row: 1;
+  margin-inline-end: 10px;
+}
+
+.select-row > .row-thumb {
+  grid-column: 2;
+  grid-row: 1;
+  margin-inline-end: 10px;
+}
+
+.select-row-main {
+  display: flex;
+  flex-direction: column;
+  grid-column: 3;
+  grid-row: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.select-row-extra {
+  display: flex;
+  flex-direction: column;
+  grid-column: 3;
+  grid-row: 2;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+/* The On watch playlist list has no cover; keep the old compact rhythm. */
+.music-playlist-row {
   padding: 6px 0;
   cursor: pointer;
 }
@@ -2978,20 +3023,9 @@ select.input {
   opacity: 0.62;
 }
 
-.youtube-item-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
+.youtube-item > .select-row {
   padding: 10px 12px;
   cursor: pointer;
-  min-width: 0;
-}
-
-.youtube-item-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
 }
 
 .youtube-item-badges {
@@ -2999,17 +3033,14 @@ select.input {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
 }
 
 .youtube-item-reason {
   display: block;
-  margin-top: 4px;
 }
 
 .spotify-match {
   display: block;
-  margin-top: 4px;
 }
 
 .spotify-match .small {

@@ -299,28 +299,28 @@ export default function MusicLibrary({
                   const id = playlist.id;
                   return (
                     <label
-                      className="spread music-select-row"
+                      className="select-row music-playlist-row"
                       key={`${playlist.name}-${id ?? index}`}
                     >
-                      <span className="inline">
-                        <input
-                          type="checkbox"
-                          className="row-check"
-                          checked={id !== null && selectedPlaylistIds.includes(id)}
-                          disabled={!selectionAvailable || id === null}
-                          aria-label={`Select playlist ${playlist.name}`}
-                          onChange={(event) => {
-                            if (id === null) return;
-                            setSelectedPlaylistIds((current) =>
-                              toggleId(current, id, event.target.checked),
-                            );
-                          }}
-                        />
+                      <input
+                        type="checkbox"
+                        className="row-check"
+                        checked={id !== null && selectedPlaylistIds.includes(id)}
+                        disabled={!selectionAvailable || id === null}
+                        aria-label={`Select playlist ${playlist.name}`}
+                        onChange={(event) => {
+                          if (id === null) return;
+                          setSelectedPlaylistIds((current) =>
+                            toggleId(current, id, event.target.checked),
+                          );
+                        }}
+                      />
+                      <span className="select-row-main">
                         <span className="list-title">{playlist.name}</span>
-                      </span>
-                      <span className="small muted">
-                        {formatInt(playlist.tracks)} {playlist.tracks === 1 ? "track" : "tracks"}
-                        {id === null ? " · no id, cannot be deleted" : ""}
+                        <span className="list-sub">
+                          {formatInt(playlist.tracks)} {playlist.tracks === 1 ? "track" : "tracks"}
+                          {id === null ? " · no id, cannot be deleted" : ""}
+                        </span>
                       </span>
                     </label>
                   );

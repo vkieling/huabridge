@@ -508,6 +508,29 @@ describe("YouTube playlist preview", () => {
     expect(markup).not.toContain("disabled=\"\">Download 1 to this Mac");
   });
 
+  it("uses the shared select row so the checkbox centres on the title and subtitle", () => {
+    const markup = renderToStaticMarkup(
+      <PlaylistPreview
+        playlist={PLAYLIST}
+        kind="playlist"
+        library={LIBRARY}
+        selectedIds={[]}
+        onToggle={() => {}}
+        onToggleAll={() => {}}
+        onDownload={() => {}}
+        downloadRunning={false}
+        downloadBlockedReason={null}
+      />,
+    );
+
+    expect(markup.match(/class="select-row"/g)).toHaveLength(PLAYLIST.items.length);
+    expect(markup.match(/class="select-row-main"/g)).toHaveLength(PLAYLIST.items.length);
+    expect(markup.match(/class="select-row-extra"/g)).toHaveLength(PLAYLIST.items.length);
+    expect(markup).toContain('class="row-thumb"');
+    expect(markup).not.toContain("youtube-item-row");
+    expect(markup).not.toContain("youtube-item-body");
+  });
+
   it("renders a validated thumbnail and falls back to the YouTube icon", () => {
     const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
     const markup = renderToStaticMarkup(

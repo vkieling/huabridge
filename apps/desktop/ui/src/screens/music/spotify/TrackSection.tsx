@@ -165,7 +165,7 @@ export default function TrackSection({
               className={`youtube-item${selectableRow ? "" : " youtube-item-unavailable"}`}
               data-testid={`spotify-track-${track.spotifyId}`}
             >
-              <label className="youtube-item-row">
+              <label className="select-row">
                 <input
                   type="checkbox"
                   className="row-check"
@@ -175,7 +175,7 @@ export default function TrackSection({
                   onChange={(event) => onToggle(track.spotifyId, event.target.checked)}
                 />
                 <RowThumbnail src={track.imageUrl} source="spotify" />
-                <span className="youtube-item-body">
+                <span className="select-row-main">
                   <span className="list-title">{track.title}</span>
                   <span className="list-sub">
                     {artistsLabel(track)}
@@ -192,6 +192,8 @@ export default function TrackSection({
                       </>
                     )}
                   </span>
+                </span>
+                <span className="select-row-extra">
                   <span className="spotify-match">
                     <span className="small muted">YouTube match</span>{" "}
                     <span className="small">{matchLabel(track)}</span>
