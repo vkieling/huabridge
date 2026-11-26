@@ -3,29 +3,39 @@ import { describe, expect, it } from "vitest";
 import { MUSIC_SOURCES, findMusicSource } from "./sources";
 
 describe("music source registry", () => {
-  it("lists Files first, then Pocket Casts, YouTube and Spotify", () => {
+  it("lists Files first, then Pocket Casts, YouTube, Spotify and Apple Music", () => {
     expect(MUSIC_SOURCES.map((source) => source.id)).toEqual([
       "files",
       "pocket-casts",
       "youtube",
       "spotify",
+      "apple-music",
     ]);
   });
 
   it("keeps every source available", () => {
-    expect(MUSIC_SOURCES.filter((source) => source.status === "available")).toHaveLength(4);
+    expect(MUSIC_SOURCES.filter((source) => source.status === "available")).toHaveLength(5);
     expect(findMusicSource("files").status).toBe("available");
     expect(findMusicSource("pocket-casts").status).toBe("available");
     expect(findMusicSource("youtube").status).toBe("available");
     expect(findMusicSource("youtube").badge).toBeUndefined();
     expect(findMusicSource("spotify").status).toBe("available");
     expect(findMusicSource("spotify").badge).toBeUndefined();
+    expect(findMusicSource("apple-music").status).toBe("available");
+    expect(findMusicSource("apple-music").badge).toBeUndefined();
   });
 
   it("describes Spotify as a spotDL-resolved YouTube download", () => {
     const spotify = findMusicSource("spotify");
     expect(spotify.note).toContain("spotDL");
     expect(spotify.note).toContain("YouTube");
+  });
+
+  it("describes Apple Music as a yt-dlp search with a DRM limit", () => {
+    const apple = findMusicSource("apple-music");
+    expect(apple.note).toContain("yt-dlp");
+    expect(apple.note).toContain("YouTube");
+    expect(apple.note).toContain("DRM-protected");
   });
 
   it("covers YouTube Music links with the one YouTube entry", () => {

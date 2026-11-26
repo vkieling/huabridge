@@ -487,6 +487,56 @@ export const commands = {
 	 *  [`CommandError::Spotify`] failures, or the busy refusal when a batch is already running.
 	 */
 	spotifyDownload: (request: SpotifyDownloadRequest, options?: InvokeOptions) => __TAURI_INVOKE<SpotifyDownloadResult>("spotify_download", { request }, options),
+	/**
+	 *  Tool discovery and the one-time Apple Music notice state. Makes no request and starts no
+	 *  process. The shape is the YouTube source's: both sources need `yt-dlp` and `ffmpeg`.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Provider`] when the notice file cannot be read.
+	 */
+	appleMusicToolStatus: (options?: InvokeOptions) => __TAURI_INVOKE<YoutubeToolStatus>("apple_music_tool_status", undefined, options),
+	/**
+	 *  Records the one-time Apple Music notice and returns the new tool status.
+	 *
+	 *  The notice names Apple Music, YouTube and the user's own `yt-dlp`, says the audio comes from
+	 *  YouTube, that matches can be wrong, that subscription downloads are DRM-protected and out of
+	 *  scope, and that the user is responsible for having the right to the content. The backend
+	 *  refuses every read and download until the flag is stored.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Provider`] when the notice file cannot be written.
+	 */
+	appleMusicAcceptNotice: (options?: InvokeOptions) => __TAURI_INVOKE<YoutubeToolStatus>("apple_music_accept_notice", undefined, options),
+	/**
+	 *  Reads one public Apple Music playlist or album page and matches each track on YouTube.
+	 *
+	 *  The link is validated and never passed to a process; the page request uses the canonical URL
+	 *  rebuilt from the validated storefront, kind, slug and id. The page's schema.org document is read
+	 *  first, with the web player's serialized data as the fallback. Each track becomes one metadata
+	 *  search (`ytsearch5:<artist> - <title>`) four at a time; `apple-music-resolve-progress` carries
+	 *  phases and counts only. Demo mode answers from the synthetic fixture and starts no process.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Provider`] for a refused link, a missing notice or tool, a request or parse
+	 *  failure, or a page with no tracks.
+	 */
+	appleMusicResolve: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<AppleMusicResolveResult>("apple_music_resolve", { url }, options),
+	/**
+	 *  Downloads the checked Apple Music rows through the existing YouTube runner.
+	 *
+	 *  Progress arrives on the existing `youtube-download-progress` event, keyed by the matched YouTube
+	 *  video id. The command returns one result per requested row. Only one batch may run across the
+	 *  three sources; `youtube_cancel_download` stops any of them.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Provider`] for a missing notice or tool, the download's own failures, or the busy
+	 *  refusal when a batch is already running.
+	 */
+	appleMusicDownload: (request: AppleMusicDownloadRequest, options?: InvokeOptions) => __TAURI_INVOKE<AppleMusicDownloadResult>("apple_music_download", { request }, options),
 	/**  Trace lines newer than `after_seq`. */
 	traceEvents: (afterSeq: number, options?: InvokeOptions) => __TAURI_INVOKE<TraceEvent[]>("trace_events", { afterSeq }, options),
 	/**
@@ -504,6 +554,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	appleMusicResolveProgress: makeEvent<AppleMusicResolveProgress, AppleMusicResolveProgress>("apple-music-resolve-progress"),
 	connectionChange: makeEvent<ConnectionSnapshot, ConnectionSnapshot>("connection-change"),
 	musicUploadProgress: makeEvent<MusicUploadProgress, MusicUploadProgress>("music-upload-progress"),
 	pairProgress: makeEvent<PairProgress, PairProgress>("pair-progress"),
@@ -547,6 +598,151 @@ export type AlarmInfo = {
 	repeatDays: number[],
 	/**  Display name. */
 	name: string,
+};
+
+/**  Display context for an Apple Music download batch; never the pasted link. */
+export type AppleMusicCollectionContext = {
+	/**  Which kind of page the batch came from. */
+	kind: AppleMusicLinkKind,
+	/**  The validated Apple Music catalog id. */
+	appleMusicId: string,
+	/**  The list name; the library row records it as the playlist title. */
+	title: string | null,
+};
+
+/**  How sure the app is that a YouTube search result is the requested track. */
+export type AppleMusicConfidence =
+/**  The normalised title and artist match and the durations agree within ten seconds. */
+"high" |
+/**  A result was chosen, but at least one signal was weak. The row is not selected by default. */
+"low";
+
+/**  What happened to one requested Apple Music row. */
+export type AppleMusicDownloadItem = {
+	/**  Apple Music row id the result belongs to. */
+	appleMusicId: string,
+	/**  YouTube video id that was downloaded, or would have been. */
+	videoId: string,
+	/**  True when the MP3 is in the local library. */
+	ok: boolean,
+	/**  The library row after a successful download. */
+	track: LibraryTrack | null,
+	/**  A message safe to show, for a failed or cancelled item. */
+	error: string | null,
+};
+
+/**  A download batch from the Apple Music panel. */
+export type AppleMusicDownloadRequest = {
+	/**  Checked rows, in panel order. Every `videoId` must be unique. */
+	items: AppleMusicDownloadTrack[],
+	/**  The resolved collection, when the rows came from one. */
+	collection: AppleMusicCollectionContext | null,
+};
+
+/**  The result of one Apple Music download batch. */
+export type AppleMusicDownloadResult = {
+	/**  One entry per requested row, in request order. */
+	items: AppleMusicDownloadItem[],
+	/**  True when cancellation stopped the batch before it finished. */
+	cancelled: boolean,
+};
+
+/**  One checked row the panel asks to download. */
+export type AppleMusicDownloadTrack = {
+	/**  Apple Music row id the request came from. */
+	appleMusicId: string,
+	/**  The validated YouTube video id that will be downloaded. */
+	videoId: string,
+	/**  Apple Music title; stored as the library track's title. */
+	title: string,
+	/**  Apple Music artist; stored as the watch's artist. */
+	artist: string,
+	/**  Apple Music duration, when known. */
+	durationSeconds: number | null,
+};
+
+/**  Which kind of public Apple Music page the link names. */
+export type AppleMusicLinkKind =
+/**  `music.apple.com/<cc>/playlist/<slug>/<pl.…>`. */
+"playlist" |
+/**  `music.apple.com/<cc>/album/<slug>/<numeric id>`. */
+"album";
+
+/**  The YouTube result chosen for one Apple Music track. */
+export type AppleMusicMatch = {
+	/**  The matched YouTube video id. It is validated again before it becomes an argument or a path. */
+	videoId: string,
+	/**  The candidate's YouTube title. */
+	title: string,
+	/**  The candidate's channel or uploader. */
+	channel: string,
+	/**  The candidate's duration, when the search reported one. */
+	durationSeconds: number | null,
+	/**  High or low, from the normalised title/artist/duration score. */
+	confidence: AppleMusicConfidence,
+};
+
+/**
+ *  Progress of one Apple Music read.
+ *
+ *  Emitted as `apple-music-resolve-progress` (tauri-specta event name
+ *  `appleMusicResolveProgress`). It carries the phase and two integer counts only: never a track
+ *  name, artist, URL or local path.
+ */
+export type AppleMusicResolveProgress = {
+	/**  What the reader is doing. */
+	stage: AppleMusicResolveStage,
+	/**  Tracks matched so far. */
+	completed: number | null,
+	/**  Tracks in the list, once it has been read. */
+	total: number | null,
+};
+
+/**  A resolved Apple Music playlist or album. */
+export type AppleMusicResolveResult = {
+	/**  Which kind of page the link named. */
+	kind: AppleMusicLinkKind,
+	/**  The validated Apple Music catalog id. */
+	appleMusicId: string,
+	/**  The list name the page reported, when it did. */
+	title: string | null,
+	/**  Tracks in page order. */
+	items: AppleMusicTrack[],
+	/**  Rows without an acceptable YouTube result. They stay in `items` but cannot be selected. */
+	unmatchedCount: number,
+	/**  Apple Music reported more tracks than its public page exposed (see the source doc). */
+	truncated: boolean,
+	/**  The track count the page reported, when it named one. */
+	reportedTotal: number | null,
+};
+
+/**  Phase of one Apple Music read, as the progress event reports it. */
+export type AppleMusicResolveStage =
+/**  The page request is starting. */
+"starting" |
+/**  The public page is being read and parsed. */
+"readingList" |
+/**  `yt-dlp` is searching YouTube once per track. */
+"matching" |
+/**  Every track has an answer and the matches are being assembled. */
+"done";
+
+/**  One track read from the public Apple Music page. */
+export type AppleMusicTrack = {
+	/**  Catalog song id when the page named one, otherwise a stable row id. Display and row key only. */
+	appleMusicId: string,
+	/**  Apple Music's title. This is the title the library and the watch receive. */
+	title: string,
+	/**  Apple Music's artist. It is the search term and the artist the watch receives. */
+	artist: string,
+	/**  Apple Music's duration in seconds, when the page reported one. */
+	durationSeconds: number | null,
+	/**  The chosen YouTube result, or `null` when no candidate was acceptable. */
+	match: AppleMusicMatch | null,
+	/**  The Apple Music and YouTube durations differ by more than ten seconds. */
+	durationMismatch: boolean,
+	/**  The matched YouTube video is already in this app's local library. */
+	inLibrary: boolean,
 };
 
 /**  One area's progress. */
@@ -980,7 +1176,7 @@ export type DemoStatus = {
 	label: string,
 	/**  Directory holding the throwaway database and credential file. */
 	directory: string,
-	/**  Simulator model the workspace serves (`watch-fit-4`, `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`). */
+	/**  Simulator model the workspace serves (`watch-fit-4` or `magicwatch2`). */
 	model: string,
 };
 

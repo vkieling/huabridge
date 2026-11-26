@@ -20,7 +20,7 @@ describe("music tab URL state", () => {
     expect(musicTabFromSearch(search("tab="))).toBe("library");
     expect(musicTabFromSearch(search("tab=library"))).toBe("library");
     expect(musicTabFromSearch(search("tab=watch"))).toBe("library");
-    for (const tab of ["files", "pocket-casts", "youtube", "spotify", "transfers"]) {
+    for (const tab of ["files", "pocket-casts", "youtube", "spotify", "apple-music", "transfers"]) {
       expect(musicTabFromSearch(search(`tab=${tab}`))).toBe(tab);
     }
     expect(musicTabFromSearch(search("tab=something-else"))).toBe("library");
@@ -31,6 +31,7 @@ describe("music tab URL state", () => {
     expect(legacySourceTab("pocket-casts")).toBe("pocket-casts");
     expect(legacySourceTab("youtube")).toBe("youtube");
     expect(legacySourceTab("spotify")).toBe("spotify");
+    expect(legacySourceTab("apple-music")).toBe("apple-music");
     expect(legacySourceTab(null)).toBe("files");
     expect(legacySourceTab("youtube-music")).toBe("files");
 
@@ -43,6 +44,8 @@ describe("music tab URL state", () => {
     expect(musicTabFromSearch(search("youtube=send"))).toBe("transfers");
     expect(musicTabFromSearch(search("youtube=playlist"))).toBe("youtube");
     expect(musicTabFromSearch(search("youtube=notice"))).toBe("youtube");
+    expect(musicTabFromSearch(search("apple=resolved"))).toBe("apple-music");
+    expect(musicTabFromSearch(search("apple=library"))).toBe("transfers");
     // An explicit tab wins over a stale screenshot parameter.
     expect(musicTabFromSearch(search("tab=files&youtube=send"))).toBe("files");
   });
@@ -75,6 +78,7 @@ describe("tablist options", () => {
       "pocket-casts",
       "youtube",
       "spotify",
+      "apple-music",
       "transfers",
     ]);
   });
@@ -96,20 +100,24 @@ describe("tablist options", () => {
 
   it("arrow movement walks through every tab", () => {
     expect(nextMusicTab("youtube", "ArrowRight")).toBe("spotify");
-    expect(nextMusicTab("spotify", "ArrowRight")).toBe("transfers");
+    expect(nextMusicTab("spotify", "ArrowRight")).toBe("apple-music");
+    expect(nextMusicTab("apple-music", "ArrowRight")).toBe("transfers");
     expect(nextMusicTab("transfers", "ArrowRight")).toBe("library");
-    expect(nextMusicTab("transfers", "ArrowLeft")).toBe("spotify");
+    expect(nextMusicTab("transfers", "ArrowLeft")).toBe("apple-music");
     expect(nextMusicTab("youtube", "ArrowLeft")).toBe("pocket-casts");
     expect(nextMusicTab("library", "End")).toBe("transfers");
     expect(nextMusicTab("transfers", "Home")).toBe("library");
     expect(nextMusicTab("youtube", "Tab")).toBeNull();
   });
 
-  it("moves from Spotify like any other tab", () => {
-    expect(nextMusicTab("spotify", "ArrowRight")).toBe("transfers");
+  it("moves from Spotify and Apple Music like any other tab", () => {
+    expect(nextMusicTab("spotify", "ArrowRight")).toBe("apple-music");
     expect(nextMusicTab("spotify", "ArrowLeft")).toBe("youtube");
     expect(nextMusicTab("spotify", "Home")).toBe("library");
     expect(nextMusicTab("spotify", "End")).toBe("transfers");
     expect(nextMusicTab("spotify", "Tab")).toBeNull();
+    expect(nextMusicTab("apple-music", "ArrowLeft")).toBe("spotify");
+    expect(nextMusicTab("apple-music", "Home")).toBe("library");
+    expect(nextMusicTab("apple-music", "End")).toBe("transfers");
   });
 });

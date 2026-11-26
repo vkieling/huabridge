@@ -9,6 +9,10 @@
 import type { DayMetric } from "./derive";
 import type {
   AccountStatus,
+  AppleMusicDownloadRequest,
+  AppleMusicDownloadResult,
+  AppleMusicResolveProgress,
+  AppleMusicResolveResult,
   AreaSyncStatus,
   CapabilityReport,
   ConnectionSnapshot,
@@ -230,6 +234,32 @@ export interface DataSource {
     request: SpotifyDownloadRequest,
     onProgress: (progress: YoutubeDownloadProgress) => void,
   ): Promise<SpotifyDownloadResult>;
+
+  /* Apple Music source (desktop only) */
+  /**
+   * Tool discovery and the one-time Apple Music notice state. Makes no request and starts no
+   * process. The shape is the YouTube source's: both sources need yt-dlp and ffmpeg.
+   */
+  appleMusicToolStatus(): Promise<YoutubeToolStatus>;
+  /** Records the one-time Apple Music notice; every read and download refuses before it. */
+  appleMusicAcceptNotice(): Promise<YoutubeToolStatus>;
+  /**
+   * Reads one public Apple Music playlist or album page, then matches each track with the user's
+   * own yt-dlp. Progress carries phases and integer counts only; nothing is downloaded here.
+   */
+  appleMusicResolve(
+    url: string,
+    onProgress: (progress: AppleMusicResolveProgress) => void,
+  ): Promise<AppleMusicResolveResult>;
+  /**
+   * Downloads the checked rows through the existing YouTube runner. Progress uses the same
+   * `youtubeDownloadProgress` event, keyed by the matched video id.
+   */
+  appleMusicDownload(
+    request: AppleMusicDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<AppleMusicDownloadResult>;
+
   /** The app-local library, with `onWatch` reconciled against the cached watch list. */
   libraryTracks(): Promise<LibrarySummary>;
   /** Deletes library tracks and their files. This never touches the watch. */

@@ -18,6 +18,7 @@ import type {
   MusicLibrary,
   MusicUploadResult,
   SpotifyToolStatus,
+  YoutubeToolStatus,
 } from "../data/types";
 import { keys } from "../lib/keys";
 import { musicQueue, resetMusicQueueForTests } from "../lib/music-queue";
@@ -111,6 +112,16 @@ function withSpotifyTools(client: QueryClient) {
   client.setQueryData(keys.spotifyToolStatus, SPOTIFY_TOOLS);
 }
 
+const APPLE_MUSIC_TOOLS: YoutubeToolStatus = {
+  ytDlp: { found: true, path: "/opt/homebrew/bin/yt-dlp", version: "2026.11.23", problem: null },
+  ffmpeg: { found: true, path: "/opt/homebrew/bin/ffmpeg", version: "8.0.1", problem: null },
+  noticeAccepted: true,
+};
+
+function withAppleMusicTools(client: QueryClient) {
+  client.setQueryData(keys.appleMusicToolStatus, APPLE_MUSIC_TOOLS);
+}
+
 const UPLOAD_RESULT: MusicUploadResult = {
   fileName: "demo.mp3",
   title: "Demo",
@@ -184,10 +195,10 @@ describe("Music screen", () => {
 
     expect(markup).toContain('role="tablist"');
     expect(markup).toMatch(/id="music-tab-library"[^>]*aria-selected="true"/);
-    for (const tab of ["files", "pocket-casts", "youtube", "spotify", "transfers"]) {
+    for (const tab of ["files", "pocket-casts", "youtube", "spotify", "apple-music", "transfers"]) {
       expect(markup).toMatch(new RegExp(`id="music-tab-${tab}"[^>]*aria-selected="false"`));
     }
-    for (const tab of ["library", "files", "pocket-casts", "youtube", "spotify", "transfers"]) {
+    for (const tab of ["library", "files", "pocket-casts", "youtube", "spotify", "apple-music", "transfers"]) {
       expect(markup).toContain(`id="music-panel-${tab}"`);
       expect(markup).toContain(`data-icon="${tab}"`);
     }
@@ -195,24 +206,26 @@ describe("Music screen", () => {
     expect(markup).toContain("Files");
     expect(markup).toContain("Pocket Casts");
     expect(markup).toContain("YouTube &amp; Music");
+    expect(markup).toContain("Apple Music");
     expect(markup).toContain("Transfers");
     expect(markup).not.toContain("Add music");
     expect(markup).not.toContain("Music sources");
     expect(markup).toContain("Glass Harbour");
     expect(markup).toMatch(/id="music-panel-files"[^>]*hidden/);
-    expect(markup.match(/class="music-tab-panel"/g)?.length).toBe(6);
+    expect(markup.match(/class="music-tab-panel"/g)?.length).toBe(7);
   });
 
   it("keeps every tab icon decorative and the labels as text", () => {
     const markup = render(LIBRARY);
 
-    expect(markup.match(/class="tab-icon"[^>]*aria-hidden="true"/g)?.length).toBe(6);
+    expect(markup.match(/class="tab-icon"[^>]*aria-hidden="true"/g)?.length).toBe(7);
     expect(markup).not.toMatch(/class="tab-icon"[^>]*aria-label/);
     expect(markup).toContain(">On watch</span>");
     expect(markup).toContain(">Files</span>");
     expect(markup).toContain(">Pocket Casts</span>");
     expect(markup).toContain(">YouTube &amp; Music</span>");
     expect(markup).toContain(">Spotify</span>");
+    expect(markup).toContain(">Apple Music</span>");
     expect(markup).toContain(">Transfers</span>");
   });
 
@@ -225,6 +238,17 @@ describe("Music screen", () => {
     expect(viaUrl).toMatch(/id="music-tab-spotify"[^>]*aria-selected="true"/);
     expect(viaUrl).toContain("Spotify playlist, album or track link");
     expect(viaUrl).toContain("spotDL");
+  });
+
+  it("opens Apple Music as an available source tab", () => {
+    const defaultMarkup = render(LIBRARY);
+    expect(defaultMarkup).not.toMatch(/id="music-tab-apple-music"[^>]*aria-disabled="true"/);
+    expect(defaultMarkup).not.toMatch(/id="music-tab-apple-music"[^>]*title="Coming later"/);
+
+    const viaUrl = render(LIBRARY, [OK], withAppleMusicTools, "/music?tab=apple-music");
+    expect(viaUrl).toMatch(/id="music-tab-apple-music"[^>]*aria-selected="true"/);
+    expect(viaUrl).toContain("Apple Music playlist or album link");
+    expect(viaUrl).toContain("DRM-protected");
   });
 
   it("opens Files directly and no longer renders the Add music source rail", () => {

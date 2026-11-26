@@ -51,6 +51,10 @@ use dto::{
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
 use pair::{PairObserver, pair as run_pair};
+use providers::apple_music::{
+    AppleMusic, AppleMusicDownloadRequest, AppleMusicDownloadResult, AppleMusicResolveProgress,
+    AppleMusicResolveResult,
+};
 use providers::spotify::{
     Spotify, SpotifyDownloadRequest, SpotifyDownloadResult, SpotifyResolveProgress,
     SpotifyResolveResult, SpotifyToolStatus,
@@ -1405,6 +1409,123 @@ async fn spotify_download(
     Ok(result)
 }
 
+/* ------------------------------------------------------------ apple music */
+
+/// The Apple Music service for the current app data directory and demo mode.
+///
+/// It shares the app-local music library with the YouTube and Spotify sources; only the cache
+/// directory and the notice file are its own.
+fn apple_music_for(state: &Arc<AppState>) -> CommandResult<AppleMusic> {
+    let (library_root, cache_root) = state.with_database(|database| {
+        let root = database.data_dir();
+        Ok((
+            root.join(providers::youtube::LIBRARY_DIRECTORY),
+            root.join(providers::apple_music::APPLE_MUSIC_CACHE_DIRECTORY),
+        ))
+    })?;
+    Ok(AppleMusic::new(
+        library_root,
+        cache_root,
+        providers::apple_music::notice_store(),
+        state.is_demo(),
+    ))
+}
+
+/// Tool discovery and the one-time Apple Music notice state. Makes no request and starts no
+/// process. The shape is the YouTube source's: both sources need `yt-dlp` and `ffmpeg`.
+///
+/// # Errors
+///
+/// [`CommandError::Provider`] when the notice file cannot be read.
+#[tauri::command]
+#[specta::specta]
+fn apple_music_tool_status(state: State<'_, Arc<AppState>>) -> CommandResult<YoutubeToolStatus> {
+    let state = shared(&state);
+    Ok(apple_music_for(&state)?.status()?)
+}
+
+/// Records the one-time Apple Music notice and returns the new tool status.
+///
+/// The notice names Apple Music, YouTube and the user's own `yt-dlp`, says the audio comes from
+/// YouTube, that matches can be wrong, that subscription downloads are DRM-protected and out of
+/// scope, and that the user is responsible for having the right to the content. The backend
+/// refuses every read and download until the flag is stored.
+///
+/// # Errors
+///
+/// [`CommandError::Provider`] when the notice file cannot be written.
+#[tauri::command]
+#[specta::specta]
+fn apple_music_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<YoutubeToolStatus> {
+    let state = shared(&state);
+    Ok(apple_music_for(&state)?.accept_notice()?)
+}
+
+/// Reads one public Apple Music playlist or album page and matches each track on YouTube.
+///
+/// The link is validated and never passed to a process; the page request uses the canonical URL
+/// rebuilt from the validated storefront, kind, slug and id. The page's schema.org document is read
+/// first, with the web player's serialized data as the fallback. Each track becomes one metadata
+/// search (`ytsearch5:<artist> - <title>`) four at a time; `apple-music-resolve-progress` carries
+/// phases and counts only. Demo mode answers from the synthetic fixture and starts no process.
+///
+/// # Errors
+///
+/// [`CommandError::Provider`] for a refused link, a missing notice or tool, a request or parse
+/// failure, or a page with no tracks.
+#[tauri::command]
+#[specta::specta]
+async fn apple_music_resolve(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    url: String,
+) -> CommandResult<AppleMusicResolveResult> {
+    let state = shared(&state);
+    Ok(apple_music_for(&state)?
+        .resolve(&url, &mut |progress: AppleMusicResolveProgress| {
+            let _ = progress.emit(&app);
+        })
+        .await?)
+}
+
+/// Downloads the checked Apple Music rows through the existing YouTube runner.
+///
+/// Progress arrives on the existing `youtube-download-progress` event, keyed by the matched YouTube
+/// video id. The command returns one result per requested row. Only one batch may run across the
+/// three sources; `youtube_cancel_download` stops any of them.
+///
+/// # Errors
+///
+/// [`CommandError::Provider`] for a missing notice or tool, the download's own failures, or the busy
+/// refusal when a batch is already running.
+#[tauri::command]
+#[specta::specta]
+async fn apple_music_download(
+    state: State<'_, Arc<AppState>>,
+    app: AppHandle,
+    downloads: State<'_, Arc<YoutubeDownloads>>,
+    request: AppleMusicDownloadRequest,
+) -> CommandResult<AppleMusicDownloadResult> {
+    let state = shared(&state);
+    let apple = apple_music_for(&state)?;
+    let control = Arc::clone(downloads.inner());
+    let _guard = control.begin().map_err(|_| {
+        CommandError::Provider(
+            "A download is already running. Wait for it to finish or cancel it.".to_owned(),
+        )
+    })?;
+    let result = apple
+        .download(
+            &request,
+            &control,
+            &mut |progress: YoutubeDownloadProgress| {
+                let _ = progress.emit(&app);
+            },
+        )
+        .await?;
+    Ok(result)
+}
+
 /// The app-local YouTube library, with `onWatch` reconciled against the cached watch list.
 ///
 /// # Errors
@@ -2039,6 +2160,10 @@ fn specta_builder() -> Builder<tauri::Wry> {
             spotify_accept_notice,
             spotify_resolve,
             spotify_download,
+            apple_music_tool_status,
+            apple_music_accept_notice,
+            apple_music_resolve,
+            apple_music_download,
             trace_events,
             pair,
         ])
@@ -2051,6 +2176,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             ProviderDownloadProgress,
             YoutubeDownloadProgress,
             SpotifyResolveProgress,
+            AppleMusicResolveProgress,
         ])
 }
 

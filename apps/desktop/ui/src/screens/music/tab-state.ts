@@ -12,7 +12,14 @@
  * old links keep working without leaving the removed parameters behind.
  */
 
-export type MusicTab = "library" | "files" | "pocket-casts" | "youtube" | "spotify" | "transfers";
+export type MusicTab =
+  | "library"
+  | "files"
+  | "pocket-casts"
+  | "youtube"
+  | "spotify"
+  | "apple-music"
+  | "transfers";
 
 export interface MusicTabOption {
   value: MusicTab;
@@ -27,6 +34,7 @@ export const MUSIC_TAB_OPTIONS: MusicTabOption[] = [
   { value: "pocket-casts", label: "Pocket Casts" },
   { value: "youtube", label: "YouTube & Music" },
   { value: "spotify", label: "Spotify" },
+  { value: "apple-music", label: "Apple Music" },
   { value: "transfers", label: "Transfers" },
 ];
 
@@ -41,6 +49,7 @@ export function legacySourceTab(source: string | null): MusicTab {
     case "pocket-casts":
     case "youtube":
     case "spotify":
+    case "apple-music":
       return source;
     default:
       return "files";
@@ -63,6 +72,11 @@ export function musicTabFromSearch(search: URLSearchParams): MusicTab {
   const spotify = search.get("spotify");
   if (spotify !== null && spotify !== "") {
     return spotify === "library" ? "transfers" : "spotify";
+  }
+
+  const apple = search.get("apple");
+  if (apple !== null && apple !== "") {
+    return apple === "library" ? "transfers" : "apple-music";
   }
 
   const youtube = search.get("youtube");

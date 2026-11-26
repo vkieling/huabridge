@@ -13,12 +13,13 @@ logic from the old one-panel screen, and renders:
 - a header with the title, `Music stored on your watch`, a summary built from the snapshot (track
   count of the maximum, playlists, free space, advertised formats) and the existing read timestamp;
 - the existing stale, unsupported, failed-read and partial-library notices above the tabs;
-- six tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube & Music**, **Spotify** and
-  **Transfers**.
+- seven tabs: **On watch**, **Files**, **Pocket Casts**, **YouTube & Music**, **Spotify**, **Apple
+  Music** and **Transfers**.
 
-The tab is URL state: `?tab=files`, `?tab=pocket-casts`, `?tab=youtube`, `?tab=spotify` and
-`?tab=transfers`; the default On watch tab carries no parameter (`?tab=watch` and `?tab=library` are
-accepted aliases). An unknown value falls back to On watch rather than an empty screen.
+The tab is URL state: `?tab=files`, `?tab=pocket-casts`, `?tab=youtube`, `?tab=spotify`,
+`?tab=apple-music` and `?tab=transfers`; the default On watch tab carries no parameter (`?tab=watch`
+and `?tab=library` are accepted aliases). An unknown value falls back to On watch rather than an
+empty screen.
 
 The Add music tab and its left source rail were removed. Every source is a top-level tab, and the
 registry's one-line note is the subtitle of its panel. Old links still work: `?tab=add&source=X`
@@ -71,6 +72,13 @@ downloads the matched YouTube audio through the existing runner; its design, not
 in [`desktop-spotify-source.md`](desktop-spotify-source.md). `?tab=spotify` opens it, and the mock's
 `?spotify=` screenshot states select it (`library` selects Transfers instead).
 
+Apple Music is an available tab. It reads a public `music.apple.com` playlist or album page, matches
+each track on YouTube with the user's own `yt-dlp`, and downloads the chosen match through the same
+runner. Apple Music subscription audio is DRM-protected and out of scope; its design, notice,
+truncation finding and limits are in
+[`desktop-apple-music-source.md`](desktop-apple-music-source.md). `?tab=apple-music` opens it, and
+the mock's `?apple=` screenshot states select it (`library` selects Transfers instead).
+
 A Spotify read is not silent. While `spotdl save --preload` runs, the Rust side scans its stdout and
 stderr line by line and emits `spotify-resolve-progress` with a phase (`starting`, `readingList`,
 `matching`, `done`) and two integers: songs finished and songs in the list. The parser reads
@@ -86,8 +94,8 @@ cancel control: spotDL runs to completion or the 10-minute timeout.
 
 Each tab icon is decorative (`aria-hidden`) and the label stays text. Files uses the Tabler folder
 outline, On watch `device-watch`, Transfers `arrows-exchange`; YouTube & Music and Spotify use the
-Tabler brand outlines and Pocket Casts the Simple Icons mark. The YouTube tab keeps the id
-`youtube` and every URL (`?tab=youtube`); only its visible label changed.
+Tabler brand outlines, Apple Music the Simple Icons mark and Pocket Casts the Simple Icons mark. The
+YouTube tab keeps the id `youtube` and every URL (`?tab=youtube`); only its visible label changed.
 `screens/music/MusicTabIcon.tsx` holds the geometry and `components/TABLER_ICONS_LICENSE.md` the
 licences.
 
@@ -122,6 +130,10 @@ build.
 | `screens/music/spotify/logic.ts` | Spotify URL rules, selection math, request shape (pure) |
 | `screens/music/spotify/TrackSection.tsx` | The resolved Spotify rows, match/duration warnings and download bar |
 | `screens/music/spotify/ToolStatusCard.tsx` | spotDL, yt-dlp and ffmpeg status card |
+| `screens/music/AppleMusicSource.tsx` | The Apple Music tab: notice, tools, link, matches, download (design: [`desktop-apple-music-source.md`](desktop-apple-music-source.md)) |
+| `screens/music/appleMusic/logic.ts` | Apple Music URL rules, confidence selection, read status, request shape (pure) |
+| `screens/music/appleMusic/TrackSection.tsx` | The resolved Apple Music rows, match/channel/confidence warnings and download bar |
+| `screens/music/appleMusic/ResolveStatus.tsx` | The Apple Music page/matching progress line |
 | `screens/music/Transfers.tsx` | The Transfers tab: the shared queue, then the YouTube library on this Mac |
 | `screens/music/TransferQueue.tsx` | The queue panel: waiting estimate, running progress, result, failure, cancellation |
 | `screens/music/UploadStatus.tsx` | The compact one-line upload status under the tabs |
@@ -181,7 +193,7 @@ A source is one `MusicSource` in `MUSIC_SOURCES`:
 type MusicSourceStatus = "available" | "coming-later";
 
 interface MusicSource {
-  id: "files" | "pocket-casts" | "spotify" | "youtube";
+  id: "files" | "pocket-casts" | "spotify" | "apple-music" | "youtube";
   label: string;
   status: MusicSourceStatus;
   badge?: string;          // "Coming later"
@@ -198,13 +210,17 @@ interface MusicSourceProps {
 }
 ```
 
-Files, Pocket Casts, YouTube & Music and Spotify are `available` top-level tabs. One YouTube entry
-covers `youtube.com`, `youtu.be` and `music.youtube.com` playlist, mix and video links: the app runs
-the user's own `yt-dlp`, so the "no official download API" objection does not apply. Its design,
-notice and limits are in [`desktop-youtube-source.md`](desktop-youtube-source.md). Spotify has its
-own entry: the app runs the user's own spotDL to resolve a public link to YouTube matches and
-downloads the audio through that same `yt-dlp` runner. Its design, notice and limits are in
-[`desktop-spotify-source.md`](desktop-spotify-source.md). Tabs change the URL with
+Files, Pocket Casts, YouTube & Music, Spotify and Apple Music are `available` top-level tabs. One
+YouTube entry covers `youtube.com`, `youtu.be` and `music.youtube.com` playlist, mix and video
+links: the app runs the user's own `yt-dlp`, so the "no official download API" objection does not
+apply. Its design, notice and limits are in
+[`desktop-youtube-source.md`](desktop-youtube-source.md). Spotify has its own entry: the app runs
+the user's own spotDL to resolve a public link to YouTube matches and downloads the audio through
+that same `yt-dlp` runner. Its design, notice and limits are in
+[`desktop-spotify-source.md`](desktop-spotify-source.md). Apple Music has its own entry: the app
+reads the public Apple Music page and searches YouTube for each track with the same runner; Apple
+Music subscription audio is DRM-protected and never downloaded. Its design is in
+[`desktop-apple-music-source.md`](desktop-apple-music-source.md). Tabs change the URL with
 `replace: true`, so Back does not walk through every tab click.
 
 ## Provider seam (Pocket Casts)
@@ -534,6 +550,13 @@ against a live Pocket Casts account in this lane:
   against its terms of service and puts the responsibility on the user. Private/Liked/Watch Later
   and personal `RDMM…` lists need cookies and stay unsupported. Read
   [`desktop-youtube-source.md`](desktop-youtube-source.md) before touching this path.
+- **Apple Music — implemented source (desktop only).** The app requests the **public**
+  `music.apple.com` playlist or album page, reads its schema.org track list (with the web player's
+  serialized data as the fallback), and runs the user's own `yt-dlp` with `ytsearch5:` for each
+  track. The chosen YouTube result is downloaded by the same runner; Apple Music supplies metadata
+  only. Subscription downloads are DRM-protected and out of scope, and the app never uses an Apple
+  account, token or private web-player API. Read
+  [`desktop-apple-music-source.md`](desktop-apple-music-source.md) before touching this path.
 - **YouTube Music — covered by the YouTube source.** A `music.youtube.com` link is the same playlist
   and the same `yt-dlp` path; the panel keeps a YouTube Music badge. It is not a second source.
 
@@ -564,6 +587,13 @@ against a live Pocket Casts account in this lane:
   23-of-80 bar, the indeterminate fallback when counts never arrive, the always-visible hint and the
   elapsed-time format; `data/mock.spotify.test.ts` covers the mock states, the staged mock progress
   and Spotify metadata in the library.
+- `screens/music/AppleMusicSource.test.tsx` covers the notice gate and DRM sentence, the two-tool
+  line, a missing yt-dlp, the Apple Music link rules and library refusal, default (high-confidence)
+  selection, the request shape, the match/channel/confidence rows and the defensive truncation
+  notice; `data/mock.appleMusic.test.ts` covers the tool status, the three-row fixtures, the staged
+  progress, the refusal and Apple Music metadata in the library. The Rust side's own tests cover
+  URL validation, both page parsers, ISO 8601 durations, the match score, demo data and the stub
+  search/download.
 - `data/format.test.ts` covers `formatBytes`: binary units, KB rounding, MB/GB decimals and the
   exact unit boundaries used by the Music screens.
 - `screens/music/TransferQueue.test.tsx` covers the waiting estimate, running progress, finished

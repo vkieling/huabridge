@@ -1,4 +1,4 @@
-# Music verification: helper-boundary timing and the Spotify smoke
+# Music verification: helper-boundary timing, the Spotify smoke and the Apple Music smoke
 
 Two live checks kept out of the offline gate:
 
@@ -334,6 +334,78 @@ The coordinator owns cleanup. Decide with the user whether to delete the watch t
 sample should not stay. Keep the consent flag unless asked. Do not unpair, reset, switch accounts
 or change Bluetooth permissions. If phone Bluetooth was disabled for timing, re-enable it and ask
 the user to confirm Huawei Health reconnects.
+
+## 6. Public Apple Music playlist smoke
+
+This is the same review → download → library → upload path as the Spotify smoke, with one more
+third party: a public `music.apple.com` page. Apple Music subscription audio is DRM-protected and is
+never downloaded; the audio is always the matched YouTube result.
+
+### Preconditions
+
+- The same coordinator, user, authorization, live build and watch preconditions as section 5.
+- Apple Music notice accepted by the user; the stored flag is only `{"consent":true}`.
+- The user's `yt-dlp` and `ffmpeg` shown by the panel; the app installs nothing.
+- One public playlist or album link. No `/library/…`, account, saved-songs, artist, song or curator
+  page, and no Apple Music subscription or token.
+- One lawful sample (public domain or a suitable CC licence). An Apple Music listing grants no
+  download rights; do not use commercial copyrighted music or a private list.
+- Music capabilities read; MP3 advertised; one short track fits; no sync/upload/delete running.
+- The user knows the match can be wrong, low-confidence rows are unchecked by default, and
+  downloading audio may break YouTube's terms.
+
+Type the link into the UI only; keep it out of the terminal, logs, screenshots, commits and issues.
+
+### Checklist
+
+| Stage | Action | Pass evidence | Record |
+|---|---|---|---|
+| 0 Build | Start live; confirm the real watch, not `SIM Fit 4`. | Live device, no demo label | commit, app version |
+| 1 Notice | Music → Apple Music; read/accept; reopen. | Notice before any request, stays accepted | accepted yes/no |
+| 2 Tools | Read tools; install manually if missing; Check again. | yt-dlp and ffmpeg ready; missing tool starts no process | versions |
+| 3 Read | Paste canonical public link; Load. | Public list returns; library/invalid/other pages refused; page and match counts progress | kind, row count, reported total |
+| 4 Review | Compare Apple Music vs YouTube title, channel and duration. | Intended recording; high/low badges; low-confidence rows unchecked; no-match disabled | matched/low/unmatched counts |
+| 5 Download | Select one; download; watch progress/cancel. | Row completes; per-row failure not retried; no Apple account or Apple audio | downloaded, byte size |
+| 6 Library | Transfers → On this Mac. | Apple Music title/artist and list title, real MP3 size (~16,000 B/s at 128 kbps) | row present, size, duration |
+| 7 Send | Send to watch; read the confirmation; confirm. | One connection; progress; upload result; `metadataSent` or explicit "did not ask" | metadataSent, connections |
+| 8 Watch | Open Music on the watch; Sync now; On watch. | Track listed, count increased, authoritative sync lists it | on-watch, metadata sent |
+| 9 Dedup (optional) | Resolve the same link again. | Existing row marked in library; no second download | inLibrary |
+| 10 Privacy | Inspect diagnostics/trace. | Counts/durations/sizes/stages/booleans only | trace shape only |
+
+Notes:
+
+- A page that reports more tracks than it exposes shows *Apple Music lists only the first N tracks
+  on its public page.* Record the reported and parsed counts; do not assume truncation from a long
+  list alone. The two development checks (100 and 200 tracks) were not truncated.
+- A low-confidence match is a warning, not proof. Do not download it to see what happens; choose
+  another lawful sample.
+- The download is a lossy MP3 re-encode at 128 kbps from YouTube, not Apple Music. This smoke uses
+  one row; do not turn it into a batch test.
+- The library manifest stores title, artist, playlist title, size and times locally. Do not paste
+  them into a report.
+- Apple Music trace lines look like `music apple music page: status=200 bytes=113653`,
+  `music apple music resolve: 3 tracks, 2 matched, 1 low, 0 truncated, 820 ms` and
+  `music apple music download: 2 ok, 0 failed, 5120000 bytes, 93000 ms`. A link, title, artist, URL
+  or path is a privacy defect: stop and report it without copying the line.
+
+### Failure triage
+
+| Symptom | Action |
+|---|---|
+| Notice required | Accept, retry once |
+| Tool missing | Install manually, Check again; no in-app install |
+| Invalid or library link | Use one canonical public `music.apple.com` playlist/album link |
+| Page asks for a sign-in / 401/403 | Stop; there is no Apple account to add |
+| No tracks on the page | Record the HTTP status and stop; do not scrape the web-player API |
+| No match / low confidence / duration warning | Do not download; choose another lawful sample |
+| Download fails | Record stage and stop; no retry loop, no URL in the report |
+| Upload refused | Read the sentence; stop; no retry, no watch reset |
+| `metadataSent=false` | Upload succeeded; do not claim title/artist |
+
+### Cleanup handoff
+
+The same as section 5. Keep the Apple Music consent flag unless asked. Do not add an Apple account,
+token or cookie, and do not open Apple's web-player API.
 
 ## Offline validation performed
 

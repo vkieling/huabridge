@@ -24,6 +24,10 @@ import {
 import type {
   AccountStatus,
   AlarmInfo,
+  AppleMusicDownloadRequest,
+  AppleMusicDownloadResult,
+  AppleMusicResolveResult,
+  AppleMusicTrack,
   AreaId,
   AreaProgress,
   AreaSyncStatus,
@@ -1745,6 +1749,147 @@ function youtubeLibraryValue(): LibrarySummary {
 }
 
 
+/* -------------------------------------------------------------- apple music */
+
+/**
+ * The Apple Music source's screenshot state:
+ * `?apple=notice|missing|resolved|reading|downloading|library`.
+ *
+ * `resolved`, `reading` and `downloading` load the canned public playlist; `reading` then holds the
+ * progress at "Matching 23 of 80" so the panel's progress state can be screenshotted, while
+ * `downloading` starts the batch and holds the first row mid-download. `library` seeds one
+ * YouTube-sourced row with Apple Music metadata and selects Transfers. Only the mock honours this
+ * parameter; a Tauri build ignores it.
+ */
+type MockAppleMusicView =
+  | "ready"
+  | "notice"
+  | "missing"
+  | "resolved"
+  | "reading"
+  | "downloading"
+  | "library";
+
+function readAppleMusicView(): MockAppleMusicView {
+  if (typeof window === "undefined") return "ready";
+  const fromSearch = new URLSearchParams(window.location.search).get("apple");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("apple");
+  const value = fromHash ?? fromSearch;
+  if (
+    value === "notice" ||
+    value === "missing" ||
+    value === "resolved" ||
+    value === "reading" ||
+    value === "downloading" ||
+    value === "library"
+  ) {
+    return value;
+  }
+  return "ready";
+}
+
+const mockAppleMusicView = readAppleMusicView();
+let appleMusicNoticeAccepted = mockAppleMusicView !== "notice";
+
+const APPLE_MUSIC_PLAYLIST_ID = "pl.demoAppleMusic0000000000000001";
+const APPLE_MUSIC_TITLE = "Example Apple Music Playlist";
+const APPLE_MUSIC_ARTIST = "Demo Artist";
+
+const APPLE_MUSIC_ITEMS: Omit<AppleMusicTrack, "inLibrary">[] = [
+  {
+    appleMusicId: "1111111111",
+    title: "Example Session One",
+    artist: APPLE_MUSIC_ARTIST,
+    durationSeconds: 214,
+    match: {
+      videoId: "demoTopic01",
+      title: "Example Session One",
+      channel: `${APPLE_MUSIC_ARTIST} - Topic`,
+      durationSeconds: 214,
+      confidence: "high",
+    },
+    durationMismatch: false,
+  },
+  {
+    appleMusicId: "2222222222",
+    title: "Example Session Three",
+    artist: APPLE_MUSIC_ARTIST,
+    durationSeconds: 245,
+    match: {
+      videoId: "demoLive03",
+      title: "Example Session Three (Live)",
+      channel: "Cover Channel",
+      durationSeconds: 232,
+      confidence: "low",
+    },
+    durationMismatch: true,
+  },
+  {
+    appleMusicId: "3333333333",
+    title: "Example Session Nine",
+    artist: APPLE_MUSIC_ARTIST,
+    durationSeconds: 201,
+    match: null,
+    durationMismatch: false,
+  },
+];
+
+function appleMusicLibraryTrack(track: Omit<AppleMusicTrack, "inLibrary">, onWatch: boolean): LibraryTrack {
+  return {
+    id: track.match?.videoId ?? track.appleMusicId,
+    title: track.title,
+    artist: track.artist,
+    durationSeconds: track.durationSeconds,
+    sizeBytes: (track.durationSeconds ?? 0) * 16_000,
+    format: "mp3",
+    source: "youtube",
+    playlistTitle: APPLE_MUSIC_TITLE,
+    downloadedAt: MOCK_NOW,
+    onWatch,
+    watchFile: onWatch ? "00000000-0000-4000-8000-000000000005.mp3" : null,
+  };
+}
+
+if (mockAppleMusicView === "library") {
+  youtubeLibrary = [appleMusicLibraryTrack(APPLE_MUSIC_ITEMS[1], false), ...youtubeLibrary];
+}
+
+function appleMusicResolveValue(): AppleMusicResolveResult {
+  return {
+    kind: "playlist",
+    appleMusicId: APPLE_MUSIC_PLAYLIST_ID,
+    title: APPLE_MUSIC_TITLE,
+    items: APPLE_MUSIC_ITEMS.map((item) => ({
+      ...item,
+      inLibrary:
+        item.match !== null && youtubeLibrary.some((track) => track.id === item.match?.videoId),
+    })),
+    unmatchedCount: APPLE_MUSIC_ITEMS.filter((item) => item.match === null).length,
+    truncated: false,
+    reportedTotal: APPLE_MUSIC_ITEMS.length,
+  };
+}
+
+function appleMusicToolStatusValue(): YoutubeToolStatus {
+  const base = youtubeToolStatusValue();
+  const status =
+    mockAppleMusicView === "missing"
+      ? {
+          ...base,
+          ytDlp: {
+            found: false,
+            path: null,
+            version: null,
+            problem: MOCK_YT_DLP_MISSING,
+          },
+        }
+      : base;
+  return { ...status, noticeAccepted: appleMusicNoticeAccepted };
+}
+
+
 /* ------------------------------------------------------------------ spotify */
 
 /**
@@ -3092,6 +3237,113 @@ export const mockSource: DataSource = {
       }
       items.push({
         spotifyId: requested.spotifyId,
+        videoId: requested.videoId,
+        ok: true,
+        track,
+        error: null,
+      });
+    }
+    return { items, cancelled: false };
+  },
+
+  async appleMusicToolStatus() {
+    await latency();
+    failIfAsked("The Apple Music tools");
+    return appleMusicToolStatusValue();
+  },
+
+  async appleMusicAcceptNotice() {
+    await latency();
+    failIfAsked("The Apple Music notice");
+    appleMusicNoticeAccepted = true;
+    return appleMusicToolStatusValue();
+  },
+
+  async appleMusicResolve(url, onProgress) {
+    failIfAsked("The Apple Music link");
+    if (!url.includes("music.apple.com")) {
+      throw new MockDataError("Paste a public Apple Music playlist or album link.");
+    }
+    if (mockAppleMusicView === "missing") {
+      throw new MockDataError(MOCK_YT_DLP_MISSING);
+    }
+    if (!appleMusicNoticeAccepted) {
+      throw new MockDataError(
+        "Apple Music network access is off. Read and accept the Apple Music notice before loading a link.",
+      );
+    }
+    // Staged like the real run: start, read the page, match each track. `reading` deliberately never
+    // settles so the "Matching 23 of 80" screenshot is deterministic.
+    const total = 80;
+    onProgress({ stage: "starting", completed: null, total: null });
+    await latency();
+    onProgress({ stage: "readingList", completed: null, total: null });
+    await latency();
+    if (mockAppleMusicView === "reading") {
+      onProgress({ stage: "matching", completed: 23, total });
+      return new Promise<never>(() => {});
+    }
+    for (const completed of [23, 61, total]) {
+      onProgress({ stage: "matching", completed, total });
+      await latency();
+    }
+    onProgress({ stage: "done", completed: total, total });
+    await latency();
+    return appleMusicResolveValue();
+  },
+
+  async appleMusicDownload(
+    request: AppleMusicDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ) {
+    failIfAsked("The Apple Music download");
+    if (!appleMusicNoticeAccepted) {
+      throw new MockDataError(
+        "Apple Music network access is off. Read and accept the Apple Music notice before loading a link.",
+      );
+    }
+    const items: AppleMusicDownloadResult["items"] = [];
+    for (const requested of request.items) {
+      let track = youtubeLibrary.find((entry) => entry.id === requested.videoId);
+      if (!track) {
+        track = {
+          id: requested.videoId,
+          title: requested.title,
+          artist: requested.artist,
+          durationSeconds: requested.durationSeconds,
+          sizeBytes: (requested.durationSeconds ?? 0) * 16_000,
+          format: "mp3",
+          source: "youtube",
+          playlistTitle: request.collection?.title ?? APPLE_MUSIC_TITLE,
+          downloadedAt: MOCK_NOW,
+          onWatch: false,
+          watchFile: null,
+        };
+      }
+      const total = track.sizeBytes;
+      const progress: YoutubeDownloadProgress[] = [
+        { videoId: requested.videoId, stage: "downloading", fraction: 0, bytes: 0, message: null },
+        { videoId: requested.videoId, stage: "downloading", fraction: 0.5, bytes: Math.round(total / 2), message: null },
+        { videoId: requested.videoId, stage: "downloading", fraction: 1, bytes: total, message: null },
+        { videoId: requested.videoId, stage: "converting", fraction: 1, bytes: total, message: null },
+        { videoId: requested.videoId, stage: "done", fraction: 1, bytes: total, message: null },
+      ];
+      for (const event of progress) {
+        onProgress(event);
+        if (
+          mockAppleMusicView === "downloading" &&
+          requested === request.items[0] &&
+          event.fraction === 0.5
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 30_000));
+        }
+        await new Promise((resolve) => setTimeout(resolve, mockMode === "slow" ? 500 : 90));
+      }
+      if (!youtubeLibrary.some((entry) => entry.id === track.id)) {
+        youtubeLibrary = [track, ...youtubeLibrary];
+      }
+      items.push({
+        appleMusicId: requested.appleMusicId,
         videoId: requested.videoId,
         ok: true,
         track,

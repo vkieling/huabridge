@@ -13,6 +13,10 @@
 import { commands, events } from "../bindings";
 import type {
   AccountStatus,
+  AppleMusicDownloadRequest,
+  AppleMusicDownloadResult,
+  AppleMusicResolveProgress,
+  AppleMusicResolveResult,
   AreaId,
   AreaProgress,
   AreaSyncStatus,
@@ -520,6 +524,38 @@ export const tauriSource: DataSource = {
     const stop = subscribe(events.youtubeDownloadProgress.listen, onProgress);
     try {
       return await call(commands.spotifyDownload(request));
+    } finally {
+      stop();
+    }
+  },
+
+  async appleMusicToolStatus(): Promise<YoutubeToolStatus> {
+    return call(commands.appleMusicToolStatus());
+  },
+
+  async appleMusicAcceptNotice(): Promise<YoutubeToolStatus> {
+    return call(commands.appleMusicAcceptNotice());
+  },
+
+  async appleMusicResolve(
+    url: string,
+    onProgress: (progress: AppleMusicResolveProgress) => void,
+  ): Promise<AppleMusicResolveResult> {
+    const stop = subscribe(events.appleMusicResolveProgress.listen, onProgress);
+    try {
+      return await call(commands.appleMusicResolve(url));
+    } finally {
+      stop();
+    }
+  },
+
+  async appleMusicDownload(
+    request: AppleMusicDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<AppleMusicDownloadResult> {
+    const stop = subscribe(events.youtubeDownloadProgress.listen, onProgress);
+    try {
+      return await call(commands.appleMusicDownload(request));
     } finally {
       stop();
     }

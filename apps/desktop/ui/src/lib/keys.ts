@@ -60,6 +60,12 @@ export const keys = {
    */
   spotifyToolStatus: ["spotify", "tools"] as const,
   spotifyResolve: ["spotify", "resolve"] as const,
+  /**
+   * The Apple Music source namespace: tool state and the one resolved link. The library is the same
+   * manifest as YouTube, so it reuses `youtubeLibrary`.
+   */
+  appleMusicToolStatus: ["apple-music", "tools"] as const,
+  appleMusicResolve: ["apple-music", "resolve"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,
