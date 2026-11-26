@@ -145,9 +145,11 @@ Fit 4 because Gadgetbridge has no model-specific code for them:
   would live: `huawei-watch-fit-3`, `huawei-watch-fit-4-pro`, `huawei-watch-fit-5` and
   `huawei-watch-fit-5-pro`, all `verified: false`. On a base without the Fit 4 Pro row, the shared
   Fit 4 row answers through its `huawei watch fit 4 pro-` pattern. **Uncertainty:** an unverified
-  row may still carry `Quirks::NONE`; the client then sends `01/07` in plaintext and the virtual
-  watch, like the Fit 4, refuses it with `7F = 0x000186AA`. The support tier for these rows is the
-  registry lane's decision, not the simulator's.
+  row may still carry `Quirks::NONE`; device reads are still sealed because the profile's
+  `transactions_encrypted` is true, so `01/07` succeeds and `Quirks::NONE` only disables the
+  documented Fit 4 workarounds. A client that sent `01/07` plaintext would get the Fit 4's
+  `7F = 0x000186AA`, exactly as a plaintext-transaction model would. The support tier for these
+  rows is the registry lane's decision, not the simulator's.
 - **Writes.** No variant is verified, so `music upload`/`delete` and watchface activation/deletion
   stay disabled at every front end until a real-watch run promotes the row
   ([`devices/verification.md`](devices/verification.md)).

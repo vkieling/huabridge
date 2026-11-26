@@ -221,9 +221,8 @@ pub struct DeviceProfile {
     ///
     /// Source: `HuaweiCoordinator.isTransactionCrypted()` defaults to `true`; the coordinators that
     /// override it return `false` (see the registry rows). Gadgetbridge applies it to every
-    /// encrypted packet (`HuaweiPacket.serialize`/`attemptDecrypt`) once the secret key exists.
-    /// `Quirks::device_reads_must_be_encrypted` still forces the sealed envelope for `01/07` and
-    /// `01/08` on a model that advertises it.
+    /// encrypted packet (`HuaweiPacket.serialize`/`attemptDecrypt`) once the secret key exists, so
+    /// `01/07` and `01/08` follow the same switch as every other post-auth request.
     pub transactions_encrypted: bool,
     /// Planning rate for the music upload, in bytes per second, when a live run measured one.
     ///

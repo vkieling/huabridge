@@ -243,7 +243,7 @@ pub struct DeviceProfile {
     pub connection_time_limit: Option<Duration>,
     pub watchface_screen: Option<ScreenResolution>,
 }
-pub struct Quirks { /* 12 documented flags */ }
+pub struct Quirks { /* 11 documented flags */ }
 ```
 
 `DeviceProfile::verified()` is the compatibility helper for callers that only need the
@@ -253,7 +253,7 @@ coordinators for that line differ only in presentation, so the four non-Fit-4 ro
 `Support::Experimental` and record `QuirksSource::InheritedFrom("watch-fit-4")`; see
 [`devices/README.md`](devices/README.md), "Support tiers and the HarmonyOS Watch Fit family".
 
-`Quirks` carries the seven Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
+`Quirks` carries the six Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
 `docs/fit4-connection-flow.md` and one from `docs/data/music-upload.md`, each documented on the
 field. `Quirks::WATCH_FIT_4` is the verified combination; a registry row for an unverified model
 uses `Quirks::NONE` until a trace says otherwise. The experimental Fit rows are the deliberate
@@ -279,7 +279,6 @@ weakening an unverified model for no benefit.
 | `hichain_json_nul_terminated` | Trailing NUL bytes are stripped before JSON parsing | general: `huawei_proto::auth::hichain_classic::json_payload` | Android `org.json` ignores trailing bytes, so the effect matches |
 | `hichain_op2_result_zero_request_id` | A non-JSON result frame is matched by tag-`02` operation code | general: `ParsedResponse::correlates`, `OutboundRequest::matches` | Gadgetbridge never checks request IDs |
 | `unsolicited_pushes_share_read_batch` | A push in the reply's read batch is skipped, not fatal | general: `huawei_session::channel` request loop | Gadgetbridge routes pushes from a dedicated read thread |
-| `device_reads_must_be_encrypted` | `01/07` and `01/08` are sealed in the transaction envelope | **gated**: `huawei_session::areas::device::read_request` | Plaintext, like every other device read |
 | `sequence_data_block_needs_dictionary_id` | `2C/04` repeats tag `04 = 700013` for `sequence_data` | general: `huawei_proto::codec::file_transfer::block_request` | Same: `FileDownloadService2C.RequestBlock` adds tag `04` for `dictId > 0` and file id `0x16` |
 | `wide_workout_window_returns_error` | `17/07` `0x0001E079` splits the window and retries | general: `huawei_session::areas::workouts::{count_window, number_list}` | Same: `HuaweiWorkoutSyncManager.syncSmallerTimeslot` halves the window on a count error |
 | `dictionary_sleep_file_can_be_stale` | Both the dictionary and the `07/0D`/legacy sleep sources are kept | general: `huawei_session::areas::{files,sleep}` | Gadgetbridge reads basic sleep and the TruSleep file independently |
@@ -291,7 +290,44 @@ weakening an unverified model for no benefit.
 Plumbing rule: `huawei-proto` does not depend on `huawei-devices` (the graph has
 `huawei-devices → huawei-proto`), so proto helpers never read `Quirks`. The session passes a
 `Copy` `Quirks` value, or the boolean it needs, from `SessionCapabilities` to the consumer. The
-gated sites above read `session.capabilities().quirks`; the general sites take no flag.
+gated site above reads `session.capabilities().quirks`; the general sites take no flag.
+
+### Packet encryption (session versus Gadgetbridge)
+
+Gadgetbridge's `HuaweiPacket.isEncrypted` defaults to `true` (`devices/huawei/HuaweiPacket.java:274`)
+and a packet is sealed whenever `ParamsProvider.areTransactionsCrypted()` is set (`:295`). Only the
+packets listed as `isEncrypted = false` bypass it. That is a per-**packet** decision, not a
+per-model one: `01/07` and `01/08` are ordinary encrypted requests, and the `isEncrypted = false`
+at `DeviceConfig.java:472`/`:717` belongs to their `Response` classes, not to their requests.
+`transactions_encrypted` (the coordinator's `isTransactionCrypted()`) only switches the whole layer
+off for a model such as the MagicWatch 2.
+
+The session follows the same split. Pre-auth handshake packets are written on the framing
+`Channel`, which has no envelope; everything after authentication goes through `EncryptedChannel`
+and is sealed iff `transactions_encrypted`. `device::read_request` no longer exists: `01/07` and
+`01/08` use `EncryptedRequest` like every other read.
+
+| Commands sent | Gadgetbridge `isEncrypted` | This host |
+|---|---|---|
+| `01/01` LinkParams, `01/16` device status, `01/33` security negotiation, `01/28` HiChain, `01/13` legacy auth, `01/2c` PIN, `01/0e` bond, `01/0f` bond params | `false` (the `Request`/`Response` classes of each) | Plaintext on the framing `Channel`, before the session key exists |
+| `01/02` supported services, `01/03` supported commands, `01/37` expanded capabilities | `true` (default) | Sealed iff `transactions_encrypted` |
+| `01/07` product information, `01/08` battery | `true` (default; only the replies set `false`) | Sealed iff `transactions_encrypted` |
+| `01/31` setting related, `01/3d` wear status, `01/35` connect status | `true` (default) | Sealed iff `transactions_encrypted` |
+| `01/05` set time (CONFIGURE experiment), `01/3e`/`01/3f` main-device declaration, `01/10` phone-info reply, `01/3c` dual channel, `01/30` accept agreements, `01/12` activity type, `01/1d` DND/lift type, `01/21` default switch, `02/05`/`02/02` notification reads, `25/0d` extended music parameters (GB-init experiment) | `true` (default; none of these classes sets `false`) | Sealed iff `transactions_encrypted` |
+| `1a/05` account submission | `true` (default) | Sealed iff `transactions_encrypted` |
+| `37/01` DataSync config answer (experiment) | `true` (default) | Sealed iff `transactions_encrypted` |
+| `07/03`, `07/0a`–`07/0d` activity and sleep | `true` (`FitnessData` sets `true` explicitly) | Sealed iff `transactions_encrypted` |
+| `17/07`, `17/08`, `17/0a`, `17/0c`, `17/14`, `17/15`, `17/16` workouts | `true` (default) | Sealed iff `transactions_encrypted` |
+| `08/03`, `08/04` alarms | `true` (default) | Sealed iff `transactions_encrypted` |
+| `27/01`, `27/02`, `27/03`, `27/06` watchfaces | `true` (default) | Sealed iff `transactions_encrypted` |
+| `2a/03`, `2a/06` apps; `03/02` contacts; `25/04`, `25/05`, `25/06`, `25/08`, `25/09` music; `34/01` P2P | `true` (default; `Contacts` sets `true` explicitly) | Sealed iff `transactions_encrypted` |
+| `2c/01`, `2c/03`, `2c/04`, `2c/06` new-sync files | `true` (default), except `2c/04`: `FileDownloadService2C.RequestBlock` uses `isEncrypted = !noEncrypt` from the `2c/03` reply's tag `05` | Same: `2c/04` is sealed unless the watch's info reply sets `no_encrypt`; every other request is sealed |
+| `0a/01`–`0a/06` legacy files | `true` (default) | Sealed iff `transactions_encrypted` |
+| `28/02`, `28/03`, `28/04`, `28/06`, `28/07` music upload | `true` (default); the consult ack and chunk writes carry the consult's `no_encrypt` flag | Same: `EncryptedChannel::send(..., encrypted)` honours that flag |
+
+No other packet we send has an `isEncrypted = false` in Gadgetbridge. The 2026-11-26 audit that
+produced this table is why the Fit 4's `7F = 0x000186AA` on a plaintext `01/07` is a **Fit 4**
+reaction to a request Gadgetbridge also encrypts, not a Fit 4 deviation from it.
 
 ### Behaviour carried by the profile, not by constants
 
@@ -301,10 +337,11 @@ and verification, it carries:
 - `transactions_encrypted`. Source: `HuaweiCoordinator.isTransactionCrypted()` (default `true`; the
   coordinators that override it return `false`). `huawei_session::channel` seals post-auth payloads
   only when this is true, exactly as `HuaweiPacket.serialize`/`attemptDecrypt` honour
-  `areTransactionsCrypted`. The session key and the envelope layer still exist on a plaintext model,
-  because `Quirks::device_reads_must_be_encrypted` may force `01/07`/`01/08` into the envelope;
-  `EncryptedRequest::force_encryption` is that single exception. The channel's own watch-request
-  answers (`01/10`, `37/01`) follow the same switch.
+  `areTransactionsCrypted`; `01/07` and `01/08` follow the same switch as every other request. The
+  session key and the envelope layer still exist on a plaintext model, because a sealed push still
+  has to be opened, exactly like Gadgetbridge keeps its secret key while skipping
+  `HuaweiTLV.encrypt`. The channel's own watch-request answers (`01/10`, `37/01`) follow the same
+  switch.
 - `upload_rate_hint` (bytes per second). The verified Fit 4 records 70 KiB/s, rounded down from the
   71.0 KiB/s observed live (`docs/data/music-upload.md`); other rows keep `None`.
 - `connection_time_limit`. The Fit 4's historical ~26 s cut was the missing `1a/05` account

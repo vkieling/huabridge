@@ -233,7 +233,7 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
     assert_eq!(fit4.profile.auth_hint, AuthHint::HiChainClassic);
     assert_eq!(fit4.profile.quirks, Quirks::WATCH_FIT_4);
     assert_eq!(fit4.profile.quirks_source, QuirksSource::Observed);
-    assert_eq!(fit4.profile.quirks.enabled_count(), 12);
+    assert_eq!(fit4.profile.quirks.enabled_count(), 11);
     assert_eq!(fit4.profile.support, Support::Verified);
     assert!(fit4.profile.verified());
     assert_eq!(fit4.sdp, SdpService::Huawei);
@@ -320,10 +320,6 @@ fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_value
             "{name}"
         );
         assert_eq!(model.profile.quirks, Quirks::WATCH_FIT_4, "{name}");
-        assert!(
-            model.profile.quirks.device_reads_must_be_encrypted,
-            "{name}"
-        );
         assert!(
             model.profile.quirks.music_metadata_name_can_differ,
             "{name}"

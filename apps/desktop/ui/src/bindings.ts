@@ -1053,12 +1053,6 @@ export type DeviceModel = {
 	family?: DeviceFamily | null,
 	/**  The registry id whose quirks this row borrows; `None` means its own observations. */
 	quirksInheritedFrom?: string | null,
-	/**
-	 *  True when `01/07` and `01/08` must be sent inside the transaction envelope.
-	 *
-	 *  The Device screen's capability note uses this instead of assuming the Fit 4 quirk.
-	 */
-	deviceReadsMustBeEncrypted?: boolean,
 	/**  Whether post-authentication payloads use the transaction envelope. */
 	transactionsEncrypted: boolean,
 	/**  Measured music transfer rate, when the model has one. */

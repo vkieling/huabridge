@@ -116,8 +116,6 @@ export interface DeviceModel {
   family?: DeviceFamily | null;
   /** The model id whose quirks this row borrows; null means its own observations. */
   quirksInheritedFrom?: string | null;
-  /** True when `01/07` and `01/08` must be sent inside the transaction envelope. */
-  deviceReadsMustBeEncrypted?: boolean;
   transactionsEncrypted: boolean;
   /** Measured music transfer rate, when the model has one. */
   uploadRateBytesPerSecond: number | null;

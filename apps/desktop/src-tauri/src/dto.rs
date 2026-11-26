@@ -219,11 +219,6 @@ pub struct DeviceModel {
     #[serde(default)]
     #[specta(optional)]
     pub quirks_inherited_from: Option<String>,
-    /// True when `01/07` and `01/08` must be sent inside the transaction envelope.
-    ///
-    /// The Device screen's capability note uses this instead of assuming the Fit 4 quirk.
-    #[serde(default)]
-    pub device_reads_must_be_encrypted: bool,
     /// Whether post-authentication payloads use the transaction envelope.
     pub transactions_encrypted: bool,
     /// Measured music transfer rate, when the model has one.
@@ -255,7 +250,6 @@ impl From<&huawei_devices::DeviceProfile> for DeviceModel {
             support: Some(profile.support.into()),
             family: Some(profile.family.into()),
             quirks_inherited_from: profile.quirks_source.inherited_from().map(str::to_owned),
-            device_reads_must_be_encrypted: profile.quirks.device_reads_must_be_encrypted,
             transactions_encrypted: profile.transactions_encrypted,
             upload_rate_bytes_per_second: profile.upload_rate_hint,
             connection_time_limit_seconds: profile
@@ -1605,7 +1599,7 @@ mod tests {
         assert_eq!(fit4.support, Some(DeviceSupport::Verified));
         assert_eq!(fit4.family, Some(DeviceFamily::HarmonyFit));
         assert_eq!(fit4.quirks_inherited_from, None);
-        assert!(fit4.device_reads_must_be_encrypted);
+        assert!(fit4.transactions_encrypted);
 
         let fit3 = huawei_devices::Registry::global()
             .lookup("HUAWEI WATCH FIT 3-1A2B")
@@ -1614,13 +1608,13 @@ mod tests {
         assert_eq!(fit3.support, Some(DeviceSupport::Experimental));
         assert_eq!(fit3.family, Some(DeviceFamily::HarmonyFit));
         assert_eq!(fit3.quirks_inherited_from.as_deref(), Some("watch-fit-4"));
-        assert!(fit3.device_reads_must_be_encrypted);
+        assert!(fit3.transactions_encrypted);
         assert!(!fit3.verified);
 
         let unknown = DeviceModel::from(&huawei_devices::DeviceProfile::unverified("Mystery"));
         assert_eq!(unknown.support, Some(DeviceSupport::Unverified));
         assert_eq!(unknown.family, Some(DeviceFamily::Other));
         assert_eq!(unknown.quirks_inherited_from, None);
-        assert!(!unknown.device_reads_must_be_encrypted);
+        assert!(unknown.transactions_encrypted);
     }
 }

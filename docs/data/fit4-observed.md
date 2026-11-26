@@ -32,8 +32,11 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 ## Quirks versus Gadgetbridge
 
 1. **`01/07` and `01/08` must be encrypted.** Sent plaintext they return `7F = 0x000186AA`
-   (100010). Gadgetbridge sends them unencrypted; the Fit 4 refuses. Both are sent with the
-   transaction envelope here, and the replies are accepted either way.
+   (100010). This matches Gadgetbridge, whose `HuaweiPacket.isEncrypted` defaults to `true`: it
+   seals them like every other packet once `areTransactionsCrypted()` is set (the Fit 4's
+   coordinator returns `true`). Both are sent with the transaction envelope here, and the replies
+   are accepted either way. Not a deviation; kept as an observation because a plaintext request is
+   refused outright.
 2. **`sequence_data` block requests need the dictionary id.** `2C/04` must include `04 = 700013`
    (Gadgetbridge's `RequestBlock` does this for file id `0x16`). Without it the watch sends no
    data for the sleep dictionary. Plain `2C` files (RRI, GPS, PDR) do not include it.

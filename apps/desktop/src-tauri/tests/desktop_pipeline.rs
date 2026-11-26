@@ -824,8 +824,8 @@ async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_ses
         assert_eq!(session.authentication_mode(), 4, "{model:?}");
         session.close().await;
 
-        // The inherited `device_reads_must_be_encrypted` quirk is what makes 01/07 and 01/08
-        // answer: the simulator refuses plaintext device reads exactly like the real Fit 4.
+        // `transactions_encrypted` is what makes 01/07 and 01/08 answer: the simulator refuses
+        // plaintext device reads exactly like the real Fit 4, and Gadgetbridge seals them too.
         let report = fetch_areas(
             &mut opener,
             &[Area::Device],

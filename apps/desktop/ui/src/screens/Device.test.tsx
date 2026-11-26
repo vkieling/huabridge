@@ -429,19 +429,19 @@ describe("Device capability copy", () => {
     watchfaceScreen: null,
   };
 
-  it("uses the model's encryption quirk instead of the Fit 4 default", () => {
-    expect(deviceReadNote({ ...MODEL, deviceReadsMustBeEncrypted: true })).toBe(
-      "01/07 and 01/08 must be encrypted.",
+  it("uses the model's transaction setting instead of the Fit 4 default", () => {
+    expect(deviceReadNote({ ...MODEL, transactionsEncrypted: true })).toBe(
+      "01/07 and 01/08 are sealed in the transaction envelope.",
     );
-    expect(deviceReadNote({ ...MODEL, deviceReadsMustBeEncrypted: false })).toBe(
-      "Device reads use this model's normal transaction envelope.",
+    expect(deviceReadNote({ ...MODEL, transactionsEncrypted: false })).toBe(
+      "Device reads are sent plaintext, like this model's other transactions.",
     );
     expect(deviceReadNote(null)).toBe(
-      "Device reads use this model's normal transaction envelope.",
+      "Device reads follow the model's transaction envelope.",
     );
   });
 
-  it("says when an experimental model inherited the encryption quirk", () => {
+  it("names the inherited quirks separately from the encryption setting", () => {
     expect(
       deviceReadNote({
         ...MODEL,
@@ -451,10 +451,8 @@ describe("Device capability copy", () => {
         support: "experimental",
         family: "harmonyFit",
         quirksInheritedFrom: "watch-fit-4",
-        deviceReadsMustBeEncrypted: true,
+        transactionsEncrypted: true,
       }),
-    ).toBe(
-      "Inherited from Watch Fit 4: 01/07 and 01/08 are sent inside the transaction envelope.",
-    );
+    ).toBe("01/07 and 01/08 are sealed in the transaction envelope.");
   });
 });

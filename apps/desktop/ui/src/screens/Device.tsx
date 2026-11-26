@@ -67,16 +67,15 @@ function inheritedQuirksFrom(model: DeviceModel | null | undefined): string | nu
   return from === "watch-fit-4" ? "Watch Fit 4" : from;
 }
 
-/** The Device capability note, driven by the model's `device_reads_must_be_encrypted` quirk. */
+/** The Device capability note, driven by the model's transaction-envelope behaviour. */
 export function deviceReadNote(model: DeviceModel | null | undefined): string {
-  if (!model?.deviceReadsMustBeEncrypted) {
-    return "Device reads use this model's normal transaction envelope.";
+  if (!model) {
+    return "Device reads follow the model's transaction envelope.";
   }
-  const inherited = inheritedQuirksFrom(model);
-  if (inherited !== null) {
-    return `Inherited from ${inherited}: 01/07 and 01/08 are sent inside the transaction envelope.`;
+  if (!model.transactionsEncrypted) {
+    return "Device reads are sent plaintext, like this model's other transactions.";
   }
-  return "01/07 and 01/08 must be encrypted.";
+  return "01/07 and 01/08 are sealed in the transaction envelope.";
 }
 
 /** The sessions the panel shows: the newest five, or every read session after "Show all". */

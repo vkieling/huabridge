@@ -219,7 +219,7 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
         serde_json::Value::Null
     );
     assert_eq!(value["model"]["transport"], "classic");
-    assert_eq!(value["model"]["quirkCount"], 12);
+    assert_eq!(value["model"]["quirkCount"], 11);
     assert_eq!(value["model"]["expectedSdp"], "huawei");
     assert_eq!(value["credentialState"], "verified");
     assert_eq!(value["sdp"]["queried"], true);
@@ -409,9 +409,10 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
             value["model"]["quirksInheritedFrom"], "watch-fit-4",
             "{model}"
         );
-        // The experimental rows carry the inherited Fit 4 set, including the encrypted device
-        // reads the simulator (like the real watch) refuses in plaintext.
-        assert_eq!(value["model"]["quirkCount"], 12, "{model}");
+        // The experimental rows carry the inherited Fit 4 set; device reads are sealed because
+        // `transactions_encrypted` is true, which is also what makes the simulator (like the real
+        // watch) answer them instead of returning 0x000186AA.
+        assert_eq!(value["model"]["quirkCount"], 11, "{model}");
         assert_eq!(value["model"]["transport"], "classic", "{model}");
         assert_eq!(value["session"]["status"], "ok", "{model}");
         assert_eq!(value["session"]["authenticationPath"], "hiChain", "{model}");
@@ -433,8 +434,9 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
         );
     }
 
-    // Every experimental row inherits `device_reads_must_be_encrypted`, so a plain `fetch device`
-    // (01/07 and 01/08) must succeed against each simulator variant that refuses plaintext reads.
+    // Every experimental row keeps `transactions_encrypted: true`, so a plain `fetch device`
+    // (01/07 and 01/08) is sealed and must succeed against each simulator variant that refuses
+    // plaintext reads.
     for (model, product_model) in [
         ("fit3", "Watch Fit 3 SIM"),
         ("fit4pro", "Watch Fit 4 Pro SIM"),

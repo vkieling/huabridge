@@ -389,3 +389,58 @@ async fn every_fit_family_variant_keeps_the_fit4_quirk_set() {
         handle.served_commands()
     );
 }
+
+/// An unverified row with no quirks still seals `01/07`/`01/08`.
+///
+/// Gadgetbridge's `HuaweiPacket.isEncrypted` defaults to `true` and the packet is sealed whenever
+/// `areTransactionsCrypted()` is set; only the profile's `transactions_encrypted` decides. The Fit
+/// 4 simulator, like the real watch, refuses a plaintext device read with `7F = 0x000186AA`, so a
+/// `Quirks::NONE` profile that relied on the removed quirk would fail here.
+#[tokio::test]
+async fn an_unverified_encrypted_profile_reads_device_info_without_fit4_quirks() {
+    let profile = DeviceProfile::unverified("HUAWEI WATCH FIT 4-0BAD");
+    assert_eq!(profile.quirks, Quirks::NONE);
+    assert!(profile.transactions_encrypted);
+    assert!(!profile.verified());
+
+    let config = SimConfig::for_scenario(huawei_sim::Scenario::Default)
+        .with_model(SimModel::WatchFit4)
+        .with_intent(Intent::Fetch(Area::Device));
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+    let mut session = connect_with(
+        transport,
+        &profile,
+        &store_with_verified(),
+        &account(),
+        ConnectOptions::new(SessionIntent::Fetch(Area::Device), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_secs(5)),
+    )
+    .await
+    .expect("the unverified encrypted profile connects");
+
+    assert!(session.channel().transactions_encrypted());
+    assert!(watch.is_encrypted());
+    let device = huawei_session::areas::device::read(&mut session)
+        .await
+        .expect("device area");
+    let info = device
+        .product_information
+        .expect("01/07 product information");
+    assert_eq!(
+        info.product_model.as_deref(),
+        Some(SimModel::WatchFit4.product_model())
+    );
+    assert!(device.product_information_error.is_none());
+    assert!(device.battery.is_some());
+    assert!(device.battery_error.is_none());
+    for command in [0x07, 0x08] {
+        assert!(
+            watch.served_commands().contains(&(0x01, command)),
+            "01/{command:02x} must reach the watch: {:?}",
+            watch.served_commands()
+        );
+    }
+    assert!(watch.violations().is_empty(), "{:?}", watch.violations());
+    session.close().await;
+}

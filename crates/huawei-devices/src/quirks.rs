@@ -25,9 +25,6 @@ pub struct Quirks {
     pub unsolicited_pushes_share_read_batch: bool,
 
     // --- docs/data/fit4-observed.md ---------------------------------------------------------
-    /// `01/07` (product info) and `01/08` (battery) are refused with `7F = 0x000186AA` unless
-    /// sent inside the transaction envelope; Gadgetbridge sends them unencrypted.
-    pub device_reads_must_be_encrypted: bool,
     /// `2C/04` block requests for `sequence_data` must repeat dictionary id `700013` in tag
     /// `04`; without it the watch sends no data.
     pub sequence_data_block_needs_dictionary_id: bool,
@@ -61,7 +58,6 @@ impl Quirks {
         hichain_json_nul_terminated: false,
         hichain_op2_result_zero_request_id: false,
         unsolicited_pushes_share_read_batch: false,
-        device_reads_must_be_encrypted: false,
         sequence_data_block_needs_dictionary_id: false,
         wide_workout_window_returns_error: false,
         dictionary_sleep_file_can_be_stale: false,
@@ -77,7 +73,6 @@ impl Quirks {
         hichain_json_nul_terminated: true,
         hichain_op2_result_zero_request_id: true,
         unsolicited_pushes_share_read_batch: true,
-        device_reads_must_be_encrypted: true,
         sequence_data_block_needs_dictionary_id: true,
         wide_workout_window_returns_error: true,
         dictionary_sleep_file_can_be_stale: true,
@@ -94,7 +89,6 @@ impl Quirks {
             self.hichain_json_nul_terminated,
             self.hichain_op2_result_zero_request_id,
             self.unsolicited_pushes_share_read_batch,
-            self.device_reads_must_be_encrypted,
             self.sequence_data_block_needs_dictionary_id,
             self.wide_workout_window_returns_error,
             self.dictionary_sleep_file_can_be_stale,
@@ -116,9 +110,9 @@ mod tests {
     #[test]
     fn fit4_enables_every_documented_quirk() {
         assert_eq!(Quirks::NONE.enabled_count(), 0);
-        // Seven quirks from docs/data/fit4-observed.md, four from
+        // Six quirks from docs/data/fit4-observed.md, four from
         // docs/fit4-connection-flow.md and one from docs/data/music-upload.md.
-        assert_eq!(Quirks::WATCH_FIT_4.enabled_count(), 12);
+        assert_eq!(Quirks::WATCH_FIT_4.enabled_count(), 11);
     }
 
     #[test]
@@ -128,7 +122,6 @@ mod tests {
         assert!(fit4.hichain_json_nul_terminated);
         assert!(fit4.hichain_op2_result_zero_request_id);
         assert!(fit4.unsolicited_pushes_share_read_batch);
-        assert!(fit4.device_reads_must_be_encrypted);
         assert!(fit4.sequence_data_block_needs_dictionary_id);
         assert!(fit4.wide_workout_window_returns_error);
         assert!(fit4.dictionary_sleep_file_can_be_stale);

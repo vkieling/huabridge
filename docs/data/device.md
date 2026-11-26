@@ -50,10 +50,13 @@ user-approved 2026-11-23)"). The payload builders are `huawei_proto::codec::devi
 `DeviceConfig.ReverseCapabilities.Request` and `DeviceConfig.SetUpDeviceStatusRequest`
 (`SetUpDeviceStatusRequest.java` hardcodes relationship `1`).
 
-Gadgetbridge sends ProductInfo and Battery **unencrypted** (`DeviceConfig.java` sets
-`isEncrypted = false`). The Fit 4 refuses that with `7F = 0x000186AA` (100010); both requests are
-sent with the transaction envelope here, and replies are decrypted whenever they carry the `7C`
-marker (Gadgetbridge's `attemptDecrypt` behaviour).
+Gadgetbridge sends ProductInfo and Battery **encrypted** like every other packet:
+`HuaweiPacket.isEncrypted` defaults to `true` and the request is sealed when
+`ParamsProvider.areTransactionsCrypted()` is set. The `isEncrypted = false` at
+`DeviceConfig.java:472`/`:717` belongs to the two `Response` classes, not to the requests. The Fit 4
+refuses a plaintext request with `7F = 0x000186AA` (100010); both are sent with the transaction
+envelope here whenever the profile's `transactions_encrypted` is true, and replies are decrypted
+whenever they carry the `7C` marker (Gadgetbridge's `attemptDecrypt` behaviour).
 
 The battery push `01/27` (same layout, watch-initiated) is not requested by `fetch`; the reply to
 `01/08` is used instead.

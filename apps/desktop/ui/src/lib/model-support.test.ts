@@ -15,7 +15,6 @@ const FIT4: DeviceModel = {
   support: "verified",
   family: "harmonyFit",
   quirksInheritedFrom: null,
-  deviceReadsMustBeEncrypted: true,
   transactionsEncrypted: true,
   uploadRateBytesPerSecond: 70 * 1024,
   connectionTimeLimitSeconds: null,
@@ -40,7 +39,6 @@ const UNVERIFIED: DeviceModel = {
   support: "unverified",
   family: "other",
   quirksInheritedFrom: null,
-  deviceReadsMustBeEncrypted: false,
   transactionsEncrypted: false,
   uploadRateBytesPerSecond: null,
 };
