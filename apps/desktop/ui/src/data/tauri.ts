@@ -542,6 +542,10 @@ export const tauriSource: DataSource = {
     }
   },
 
+  async spotifyCancelResolve(): Promise<void> {
+    await call(commands.spotifyCancelResolve());
+  },
+
   async spotifyDownload(
     request: SpotifyDownloadRequest,
     onProgress: (progress: YoutubeDownloadProgress) => void,

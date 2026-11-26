@@ -494,15 +494,30 @@ export const commands = {
 	 *  id. While spotDL reads the list, `spotify-resolve-progress` carries its phase and the matched /
 	 *  total song counts; the parser drops every song name, artist and URL. Each match is then probed
 	 *  with `yt-dlp -J` for its YouTube title and duration so the panel can show a duration mismatch.
-	 *  Demo mode answers from the synthetic fixture and starts no process.
+	 *  Only one link resolves at a time; `spotify_cancel_resolve` kills the running spotDL process
+	 *  group and the resolve returns [`CommandError::SpotifyCancelled`]. Demo mode answers from the
+	 *  synthetic fixture and starts no process.
 	 *
 	 *  # Errors
 	 *
 	 *  [`CommandError::SpotifyInvalidUrl`] for a refused link, [`CommandError::SpotifyNoticeRequired`]
 	 *  before the notice, [`CommandError::SpotifyToolMissing`] when `spotdl`, `yt-dlp` or `ffmpeg` is
-	 *  missing, and [`CommandError::Spotify`] for a process or parse failure.
+	 *  missing, [`CommandError::Spotify`] for a process or parse failure, and
+	 *  [`CommandError::SpotifyCancelled`] when the user stopped the read.
 	 */
 	spotifyResolve: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<SpotifyResolveResult>("spotify_resolve", { url }, options),
+	/**
+	 *  Asks the running Spotify read to stop.
+	 *
+	 *  It sets the resolve's cancellation flag and kills the spotDL child's process group, so spotDL's
+	 *  own children stop with it. Its temporary save file and private environment are removed by the
+	 *  resolver's guards. A read that already finished is a no-op.
+	 *
+	 *  # Errors
+	 *
+	 *  Never.
+	 */
+	spotifyCancelResolve: (options?: InvokeOptions) => __TAURI_INVOKE<null>("spotify_cancel_resolve", undefined, options),
 	/**
 	 *  Downloads the checked Spotify rows through the existing YouTube runner.
 	 *
@@ -920,6 +935,8 @@ export type CommandError =
 "SpotifyInvalidUrl" |
 /**  A Spotify network command ran before the one-time notice was accepted. */
 "SpotifyNoticeRequired" |
+/**  The user cancelled the running Spotify read through `spotify_cancel_resolve`. */
+"SpotifyCancelled" |
 /**  A Spotify command or the local library failed. */
 ({ Spotify: string }) & { Account?: never; BadDate?: never; Cache?: never; Credentials?: never; Demo?: never; ExperimentalModelConfirmationRequired?: never; Helper?: never; MusicDelete?: never; NotRead?: never; Provider?: never; ProviderAuth?: never; Session?: never; SleepNightNotFound?: never; SpotifyToolMissing?: never; Store?: never; UnknownArea?: never; Upload?: never; Watchface?: never; Youtube?: never; YoutubeToolMissing?: never } |
 /**  Deleting music from a real watch needs the explicit confirmation the dialog provides. */

@@ -403,8 +403,7 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
             ) : null}
             <span className="small muted">
               yt-dlp searches YouTube for each track; low-confidence matches are unchecked and
-              tracks without a match cannot be downloaded. Subscription downloads are DRM-protected
-              and not supported.
+              tracks without a match cannot be downloaded.
             </span>
           </div>
         </section>

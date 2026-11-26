@@ -29,6 +29,12 @@ export interface SeriesBand {
 
 const NO_BANDS: SeriesBand[] = [];
 
+/**
+ * The bands are a background cue, not a second series. Drawn at half strength over the chart
+ * surface, the `-soft` zone tints stay a quiet tint in both themes instead of colouring the plot.
+ */
+const BAND_OPACITY = 0.5;
+
 export function TimeSeriesChart({
   points,
   height = 220,
@@ -82,6 +88,7 @@ export function TimeSeriesChart({
               drawClear: (self) => {
                 const context = self.ctx;
                 context.save();
+                context.globalAlpha = BAND_OPACITY;
                 context.beginPath();
                 context.rect(self.bbox.left, self.bbox.top, self.bbox.width, self.bbox.height);
                 context.clip();

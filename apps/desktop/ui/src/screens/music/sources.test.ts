@@ -31,11 +31,12 @@ describe("music source registry", () => {
     expect(spotify.note).toContain("YouTube");
   });
 
-  it("describes Apple Music as a yt-dlp search with a DRM limit", () => {
+  it("describes Apple Music as a yt-dlp search without repeating the DRM limit", () => {
     const apple = findMusicSource("apple-music");
     expect(apple.note).toContain("yt-dlp");
     expect(apple.note).toContain("YouTube");
-    expect(apple.note).toContain("DRM-protected");
+    // The DRM sentence belongs to the panel's warning notice, not the subtitle and the link help.
+    expect(apple.note).not.toContain("DRM-protected");
   });
 
   it("covers YouTube Music links with the one YouTube entry", () => {

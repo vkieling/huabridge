@@ -86,6 +86,9 @@ pub enum CommandError {
         "Spotify network access is off. Read and accept the Spotify notice before loading a link."
     )]
     SpotifyNoticeRequired,
+    /// The user cancelled the running Spotify read through `spotify_cancel_resolve`.
+    #[error("The Spotify read was cancelled.")]
+    SpotifyCancelled,
     /// A Spotify command or the local library failed.
     #[error("{0}")]
     Spotify(String),

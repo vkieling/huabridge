@@ -292,6 +292,10 @@ describe("Pocket Casts tab lifecycle", () => {
     expect(await screen.findByText("Show Episode")).toBeTruthy();
     expect(podcastEpisodes).toHaveBeenCalledWith("pocket-casts", PODCAST_ID);
     expect(subscriptions).toHaveBeenCalledTimes(1);
+    // The episode list names the show it belongs to, like the playlist heading names its list.
+    expect(
+      screen.getByRole("heading", { name: "Example Show", level: 3 }),
+    ).toBeTruthy();
   });
 
   it("shows the show cover on the podcast row and on its episode rows", async () => {
@@ -529,10 +533,25 @@ describe("Pocket Casts playlists and archive", () => {
     expect(await screen.findByText("Episode B")).toBeTruthy();
     expect(playlistEpisodes).toHaveBeenCalledWith("pocket-casts", "playlist-manual");
     expect(playlists).toHaveBeenCalledTimes(1);
+    // The episode list is headed by the playlist it belongs to, with its kind and count.
+    expect(
+      screen.getByRole("heading", { name: "Demo commute", level: 3 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Manual")).toBeTruthy();
+    expect(screen.getByText("2 episodes")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "All playlists" }));
     expect(await screen.findByText("Demo commute")).toBeTruthy();
     expect(screen.getByText("Short unplayed episodes")).toBeTruthy();
+
+    const smartRow = screen.getByText("Short unplayed episodes").closest("li");
+    expect(smartRow).toBeTruthy();
+    fireEvent.click(within(smartRow as HTMLElement).getByRole("button", { name: "Episodes" }));
+    expect(
+      await screen.findByRole("heading", { name: "Short unplayed episodes", level: 3 }),
+    ).toBeTruthy();
+    expect(screen.getByText("Smart")).toBeTruthy();
+    expect(screen.getByText(/Download rules are ignored/)).toBeTruthy();
   });
 
   it("archives one row after the dialog and restores it with Undo", async () => {

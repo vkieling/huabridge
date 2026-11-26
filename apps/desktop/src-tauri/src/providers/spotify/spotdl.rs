@@ -78,6 +78,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use super::super::youtube::url as youtube_url;
+use super::ResolveControl;
 use super::SpotifyError;
 use super::isolation::{self, PrivateEnvironment};
 use super::tools::SpotifyTools;
@@ -199,12 +200,14 @@ pub async fn save(
     tools: &SpotifyTools,
     reference: &SpotifyRef,
     cache_root: &Path,
+    control: &ResolveControl,
     on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
 ) -> Result<SavedCollection, SpotifyError> {
     save_with(
         tools,
         reference,
         cache_root,
+        control,
         &Limits::default(),
         on_progress,
     )
@@ -215,6 +218,7 @@ async fn save_with(
     tools: &SpotifyTools,
     reference: &SpotifyRef,
     cache_root: &Path,
+    control: &ResolveControl,
     limits: &Limits,
     on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
 ) -> Result<SavedCollection, SpotifyError> {
@@ -279,7 +283,7 @@ async fn save_with(
     command.process_group(0);
 
     let started = Instant::now();
-    let output = run_capture(command, limits, on_progress)
+    let output = run_capture(command, control, limits, on_progress)
         .await
         .map_err(|failure| failure.into_error())?;
     let _ = output;
@@ -640,6 +644,7 @@ impl LineScanner {
 enum CaptureError {
     Spawn,
     Timeout,
+    Cancelled,
     TooLarge,
     Failed { stderr: Vec<u8> },
 }
@@ -654,6 +659,7 @@ impl CaptureError {
             Self::Timeout => {
                 SpotifyError::Failed("Reading the Spotify list took too long.".to_owned())
             }
+            Self::Cancelled => SpotifyError::Cancelled,
             Self::TooLarge => SpotifyError::Failed(
                 "spotDL printed more output than this app accepts.".to_owned(),
             ),
@@ -668,30 +674,43 @@ impl CaptureError {
 /// task, never from the reader tasks, and sees phases and counts only.
 async fn run_capture(
     mut command: Command,
+    control: &ResolveControl,
     limits: &Limits,
     on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
 ) -> Result<Vec<u8>, CaptureError> {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let sink = ProgressSink::new(sender);
     let mut child = command.spawn().map_err(|_| CaptureError::Spawn)?;
+    // `process_group(0)` made the child its own group leader, so its pid is the group id. A cancel
+    // that arrived between spawning and this registration kills the group as soon as it is known.
+    let cancelled_before_start = child
+        .id()
+        .is_some_and(|process_group| control.started(process_group));
     on_progress(SpotifyResolveProgress {
         stage: SpotifyResolveStage::Starting,
         completed: None,
         total: None,
     });
     let Some(stdout) = child.stdout.take() else {
+        control.finished();
         return Err(CaptureError::Spawn);
     };
     let Some(stderr) = child.stderr.take() else {
+        control.finished();
         return Err(CaptureError::Spawn);
     };
     let stdout_task = tokio::spawn(read_capped(stdout, limits.stdout_cap, sink.clone()));
     let stderr_task = tokio::spawn(read_tail(stderr, sink.clone()));
 
     let started = Instant::now();
-    let mut failure: Option<CaptureError> = None;
+    let mut failure: Option<CaptureError> =
+        cancelled_before_start.then_some(CaptureError::Cancelled);
     let mut status = None;
-    loop {
+    while failure.is_none() {
+        if control.is_cancelled() {
+            failure = Some(CaptureError::Cancelled);
+            break;
+        }
         let remaining = limits.timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             failure = Some(CaptureError::Timeout);
@@ -699,7 +718,12 @@ async fn run_capture(
         }
         match tokio::time::timeout(remaining.min(POLL_INTERVAL), child.wait()).await {
             Ok(Ok(exit)) => {
-                status = Some(exit);
+                // A killed group is also a non-zero exit; report the user's cancel, not a failure.
+                if control.is_cancelled() {
+                    failure = Some(CaptureError::Cancelled);
+                } else {
+                    status = Some(exit);
+                }
                 break;
             }
             Ok(Err(_)) => {
@@ -711,9 +735,14 @@ async fn run_capture(
         drain_progress(&mut receiver, on_progress);
     }
     if failure.is_some() {
+        // The cancel command may already have killed the group; for a timeout this is the point
+        // that stops the child and its own children together. `start_kill` covers a child that has
+        // not been registered (or a platform without process groups).
+        control.cancel();
         let _ = child.start_kill();
         let _ = tokio::time::timeout(KILL_WAIT, child.wait()).await;
     }
+    control.finished();
 
     let (stdout, overflow) = collect_capped(stdout_task).await;
     let stderr = collect_tail(stderr_task).await;
@@ -1007,6 +1036,7 @@ mod tests {
             &stub().tools(),
             &reference(DEMO_PLAYLIST),
             &cache,
+            &ResolveControl::new(),
             &Limits {
                 timeout: Duration::from_secs(5),
                 stdout_cap: 1024 * 1024,
@@ -1127,6 +1157,7 @@ mod tests {
             &stub().tools(),
             &reference(DEMO_PLAYLIST),
             &cache,
+            &ResolveControl::new(),
             &Limits {
                 timeout: Duration::from_secs(5),
                 stdout_cap: 1024 * 1024,
@@ -1171,6 +1202,7 @@ mod tests {
             &stub().tools(),
             &reference("slow000000000000000000"),
             &cache,
+            &ResolveControl::new(),
             &Limits {
                 timeout: Duration::from_millis(100),
                 stdout_cap: 1024,
@@ -1185,7 +1217,82 @@ mod tests {
             .filter_map(Result::ok)
             .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "spotdl"))
             .count();
-        assert_eq!(leftovers, 0);
+        assert_eq!(leftovers, 0, "the timed-out run's save file is removed");
+    }
+
+    #[tokio::test]
+    async fn cancelling_kills_the_spotdl_group_and_removes_its_files() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let cache = root.path().join("spotify-cache");
+        std::fs::create_dir_all(&cache).expect("cache");
+        let control = ResolveControl::new();
+        let pid_file = cache.join(".spotdl-stub-child.pid");
+        let limits = Limits {
+            timeout: Duration::from_secs(30),
+            stdout_cap: 1024 * 1024,
+        };
+
+        let tools = stub().tools();
+        let source = reference("cancelgrp0000000000000");
+        let mut on_progress = |_| {};
+        let save = save_with(&tools, &source, &cache, &control, &limits, &mut on_progress);
+        // Cancel only after the stub has started its own child, so the group has something to kill.
+        let cancel = async {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !pid_file.exists() && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(pid_file.exists(), "the stub child did not start");
+            control.cancel();
+        };
+        let (result, ()) = tokio::join!(save, cancel);
+        let error = result.expect_err("cancellation stops the read");
+        assert!(matches!(error, SpotifyError::Cancelled), "{error}");
+
+        // The stub wrote its background child's pid. A process group kill takes that child down too,
+        // not only the shell spotDL was started as.
+        let child_pid: u32 = std::fs::read_to_string(&pid_file)
+            .expect("the stub child pid")
+            .trim()
+            .parse()
+            .expect("a pid");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let alive = std::process::Command::new("/bin/kill")
+                .args(["-0", &child_pid.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success());
+            if !alive {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "spotDL's child {child_pid} survived the group kill"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // The save file and the private HOME/XDG tree are gone on the cancelled path too.
+        let entries: Vec<_> = std::fs::read_dir(&cache)
+            .expect("cache")
+            .filter_map(Result::ok)
+            .collect();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "spotdl")),
+            "the cancelled run left a save file"
+        );
+        assert!(
+            !entries.iter().any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("spotdl-env-")),
+            "the cancelled run left its private environment"
+        );
     }
 
     #[test]

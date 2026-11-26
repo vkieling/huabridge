@@ -37,6 +37,8 @@ pub use types::{
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::task::JoinSet;
@@ -79,6 +81,9 @@ pub enum SpotifyError {
     /// A process, a parse or a download failed.
     #[error("{0}")]
     Failed(String),
+    /// The user cancelled the read through `spotify_cancel_resolve`.
+    #[error("The Spotify read was cancelled.")]
+    Cancelled,
 }
 
 impl From<SpotifyError> for CommandError {
@@ -87,12 +92,170 @@ impl From<SpotifyError> for CommandError {
             SpotifyError::ToolMissing(message) => Self::SpotifyToolMissing(message),
             SpotifyError::NoticeRequired => Self::SpotifyNoticeRequired,
             SpotifyError::InvalidUrl => Self::SpotifyInvalidUrl,
+            SpotifyError::Cancelled => Self::SpotifyCancelled,
             SpotifyError::Library(message) | SpotifyError::Failed(message) => {
                 Self::Spotify(message)
             }
         }
     }
 }
+
+/// The process-wide "one resolve at a time" slot and a handle to the running spotDL child.
+///
+/// A resolve claims the slot for its whole run, so a second link cannot start a second process
+/// tree. `spotify_cancel_resolve` sets the flag and kills the child's process group; spotDL's own
+/// children (its `yt-dlp` searches) receive the same signal.
+#[derive(Debug, Default)]
+pub struct SpotifyResolves {
+    running: Mutex<Option<ResolveControl>>,
+}
+
+/// One resolve's cancellation flag and, once spotDL has spawned, its process-group id.
+///
+/// It is cloned only so the cancel command can reach the running run; every operation is
+/// idempotent, and a group id is cleared as soon as the child has been reaped.
+#[derive(Debug, Clone, Default)]
+pub struct ResolveControl {
+    inner: Arc<ResolveControlInner>,
+}
+
+#[derive(Debug, Default)]
+struct ResolveControlInner {
+    cancelled: AtomicBool,
+    process_group: Mutex<Option<u32>>,
+}
+
+impl SpotifyResolves {
+    /// A free slot.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Claims the slot for one resolve.
+    ///
+    /// # Errors
+    ///
+    /// [`SpotifyError::Failed`] when another resolve already owns the slot.
+    pub fn begin(&self) -> Result<ResolveGuard<'_>, SpotifyError> {
+        let mut running = self.running.lock().map_err(|_| {
+            SpotifyError::Failed(
+                "The Spotify resolver is unavailable until the app restarts.".to_owned(),
+            )
+        })?;
+        if running.is_some() {
+            return Err(SpotifyError::Failed(
+                "A Spotify link is already loading. Wait for it to finish or cancel it.".to_owned(),
+            ));
+        }
+        let control = ResolveControl::new();
+        *running = Some(control.clone());
+        Ok(ResolveGuard {
+            owner: self,
+            control,
+        })
+    }
+
+    /// Asks the running resolve to stop, killing its process group when a child is running.
+    pub fn cancel(&self) {
+        let control = self.running.lock().ok().and_then(|running| running.clone());
+        if let Some(control) = control {
+            control.cancel();
+        }
+    }
+}
+
+/// One resolve's ownership of the slot; dropping it frees the slot for the next link.
+#[derive(Debug)]
+pub struct ResolveGuard<'a> {
+    owner: &'a SpotifyResolves,
+    control: ResolveControl,
+}
+
+impl ResolveGuard<'_> {
+    /// The flag and process group shared with `spotdl::save` and the cancel command.
+    #[must_use]
+    pub fn control(&self) -> &ResolveControl {
+        &self.control
+    }
+}
+
+impl Drop for ResolveGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.owner.running.lock() {
+            *running = None;
+        }
+    }
+}
+
+impl ResolveControl {
+    /// A live control that nothing has registered a child with yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asks the read to stop and kills the child's process group; safe to call twice.
+    pub fn cancel(&self) {
+        self.inner.cancelled.store(true, Ordering::SeqCst);
+        self.kill_group();
+    }
+
+    /// Whether cancellation was requested.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Records the spawned child's process-group id. Returns true when cancellation arrived first,
+    /// in which case the group is killed here so the caller can return at once.
+    pub fn started(&self, process_group: u32) -> bool {
+        if let Ok(mut slot) = self.inner.process_group.lock() {
+            *slot = Some(process_group);
+        }
+        if self.is_cancelled() {
+            self.kill_group();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Forgets the process group after the child has been reaped.
+    pub fn finished(&self) {
+        if let Ok(mut slot) = self.inner.process_group.lock() {
+            *slot = None;
+        }
+    }
+
+    fn kill_group(&self) {
+        let process_group = self.inner.process_group.lock().ok().and_then(|slot| *slot);
+        if let Some(process_group) = process_group {
+            kill_process_group(process_group);
+        }
+    }
+}
+
+/// Sends `SIGKILL` to a whole process group, so spotDL's own children stop too.
+///
+/// The group is created by `process_group(0)` on the spawn, making the child its own group leader.
+/// `/bin/kill` is invoked with an argument vector (never a shell); a group that already exited makes
+/// it fail harmlessly.
+#[cfg(unix)]
+fn kill_process_group(process_group: u32) {
+    if process_group == 0 {
+        return;
+    }
+    let _ = std::process::Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{process_group}")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_process_group: u32) {}
 
 /// The live service behind the four Spotify commands.
 #[derive(Debug, Clone)]
@@ -159,14 +322,19 @@ impl Spotify {
     /// # Errors
     ///
     /// [`SpotifyError::InvalidUrl`] for a refused link, [`SpotifyError::NoticeRequired`] before the
-    /// notice, [`SpotifyError::ToolMissing`] when a tool is missing, and [`SpotifyError::Failed`] for
-    /// a process, parse or no-songs failure.
+    /// notice, [`SpotifyError::ToolMissing`] when a tool is missing, [`SpotifyError::Cancelled`] when
+    /// the user stopped the read, and [`SpotifyError::Failed`] for a process, parse or no-songs
+    /// failure.
     pub async fn resolve(
         &self,
         input: &str,
+        control: &ResolveControl,
         on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
     ) -> Result<SpotifyResolveResult, SpotifyError> {
         let reference = url::parse_spotify_url(input)?;
+        if control.is_cancelled() {
+            return Err(SpotifyError::Cancelled);
+        }
         if self.demo {
             let mut result = demo::resolve();
             self.annotate_in_library(&mut result);
@@ -176,8 +344,11 @@ impl Spotify {
         let tools = tools::detect();
         require_tools(&tools, true)?;
         let mut result = self
-            .resolve_with_tools(&reference, &tools, on_progress)
+            .resolve_with_tools(&reference, &tools, control, on_progress)
             .await?;
+        if control.is_cancelled() {
+            return Err(SpotifyError::Cancelled);
+        }
         self.annotate_in_library(&mut result);
         Ok(result)
     }
@@ -186,15 +357,23 @@ impl Spotify {
         &self,
         reference: &url::SpotifyRef,
         tools: &SpotifyTools,
+        control: &ResolveControl,
         on_progress: &mut (dyn FnMut(SpotifyResolveProgress) + Send),
     ) -> Result<SpotifyResolveResult, SpotifyError> {
-        let collection = spotdl::save(tools, reference, &self.cache_root, on_progress).await?;
+        let collection =
+            spotdl::save(tools, reference, &self.cache_root, control, on_progress).await?;
+        if control.is_cancelled() {
+            return Err(SpotifyError::Cancelled);
+        }
         if collection.songs.is_empty() {
             return Err(SpotifyError::Failed(
                 "Spotify returned no songs for that link.".to_owned(),
             ));
         }
         let probes = probe_matches(tools, &self.cache_root, &collection.songs).await;
+        if control.is_cancelled() {
+            return Err(SpotifyError::Cancelled);
+        }
         let mut items = Vec::with_capacity(collection.songs.len());
         let mut unmatched_count = 0_u32;
         for song in &collection.songs {
@@ -753,6 +932,36 @@ mod unit_tests {
             CommandError::from(SpotifyError::Failed("The tool exited.".to_owned())).to_string(),
             "The tool exited."
         );
+        assert_eq!(
+            CommandError::from(SpotifyError::Cancelled).to_string(),
+            "The Spotify read was cancelled."
+        );
+    }
+
+    #[test]
+    fn one_resolve_owns_the_slot_until_its_guard_is_dropped() {
+        let resolves = SpotifyResolves::new();
+        let guard = resolves.begin().expect("the first resolve");
+        assert!(resolves.begin().is_err(), "a second resolve is refused");
+        drop(guard);
+        assert!(resolves.begin().is_ok(), "the slot is free again");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_demo_resolve_returns_the_distinct_cancelled_error() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let spotify = service(root.path(), true);
+        let control = ResolveControl::new();
+        control.cancel();
+        let error = spotify
+            .resolve(
+                "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+                &control,
+                &mut |_| {},
+            )
+            .await
+            .expect_err("cancelled before demo work");
+        assert!(matches!(error, SpotifyError::Cancelled), "{error}");
     }
 
     #[test]
@@ -785,6 +994,7 @@ mod unit_tests {
         let result = spotify
             .resolve(
                 "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+                &ResolveControl::new(),
                 &mut |_| {},
             )
             .await
@@ -813,6 +1023,7 @@ mod unit_tests {
         let again = spotify
             .resolve(
                 "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+                &ResolveControl::new(),
                 &mut |_| {},
             )
             .await
@@ -893,7 +1104,12 @@ mod unit_tests {
         std::fs::create_dir_all(&cache).expect("cache");
         std::fs::write(cache.join(".spotdl-stub-record"), b"").expect("marker");
         let result = spotify
-            .resolve_with_tools(&reference(), &stub_tools(), &mut |_| {})
+            .resolve_with_tools(
+                &reference(),
+                &stub_tools(),
+                &ResolveControl::new(),
+                &mut |_| {},
+            )
             .await
             .expect("the stub resolve");
 

@@ -64,9 +64,11 @@ Out of scope, deliberately:
    - *ffmpeg was not found. Install it with `brew install ffmpeg`, then check again.*
    "Check again" re-reads discovery; nothing is installed for the user.
 4. **Paste a link.** The user pastes a URL and presses Load. `spotify_resolve` validates it, then
-   runs spotDL (and the `yt-dlp` metadata probes). A refusal says *Paste a public Spotify playlist,
-   album or track link.* and starts no process. Short links and user-library links have their own
-   sentence (see [Link validation](#link-validation)).
+   runs spotDL (and the `yt-dlp` metadata probes). While it reads, a Cancel button sits beside the
+   progress; it calls `spotify_cancel_resolve` and the panel returns to idle with a quiet *Cancelled*
+   note. A refusal says *Paste a public Spotify playlist, album or track link.* and starts no
+   process. Short links and user-library links have their own sentence (see
+   [Link validation](#link-validation)).
 5. **Pick songs.** Each row shows Spotify's title, artists, duration and album beside the matched
    YouTube title and duration. A duration mismatch or no match gets a warning badge. Rows with a
    warning are **not checked by default**; a no-match row cannot be checked at all. "Select all
@@ -218,11 +220,14 @@ Timeouts and process control:
 
 - `spotdl save`: 10 min wall clock, 2 MiB stdout cap, 8 KiB stderr tail;
 - the save file is read with an 8 MiB cap and deleted on success, failure, timeout and panic;
-- the child is started in its own process group; a timeout kills the leader and waits for it. The
-  workspace has no `libc` and forbids unsafe code, so the group itself is not `killpg`-ed; this is
-  the same documented limitation as the YouTube runner;
-- resolve has no cancel button; a running resolve finishes or times out, and a later resolve
-  replaces the list.
+- the child is started in its own process group; a timeout or a cancel kills the whole group with
+  the system `kill` (an argument vector, never a shell) and waits for the leader. The workspace has
+  no `libc` and forbids unsafe code, so `killpg` is not called directly;
+- a resolve can be cancelled with `spotify_cancel_resolve`. The panel shows a Cancel button beside
+  the progress; the command sets the resolve's flag and kills spotDL's process group (its own
+  `yt-dlp` searches included). The resolve returns the distinct `SpotifyCancelled` error, and its
+  save file and private environment are removed on that path too. Only one resolve runs at a time;
+  a second link is refused until the first finishes or is cancelled.
 
 stderr is reduced to a fixed sentence by matching a short list of known failure classes. The raw
 line, URL, title and path are discarded. The trace gets counts and an elapsed time only.
@@ -298,7 +303,7 @@ The Spotify source shares `<app data>/music-library/` with YouTube (schema in
 
 ## Commands and types
 
-All four commands are registered in `specta_builder` and exported to
+All five commands are registered in `specta_builder` and exported to
 `apps/desktop/ui/src/bindings.ts` by `cargo run -p huawei-desktop --example export-bindings`.
 The DTOs live in `providers/spotify/types.rs`.
 
@@ -306,11 +311,12 @@ The DTOs live in `providers/spotify/types.rs`.
 |---|---|---|---|
 | `spotify_tool_status` | — | `SpotifyToolStatus` | no request, no process |
 | `spotify_accept_notice` | — | `SpotifyToolStatus` | stores the flag, keeps it forever |
-| `spotify_resolve` | `url: string` | `SpotifyResolveResult` | validates, requires notice + tools; emits `spotify-resolve-progress` |
+| `spotify_resolve` | `url: string` | `SpotifyResolveResult` | validates, requires notice + tools; emits `spotify-resolve-progress`; one at a time |
+| `spotify_cancel_resolve` | — | `()` | kills the running spotDL group; a finished resolve is a no-op |
 | `spotify_download` | `request: SpotifyDownloadRequest` | `SpotifyDownloadResult` | one batch across both sources; emits `youtube-download-progress` |
 
 There is no `spotify_cancel_download`: the shared runner's cancel is `youtube_cancel_download`, and
-the UI calls that. A resolve has no cancel either; it finishes or hits the 10-minute timeout.
+the UI calls that.
 
 ### Read progress
 

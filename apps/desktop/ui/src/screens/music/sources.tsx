@@ -112,7 +112,7 @@ export const MUSIC_SOURCES: MusicSource[] = [
     id: "apple-music",
     label: "Apple Music",
     status: "available",
-    note: "Paste a public playlist or album link; your own yt-dlp finds each track on YouTube and downloads it here. Subscription downloads are DRM-protected and not supported.",
+    note: "Paste a public playlist or album link; your own yt-dlp finds each track on YouTube and downloads it here.",
   },
 ];
 

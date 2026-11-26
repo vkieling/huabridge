@@ -311,9 +311,10 @@ Shown once, before any request; the accept button is the only place the flag is 
 > stored. Files stay in the library on this Mac until you send them to the watch from Transfers. You
 > can keep using Files without this.
 
-The panel repeats the short version beside the link field: *yt-dlp searches YouTube for each track;
-low-confidence matches are unchecked and tracks without a match cannot be downloaded. Subscription
-downloads are DRM-protected and not supported.*
+The link help keeps the matching caveat only: *yt-dlp searches YouTube for each track;
+low-confidence matches are unchecked and tracks without a match cannot be downloaded.* The DRM
+sentence appears once, in the warning notice above; the panel subtitle and link help do not repeat
+it.
 
 ## Privacy
 
