@@ -21,6 +21,16 @@ export interface Prefs {
 const STORAGE_KEY = "fit-reader.prefs";
 const listeners = new Set<() => void>();
 
+/** Simulator models the demo setting can persist. */
+const DEMO_MODELS = new Set([
+  "watch-fit-4",
+  "fit3",
+  "fit4pro",
+  "fit5",
+  "fit5pro",
+  "magicwatch2",
+]);
+
 const DEFAULT_PREFS: Prefs = {
   mapTiles: false,
   tileUrl: OSM_TILE_URL,
@@ -39,7 +49,9 @@ function read(): Prefs {
       mapTiles: record.mapTiles === true,
       tileUrl: typeof record.tileUrl === "string" && record.tileUrl.length > 0 ? record.tileUrl : DEFAULT_PREFS.tileUrl,
       demoModel:
-        record.demoModel === "magicwatch2" ? "magicwatch2" : DEFAULT_PREFS.demoModel,
+        typeof record.demoModel === "string" && DEMO_MODELS.has(record.demoModel)
+          ? record.demoModel
+          : DEFAULT_PREFS.demoModel,
     };
   } catch {
     return DEFAULT_PREFS;

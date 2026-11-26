@@ -88,12 +88,40 @@ describe("WatchIdentity", () => {
     expect(markup).not.toMatch(/#[0-9a-f]{3,6}\b/i);
   });
 
-  it("gives a different model the generic mark, not the Fit 4 drawing", () => {
+  it("draws the Fit 3 illustration, not the Fit 4 drawing", () => {
     const markup = render(link({ deviceName: "HUAWEI WATCH FIT 3-EXAMPLE" }));
 
     expect(markup).toContain("HUAWEI WATCH FIT 3-EXAMPLE");
+    expect(markup).toContain('data-model="watch-fit-3"');
+    expect(markup).toContain('data-illustration="watch-fit-3"');
+    expect(markup).not.toContain('data-illustration="watch-fit-4"');
+  });
+
+  it("keeps a non-Fit model on the generic mark", () => {
+    const markup = render(link({ deviceName: "HUAWEI WATCH GT 5-EXAMPLE" }));
+
     expect(markup).toContain('data-model="generic"');
     expect(markup).toContain('data-illustration="generic"');
+  });
+
+  it("falls back to the Fit family outline for an unknown Fit id", () => {
+    const markup = render(
+      link({
+        deviceName: "HUAWEI WATCH FIT 6-EXAMPLE",
+        model: {
+          id: "huawei-watch-fit-6",
+          displayName: "HUAWEI WATCH FIT 6",
+          verified: false,
+          transactionsEncrypted: true,
+          uploadRateBytesPerSecond: null,
+          connectionTimeLimitSeconds: null,
+          watchfaceScreen: null,
+        },
+      }),
+    );
+
+    expect(markup).toContain('data-model="fit-family"');
+    expect(markup).toContain('data-illustration="fit-family"');
     expect(markup).not.toContain('data-illustration="watch-fit-4"');
   });
 

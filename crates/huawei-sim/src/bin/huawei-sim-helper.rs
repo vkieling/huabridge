@@ -1,8 +1,8 @@
 //! `huawei-sim-helper`: the simulator behind the same NDJSON protocol as the macOS Bluetooth
 //! helper (`docs/helper-protocol.md`). Lane S3.
 //!
-//! In its default mode it plays a virtual Watch Fit 4 (`--model magicwatch2` selects the second
-//! model): `hello` on start, then one `result` per
+//! In its default mode it plays a virtual Watch Fit 4 (`--model` selects another model): `hello`
+//! on start, then one `result` per
 //! request with `open`, `write`, `close`, `paired_devices`, `scan`, `services` and `diagnose`
 //! answered from the simulator instead of IOBluetooth. `write` feeds the bytes to
 //! [`huawei_sim::engine::SimWatch`] and returns whatever the engine produced as `data` events,
@@ -11,7 +11,8 @@
 //! `huawei-sim-helper export --out <dir>` instead writes the conformance suites described in
 //! `docs/sim.md` (one per area, in the Phase 0b fixture format).
 //!
-//! Flags: `--model <watch-fit-4|magicwatch2>`, `--scenario <name>`, `--seed <u64>`,
+//! Flags: `--model <watch-fit-4|fit3|fit4pro|fit5|fit5pro|magicwatch2>`, `--scenario <name>`,
+//! `--seed <u64>`,
 //! `--now <epoch-seconds|RFC3339>`, `--sim-files <dir>`, `--help`.
 #![forbid(unsafe_code)]
 // The helper writes NDJSON to stdout by contract; the workspace denies the print lints.
@@ -129,8 +130,9 @@ fn usage() -> String {
          usage: huawei-sim-helper [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\
          \x20      huawei-sim-helper [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>] --sim-files <dir>\n\
          \x20      huawei-sim-helper export --out <dir> [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\n\
-         --model selects watch-fit-4 (default, the verified development watch) or magicwatch2\n\
-         (plaintext transactions, smaller capability set).\n\
+         --model selects watch-fit-4 (default, the verified development watch), an experimental\n\
+         Fit family variant (fit3, fit4pro, fit5, fit5pro: the Fit 4 protocol under that model's\n\
+         identity) or magicwatch2 (plaintext transactions, smaller capability set).\n\
          --sim-files serves one fetch run's raw/ files (meta.json plus raw/*.bin, or raw/ itself)\n\
          instead of the generated files. That data is private: never share or commit it.\n\n\
          scenarios:\n",

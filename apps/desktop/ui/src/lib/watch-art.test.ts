@@ -19,33 +19,59 @@ function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
 }
 
 describe("watch artwork catalog", () => {
-  it("starts with the verified Fit 4 and a generic fallback", () => {
-    expect(Object.keys(WATCH_ARTWORK)).toEqual(["watch-fit-4", "generic"]);
-    expect(WATCH_ARTWORK["watch-fit-4"].illustrated).toBe(true);
+  it("has a drawing for every Fit family model and two outlines", () => {
+    expect(Object.keys(WATCH_ARTWORK)).toEqual([
+      "watch-fit-3",
+      "watch-fit-4",
+      "watch-fit-4-pro",
+      "watch-fit-5",
+      "watch-fit-5-pro",
+      "fit-family",
+      "generic",
+    ]);
+    for (const key of [
+      "watch-fit-3",
+      "watch-fit-4",
+      "watch-fit-4-pro",
+      "watch-fit-5",
+      "watch-fit-5-pro",
+    ] as const) {
+      expect(WATCH_ARTWORK[key].illustrated).toBe(true);
+      expect(WATCH_ARTWORK[key].label).toMatch(/illustration/i);
+    }
+    expect(WATCH_ARTWORK["fit-family"].illustrated).toBe(false);
     expect(WATCH_ARTWORK.generic.illustrated).toBe(false);
-    expect(WATCH_ARTWORK["watch-fit-4"].label).toMatch(/illustration/i);
   });
 
-  it("keys the Fit 4 from every identity this build can show", () => {
+  it("keys every Fit family model from the names this build can show", () => {
     expect(watchModelKey("HUAWEI WATCH FIT 4-EXAMPLE")).toBe("watch-fit-4");
     expect(watchModelKey("HUAWEI WATCH FIT 4")).toBe("watch-fit-4");
     expect(watchModelKey("huawei watch fit 4-1A2B")).toBe("watch-fit-4");
     expect(watchModelKey("SIM Fit 4 (demo)")).toBe("watch-fit-4");
     expect(watchModelKey("Watch Fit 4 SIM")).toBe("watch-fit-4");
     expect(watchModelKey("SYA-B19")).toBe("watch-fit-4");
+
+    expect(watchModelKey("HUAWEI WATCH FIT 4 PRO-EXAMPLE")).toBe("watch-fit-4-pro");
+    expect(watchModelKey("SIM Fit 4 Pro (demo)")).toBe("watch-fit-4-pro");
+    expect(watchModelKey("HUAWEI WATCH FIT 3-EXAMPLE")).toBe("watch-fit-3");
+    expect(watchModelKey("SIM Fit 3 (demo)")).toBe("watch-fit-3");
+    expect(watchModelKey("HUAWEI WATCH FIT 5-EXAMPLE")).toBe("watch-fit-5");
+    expect(watchModelKey("HUAWEI WATCH FIT 5 PRO-EXAMPLE")).toBe("watch-fit-5-pro");
+    expect(watchModelKey("SIM Fit 5 Pro (demo)")).toBe("watch-fit-5-pro");
   });
 
-  it("keeps every other model on the generic mark", () => {
-    expect(watchModelKey("HUAWEI WATCH FIT 4 PRO-EXAMPLE")).toBe("generic");
-    expect(watchModelKey("HUAWEI WATCH FIT 3-EXAMPLE")).toBe("generic");
+  it("keeps an unknown Fit on the family outline and everything else generic", () => {
+    expect(watchModelKey("HUAWEI WATCH FIT 6-EXAMPLE")).toBe("fit-family");
     expect(watchModelKey("HUAWEI WATCH GT 5-EXAMPLE")).toBe("generic");
     expect(watchModelKey("Huawei watch")).toBe("generic");
     expect(watchModelKey(undefined, null, "")).toBe("generic");
   });
 
-  it("does not give an unknown watch Fit 4 artwork", () => {
+  it("does not give an unknown watch another model's artwork", () => {
     expect(watchArtwork(link({ deviceName: "AA:BB:CC:xx:xx:xx" })).key).toBe("generic");
-    expect(watchArtwork(link({ deviceName: "HUAWEI WATCH FIT 3-EXAMPLE" })).key).toBe("generic");
+    expect(watchArtwork(link({ deviceName: "HUAWEI WATCH FIT 3-EXAMPLE" })).key).toBe(
+      "watch-fit-3",
+    );
     expect(watchArtwork(link()).key).toBe("watch-fit-4");
     expect(watchArtwork(null).key).toBe("generic");
   });
@@ -62,7 +88,25 @@ describe("watch artwork catalog", () => {
     };
     // A generic-looking name still gets the drawing when the resolved model says Fit 4.
     expect(watchArtwork(link({ deviceName: "My watch", model })).key).toBe("watch-fit-4");
-    // An unverified model never inherits the Fit 4 drawing.
+    // The experimental ids are keyed directly, even though their rows are unverified.
+    expect(
+      watchArtwork(
+        link({
+          deviceName: "HUAWEI WATCH FIT 5 Pro-ABC",
+          model: { ...model, id: "huawei-watch-fit-5-pro", verified: false },
+        }),
+      ).key,
+    ).toBe("watch-fit-5-pro");
+    // A Fit family id without its own drawing falls back to the family outline.
+    expect(
+      watchArtwork(
+        link({
+          deviceName: "HUAWEI WATCH FIT 6-ABC",
+          model: { ...model, id: "huawei-watch-fit-6", verified: false },
+        }),
+      ).key,
+    ).toBe("fit-family");
+    // An unverified model outside the family never inherits a Fit drawing.
     expect(
       watchArtwork(
         link({

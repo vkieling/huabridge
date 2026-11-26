@@ -444,7 +444,8 @@ button {
   overflow: visible;
 }
 
-.device-row[data-model="watch-fit-4"] .device-thumb {
+.device-row[data-model^="watch-fit-"] .device-thumb,
+.device-row[data-model="fit-family"] .device-thumb {
   color: var(--ink);
 }
 
@@ -1431,6 +1432,7 @@ a.kpi:hover {
 .segmented {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 3px;
   background: var(--raised);
