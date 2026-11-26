@@ -290,6 +290,20 @@ const MIGRATION_4: &str = r#"
 ALTER TABLE workouts ADD COLUMN has_trajectory_file INTEGER;
 "#;
 
+/// Fifth migration: per-workout completeness markers for the desktop's incremental sync.
+///
+/// `detail_complete` means a successful workouts area carried that workout's summary, so the reader
+/// had advanced past its summary, pace, SpO₂, section and sample stages (an ordinary per-page
+/// failure is tolerated exactly as before; a failed summary or an interrupted area leaves the row
+/// unmarked). `trajectory_complete` means its GPS file was parsed (with PDR off in the desktop
+/// path, or with no PDR error when it is on). The desktop only re-reads workouts that are not
+/// marked, so overlapping windows never re-download an old detail. Rows written before this
+/// migration default to 0 and are read once more on the next sync.
+const MIGRATION_5: &str = r#"
+ALTER TABLE workouts ADD COLUMN detail_complete INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE workouts ADD COLUMN trajectory_complete INTEGER NOT NULL DEFAULT 0;
+"#;
+
 /// Errors from opening or migrating the database.
 ///
 /// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
@@ -330,6 +344,7 @@ pub fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_2),
         M::up(MIGRATION_3),
         M::up(MIGRATION_4),
+        M::up(MIGRATION_5),
     ])
 }
 
@@ -495,7 +510,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("store.sqlite3");
         let database = Database::open(&path).expect("open empty database");
-        assert_eq!(database.schema_version().expect("version"), 4);
+        assert_eq!(database.schema_version().expect("version"), 5);
 
         let tables: Vec<String> = database
             .connection()
@@ -535,7 +550,7 @@ mod tests {
 
         // Re-opening the same file applies no migration and keeps the data.
         let reopened = Database::open(&path).expect("reopen database");
-        assert_eq!(reopened.schema_version().expect("version"), 4);
+        assert_eq!(reopened.schema_version().expect("version"), 5);
         assert_eq!(
             migrations()
                 .pending_migrations(reopened.connection())
@@ -568,7 +583,7 @@ mod tests {
         assert_eq!(database.raw_dir(), directory.path().join("raw"));
 
         let memory = Database::open_in_memory().expect("in-memory database");
-        assert_eq!(memory.schema_version().expect("version"), 4);
+        assert_eq!(memory.schema_version().expect("version"), 5);
         assert!(!memory.data_dir().as_os_str().is_empty());
     }
 
@@ -601,7 +616,7 @@ mod tests {
         }
 
         let database = Database::open(&path).expect("upgrade database");
-        assert_eq!(database.schema_version().expect("version"), 4);
+        assert_eq!(database.schema_version().expect("version"), 5);
         let stored: Option<i64> = database
             .connection()
             .query_row(

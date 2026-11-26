@@ -871,8 +871,11 @@ impl Database {
 
     /// Stores basic sleep records and their periods; returns the number of periods written.
     ///
-    /// A re-sync replaces the periods of the same record index, so a corrected night cannot keep
-    /// stale spans. Port of `HuaweiActivityReader.parseSleepContainer`
+    /// A re-sync replaces the periods inside the same span, so a corrected night cannot keep stale
+    /// spans there, but it never deletes periods outside that span. The watch's record index is
+    /// window-relative (the same index names a different night in a narrower window), so keying the
+    /// delete by index alone would erase history when the desktop re-reads only the last 36 hours.
+    /// Port of `HuaweiActivityReader.parseSleepContainer`
     /// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), shaped by
     /// `docs/data/sleep.md`.
     ///
@@ -892,10 +895,17 @@ impl Database {
                  ON CONFLICT(device_address, record_index) DO NOTHING",
                 params![device_address, record.index],
             )?;
-            transaction.execute(
-                "DELETE FROM sleep_periods WHERE device_address = ?1 AND record_index = ?2",
-                params![device_address, record.index],
-            )?;
+            if let (Some(first), Some(last)) = (
+                record.periods.iter().map(|period| period.start).min(),
+                record.periods.iter().map(|period| period.end).max(),
+            ) {
+                transaction.execute(
+                    "DELETE FROM sleep_periods
+                     WHERE device_address = ?1 AND record_index = ?2
+                       AND start_ts >= ?3 AND start_ts < ?4",
+                    params![device_address, record.index, first, last],
+                )?;
+            }
             for period in &record.periods {
                 transaction.execute(
                     "INSERT INTO sleep_periods
@@ -943,6 +953,158 @@ impl Database {
         summary
             .number
             .ok_or_else(|| RecordError::InvalidInput("workout summary has no number".to_owned()))
+    }
+
+    /// Marks one workout's detail as completely stored.
+    ///
+    /// The desktop's incremental sync only asks the watch for a workout whose detail is not marked,
+    /// so an overlapping window never re-downloads an old summary or sample series. A no-op when
+    /// the workout row does not exist (the summary read failed, so there is nothing to skip yet).
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn set_workout_detail_complete(
+        &self,
+        device_address: &str,
+        workout_number: i64,
+    ) -> Result<(), RecordError> {
+        self.connection().execute(
+            "UPDATE workouts SET detail_complete = 1
+             WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, workout_number],
+        )?;
+        Ok(())
+    }
+
+    /// Marks one workout's trajectory (GPS, and PDR when it was requested) as completely stored.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn set_workout_trajectory_complete(
+        &self,
+        device_address: &str,
+        workout_number: i64,
+    ) -> Result<(), RecordError> {
+        self.connection().execute(
+            "UPDATE workouts SET trajectory_complete = 1
+             WHERE device_address = ?1 AND workout_number = ?2",
+            params![device_address, workout_number],
+        )?;
+        Ok(())
+    }
+
+    /// Workout numbers whose detail is already stored completely.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn workout_numbers_with_detail(
+        &self,
+        device_address: &str,
+    ) -> Result<Vec<i64>, RecordError> {
+        self.connection()
+            .prepare(
+                "SELECT workout_number FROM workouts
+                 WHERE device_address = ?1 AND detail_complete = 1
+                 ORDER BY workout_number",
+            )?
+            .query_map([device_address], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()
+            .map_err(RecordError::from)
+    }
+
+    /// Workout numbers whose trajectory files are already stored completely.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn workout_numbers_with_trajectory(
+        &self,
+        device_address: &str,
+    ) -> Result<Vec<i64>, RecordError> {
+        self.connection()
+            .prepare(
+                "SELECT workout_number FROM workouts
+                 WHERE device_address = ?1 AND trajectory_complete = 1
+                 ORDER BY workout_number",
+            )?
+            .query_map([device_address], |row| row.get(0))?
+            .collect::<Result<Vec<i64>, _>>()
+            .map_err(RecordError::from)
+    }
+
+    /// The newest stored per-minute activity timestamp.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn latest_activity_timestamp(
+        &self,
+        device_address: &str,
+    ) -> Result<Option<i64>, RecordError> {
+        Ok(self.connection().query_row(
+            "SELECT MAX(ts) FROM activity_minutes WHERE device_address = ?1",
+            [device_address],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The newest stored sleep end from both the `07/0D` periods and the Files dictionary nights.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn latest_sleep_timestamp(&self, device_address: &str) -> Result<Option<i64>, RecordError> {
+        Ok(self.connection().query_row(
+            "SELECT MAX(end_ts) FROM (
+                 SELECT end_ts FROM sleep_periods WHERE device_address = ?1
+                 UNION ALL
+                 SELECT end_ts FROM truesleep_nights WHERE device_address = ?1
+             )",
+            [device_address],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The newest stored stress interval end.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn latest_stress_timestamp(
+        &self,
+        device_address: &str,
+    ) -> Result<Option<i64>, RecordError> {
+        Ok(self.connection().query_row(
+            "SELECT MAX(end_ts) FROM stress_intervals WHERE device_address = ?1",
+            [device_address],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The start of the oldest workout whose trajectory is not stored completely, if any.
+    ///
+    /// The Files area's `2C/01` init carries one window for every file, so the desktop widens that
+    /// window to include a route that is still missing instead of narrowing it past that workout.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn oldest_incomplete_trajectory_start(
+        &self,
+        device_address: &str,
+    ) -> Result<Option<i64>, RecordError> {
+        Ok(self.connection().query_row(
+            "SELECT MIN(start_ts) FROM workouts
+             WHERE device_address = ?1
+               AND has_trajectory_file = 1
+               AND trajectory_complete = 0
+               AND start_ts IS NOT NULL",
+            [device_address],
+            |row| row.get(0),
+        )?)
     }
 
     /// Stores workout samples keyed by their timestamp, merging a partial sample over the old one.
@@ -3038,6 +3200,177 @@ mod tests {
                 .iter()
                 .all(|period| period.type_code == LIGHT_SLEEP_CODE
                     || period.type_code == DEEP_SLEEP_CODE)
+        );
+    }
+
+    #[test]
+    fn overlapping_activity_windows_upsert_without_losing_minutes() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        let mut first = sample_record(base);
+        first.samples.truncate(3);
+        let mut second = sample_record(base + 120);
+        second.samples[0].steps = Some(7);
+        second.samples.push(StepSample {
+            t: base + 300,
+            steps: Some(50),
+            ..StepSample::default()
+        });
+
+        database
+            .upsert_activity(DEVICE, std::slice::from_ref(&first))
+            .expect("first window");
+        database
+            .upsert_activity(DEVICE, std::slice::from_ref(&second))
+            .expect("overlapping window");
+
+        let rows: i64 = database
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM activity_minutes WHERE ts BETWEEN ?1 AND ?2",
+                [base, base + 300],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(rows, 6, "overlapping minutes are one row each");
+        let steps: i64 = database
+            .connection()
+            .query_row(
+                "SELECT steps FROM activity_minutes WHERE ts = ?1",
+                [base + 120],
+                |row| row.get(0),
+            )
+            .expect("overlapping minute");
+        assert_eq!(
+            steps, 7,
+            "the later read updates the minute instead of appending"
+        );
+    }
+
+    #[test]
+    fn overlapping_truesleep_and_stress_windows_upsert_and_never_shrink() {
+        let (_directory, database) = database();
+        let night_start = day_start(DAY) - 8 * 3_600;
+        let first = DurableBatch {
+            truesleep: vec![TruSleepNight {
+                start: night_start,
+                end: night_start + 6 * 3_600,
+                summary: serde_json::json!({ "sleepScore": 80 }),
+                stages: Vec::new(),
+            }],
+            stress: vec![StressInterval {
+                start: night_start + 9 * 3_600,
+                end: night_start + 10 * 3_600,
+                score: 40,
+                level: Some(1),
+                algorithm: None,
+                type_code: None,
+                payload: None,
+            }],
+            ..DurableBatch::default()
+        };
+        database
+            .import_durable_batch(DEVICE, &first, 1_700_000_000, None)
+            .expect("first window");
+        // The overlap re-reads the same night and interval with fresher values; the end may be
+        // longer (a later finalisation) but never shorter.
+        let second = DurableBatch {
+            truesleep: vec![TruSleepNight {
+                start: night_start,
+                end: night_start + 7 * 3_600,
+                summary: serde_json::json!({ "sleepScore": 90 }),
+                stages: Vec::new(),
+            }],
+            stress: vec![StressInterval {
+                start: night_start + 9 * 3_600,
+                end: night_start + 10 * 3_600,
+                score: 55,
+                level: Some(2),
+                algorithm: None,
+                type_code: None,
+                payload: None,
+            }],
+            ..DurableBatch::default()
+        };
+        database
+            .import_durable_batch(DEVICE, &second, 1_700_000_600, None)
+            .expect("overlapping window");
+
+        let nights: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM truesleep_nights", [], |row| {
+                row.get(0)
+            })
+            .expect("night count");
+        assert_eq!(nights, 1, "the same night start is one row");
+        let nights = database.truesleep_nights(DEVICE).expect("nights");
+        assert_eq!(nights[0].end, night_start + 7 * 3_600);
+        assert_eq!(
+            nights[0]
+                .summary
+                .get("sleepScore")
+                .and_then(serde_json::Value::as_i64),
+            Some(90)
+        );
+        let stress: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM stress_intervals", [], |row| {
+                row.get(0)
+            })
+            .expect("stress count");
+        assert_eq!(stress, 1, "the same interval is one row");
+        let intervals = database
+            .stress_intervals(DEVICE, 0, i64::MAX)
+            .expect("intervals");
+        assert_eq!(intervals[0].score, 55);
+    }
+
+    #[test]
+    fn workout_completeness_markers_answer_the_incremental_queries() {
+        let (_directory, database) = database();
+        let summary = WorkoutSummary {
+            number: Some(7),
+            start: Some(1_700_000_000),
+            ..WorkoutSummary::default()
+        };
+        database.upsert_workout(DEVICE, &summary).expect("workout");
+        assert!(
+            database
+                .workout_numbers_with_detail(DEVICE)
+                .expect("details")
+                .is_empty()
+        );
+        assert_eq!(
+            database
+                .oldest_incomplete_trajectory_start(DEVICE)
+                .expect("oldest"),
+            None,
+            "a workout without the trajectory flag is not pending"
+        );
+
+        database
+            .set_workout_detail_complete(DEVICE, 7)
+            .expect("detail");
+        database
+            .set_workout_trajectory_complete(DEVICE, 7)
+            .expect("trajectory");
+        assert_eq!(
+            database
+                .workout_numbers_with_detail(DEVICE)
+                .expect("details"),
+            vec![7]
+        );
+        assert_eq!(
+            database
+                .workout_numbers_with_trajectory(DEVICE)
+                .expect("trajectories"),
+            vec![7]
+        );
+        assert_eq!(
+            database
+                .oldest_incomplete_trajectory_start(DEVICE)
+                .expect("oldest"),
+            None
         );
     }
 
