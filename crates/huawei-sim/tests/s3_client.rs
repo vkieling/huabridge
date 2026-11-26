@@ -238,6 +238,26 @@ impl<T: Transport> Client<T> {
         self.op2(stored_token, &link).await
     }
 
+    /// The reconnect handshake for a watch whose negotiation reply is a classic type rather than a
+    /// bind-state byte: link, device status, `01/33`, then op 2.
+    ///
+    /// The MagicWatch 2 answers tag `01 = 01` with no tag `02` (`0x0186a0`), so the Fit 4's
+    /// `reconnect` bind-state check does not apply.
+    pub async fn reconnect_classic(&mut self, stored_token: &[u8; 32]) -> Result<(), String> {
+        let link = self.link_parameters().await?;
+        self.device_status().await?;
+        let request = Message::new(
+            0x01,
+            0x33,
+            Tlv::encode(&[
+                TlvField::new(0x01, vec![0x02]),
+                TlvField::new(0x05, vec![0x44; 32]),
+            ]),
+        );
+        self.expect(&request, 0x01, 0x33).await?;
+        self.op2(stored_token, &link).await
+    }
+
     /// The resume handshake: link, device status, an unbound negotiation, then op 2.
     pub async fn resume(&mut self, pending_token: &[u8; 32]) -> Result<(), String> {
         let link = self.link_parameters().await?;

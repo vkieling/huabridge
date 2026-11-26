@@ -168,6 +168,8 @@ export interface DemoStatus {
   label: string;
   /** Directory holding the simulator's throwaway store; empty when live. */
   directory: string;
+  /** Simulator model the workspace serves (`watch-fit-4` or `magicwatch2`). */
+  model?: string;
 }
 
 /** Where the configured Huawei account id came from. */

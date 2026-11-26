@@ -79,6 +79,24 @@ pub const SIM_OTA_SIGNATURE_LENGTH: u16 = 512;
 /// Battery percentage the observed watch reported (`docs/data/fit4-observed.md`).
 pub const SIM_BATTERY_PERCENT: u8 = 93;
 
+/// Fake Bluetooth name of the virtual Honor MagicWatch 2.
+///
+/// Matches Gadgetbridge's `HO_MAGICWATCH2_NAME` prefix (`honor magicwatch 2-`, case-insensitive)
+/// with an obviously fake suffix.
+pub const MAGICWATCH2_DEVICE_NAME: &str = "HONOR MagicWatch 2-XX11";
+/// Fake `01/07` name of the virtual Honor MagicWatch 2.
+pub const MAGICWATCH2_SIM_DEVICE_NAME: &str = "SIM MagicWatch 2";
+/// Fake MagicWatch 2 product model.
+pub const MAGICWATCH2_PRODUCT_MODEL: &str = "MagicWatch 2 SIM";
+/// Fake MagicWatch 2 hardware revision.
+pub const MAGICWATCH2_HARDWARE_VERSION: &str = "SIM-HW-MW2";
+/// Fake MagicWatch 2 firmware version.
+pub const MAGICWATCH2_FIRMWARE_VERSION: &str = "SIM-9.0.0.2";
+/// Fake MagicWatch 2 serial number (`SIM` prefix plus ten digits).
+pub const MAGICWATCH2_SERIAL_NUMBER: &str = "SIM0000000002";
+/// Battery percentage the virtual MagicWatch 2 reports.
+pub const MAGICWATCH2_BATTERY_PERCENT: u8 = 71;
+
 /// `maxMET` of the 21.3 km run: `969101 × 3.5 ÷ 65536 = 51.76 ml/kg/min` (`docs/data/fit4-observed.md`).
 pub const LONG_RUN_MAX_MET: u32 = 969_101;
 
@@ -157,6 +175,57 @@ impl SimDataset {
             sleep,
             tru_sleep,
             workouts,
+        }
+    }
+
+    /// Trims the generated history to the last `days` days.
+    ///
+    /// The simulator generates the Fit 4's 30-day history once; a second model with a smaller
+    /// dataset keeps the same value ranges and wire shapes but reports a shorter window. Indices
+    /// are reassigned because `07/0B`, `07/0D` and `17/07` address records by their position.
+    pub fn trim_history(&mut self, days: u32) {
+        let now = epoch(self.generated_at.timestamp());
+        let cutoff = now.saturating_sub(days.saturating_mul(SECONDS_PER_DAY));
+
+        self.activity.records.retain(|record| record.end() > cutoff);
+        for (position, record) in self.activity.records.iter_mut().enumerate() {
+            record.index = index_of(position);
+        }
+        let day_start = now.saturating_sub(SECONDS_PER_DAY);
+        let mut totals = ActivityTotalsTruth::default();
+        let mut millicalories = 0_u64;
+        for sample in self
+            .activity
+            .records
+            .iter()
+            .flat_map(|record| record.samples.iter())
+            .filter(|sample| sample.timestamp >= day_start)
+        {
+            totals.steps = totals.steps.saturating_add(u32::from(sample.steps));
+            totals.distance_meters = totals
+                .distance_meters
+                .saturating_add(u32::from(sample.distance_meters));
+            millicalories = millicalories.saturating_add(u64::from(sample.calories_millicalories));
+        }
+        totals.calories = u16::try_from(millicalories / 1_000).unwrap_or(u16::MAX);
+        self.activity.totals = totals;
+
+        self.sleep.records.retain(|record| record.end() > cutoff);
+        for (position, record) in self.sleep.records.iter_mut().enumerate() {
+            record.index = index_of(position);
+        }
+        self.sleep.since = self
+            .sleep
+            .records
+            .first()
+            .map_or(0, SleepRecordTruth::start);
+        self.sleep.until = self.sleep.records.last().map_or(0, SleepRecordTruth::end);
+
+        self.workouts
+            .workouts
+            .retain(|workout| workout.end > cutoff);
+        for (position, workout) in self.workouts.workouts.iter_mut().enumerate() {
+            workout.number = u16::try_from(position + 1).unwrap_or(u16::MAX);
         }
     }
 

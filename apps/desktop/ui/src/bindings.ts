@@ -82,7 +82,7 @@ export const commands = {
 	 *
 	 *  [`CommandError`] when the workspace, store or a seed read fails.
 	 */
-	setDemoMode: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DemoStatus>("set_demo_mode", { enabled }, options),
+	setDemoMode: (enabled: boolean, model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<DemoStatus>("set_demo_mode", { enabled, model }, options),
 	/**
 	 *  Starts one sync of the requested areas.
 	 *
@@ -973,6 +973,8 @@ export type DemoStatus = {
 	label: string,
 	/**  Directory holding the throwaway database and credential file. */
 	directory: string,
+	/**  Simulator model the workspace serves (`watch-fit-4` or `magicwatch2`). */
+	model: string,
 };
 
 /**  Everything the device screen and watch-settings screen print. */

@@ -21,7 +21,7 @@ use huawei_store::schema::Database;
 use tokio::sync::oneshot;
 
 use crate::cache::{AreaCache, CACHE_DIRECTORY};
-use crate::demo::{DEMO_DEVICE_NAME, DEMO_MODEL, DemoWorkspace};
+use crate::demo::{DemoWorkspace, demo_device_name, demo_model, demo_profile};
 use crate::dto::{
     AreaState, CANCELLED_SYNC_NOTE, ConnectionPhase, ConnectionSnapshot, DemoStatus, DeviceModel,
     LastSyncOutcome, LastSyncStatus, PairingStatus, StartupPhase, StartupStatus, SyncRun,
@@ -32,10 +32,16 @@ use crate::opener::{Mode, SessionSetup};
 use crate::queries;
 use crate::startup::{RememberedWatch, RestoreSource, StartupState, StartupStore};
 use crate::time;
+use huawei_sim::SimModel;
 
 /// Environment variable that turns the simulator on. The app is live by default; only the exact
 /// value `1` selects demo mode.
 pub const DEMO_ENV: &str = "HUAWEI_DESKTOP_DEMO";
+/// Optional environment variable that selects the simulator model at startup.
+///
+/// The app setting (`set_demo_mode`'s `model`) is the normal way; this is for screenshots and
+/// tests that start straight in demo mode.
+pub const DEMO_MODEL_ENV: &str = "HUAWEI_DESKTOP_DEMO_MODEL";
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
 /// Pause between live area connections; the simulator does not need one.
@@ -165,6 +171,8 @@ pub struct AppState {
 struct Inner {
     mode: Mode,
     demo: Option<DemoWorkspace>,
+    /// Simulator model the demo workspace serves; Fit 4 when live.
+    demo_model: SimModel,
     database: Option<Arc<Mutex<Database>>>,
     live_credentials: Option<Arc<FileCredentialStore>>,
     device_address: String,
@@ -203,19 +211,25 @@ impl AppState {
     pub fn new() -> CommandResult<Self> {
         let demo = demo_from_env(std::env::var(DEMO_ENV).ok().as_deref());
         if demo {
-            let workspace = DemoWorkspace::open()?;
+            let model = std::env::var(DEMO_MODEL_ENV)
+                .ok()
+                .and_then(|value| SimModel::from_name(&value))
+                .unwrap_or_default();
+            let workspace = DemoWorkspace::open(model)?;
             let database = workspace.open_database()?;
             let now = time::now_iso();
+            let name = demo_device_name(model);
             Ok(Self {
                 inner: Mutex::new(Inner {
                     mode: Mode::Demo,
                     demo: Some(workspace),
+                    demo_model: model,
                     database: Some(Arc::new(Mutex::new(database))),
                     live_credentials: None,
                     device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
-                    device_name: DEMO_DEVICE_NAME.to_owned(),
+                    device_name: name.to_owned(),
                     discovered_names: HashMap::new(),
-                    connection: demo_connection(DEMO_DEVICE_NAME, &now),
+                    connection: demo_connection(name, &now),
                     pairing: PairingStatus::Paired,
                     last_sync: None,
                     trace: VecDeque::new(),
@@ -226,7 +240,7 @@ impl AppState {
                     startup: StartupState::disabled(),
                     startup_store: None,
                     selection_generation: 0,
-                    model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
+                    model: Some(DeviceModel::from(&demo_profile(model))),
                 }),
             })
         } else {
@@ -263,6 +277,7 @@ impl AppState {
             inner: Mutex::new(Inner {
                 mode: Mode::Live,
                 demo: None,
+                demo_model: SimModel::WatchFit4,
                 database,
                 live_credentials: credentials,
                 device_address: String::new(),
@@ -303,19 +318,21 @@ impl AppState {
     ///
     /// [`CommandError`] when the workspace or its database cannot be created.
     pub fn demo() -> CommandResult<Self> {
-        let workspace = DemoWorkspace::open()?;
+        let model = SimModel::WatchFit4;
+        let workspace = DemoWorkspace::open(model)?;
         let database = workspace.open_database()?;
         let now = time::now_iso();
         Ok(Self {
             inner: Mutex::new(Inner {
                 mode: Mode::Demo,
                 demo: Some(workspace),
+                demo_model: model,
                 database: Some(Arc::new(Mutex::new(database))),
                 live_credentials: None,
                 device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
-                device_name: DEMO_DEVICE_NAME.to_owned(),
+                device_name: demo_device_name(model).to_owned(),
                 discovered_names: HashMap::new(),
-                connection: demo_connection(DEMO_DEVICE_NAME, &now),
+                connection: demo_connection(demo_device_name(model), &now),
                 pairing: PairingStatus::Paired,
                 last_sync: None,
                 trace: VecDeque::new(),
@@ -326,7 +343,7 @@ impl AppState {
                 startup: StartupState::disabled(),
                 startup_store: None,
                 selection_generation: 0,
-                model: Some(DeviceModel::from(&DeviceProfile::watch_fit_4())),
+                model: Some(DeviceModel::from(&demo_profile(model))),
             }),
         })
     }
@@ -344,6 +361,7 @@ impl AppState {
             inner: Mutex::new(Inner {
                 mode: Mode::Live,
                 demo: None,
+                demo_model: SimModel::WatchFit4,
                 database: Some(Arc::new(Mutex::new(database))),
                 live_credentials: Some(Arc::new(credentials)),
                 device_address: String::new(),
@@ -405,6 +423,7 @@ impl AppState {
             directory: inner.demo.as_ref().map_or_else(String::new, |workspace| {
                 workspace.directory().to_string_lossy().into_owned()
             }),
+            model: inner.demo_model.name().to_owned(),
         }
     }
 
@@ -417,23 +436,28 @@ impl AppState {
     /// # Errors
     ///
     /// [`CommandError`] when the demo workspace or the live store cannot be opened.
-    pub fn set_demo(&self, enabled: bool) -> CommandResult<()> {
+    pub fn set_demo(&self, enabled: bool, model: SimModel) -> CommandResult<()> {
         if enabled {
-            let workspace = DemoWorkspace::open()?;
+            let workspace = DemoWorkspace::open(model)?;
             let database = Arc::new(Mutex::new(workspace.open_database()?));
+            let name = demo_device_name(model);
             let mut inner = self.lock();
             inner.mode = Mode::Demo;
             inner.demo = Some(workspace);
+            inner.demo_model = model;
             inner.database = Some(database);
             inner.live_credentials = None;
             inner.device_address = huawei_sim::transport::SIM_ADDRESS.to_owned();
-            inner.device_name = DEMO_DEVICE_NAME.to_owned();
-            inner.connection = demo_connection(DEMO_DEVICE_NAME, &time::now_iso());
+            inner.device_name = name.to_owned();
+            inner.connection = demo_connection(name, &time::now_iso());
             inner.pairing = PairingStatus::Paired;
             inner.last_sync = None;
             inner.battery = None;
             inner.charging = false;
             inner.startup = StartupState::disabled();
+            let model_facts = DeviceModel::from(&demo_profile(model));
+            inner.model = Some(model_facts.clone());
+            inner.connection.model = Some(model_facts);
             inner.selection_generation = inner.selection_generation.wrapping_add(1);
             Ok(())
         } else {
@@ -867,10 +891,11 @@ impl AppState {
         };
         let last_sync = self.cached_last_sync(address);
         let name = identity.text;
-        // Demo is the simulator's verified Fit 4; a live watch resolves through the same truthful
-        // table `profile_for` uses, so the shell can name the model and explain disabled writes.
+        // Demo resolves exactly like a live watch: the Fit 4 keeps its verified profile and every
+        // other simulator model (the MagicWatch 2) gets its own unverified registry row, so the
+        // shell can name the model and explain disabled writes.
         let profile = if demo {
-            DeviceProfile::watch_fit_4()
+            demo_profile(self.lock().demo_model)
         } else {
             self.profile_for(address, &name)
         };
@@ -1732,17 +1757,23 @@ impl AppState {
     ///
     /// [`CommandError::UnverifiedModel`] when the resolved profile is not verified.
     pub(crate) fn require_verified_model(&self) -> CommandResult<()> {
-        let (address, name, demo) = {
+        let (address, name, demo, demo_model) = {
             let inner = self.lock();
             (
                 inner.device_address.clone(),
                 inner.device_name.clone(),
                 inner.mode == Mode::Demo,
+                inner.demo_model,
             )
         };
-        // The demo watch is the simulator's verified Fit 4 by construction.
         if demo {
-            return Ok(());
+            // Demo is a real simulator model, not a blanket pass: the MagicWatch 2 row is
+            // unverified, so its writes stay refused exactly as they would live.
+            return if demo_profile(demo_model).verified {
+                Ok(())
+            } else {
+                Err(CommandError::UnverifiedModel)
+            };
         }
         if self.profile_for(&address, &name).verified {
             Ok(())
@@ -1770,7 +1801,13 @@ impl AppState {
     /// The model string the device list shows for the demo watch.
     #[must_use]
     pub fn demo_model(&self) -> &'static str {
-        DEMO_MODEL
+        demo_model(self.lock().demo_model)
+    }
+
+    /// The simulator model the demo workspace serves.
+    #[must_use]
+    pub fn demo_sim_model(&self) -> SimModel {
+        self.lock().demo_model
     }
 }
 
@@ -1955,6 +1992,7 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
 mod tests {
     use super::*;
     use crate::dto::{AreaProgress, SyncTrigger};
+    use huawei_sim::SimModel;
 
     fn run(ok: bool, states: &[AreaState]) -> SyncRun {
         SyncRun {
@@ -1986,7 +2024,7 @@ mod tests {
         ConnectionSnapshot {
             phase,
             device_id: Some(huawei_sim::transport::SIM_ADDRESS.to_owned()),
-            device_name: DEMO_DEVICE_NAME.to_owned(),
+            device_name: demo_device_name(SimModel::WatchFit4).to_owned(),
             since: since.to_owned(),
             detail: "test".to_owned(),
             battery_percent: None,
@@ -2761,6 +2799,25 @@ mod tests {
     }
 
     #[test]
+    fn a_magicwatch2_demo_watch_is_unverified_and_refuses_writes() {
+        let state = AppState::demo().expect("demo state");
+        state
+            .set_demo(true, SimModel::MagicWatch2)
+            .expect("switch demo model");
+
+        assert_eq!(state.demo_status().model, "magicwatch2");
+        assert_eq!(state.demo_model(), "MagicWatch 2 SIM");
+        let model = state
+            .connection()
+            .model
+            .expect("the connection snapshot names the model");
+        assert_eq!(model.id, "honor-magic-watch-2");
+        assert!(!model.verified);
+        assert!(!model.transactions_encrypted);
+        assert!(state.require_verified_model().is_err());
+    }
+
+    #[test]
     fn a_stale_snapshot_for_another_watch_is_ignored() {
         let state = AppState::demo().expect("demo state");
         state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4-EXAMPLE");
@@ -2811,10 +2868,12 @@ mod tests {
         let state = AppState::demo().expect("demo state");
         state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4-EXAMPLE");
 
-        state.set_demo(true).expect("stay in demo");
+        state
+            .set_demo(true, SimModel::WatchFit4)
+            .expect("stay in demo");
         let (address, name) = state.current_device();
         assert_eq!(address, huawei_sim::transport::SIM_ADDRESS);
-        assert_eq!(name, DEMO_DEVICE_NAME);
+        assert_eq!(name, demo_device_name(SimModel::WatchFit4));
         assert_ne!(name, "HUAWEI WATCH FIT 4-EXAMPLE");
     }
 }

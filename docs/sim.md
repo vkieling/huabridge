@@ -5,6 +5,11 @@ authentication peers, its area responders, a deterministic dataset and the engin
 together. It never touches Bluetooth and never reads a real credential. Everything it reports is
 synthetic, including the device name, serial number, PIN and session keys.
 
+It plays two models. `watch-fit-4` is the default and the verified development watch; `magicwatch2`
+is the Honor MagicWatch 2, whose Gadgetbridge coordinator says its post-authentication transactions
+are plaintext. The next section explains what each model changes; `SimModel` in
+`crates/huawei-sim/src/model.rs` is the single switch.
+
 Why independent: the simulator may use `huawei_proto::{crc, frame, message, tlv, crypto, policy}`
 but **not** `huawei_proto::{auth, codec}`. A bug shared with the client's codecs or auth state
 machines therefore cannot make a replay test pass twice (`docs/architecture.md`).
@@ -18,11 +23,12 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   from `docs/fit4-connection-flow.md`: NUL-terminated JSON and a zeroed op-2 result request ID.
   The PIN is a fake six-digit value (`123456`); the stored `authToken` is 32 bytes of `0x5a`.
   The legacy (`01/13`) and HiChain Lite peers exist and are replay-tested against the S1 fixtures,
-  but the engine currently selects the classic path for every scenario.
-- **Transaction envelope.** Once the peer has a session credential the engine opens an
-  `EnvelopeCipher` with the negotiated support type (4 on the Fit 4, which always seals with
-  AES-GCM) and answers every encrypted request with an encrypted reply. 01/07 and 01/08 refuse a
-  plaintext request with `0x7F = 0x000186AA`, like the real watch.
+  but the engine selects the classic path for both models and every scenario.
+- **Transaction envelope.** On the Fit 4, once the peer has a session credential the engine opens
+  an `EnvelopeCipher` with the negotiated support type (4, which always seals with AES-GCM) and
+  answers every encrypted request with an encrypted reply; `01/07` and `01/08` refuse a plaintext
+  request with `0x7F = 0x000186AA`, like the real watch. The MagicWatch 2 never opens the
+  envelope and answers every request in plaintext.
 - **Areas.** Capabilities (`01/02`, `01/03`, `01/37`), device (`01/07`, `01/08`, `01/31`, `01/35`,
   `01/3D`, the experiment-only `01/05`, which is answered with the instant it was given, the
   experiment-only `01/3E`/`01/3F`, answered with the generic OK result, and the watch-initiated
@@ -52,11 +58,61 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   required on `2C/04`, the old PDR file answers `2C/01` without a file id, and `sequence_data`
   holds only stale nights.
 
+## Models
+
+`SimModel` selects the watch, separately from `Scenario`:
+
+| `--model` | Bluetooth name | LinkParams support type | Auth path | Transactions | Quirks |
+|---|---|---|---|---|---|
+| `watch-fit-4` (default) | `HUAWEI WATCH FIT 4` | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | `Quirks::WATCH_FIT_4` |
+| `magicwatch2` | `HONOR MagicWatch 2-XX11` (fake suffix) | `0x01` | classic HiChain (auth mode 2) | **plaintext** | `Quirks::NONE` |
+
+In process: `SimConfig::for_scenario(scenario).with_model(SimModel::MagicWatch2)`. The helper and
+CLI accept `--model magicwatch2` / `--sim-model magicwatch2`; the desktop app persists the choice
+in its App settings demo section. `with_model` replaces `link_parameters` with the model's own
+reply, so a test that needs another link shape sets `SimConfig::link_parameters` afterwards.
+
+### MagicWatch 2: evidence and uncertainty
+
+- **Transport and profile.** `HonorMagicWatch2Coordinator` extends `HuaweiBRCoordinator` (Classic,
+  Huawei SDP UUID) and overrides `isTransactionCrypted()` to `false`. The registry row is
+  `honor-magic-watch-2`: `verified: false`, `Quirks::NONE`, `transactions_encrypted: false`
+  (`docs/devices/README.md`).
+- **Authentication path.** Gadgetbridge never chooses a path from the coordinator alone: it reads
+  LinkParams tag `07` and `01/33`. `HuaweiSupportProvider.isHiChain()` accepts support types
+  `1 || 3` as HiChain, `2` as HiChain Lite, and `4` as HiChain 3; when the support type is not `4`
+  it sends auth mode `2`. `DeviceConfig.SecurityNegotiation.Response` maps a reply of tag
+  `01 = 01` with no tag `02` to `0x0186a0`, which is classic HiChain. The simulator models that
+  older-LiteOS combination: support type `1`, auth mode `2`, a `01/33` reply of tag `01 = 01`, and
+  the existing classic peer with its PIN/op-1/op-2 exchange. **Uncertainty:** no MagicWatch 2
+  link-params or `01/33` trace exists in this workspace. Gadgetbridge's dispatch is what the choice
+  rests on; the first live `diagnose --report` must confirm support type `1` and auth path
+  `hiChain`. If the watch reports support type `2`, the same profile would take the HiChain Lite
+  branch, which the simulator still cannot reach through the engine (`docs/sim.md`, known gaps).
+- **Plaintext transactions.** The engine never opens `EnvelopeCipher` for this model. Every area
+  request and reply stays plaintext, and `01/07`/`01/08` are answered in the clear instead of
+  returning `0x000186AA`. A sealed request arriving on a plaintext model is a client that ignored
+  `transactions_encrypted`: the engine flags it (`SimWatch::sealed_on_plaintext_model()`), records
+  no envelope, and closes the link. The Fit 4 keeps the opposite behaviour, so a test can compare
+  the two.
+- **No Fit 4 quirks.** The account reply carries no `37/04` DataSync or `0f/04` Weather pushes
+  (`SimWatch::account_pushes_sent()` is 0), and the device reads do not require the envelope. The
+  session limit, DataSync config request, main-device model and music/watchface behaviors are
+  never armed by the model; they remain opt-in `SimConfig` models for tests.
+- **Capabilities.** The map drops service `0x0f` (legacy watchface gate), `0x25` (music) and
+  `0x27` (watchfaces), and advertises only expanded bit 107. Activity, heart rate, sleep and
+  workouts stay advertised. `fetch music`, `fetch watchfaces` and `fetch contacts` therefore report
+  `Skipped` from the watch's own capability answer, not from a model list.
+- **Dataset.** The same deterministic generator, then trimmed to 7 days and given the model's fake
+  identity (`MagicWatch 2 SIM`, `SIM-HW-MW2`, `SIM-9.0.0.2`, serial `SIM0000000002`, battery 71 %).
+  The TruSleep dictionary file is cleared because bit 143 is not advertised. Every value is still
+  synthetic and inside the documented LiteOS-era ranges.
+
 ## Scenarios
 
 | `--scenario` | Behaviour |
 |---|---|
-| `default` | Bound Fit 4; the client reconnects with the stored `authToken` (op 2). |
+| `default` | Bound watch; the client reconnects with the stored `authToken` (op 2). |
 | `first-bind` | Nothing stored: PIN fetch, op 1, then op 2. |
 | `resume-bind` | A pending `authToken` only (op 1 finished, op 2 did not): op 2, then promotion. |
 | `forgotten-step1` | A bound watch that forgot this Mac: the first op-2 step is refused with `errorCode` -1 (live 2026-11-23), so a read reports a stale pairing and `pair` rebinds. |
@@ -195,6 +251,7 @@ use huawei_sim::Scenario;
 let (transport, watch) = SimTransport::start(SimConfig::for_scenario(Scenario::Default))?;
 // transport implements huawei_transport::Transport; watch exposes state/violations.
 let discovery = SimDiscovery::new(); // one Fit 4 at AA:BB:CC:DD:EE:FF
+// SimDiscovery::for_model(SimModel::MagicWatch2, Scenario::Default) for the second model
 ```
 
 `SimTransport` needs a Tokio runtime, puts the engine on the watch end of a `MemoryLink` and
@@ -208,6 +265,7 @@ end to end:
 
 ```sh
 cargo run -p huawei-sim --bin huawei-sim-helper -- --scenario default --seed 7
+cargo run -p huawei-sim --bin huawei-sim-helper -- --model magicwatch2
 ```
 
 It answers `hello`, `diagnose`, `paired_devices`, `scan`, `services`, `open`, `write` and `close`
@@ -292,7 +350,10 @@ the S1 fixtures already cover.
 - **Health values are synthetic.** Counts and ranges follow `docs/data/fit4-observed.md`, but no
   value is copied from the development watch.
 - **Only the HiChain classic path is reachable through the engine.** Legacy and Lite peers exist and
-  are fixture-tested, but no scenario selects them yet.
+  are fixture-tested, but no model or scenario selects them yet. The MagicWatch 2 deliberately uses
+  the support-type-1 classic branch; if a live watch turns out to be HiChain Lite, that gap blocks
+  it until the engine can select the Lite peer (and the credential lifecycle can promote a Lite
+  credential).
 - **The simulator does not enforce client deadlines or retries.** It reacts to what it receives; the
   Swift/Rust session layers own timing. The responder-level command limit (4096 per connection) is
   enforced.

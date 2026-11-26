@@ -14,6 +14,8 @@ import { OSM_TILE_URL } from "./map-tiles";
 export interface Prefs {
   mapTiles: boolean;
   tileUrl: string;
+  /** Simulator model demo mode uses; `watch-fit-4` unless the user chose another. */
+  demoModel?: string;
 }
 
 const STORAGE_KEY = "fit-reader.prefs";
@@ -22,6 +24,7 @@ const listeners = new Set<() => void>();
 const DEFAULT_PREFS: Prefs = {
   mapTiles: false,
   tileUrl: OSM_TILE_URL,
+  demoModel: "watch-fit-4",
 };
 
 function read(): Prefs {
@@ -35,6 +38,8 @@ function read(): Prefs {
     return {
       mapTiles: record.mapTiles === true,
       tileUrl: typeof record.tileUrl === "string" && record.tileUrl.length > 0 ? record.tileUrl : DEFAULT_PREFS.tileUrl,
+      demoModel:
+        record.demoModel === "magicwatch2" ? "magicwatch2" : DEFAULT_PREFS.demoModel,
     };
   } catch {
     return DEFAULT_PREFS;

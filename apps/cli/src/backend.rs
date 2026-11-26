@@ -29,6 +29,7 @@ use huawei_session::connect::{
 };
 use huawei_session::fetch::SessionOpener;
 use huawei_sim::Scenario;
+use huawei_sim::SimModel;
 use huawei_sim::engine::SimConfig;
 use huawei_sim::replay::ReplayStore;
 use huawei_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
@@ -54,6 +55,7 @@ const CONTROLLER_PROBE_ADDRESS: &str = "00:00:00:00:00:00";
 enum Kind {
     /// `--sim` / `--sim-files`.
     Sim {
+        model: SimModel,
         scenario: Scenario,
         replay: Option<Arc<ReplayStore>>,
     },
@@ -101,17 +103,33 @@ impl Backend {
     ///
     /// [`CliError::Failure`] when the credential file location cannot be resolved.
     pub fn for_sim(
+        model: SimModel,
         scenario: Scenario,
         replay: Option<Arc<ReplayStore>>,
         address: String,
         timeout: Duration,
     ) -> Result<Self, CliError> {
-        let device_name = SimConfig::for_scenario(scenario).device_name().to_owned();
+        let config = SimConfig::for_scenario(scenario).with_model(model);
+        let device_name = config.device_name().to_owned();
+        // The Fit 4 keeps its verified profile; every other model resolves through the same
+        // registry lookup a live watch would use, so the MagicWatch 2 gets its own
+        // `verified: false`, `Quirks::NONE`, plaintext-transaction row.
+        let profile = match model {
+            SimModel::WatchFit4 => DeviceProfile::watch_fit_4(),
+            SimModel::MagicWatch2 => Registry::global()
+                .lookup(&device_name)
+                .cloned()
+                .unwrap_or_else(|| DeviceProfile::unverified(&device_name)),
+        };
         Ok(Self {
-            kind: Kind::Sim { scenario, replay },
+            kind: Kind::Sim {
+                model,
+                scenario,
+                replay,
+            },
             address,
             device_name,
-            profile: Some(DeviceProfile::watch_fit_4()),
+            profile: Some(profile),
             store: credential_store()?,
             timeout,
         })
@@ -235,7 +253,9 @@ impl Backend {
     /// The helper failure on macOS; the simulator never fails.
     pub async fn paired_devices(&self) -> Result<Vec<DeviceRef>, CliError> {
         match &self.kind {
-            Kind::Sim { scenario, .. } => Ok(sim_discovery(*scenario)
+            Kind::Sim {
+                model, scenario, ..
+            } => Ok(sim_discovery(*model, *scenario)
                 .paired_devices()
                 .await
                 .map_err(|error| helper_error(&error))?),
@@ -261,7 +281,9 @@ impl Backend {
     /// The helper failure on macOS; the simulator never fails.
     pub async fn scan(&self, timeout: Duration) -> Result<Vec<DeviceRef>, CliError> {
         match &self.kind {
-            Kind::Sim { scenario, .. } => Ok(sim_discovery(*scenario)
+            Kind::Sim {
+                model, scenario, ..
+            } => Ok(sim_discovery(*model, *scenario)
                 .scan(timeout)
                 .await
                 .map_err(|error| helper_error(&error))?),
@@ -287,7 +309,9 @@ impl Backend {
     /// The helper failure on macOS; the simulator returns one record for its own address.
     pub async fn services(&self) -> Result<Vec<ServiceRecord>, CliError> {
         match &self.kind {
-            Kind::Sim { scenario, .. } => Ok(sim_discovery(*scenario)
+            Kind::Sim {
+                model, scenario, ..
+            } => Ok(sim_discovery(*model, *scenario)
                 .services(&self.address)
                 .await
                 .map_err(|error| helper_error(&error))?),
@@ -381,7 +405,11 @@ impl Backend {
             let attempt = opens.get() + 1;
             opens.set(attempt);
             let kind = match &open_kind {
-                Kind::Sim { scenario, replay } => {
+                Kind::Sim {
+                    model,
+                    scenario,
+                    replay,
+                } => {
                     // A rejected stored pairing means the watch forgot this Mac: model that as the
                     // unbound `first-bind` scenario on the retry.
                     let scenario = if attempt == 1 {
@@ -390,6 +418,7 @@ impl Backend {
                         Scenario::FirstBind
                     };
                     Kind::Sim {
+                        model: *model,
                         scenario,
                         replay: replay.clone(),
                     }
@@ -436,9 +465,13 @@ impl Backend {
     /// [`CliError::Failure`] when the helper cannot start or the simulator cannot run.
     pub async fn open_link(&self) -> Result<Link, CliError> {
         match &self.kind {
-            Kind::Sim { scenario, replay } => {
+            Kind::Sim {
+                model,
+                scenario,
+                replay,
+            } => {
                 let (transport, _watch) =
-                    SimTransport::start(sim_config(*scenario, replay.as_ref()))
+                    SimTransport::start(sim_config(*model, *scenario, replay.as_ref()))
                         .map_err(|error| CliError::failure(error.to_string()))?;
                 Ok(Link {
                     transport: huawei_transport::boxed(transport),
@@ -487,8 +520,12 @@ impl Backend {
                 LIVE_REQUEST_SPACING
             });
         match &self.kind {
-            Kind::Sim { scenario, replay } => {
-                let config = sim_config(*scenario, replay.as_ref())
+            Kind::Sim {
+                model,
+                scenario,
+                replay,
+            } => {
+                let config = sim_config(*model, *scenario, replay.as_ref())
                     .with_intent(huawei_proto::policy::Intent::UploadMusic);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
@@ -534,8 +571,12 @@ impl Backend {
                 LIVE_REQUEST_SPACING
             });
         match &self.kind {
-            Kind::Sim { scenario, replay } => {
-                let config = sim_config(*scenario, replay.as_ref())
+            Kind::Sim {
+                model,
+                scenario,
+                replay,
+            } => {
+                let config = sim_config(*model, *scenario, replay.as_ref())
                     .with_intent(huawei_proto::policy::Intent::MusicManage);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
@@ -581,8 +622,12 @@ impl Backend {
                 LIVE_REQUEST_SPACING
             });
         match &self.kind {
-            Kind::Sim { scenario, replay } => {
-                let config = sim_config(*scenario, replay.as_ref())
+            Kind::Sim {
+                model,
+                scenario,
+                replay,
+            } => {
+                let config = sim_config(*model, *scenario, replay.as_ref())
                     .with_intent(huawei_proto::policy::Intent::WatchfaceManage);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
@@ -609,8 +654,13 @@ impl Backend {
     /// [`CliError::Failure`] when the session profile was not prepared.
     pub fn opener(&self, account: Account, profile: DeviceProfile) -> Result<CliOpener, CliError> {
         match &self.kind {
-            Kind::Sim { scenario, replay } => Ok(CliOpener::Sim(SimOpener {
+            Kind::Sim {
+                model,
+                scenario,
+                replay,
+            } => Ok(CliOpener::Sim(SimOpener {
                 profile,
+                model: *model,
                 scenario: *scenario,
                 replay: replay.clone(),
                 store: self.store.clone(),
@@ -666,8 +716,13 @@ async fn open_pair_link(
     timeout: Duration,
 ) -> Result<DynTransport, TransportError> {
     match kind {
-        Kind::Sim { scenario, replay } => {
-            let (transport, _watch) = SimTransport::start(sim_config(scenario, replay.as_ref()))?;
+        Kind::Sim {
+            model,
+            scenario,
+            replay,
+        } => {
+            let (transport, _watch) =
+                SimTransport::start(sim_config(model, scenario, replay.as_ref()))?;
             Ok(huawei_transport::boxed(transport))
         }
         Kind::Live => {
@@ -775,6 +830,7 @@ impl SessionOpener for CliOpener {
 /// One virtual watch per area, all on the `--sim` scenario.
 pub struct SimOpener {
     profile: DeviceProfile,
+    model: SimModel,
     scenario: Scenario,
     replay: Option<Arc<ReplayStore>>,
     store: FileCredentialStore,
@@ -790,7 +846,7 @@ impl SessionOpener for SimOpener {
         &mut self,
         area: huawei_proto::policy::Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
-        let config = sim_config(self.scenario, self.replay.as_ref());
+        let config = sim_config(self.model, self.scenario, self.replay.as_ref());
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         self.handles.push(watch);
         connect_with(
@@ -869,8 +925,8 @@ fn credential_store() -> Result<FileCredentialStore, CliError> {
 }
 
 /// The simulator configuration for one scenario and optional replay directory.
-fn sim_config(scenario: Scenario, replay: Option<&Arc<ReplayStore>>) -> SimConfig {
-    let config = SimConfig::for_scenario(scenario);
+fn sim_config(model: SimModel, scenario: Scenario, replay: Option<&Arc<ReplayStore>>) -> SimConfig {
+    let config = SimConfig::for_scenario(scenario).with_model(model);
     match replay {
         Some(replay) => config.with_replay(Arc::clone(replay)),
         None => config,
@@ -878,8 +934,8 @@ fn sim_config(scenario: Scenario, replay: Option<&Arc<ReplayStore>>) -> SimConfi
 }
 
 /// Simulator discovery for one scenario.
-fn sim_discovery(scenario: Scenario) -> SimDiscovery {
-    SimDiscovery::for_scenario(scenario)
+fn sim_discovery(model: SimModel, scenario: Scenario) -> SimDiscovery {
+    SimDiscovery::for_model(model, scenario)
 }
 
 /// The whole deadline the Swift CLI uses: `max(timeout, 20) + 60` seconds.

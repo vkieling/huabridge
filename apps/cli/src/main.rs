@@ -26,6 +26,7 @@ use clap::{Parser, Subcommand};
 use crate::backend::{Backend, DEFAULT_TIMEOUT, load_replay, normalize_address};
 use crate::output::CliError;
 use huawei_sim::Scenario;
+use huawei_sim::SimModel;
 use huawei_sim::transport::SIM_ADDRESS;
 
 /// Top-level command line.
@@ -55,6 +56,10 @@ struct Cli {
         default_missing_value = "default"
     )]
     sim: Option<String>,
+
+    /// Watch model the simulator plays: watch-fit-4 (default) or magicwatch2.
+    #[arg(long = "sim-model", global = true, value_name = "MODEL")]
+    sim_model: Option<String>,
 
     /// Serve the raw files of one samples/<run> directory from the simulator.
     #[arg(long = "sim-files", global = true, value_name = "DIR")]
@@ -234,6 +239,7 @@ struct RunOptions {
     json: bool,
     verbose: bool,
     sim: Option<Scenario>,
+    sim_model: SimModel,
     replay: Option<std::sync::Arc<huawei_sim::replay::ReplayStore>>,
     timeout: Duration,
 }
@@ -251,7 +257,13 @@ impl RunOptions {
         let timeout = self.timeout;
         if let Some(scenario) = self.sim {
             let address = normalize_address(device.unwrap_or(SIM_ADDRESS));
-            return Backend::for_sim(scenario, self.replay.clone(), address, timeout);
+            return Backend::for_sim(
+                self.sim_model,
+                scenario,
+                self.replay.clone(),
+                address,
+                timeout,
+            );
         }
         if requires_device && device.is_none() {
             return Err(CliError::usage(format!(
@@ -448,6 +460,20 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         None if cli.sim_files.is_some() => Some(Scenario::Default),
         None => None,
     };
+    let sim_model = match &cli.sim_model {
+        Some(name) => {
+            let model = SimModel::from_name(name).ok_or_else(|| {
+                CliError::usage(format!(
+                    "Unknown simulator model {name}; use watch-fit-4 or magicwatch2"
+                ))
+            })?;
+            if sim.is_none() {
+                return Err(CliError::usage("--sim-model requires --sim or --sim-files"));
+            }
+            model
+        }
+        None => SimModel::WatchFit4,
+    };
     let replay = match &cli.sim_files {
         Some(directory) => Some(load_replay(directory)?),
         None => None,
@@ -465,6 +491,7 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         json: cli.json,
         verbose: cli.verbose,
         sim,
+        sim_model,
         replay,
         timeout,
     })

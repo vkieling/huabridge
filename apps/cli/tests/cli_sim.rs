@@ -280,6 +280,94 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
 }
 
 #[test]
+fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_row() {
+    let home = TempHome::new("diagnose-report-magicwatch2");
+    home.seed_magicwatch2_credential();
+    let output = command(&home)
+        .args([
+            "diagnose",
+            "--sim",
+            "default",
+            "--sim-model",
+            "magicwatch2",
+            "--report",
+            "--json",
+        ])
+        .output()
+        .expect("run MagicWatch 2 diagnose report");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["model"]["id"], "honor-magic-watch-2");
+    assert_eq!(value["model"]["verified"], false);
+    assert_eq!(value["model"]["quirkCount"], 0);
+    assert_eq!(value["model"]["transport"], "classic");
+    assert_eq!(value["model"]["expectedSdp"], "huawei");
+    assert_eq!(value["session"]["status"], "ok");
+    assert_eq!(value["session"]["authenticationPath"], "hiChain");
+    assert_eq!(value["session"]["linkParameters"]["deviceSupportType"], 1);
+    assert_eq!(value["session"]["linkParameters"]["authenticationMode"], 2);
+    assert_eq!(value["session"]["transactionsEncrypted"]["observed"], false);
+    assert_eq!(value["session"]["transactionsEncrypted"]["expected"], false);
+    assert_eq!(
+        value["session"]["transactionsEncrypted"]["expectedSource"],
+        "gadgetbridge"
+    );
+    let services = value["session"]["capabilities"]["supportedServices"]
+        .as_array()
+        .expect("services");
+    for unsupported in ["0x0f", "0x25", "0x27"] {
+        assert!(
+            !services.iter().any(|service| service == unsupported),
+            "{unsupported} must not be advertised: {services:?}"
+        );
+    }
+    assert_eq!(
+        value["session"]["versions"]["productModel"],
+        "MagicWatch 2 SIM"
+    );
+
+    // The same model reads an area and refuses a write as unverified.
+    let fetch = command(&home)
+        .args([
+            "fetch",
+            "device",
+            "--sim",
+            "default",
+            "--sim-model",
+            "magicwatch2",
+            "--json",
+            "--out",
+            home.samples().to_str().expect("path"),
+        ])
+        .output()
+        .expect("fetch device");
+    assert!(fetch.status.success(), "{fetch:?}");
+    assert_eq!(
+        stdout_json(&fetch)["device"]["productInformation"]["productModel"],
+        "MagicWatch 2 SIM"
+    );
+
+    let write = command(&home)
+        .args([
+            "watchfaces",
+            "activate",
+            "face-1",
+            "--sim",
+            "default",
+            "--sim-model",
+            "magicwatch2",
+        ])
+        .output()
+        .expect("watchface activate");
+    assert_eq!(write.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&write.stderr);
+    assert!(
+        text.to_lowercase().contains("verified"),
+        "expected the unverified gate, got: {text}"
+    );
+}
+
+#[test]
 fn diagnose_report_without_a_credential_says_why_the_session_was_skipped() {
     let home = TempHome::new("diagnose-report-no-credential");
     let output = command(&home)

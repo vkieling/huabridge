@@ -81,6 +81,13 @@ profile").
 measured rate; `watchface_screen` is an optional expectation only and the live value comes from
 `27/01`.
 
+The Honor MagicWatch 2 is the second row the simulator can play (`docs/sim.md`, "Models"). It is
+the offline test for a plaintext coordinator: Classic transport, support type 1 on a classic
+HiChain path, `transactions_encrypted: false`, `Quirks::NONE` and `verified: false`. Its capability
+map drops music and watchface management, so those areas are skipped from the watch's own answer.
+The auth choice is an inference from Gadgetbridge's LinkParams dispatch, not a captured MagicWatch 2
+trace; the row stays `untested` until a live `diagnose --report` confirms the support type and path.
+
 ## Quirks and verification
 
 Only the **Watch Fit 4** is `verified: true` and carries quirks (all twelve documented in the two

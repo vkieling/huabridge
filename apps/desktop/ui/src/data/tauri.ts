@@ -231,6 +231,10 @@ export const tauriSource: DataSource = {
     return call(commands.demoStatus());
   },
 
+  async setDemoMode(enabled: boolean, model?: string): Promise<DemoStatus> {
+    return call(commands.setDemoMode(enabled, model ?? null));
+  },
+
   async accountStatus(): Promise<AccountStatus> {
     return call(commands.accountStatus()).then(toAccountStatus);
   },
@@ -241,10 +245,6 @@ export const tauriSource: DataSource = {
 
   async clearAccountId(): Promise<AccountStatus> {
     return call(commands.clearAccountId()).then(toAccountStatus);
-  },
-
-  async setDemoMode(enabled: boolean): Promise<DemoStatus> {
-    return call(commands.setDemoMode(enabled));
   },
 
   async startSync(request: SyncRequest): Promise<SyncRun> {

@@ -58,6 +58,28 @@ impl TempHome {
         seed_credential_at(&self.credentials_path());
     }
 
+    /// Writes the verified MagicWatch 2 credential: classic HiChain on support type 1.
+    pub fn seed_magicwatch2_credential(&self) {
+        let store = FileCredentialStore::new(self.credentials_path());
+        let record = AuthCredentialRecord {
+            version: 1,
+            account_fingerprint: account_fingerprint(ACCOUNT),
+            credential: STORED_TOKEN.to_vec(),
+            authentication_mode: Some(StoredAuthenticationMode {
+                path: "hiChain".to_owned(),
+                support_type: 1,
+                authentication_mode: 2,
+            }),
+        };
+        store
+            .write(
+                CredentialSlot::PersistentAuthCredential,
+                Some(ADDRESS),
+                &record.encode().expect("encode credential"),
+            )
+            .expect("write credential");
+    }
+
     /// Writes a verified credential the virtual watch will not accept: the watch forgot this Mac.
     pub fn seed_stale_credential(&self) {
         seed_credential_token_at(&self.credentials_path(), &[0x11; 32]);

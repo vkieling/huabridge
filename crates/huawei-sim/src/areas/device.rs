@@ -6,7 +6,8 @@
 //!
 //! Fit 4 quirk 1 (`docs/data/fit4-observed.md`): `01/07` and `01/08` must be sent with the
 //! transaction envelope; plaintext requests get `0x000186AA`. The other device reads are not
-//! gated, matching the Swift reader.
+//! gated, matching the Swift reader. A plaintext-transaction model (the MagicWatch 2) reads both
+//! in the clear, so the gate comes from [`SimContext::model`], not from the request alone.
 
 use std::sync::Arc;
 
@@ -58,8 +59,14 @@ impl Responder for DeviceResponder {
 
         let reply = match request.command {
             0x05 => set_time(request, context),
-            0x07 => self.product_information(request, context.encrypted),
-            0x08 => self.battery(request, context.encrypted),
+            0x07 => self.product_information(
+                request,
+                context.encrypted || !context.model.device_reads_require_encryption(),
+            ),
+            0x08 => self.battery(
+                request,
+                context.encrypted || !context.model.device_reads_require_encryption(),
+            ),
             0x31 => self.setting_related(),
             0x3d => wear_status(),
             0x35 => connect_status(),

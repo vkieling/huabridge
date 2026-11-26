@@ -41,7 +41,7 @@ describe("switchDemoMode", () => {
 
     expect(status).toEqual(DEMO);
     expect(setDemoMode).toHaveBeenCalledTimes(1);
-    expect(setDemoMode).toHaveBeenCalledWith(true);
+    expect(setDemoMode).toHaveBeenCalledWith(true, undefined);
     expect(invalidate).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(["set:true", "invalidate"]);
   });

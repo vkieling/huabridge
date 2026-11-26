@@ -26,32 +26,6 @@ use crate::output::CliError;
 /// Version of the report shape. Bump it when a field is renamed or removed.
 pub const FORMAT_VERSION: u32 = 1;
 
-/// Registry ids whose Gadgetbridge coordinator overrides `isTransactionCrypted()` to `false`.
-///
-/// Source (all under
-/// `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/`):
-/// `honormagicwatch2/HonorMagicWatch2Coordinator.java`,
-/// `honorwatch4/HonorWatch4Coordinator.java`, `honorwatch5/HonorWatch5Coordinator.java`,
-/// `honorwatch5pro/HonorWatch5ProCoordinator.java`, `honorwatch6/HonorWatch6Coordinator.java`,
-/// `honorwatchgs3/HonorWatchGS3Coordinator.java`,
-/// `honorwatchgspro/HonorWatchGSProCoordinator.java` and
-/// `huaweitalkbandb6/HuaweiTalkBandB6Coordinator.java`. Every other coordinator inherits
-/// `HuaweiCoordinator.isTransactionCrypted()` (`true`).
-///
-/// The contract `DeviceProfile` has no encryption field. When it gains one, read the expectation
-/// from the profile instead of this table; the report already labels the value `expected` and its
-/// source so the JSON stays truthful meanwhile.
-const GADGETBRIDGE_PLAINTEXT_IDS: [&str; 8] = [
-    "honor-magic-watch-2",
-    "honor-watch-4",
-    "honor-watch-5",
-    "honor-watch-5-pro",
-    "honor-watch-6",
-    "honor-watch-gs-3",
-    "honor-watch-gs-pro",
-    "huawei-talk-band-b6",
-];
-
 /// The connect stages in the order the session runs them.
 const CONNECT_STAGES: [&str; 6] = [
     "linkParameters",
@@ -171,7 +145,9 @@ pub struct LinkParametersReport {
 /// Whether the transaction envelope was encrypted, observed and expected.
 #[derive(Debug, Clone)]
 pub struct EncryptedReport {
-    /// True when the session reached the encrypted channel.
+    /// Whether the session's post-auth traffic used the transaction envelope.
+    ///
+    /// False is a valid observation on a plaintext model such as the Honor MagicWatch 2.
     pub observed: Option<bool>,
     /// The negotiated encryption method (`aesCbc`, `aesGcm`), not the effective cipher.
     pub negotiated_method: Option<&'static str>,
@@ -279,6 +255,8 @@ pub struct ConnectedFacts {
     pub product_information_error: Option<String>,
     /// The `1a/05` reply classification.
     pub account_response: Option<String>,
+    /// Whether the channel sealed post-auth payloads (`transactions_encrypted`).
+    pub transactions_encrypted: bool,
 }
 
 /// The SDP service the registry expects for a model, or `unknown`.
@@ -319,9 +297,11 @@ pub fn build(
         "none" => false,
         _ => sdp.huawei_record_found || sdp.honor_record_found,
     };
-    let expected_encryption = entry.map(|_| {
-        model.is_some_and(|profile| !GADGETBRIDGE_PLAINTEXT_IDS.contains(&profile.id.as_str()))
-    });
+    // `DeviceProfile::transactions_encrypted` carries each registry row's
+    // `HuaweiCoordinator.isTransactionCrypted()`; the registry row above is only the reason the
+    // expectation exists at all.
+    let expected_encryption =
+        entry.and_then(|_| model.map(|profile| profile.transactions_encrypted));
 
     VerificationReport {
         format_version: FORMAT_VERSION,
@@ -426,7 +406,7 @@ fn session_report(session: &SessionFacts, expected_encryption: Option<bool>) -> 
                 authentication_version: facts.authentication_version,
                 authentication_mode: facts.authentication_mode,
             });
-            report.transactions_encrypted.observed = Some(true);
+            report.transactions_encrypted.observed = Some(facts.transactions_encrypted);
             report.transactions_encrypted.negotiated_method =
                 Some(encryption_method(facts.encryption_method));
             let services = facts
@@ -549,6 +529,7 @@ pub async fn connected_facts(session: &mut AuthenticatedSession) -> ConnectedFac
         account_response: session
             .account_report()
             .map(|report| report.response.as_str().to_owned()),
+        transactions_encrypted: session.channel().transactions_encrypted(),
     }
 }
 
@@ -1021,6 +1002,7 @@ mod tests {
             versions: Some(ProductVersions::from_information(&product_with_secrets())),
             product_information_error: None,
             account_response: Some("receivedButUnclassified".to_owned()),
+            transactions_encrypted: false,
         };
         facts.product_information_error = Some(
             "01/07 failed for AA:BB:CC:DD:EE:FF (account 12345678901234567890, \

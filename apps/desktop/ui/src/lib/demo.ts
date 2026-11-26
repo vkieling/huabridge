@@ -12,7 +12,7 @@ export const UNKNOWN_MODEL = "Unknown";
 
 /** What a demo-mode switch needs, passed in so a test can observe the call order. */
 export interface DemoSwitchDeps {
-  setDemoMode: (enabled: boolean) => Promise<DemoStatus>;
+  setDemoMode: (enabled: boolean, model?: string) => Promise<DemoStatus>;
   /** Clears every cached query after the store changed. */
   invalidate: () => Promise<void>;
 }
@@ -23,8 +23,12 @@ export interface DemoSwitchDeps {
  * The invalidate runs only after the command succeeded, so a refused switch leaves the old store's
  * data on screen instead of half-loading the new one.
  */
-export async function switchDemoMode(enabled: boolean, deps: DemoSwitchDeps): Promise<DemoStatus> {
-  const status = await deps.setDemoMode(enabled);
+export async function switchDemoMode(
+  enabled: boolean,
+  deps: DemoSwitchDeps,
+  model?: string,
+): Promise<DemoStatus> {
+  const status = await deps.setDemoMode(enabled, model);
   await deps.invalidate();
   return status;
 }

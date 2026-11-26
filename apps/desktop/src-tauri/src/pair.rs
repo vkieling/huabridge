@@ -50,7 +50,7 @@ pub async fn pair(
     if state.is_demo() {
         return Ok(PairOutcome {
             ok: false,
-            device_name: Some(crate::demo::DEMO_DEVICE_NAME.to_owned()),
+            device_name: Some(crate::demo::demo_device_name(state.demo_sim_model()).to_owned()),
             message: Some(CommandError::PairingDisabledInDemo.to_string()),
         });
     }

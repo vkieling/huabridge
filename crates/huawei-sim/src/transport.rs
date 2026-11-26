@@ -6,8 +6,9 @@
 //! the engine's post-mortem state (handshake, session key length, policy violations) without
 //! sharing the watch itself.
 //!
-//! [`SimDiscovery`] is the matching radio-free device list: one synthetic Fit 4 at
-//! `AA:BB:CC:DD:EE:FF` with the documented RFCOMM channel.
+//! [`SimDiscovery`] is the matching radio-free device list: one synthetic watch at
+//! `AA:BB:CC:DD:EE:FF` with the documented RFCOMM channel. Its model defaults to the Fit 4 and
+//! can be changed with [`SimDiscovery::for_model`].
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -21,7 +22,7 @@ use huawei_transport::{
 };
 
 use crate::engine::{SimConfig, SimWatch, Violation};
-use crate::{PeerState, Scenario};
+use crate::{PeerState, Scenario, SimModel};
 
 /// Address the virtual watch reports. Obviously fake (privacy rules).
 pub const SIM_ADDRESS: &str = crate::scenario::SIM_ADDRESS;
@@ -52,6 +53,18 @@ impl SimWatchHandle {
         self.lock().scenario()
     }
 
+    /// Model the watch plays.
+    #[must_use]
+    pub fn model(&self) -> SimModel {
+        self.lock().model()
+    }
+
+    /// True when a sealed request arrived on the plaintext-transaction model.
+    #[must_use]
+    pub fn sealed_on_plaintext_model(&self) -> bool {
+        self.lock().sealed_on_plaintext_model()
+    }
+
     /// Name the virtual watch advertises.
     #[must_use]
     pub fn device_name(&self) -> &'static str {
@@ -68,6 +81,12 @@ impl SimWatchHandle {
     #[must_use]
     pub fn session_key_len(&self) -> Option<usize> {
         self.lock().session_key_len()
+    }
+
+    /// True when the transaction envelope is open.
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.lock().is_encrypted()
     }
 
     /// Commands served so far.
@@ -104,6 +123,12 @@ impl SimWatchHandle {
     #[must_use]
     pub fn account_submitted(&self) -> bool {
         self.lock().account_submitted()
+    }
+
+    /// Pushes this connection appended to the `1a/05` reply batch.
+    #[must_use]
+    pub fn account_pushes_sent(&self) -> u32 {
+        self.lock().account_pushes_sent()
     }
 
     /// DataSync pushes this connection sent with its handshake replies.
@@ -225,10 +250,11 @@ async fn run(mut link: MemoryLink, watch: Arc<Mutex<SimWatch>>) {
     link.close().await;
 }
 
-/// Radio-free device list with one synthetic Fit 4.
+/// Radio-free device list with one synthetic watch.
 #[derive(Debug, Clone)]
 pub struct SimDiscovery {
     scenario: Scenario,
+    model: SimModel,
 }
 
 impl SimDiscovery {
@@ -237,20 +263,30 @@ impl SimDiscovery {
     pub fn new() -> Self {
         Self {
             scenario: Scenario::Default,
+            model: SimModel::WatchFit4,
         }
     }
 
     /// Discovery that advertises the name of `scenario`.
     #[must_use]
     pub fn for_scenario(scenario: Scenario) -> Self {
-        Self { scenario }
+        Self {
+            scenario,
+            model: SimModel::WatchFit4,
+        }
+    }
+
+    /// Discovery for `model`, advertising the name of `scenario`.
+    #[must_use]
+    pub fn for_model(model: SimModel, scenario: Scenario) -> Self {
+        Self { scenario, model }
     }
 
     /// The one synthetic device.
     fn device(&self) -> DeviceRef {
         DeviceRef {
             address: SIM_ADDRESS.to_owned(),
-            name: Some(self.scenario.device_name().to_owned()),
+            name: Some(self.model.device_name_for(self.scenario).to_owned()),
             kind: DeviceKind::Classic,
         }
     }

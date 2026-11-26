@@ -1,8 +1,9 @@
 //! Demo mode: the simulator, a throwaway store and a synthetic credential.
 //!
 //! Demo mode exists so every screen can be used and screenshotted without a watch. It is the
-//! healthy `default` scenario of `huawei-sim` — a bound Fit 4 that reconnects with a stored
-//! authToken — with a credential file and a SQLite database in a per-process temporary directory.
+//! healthy `default` scenario of `huawei-sim` for the selected model — a bound watch that
+//! reconnects with a stored authToken — with a credential file and a SQLite database in a
+//! per-process temporary directory.
 //! Nothing in this module touches `~/.config/huawei-fit`, the user's real store or Bluetooth.
 
 use std::fs;
@@ -13,10 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 
+use huawei_devices::DeviceProfile;
 use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
 use huawei_proto::crypto::primitives::AuthToken;
 use huawei_session::account::Account;
 use huawei_session::credentials::{CredentialLifecycle, CredentialStore, PromotionEvidence};
+use huawei_sim::SimModel;
 use huawei_sim::engine::DEFAULT_STORED_TOKEN;
 use huawei_sim::transport::SIM_ADDRESS;
 use huawei_store::credential_file::FileCredentialStore;
@@ -26,12 +29,48 @@ use crate::error::{CommandError, CommandResult};
 
 /// Account id the synthetic credential is scoped to. Obviously fake (privacy rules).
 pub const DEMO_ACCOUNT: &str = "12345678901234567890";
-/// Name the demo list and shell show, so the UI is labelled as a simulator.
-pub const DEMO_DEVICE_NAME: &str = "SIM Fit 4 (demo)";
-/// Model string the demo list shows.
-pub const DEMO_MODEL: &str = "Watch Fit 4 SIM";
-/// Firmware string the demo list shows; the simulator reports the same value.
-pub const DEMO_FIRMWARE: &str = "SIM-1.0.0.1";
+/// Name the demo list and shell show for `model`, so the UI is labelled as a simulator.
+#[must_use]
+pub fn demo_device_name(model: SimModel) -> &'static str {
+    match model {
+        SimModel::WatchFit4 => "SIM Fit 4 (demo)",
+        SimModel::MagicWatch2 => "SIM MagicWatch 2 (demo)",
+    }
+}
+
+/// Model string the demo list shows for `model`.
+#[must_use]
+pub fn demo_model(model: SimModel) -> &'static str {
+    match model {
+        SimModel::WatchFit4 => "Watch Fit 4 SIM",
+        SimModel::MagicWatch2 => "MagicWatch 2 SIM",
+    }
+}
+
+/// Firmware string the demo list shows for `model`; the simulator reports the same value.
+#[must_use]
+pub fn demo_firmware(model: SimModel) -> &'static str {
+    match model {
+        SimModel::WatchFit4 => "SIM-1.0.0.1",
+        SimModel::MagicWatch2 => "SIM-9.0.0.2",
+    }
+}
+
+/// The protocol profile the demo session uses for `model`.
+///
+/// The Fit 4 keeps its verified profile. Every other simulator model resolves through the same
+/// registry lookup a live watch uses, so the demo shows the MagicWatch 2's own `verified: false`,
+/// `Quirks::NONE` row and the writes gate applies exactly as it does live.
+#[must_use]
+pub fn demo_profile(model: SimModel) -> DeviceProfile {
+    match model {
+        SimModel::WatchFit4 => DeviceProfile::watch_fit_4(),
+        SimModel::MagicWatch2 => huawei_devices::Registry::global()
+            .lookup(model.device_name())
+            .cloned()
+            .unwrap_or_else(|| DeviceProfile::unverified(model.device_name())),
+    }
+}
 
 /// Counter that keeps two workspaces created in the same nanosecond apart.
 static WORKSPACE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -42,6 +81,7 @@ pub struct DemoWorkspace {
     directory: PathBuf,
     database: PathBuf,
     credentials: FileCredentialStore,
+    model: SimModel,
     now: DateTime<Utc>,
 }
 
@@ -52,7 +92,7 @@ impl DemoWorkspace {
     ///
     /// [`CommandError::Demo`] when the directory, credential file or credential record cannot be
     /// created.
-    pub fn open() -> CommandResult<Self> {
+    pub fn open(model: SimModel) -> CommandResult<Self> {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
@@ -67,12 +107,13 @@ impl DemoWorkspace {
 
         let database = directory.join("store.sqlite3");
         let credentials = FileCredentialStore::new(directory.join("credentials.json"));
-        seed_credential(&credentials)?;
+        seed_credential(&credentials, model)?;
 
         Ok(Self {
             directory,
             database,
             credentials,
+            model,
             now: Utc::now(),
         })
     }
@@ -87,6 +128,12 @@ impl DemoWorkspace {
     #[must_use]
     pub fn credential_store(&self) -> Arc<dyn CredentialStore> {
         Arc::new(self.credentials.clone())
+    }
+
+    /// Simulator model this workspace seeds and serves.
+    #[must_use]
+    pub const fn model(&self) -> SimModel {
+        self.model
     }
 
     /// Simulated wall clock the dataset is dated against.
@@ -121,11 +168,21 @@ impl Drop for DemoWorkspace {
 }
 
 /// Writes the verified credential the `default` scenario expects.
-fn seed_credential(store: &FileCredentialStore) -> CommandResult<()> {
-    let mode = AuthenticationMode {
-        path: AuthPath::HiChain,
-        support_type: 4,
-        authentication_mode: 4,
+fn seed_credential(store: &FileCredentialStore, model: SimModel) -> CommandResult<()> {
+    // The Fit 4 negotiates support type 4/auth mode 4; the MagicWatch 2 plays the older
+    // support-type-1 classic path (`docs/sim.md`). Both are classic HiChain, so both credentials
+    // promote through the same lifecycle.
+    let mode = match model {
+        SimModel::WatchFit4 => AuthenticationMode {
+            path: AuthPath::HiChain,
+            support_type: 4,
+            authentication_mode: 4,
+        },
+        SimModel::MagicWatch2 => AuthenticationMode {
+            path: AuthPath::HiChain,
+            support_type: 1,
+            authentication_mode: 2,
+        },
     };
     let lifecycle = CredentialLifecycle::new(store);
     lifecycle

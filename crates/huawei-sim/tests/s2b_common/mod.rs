@@ -49,6 +49,7 @@ pub fn context(encrypted: bool) -> SimContext {
         rng: rand_chacha::ChaCha20Rng::from_seed([7_u8; 32]),
         commands_served: 0,
         scenario: Scenario::Default,
+        model: huawei_sim::SimModel::WatchFit4,
     }
 }
 

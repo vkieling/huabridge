@@ -109,6 +109,28 @@ impl LinkParametersReply {
         }
     }
 
+    /// The virtual Honor MagicWatch 2 reply.
+    ///
+    /// Support type `0x01` is Gadgetbridge's older classic-HiChain family: `isHiChain()` accepts
+    /// it, and the `01/33` reply carries tag `01 = 01` with no tag `02`, which
+    /// `DeviceConfig.SecurityNegotiation.Response` maps to `0x0186a0`. The remaining values keep
+    /// the Fit 4's documented link shape (protocol 2, slice 1022, MTU 666, auth version 1) because
+    /// the two devices share the Classic protocol; no MagicWatch 2 link trace exists yet, so
+    /// `docs/sim.md` records the assumption.
+    #[must_use]
+    pub fn magicwatch2() -> Self {
+        Self {
+            protocol_version: 0x02,
+            slice_size: 1022,
+            mtu: 666,
+            authentication_version: 0x01,
+            support_type: 0x01,
+            bond_state: 0x00,
+            authentication_algorithm: Some(0x00),
+            encryption_method: Some(0x00),
+        }
+    }
+
     /// The reply the Swift test peers return, used by the fixture transcripts.
     ///
     /// `MockHuaweiWatch` and `MockHuaweiHiChainLitePeer` always report tags `08` and `0c` as
@@ -266,11 +288,20 @@ impl PeerCommon {
         };
         // The Fit 4 echoes auth mode 4 in tag 0x01; Gadgetbridge's `isHiChain3` XOR rule
         // (tag 0x02 ^ 0x04) then selects classic HiChain (docs/fit4-connection-flow.md step 3).
+        //
+        // A support-type-1 watch (the virtual MagicWatch 2) sends tag 0x01 = 0x01 and no tag 0x02:
+        // `DeviceConfig.SecurityNegotiation.Response` maps that to 0x0186a0, Gadgetbridge's
+        // classic-HiChain value. Do not add tag 0x02 there: it would overwrite the value and
+        // select HiChain Lite. Every other support type keeps the Swift mock's tag 0x02 shape.
         let mut fields = Vec::with_capacity(2);
-        if mode[0] == 0x04 {
+        if self.link.support_type == 0x01 {
+            fields.push(TlvField::new(0x01, vec![0x01]));
+        } else if mode[0] == 0x04 {
             fields.push(TlvField::new(0x01, vec![0x04]));
+            fields.push(TlvField::new(0x02, vec![value]));
+        } else {
+            fields.push(TlvField::new(0x02, vec![value]));
         }
-        fields.push(TlvField::new(0x02, vec![value]));
         Ok(Message::new(
             SERVICE,
             SECURITY_NEGOTIATION,

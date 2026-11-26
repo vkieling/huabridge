@@ -45,8 +45,7 @@ use crate::auth::SessionCredential;
 use crate::auth::hichain_classic::{HiChainClassicConfig, HiChainClassicPeer};
 use crate::dataset::SimDataset;
 use crate::replay::ReplayStore;
-use crate::scenario::{self, FIT4_DEVICE_NAME};
-use crate::{AuthPeer, PeerState, Responder, Scenario, SessionKey, SimContext, SimError};
+use crate::{AuthPeer, PeerState, Responder, Scenario, SessionKey, SimContext, SimError, SimModel};
 
 /// Seed every repeatable run uses unless the caller overrides it.
 pub const DEFAULT_SEED: u64 = 0x5eed_f17a;
@@ -597,6 +596,13 @@ impl Violation {
 /// Configuration for one virtual watch.
 #[derive(Clone)]
 pub struct SimConfig {
+    /// Watch model to play.
+    ///
+    /// [`SimModel::WatchFit4`] is the verified default and keeps every exported fixture
+    /// byte-identical. [`SimModel::MagicWatch2`] changes the identity, LinkParams support type,
+    /// capability map, dataset size and transaction encryption. Use [`SimConfig::with_model`] so
+    /// the link parameters change with the model.
+    pub model: SimModel,
     /// Behaviour to play.
     pub scenario: Scenario,
     /// Seed for every random stream the watch owns.
@@ -715,6 +721,7 @@ pub struct SimConfig {
 impl Default for SimConfig {
     fn default() -> Self {
         Self {
+            model: SimModel::default(),
             scenario: Scenario::Default,
             seed: DEFAULT_SEED,
             now: DateTime::from_timestamp(DEFAULT_NOW_EPOCH, 0).unwrap_or_default(),
@@ -749,6 +756,7 @@ impl std::fmt::Debug for SimConfig {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("SimConfig")
+            .field("model", &self.model)
             .field("scenario", &self.scenario)
             .field("seed", &self.seed)
             .field("now", &self.now)
@@ -787,6 +795,17 @@ impl SimConfig {
             scenario,
             ..Self::default()
         }
+    }
+
+    /// Selects the watch model and its LinkParams reply.
+    ///
+    /// The link parameters are replaced with the model's own reply. Set any other
+    /// [`SimConfig::link_parameters`] after this call when a test needs to deviate from it.
+    #[must_use]
+    pub fn with_model(mut self, model: SimModel) -> Self {
+        self.model = model;
+        self.link_parameters = model.link_parameters();
+        self
     }
 
     /// Overrides the seed.
@@ -975,7 +994,7 @@ impl SimConfig {
     /// Name the virtual watch advertises.
     #[must_use]
     pub fn device_name(&self) -> &'static str {
-        self.scenario.device_name()
+        self.model.device_name_for(self.scenario)
     }
 }
 
@@ -1075,6 +1094,13 @@ pub struct SimWatch {
     datasync_answers: Vec<DataSyncAnswer>,
     /// True once this connection received the `1a/05` account submission.
     account_submitted: bool,
+    /// Pushes this connection appended to the `1a/05` reply batch.
+    account_pushes_sent: u32,
+    /// True when a sealed request arrived on a plaintext-transaction model (the MagicWatch 2).
+    ///
+    /// The real watch would not decrypt it; the engine closes the link and records the fault so a
+    /// test can prove the client used the model's own transport.
+    sealed_on_plaintext_model: bool,
     /// DataSync pushes sent with the handshake replies, for the tests that arm
     /// [`SimConfig::auth_pushes`].
     auth_pushes_sent: u32,
@@ -1106,6 +1132,7 @@ impl SimWatch {
             .as_ref()
             .map_or(config.now, |replay| replay.until());
         let mut dataset = SimDataset::generate(config.seed, now);
+        config.model.apply_to_dataset(&mut dataset);
         config.scenario.apply_to_dataset(&mut dataset);
         if let Some(model) = config.main_device {
             // The live read on 2026-11-23 showed both bits set on the Fit 4; the exported dataset
@@ -1129,6 +1156,7 @@ impl SimWatch {
             rng: ChaCha20Rng::seed_from_u64(config.seed),
             commands_served: 0,
             scenario: config.scenario,
+            model: config.model,
         };
         let (capabilities, device, activity, sleep, workouts, files, p2p, other) = responders;
         let datasync = config.datasync_config.map(|_| DataSyncWait {
@@ -1162,6 +1190,8 @@ impl SimWatch {
             datasync,
             datasync_answers: Vec::new(),
             account_submitted: false,
+            account_pushes_sent: 0,
+            sealed_on_plaintext_model: false,
             auth_pushes_sent: 0,
         }
     }
@@ -1173,13 +1203,15 @@ impl SimWatch {
     /// here. `key` must be the same key the exporting client uses.
     pub(crate) fn with_session(config: SimConfig, key: &[u8]) -> Result<Self, EngineError> {
         let mut watch = Self::new(config);
-        let method = watch.config.link_parameters.encryption_method.unwrap_or(0);
-        watch.cipher = Some(EnvelopeCipher::new(
-            key.to_vec(),
-            method,
-            watch.config.link_parameters.support_type,
-            0,
-        )?);
+        if watch.config.model.transactions_encrypted() {
+            let method = watch.config.link_parameters.encryption_method.unwrap_or(0);
+            watch.cipher = Some(EnvelopeCipher::new(
+                key.to_vec(),
+                method,
+                watch.config.link_parameters.support_type,
+                0,
+            )?);
+        }
         Ok(watch)
     }
 
@@ -1195,6 +1227,21 @@ impl SimWatch {
         self.config.scenario
     }
 
+    /// Watch model being played.
+    #[must_use]
+    pub fn model(&self) -> SimModel {
+        self.config.model
+    }
+
+    /// True when a sealed request arrived on a plaintext-transaction model.
+    ///
+    /// Only the MagicWatch 2 can set this. A client that follows the profile sends plaintext
+    /// requests; a sealed one would mean it ignored `transactions_encrypted = false`.
+    #[must_use]
+    pub fn sealed_on_plaintext_model(&self) -> bool {
+        self.sealed_on_plaintext_model
+    }
+
     /// The configured intent, or `None` when the policy accepts every documented intent.
     #[must_use]
     pub fn intent(&self) -> Option<Intent> {
@@ -1204,11 +1251,7 @@ impl SimWatch {
     /// Name the virtual watch advertises.
     #[must_use]
     pub fn device_name(&self) -> &'static str {
-        if self.config.scenario == Scenario::UnknownModel {
-            scenario::UNKNOWN_MODEL_DEVICE_NAME
-        } else {
-            FIT4_DEVICE_NAME
-        }
+        self.config.device_name()
     }
 
     /// Current handshake state.
@@ -1230,6 +1273,9 @@ impl SimWatch {
     }
 
     /// True when the transaction envelope is open.
+    ///
+    /// A plaintext-transaction model (the MagicWatch 2) never opens it, so this stays false even
+    /// after authentication.
     #[must_use]
     pub fn is_encrypted(&self) -> bool {
         self.cipher.is_some()
@@ -1263,6 +1309,14 @@ impl SimWatch {
     #[must_use]
     pub fn account_submitted(&self) -> bool {
         self.account_submitted
+    }
+
+    /// Pushes this connection appended to the `1a/05` reply batch.
+    ///
+    /// The Fit 4 sends two (`37/04` DataSync and `0f/04` Weather); the MagicWatch 2 sends none.
+    #[must_use]
+    pub fn account_pushes_sent(&self) -> u32 {
+        self.account_pushes_sent
     }
 
     /// DataSync pushes this connection sent with its handshake replies.
@@ -1526,7 +1580,9 @@ impl SimWatch {
 
     /// Opens the transaction envelope once the peer has a session credential.
     fn open_envelope(&mut self) -> Result<(), EngineError> {
-        if self.cipher.is_some() {
+        if self.cipher.is_some() || !self.config.model.transactions_encrypted() {
+            // A plaintext-transaction model keeps the session key but skips the envelope: its
+            // Gadgetbridge coordinator returns `isTransactionCrypted() = false`.
             return Ok(());
         }
         let Some(key) = SessionCredential::session_credential(&self.peer) else {
@@ -1545,6 +1601,12 @@ impl SimWatch {
     /// One post-authentication request: decrypt, dispatch and seal the replies.
     fn dispatch_session(&mut self, request: &Message) -> Result<Batch, EngineError> {
         let encrypted = is_encrypted_envelope(&request.payload);
+        if encrypted && !self.config.model.transactions_encrypted() {
+            // The MagicWatch 2 reads plaintext requests; a sealed one is a client that ignored
+            // the profile. Flag it and close instead of inventing a watch-side decryption.
+            self.sealed_on_plaintext_model = true;
+            return Ok(Batch::closing());
+        }
         let payload = if encrypted {
             let cipher = self.cipher.as_ref().ok_or(EngineError::NotAuthenticated)?;
             cipher.open(&request.payload)?
@@ -1635,7 +1697,13 @@ impl SimWatch {
             // so the virtual watch answers with an empty TLV body and the two pushes the Fit 4
             // sends in the same batch. Documented as a gap in `docs/sim.md`.
             let mut replies = vec![Message::new(ACCOUNT_SERVICE, ACCOUNT_COMMAND, Vec::new())];
-            replies.extend(other::account_pushes());
+            if self.config.model.account_pushes() {
+                let pushes = other::account_pushes();
+                self.account_pushes_sent = self
+                    .account_pushes_sent
+                    .saturating_add(u32::try_from(pushes.len()).unwrap_or(0));
+                replies.extend(pushes);
+            }
             return replies;
         }
         if let Some(replies) = self.capabilities.handle(request, &mut self.context) {

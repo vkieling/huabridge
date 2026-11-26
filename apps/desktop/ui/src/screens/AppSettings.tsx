@@ -25,6 +25,11 @@ const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "System" },
 ];
 
+const DEMO_MODEL_OPTIONS: { value: string; label: string }[] = [
+  { value: "watch-fit-4", label: "Watch Fit 4" },
+  { value: "magicwatch2", label: "MagicWatch 2" },
+];
+
 export default function AppSettings() {
   const { choice, setTheme } = useTheme();
   const [prefs, setPrefs] = usePrefs();
@@ -176,23 +181,41 @@ function StartupPanel() {
  */
 function DataSourcePanel() {
   const queryClient = useQueryClient();
+  const [prefs, setPrefs] = usePrefs();
   const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [switching, setSwitching] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const enabled = demo.data?.enabled === true;
+  const model = prefs.demoModel ?? "watch-fit-4";
 
-  async function toggle(next: boolean) {
+  async function switchModel(next: boolean, nextModel: string) {
     setSwitching(true);
     setFailure(null);
     try {
-      await switchDemoMode(next, {
-        setDemoMode: (value) => dataSource.setDemoMode(value),
-        invalidate: () => refreshEveryQuery(queryClient),
-      });
+      await switchDemoMode(
+        next,
+        {
+          setDemoMode: (value, requested) => dataSource.setDemoMode(value, requested),
+          invalidate: () => refreshEveryQuery(queryClient),
+        },
+        nextModel,
+      );
     } catch (error) {
       setFailure(errorMessage(error));
     } finally {
       setSwitching(false);
+    }
+  }
+
+  async function toggle(next: boolean) {
+    await switchModel(next, model);
+  }
+
+  async function changeModel(nextModel: string) {
+    setPrefs({ demoModel: nextModel });
+    if (enabled) {
+      // The demo workspace seeds its credential for the model, so switching recreates it.
+      await switchModel(true, nextModel);
     }
   }
 
@@ -219,11 +242,30 @@ function DataSourcePanel() {
 
         <div className="settings-field">
           <div>
+            <div className="settings-field-label">Demo watch model</div>
+            <div className="settings-field-hint" id="demo-model-note">
+              The simulator model demo mode reads. The Watch Fit 4 is the verified development
+              watch; the MagicWatch 2 is a plaintext-transaction model whose registry row is
+              unverified, so watch writes stay disabled in demo mode too. Changing this while demo
+              mode is on recreates the throwaway store.
+            </div>
+          </div>
+          <Segmented
+            label="Demo watch model"
+            value={model}
+            options={DEMO_MODEL_OPTIONS}
+            onChange={(next) => void changeModel(next)}
+          />
+        </div>
+
+        <div className="settings-field">
+          <div>
             <div className="settings-field-label">Use demo data (simulator, no Bluetooth)</div>
             <div className="settings-field-hint" id="demo-toggle-note">
-              Reads the synthetic Fit 4 into a throwaway store in a temporary directory. Nothing is sent to a
-              watch, a phone or a server, and the simulator has no readings of yours. Turning it off returns to
-              the watch and requires Bluetooth.
+              Reads the synthetic {model === "magicwatch2" ? "MagicWatch 2" : "Watch Fit 4"} into a throwaway
+              store in a temporary directory. Nothing is sent to a watch, a phone or a server, and the
+              simulator has no readings of yours. Turning it off returns to the watch and requires
+              Bluetooth.
             </div>
           </div>
           <Switch

@@ -132,7 +132,7 @@ pub async fn start_sync(
         ))
     };
     let device_name = identity.as_ref().map_or_else(
-        || crate::demo::DEMO_DEVICE_NAME.to_owned(),
+        || crate::demo::demo_device_name(state.demo_sim_model()).to_owned(),
         |identity| identity.text.clone(),
     );
     // The profile input is the learned name, not the cosmetic display fallback. A registry label

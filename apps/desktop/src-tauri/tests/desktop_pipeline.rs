@@ -110,7 +110,16 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert_eq!(day.date, today);
     assert!(day.steps > 0, "steps: {}", day.steps);
     assert!(day.hourly.len() == 24);
-    assert!(day.hourly.iter().filter_map(|hour| hour.steps).sum::<i64>() > 0);
+    // The synthetic day starts with night samples; the first walking samples appear at about
+    // 07:00 local, so a run in the small hours has a positive total but no hourly steps yet.
+    let local_hour: u32 = chrono::Local::now()
+        .format("%H")
+        .to_string()
+        .parse()
+        .unwrap_or(0);
+    if local_hour >= 8 {
+        assert!(day.hourly.iter().filter_map(|hour| hour.steps).sum::<i64>() > 0);
+    }
     assert!(day.heart_rate.max.is_some_and(|value| value > 0));
     assert!(
         day.stress.is_none(),
@@ -733,10 +742,51 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
+    let workspace = DemoWorkspace::open(huawei_sim::SimModel::MagicWatch2)
+        .expect("MagicWatch 2 demo workspace");
+    assert_eq!(workspace.model(), huawei_sim::SimModel::MagicWatch2);
+    let setup = SessionSetup::demo(&workspace).expect("demo setup");
+    assert_eq!(setup.profile.id, "honor-magic-watch-2");
+    assert!(!setup.profile.verified);
+    assert!(!setup.profile.transactions_encrypted);
+
+    let mut opener = WatchOpener::new(setup);
+    let mut session = opener.open(Area::Device).await.expect("device session");
+    assert!(!session.channel().transactions_encrypted());
+    assert_eq!(session.support_type(), 1);
+    session.close().await;
+
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Activity, Area::Music],
+        &FetchOptions::new(
+            FetchWindow::new(
+                chrono::DateTime::from_timestamp(1_699_000_000, 0).expect("window"),
+                chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("window"),
+                2_000,
+            )
+            .expect("window"),
+        )
+        .with_pause(Duration::ZERO),
+        &mut NullFetchProgress,
+    )
+    .await;
+    assert!(matches!(
+        report.area(Area::Activity),
+        Some(AreaOutcome::Ok(_))
+    ));
+    assert!(matches!(
+        report.area(Area::Music),
+        Some(AreaOutcome::Skipped(reason)) if reason.contains("0x25")
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_desktop_manage_session_deletes_a_playlist_from_the_simulator() {
     // The desktop's `delete_music` opens one session through `WatchOpener::open_manage`; this walks
     // the same opener in demo mode and proves the `Intent::MusicManage` session reaches the watch.
-    let workspace = DemoWorkspace::open().expect("demo workspace");
+    let workspace = DemoWorkspace::open(huawei_sim::SimModel::WatchFit4).expect("demo workspace");
     let setup = SessionSetup::demo(&workspace).expect("demo setup");
     let mut opener = WatchOpener::new(setup);
     let mut session = opener.open_manage().await.expect("manage session");

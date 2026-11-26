@@ -1966,13 +1966,66 @@ const CONNECTION: ConnectionSnapshot = {
  * The mock starts live, like the app, and the Settings switch flips it for this browser session
  * only: no store is written and reloading the page starts live again.
  */
-let demoEnabled = false;
+/** A screenshot may start in demo mode: `?demo=magicwatch2` (or `watch-fit-4`). */
+function readDemoModel(): string | null {
+  if (typeof window === "undefined") return null;
+  const fromSearch = new URLSearchParams(window.location.search).get("demo");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const fromHash = new URLSearchParams(hashQuery).get("demo");
+  const value = fromHash ?? fromSearch;
+  return value === "magicwatch2" || value === "watch-fit-4" ? value : null;
+}
+
+const demoFromUrl = readDemoModel();
+let demoEnabled = demoFromUrl !== null;
+let demoModel = demoFromUrl ?? "watch-fit-4";
+
+/** The MagicWatch 2's model facts, as the real registry row reports them. */
+const MAGICWATCH2_MODEL = {
+  id: "honor-magic-watch-2",
+  displayName: "HONOR MagicWatch 2",
+  verified: false,
+  transactionsEncrypted: false,
+  uploadRateBytesPerSecond: null,
+  connectionTimeLimitSeconds: null,
+  watchfaceScreen: null,
+} as const;
+
+/** A demo watch's model facts; the browser mock has no live registry lookup. */
+function demoConnection(): ConnectionSnapshot {
+  if (!demoEnabled || demoModel !== "magicwatch2") return CONNECTION;
+  return {
+    ...CONNECTION,
+    deviceId: "dev-magicwatch2-01",
+    deviceName: "SIM MagicWatch 2 (demo)",
+    batteryPercent: 71,
+    model: { ...MAGICWATCH2_MODEL },
+  };
+}
+
+/** The demo watch's device facts; music and watchfaces are absent from its capability map. */
+function demoDevice(): DeviceInfo {
+  if (!demoEnabled || demoModel !== "magicwatch2") return DEVICE;
+  return {
+    ...DEVICE,
+    deviceId: "dev-magicwatch2-01",
+    productModel: "MagicWatch 2",
+    firmware: "SIM-9.0.0.2",
+    hardware: "SIM-HW-MW2",
+    packageName: "com.huawei.health",
+    batteryPercent: 71,
+    serviceCount: 24,
+    watchfaces: [],
+  };
+}
 
 function demoStatus(): DemoStatus {
   return {
     enabled: demoEnabled,
     label: demoEnabled ? "Simulator · demo data" : "Live watch",
     directory: demoEnabled ? "Browser mock · no store" : "",
+    model: demoModel,
   };
 }
 
@@ -2105,7 +2158,7 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The connection state");
     if (emptyIfAsked()) {
-      return { ...CONNECTION, phase: "disconnected", deviceId: null, deviceName: "No watch", batteryPercent: null };
+      return { ...demoConnection(), phase: "disconnected", deviceId: null, deviceName: "No watch", batteryPercent: null };
     }
     if (mockStartupForced) {
       // The startup screenshot states show the honest closed-link words, not the mock's always-on
@@ -2121,13 +2174,13 @@ export const mockSource: DataSource = {
             ? "unpaired"
             : "paired";
       return {
-        ...CONNECTION,
+        ...demoConnection(),
         phase,
         pairing,
         detail: mockStartup.detail,
       };
     }
-    return CONNECTION;
+    return demoConnection();
   },
 
   onConnectionChange(listener) {
@@ -2170,10 +2223,11 @@ export const mockSource: DataSource = {
     return demoStatus();
   },
 
-  async setDemoMode(enabled) {
+  async setDemoMode(enabled, model) {
     await latency();
     failIfAsked("The data source switch");
     demoEnabled = enabled;
+    if (typeof model === "string") demoModel = model;
     return demoStatus();
   },
 
@@ -2481,7 +2535,7 @@ export const mockSource: DataSource = {
     failIfAsked("Device information");
     if (emptyIfAsked()) {
       return {
-        ...DEVICE,
+        ...demoDevice(),
         watchfaces: [],
         apps: [],
         alarms: [],
@@ -2490,7 +2544,7 @@ export const mockSource: DataSource = {
         batteryPercent: null,
       };
     }
-    return DEVICE;
+    return demoDevice();
   },
 
   async capabilities() {
