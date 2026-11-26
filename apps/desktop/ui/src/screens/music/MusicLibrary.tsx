@@ -444,7 +444,7 @@ export default function MusicLibrary({
             )
           ) : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table table-selectable">
                 <caption className="sr-only">Stored tracks</caption>
                 <thead>
                   <tr>
@@ -464,14 +464,49 @@ export default function MusicLibrary({
                 <tbody>
                   {library.tracks.map((track, index) => {
                     const id = track.index;
+                    const selectable = selectionAvailable && id !== null;
+                    const selected = id !== null && selectedTrackIds.includes(id);
                     return (
-                      <tr key={`${track.file}-${index}`}>
+                      <tr
+                        key={`${track.file}-${index}`}
+                        data-selectable={selectable ? "true" : "false"}
+                        data-selected={selected ? "true" : undefined}
+                        onClick={
+                          selectable
+                            ? (event) => {
+                                // The checkbox owns its own click; a row click must not toggle it a
+                                // second time.
+                                if (
+                                  event.target instanceof Element &&
+                                  event.target.closest("input") !== null
+                                ) {
+                                  return;
+                                }
+                                // Dragging across the File column to copy it ends in a click on the
+                                // row; a text selection inside this row means the user was
+                                // selecting text, not the track.
+                                const selection = window.getSelection();
+                                if (
+                                  selection !== null &&
+                                  !selection.isCollapsed &&
+                                  selection.anchorNode !== null &&
+                                  event.currentTarget.contains(selection.anchorNode)
+                                ) {
+                                  return;
+                                }
+                                setSelectedTrackIds((current) =>
+                                  toggleId(current, id, !current.includes(id)),
+                                );
+                              }
+                            : undefined
+                        }
+                      >
                         <td className="check">
                           <input
                             type="checkbox"
                             className="row-check"
-                            checked={id !== null && selectedTrackIds.includes(id)}
-                            disabled={!selectionAvailable || id === null}
+                            checked={selected}
+                            disabled={!selectable}
                             aria-label={`Select track ${track.title || track.file || index + 1}`}
                             onChange={(event) => {
                               if (id === null) return;

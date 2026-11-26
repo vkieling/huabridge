@@ -1823,6 +1823,35 @@ select.input {
   background: var(--active);
 }
 
+/*
+ * A table whose whole row toggles that row's checkbox (Music › On watch › Tracks). The row is a
+ * pointer target but never a focus stop: the checkbox inside it stays the one control Tab reaches.
+ * A row with no watch id, or one whose selection is unavailable, is inert and keeps no hover cue.
+ */
+.table-selectable tbody tr[data-selectable="true"] {
+  cursor: pointer;
+}
+
+/* Undo the generic table hover so an inert row does not look clickable. */
+.table-selectable tbody tr[data-selectable="false"]:hover {
+  background: transparent;
+}
+
+.table-selectable tbody tr[data-selected="true"] {
+  background: var(--accent-soft);
+}
+
+/* Hovering an already selected row still answers, a step towards the raised row colour. */
+.table-selectable tbody tr[data-selected="true"]:hover {
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--raised));
+}
+
+/* As an inline box the checkbox sits on the text baseline and reads high in the row; as a block it
+   fills its cell's content box, so the cell's middle alignment centres it on the text. */
+.table-selectable td.check > .row-check {
+  display: block;
+}
+
 .table a.row-link {
   display: block;
 }
