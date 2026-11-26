@@ -110,12 +110,13 @@ export function checkAppleMusicUrl(raw: string): AppleMusicUrlCheck {
   }
 
   if (parsed.protocol !== "https:") return { ok: false, message: INVALID_APPLE_MUSIC_URL };
-  if (parsed.username !== "" || parsed.password !== "") {
+  if (parsed.username !== "" || parsed.password !== "" || parsed.port !== "") {
     return { ok: false, message: INVALID_APPLE_MUSIC_URL };
   }
   if (parsed.hostname.toLowerCase() !== APPLE_MUSIC_HOST) {
     return { ok: false, message: INVALID_APPLE_MUSIC_URL };
   }
+  if (parsed.pathname.endsWith("/")) return { ok: false, message: INVALID_APPLE_MUSIC_URL };
 
   const segments = parsed.pathname.split("/").filter((segment) => segment !== "");
   if (segments.slice(0, 2).includes("library")) {

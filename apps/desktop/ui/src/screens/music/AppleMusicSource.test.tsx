@@ -207,6 +207,8 @@ describe("Apple Music URL validation", () => {
       "https://music.apple.com/us/playlist/example/1440833098",
       "https://music.apple.com/us/album/example/pl.demo",
       "https://music.apple.com/us/playlist/example",
+      "https://music.apple.com:8443/us/playlist/example/pl.demo",
+      "https://music.apple.com/us/playlist/example/pl.demo/",
       "not a url",
     ]) {
       const check = checkAppleMusicUrl(url);
