@@ -22,11 +22,12 @@ use huawei_session::connect::{
 use huawei_session::credentials::CredentialStore;
 use huawei_session::fetch::SessionOpener;
 use huawei_session::music_upload::UploadSessions;
+use huawei_sim::SimModel;
 use huawei_sim::transport::SimTransport;
 use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperTransport};
 use huawei_transport::{Transport, TransportError};
 
-use crate::demo::DemoWorkspace;
+use crate::demo::{DemoWorkspace, demo_profile};
 
 /// Deadline the desktop gives one area connection.
 pub const LIVE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -48,6 +49,8 @@ pub struct SessionSetup {
     pub device_address: String,
     /// Model profile.
     pub profile: DeviceProfile,
+    /// Simulator model; [`SimModel::WatchFit4`] on the live path, where it is unused.
+    pub sim_model: SimModel,
     /// Account the credential is scoped to.
     pub account: Account,
     /// Credential storage.
@@ -66,7 +69,8 @@ impl SessionSetup {
         Ok(Self {
             mode: Mode::Demo,
             device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
-            profile: DeviceProfile::watch_fit_4(),
+            profile: demo_profile(workspace.model()),
+            sim_model: workspace.model(),
             account: workspace.account()?,
             credentials: workspace.credential_store(),
             demo_now: Some(workspace.now()),
@@ -85,6 +89,7 @@ impl SessionSetup {
             mode: Mode::Live,
             device_address: device_address.into(),
             profile,
+            sim_model: SimModel::WatchFit4,
             account,
             credentials,
             demo_now: None,
@@ -135,6 +140,7 @@ impl WatchOpener {
     /// Opens the area connection on the simulator.
     async fn open_demo(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
         let mut config = huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+            .with_model(self.setup.sim_model)
             .with_intent(huawei_proto::policy::Intent::Fetch(area));
         if let Some(now) = self.setup.demo_now {
             config = config.with_now(now);
@@ -161,6 +167,7 @@ impl WatchOpener {
             Mode::Demo => {
                 let mut config =
                     huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+                        .with_model(self.setup.sim_model)
                         .with_intent(huawei_proto::policy::Intent::UploadMusic);
                 if let Some(now) = self.setup.demo_now {
                     config = config.with_now(now);
@@ -189,6 +196,7 @@ impl WatchOpener {
             Mode::Demo => {
                 let mut config =
                     huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+                        .with_model(self.setup.sim_model)
                         .with_intent(huawei_proto::policy::Intent::MusicManage);
                 if let Some(now) = self.setup.demo_now {
                     config = config.with_now(now);
@@ -217,6 +225,7 @@ impl WatchOpener {
             Mode::Demo => {
                 let mut config =
                     huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
+                        .with_model(self.setup.sim_model)
                         .with_intent(huawei_proto::policy::Intent::WatchfaceManage);
                 if let Some(now) = self.setup.demo_now {
                     config = config.with_now(now);

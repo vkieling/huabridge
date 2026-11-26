@@ -126,10 +126,10 @@ For the MagicWatch 2, check that:
 - the chosen `authenticationPath` matches the LinkParams support type by Gadgetbridge's
   `isHiChain3` rule (4 → HiChain 3, 2/8 → HiChain Lite, 0/1/3 → HiChain/Legacy);
 - `expectedSdp` is `huawei`;
-- `transactionsEncrypted.expected` is `false`, because `HonorMagicWatch2Coordinator`
-  overrides `isTransactionCrypted()`. `observed: true` is the envelope the session actually
-  used; record the difference if it matters for this model rather than assuming the Fit 4's
-  behaviour.
+- `transactionsEncrypted.expected` is `false` and comes from the profile's
+  `transactions_encrypted`, which mirrors `HonorMagicWatch2Coordinator` overriding
+  `isTransactionCrypted()`. `observed: false` is then the correct plaintext result; an
+  `observed: true` is a real deviation to record, not the Fit 4's expected behaviour.
 
 `--json` prints the same report as JSON. Neither form contains an address, account id, serial,
 nonce, key, device name or health value.

@@ -254,7 +254,7 @@ describe("tauriSource", () => {
     const status = await tauriSource.setDemoMode(true);
     expect(status.enabled).toBe(true);
     expect(status.label).toBe("Simulator · demo data");
-    expect(mocks.invoke).toHaveBeenCalledWith("set_demo_mode", { enabled: true }, undefined);
+    expect(mocks.invoke).toHaveBeenCalledWith("set_demo_mode", { enabled: true, model: null }, undefined);
 
     mocks.invoke.mockResolvedValue({ enabled: false, label: "Live watch", directory: "" });
     expect((await tauriSource.demoStatus()).enabled).toBe(false);

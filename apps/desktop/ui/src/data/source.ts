@@ -83,7 +83,7 @@ export interface DataSource {
    * is empty; the caller must invalidate its queries afterwards, because every screen now reads a
    * different store.
    */
-  setDemoMode(enabled: boolean): Promise<DemoStatus>;
+  setDemoMode(enabled: boolean, model?: string): Promise<DemoStatus>;
 
   /* Huawei account */
   /** The configured account, masked, with its source and affected saved pairings. */

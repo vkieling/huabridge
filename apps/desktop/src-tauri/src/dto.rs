@@ -1424,6 +1424,8 @@ pub struct DemoStatus {
     pub label: String,
     /// Directory holding the throwaway database and credential file.
     pub directory: String,
+    /// Simulator model the workspace serves (`watch-fit-4` or `magicwatch2`).
+    pub model: String,
 }
 
 /// The configured Huawei account, masked for the UI.

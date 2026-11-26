@@ -31,6 +31,7 @@ import type {
   PairingStatus,
 } from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
+import { usePrefs } from "../lib/prefs";
 import { GENERIC_WATCH_NAME, sanitizeWatchName } from "../lib/identity";
 import { keys } from "../lib/keys";
 import { refreshEveryQuery, withWatchWrite } from "../lib/refresh";
@@ -397,6 +398,7 @@ export function WatchPicker({
 }
 
 export default function Connect() {
+  const [prefs] = usePrefs();
   const queryClient = useQueryClient();
   const { openSync, syncBusy, startupBusy, uploadBusy } = useAppActions();
   const [search, setSearch] = useSearchParams();
@@ -472,10 +474,14 @@ export default function Connect() {
     setDemoSwitching(true);
     setDemoFailure(null);
     try {
-      await switchDemoMode(true, {
-        setDemoMode: (enabled) => dataSource.setDemoMode(enabled),
-        invalidate: () => refreshEveryQuery(queryClient),
-      });
+      await switchDemoMode(
+        true,
+        {
+          setDemoMode: (enabled, model) => dataSource.setDemoMode(enabled, model),
+          invalidate: () => refreshEveryQuery(queryClient),
+        },
+        prefs.demoModel ?? "watch-fit-4",
+      );
     } catch (error) {
       setDemoFailure(errorMessage(error));
     } finally {

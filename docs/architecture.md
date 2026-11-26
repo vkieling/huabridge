@@ -321,10 +321,15 @@ end necessarily connects with when the name cannot be resolved.
 
 - **CLI live path.** `Backend::resolve_profile` asks `Registry::global().lookup` for the paired
   name and refuses an unknown name with an error. A truly unknown live watch is therefore never
-  silently treated as a Fit 4. `--sim` uses `DeviceProfile::watch_fit_4()` because the simulator
-  models the Fit 4.
-- **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses `DeviceProfile::watch_fit_4()`;
-  that is correct because `huawei-sim` only models the Fit 4.
+  silently treated as a Fit 4. `--sim` resolves `--sim-model`: `watch-fit-4` (the default) uses
+  `DeviceProfile::watch_fit_4()`; `magicwatch2` looks its advertised name up in the registry, so
+  the session runs the MagicWatch 2 row (`Quirks::NONE`, `transactions_encrypted: false`,
+  `verified: false`).
+- **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses the profile of the workspace's
+  `SimModel`; the Fit 4 is the default and keeps its verified profile, while `magicwatch2` resolves
+  its own unverified row. The App settings demo section persists the choice and recreates the
+  throwaway workspace when it changes. Demo writes therefore go through the same verified-model
+  gate as live writes, and the MagicWatch 2's are refused.
 - **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) resolves,
   in order: the advertised Bluetooth name through `Registry::lookup`; the advertised name and the
   stored model through `queries::profile_for_model` (the same table `queries::model_label` renders:
@@ -347,10 +352,14 @@ end necessarily connects with when the name cannot be resolved.
   macOS helper (`macos/HuaweiWatchMacBT`) only opens RFCOMM through IOBluetooth. The LE rows
   resolve by name and transport kind, yet there is no CoreBluetooth LE transport, so a live LE
   watch cannot connect until one is added.
-- **Simulator.** `huawei-sim` models the Watch Fit 4: its dataset, auth peers, device responder and
-  quirks all match `Quirks::WATCH_FIT_4` (`SIM_PRODUCT_MODEL`). Tests that rely on a quirk build
-  sessions with `DeviceProfile::watch_fit_4()`; `Scenario::UnknownModel` changes only the product
-  identity, not the protocol behaviour.
+- **Simulator.** `huawei-sim` models two watches. `SimModel::WatchFit4` (the default) keeps the
+  Fit 4's dataset, auth peers, device responder and quirks (`Quirks::WATCH_FIT_4`,
+  `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with
+  `DeviceProfile::watch_fit_4()`. `SimModel::MagicWatch2` plays the registry's plaintext Honor row:
+  a fake `HONOR MagicWatch 2-` name, support type 1, classic HiChain, no envelope, no Fit 4 pushes
+  or quirks, and a 7-day capability-gated dataset (`docs/sim.md`, "Models"). `Scenario` still
+  controls faults only; `Scenario::UnknownModel` changes the product identity for either model,
+  not the protocol behaviour.
 - **UI strings naming the Watch Fit 4.** They are driven by the connected profile or generic now:
   `AppShell.tsx` uses `ConnectionSnapshot.model.displayName` for the brand scope and shows the
   unverified-model / connection-limit notice; `WatchIdentity.tsx` and `lib/watch-art.ts` key the
@@ -360,11 +369,11 @@ end necessarily connects with when the name cannot be resolved.
   is the `watch-fit-4` catalog entry in `WatchArt.tsx`/`lib/watch-art.ts`, which is cosmetic and
   selected by the model id, never by name matching alone.
 
-  Intentional Fit 4 leftovers outside tests/docs/fixtures: `DeviceProfile::watch_fit_4` and the
-  registry row (`crates/huawei-devices`), `SessionSetup::demo` (`apps/desktop/src-tauri/src/opener.rs`)
-  and `Backend::for_sim` (`apps/cli/src/backend.rs`), because the simulator models the Fit 4 only;
-  the Fit 4 fallback rate in `lib/music-sources.ts` (used only when no model rate is known); the
-  Fit 4 illustration catalog; and generated/comment text in `bindings.ts` and the mock data.
+  Intentional Fit 4 leftovers outside tests/docs/fixtures: `DeviceProfile::watch_fit_4` and its
+  registry row (`crates/huawei-devices`), `Backend::for_sim`'s Fit 4 arm and the default demo model
+  (the second model is resolved by name); the Fit 4 fallback rate in `lib/music-sources.ts` (used
+  only when no model rate is known); the Fit 4 illustration catalog and demo mock copy; and
+  generated/comment text in `bindings.ts` and the mock data.
 - **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
   model means a real-watch trace for its transport, auth path, capability gates and every quirk
   before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
@@ -418,7 +427,9 @@ pub struct SimContext {
     pub rng: ChaCha20Rng,
     pub commands_served: u32,
     pub scenario: Scenario,
+    pub model: SimModel,
 }
+pub enum SimModel { WatchFit4, MagicWatch2 }
 pub enum Scenario { Default, FirstBind, ResumeBind, BadProof, PhoneBusy, DropMidFile,
                     SlowLink, UnknownModel }
 pub struct SimDataset;   // filled by S2a

@@ -116,7 +116,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             id: address.clone(),
             name: name.clone(),
             model: state.demo_model().to_owned(),
-            firmware: demo::DEMO_FIRMWARE.to_owned(),
+            firmware: demo::demo_firmware(state.demo_sim_model()).to_owned(),
             address_masked: time::mask_address(&address),
             pairing: PairingStatus::Paired,
             account_mismatch: false,
@@ -367,9 +367,18 @@ async fn set_demo_mode(
     state: State<'_, Arc<AppState>>,
     app: AppHandle,
     enabled: bool,
+    model: Option<String>,
 ) -> CommandResult<DemoStatus> {
     let state = shared(&state);
-    state.set_demo(enabled)?;
+    let model = match model.as_deref() {
+        Some(name) => huawei_sim::SimModel::from_name(name).ok_or_else(|| {
+            CommandError::Demo(format!(
+                "unknown simulator model {name}; use watch-fit-4 or magicwatch2"
+            ))
+        })?,
+        None => huawei_sim::SimModel::WatchFit4,
+    };
+    state.set_demo(enabled, model)?;
     if enabled && demo_store_is_empty(&state) {
         let observer: Arc<dyn SyncObserver> = Arc::new(AppObserver { app });
         let _ = seed_demo(Arc::clone(&state), observer).await;
