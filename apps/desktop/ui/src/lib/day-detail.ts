@@ -86,6 +86,63 @@ export function minuteValues(
   return values;
 }
 
+/** One workout-sample value per minute of the day; minutes without a sample stay null. */
+export function workoutMinuteValues(
+  detail: DayDetail,
+  key: "heartRate" | "steps" | "kcal",
+): (number | null)[] {
+  const values: (number | null)[] = Array.from({ length: 24 * 60 }, () => null);
+  for (const minute of detail.workoutMinutes) {
+    const index = minuteOfDay(minute.ts, detail.date);
+    if (index < 0 || index >= values.length) continue;
+    values[index] = minute[key];
+  }
+  return values;
+}
+
+/**
+ * A workout fill over the daily series.
+ *
+ * A workout sample only fills a minute whose stored daily value is null; a stored reading always
+ * wins. `filled` holds just the filling values so the chart can draw them in a lighter tint, and
+ * `values` is the combined series for the axis and the readout.
+ */
+export function fillWorkoutGaps(
+  daily: (number | null)[],
+  workout: (number | null)[],
+): { values: (number | null)[]; filled: (number | null)[] } {
+  const values: (number | null)[] = [];
+  const filled: (number | null)[] = [];
+  const length = Math.max(daily.length, workout.length);
+  for (let index = 0; index < length; index += 1) {
+    const stored = daily[index] ?? null;
+    const sample = workout[index] ?? null;
+    values.push(stored ?? sample);
+    filled.push(stored === null ? sample : null);
+  }
+  return { values, filled };
+}
+
+/**
+ * The chips that are actually drawn.
+ *
+ * A metric with no data for this day starts hidden without changing the saved choice; a toggle on
+ * this day overrides that. Navigating to another day drops the overrides, so its own data decides
+ * again.
+ */
+export function effectiveVisibility(
+  saved: Record<DayDetailMetric, boolean>,
+  has: Record<DayDetailMetric, boolean>,
+  overrides: Partial<Record<DayDetailMetric, boolean>>,
+): Record<DayDetailMetric, boolean> {
+  return Object.fromEntries(
+    DAY_DETAIL_METRICS.map((metric) => [
+      metric,
+      overrides[metric] ?? (saved[metric] && has[metric]),
+    ]),
+  ) as Record<DayDetailMetric, boolean>;
+}
+
 /**
  * A running total over a minute series.
  *

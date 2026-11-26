@@ -26,7 +26,7 @@ vi.hoisted(() => {
     })) as typeof window.matchMedia;
   }
 });
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -97,6 +97,7 @@ const EMPTY: DayDetail = {
   stress: [],
   sleep: null,
   workouts: [],
+  workoutMinutes: [],
 };
 
 describe("Day details navigation", () => {
@@ -162,7 +163,7 @@ describe("Day details charts", () => {
     expect(screen.queryByLabelText(/Steps on/)).toBeNull();
   });
 
-  it("keeps every chip and says No data when a measure has no points", () => {
+  it("keeps every chip, marks the no-data ones and can still open their empty chart", () => {
     const client = clientFor(MOCK_TODAY, EMPTY);
     render(ui(client, "/today/detail"));
 
@@ -175,10 +176,189 @@ describe("Day details charts", () => {
       "SpO₂",
       "Sleep",
     ]) {
-      expect(screen.getByRole("button", { name: new RegExp(label) })).toBeTruthy();
+      const chip = screen.getByRole("button", { name: new RegExp(label) });
+      expect(chip.textContent).toContain("No data");
+      expect(chip.getAttribute("aria-pressed")).toBe("false");
     }
-    expect(screen.getAllByText("No data").length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+    // Nothing with no data is drawn to begin with.
+    expect(screen.queryByLabelText(/Heart rate on/)).toBeNull();
+    expect(screen.queryByText("Show table")).toBeNull();
+
+    // The chip is still an invitation: turning it on shows the honest empty state.
+    fireEvent.click(screen.getByRole("button", { name: /Heart rate/ }));
+    expect(screen.getByRole("button", { name: /Heart rate/ }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByText(/The stored day has no heart rate reading/)).toBeTruthy();
+  });
+
+  it("starts a no-data chart hidden for this day only, without saving that choice", async () => {
+    const day = "2026-11-20";
+    const heartOnly: DayDetail = {
+      date: day,
+      minutes: [
+        {
+          ts: `${day}T08:00:00+01:00`,
+          steps: null,
+          kcal: null,
+          distanceMeters: null,
+          heartRate: 70,
+          spo2: null,
+          restingHeartRate: null,
+        },
+      ],
+      stress: [],
+      sleep: null,
+      workouts: [],
+      workoutMinutes: [],
+    };
+    const stepsOnly: DayDetail = {
+      date: "2026-11-19",
+      minutes: [
+        {
+          ts: "2026-11-19T08:00:00+01:00",
+          steps: 120,
+          kcal: 3,
+          distanceMeters: 90,
+          heartRate: null,
+          spo2: null,
+          restingHeartRate: null,
+        },
+      ],
+      stress: [],
+      sleep: null,
+      workouts: [],
+      workoutMinutes: [],
+    };
+    const client = clientFor(day, heartOnly);
+    client.setQueryData(keys.dayDetail("2026-11-19"), stepsOnly);
+    client.setQueryData(keys.dayDetail("2026-11-21"), EMPTY);
+    render(ui(client, `/today/detail?date=${day}`));
+
+    const steps = screen.getByRole("button", { name: /Steps/ });
+    expect(steps.getAttribute("aria-pressed")).toBe("false");
+    expect(steps.textContent).toContain("No data");
+    // Hiding an empty chart is a display decision for this day, not a saved preference.
+    expect(window.localStorage.getItem(DAY_DETAIL_STORAGE_KEY)).toBeNull();
+
+    // A toggle on this day works and writes only the choice the user made.
+    fireEvent.click(steps);
+    expect(steps.getAttribute("aria-pressed")).toBe("true");
+    expect(JSON.parse(window.localStorage.getItem(DAY_DETAIL_STORAGE_KEY) ?? "[]")).not.toContain(
+      "steps",
+    );
+    expect(screen.getByText(/The stored day has no steps reading/)).toBeTruthy();
+
+    // Another day computes its own answer: its steps data makes the chart visible again.
+    fireEvent.click(screen.getByRole("link", { name: /Previous day/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Steps/ }).getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+    expect(screen.getByLabelText(/Steps on/)).toBeTruthy();
+
+    // Returning to the heart-only day drops that day's toggle: no steps data, so it is hidden.
+    fireEvent.click(screen.getByRole("link", { name: /Next day/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Steps/ }).getAttribute("aria-pressed"),
+      ).toBe("false"),
+    );
+  });
+
+  it("draws a workout fill only where the day is a gap and labels it from the workout", () => {
+    const day = MOCK_TODAY;
+    const filled: DayDetail = {
+      date: day,
+      minutes: [
+        {
+          ts: `${day}T00:05:00+01:00`,
+          steps: null,
+          kcal: null,
+          distanceMeters: null,
+          heartRate: null,
+          spo2: null,
+          restingHeartRate: null,
+        },
+        {
+          ts: `${day}T00:06:00+01:00`,
+          steps: 3,
+          kcal: 1,
+          distanceMeters: 2,
+          heartRate: 70,
+          spo2: null,
+          restingHeartRate: null,
+        },
+      ],
+      stress: [],
+      sleep: null,
+      workouts: [
+        {
+          id: "w-1",
+          kind: "running",
+          kindLabel: "Running",
+          startTs: `${day}T00:05:00+01:00`,
+          endTs: `${day}T00:07:00+01:00`,
+          durationSeconds: 120,
+          distanceMeters: 400,
+          kcal: 9,
+        },
+      ],
+      workoutMinutes: [
+        { ts: `${day}T00:05:00+01:00`, heartRate: 120, steps: 50, kcal: 4 },
+      ],
+    };
+    render(ui(clientFor(day, filled), `/today/detail?cursor=00:05`));
+
+    expect(screen.getByText(/120 bpm from workout/)).toBeTruthy();
+    expect(screen.getByText(/50 steps from workout/)).toBeTruthy();
+    expect(screen.getByText(/4 kcal from workout/)).toBeTruthy();
+    // A chart with only workout-backed values still has data and no "No data" chip.
+    expect(
+      screen.getByRole("button", { name: /Heart rate/ }).textContent,
+    ).not.toContain("No data");
+    // The summary counts stored minutes only and says so.
+    expect(screen.getAllByText(/workout fill excluded/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No daily reading/)).toBeNull();
+  });
+
+  it("opens at a screenshot zoom and offers the shared reset", () => {
+    render(ui(clientFor(MOCK_TODAY, EMPTY), "/today/detail?zoom=11:00-12:10"));
+
+    expect(screen.getByText("11:00–12:10")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+    expect(screen.queryByText("11:00–12:10")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset zoom" })).toBeNull();
+  });
+
+  it("keeps the stored reading when a workout sample covers the same minute", () => {
+    const day = MOCK_TODAY;
+    const filled: DayDetail = {
+      ...EMPTY,
+      date: day,
+      minutes: [
+        {
+          ts: `${day}T00:06:00+01:00`,
+          steps: 3,
+          kcal: 1,
+          distanceMeters: 2,
+          heartRate: 70,
+          spo2: null,
+          restingHeartRate: null,
+        },
+      ],
+      workoutMinutes: [
+        { ts: `${day}T00:06:00+01:00`, heartRate: 150, steps: 90, kcal: 8 },
+      ],
+    };
+    render(ui(clientFor(day, filled), `/today/detail?cursor=00:06`));
+
+    const readout = document.querySelector(".day-detail-readout") as HTMLElement;
+    expect(within(readout).getByText(/70 bpm/)).toBeTruthy();
+    expect(within(readout).getByText(/3 steps/)).toBeTruthy();
+    expect(within(readout).getByText(/1 kcal/)).toBeTruthy();
+    expect(screen.queryByText(/from workout/)).toBeNull();
   });
 
   it("steps the shared cursor by one minute from the keyboard and writes it to the live region", async () => {

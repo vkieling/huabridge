@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest";
 import type { DayDetail } from "../data/types";
 import {
   cumulativeValues,
+  effectiveVisibility,
+  fillWorkoutGaps,
   formatMinute,
   levelForScore,
   metricAt,
@@ -20,6 +22,7 @@ import {
   stressAt,
   tableRows,
   valueAt,
+  workoutMinuteValues,
   writeDetailVisibility,
   DAY_DETAIL_STORAGE_KEY,
 } from "./day-detail";
@@ -108,6 +111,7 @@ function detail(overrides: Partial<DayDetail> = {}): DayDetail {
         kcal: 500,
       },
     ],
+    workoutMinutes: [],
     ...overrides,
   };
 }
@@ -147,6 +151,38 @@ describe("day detail minute mapping", () => {
     expect(values).toEqual([0, 0, 40, 40, 50]);
     expect(valueAt(values, 3)).toBe(40);
     expect(valueAt([1, null], 1)).toBeNull();
+  });
+});
+
+describe("day detail workout fill", () => {
+  function withWorkoutMinutes(): DayDetail {
+    return detail({
+      workoutMinutes: [
+        { ts: `${DAY}T09:01:00+01:00`, heartRate: 120, steps: 48, kcal: 6 },
+        { ts: `${DAY}T09:30:00+01:00`, heartRate: 130, steps: null, kcal: 5 },
+      ],
+    });
+  }
+
+  it("places the workout samples on the same minute grid as the day", () => {
+    const values = workoutMinuteValues(withWorkoutMinutes(), "heartRate");
+    expect(values[541]).toBe(120);
+    expect(values[570]).toBe(130);
+    expect(values[540]).toBeNull();
+  });
+
+  it("fills only a minute the day itself left empty", () => {
+    const daily: (number | null)[] = Array.from({ length: 24 * 60 }, () => null);
+    const workout: (number | null)[] = Array.from({ length: 24 * 60 }, () => null);
+    daily[10] = 70;
+    workout[10] = 150;
+    workout[11] = 152;
+    const { values, filled } = fillWorkoutGaps(daily, workout);
+    expect(values[10]).toBe(70);
+    expect(filled[10]).toBeNull();
+    expect(values[11]).toBe(152);
+    expect(filled[11]).toBe(152);
+    expect(filled[12]).toBeNull();
   });
 });
 
@@ -226,5 +262,55 @@ describe("day detail metric visibility", () => {
       store,
     );
     expect(JSON.parse(written ?? "[]")).toEqual(["steps", "stress"]);
+  });
+
+  it("hides a no-data metric for the current day only and lets a toggle override it", () => {
+    const saved = effectiveVisibility(
+      {
+        heartRate: true,
+        steps: true,
+        calories: true,
+        distance: true,
+        stress: true,
+        spo2: true,
+        sleep: true,
+      },
+      {
+        heartRate: true,
+        steps: false,
+        calories: true,
+        distance: false,
+        stress: true,
+        spo2: false,
+        sleep: false,
+      },
+      {},
+    );
+    expect(saved.steps).toBe(false);
+    expect(saved.heartRate).toBe(true);
+    // The saved choice is untouched: the no-data metrics are only hidden for this render.
+    const overridden = effectiveVisibility(
+      {
+        heartRate: true,
+        steps: true,
+        calories: true,
+        distance: true,
+        stress: true,
+        spo2: true,
+        sleep: true,
+      },
+      {
+        heartRate: true,
+        steps: false,
+        calories: true,
+        distance: false,
+        stress: true,
+        spo2: false,
+        sleep: false,
+      },
+      { steps: true },
+    );
+    expect(overridden.steps).toBe(true);
+    expect(overridden.distance).toBe(false);
   });
 });

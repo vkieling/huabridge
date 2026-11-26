@@ -808,6 +808,12 @@ export type DayDetail = {
 	sleep: SleepNight | null,
 	/**  Workouts that overlap the day, clipped to its bounds. */
 	workouts: DayDetailWorkout[],
+	/**
+	 *  Per-minute workout samples for heart rate, steps and calories, clipped to the day.
+	 *
+	 *  Kept separate from `minutes` so a stored daily reading always wins the screen's fill.
+	 */
+	workoutMinutes: DayDetailWorkoutMinute[],
 };
 
 /**
@@ -865,6 +871,26 @@ export type DayDetailWorkout = {
 	distanceMeters: number,
 	/**  Kilocalories. */
 	kcal: number,
+};
+
+/**
+ *  One minute of a stored workout's samples, for the Day details gap fill.
+ *
+ *  The values are aggregated from `17/0A` samples inside the minute: heart rate is the mean of the
+ *  valid readings, steps is the mean step rate (steps per minute) and kcal is the sum of the
+ *  samples' per-sample calorie counts, the reading `HuaweiWorkoutGbParser` sums into the workout's
+ *  total. Only the measures this minute's samples carried are present. The fill never replaces a
+ *  stored daily minute; the screen draws these values only where its own minute is a gap.
+ */
+export type DayDetailWorkoutMinute = {
+	/**  Minute start, ISO 8601 with the local offset. */
+	ts: string,
+	/**  Mean heart rate, ignoring zero and out-of-range samples. */
+	heartRate: number | null,
+	/**  Mean step rate in steps per minute. */
+	steps: number | null,
+	/**  Sum of the minute's per-sample kilocalories. */
+	kcal: number | null,
 };
 
 /**
@@ -980,7 +1006,7 @@ export type DemoStatus = {
 	label: string,
 	/**  Directory holding the throwaway database and credential file. */
 	directory: string,
-	/**  Simulator model the workspace serves (`watch-fit-4`, `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`). */
+	/**  Simulator model the workspace serves (`watch-fit-4` or `magicwatch2`). */
 	model: string,
 };
 

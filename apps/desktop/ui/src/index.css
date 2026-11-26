@@ -43,6 +43,7 @@
   /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
      stage marks keep at least 3:1 on --surface. */
   --metric-heart: #a15463;
+  --metric-heart-soft: #c9878f;
   --metric-stress: #69706a;
   --metric-stress-soft: #767c76;
   --sleep-deep: #1f4a6d;
@@ -132,6 +133,7 @@
   /* Semantic chart marks: metric marks keep at least 3:1 on --surface and --accent-soft;
      stage marks keep at least 3:1 on --surface. */
   --metric-heart: #e0a0ab;
+  --metric-heart-soft: #b8838d;
   --metric-stress: #848a84;
   --metric-stress-soft: #747a74;
   --sleep-deep: #5f93c4;
@@ -3521,6 +3523,21 @@ select.input {
 .day-detail-hint {
   max-width: 420px;
   line-height: 1.4;
+}
+
+.day-detail-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.day-detail-zoom-state {
+  padding: 2px 8px;
+  border: 1px solid var(--control);
+  border-radius: 999px;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .day-detail-readout {

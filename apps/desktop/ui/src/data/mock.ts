@@ -33,6 +33,7 @@ import type {
   DayDetailMinute,
   DayDetailStress,
   DayDetailWorkout,
+  DayDetailWorkoutMinute,
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
@@ -602,6 +603,63 @@ function minuteFromInstant(date: IsoDate, instant: string): number {
 }
 
 /**
+ * The mock day that demonstrates the workout gap fill.
+ *
+ * Its daily minute grid has no heart rate or steps inside the workout, as if the watch kept the
+ * session in its workout store only; the fill then draws the workout samples in the charts.
+ */
+const WORKOUT_FILL_DATE = addDays(MOCK_TODAY, -1);
+
+/** The day's stored workout samples, bucketed into per-minute heart rate, steps and kcal. */
+function workoutMinutesFor(date: IsoDate): DayDetailWorkoutMinute[] {
+  const dayStart = Date.parse(isoAt(date, 0));
+  const byMinute = new Map<number, { heart: number[]; steps: number[] }>();
+  for (const workout of WORKOUTS) {
+    if (isoDateOf(workout.summary.start) !== date) continue;
+    const start = Date.parse(workout.summary.start);
+    for (const sample of workout.detail.samples) {
+      const index = Math.floor((start + sample.t * 1_000 - dayStart) / 60_000);
+      if (index < 0 || index >= 24 * 60) continue;
+      const bucket = byMinute.get(index) ?? { heart: [], steps: [] };
+      if (sample.heartRate !== null && sample.heartRate > 0) bucket.heart.push(sample.heartRate);
+      if (sample.cadence !== null && sample.cadence > 0) bucket.steps.push(sample.cadence);
+      byMinute.set(index, bucket);
+    }
+  }
+  const mean = (values: number[]) =>
+    values.length === 0
+      ? null
+      : Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+  return [...byMinute.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([index, bucket]) => {
+      const workout = WORKOUTS.find(
+        (entry) =>
+          isoDateOf(entry.summary.start) === date &&
+          index >= minuteFromInstant(date, entry.summary.start) &&
+          index <
+            minuteFromInstant(date, entry.summary.start) +
+              Math.ceil(entry.summary.durationSeconds / 60),
+      );
+      const kcal =
+        workout && workout.summary.durationSeconds > 0
+          ? Math.max(
+              1,
+              Math.round(
+                workout.summary.kcal / Math.max(1, workout.summary.durationSeconds / 60),
+              ),
+            )
+          : null;
+      return {
+        ts: instantOf(date, index),
+        heartRate: mean(bucket.heart),
+        steps: mean(bucket.steps),
+        kcal,
+      };
+    });
+}
+
+/**
  * A plausible minute grid for a generated mock day.
  *
  * Steps and calories keep each hour's existing total, while a share of the minutes are simply
@@ -734,7 +792,19 @@ function buildDayDetail(date: IsoDate): DayDetail {
   // The night that woke on this morning is the one the day view explains; the watch's own
   // dictionary key is the evening the night began.
   const sleep = NIGHTS.get(addDays(date, -1)) ?? NIGHTS.get(date) ?? null;
-  return { date, minutes, stress, sleep, workouts };
+
+  // One day keeps its workout in the workout store only, so the fill is visible.
+  if (date === WORKOUT_FILL_DATE) {
+    for (const minute of minutes) {
+      const clock = minuteFromInstant(date, minute.ts);
+      if (workoutSpans.some((span) => clock >= span.start && clock < span.end)) {
+        minute.heartRate = null;
+        minute.steps = null;
+      }
+    }
+  }
+
+  return { date, minutes, stress, sleep, workouts, workoutMinutes: workoutMinutesFor(date) };
 }
 
 function workoutFallback(date: IsoDate): WorkoutSummary {
@@ -2550,7 +2620,7 @@ export const mockSource: DataSource = {
     await latency();
     failIfAsked("The day details");
     if (emptyIfAsked() || mockMode === "zero") {
-      return { date, minutes: [], stress: [], sleep: null, workouts: [] };
+      return { date, minutes: [], stress: [], sleep: null, workouts: [], workoutMinutes: [] };
     }
     return buildDayDetail(date);
   },

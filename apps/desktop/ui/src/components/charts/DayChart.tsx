@@ -17,6 +17,57 @@ import { formatMinute } from "../../lib/day-detail";
 import { readCssVar } from "./scale";
 
 const DAY_MINUTES = 24 * 60;
+/** The narrowest x span a drag or a screenshot zoom may select, in minutes. */
+const DAY_MIN_ZOOM_MINUTES = 15;
+
+/** An x range on the 00:00–24:00 axis, in minutes. */
+export interface DayChartZoom {
+  min: number;
+  max: number;
+}
+
+/**
+ * The day chart's x range, honouring a requested drag/setScale range.
+ *
+ * uPlot passes the requested `min`/`max` to the range callback after a drag; those values win.
+ * Otherwise the lifted zoom state applies, and with neither the whole day is shown. The result is
+ * clamped to the day and never narrower than {@link DAY_MIN_ZOOM_MINUTES}.
+ */
+export function dayChartXRange(
+  zoom: DayChartZoom | null | undefined,
+  requestedMin?: number | null,
+  requestedMax?: number | null,
+): [number, number] {
+  const requested =
+    typeof requestedMin === "number" &&
+    Number.isFinite(requestedMin) &&
+    typeof requestedMax === "number" &&
+    Number.isFinite(requestedMax)
+      ? { min: requestedMin, max: requestedMax }
+      : zoom && zoom.max > zoom.min
+        ? zoom
+        : { min: 0, max: DAY_MINUTES };
+  let min = Math.min(DAY_MINUTES, Math.max(0, requested.min));
+  let max = Math.min(DAY_MINUTES, Math.max(0, requested.max));
+  if (max < min) [min, max] = [max, min];
+  // uPlot offers the data's own last index (23:59) as the auto-range bounds; that is the whole
+  // day, not a one-minute zoom.
+  if (max - min >= DAY_MINUTES - 1) return [0, DAY_MINUTES];
+  if (max - min < DAY_MIN_ZOOM_MINUTES) {
+    const center = (min + max) / 2;
+    min = center - DAY_MIN_ZOOM_MINUTES / 2;
+    max = center + DAY_MIN_ZOOM_MINUTES / 2;
+    if (min < 0) {
+      max -= min;
+      min = 0;
+    }
+    if (max > DAY_MINUTES) {
+      min -= max - DAY_MINUTES;
+      max = DAY_MINUTES;
+    }
+  }
+  return [Math.max(0, min), Math.min(DAY_MINUTES, max)];
+}
 
 export interface DayChartSeries {
   key: string;
@@ -48,21 +99,28 @@ export interface DayChartRun extends DayChartSpan {
 
 export type DayChartRunMode = "stress" | "stage";
 
+// Stable empty props: a fresh `[]` on every render would rebuild the uPlot instance.
+const NO_RUNS: DayChartRun[] = [];
+const NO_STAGE_ROWS: string[] = [];
+const NO_WORKOUTS: DayChartSpan[] = [];
+
 export function DayChart({
   series,
   height = 132,
   ariaLabel,
   formatY,
   formatY2,
-  runs = [],
+  runs = NO_RUNS,
   runMode,
-  stageRows = [],
-  workouts = [],
+  stageRows = NO_STAGE_ROWS,
+  workouts = NO_WORKOUTS,
   syncKey = "day-detail",
   cursorMinute = null,
   onCursor,
   resetToken = 0,
   onRequestReset,
+  zoom = null,
+  onZoom,
   reference,
   tooltip,
 }: {
@@ -80,6 +138,10 @@ export function DayChart({
   onCursor?: (minute: number | null) => void;
   resetToken?: number;
   onRequestReset?: () => void;
+  /** The shared x range; every chart in the stack draws the same one. */
+  zoom?: DayChartZoom | null;
+  /** A user drag reports the new range up so every chart follows it. */
+  onZoom?: (zoom: DayChartZoom | null) => void;
   reference?: { value: number; label: string } | null;
   /** The hovered chart's value, printed in a small tooltip beside the cursor. */
   tooltip?: (minute: number) => string;
@@ -88,8 +150,15 @@ export function DayChart({
   const plotRef = useRef<uPlot | null>(null);
   const firstReset = useRef(resetToken);
   const pointerInside = useRef(false);
+  const userSelected = useRef(false);
   const [hover, setHover] = useState<{ left: number; top: number } | null>(null);
   const { resolved } = useTheme();
+  // The chart is rebuilt on width, series and theme changes; the range callback must still see the
+  // zoom the screen currently holds. A ref keeps it out of the rebuild dependencies.
+  const zoomRef = useRef<DayChartZoom | null>(zoom);
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
 
   useEffect(() => {
     const host = ref.current;
@@ -157,9 +226,12 @@ export function DayChart({
     };
     const y2Range = (): [number, number] => [Math.max(0, secondMin - 1), secondMax + 1];
 
-    const overlay: uPlot.Plugin = {
+    const workoutShade: uPlot.Plugin = {
       hooks: {
-        draw: (self) => {
+        // Draw the shade before the grid and the series, so a workout's own samples stay visible
+        // on top of their band.
+        drawClear: (self) => {
+          if (workouts.length === 0) return;
           const context = self.ctx;
           const top = self.bbox.top;
           const plotHeight = self.bbox.height;
@@ -170,6 +242,18 @@ export function DayChart({
             context.fillStyle = workoutFill;
             context.fillRect(left, top, Math.max(0, right - left), plotHeight);
           }
+          context.restore();
+        },
+      },
+    };
+
+    const overlay: uPlot.Plugin = {
+      hooks: {
+        draw: (self) => {
+          const context = self.ctx;
+          const top = self.bbox.top;
+          const plotHeight = self.bbox.height;
+          context.save();
           if (runMode === "stress") {
             for (const run of runs) {
               const left = self.valToPos(run.start, "x", true);
@@ -289,7 +373,21 @@ export function DayChart({
       },
       legend: { show: false },
       scales: {
-        x: { time: false, range: () => [0, DAY_MINUTES] },
+        x: {
+          time: false,
+          range: (_self, min, max) => {
+            // uPlot's initial auto-range offers the data's own 00:00–23:59 bounds; that is not a
+            // drag, so the lifted zoom still decides. A real drag passes a narrower range.
+            const wholeData =
+              typeof min === "number" &&
+              typeof max === "number" &&
+              min <= 0.5 &&
+              max >= DAY_MINUTES - 1;
+            return wholeData
+              ? dayChartXRange(zoomRef.current)
+              : dayChartXRange(zoomRef.current, min, max);
+          },
+        },
         y: { range: yRange },
         ...(hasSecondAxis ? { y2: { range: y2Range } } : {}),
       },
@@ -316,7 +414,9 @@ export function DayChart({
                 : undefined,
         })),
       ],
-      plugins: referencePlugin ? [overlay, referencePlugin] : [overlay],
+      plugins: referencePlugin
+        ? [workoutShade, overlay, referencePlugin]
+        : [workoutShade, overlay],
       hooks: {
         setCursor: [
           (self) => {
@@ -335,6 +435,30 @@ export function DayChart({
               top: self.bbox.top + (top ?? self.bbox.height / 2),
             });
             onCursor?.(minute);
+          },
+        ],
+        setSelect: [
+          (self) => {
+            // A drag selection is the only user gesture that changes the x scale here; the
+            // setScale hook below must not mistake a mount or another chart's zoom for one.
+            userSelected.current = self.select.width > 0;
+          },
+        ],
+        setScale: [
+          (self, key) => {
+            if (key !== "x" || !userSelected.current) return;
+            userSelected.current = false;
+            const { min, max } = self.scales.x;
+            if (typeof min !== "number" || typeof max !== "number") return;
+            const range = dayChartXRange(null, min, max);
+            // uPlot can settle the full width one minute short of 24:00; that is still the whole
+            // day, not a zoom.
+            const wholeDay = range[0] <= 0.5 && range[1] >= DAY_MINUTES - 1;
+            if (wholeDay) {
+              onZoom?.(null);
+              return;
+            }
+            onZoom?.({ min: range[0], max: range[1] });
           },
         ],
       },
@@ -363,17 +487,35 @@ export function DayChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [width, height, series, runs, workouts, stageRows, runMode, resolved, reference?.value, reference?.label]);
 
+  // Another chart's drag (or a screenshot zoom) moves this chart's x range too.
+  useEffect(() => {
+    const plot = plotRef.current;
+    if (!plot || !zoom) return;
+    const [min, max] = dayChartXRange(zoom);
+    const scale = plot.scales.x;
+    if (
+      typeof scale.min === "number" &&
+      typeof scale.max === "number" &&
+      Math.abs(scale.min - min) < 0.5 &&
+      Math.abs(scale.max - max) < 0.5
+    ) {
+      return;
+    }
+    plot.setScale("x", { min, max });
+  }, [zoom]);
+
   // A cursor chosen by another chart (or by the keyboard) moves this chart too.
   useEffect(() => {
     const plot = plotRef.current;
     if (!plot || cursorMinute === null) return;
+    if (zoom && (cursorMinute < zoom.min || cursorMinute > zoom.max)) return;
     const left = plot.valToPos(
       Math.min(DAY_MINUTES - 1, Math.max(0, cursorMinute)),
       "x",
       false,
     );
     plot.setCursor({ left, top: plot.bbox.top + plot.bbox.height / 2 }, true);
-  }, [cursorMinute]);
+  }, [cursorMinute, zoom]);
 
   // A reset requested anywhere in the stack returns every chart to the whole day.
   useEffect(() => {
@@ -388,8 +530,11 @@ export function DayChart({
     onCursor(Math.min(DAY_MINUTES - 1, Math.max(0, from + delta)));
   }
 
+  const cursorInZoom =
+    zoom === null ||
+    (cursorMinute !== null && cursorMinute >= zoom.min && cursorMinute <= zoom.max);
   const hoverText =
-    hover && cursorMinute !== null && tooltip ? tooltip(cursorMinute) : null;
+    hover && cursorMinute !== null && cursorInZoom && tooltip ? tooltip(cursorMinute) : null;
   const tooltipLeft = hover
     ? Math.max(4, Math.min(hover.left + 12, Math.max(4, width - 196)))
     : 0;
@@ -437,7 +582,7 @@ export function DayChart({
           onDoubleClick={(event) => {
             event.preventDefault();
             onRequestReset?.();
-            plotRef.current?.setScale("x", { min: 0, max: DAY_MINUTES });
+            if (!onRequestReset) plotRef.current?.setScale("x", { min: 0, max: DAY_MINUTES });
           }}
         />
         {hoverText !== null && cursorMinute !== null ? (

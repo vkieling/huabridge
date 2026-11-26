@@ -8,7 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { useAppActions } from "../app-context";
@@ -21,8 +21,12 @@ import {
   formatMinutes,
 } from "../data/format";
 import type { DayDetail as DayDetailData } from "../data/types";
-import { DayChart } from "../components/charts/DayChart";
-import type { DayChartRun, DayChartSeries } from "../components/charts/DayChart";
+import { DayChart, dayChartXRange } from "../components/charts/DayChart";
+import type {
+  DayChartRun,
+  DayChartSeries,
+  DayChartZoom,
+} from "../components/charts/DayChart";
 import { IconArrowLeft, IconArrowRight } from "../components/icons";
 import {
   EmptyState,
@@ -35,6 +39,9 @@ import {
 import {
   cumulativeValues,
   DAY_DETAIL_LABELS,
+  DAY_DETAIL_METRICS,
+  effectiveVisibility,
+  fillWorkoutGaps,
   formatMinute,
   metricAt,
   minuteOfDay,
@@ -46,6 +53,7 @@ import {
   stressRuns,
   tableRows,
   valueAt,
+  workoutMinuteValues,
   workoutRuns,
   writeDetailVisibility,
   type DayDetailMetric,
@@ -89,8 +97,17 @@ interface DayModel {
   sleep: ReturnType<typeof sleepStageRuns>;
   sleepRows: string[];
   workouts: ReturnType<typeof workoutRuns>;
+  /** Workout-sample values that fill a gap in the corresponding daily series. */
+  heartFill: (number | null)[];
+  stepsFill: (number | null)[];
+  kcalFill: (number | null)[];
   has: Record<DayDetailMetric, boolean>;
 }
+
+/** Before the day has loaded, every chip looks as if it has data; nothing is drawn yet. */
+const ALL_HAS: Record<DayDetailMetric, boolean> = Object.fromEntries(
+  DAY_DETAIL_METRICS.map((metric) => [metric, true]),
+) as Record<DayDetailMetric, boolean>;
 
 function hasValue(values: (number | null)[]): boolean {
   return values.some((value) => value !== null);
@@ -106,6 +123,10 @@ function buildModel(detail: DayDetailData): DayModel {
   const stress = stressRuns(detail);
   const sleep = sleepStageRuns(detail);
   const sleepRows = [...new Set(sleep.map((run) => run.label))];
+  // Workouts fill only heart rate, steps and calories, and only where the daily minute is a gap.
+  const heartFill = fillWorkoutGaps(heart, workoutMinuteValues(detail, "heartRate")).filled;
+  const stepsFill = fillWorkoutGaps(steps, workoutMinuteValues(detail, "steps")).filled;
+  const kcalFill = fillWorkoutGaps(kcal, workoutMinuteValues(detail, "kcal")).filled;
   return {
     detail,
     heart,
@@ -119,10 +140,13 @@ function buildModel(detail: DayDetailData): DayModel {
     sleep,
     sleepRows,
     workouts: workoutRuns(detail),
+    heartFill,
+    stepsFill,
+    kcalFill,
     has: {
-      heartRate: hasValue(heart) || hasValue(resting),
-      steps: hasValue(steps),
-      calories: hasValue(kcal),
+      heartRate: hasValue(heart) || hasValue(resting) || hasValue(heartFill),
+      steps: hasValue(steps) || hasValue(stepsFill),
+      calories: hasValue(kcal) || hasValue(kcalFill),
       distance: hasValue(distance),
       stress: stress.length > 0,
       spo2: hasValue(spo2),
@@ -145,23 +169,59 @@ export default function DayDetail() {
     queryFn: () => dataSource.dayDetail(selected),
   });
 
-  // `?hide=` and `?cursor=` are screenshot states, like the mock's `?mock=` flags. The ordinary
-  // path reads the saved choice and starts with no cursor.
-  const [visible, setVisible] = useState(() => initialVisibility(search));
+  // `?hide=`, `?cursor=` and `?zoom=` are screenshot states, like the mock's `?mock=` flags. The
+  // ordinary path reads the saved choice and starts with no cursor or zoom.
+  const [saved, setSaved] = useState(() => initialVisibility(search));
+  const [overrides, setOverrides] = useState<{
+    day: string;
+    values: Partial<Record<DayDetailMetric, boolean>>;
+  }>(() => ({ day: selected, values: {} }));
   const [cursorMinute, setCursorMinute] = useState<number | null>(() =>
     parseCursor(search.get("cursor")),
   );
+  const [zoomState, setZoomState] = useState<{ day: string; zoom: DayChartZoom | null }>(() => ({
+    day: selected,
+    zoom: parseZoom(search.get("zoom")),
+  }));
   const [resetToken, setResetToken] = useState(0);
-
+  const dayRef = useRef(selected);
   useEffect(() => {
-    writeDetailVisibility(visible);
-  }, [visible]);
+    dayRef.current = selected;
+  }, [selected]);
+  const lastDay = useRef(selected);
+  const zoom = zoomState.day === selected ? zoomState.zoom : null;
+
+  // A new day starts with the whole day again and drops this screen's per-day chip toggles.
+  useEffect(() => {
+    if (lastDay.current === selected) return;
+    lastDay.current = selected;
+    setOverrides({ day: selected, values: {} });
+    setResetToken((token) => token + 1);
+  }, [selected]);
+
+  const onCursor = useCallback((minute: number | null) => setCursorMinute(minute), []);
+  const onZoom = useCallback((next: DayChartZoom | null) => {
+    setZoomState({ day: dayRef.current, zoom: next });
+  }, []);
+  const requestReset = useCallback(() => {
+    setZoomState({ day: dayRef.current, zoom: null });
+    setResetToken((token) => token + 1);
+  }, []);
 
   // The whole chart model is memoised: a cursor move must not rebuild every uPlot instance.
   const model = useMemo(
     () => (detail.data ? buildModel(detail.data) : null),
     [detail.data],
   );
+
+  // A no-data chart starts hidden for this day only, so the saved choice is written on a chip
+  // toggle rather than on mount.
+  const effective = effectiveVisibility(
+    saved,
+    model?.has ?? ALL_HAS,
+    overrides.day === selected ? overrides.values : {},
+  );
+
   const series = useMemo(() => {
     if (!model) return null;
     return {
@@ -185,6 +245,17 @@ export default function DayDetail() {
               } satisfies DayChartSeries,
             ]
           : []),
+        ...(hasValue(model.heartFill)
+          ? [
+              {
+                key: "heart-rate-workout",
+                label: "Heart rate from workout",
+                values: model.heartFill,
+                kind: "line",
+                color: "var(--metric-heart-soft)",
+              } satisfies DayChartSeries,
+            ]
+          : []),
       ],
       steps: [
         {
@@ -194,6 +265,17 @@ export default function DayDetail() {
           kind: "bars",
           color: "var(--chart-1)",
         } satisfies DayChartSeries,
+        ...(hasValue(model.stepsFill)
+          ? [
+              {
+                key: "steps-workout",
+                label: "Steps from workout",
+                values: model.stepsFill,
+                kind: "bars",
+                color: "var(--chart-1-40)",
+              } satisfies DayChartSeries,
+            ]
+          : []),
         {
           key: "steps-total",
           label: "Running total",
@@ -212,6 +294,17 @@ export default function DayDetail() {
           kind: "bars",
           color: "var(--chart-1-60)",
         } satisfies DayChartSeries,
+        ...(hasValue(model.kcalFill)
+          ? [
+              {
+                key: "calories-workout",
+                label: "Calories from workout",
+                values: model.kcalFill,
+                kind: "bars",
+                color: "var(--chart-1-40)",
+              } satisfies DayChartSeries,
+            ]
+          : []),
       ],
       distance: [
         {
@@ -236,9 +329,6 @@ export default function DayDetail() {
     };
   }, [model]);
 
-  const onCursor = useCallback((minute: number | null) => setCursorMinute(minute), []);
-  const requestReset = useCallback(() => setResetToken((token) => token + 1), []);
-
   function chooseDay(value: string) {
     if (!isCalendarDate(value) || value > today) return;
     const next = new URLSearchParams(search);
@@ -248,7 +338,16 @@ export default function DayDetail() {
   }
 
   function toggleMetric(metric: DayDetailMetric) {
-    setVisible((current) => ({ ...current, [metric]: !current[metric] }));
+    const next = !effective[metric];
+    setSaved((current) => {
+      const updated = { ...current, [metric]: next };
+      writeDetailVisibility(updated);
+      return updated;
+    });
+    setOverrides((current) => ({
+      day: selected,
+      values: { ...(current.day === selected ? current.values : {}), [metric]: next },
+    }));
   }
 
   const previous = previousDay(selected);
@@ -316,9 +415,6 @@ export default function DayDetail() {
             Today
           </Link>
         )}
-        <span className="today-toolbar-note">
-          Read from this Mac's stored history; nothing is synced by opening this screen.
-        </span>
       </nav>
       {selection.problem ? (
         <div className="notice notice-warning today-date-notice" role="status">
@@ -378,21 +474,33 @@ export default function DayDetail() {
               key={metric}
               type="button"
               className="chip-toggle"
-              aria-pressed={visible[metric]}
+              aria-pressed={effective[metric]}
               aria-controls={`day-chart-${metric}`}
               onClick={() => toggleMetric(metric)}
             >
               <span className="chip-toggle-mark" aria-hidden>
-                {visible[metric] ? "✓" : "○"}
+                {effective[metric] ? "✓" : "○"}
               </span>
               {DAY_DETAIL_LABELS[metric]}
               {model.has[metric] ? null : <span className="chip-empty">No data</span>}
             </button>
           ))}
         </div>
-        <div className="day-detail-hint small muted">
-          Drag across a chart to zoom every chart; double-click to reset. A focused chart steps one
-          minute with ← and →.
+        <div className="day-detail-zoom small">
+          {zoom ? (
+            <span className="day-detail-zoom-state">
+              {formatMinute(zoom.min)}–{formatMinute(zoom.max)}
+            </span>
+          ) : null}
+          <div className="day-detail-hint muted">
+            Drag across a chart to zoom every chart; double-click to reset. A focused chart steps one
+            minute with ← and →.
+          </div>
+          {zoom ? (
+            <button type="button" className="btn btn-sm" onClick={requestReset}>
+              Reset zoom
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -404,7 +512,7 @@ export default function DayDetail() {
         ) : (
           <>
             <strong className="day-detail-time">{formatMinute(cursorMinute)}</strong>
-            {CHART_ORDER.filter((metric) => visible[metric]).map((metric) => (
+            {CHART_ORDER.filter((metric) => effective[metric]).map((metric) => (
               <span className="day-detail-value" key={metric}>
                 <span className="day-detail-value-label">{DAY_DETAIL_LABELS[metric]}</span>
                 {tooltipValue(model, metric, cursorMinute)}
@@ -425,15 +533,17 @@ export default function DayDetail() {
       )}
 
       <div className="section day-detail-charts">
-        {CHART_ORDER.filter((metric) => visible[metric]).map((metric) => (
+        {CHART_ORDER.filter((metric) => effective[metric]).map((metric) => (
           <MetricPanel
             key={metric}
             metric={metric}
             model={model}
             series={series[metric]}
             cursorMinute={cursorMinute}
+            zoom={zoom}
             resetToken={resetToken}
             onCursor={onCursor}
+            onZoom={onZoom}
             onRequestReset={requestReset}
           />
         ))}
@@ -468,10 +578,33 @@ function parseCursor(raw: string | null): number | null {
   return hour * 60 + minute;
 }
 
+/** A `?zoom=HH:MM-HH:MM` screenshot state, clamped to the day and the minimum span. */
+function parseZoom(raw: string | null): DayChartZoom | null {
+  const match = /^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/.exec(raw ?? "");
+  if (!match) return null;
+  const [fromHour, fromMinute, toHour, toMinute] = match.slice(1).map(Number);
+  if (
+    fromHour > 24 ||
+    toHour > 24 ||
+    fromMinute > 59 ||
+    toMinute > 59 ||
+    fromHour * 60 + fromMinute >= toHour * 60 + toMinute
+  ) {
+    return null;
+  }
+  const [min, max] = dayChartXRange({
+    min: fromHour * 60 + fromMinute,
+    max: toHour * 60 + toMinute,
+  });
+  return { min, max };
+}
+
 function tooltipValue(model: DayModel, metric: DayDetailMetric, minute: number): string {
   if (metric === "heartRate") {
     const value = valueAt(model.heart, minute);
     const resting = valueAt(model.resting, minute);
+    const fill = valueAt(model.heartFill, minute);
+    if (value === null && fill !== null) return `${fill} bpm from workout`;
     if (value === null && resting === null) return "No data";
     return `${value ?? "—"} bpm${resting !== null ? ` · resting ${resting}` : ""}`;
   }
@@ -483,6 +616,15 @@ function tooltipValue(model: DayModel, metric: DayDetailMetric, minute: number):
   if (metric === "sleep") {
     return sleepAt(model.detail, minute) ?? "No data";
   }
+  if (metric === "steps" || metric === "calories") {
+    const daily = valueAt(metric === "steps" ? model.steps : model.kcal, minute);
+    if (daily === null) {
+      const fill = valueAt(metric === "steps" ? model.stepsFill : model.kcalFill, minute);
+      if (fill !== null) {
+        return `${fill} ${metric === "steps" ? "steps" : "kcal"} from workout`;
+      }
+    }
+  }
   return metricAt(model.detail, metric, minute);
 }
 
@@ -491,16 +633,20 @@ function MetricPanel({
   model,
   series,
   cursorMinute,
+  zoom,
   resetToken,
   onCursor,
+  onZoom,
   onRequestReset,
 }: {
   metric: DayDetailMetric;
   model: DayModel;
   series: DayChartSeries[];
   cursorMinute: number | null;
+  zoom: DayChartZoom | null;
   resetToken: number;
   onCursor: (minute: number | null) => void;
+  onZoom: (zoom: DayChartZoom | null) => void;
   onRequestReset: () => void;
 }) {
   const label = DAY_DETAIL_LABELS[metric];
@@ -531,8 +677,10 @@ function MetricPanel({
             formatY={(value) => axisLabel(metric, model, value)}
             formatY2={metric === "steps" ? (value) => formatInt(value) : undefined}
             cursorMinute={cursorMinute}
+            zoom={zoom}
             resetToken={resetToken}
             onCursor={onCursor}
+            onZoom={onZoom}
             onRequestReset={onRequestReset}
             tooltip={(minute) => tooltipValue(model, metric, minute)}
           />
@@ -561,34 +709,65 @@ function axisLabel(metric: DayDetailMetric, model: DayModel, value: number): str
 
 function chartNote(metric: DayDetailMetric, model: DayModel): string {
   if (!model.has[metric]) return "No data";
-  if (metric === "heartRate") return "One line, resting rate dashed";
-  if (metric === "steps") return "Bars per minute; line is the running total";
+  const fill = workoutFillNote(metric, model);
+  if (metric === "heartRate") return `One line, resting rate dashed${fill}`;
+  if (metric === "steps") return `Bars per minute; line is the running total${fill}`;
+  if (metric === "calories") return `Every stored minute; missing minutes stay gaps${fill}`;
   if (metric === "stress") return "Intervals coloured low, normal and high";
   if (metric === "sleep") return "The night that woke on this morning";
   return "Every stored minute; missing minutes stay gaps";
 }
 
+/** The note for the metrics a stored workout can top up, without changing the daily total. */
+function workoutFillNote(metric: DayDetailMetric, model: DayModel): string {
+  const filled =
+    metric === "heartRate"
+      ? model.heartFill
+      : metric === "steps"
+        ? model.stepsFill
+        : metric === "calories"
+          ? model.kcalFill
+          : null;
+  if (!filled || !hasValue(filled)) return "";
+  return " · lighter marks are workout samples, excluded from the total";
+}
+
 function chartSummary(metric: DayDetailMetric, model: DayModel): string {
   const detail = model.detail;
+  const fillCount =
+    metric === "heartRate"
+      ? model.heartFill.filter((value) => value !== null).length
+      : metric === "steps"
+        ? model.stepsFill.filter((value) => value !== null).length
+        : metric === "calories"
+          ? model.kcalFill.filter((value) => value !== null).length
+          : 0;
+  const fillSuffix = fillCount > 0 ? " · workout fill excluded" : "";
   if (metric === "heartRate") {
     const values = model.heart.filter((value): value is number => value !== null);
-    if (values.length === 0) return "No data";
+    if (values.length === 0) {
+      return fillCount > 0 ? "No daily reading · workout fill shown" : "No data";
+    }
     const resting = model.resting.filter((value): value is number => value !== null);
     const restingText =
       resting.length > 0
         ? ` · resting ${Math.round(resting.reduce((sum, value) => sum + value, 0) / resting.length)}`
         : "";
-    return `${Math.min(...values)}–${Math.max(...values)} bpm${restingText}`;
+    return `${Math.min(...values)}–${Math.max(...values)} bpm${restingText}${fillSuffix}`;
   }
   if (metric === "steps") {
     const values = model.steps.filter((value): value is number => value !== null);
-    if (values.length === 0) return "No data";
-    return `${formatInt(values.reduce((sum, value) => sum + value, 0))} steps · ${values.length} minutes`;
+    if (values.length === 0) {
+      return fillCount > 0 ? "No daily reading · workout fill shown" : "No data";
+    }
+    return `${formatInt(values.reduce((sum, value) => sum + value, 0))} steps · ${values.length} minutes${fillSuffix}`;
   }
   if (metric === "calories") {
     const values = model.kcal.filter((value): value is number => value !== null);
-    if (values.length === 0) return "No data";
-    return `${formatInt(values.reduce((sum, value) => sum + value, 0))} kcal`;
+    if (values.length === 0) {
+      return fillCount > 0 ? "No daily reading · workout fill shown" : "No data";
+    }
+    return `${formatInt(values.reduce((sum, value) => sum + value, 0))} kcal${fillSuffix}`;
   }
   if (metric === "distance") {
     const values = model.distance.filter((value): value is number => value !== null);

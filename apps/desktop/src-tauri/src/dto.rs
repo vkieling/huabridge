@@ -526,6 +526,29 @@ pub struct DayDetailWorkout {
     pub kcal: i64,
 }
 
+/// One minute of a stored workout's samples, for the Day details gap fill.
+///
+/// The values are aggregated from `17/0A` samples inside the minute: heart rate is the mean of the
+/// valid readings, steps is the mean step rate (steps per minute) and kcal is the sum of the
+/// samples' per-sample calorie counts, the reading `HuaweiWorkoutGbParser` sums into the workout's
+/// total. Only the measures this minute's samples carried are present. The fill never replaces a
+/// stored daily minute; the screen draws these values only where its own minute is a gap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DayDetailWorkoutMinute {
+    /// Minute start, ISO 8601 with the local offset.
+    pub ts: String,
+    /// Mean heart rate, ignoring zero and out-of-range samples.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub heart_rate: Option<i64>,
+    /// Mean step rate in steps per minute.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub steps: Option<i64>,
+    /// Sum of the minute's per-sample kilocalories.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub kcal: Option<i64>,
+}
+
 /// One local calendar day at minute resolution for the Day details screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -540,6 +563,10 @@ pub struct DayDetail {
     pub sleep: Option<SleepNight>,
     /// Workouts that overlap the day, clipped to its bounds.
     pub workouts: Vec<DayDetailWorkout>,
+    /// Per-minute workout samples for heart rate, steps and calories, clipped to the day.
+    ///
+    /// Kept separate from `minutes` so a stored daily reading always wins the screen's fill.
+    pub workout_minutes: Vec<DayDetailWorkoutMinute>,
 }
 
 /// One row of the trends window.

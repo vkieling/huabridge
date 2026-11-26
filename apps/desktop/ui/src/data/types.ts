@@ -286,6 +286,18 @@ export interface DayDetailWorkout {
   kcal: number;
 }
 
+/** One minute of a stored workout's samples, for the Day details gap fill. */
+export interface DayDetailWorkoutMinute {
+  /** Minute start, ISO 8601 with the local offset. */
+  ts: IsoInstant;
+  /** Mean heart rate, ignoring zero samples. */
+  heartRate: number | null;
+  /** Mean step rate in steps per minute. */
+  steps: number | null;
+  /** Sum of the minute's per-sample kilocalories. */
+  kcal: number | null;
+}
+
 /** One local calendar day at minute resolution for the Day details screen. */
 export interface DayDetail {
   date: IsoDate;
@@ -294,6 +306,11 @@ export interface DayDetail {
   /** The night that ended on this morning, or the one starting this date when only that exists. */
   sleep: SleepNight | null;
   workouts: DayDetailWorkout[];
+  /**
+   * Per-minute workout samples for heart rate, steps and calories. Separate from `minutes`: the
+   * screen draws them only where the day's own minute is a gap.
+   */
+  workoutMinutes: DayDetailWorkoutMinute[];
 }
 
 /* ------------------------------------------------------------------- sleep */

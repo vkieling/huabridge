@@ -456,6 +456,88 @@ fn detail_workouts(
     Ok(workouts)
 }
 
+/// One minute's stored workout samples, accumulated for the Day details gap fill.
+#[derive(Default)]
+struct WorkoutMinuteSamples {
+    heart_sum: i64,
+    heart_count: i64,
+    step_sum: i64,
+    step_count: i64,
+    kcal_sum: i64,
+    kcal_seen: bool,
+}
+
+/// The day's stored workout samples, bucketed into local minutes.
+///
+/// Heart rate is the mean of the valid readings in the minute (zero and values outside a byte are
+/// ignored), steps is the mean step rate in steps per minute, and kcal is the sum of the samples'
+/// per-sample calories. Gadgetbridge's `HuaweiWorkoutGbParser` adds those same per-sample calories
+/// into the workout total in kcal, so they are increments rather than a running total.
+///
+/// Samples are clipped to `[start, end)`; a workout with no stored samples contributes nothing.
+/// These minutes never overwrite `detail_minutes`; the screen draws them only where the daily
+/// minute has no reading.
+fn detail_workout_minutes(
+    database: &Database,
+    cache: &AreaCache,
+    device: &str,
+    start: i64,
+    end: i64,
+) -> CommandResult<Vec<DayDetailWorkoutMinute>> {
+    let docs = workout_docs(cache)?;
+    let mut minutes: BTreeMap<i64, WorkoutMinuteSamples> = BTreeMap::new();
+    for workout in workouts_durable(database, cache, device)? {
+        let samples = database
+            .workout_detail(device, workout.number)
+            .ok()
+            .flatten()
+            .map(|detail| detail.samples)
+            .filter(|samples| !samples.is_empty())
+            .or_else(|| {
+                docs.iter()
+                    .find(|doc| doc.number == workout.number)
+                    .map(samples_of)
+            })
+            .unwrap_or_default();
+        for sample in samples {
+            if sample.t < start || sample.t >= end {
+                continue;
+            }
+            if sample.heart_rate.is_none()
+                && sample.step_rate.is_none()
+                && sample.calories.is_none()
+            {
+                continue;
+            }
+            let minute_start = sample.t.div_euclid(60) * 60;
+            let entry = minutes.entry(minute_start).or_default();
+            if let Some(heart_rate) = sample.heart_rate.filter(|value| (1..=255).contains(value)) {
+                entry.heart_sum += heart_rate;
+                entry.heart_count += 1;
+            }
+            if let Some(step_rate) = sample.step_rate {
+                entry.step_sum += step_rate;
+                entry.step_count += 1;
+            }
+            if let Some(calories) = sample.calories {
+                entry.kcal_sum += calories;
+                entry.kcal_seen = true;
+            }
+        }
+    }
+    Ok(minutes
+        .into_iter()
+        .map(|(minute_start, sample)| DayDetailWorkoutMinute {
+            ts: time::local_iso(minute_start),
+            heart_rate: (sample.heart_count > 0)
+                .then(|| rounded(sample.heart_sum as f64 / sample.heart_count as f64)),
+            steps: (sample.step_count > 0)
+                .then(|| rounded(sample.step_sum as f64 / sample.step_count as f64)),
+            kcal: sample.kcal_seen.then_some(sample.kcal_sum),
+        })
+        .collect())
+}
+
 /// One day at minute resolution for the Day details screen.
 ///
 /// # Errors
@@ -490,12 +572,14 @@ pub fn day_detail(
         .collect();
     let sleep = detail_night(database, cache, device, day)?;
     let workouts = detail_workouts(database, cache, device, start, end)?;
+    let workout_minutes = detail_workout_minutes(database, cache, device, start, end)?;
     Ok(DayDetail {
         date: day.to_owned(),
         minutes,
         stress,
         sleep,
         workouts,
+        workout_minutes,
     })
 }
 
@@ -2094,7 +2178,8 @@ mod tests {
     use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
     use huawei_session::fetch::{AreaOutcome, FetchReport};
     use huawei_store::records::{
-        DeviceRecord, DurableBatch, StressInterval, SyncOutcome, TruSleepNight, TruSleepStage,
+        DeviceRecord, DurableBatch, DurableWorkoutDetail, StressInterval, SyncOutcome,
+        TruSleepNight, TruSleepStage,
     };
     use huawei_store::schema::Database;
     use serde_json::json;
@@ -2528,6 +2613,33 @@ mod tests {
         (directory, database, cache)
     }
 
+    /// Stores one workout's samples; the summary's start is informational for the fill.
+    fn store_workout(database: &Database, number: i64, start: i64, samples: Vec<RawWorkoutSample>) {
+        database
+            .upsert_device(&DeviceRecord::new(DEVICE))
+            .expect("device");
+        database
+            .import_durable_batch(
+                DEVICE,
+                &DurableBatch {
+                    workouts: vec![DurableWorkoutDetail {
+                        workout_number: number,
+                        summary: Some(RawWorkoutSummary {
+                            number: Some(number),
+                            start: Some(start),
+                            ..RawWorkoutSummary::default()
+                        }),
+                        samples,
+                        ..DurableWorkoutDetail::default()
+                    }],
+                    ..DurableBatch::default()
+                },
+                1_700_000_000,
+                None,
+            )
+            .expect("store workout");
+    }
+
     #[test]
     fn a_recorded_zero_is_not_missing_activity() {
         let (_directory, database, cache) = empty_store();
@@ -2835,6 +2947,118 @@ mod tests {
         assert!(crossing.clipped);
         assert_eq!(crossing.level, StressLevel::Normal);
         assert_eq!(again.stress.len(), 3, "the next day's interval stays out");
+    }
+
+    #[test]
+    fn day_detail_workout_samples_fill_by_minute_without_touching_daily_rows() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-20";
+        let (start, end) = time::day_bounds(day).expect("day bounds");
+        // The stored daily minute is the one the fill must never replace.
+        database
+            .upsert_activity(
+                DEVICE,
+                &[StepRecord {
+                    index: 0,
+                    base_timestamp: start + 5 * 60,
+                    samples: vec![StepSample {
+                        t: start + 5 * 60,
+                        steps: Some(4),
+                        kcal: Some(Kcal::from_millicalories(1_000)),
+                        hr: Some(70),
+                        ..StepSample::default()
+                    }],
+                }],
+            )
+            .expect("store activity");
+
+        let minute = start + 5 * 60;
+        store_workout(
+            &database,
+            7,
+            minute,
+            vec![
+                // Two valid heart rates and one zero in the same minute: the zero is ignored.
+                RawWorkoutSample {
+                    t: minute + 10,
+                    heart_rate: Some(120),
+                    step_rate: Some(30),
+                    calories: Some(2),
+                    ..RawWorkoutSample::default()
+                },
+                RawWorkoutSample {
+                    t: minute + 20,
+                    heart_rate: Some(140),
+                    step_rate: Some(40),
+                    calories: Some(3),
+                    ..RawWorkoutSample::default()
+                },
+                RawWorkoutSample {
+                    t: minute + 30,
+                    heart_rate: Some(0),
+                    ..RawWorkoutSample::default()
+                },
+                // A later minute carries only a heart rate and a calorie count.
+                RawWorkoutSample {
+                    t: start + 7 * 60 + 15,
+                    heart_rate: Some(100),
+                    calories: Some(1),
+                    ..RawWorkoutSample::default()
+                },
+                // Outside the day on either side, so clipped away.
+                RawWorkoutSample {
+                    t: start - 10,
+                    heart_rate: Some(99),
+                    ..RawWorkoutSample::default()
+                },
+                RawWorkoutSample {
+                    t: end,
+                    heart_rate: Some(98),
+                    ..RawWorkoutSample::default()
+                },
+            ],
+        );
+
+        let detail = day_detail(&database, &cache, DEVICE, day).expect("detail");
+        assert_eq!(detail.workout_minutes.len(), 2);
+        let first = &detail.workout_minutes[0];
+        assert_eq!(first.ts, time::local_iso(minute));
+        assert_eq!(first.heart_rate, Some(130), "mean of 120 and 140");
+        assert_eq!(first.steps, Some(35), "mean step rate, steps per minute");
+        assert_eq!(first.kcal, Some(5), "sum of the samples' kcal increments");
+        let second = &detail.workout_minutes[1];
+        assert_eq!(second.ts, time::local_iso(start + 7 * 60));
+        assert_eq!(second.heart_rate, Some(100));
+        assert_eq!(second.steps, None, "no step rate in this minute");
+        assert_eq!(second.kcal, Some(1));
+
+        // The fill is additive: the stored daily row keeps its own values untouched.
+        assert_eq!(detail.minutes.len(), 1);
+        assert_eq!(detail.minutes[0].heart_rate, Some(70));
+        assert_eq!(detail.minutes[0].steps, Some(4));
+        assert_eq!(detail.minutes[0].kcal, Some(1));
+        assert!(
+            detail
+                .workout_minutes
+                .iter()
+                .all(|row| row.ts >= time::local_iso(start) && row.ts < time::local_iso(end))
+        );
+    }
+
+    #[test]
+    fn day_detail_workout_without_samples_contributes_no_fill_minutes() {
+        let (_directory, database, cache) = empty_store();
+        let day = "2026-11-20";
+        let (start, _) = time::day_bounds(day).expect("day bounds");
+        store_workout(&database, 8, start + 10 * 60, Vec::new());
+
+        let detail = day_detail(&database, &cache, DEVICE, day).expect("detail");
+        assert_eq!(
+            detail.workouts.len(),
+            1,
+            "the summary still names the workout"
+        );
+        assert!(detail.workout_minutes.is_empty());
     }
 
     #[test]
