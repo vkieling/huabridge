@@ -311,6 +311,31 @@ describe("Spotify track list", () => {
     expect(noMatchRow).toContain('disabled=""');
   });
 
+  it("uses the shared select row so the checkbox centres on the title and subtitle", () => {
+    const markup = renderToStaticMarkup(
+      <MemoryRouter>
+        <TrackSection
+          result={RESOLVED}
+          library={LIBRARY}
+          selectedIds={[]}
+          onToggle={() => {}}
+          onToggleAll={() => {}}
+          onDownload={() => {}}
+          downloadRunning={false}
+          downloadBlockedReason={null}
+          unsupported={false}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(markup.match(/class="select-row"/g)).toHaveLength(RESOLVED.items.length);
+    expect(markup.match(/class="select-row-main"/g)).toHaveLength(RESOLVED.items.length);
+    expect(markup.match(/class="select-row-extra"/g)).toHaveLength(RESOLVED.items.length);
+    expect(markup).toContain('class="row-thumb"');
+    expect(markup).not.toContain("youtube-item-row");
+    expect(markup).not.toContain("youtube-item-body");
+  });
+
   it("renders the Spotify cover and falls back to the Spotify icon", () => {
     const cover = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
     const result: SpotifyResolveResult = {
@@ -384,5 +409,9 @@ describe("Spotify in the shared library", () => {
     expect(markup).toContain("3.5 MB");
     expect(markup).toContain("Send to watch");
     expect(markup).toContain("Delete from this Mac");
+    expect(markup).toContain('class="select-row"');
+    expect(markup).toContain('class="select-row-main"');
+    expect(markup).toContain('class="select-row-extra"');
+    expect(markup).not.toContain("youtube-item-row");
   });
 });

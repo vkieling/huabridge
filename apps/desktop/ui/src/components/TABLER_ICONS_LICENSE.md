@@ -35,8 +35,8 @@ SOFTWARE.
 
 # Simple Icons
 
-`MusicTabIcon.tsx` vendors the Pocket Casts glyph from
-[Simple Icons](https://simpleicons.org) (`pocketcasts`), released under
+`MusicTabIcon.tsx` vendors the Pocket Casts and Apple Music glyphs from
+[Simple Icons](https://simpleicons.org) (`pocketcasts`, `applemusic`), released under
 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). Only the `<path>` data was
-copied; the wrapper is local. The mark is a trademark of its owner and is used only to identify the
-service the tab switches to.
+copied; the wrapper is local. The marks are trademarks of their owners and are used only to identify
+the services the tabs switch to.

@@ -13,6 +13,10 @@
 import { commands, events } from "../bindings";
 import type {
   AccountStatus,
+  AppleMusicDownloadRequest,
+  AppleMusicDownloadResult,
+  AppleMusicResolveProgress,
+  AppleMusicResolveResult,
   AreaId,
   AreaProgress,
   AreaSyncStatus,
@@ -36,9 +40,11 @@ import type {
   MusicUploadResult,
   PairOutcome,
   PairProgress,
+  ProviderArchiveItem,
   ProviderDownloadProgress,
   ProviderId,
   ProviderItem,
+  ProviderPlaylist,
   ProviderStatus,
   ProviderUploadRequest,
   RangeKey,
@@ -422,6 +428,29 @@ export const tauriSource: DataSource = {
     return call(commands.providerUpNext(provider));
   },
 
+  async providerPlaylists(provider: ProviderId): Promise<ProviderPlaylist[]> {
+    const playlists = await call(commands.providerPlaylists(provider));
+    return playlists.map((playlist) => ({
+      ...playlist,
+      kind: playlist.kind === "manual" ? "manual" : "smart",
+    }));
+  },
+
+  async providerPlaylistEpisodes(
+    provider: ProviderId,
+    playlistId: string,
+  ): Promise<ProviderItem[]> {
+    return call(commands.providerPlaylistEpisodes(provider, playlistId));
+  },
+
+  async providerArchiveEpisodes(
+    provider: ProviderId,
+    items: ProviderArchiveItem[],
+    archive: boolean,
+  ): Promise<void> {
+    await call(commands.providerArchiveEpisodes(provider, items, archive));
+  },
+
   async uploadProviderEpisode(
     request: ProviderUploadRequest,
     onDownloadProgress: (progress: ProviderDownloadProgress) => void,
@@ -520,6 +549,38 @@ export const tauriSource: DataSource = {
     const stop = subscribe(events.youtubeDownloadProgress.listen, onProgress);
     try {
       return await call(commands.spotifyDownload(request));
+    } finally {
+      stop();
+    }
+  },
+
+  async appleMusicToolStatus(): Promise<YoutubeToolStatus> {
+    return call(commands.appleMusicToolStatus());
+  },
+
+  async appleMusicAcceptNotice(): Promise<YoutubeToolStatus> {
+    return call(commands.appleMusicAcceptNotice());
+  },
+
+  async appleMusicResolve(
+    url: string,
+    onProgress: (progress: AppleMusicResolveProgress) => void,
+  ): Promise<AppleMusicResolveResult> {
+    const stop = subscribe(events.appleMusicResolveProgress.listen, onProgress);
+    try {
+      return await call(commands.appleMusicResolve(url));
+    } finally {
+      stop();
+    }
+  },
+
+  async appleMusicDownload(
+    request: AppleMusicDownloadRequest,
+    onProgress: (progress: YoutubeDownloadProgress) => void,
+  ): Promise<AppleMusicDownloadResult> {
+    const stop = subscribe(events.youtubeDownloadProgress.listen, onProgress);
+    try {
+      return await call(commands.appleMusicDownload(request));
     } finally {
       stop();
     }

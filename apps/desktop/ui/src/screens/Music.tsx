@@ -55,6 +55,7 @@ import type {
   UploadProviderEpisodeFn,
 } from "./music/sources";
 import SpotifySource from "./music/SpotifySource";
+import AppleMusicSource from "./music/AppleMusicSource";
 import {
   legacyMusicSearch,
   musicTabFromSearch,
@@ -481,6 +482,12 @@ export default function Music() {
       <MusicTabPanel tab="spotify" active={tab === "spotify"}>
         {mounted("spotify") ? (
           <SpotifySource {...sourceProps} note={findMusicSource("spotify").note} />
+        ) : null}
+      </MusicTabPanel>
+
+      <MusicTabPanel tab="apple-music" active={tab === "apple-music"}>
+        {mounted("apple-music") ? (
+          <AppleMusicSource {...sourceProps} note={findMusicSource("apple-music").note} />
         ) : null}
       </MusicTabPanel>
 

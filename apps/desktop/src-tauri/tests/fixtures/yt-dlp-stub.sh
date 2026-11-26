@@ -46,6 +46,7 @@ esac
 
 is_playlist=0
 is_json=0
+is_search=0
 output=""
 id="demoTrack01"
 
@@ -54,6 +55,7 @@ for argument in "$@"; do
     case "$argument" in
         -J|--dump-single-json) is_json=1 ;;
         *"list="*) is_playlist=1 ;;
+        *ytsearch5:*) is_search=1 ;;
         *"v="*)
             id="${argument##*v=}"
             id="${id%%&*}"
@@ -64,6 +66,32 @@ for argument in "$@"; do
     fi
     previous="$argument"
 done
+
+# Apple Music's matcher searches YouTube instead of reading a playlist. The canned answers cover a
+# high-confidence artist "Topic" result, a low-confidence cover with a shorter duration, and a
+# search with nothing related.
+if [ "$is_json" = "1" ] && [ "$is_search" = "1" ]; then
+    case "$*" in
+        *"Example Session One"*)
+            cat <<'JSON'
+{"_type":"playlist","id":"search-one","title":"Example Session One search","entries":[{"_type":"url","id":"demoCover01","title":"Example Session One (Cover)","duration":214,"channel":"Cover Band"},{"_type":"url","id":"demoTopic01","title":"Example Session One","duration":214,"channel":"Demo Artist - Topic"},{"_type":"url","id":"demoLong01","title":"Example Session One (Extended)","duration":301,"channel":"Demo Artist"}]}
+JSON
+            exit 0
+            ;;
+        *"Example Session Three"*)
+            cat <<'JSON'
+{"_type":"playlist","id":"search-three","title":"Example Session Three search","entries":[{"_type":"url","id":"demoLive03","title":"Example Session Three (Live)","duration":232,"channel":"Cover Channel"},{"_type":"url","id":"demoOther03","title":"A Different Song","duration":245,"channel":"Another Channel"}]}
+JSON
+            exit 0
+            ;;
+        *)
+            cat <<'JSON'
+{"_type":"playlist","id":"search-empty","title":"No related results","entries":[]}
+JSON
+            exit 0
+            ;;
+    esac
+fi
 
 if [ "$is_json" = "1" ] && [ "$is_playlist" = "1" ]; then
     case "$*" in

@@ -738,6 +738,25 @@ export interface ProviderItem {
   publishedAt: string | null;
   /** Public cover art on the Pocket Casts image host, when the listing named a valid UUID. */
   imageUrl: string | null;
+  /** Podcast UUID the episode belongs to; the archive command needs it. */
+  podcastId: string | null;
+}
+
+/** One manual or smart playlist from Pocket Casts. */
+export interface ProviderPlaylist {
+  id: string;
+  title: string;
+  kind: "manual" | "smart";
+  /** Known count for a manual playlist; null where a smart filter must be evaluated. */
+  episodeCount: number | null;
+  /** A smart playlist has a phone-local download rule this app ignores. */
+  ignoredRules: boolean;
+}
+
+/** One episode the archive command addresses. */
+export interface ProviderArchiveItem {
+  id: string;
+  podcastId: string;
 }
 
 /** Publisher-download progress, before the watch connection opens. */
@@ -1008,6 +1027,105 @@ export interface SpotifyDownloadResult {
   items: SpotifyDownloadItem[];
   cancelled: boolean;
 }
+
+/* -------------------------------------------------------------- apple music */
+
+/** Which kind of public Apple Music page the pasted link names. */
+export type AppleMusicLinkKind = "playlist" | "album";
+
+/** How sure the app is that a YouTube search result is the requested track. */
+export type AppleMusicConfidence = "high" | "low";
+
+/** The YouTube result chosen for one Apple Music track. */
+export interface AppleMusicMatch {
+  /** Matched YouTube video id; validated again before it becomes a path or an argument. */
+  videoId: string;
+  /** The candidate's YouTube title. */
+  title: string;
+  /** The candidate's channel or uploader. */
+  channel: string;
+  /** The candidate's duration, when the search reported one. */
+  durationSeconds: number | null;
+  /** High or low, from the normalised title/artist/duration score. */
+  confidence: AppleMusicConfidence;
+}
+
+/** One track read from the public Apple Music page. */
+export interface AppleMusicTrack {
+  /** Catalog song id when the page named one, otherwise a stable row id. */
+  appleMusicId: string;
+  title: string;
+  artist: string;
+  durationSeconds: number | null;
+  match: AppleMusicMatch | null;
+  /** The Apple Music and YouTube durations differ by more than ten seconds. */
+  durationMismatch: boolean;
+  inLibrary: boolean;
+}
+
+/** A resolved Apple Music playlist or album. */
+export interface AppleMusicResolveResult {
+  kind: AppleMusicLinkKind;
+  appleMusicId: string;
+  title: string | null;
+  items: AppleMusicTrack[];
+  unmatchedCount: number;
+  /** Apple Music reported more tracks than its public page exposed. */
+  truncated: boolean;
+  reportedTotal: number | null;
+}
+
+/** Phase of one Apple Music read (`appleMusicResolveProgress` event). */
+export type AppleMusicResolveStage = "starting" | "readingList" | "matching" | "done";
+
+/**
+ * Progress of one Apple Music read.
+ *
+ * Carries the phase and two integer counts only; never a track name, artist, URL or local path.
+ */
+export interface AppleMusicResolveProgress {
+  stage: AppleMusicResolveStage;
+  completed: number | null;
+  total: number | null;
+}
+
+/** One checked row the Apple Music panel asks to download. */
+export interface AppleMusicDownloadTrack {
+  appleMusicId: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  durationSeconds: number | null;
+}
+
+/** Display context for an Apple Music download batch; never the pasted link. */
+export interface AppleMusicCollectionContext {
+  kind: AppleMusicLinkKind;
+  appleMusicId: string;
+  title: string | null;
+}
+
+/** What the Apple Music panel sends to start a download batch. */
+export interface AppleMusicDownloadRequest {
+  items: AppleMusicDownloadTrack[];
+  collection: AppleMusicCollectionContext | null;
+}
+
+/** What happened to one requested Apple Music row. */
+export interface AppleMusicDownloadItem {
+  appleMusicId: string;
+  videoId: string;
+  ok: boolean;
+  track: LibraryTrack | null;
+  error: string | null;
+}
+
+/** The result of one Apple Music download batch. */
+export interface AppleMusicDownloadResult {
+  items: AppleMusicDownloadItem[];
+  cancelled: boolean;
+}
+
 
 /* -------------------------------------------------------------------- sync */
 

@@ -155,7 +155,7 @@ function PlaylistItemRow({
       className={`youtube-item${unavailable ? " youtube-item-unavailable" : ""}`}
       data-testid={`youtube-item-${item.videoId}`}
     >
-      <label className="youtube-item-row">
+      <label className="select-row">
         <input
           type="checkbox"
           className="row-check"
@@ -165,7 +165,7 @@ function PlaylistItemRow({
           onChange={(event) => onToggle(event.target.checked)}
         />
         <RowThumbnail src={item.imageUrl} source="youtube" />
-        <span className="youtube-item-body">
+        <span className="select-row-main">
           <span className="list-title">{item.title}</span>
           <span className="list-sub">
             {item.artist}
@@ -173,6 +173,8 @@ function PlaylistItemRow({
             {" · "}
             <span title={sizeTitle}>{sizeLabel}</span>
           </span>
+        </span>
+        <span className="select-row-extra">
           <span className="youtube-item-badges">
             <Pill tone="outline">MP3</Pill>
             {item.inLibrary ? <Pill tone="positive">In library</Pill> : null}

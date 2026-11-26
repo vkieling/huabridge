@@ -44,6 +44,10 @@ export const keys = {
     ["provider", provider, "list", list] as const,
   providerEpisodes: (provider: string, podcastId: string) =>
     ["provider", provider, "episodes", podcastId] as const,
+  providerPlaylists: (provider: string) =>
+    ["provider", provider, "playlists"] as const,
+  providerPlaylistEpisodes: (provider: string, playlistId: string) =>
+    ["provider", provider, "playlist-episodes", playlistId] as const,
   /**
    * The YouTube source namespace: tool state, the one resolved playlist and the app-local library.
    * A watch read can change the library's `onWatch`, so only that key stays in the default refresh
@@ -60,6 +64,12 @@ export const keys = {
    */
   spotifyToolStatus: ["spotify", "tools"] as const,
   spotifyResolve: ["spotify", "resolve"] as const,
+  /**
+   * The Apple Music source namespace: tool state and the one resolved link. The library is the same
+   * manifest as YouTube, so it reuses `youtubeLibrary`.
+   */
+  appleMusicToolStatus: ["apple-music", "tools"] as const,
+  appleMusicResolve: ["apple-music", "resolve"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,

@@ -22,7 +22,7 @@ import type {
 } from "../../data/types";
 import type { TransferJob } from "../../lib/transfer-queue";
 
-export type MusicSourceId = "files" | "pocket-casts" | "spotify" | "youtube";
+export type MusicSourceId = "files" | "pocket-casts" | "spotify" | "apple-music" | "youtube";
 
 export type MusicSourceStatus = "available" | "coming-later";
 
@@ -104,6 +104,12 @@ export const MUSIC_SOURCES: MusicSource[] = [
     label: "Spotify",
     status: "available",
     note: "Paste a playlist, album or track link; your own spotDL finds each song on YouTube, and yt-dlp downloads it here.",
+  },
+  {
+    id: "apple-music",
+    label: "Apple Music",
+    status: "available",
+    note: "Paste a public playlist or album link; your own yt-dlp finds each track on YouTube and downloads it here. Subscription downloads are DRM-protected and not supported.",
   },
 ];
 
