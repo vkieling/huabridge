@@ -129,6 +129,8 @@ interface Seed {
   busy?: boolean;
   /** Overrides the product info and battery the Link panel reads. */
   device?: DeviceInfo;
+  /** Overrides the link snapshot, for the pairing and model facts. */
+  connection?: ConnectionSnapshot;
 }
 
 async function render(seed: Seed = {}): Promise<string> {
@@ -138,7 +140,7 @@ async function render(seed: Seed = {}): Promise<string> {
     defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.device, seed.device ?? DEVICE);
-  client.setQueryData(keys.connection, CONNECTION);
+  client.setQueryData(keys.connection, seed.connection ?? CONNECTION);
   client.setQueryData(keys.syncLog(20), seed.runs ?? []);
   if (seed.capabilitiesError) {
     // `prefetchQuery` drops a failed, observer-less query from the cache; `fetchQuery` keeps the
@@ -167,6 +169,35 @@ async function render(seed: Seed = {}): Promise<string> {
 }
 
 describe("Device Link panel", () => {
+  it("names the model in the header and the saved pairing in the link facts", async () => {
+    const markup = await render({
+      device: { ...DEVICE, productModel: "HUAWEI WATCH FIT 4" },
+      connection: {
+        ...CONNECTION,
+        model: {
+          id: "watch-fit-4",
+          displayName: "HUAWEI WATCH FIT 4",
+          verified: true,
+          support: "verified",
+          family: "harmonyFit",
+          quirksInheritedFrom: null,
+          transactionsEncrypted: true,
+          uploadRateBytesPerSecond: 70 * 1024,
+          connectionTimeLimitSeconds: null,
+          watchfaceScreen: null,
+        },
+      },
+    });
+
+    // The header reads the friendly product name, never the registry's capitals.
+    expect(markup).toContain("Watch Fit 4 · firmware 20.0.0.58");
+    expect(markup).not.toContain("HUAWEI WATCH FIT 4 · firmware");
+    expect(markup).toContain(">Pairing<");
+    expect(markup).toContain(">Saved pairing<");
+    expect(markup).toContain(">Transaction envelope<");
+    expect(markup).toContain(">Sealed<");
+  });
+
   it("shows one battery reading: the stat, not a second progress block", async () => {
     const markup = await render();
 

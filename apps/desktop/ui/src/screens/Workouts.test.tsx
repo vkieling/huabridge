@@ -138,6 +138,31 @@ function workout(
   };
 }
 
+describe("Workouts table layout", () => {
+  it("reads Date and Workout from the left and keeps the numeric columns compact", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [workout("run-1", "running", "2026-11-22T09:12:00+01:00")],
+    );
+
+    expect(markup).toContain('<th scope="col" class="num col-date">Date</th>');
+    expect(markup).toContain('<th scope="col" class="col-kind">Workout</th>');
+    expect(markup).toContain('<th scope="col" class="num col-vo2">VO₂max</th>');
+    expect(markup).toContain('<td class="num col-date">');
+    // Date and Workout share the table's left edge; the columns keep their content widths.
+    expect(markup).toContain('<td class="identity col-kind">');
+  });
+
+  it("drops the explanatory header caption", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [workout("run-1", "running", "2026-11-22T09:12:00+01:00")],
+    );
+
+    expect(markup).not.toContain("Samples read with each session");
+  });
+});
+
 describe("Workouts sport symbols", () => {
   it("places a decorative symbol beside every retained kind label in cards and table", () => {
     const markup = render(

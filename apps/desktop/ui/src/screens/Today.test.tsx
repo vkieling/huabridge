@@ -290,7 +290,7 @@ describe("Today layout", () => {
 });
 
 describe("Today navigation", () => {
-  it("offers previous, date and a disabled next on today, and no back link", async () => {
+  it("offers previous, date and a disabled next on today", async () => {
     const markup = await renderToday();
 
     expect(markup).toContain('aria-label="Previous day, Sat 21 Nov"');
@@ -298,18 +298,24 @@ describe("Today navigation", () => {
     expect(markup).toContain('type="date"');
     expect(markup).toContain('max="2026-11-22"');
     expect(markup).toContain('value="2026-11-22"');
-    expect(markup).toContain(">Today</span>");
-    expect(markup).not.toContain("Back to today");
   });
 
-  it("gives a past day its next link, a back-to-today link and the selected date", async () => {
+  it("marks Today as the current day with a disabled button, not an accent pill", async () => {
+    const markup = await renderToday();
+    const today = /<button(?=[^>]*class="btn btn-sm")(?=[^>]*aria-current="date")(?=[^>]*disabled)[^>]*>Today<\/button>/;
+
+    expect(markup).toMatch(today);
+    expect(markup).not.toContain('<span class="pill pill-accent">Today</span>');
+  });
+
+  it("gives a past day its next link and a real Today button back to the undated route", async () => {
     const markup = await renderToday({ date: "2026-11-16" });
 
     expect(markup).toContain('aria-label="Previous day, Sun 15 Nov"');
     expect(markup).toContain('aria-label="Next day, Tue 17 Nov"');
     expect(markup).toContain('href="/?date=2026-11-17"');
-    expect(markup).toContain('href="/"');
-    expect(markup).toContain("Back to today");
+    expect(markup).toMatch(/<a class="btn btn-sm" href="\/"[^>]*>Today<\/a>/);
+    expect(markup).not.toContain('aria-current="date"');
     expect(markup).toContain('value="2026-11-16"');
   });
 
@@ -317,8 +323,14 @@ describe("Today navigation", () => {
     const markup = await renderToday({ date: "2099-01-01" });
 
     expect(markup).toContain("2099-01-01 is in the future");
-    expect(markup).toContain(">Today</span>");
+    expect(markup).toMatch(/<button[^>]*aria-current="date"[^>]*>Today<\/button>/);
     expect(markup).not.toContain('value="2099-01-01"');
+  });
+
+  it("drops the explanatory toolbar caption", async () => {
+    const markup = await renderToday();
+
+    expect(markup).not.toContain("Reads the stored history");
   });
 
   it("falls back to today for a malformed date and says so", async () => {

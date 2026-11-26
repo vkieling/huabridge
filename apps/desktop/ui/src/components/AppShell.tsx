@@ -53,6 +53,7 @@ import { resolveSyncAreas, useSyncSelection } from "../lib/sync-selection";
 import { syncStatusView } from "../lib/sync-status";
 import type { SyncStatusView } from "../lib/sync-status";
 import { useTheme } from "../lib/theme";
+import { watchFriendlyName } from "../lib/watch-art";
 import {
   BrandMark,
   IconClose,
@@ -323,7 +324,9 @@ export default function AppShell() {
   useEffect(() => {
     setMusicUploadRate(model?.uploadRateBytesPerSecond ?? null);
   }, [model?.uploadRateBytesPerSecond]);
-  const brandScope = model?.displayName ?? "Huawei watch";
+  // The registry spells models in capitals; the brand subtitle reads the friendly product name
+  // and falls back to whatever name the snapshot carries for an unknown model.
+  const brandScope = watchFriendlyName(link);
   // The device/store scope is part of every watch-data query key that opts in. A different watch
   // starts in a fresh key space instead of showing the previous watch's cached day while its own
   // read is pending. The browser mock has its own source even when the demo label is on.

@@ -112,7 +112,6 @@ export default function Workouts() {
               } have a route.`
             : "Sessions recorded by the watch."
         }
-        freshness={<span className="freshness">Samples read with each session</span>}
       />
 
       <div className="section-head" style={{ marginTop: 0 }}>
@@ -230,13 +229,13 @@ export default function Workouts() {
               <caption className="sr-only">Workouts, newest first unless sorted otherwise</caption>
               <thead>
                 <tr>
-                  <th scope="col" className="num">Date</th>
-                  <th scope="col">Workout</th>
+                  <th scope="col" className="num col-date">Date</th>
+                  <th scope="col" className="col-kind">Workout</th>
                   <th scope="col" className="num">Distance</th>
                   <th scope="col" className="num">Time</th>
                   <th scope="col" className="num">Pace</th>
                   <th scope="col" className="num">Avg HR</th>
-                  <th scope="col" className="num">VO₂max</th>
+                  <th scope="col" className="num col-vo2">VO₂max</th>
                 </tr>
               </thead>
               <tbody>
@@ -246,12 +245,12 @@ export default function Workouts() {
                     onClick={() => navigate(`/workouts/${workout.id}`)}
                     style={{ cursor: "pointer" }}
                   >
-                    <td className="num">
+                    <td className="num col-date">
                       <Link className="row-link" to={`/workouts/${workout.id}`}>
                         {formatDate(isoDateOf(workout.start))}
                       </Link>
                     </td>
-                    <td className="identity">
+                    <td className="identity col-kind">
                       <span className="workout-kind">
                         <WorkoutKindIcon kind={workout.kind} />
                         <Link to={`/workouts/${workout.id}`}>{workout.kindLabel}</Link>
@@ -265,7 +264,7 @@ export default function Workouts() {
                     <td className="num">{formatDuration(workout.durationSeconds)}</td>
                     <td className="num">{workout.paceSecondsPerKm === null ? "—" : formatPace(workout.paceSecondsPerKm)}</td>
                     <td className="num">{workout.avgHeartRate === null ? "—" : `${formatInt(workout.avgHeartRate)} bpm`}</td>
-                    <td className="num">{workout.vo2Max === null ? "—" : workout.vo2Max.toFixed(1)}</td>
+                    <td className="num col-vo2">{workout.vo2Max === null ? "—" : workout.vo2Max.toFixed(1)}</td>
                   </tr>
                 ))}
               </tbody>

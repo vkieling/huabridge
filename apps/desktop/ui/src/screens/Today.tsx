@@ -568,13 +568,14 @@ function DayNavigation({
           </button>
         )}
         {selected === today ? (
-          <Pill tone="accent">Today</Pill>
+          <button type="button" className="btn btn-sm" aria-current="date" disabled>
+            Today
+          </button>
         ) : (
           <Link className="btn btn-sm" to="/">
-            Back to today
+            Today
           </Link>
         )}
-        <span className="today-toolbar-note">Reads the stored history; never syncs by itself.</span>
       </nav>
       {problem ? (
         <div className="notice notice-warning today-date-notice" role="status">

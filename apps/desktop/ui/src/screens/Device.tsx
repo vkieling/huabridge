@@ -16,10 +16,12 @@ import type {
   CapabilityRow,
   CapabilityStatus,
   DeviceModel,
+  PairingStatus,
   SyncRun,
 } from "../data/types";
 import { keys } from "../lib/keys";
 import { modelSupport } from "../lib/model-support";
+import { watchFriendlyName } from "../lib/watch-art";
 import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import { syncRunSummary, UNREACHABLE_SYNC_NOTE } from "../lib/sync-status";
 import { IconBattery, IconClock, IconRefresh } from "../components/icons";
@@ -57,6 +59,22 @@ function supportLabel(model: DeviceModel | null | undefined): string {
       return "Experimental";
     case "unverified":
       return "Unverified";
+  }
+}
+
+/** The saved pairing state in the Link panel's words; not the macOS Bluetooth pairing. */
+function pairingLabel(status: PairingStatus | undefined): string {
+  switch (status) {
+    case "paired":
+      return "Saved pairing";
+    case "attention":
+      return "Needs re-pairing";
+    case "pending":
+      return "Incomplete";
+    case "unpaired":
+      return "Not paired";
+    default:
+      return "—";
   }
 }
 
@@ -157,7 +175,7 @@ export default function Device() {
     return (
       <>
         <PageHeader title="Device" subtitle="Reading the product info, battery and capability map." />
-        <div className="row cols-2-1">
+        <div className="row cols-2-1 row-start">
           <Panel title="Link">
             <LoadingBlock rows={3} />
           </Panel>
@@ -179,7 +197,7 @@ export default function Device() {
       <>
         <PageHeader title="Device" subtitle="The watch did not answer." />
         <ErrorBlock message={errorMessage(device.error)} onRetry={() => void device.refetch()} />
-        <div className="section row cols-2-1">
+        <div className="section row cols-2-1 row-start">
           <Panel title="What to try">
             <div className="note-text">
               <p>
@@ -228,7 +246,7 @@ export default function Device() {
         title="Device"
         subtitle={
           <>
-            {data.productModel} · firmware {data.firmware} ·{" "}
+            {watchFriendlyName(link, data.productModel)} · firmware {data.firmware} ·{" "}
             {capabilities.data
               ? `${formatInt(data.serviceCount)} services advertised`
               : "capabilities not read yet"}{" "}
@@ -239,7 +257,7 @@ export default function Device() {
         actions={<Link className="btn" to="/connect">Connect a watch</Link>}
       />
 
-      <div className="row cols-2-1">
+      <div className="row cols-2-1 row-start">
         <Panel title="Link" note={link?.detail ?? "No session open"} actions={<StatusPill phase={link?.phase} />}>
           <div className="stack-sm">
             <div className="stat-row">
@@ -277,6 +295,16 @@ export default function Device() {
                 </div>
               </div>
             </div>
+            <dl className="kv">
+              <div className="kv-row">
+                <dt>Pairing</dt>
+                <dd>{pairingLabel(link?.pairing)}</dd>
+              </div>
+              <div className="kv-row">
+                <dt>Transaction envelope</dt>
+                <dd>{model ? (model.transactionsEncrypted ? "Sealed" : "Plaintext") : "—"}</dd>
+              </div>
+            </dl>
             <p className="note-text">
               The link runs over Bluetooth. A pair or a sync asks the watch for confirmation; the reads themselves
               never change a setting.

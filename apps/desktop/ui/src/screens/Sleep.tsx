@@ -34,6 +34,7 @@ import {
   PageHeader,
   Panel,
   PanelLink,
+  Pill,
   Stat,
 } from "../components/ui";
 
@@ -77,11 +78,7 @@ export default function Sleep() {
 
   return (
     <>
-      <PageHeader
-        title="Sleep"
-        subtitle={subtitle}
-        freshness={<span className="freshness">Score and stages arrive with each sync</span>}
-      />
+      <PageHeader title="Sleep" subtitle={subtitle} />
 
       <div className={`row cols-1-3 sleep-layout${params.date ? " showing-night" : ""}`}>
         <Panel
@@ -205,9 +202,15 @@ function NightRow({ night, selected }: { night: SleepNight; selected: boolean })
     >
       <div className="grow">
         <div className="list-title">{label}</div>
-        <div className="list-sub">
-          {isoClock(night.bedTime)} → {isoClock(night.wakeTime)} · {formatMinutes(night.asleepMinutes)}
-          {night.source === "basic" ? " · times" : ""}
+        <div className="list-sub night-meta">
+          <span>
+            {isoClock(night.bedTime)} → {isoClock(night.wakeTime)} · {formatMinutes(night.asleepMinutes)}
+          </span>
+          {night.source === "basic" ? (
+            <Pill tone="neutral" title="Only bedtime and wake-up were recorded; no stages">
+              Times only
+            </Pill>
+          ) : null}
         </div>
       </div>
       <span className="num" style={{ minWidth: 32, textAlign: "right", fontWeight: 500 }}>

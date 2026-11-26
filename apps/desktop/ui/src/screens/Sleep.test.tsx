@@ -67,6 +67,34 @@ function render(status: AreaSyncStatus, nights: SleepNight[], busy = false): str
   );
 }
 
+describe("Sleep night rows", () => {
+  afterEach(() => resetSyncSelectionForTests());
+
+  it("labels a night without stages with a neutral Times only badge and no score", () => {
+    const markup = render(filesStatus("ok"), [
+      { ...night("2026-11-21"), source: "basic", score: null, efficiency: null, stages: [] },
+    ]);
+
+    expect(markup).toContain(">Times only</span>");
+    expect(markup).toContain('title="Only bedtime and wake-up were recorded; no stages"');
+    expect(markup).not.toContain("· times");
+    // The score column keeps an em dash rather than an invented value.
+    expect(markup).toContain(">—</span>");
+  });
+
+  it("does not badge a night whose stages were read", () => {
+    const markup = render(filesStatus("ok"), [night("2026-11-21")]);
+
+    expect(markup).not.toContain("Times only");
+  });
+
+  it("drops the explanatory header caption", () => {
+    const markup = render(filesStatus("ok"), [night("2026-11-21")]);
+
+    expect(markup).not.toContain("Score and stages arrive with each sync");
+  });
+});
+
 describe("Sleep empty state", () => {
   afterEach(() => resetSyncSelectionForTests());
 

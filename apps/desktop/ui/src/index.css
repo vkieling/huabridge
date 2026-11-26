@@ -913,6 +913,12 @@ button {
   gap: var(--gap);
 }
 
+/* Grid items keep their own height. A short panel beside a tall one must not stretch into a
+   card of empty space; the row's blocks stay top-aligned instead. */
+.row-start {
+  align-items: start;
+}
+
 .cols-1-1,
 .cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1831,6 +1837,18 @@ select.input {
   margin-top: 2px;
 }
 
+/* The workout table reads from the left: the date sits beside the workout it belongs to, and the
+   table takes only the width its columns need. Stretching it to the panel's full width turned
+   every column into a band of empty space at 1440. */
+.workout-table table {
+  width: auto;
+}
+
+.workout-table th.col-date,
+.workout-table td.col-date {
+  text-align: left;
+}
+
 .table tr.failed td {
   background: color-mix(in srgb, var(--pill-negative-bg) 55%, var(--surface));
 }
@@ -1905,6 +1923,12 @@ select.input {
   overscroll-behavior: contain;
 }
 
+/* The list is a column flex box with a max height, so its rows must not shrink: a night with a
+   wrapped "Times only" badge would otherwise overlap the next row instead of scrolling. */
+.night-list .list-row {
+  flex: none;
+}
+
 .list-row[aria-current="true"] {
   background: var(--active);
   border-radius: 6px;
@@ -1969,6 +1993,15 @@ select.input {
   font-size: 13px;
   color: var(--muted);
   margin-top: 2px;
+}
+
+/* A night's times and its "Times only" badge share one line; the badge wraps under the times
+   rather than stretching the row on a narrow list. */
+.night-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .rail {
@@ -2611,12 +2644,6 @@ select.input {
   font-variant-numeric: tabular-nums;
 }
 
-.today-toolbar-note {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .today-date-notice {
   margin-bottom: 16px;
 }
@@ -3193,6 +3220,14 @@ select.input {
   }
 }
 
+/* The compact workout table still fits at 820; below that the lowest-value numeric column goes
+   first. The cards replace the table at 640. */
+@media (max-width: 800px) {
+  .workout-table .col-vo2 {
+    display: none;
+  }
+}
+
 @media (max-width: 960px) {
   .tab {
     gap: 5px;
@@ -3331,10 +3366,6 @@ select.input {
 
   .today-toolbar {
     gap: 6px;
-  }
-
-  .today-toolbar-note {
-    display: none;
   }
 
   .page-header {

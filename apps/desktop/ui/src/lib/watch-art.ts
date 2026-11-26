@@ -11,7 +11,7 @@
  * They are intentionally theme-neutral and redistributable with this repository.
  */
 
-import { watchDisplayName } from "./identity";
+import { sanitizeWatchName, watchDisplayName } from "./identity";
 import type { ConnectionSnapshot } from "../data/types";
 
 /** The artwork keys the sidebar knows. */
@@ -71,6 +71,21 @@ export const WATCH_ARTWORK: Record<WatchModelKey, WatchArtwork> = {
     label: "Generic watch mark",
     illustrated: false,
   },
+};
+
+/**
+ * The friendly product name for each illustrated model.
+ *
+ * The registry and the watch's own product info spell the model in capitals
+ * (`HUAWEI WATCH FIT 4`); the shell's subtitle reads better as the product name. The family and
+ * generic marks have no row here: those fall back to the name the snapshot carries.
+ */
+const MODEL_NAMES: Partial<Record<WatchModelKey, string>> = {
+  "watch-fit-3": "Watch Fit 3",
+  "watch-fit-4": "Watch Fit 4",
+  "watch-fit-4-pro": "Watch Fit 4 Pro",
+  "watch-fit-5": "Watch Fit 5",
+  "watch-fit-5-pro": "Watch Fit 5 Pro",
 };
 
 /**
@@ -137,4 +152,21 @@ export function watchArtwork(link: ConnectionSnapshot | null | undefined): Watch
     }
   }
   return WATCH_ARTWORK[watchModelKey(watchDisplayName(link), link?.model?.displayName)];
+}
+
+/**
+ * The friendly product name for a link, such as `Watch Fit 4`.
+ *
+ * Only the illustrated rows have a friendly spelling; an unknown Fit or any other watch keeps the
+ * name the snapshot carries (the registry's display name, then the advertised Bluetooth name).
+ * Both candidates pass through `sanitizeWatchName`, so a legacy address-like value never reaches
+ * the shell — it becomes the neutral `Huawei watch` instead.
+ */
+export function watchFriendlyName(
+  link: ConnectionSnapshot | null | undefined,
+  fallback?: string | null,
+): string {
+  const advertised =
+    fallback?.trim() || link?.model?.displayName?.trim() || link?.deviceName;
+  return MODEL_NAMES[watchArtwork(link).key] ?? sanitizeWatchName(advertised);
 }

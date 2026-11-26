@@ -124,6 +124,17 @@ describe("AppShell model scope", () => {
     );
   }
 
+  it("shows the friendly product name in the brand subtitle", () => {
+    const markup = render(LIVE, {
+      ...CONNECTION,
+      deviceId: "AA:BB:CC:DD:EE:FF",
+      deviceName: "HUAWEI WATCH FIT 4-EXAMPLE",
+      model: VERIFIED,
+    });
+
+    expect(markup).toContain('<div class="brand-scope">Watch Fit 4</div>');
+  });
+
   it("names the connected model instead of a Fit 4 brand scope", () => {
     const markup = render(LIVE, {
       ...CONNECTION,

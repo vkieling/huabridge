@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { ConnectionSnapshot } from "../data/types";
-import { WATCH_ARTWORK, watchArtwork, watchModelKey } from "./watch-art";
+import type { ConnectionSnapshot, DeviceModel } from "../data/types";
+import { WATCH_ARTWORK, watchArtwork, watchFriendlyName, watchModelKey } from "./watch-art";
 
 function link(overrides: Partial<ConnectionSnapshot> = {}): ConnectionSnapshot {
   return {
@@ -120,5 +120,49 @@ describe("watch artwork catalog", () => {
         }),
       ).key,
     ).toBe("generic");
+  });
+});
+
+describe("watch friendly name", () => {
+  const fit4: DeviceModel = {
+    id: "watch-fit-4",
+    displayName: "HUAWEI WATCH FIT 4",
+    verified: true,
+    transactionsEncrypted: true,
+    uploadRateBytesPerSecond: 70 * 1024,
+    connectionTimeLimitSeconds: null,
+    watchfaceScreen: null,
+  };
+
+  it("prefers the friendly product name over the advertised capitals", () => {
+    expect(watchFriendlyName(link({ model: fit4 }))).toBe("Watch Fit 4");
+    expect(
+      watchFriendlyName(
+        link({ model: { ...fit4, id: "huawei-watch-fit-5-pro", displayName: "HUAWEI WATCH FIT 5 Pro" } }),
+      ),
+    ).toBe("Watch Fit 5 Pro");
+  });
+
+  it("falls back to the advertised name for a model this build has no row for", () => {
+    expect(watchFriendlyName(link({ deviceName: "HONOR MagicWatch 2-C0FF" }))).toBe(
+      "HONOR MagicWatch 2-C0FF",
+    );
+    expect(
+      watchFriendlyName(
+        link({
+          deviceName: "HUAWEI WATCH FIT 6-ABC",
+          model: { ...fit4, id: "huawei-watch-fit-6", displayName: "HUAWEI WATCH FIT 6" },
+        }),
+      ),
+    ).toBe("HUAWEI WATCH FIT 6");
+    // A product model from the device read is preferred for the Device header's fallback.
+    expect(watchFriendlyName(link({ deviceName: "Watch", model: null }), "Watch Fit 6")).toBe(
+      "Watch Fit 6",
+    );
+  });
+
+  it("never turns a Bluetooth address into a name", () => {
+    expect(watchFriendlyName(link({ deviceName: "AA:BB:CC:DD:EE:FF" }))).toBe("Huawei watch");
+    expect(watchFriendlyName(null)).toBe("Huawei watch");
   });
 });
