@@ -108,6 +108,14 @@ pub enum CommandError {
     /// the front ends".
     #[error("This model isn't verified yet; changes to the watch are disabled.")]
     UnverifiedModel,
+    /// An experimental model needs its one-time warning confirmation before a write.
+    ///
+    /// The message names the model; it is the same sentence every front end shows. The payload is
+    /// the model's display name, never an address or another identifier.
+    #[error(
+        "Experimental support: {0} hasn't been tested with this app; it uses Watch Fit 4 behaviour. Continue?"
+    )]
+    ExperimentalModelConfirmationRequired(String),
     /// Pairing is unavailable in demo mode.
     #[error(
         "Pairing is disabled in demo mode. The simulator already has a synthetic credential; switch demo mode off to pair a real watch."

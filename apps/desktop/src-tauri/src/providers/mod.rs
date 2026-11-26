@@ -172,6 +172,9 @@ pub struct ProviderUploadRequest {
     pub expected_format: Option<String>,
     /// Set only by the confirmation dialog, exactly as for `upload_music`.
     pub confirmed: bool,
+    /// Set only after the experimental-model warning, exactly as for `upload_music`.
+    #[serde(default)]
+    pub experimental_confirmed: bool,
 }
 
 /// A provider failure. Messages are safe to show and to store in the queue.

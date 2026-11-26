@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use huawei_devices::profile::{AuthHint, DeviceProfile, TransportKind};
 use huawei_devices::registry::{Registry, UNKNOWN_ID};
+use huawei_devices::{ModelFamily, QuirksSource, Support};
 use huawei_proto::codec::device::ProductInformation;
 use huawei_session::connect::AuthenticatedSession;
 
@@ -62,6 +63,14 @@ pub struct ModelReport {
     pub display_name: Option<String>,
     /// Whether real hardware confirmed this row.
     pub verified: bool,
+    /// `verified`, `experimental` or `unverified`.
+    pub support: &'static str,
+    /// `harmonyFit` or `other`; `other` for an unknown model.
+    pub family: &'static str,
+    /// `observed`, `inherited` or `none` (an unknown model).
+    pub quirks_source: &'static str,
+    /// The model id the quirks were borrowed from, when inherited.
+    pub quirks_inherited_from: Option<String>,
     /// `classic` or `le`; absent for an unknown model.
     pub transport: Option<&'static str>,
     /// The registry's authentication hint; absent for an unknown model.
@@ -326,6 +335,10 @@ fn model_report(model: Option<&DeviceProfile>, expected_sdp: &'static str) -> Mo
             id: UNKNOWN_ID.to_owned(),
             display_name: None,
             verified: false,
+            support: Support::Unverified.as_str(),
+            family: ModelFamily::Other.as_str(),
+            quirks_source: "none",
+            quirks_inherited_from: None,
             transport: None,
             auth_hint: None,
             quirk_count: None,
@@ -335,7 +348,14 @@ fn model_report(model: Option<&DeviceProfile>, expected_sdp: &'static str) -> Mo
     ModelReport {
         id: profile.id.clone(),
         display_name: Some(profile.display_name.clone()),
-        verified: profile.verified,
+        verified: profile.verified(),
+        support: profile.support.as_str(),
+        family: profile.family.as_str(),
+        quirks_source: profile.quirks_source.as_str(),
+        quirks_inherited_from: match &profile.quirks_source {
+            QuirksSource::Observed => None,
+            QuirksSource::InheritedFrom(id) => Some(id.clone()),
+        },
         transport: Some(match profile.transport {
             TransportKind::Classic => "classic",
             TransportKind::Le => "le",
@@ -644,6 +664,10 @@ pub fn to_json(report: &VerificationReport) -> Map<String, Value> {
         "id": &report.model.id,
         "displayName": &report.model.display_name,
         "verified": report.model.verified,
+        "support": report.model.support,
+        "family": report.model.family,
+        "quirksSource": report.model.quirks_source,
+        "quirksInheritedFrom": &report.model.quirks_inherited_from,
         "transport": report.model.transport,
         "authHint": report.model.auth_hint,
         "quirkCount": report.model.quirk_count,
@@ -740,9 +764,11 @@ pub fn render_human(report: &VerificationReport) -> String {
     let _ = match (&report.model.display_name, report.model.transport) {
         (Some(name), Some(transport)) => writeln!(
             out,
-            "Model: {} / {} / verified={} / transport={} / authHint={} / quirks={}",
+            "Model: {} / {} / support={} / family={} / verified={} / transport={} / authHint={} / quirks={} / quirkSource={}",
             report.model.id,
             name,
+            report.model.support,
+            report.model.family,
             report.model.verified,
             transport,
             report.model.auth_hint.unwrap_or("unknown"),
@@ -750,8 +776,16 @@ pub fn render_human(report: &VerificationReport) -> String {
                 .model
                 .quirk_count
                 .map_or_else(|| "unknown".to_owned(), |count| count.to_string()),
+            match (report.model.quirks_source, &report.model.quirks_inherited_from) {
+                ("inherited", Some(from)) => format!("inherited from {from}"),
+                (source, _) => source.to_owned(),
+            },
         ),
-        _ => writeln!(out, "Model: {} / verified=false", report.model.id),
+        _ => writeln!(
+            out,
+            "Model: {} / support={} / family={} / verified=false",
+            report.model.id, report.model.support, report.model.family
+        ),
     };
     let _ = writeln!(
         out,

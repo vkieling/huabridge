@@ -13,6 +13,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
 use serde_json::{Map, Value};
 
+use huawei_devices::Support;
 use huawei_devices::profile::DeviceProfile;
 use huawei_proto::codec::link;
 use huawei_proto::codec::music::{ALL_SONGS_PLAYLIST, OPERATION_SUCCESS};
@@ -604,6 +605,8 @@ pub struct MusicUploadArgs {
     pub artist: Option<String>,
     /// `--confirm-upload`.
     pub confirm_upload: bool,
+    /// `--experimental-ok`: acknowledge an experimental model's inherited behaviour.
+    pub experimental_ok: bool,
 }
 
 /// `music upload`: send one audio file to the watch, traced step by step.
@@ -671,7 +674,7 @@ pub async fn music_upload(
     }
 
     let profile = backend.prepare_session().await?;
-    require_verified_model(&profile)?;
+    require_write_support(&profile, args.experimental_ok)?;
     let capabilities = read_capabilities(backend, &resolved.account, &profile).await?;
     let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
     if let Some(problem) =
@@ -819,6 +822,8 @@ pub struct MusicDeleteArgs {
     pub playlist_ids: Vec<u16>,
     /// `--yes`: actually send the `25/08` operations.
     pub yes: bool,
+    /// `--experimental-ok`: acknowledge an experimental model's inherited behaviour.
+    pub experimental_ok: bool,
 }
 
 /// `music delete`: remove selected songs and playlists with `25/08`.
@@ -894,7 +899,7 @@ pub async fn music_delete(
     }
 
     let profile = backend.prepare_session().await?;
-    require_verified_model(&profile)?;
+    require_write_support(&profile, args.experimental_ok)?;
     eprintln!(
         "This writes to your watch: deletes {} track{} and {} playlist{}.",
         request.track_ids.len(),
@@ -967,6 +972,8 @@ pub struct WatchfaceManageArgs {
     pub operation: WatchfaceOperation,
     /// `--confirm`: required before a delete opens a connection.
     pub confirm: bool,
+    /// `--experimental-ok`: acknowledge an experimental model's inherited behaviour.
+    pub experimental_ok: bool,
 }
 
 /// `watchfaces activate|delete`: one `27/03` operation with a list read before and after it.
@@ -1008,7 +1015,7 @@ pub async fn watchface_manage(
         Err(error) => return Err(CliError::failure(error.to_string())),
     }
     let profile = backend.prepare_session().await?;
-    require_verified_model(&profile)?;
+    require_write_support(&profile, args.experimental_ok)?;
     eprintln!(
         "This changes your watch: {} one face.",
         match args.operation {
@@ -1329,18 +1336,25 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
     }
 }
 
-/// Refuses a watch write for a model whose profile is not verified.
+/// Refuses a watch write the selected model's support tier does not allow.
 ///
-/// Reads, pairing and connecting stay available; music upload/delete and watchface management
-/// change the watch and may use a different, untested write protocol on an unverified model. The
-/// desktop backend applies the same rule (`CommandError::UnverifiedModel`).
-fn require_verified_model(profile: &DeviceProfile) -> Result<(), CliError> {
-    if profile.verified {
-        Ok(())
-    } else {
-        Err(CliError::failure(
+/// Reads, pairing and connecting stay available. A verified model writes as before. An
+/// experimental model writes only after the caller passes `--experimental-ok`, which is the CLI's
+/// one-time-per-operation acknowledgement that the watch is running Watch Fit 4 behaviour without
+/// its own trace. An unverified model never writes. The desktop backend applies the same matrix
+/// (`AppState::require_write_support`).
+fn require_write_support(profile: &DeviceProfile, experimental_ok: bool) -> Result<(), CliError> {
+    match profile.support {
+        Support::Verified => Ok(()),
+        Support::Experimental if experimental_ok => Ok(()),
+        Support::Experimental => Err(CliError::failure(format!(
+            "Experimental support: {} hasn't been tested with this app; it uses Watch Fit 4 \
+             behaviour. Re-run with --experimental-ok to continue.",
+            profile.display_name
+        ))),
+        Support::Unverified => Err(CliError::failure(
             "This model isn't verified yet; changes to the watch are disabled.",
-        ))
+        )),
     }
 }
 
@@ -1680,5 +1694,33 @@ mod tests {
         assert!(error.to_string().contains("refusing to overwrite"));
         assert_eq!(std::fs::read(&path).expect("read"), b"one");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_write_gate_matrix_allows_verified_and_confirmed_experimental_only() {
+        let registry = huawei_devices::Registry::global();
+        let verified = registry
+            .lookup("HUAWEI WATCH FIT 4-1A2B")
+            .expect("verified Fit 4");
+        assert!(require_write_support(verified, false).is_ok());
+        assert!(require_write_support(verified, true).is_ok());
+
+        let experimental = registry
+            .lookup("HUAWEI WATCH FIT 3-1A2B")
+            .expect("experimental Fit 3");
+        let error = require_write_support(experimental, false).expect_err("needs the flag");
+        let text = error.to_string();
+        assert!(text.contains("Experimental support: Huawei Watch Fit 3"), "{text}");
+        assert!(text.contains("hasn't been tested with this app"), "{text}");
+        assert!(text.contains("--experimental-ok"), "{text}");
+        assert!(require_write_support(experimental, true).is_ok());
+
+        let unverified = registry
+            .lookup("HONOR MAGICWATCH 2-1A2B")
+            .expect("unverified MagicWatch 2");
+        for flag in [false, true] {
+            let error = require_write_support(unverified, flag).expect_err("blocked");
+            assert!(error.to_string().contains("isn't verified yet"), "flag={flag}");
+        }
     }
 }

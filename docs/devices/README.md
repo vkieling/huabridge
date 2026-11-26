@@ -13,6 +13,46 @@ Sources: the coordinator files under
 [`docs/data/fit4-observed.md`](../data/fit4-observed.md). Where Gadgetbridge and the Fit 4 traces
 disagree, the traces win for the Fit 4; Gadgetbridge is the spec for every other model.
 
+## Support tiers and the HarmonyOS Watch Fit family
+
+Every row has one of three [`Support`](../../crates/huawei-devices/src/profile.rs) tiers:
+
+| Tier | Meaning | Watch writes |
+|---|---|---|
+| `verified` | Real hardware confirmed the profile end to end (`verification.md` §8). | allowed |
+| `experimental` | Gadgetbridge ships the model as experimental, and its coordinator differs from a verified model's only in presentation. The row borrows that model's behaviour and has no trace of its own. | allowed only after a one-time-per-operation warning confirmation |
+| `unverified` | No source states the model's protocol behaviour. | blocked |
+
+`ModelFamily::HarmonyFit` groups the HarmonyOS Watch Fit line: **Fit 3, Fit 4, Fit 4 Pro, Fit 5
+and Fit 5 Pro**. Gadgetbridge's four coordinators
+(`HuaweiWatchFit3Coordinator`, `HuaweiWatchFit4ProCoordinator` — which serves both the Fit 4 and
+the Fit 4 Pro — `HuaweiWatchFit5Coordinator` and `HuaweiWatchFit5ProCoordinator`) all extend
+`HuaweiBRCoordinator` and override only presentation hooks: `isExperimental()` returns `true`,
+each supplies its name pattern and name resource, `supportsUnicodeEmojis()` returns `true` and
+`getDeviceKind()` returns `WATCH`. None overrides `isTransactionCrypted()` (base default `true`),
+the authentication path or a capability. Gadgetbridge also has no model-specific branches for
+these watches elsewhere: the transport comes from the superclass, the auth path from LinkParams
+and the features from the capability exchange.
+
+The four experimental rows therefore record:
+
+- `quirks: Quirks::WATCH_FIT_4` with `quirks_source:
+  QuirksSource::InheritedFrom("watch-fit-4")` — the behaviour is borrowed, not observed;
+- `transactions_encrypted: true` (the base coordinator default);
+- `auth_hint: Unknown` (the path is negotiated per connection);
+- `upload_rate_hint: None` and `connection_time_limit: None` — the Fit 4's measured 71 KiB/s and
+  its resolved connection budget are never copied;
+- `watchface_screen: 408×480` (`HWHD13`), from published specifications: Fit 3 1.82" AMOLED
+  408×480, Fit 4 Pro 1.82" AMOLED 480×408, Fit 5 1.82" AMOLED 480×408, Fit 5 Pro 1.92" LTPO
+  AMOLED 480×408. The live value still comes from `27/01`.
+
+The four Gadgetbridge commits that added these coordinators are
+`f2c360ae8a` ("Add Huawei Watch Fit 3 gadget"), `dcb6f6fa59` ("Fit 4 / 4 Pro: Experimental
+support") and `a6a1188a11` ("Fit 5 / 5 Pro: Initial support"); `b595a1ad96` only enables emoji
+(notification presentation) for the Fit 3 and `2a1dc9fca3` fixes a generic HuaweiBR SpO2 chart.
+None documents a protocol deviation, so inheriting the Fit 4 profile is the evidence-based
+default and the tier stays `experimental` until a real-watch run in `verification.md`.
+
 ## How a name is matched
 
 Gadgetbridge builds its matcher from `HuaweiConstants`:
@@ -83,22 +123,33 @@ measured rate; `watchface_screen` is an optional expectation only and the live v
 
 The Honor MagicWatch 2 is the second row the simulator can play (`docs/sim.md`, "Models"). It is
 the offline test for a plaintext coordinator: Classic transport, support type 1 on a classic
-HiChain path, `transactions_encrypted: false`, `Quirks::NONE` and `verified: false`. Its capability
+HiChain path, `transactions_encrypted: false`, `Quirks::NONE` and `Support::Unverified`. Its capability
 map drops music and watchface management, so those areas are skipped from the watch's own answer.
 The auth choice is an inference from Gadgetbridge's LinkParams dispatch, not a captured MagicWatch 2
 trace; the row stays `untested` until a live `diagnose --report` confirms the support type and path.
 
 ## Quirks and verification
 
-Only the **Watch Fit 4** is `verified: true` and carries quirks (all twelve documented in the two
-Fit 4 documents and `docs/data/music-upload.md`). Every other row is `verified: false` with
-`Quirks::NONE`; a quirk stays off until a trace of that model shows it. Gadgetbridge has per-model
-capability overrides in `HuaweiCoordinator`, but capability gating in this workspace comes from the
-watch itself (`01/02`, `01/03`, `01/37`), so the registry does not repeat them.
+Only the **Watch Fit 4** is `verified` and carries observed quirks (all twelve documented in the
+two Fit 4 documents and `docs/data/music-upload.md`). The four experimental Fit rows carry the same
+`Quirks::WATCH_FIT_4` set but mark `quirks_source` as `inherited from watch-fit-4`. Every other row
+is `unverified` with `Quirks::NONE`; a quirk stays off until a trace of that model shows it.
+Gadgetbridge has per-model capability overrides in `HuaweiCoordinator`, but capability gating in
+this workspace comes from the watch itself (`01/02`, `01/03`, `01/37`), so the registry does not
+repeat them.
 
-Watch writes (music upload/delete and watchface activation/deletion) are refused for every row that
-is not `verified`, in both the desktop backend and the CLI. Pairing, connecting and read-only reads
-remain available.
+Watch writes (music upload/delete and watchface activation/deletion) follow the tier in the
+backend and in the CLI:
+
+- `verified` writes normally;
+- `experimental` needs a one-time-per-operation acknowledgement. The desktop shows the warning
+  "Experimental support: <model> hasn't been tested with this app; it uses Watch Fit 4 behaviour.
+  Continue?" in the confirmation dialog; the CLI requires `--experimental-ok` and otherwise prints
+  the same sentence with the re-run instruction. The backend enforces the flag, so a UI that
+  skips the dialog still cannot write;
+- `unverified` is refused: "This model isn't verified yet; changes to the watch are disabled."
+
+Pairing, connecting and read-only reads remain available for every tier.
 
 [`verification.md`](verification.md) is the runbook for promoting one row: authorization and
 watch prompts, the one-attempt rule, `diagnose --report`, the trace rules, the per-area read pass,
@@ -115,7 +166,7 @@ LinkParams and the capability exchange.
 The registry's `UnknownDevice` is not a promise about every front end. The CLI live path refuses
 an unmatched advertised name. The desktop live path (`AppState::profile_for`) cannot refuse the
 watch the user picked, so it returns `DeviceProfile::unverified(name)` instead: `Quirks::NONE`,
-`verified: false`, `AuthHint::Unknown` and no name patterns. That profile allows pairing,
+`Support::Unverified`, `AuthHint::Unknown` and no name patterns. That profile allows pairing,
 connecting and read-only reads (the watch's own capability answer still decides what is read) but
 every watch write is refused. `watch_fit_4()` is only returned when the advertised name, the stored
 model, an exact display label/id or the `SYA-B19` alias positively identifies the Fit 4; see
@@ -123,13 +174,14 @@ model, an exact display label/id or the `SYA-B19` alias positively identifies th
 
 ## Models
 
-Status is `verified` only for hardware with real traces; everything else is `untested`.
-The Fit 4 keeps the contract profile id `watch-fit-4` (from `DeviceProfile::watch_fit_4()`); every
-other id is the kebab-case model name.
+Status is `verified` only for hardware with real traces, `experimental` for the four inherited
+Watch Fit rows and `untested` for everything else. The Fit 4 keeps the contract profile id
+`watch-fit-4` (from `DeviceProfile::watch_fit_4()`); every other id is the kebab-case model name.
 
 | Model | id | Transport | SDP | Gadgetbridge source | Status |
 |---|---|---|---|---|---|
 | HUAWEI WATCH FIT 4 | `watch-fit-4` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | verified |
+| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | experimental |
 | Huawei Watch 3 (Pro) | `huawei-watch-3` | Classic | Huawei | `devices/huawei/huaweiwatch3/HuaweiWatch3Coordinator.java` | untested |
 | Huawei Watch 4 (Pro) | `huawei-watch-4` | Classic | Huawei | `devices/huawei/huaweiwatch4pro/HuaweiWatch4ProCoordinator.java` | untested |
 | Huawei Watch 5 | `huawei-watch-5` | Classic | Huawei | `devices/huawei/huaweiwatch5/HuaweiWatch5Coordinator.java` | untested |
@@ -137,9 +189,9 @@ other id is the kebab-case model name.
 | Huawei Watch 6 Pro | `huawei-watch-6-pro` | Classic | Huawei | `devices/huawei/huaweiwatch6/HuaweiWatch6ProCoordinator.java` | untested |
 | Huawei Watch D2 | `huawei-watch-d2` | Classic | Huawei | `devices/huawei/huaweiwatchd2/HuaweiWatchD2Coordinator.java` | untested |
 | Huawei Watch Fit 2 | `huawei-watch-fit-2` | Classic | Huawei | `devices/huawei/huaweiwatchfit2/HuaweiWatchFit2Coordinator.java` | untested |
-| Huawei Watch Fit 3 | `huawei-watch-fit-3` | Classic | Huawei | `devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java` | untested |
-| Huawei Watch Fit 5 | `huawei-watch-fit-5` | Classic | Huawei | `devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java` | untested |
-| Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java` | untested |
+| Huawei Watch Fit 3 | `huawei-watch-fit-3` | Classic | Huawei | `devices/huawei/huaweiwatchfit3/HuaweiWatchFit3Coordinator.java` | experimental |
+| Huawei Watch Fit 5 | `huawei-watch-fit-5` | Classic | Huawei | `devices/huawei/huaweiwatchfit5/HuaweiWatchFit5Coordinator.java` | experimental |
+| Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit5pro/HuaweiWatchFit5ProCoordinator.java` | experimental |
 | Huawei Watch GT 2 (Pro) | `huawei-watch-gt-2` | Classic | Huawei | `devices/huawei/huaweiwatchgt2/HuaweiWatchGT2Coordinator.java` | untested |
 | Huawei Watch GT 3 (Pro) | `huawei-watch-gt-3` | Classic | Huawei | `devices/huawei/huaweiwatchgt3/HuaweiWatchGT3Coordinator.java` | untested |
 | Huawei Watch GT 4 | `huawei-watch-gt-4` | Classic | Huawei | `devices/huawei/huaweiwatchgt4/HuaweiWatchGT4Coordinator.java` | untested |

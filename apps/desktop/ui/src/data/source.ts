@@ -241,6 +241,7 @@ export interface DataSource {
   uploadLibraryTrack(
     id: string,
     confirmed: boolean,
+    experimentalConfirmed: boolean,
     onProgress: (progress: MusicUploadProgress) => void,
   ): Promise<MusicUploadResult>;
 

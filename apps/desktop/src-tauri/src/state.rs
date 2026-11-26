@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::Utc;
-use huawei_devices::DeviceProfile;
+use huawei_devices::{DeviceProfile, Support};
 use huawei_session::account::{Account, resolve_desktop};
 use huawei_session::credentials::{CredentialSlot, CredentialStore};
 use huawei_store::credential_file::{
@@ -1747,16 +1747,22 @@ impl AppState {
         })
     }
 
-    /// Refuses a watch write unless the selected watch's model is verified.
+    /// Refuses a watch write the selected model's support tier does not allow.
     ///
-    /// Music upload/delete and watchface activation/deletion change the watch; an unverified or
-    /// unknown model may have a different, untested write protocol. Reads stay available.
-    /// The front end shows the returned message verbatim.
+    /// Music upload/delete and watchface activation/deletion change the watch. A verified model
+    /// writes. An experimental model writes only when the caller passes
+    /// `experimental_confirmed`, the value the screen sets after its one-time-per-operation
+    /// warning dialog; an unverified or unknown model never writes. Reads stay available. The
+    /// front end shows the returned message verbatim.
     ///
     /// # Errors
     ///
-    /// [`CommandError::UnverifiedModel`] when the resolved profile is not verified.
-    pub(crate) fn require_verified_model(&self) -> CommandResult<()> {
+    /// [`CommandError::ExperimentalModelConfirmationRequired`] when an experimental model was not
+    /// confirmed, or [`CommandError::UnverifiedModel`] when the profile has no write support.
+    pub(crate) fn require_write_support(
+        &self,
+        experimental_confirmed: bool,
+    ) -> CommandResult<()> {
         let (address, name, demo, demo_model) = {
             let inner = self.lock();
             (
@@ -1766,19 +1772,20 @@ impl AppState {
                 inner.demo_model,
             )
         };
-        if demo {
-            // Demo is a real simulator model, not a blanket pass: the MagicWatch 2 row is
-            // unverified, so its writes stay refused exactly as they would live.
-            return if demo_profile(demo_model).verified {
-                Ok(())
-            } else {
-                Err(CommandError::UnverifiedModel)
-            };
-        }
-        if self.profile_for(&address, &name).verified {
-            Ok(())
+        // Demo is a real simulator model, not a blanket pass: the MagicWatch 2 row is unverified,
+        // so its writes stay refused exactly as they would live.
+        let profile = if demo {
+            demo_profile(demo_model)
         } else {
-            Err(CommandError::UnverifiedModel)
+            self.profile_for(&address, &name)
+        };
+        match profile.support {
+            Support::Verified => Ok(()),
+            Support::Experimental if experimental_confirmed => Ok(()),
+            Support::Experimental => Err(CommandError::ExperimentalModelConfirmationRequired(
+                profile.display_name,
+            )),
+            Support::Unverified => Err(CommandError::UnverifiedModel),
         }
     }
 
@@ -1991,7 +1998,7 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::{AreaProgress, SyncTrigger};
+    use crate::dto::{AreaProgress, DeviceSupport, SyncTrigger};
     use huawei_sim::SimModel;
 
     fn run(ok: bool, states: &[AreaState]) -> SyncRun {
@@ -2724,12 +2731,12 @@ mod tests {
         ] {
             let profile = state.profile_for(address, "");
             assert_eq!(profile.id, "watch-fit-4", "{address}");
-            assert!(profile.verified, "{address}");
+            assert!(profile.verified(), "{address}");
         }
         let advertised = state.profile_name_for("FF:FF:FF:00:00:13");
         let profile = state.profile_for("FF:FF:FF:00:00:13", &advertised);
         assert_eq!(profile.id, "watch-fit-4");
-        assert!(profile.verified);
+        assert!(profile.verified());
     }
 
     #[test]
@@ -2740,7 +2747,7 @@ mod tests {
         let profile = state.profile_for("FF:FF:FF:00:00:20", "");
         assert_eq!(profile.id, "honor-magic-watch-2");
         assert_eq!(profile.display_name, "Honor MagicWatch 2");
-        assert!(!profile.verified);
+        assert!(!profile.verified());
         assert_eq!(profile.quirks, huawei_devices::Quirks::NONE);
 
         // The advertised name still wins over a stale stored label.
@@ -2760,7 +2767,7 @@ mod tests {
         let profile = state.profile_for("FF:FF:FF:00:00:30", "SIM Mystery Watch-1234");
         assert_eq!(profile.id, "unverified");
         assert_eq!(profile.display_name, "SIM Mystery Watch-1234");
-        assert!(!profile.verified);
+        assert!(!profile.verified());
         assert_eq!(profile.quirks, huawei_devices::Quirks::NONE);
 
         // With no advertised name the stored model is the best honest name.
@@ -2772,30 +2779,51 @@ mod tests {
         let bare = state.profile_for("FF:FF:FF:00:00:31", "");
         assert_eq!(bare.id, "unverified");
         assert_eq!(bare.display_name, "Huawei watch");
-        assert!(!bare.verified);
+        assert!(!bare.verified());
     }
 
     #[test]
-    fn an_unverified_model_refuses_watch_writes() {
+    fn an_unverified_model_refuses_watch_writes_even_when_confirmed() {
         // A live state: demo mode is the simulator's verified Fit 4 by construction.
         let directory = tempfile::tempdir().expect("temp dir");
         let state = AppState::for_test(directory.path());
         store_model(&state, "FF:FF:FF:00:00:40", "SIM-XYZZY-9");
         state.select_device("FF:FF:FF:00:00:40", "SIM Mystery Watch-1234");
-        assert!(matches!(
-            state.require_verified_model(),
-            Err(CommandError::UnverifiedModel)
-        ));
+        for confirmed in [false, true] {
+            assert!(matches!(
+                state.require_write_support(confirmed),
+                Err(CommandError::UnverifiedModel)
+            ));
+        }
 
         store_model(&state, "FF:FF:FF:00:00:41", "SYA-B19");
         state.select_device("FF:FF:FF:00:00:41", "HUAWEI WATCH FIT 4-A1B2");
-        assert!(state.require_verified_model().is_ok());
+        assert!(state.require_write_support(false).is_ok());
+    }
+
+    #[test]
+    fn an_experimental_model_writes_only_after_the_warning_confirmation() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let state = AppState::for_test(directory.path());
+        state.select_device("FF:FF:FF:00:00:42", "HUAWEI WATCH FIT 3-EXAMPLE");
+
+        let profile = state.profile_for("FF:FF:FF:00:00:42", "HUAWEI WATCH FIT 3-EXAMPLE");
+        assert_eq!(profile.id, "huawei-watch-fit-3");
+        assert_eq!(profile.support, Support::Experimental);
+
+        match state.require_write_support(false) {
+            Err(CommandError::ExperimentalModelConfirmationRequired(model)) => {
+                assert_eq!(model, "Huawei Watch Fit 3");
+            }
+            other => panic!("expected the experimental confirmation gate, got {other:?}"),
+        }
+        assert!(state.require_write_support(true).is_ok());
     }
 
     #[test]
     fn the_demo_watch_stays_a_verified_fit4() {
         let state = AppState::demo().expect("demo state");
-        assert!(state.require_verified_model().is_ok());
+        assert!(state.require_write_support(false).is_ok());
     }
 
     #[test]
@@ -2813,8 +2841,9 @@ mod tests {
             .expect("the connection snapshot names the model");
         assert_eq!(model.id, "honor-magic-watch-2");
         assert!(!model.verified);
+        assert_eq!(model.support, Some(DeviceSupport::Unverified));
         assert!(!model.transactions_encrypted);
-        assert!(state.require_verified_model().is_err());
+        assert!(state.require_write_support(false).is_err());
     }
 
     #[test]

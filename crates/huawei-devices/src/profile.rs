@@ -56,6 +56,116 @@ impl ScreenResolution {
     }
 }
 
+/// Product line whose members are expected to share protocol behaviour.
+///
+/// Source: Gadgetbridge's coordinator hierarchy and the shared coordinator files under
+/// `devices/huawei/huaweiwatchfit*/`. The HarmonyOS Watch Fit coordinators
+/// (`HuaweiWatchFit3Coordinator`, `HuaweiWatchFit4ProCoordinator`, `HuaweiWatchFit5Coordinator`,
+/// `HuaweiWatchFit5ProCoordinator`) extend `HuaweiBRCoordinator` and override only presentation
+/// hooks (`isExperimental`, the name pattern, the name resource, emoji support and
+/// `DeviceKind`); no auth or capability behaviour is per-model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelFamily {
+    /// No shared-behaviour family is claimed.
+    Other,
+    /// The HarmonyOS Watch Fit line: Fit 3, Fit 4, Fit 4 Pro, Fit 5 and Fit 5 Pro.
+    HarmonyFit,
+}
+
+impl ModelFamily {
+    /// The JSON/UI spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ModelFamily::Other => "other",
+            ModelFamily::HarmonyFit => "harmonyFit",
+        }
+    }
+}
+
+/// How far this model's profile has been confirmed.
+///
+/// - [`Support::Verified`]: real hardware confirmed the profile end to end
+///   (`docs/devices/verification.md` §8). Every watch write is allowed.
+/// - [`Support::Experimental`]: Gadgetbridge ships the model as experimental and its coordinator
+///   is identical to a verified model's except for presentation. The row borrows that model's
+///   behaviour ([`QuirksSource::InheritedFrom`]) but has no trace of its own. Writes need an
+///   explicit per-operation warning confirmation in every front end.
+/// - [`Support::Unverified`]: no source states the model's protocol behaviour. Read-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Support {
+    /// Real hardware confirmed the profile end to end.
+    Verified,
+    /// Shipped by Gadgetbridge as experimental and modelled on a verified family member.
+    Experimental,
+    /// No source states the model's behaviour; watch writes stay blocked.
+    Unverified,
+}
+
+impl Support {
+    /// True only for [`Support::Verified`].
+    #[must_use]
+    pub const fn verified(self) -> bool {
+        matches!(self, Support::Verified)
+    }
+
+    /// True when the tier may write after its own confirmation step.
+    #[must_use]
+    pub const fn can_write(self) -> bool {
+        !matches!(self, Support::Unverified)
+    }
+
+    /// The JSON/UI spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Support::Verified => "verified",
+            Support::Experimental => "experimental",
+            Support::Unverified => "unverified",
+        }
+    }
+}
+
+impl Default for Support {
+    fn default() -> Self {
+        Support::Unverified
+    }
+}
+
+/// Where a profile's quirk set came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuirksSource {
+    /// The quirks were observed on this model itself; `Quirks::NONE` means none were documented.
+    Observed,
+    /// The quirks belong to another verified model and are assumed to apply here.
+    ///
+    /// Experimental HarmonyOS Watch Fit models inherit `Quirks::WATCH_FIT_4` this way.
+    InheritedFrom(String),
+}
+
+impl QuirksSource {
+    /// The model id the quirks were borrowed from, when inherited.
+    #[must_use]
+    pub fn inherited_from(&self) -> Option<&str> {
+        match self {
+            QuirksSource::Observed => None,
+            QuirksSource::InheritedFrom(id) => Some(id),
+        }
+    }
+
+    /// The JSON/UI spelling.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            QuirksSource::Observed => "observed",
+            QuirksSource::InheritedFrom(_) => "inherited",
+        }
+    }
+}
+
 /// How a model is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,8 +196,8 @@ pub enum AuthHint {
 /// Everything the app knows about one watch model.
 ///
 /// Mirrors the information Gadgetbridge's `HuaweiCoordinator` keeps per device type: transport,
-/// authentication path, capability and quirk flags. `verified` is true only when the profile was
-/// confirmed against real hardware.
+/// authentication path, capability and quirk flags. `support` records how far the profile was
+/// confirmed; [`DeviceProfile::verified`] is the compatibility helper for the common check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceProfile {
@@ -97,14 +207,18 @@ pub struct DeviceProfile {
     pub display_name: String,
     /// Case-insensitive substrings matched against Bluetooth device names.
     pub name_patterns: Vec<String>,
+    /// Product line whose members share behaviour, when one is known.
+    pub family: ModelFamily,
     /// Transport the model speaks.
     pub transport: TransportKind,
     /// Expected authentication family.
     pub auth_hint: AuthHint,
     /// Documented per-model protocol deviations.
     pub quirks: Quirks,
-    /// True when real hardware confirmed the profile end to end.
-    pub verified: bool,
+    /// Where the quirk set came from: observed on this model, or inherited from another.
+    pub quirks_source: QuirksSource,
+    /// Verification tier for this row.
+    pub support: Support,
 
     // --- Protocol behaviour that Gadgetbridge keys off the coordinator, not LinkParams ----------
     /// Whether post-authentication request payloads use the transaction envelope
@@ -146,7 +260,20 @@ impl DeviceProfile {
             .any(|pattern| name.contains(&pattern.to_uppercase()))
     }
 
+    /// True only when real hardware confirmed the profile end to end.
+    ///
+    /// Compatibility helper for callers that only need the verified/not split; the full tier is
+    /// [`DeviceProfile::support`].
+    #[must_use]
+    pub const fn verified(&self) -> bool {
+        self.support.verified()
+    }
+
     /// The development Watch Fit 4 profile.
+    ///
+    /// The Fit 4 Pro has its own registry row (`huawei-watch-fit-4-pro`) even though Gadgetbridge
+    /// serves both names from `HuaweiWatchFit4ProCoordinator`; this profile therefore claims only
+    /// the Fit 4's own name.
     ///
     /// Source: `docs/data/fit4-observed.md`, `docs/fit4-connection-flow.md` and
     /// Gadgetbridge's `HuaweiWatchFit4ProCoordinator`.
@@ -154,14 +281,13 @@ impl DeviceProfile {
         DeviceProfile {
             id: "watch-fit-4".to_owned(),
             display_name: "HUAWEI WATCH FIT 4".to_owned(),
-            name_patterns: vec![
-                "HUAWEI WATCH FIT 4-".to_owned(),
-                "HUAWEI WATCH FIT 4 PRO-".to_owned(),
-            ],
+            name_patterns: vec!["huawei watch fit 4-".to_owned()],
+            family: ModelFamily::HarmonyFit,
             transport: TransportKind::Classic,
             auth_hint: AuthHint::HiChainClassic,
             quirks: Quirks::WATCH_FIT_4,
-            verified: true,
+            quirks_source: QuirksSource::Observed,
+            support: Support::Verified,
             transactions_encrypted: true,
             // 71.0 KiB/s observed live, rounded down.
             upload_rate_hint: Some(70 * 1024),
@@ -181,8 +307,8 @@ impl DeviceProfile {
     /// that watch would give it Fit 4 quirks and connection assumptions it has not earned. This
     /// profile instead claims nothing the app does not know:
     ///
-    /// - `Quirks::NONE` and `verified: false`, so every Fit 4-specific workaround stays off and
-    ///   every watch write is refused by the front ends;
+    /// - `Quirks::NONE`, `QuirksSource::Observed` and `Support::Unverified`, so every
+    ///   Fit 4-specific workaround stays off and every watch write is refused by the front ends;
     /// - `auth_hint: Unknown`, because the watch-side negotiation in `01/01`/`01/33` decides it;
     /// - `transport: Classic`, because the desktop live link is the macOS RFCOMM helper, the only
     ///   transport this path can open today;
@@ -201,10 +327,12 @@ impl DeviceProfile {
                 name.to_owned()
             },
             name_patterns: Vec::new(),
+            family: ModelFamily::Other,
             transport: TransportKind::Classic,
             auth_hint: AuthHint::Unknown,
             quirks: Quirks::NONE,
-            verified: false,
+            quirks_source: QuirksSource::Observed,
+            support: Support::Unverified,
             // Gadgetbridge's default until a trace shows the model does not use the envelope.
             transactions_encrypted: true,
             upload_rate_hint: None,
@@ -224,9 +352,12 @@ mod tests {
         assert!(profile.matches_name("HUAWEI WATCH FIT 4-A1B"));
         assert!(profile.matches_name("huawei watch fit 4-1A2B"));
         assert!(!profile.matches_name("HUAWEI WATCH GT 2"));
+        assert_eq!(profile.family, ModelFamily::HarmonyFit);
         assert_eq!(profile.transport, TransportKind::Classic);
         assert_eq!(profile.auth_hint, AuthHint::HiChainClassic);
-        assert!(profile.verified);
+        assert_eq!(profile.support, Support::Verified);
+        assert!(profile.verified());
+        assert_eq!(profile.quirks_source, QuirksSource::Observed);
         assert!(profile.transactions_encrypted);
         assert_eq!(profile.upload_rate_hint, Some(70 * 1024));
         assert_eq!(profile.connection_time_limit, None);
@@ -269,10 +400,12 @@ mod tests {
         let profile = DeviceProfile::unverified("  HONOR MagicWatch 2-C0FF  ");
         assert_eq!(profile.id, "unverified");
         assert_eq!(profile.display_name, "HONOR MagicWatch 2-C0FF");
+        assert_eq!(profile.family, ModelFamily::Other);
         assert_eq!(profile.transport, TransportKind::Classic);
         assert_eq!(profile.auth_hint, AuthHint::Unknown);
         assert_eq!(profile.quirks, Quirks::NONE);
-        assert!(!profile.verified);
+        assert_eq!(profile.support, Support::Unverified);
+        assert!(!profile.verified());
         // It cannot select another watch by name, and a matched name never selects it.
         assert!(!profile.matches_name("HONOR MagicWatch 2-C0FF"));
         assert!(!profile.matches_name("HUAWEI WATCH FIT 4-A1B"));

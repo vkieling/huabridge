@@ -2,8 +2,11 @@
 
 Cross-platform desktop and command-line access to Huawei watches. The protocol is implemented
 in Rust (`crates/`, `apps/`); `macos/` holds the macOS Bluetooth Classic helper. The Watch Fit 4
-is the first and only verified model. The original Swift CLI was removed once Rust reached
-parity; its sources are recoverable from git history (`git show e8412f6^:macos/...`).
+is the only verified model. The Watch Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro are **experimental**:
+Gadgetbridge ships their coordinators as experimental and they differ from the Fit 4 only in
+presentation, so they borrow its observed behaviour and ask for an explicit acknowledgement
+before any watch write. The original Swift CLI was removed once Rust reached parity; its sources
+are recoverable from git history (`git show e8412f6^:macos/...`).
 
 ## Layout
 
@@ -152,6 +155,29 @@ installed list, apply the host rules (no factory delete, no delete of the active
 activating the active face, no unknown name), send exactly one `27/03` and read the list again;
 nothing is retried. Installing a `.hwt` is not available. The wire layout, host rules and the
 live runbook are in [`docs/data/watchfaces.md`](docs/data/watchfaces.md).
+
+## Models and support
+
+`crates/huawei-devices` resolves a watch by its advertised Bluetooth name. The Watch Fit 4
+(`watch-fit-4`) is `verified`: it has real-watch traces and every write is allowed. The four
+HarmonyOS Watch Fit models below are `experimental`: they use the Fit 4's quirks with
+`quirksSource = inherited from watch-fit-4`, keep the transaction envelope and negotiate auth at
+runtime, and do not copy the Fit 4's measured upload rate or connection budget.
+
+| Model | id | Support |
+|---|---|---|
+| HUAWEI WATCH FIT 4 | `watch-fit-4` | verified |
+| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | experimental |
+| Huawei Watch Fit 3 | `huawei-watch-fit-3` | experimental |
+| Huawei Watch Fit 5 | `huawei-watch-fit-5` | experimental |
+| Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | experimental |
+
+Every other registry row stays `unverified` and read-only. Watch writes (`music upload`,
+`music delete`, `watchfaces activate|delete`) on an experimental model need
+`--experimental-ok`; without it the CLI prints the warning and sends nothing. The desktop shows
+the same warning in its confirmation dialog. Details and the promotion runbook are in
+[`docs/devices/README.md`](docs/devices/README.md) and
+[`docs/devices/verification.md`](docs/devices/verification.md).
 
 ## Reading data
 

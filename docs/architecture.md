@@ -232,10 +232,12 @@ pub struct DeviceProfile {
     pub id: String,
     pub display_name: String,
     pub name_patterns: Vec<String>,
+    pub family: ModelFamily,        // Other | HarmonyFit
     pub transport: TransportKind,   // Classic | Le
     pub auth_hint: AuthHint,        // Unknown | Legacy | HiChainLite | HiChainClassic
     pub quirks: Quirks,
-    pub verified: bool,
+    pub quirks_source: QuirksSource, // Observed | InheritedFrom(model id)
+    pub support: Support,            // Verified | Experimental | Unverified
     pub transactions_encrypted: bool,
     pub upload_rate_hint: Option<u32>,          // bytes per second
     pub connection_time_limit: Option<Duration>,
@@ -244,18 +246,28 @@ pub struct DeviceProfile {
 pub struct Quirks { /* 12 documented flags */ }
 ```
 
+`DeviceProfile::verified()` is the compatibility helper for callers that only need the
+verified/not split; the full tier is `support`. `ModelFamily::HarmonyFit` groups the five
+HarmonyOS Watch Fit models (Fit 3, Fit 4, Fit 4 Pro, Fit 5, Fit 5 Pro). Gadgetbridge's four
+coordinators for that line differ only in presentation, so the four non-Fit-4 rows are
+`Support::Experimental` and record `QuirksSource::InheritedFrom("watch-fit-4")`; see
+[`devices/README.md`](devices/README.md), "Support tiers and the HarmonyOS Watch Fit family".
+
 `Quirks` carries the seven Fit 4 quirks from `docs/data/fit4-observed.md`, the four from
 `docs/fit4-connection-flow.md` and one from `docs/data/music-upload.md`, each documented on the
 field. `Quirks::WATCH_FIT_4` is the verified combination; a registry row for an unverified model
-uses `Quirks::NONE` until a trace says otherwise. That is a property of the registry profile, not
-a promise about how every front end resolves a name it cannot match (see
-[Selection at the front ends](#selection-at-the-front-ends)).
+uses `Quirks::NONE` until a trace says otherwise. The experimental Fit rows are the deliberate
+exception: they carry `WATCH_FIT_4` with an `InheritedFrom` source, never `Observed`. That is a
+property of the registry profile, not a promise about how every front end resolves a name it
+cannot match (see [Selection at the front ends](#selection-at-the-front-ends)).
 
 ## Model quirks
 
 A quirk is a per-model protocol deviation. `Quirks::WATCH_FIT_4` enables every row below;
-`Quirks::NONE` (every other registry row and `Registry::resolve`'s unrecognised device) keeps
-Gadgetbridge's behaviour. Only the rows marked **gated** make the consumer read the flag. The
+`Quirks::NONE` (every unverified registry row and `Registry::resolve`'s unrecognised device)
+keeps Gadgetbridge's behaviour. The four experimental Watch Fit rows also enable every row, but
+their profile records `InheritedFrom("watch-fit-4")` so a reader can tell an assumption from an
+observation. Only the rows marked **gated** make the consumer read the flag. The
 others are either
 exactly what Gadgetbridge does or a tolerant superset that is harmless for every model, and the
 flag documents the observation that proved it. Keeping a strict-superset behaviour general avoids
@@ -304,9 +316,10 @@ and verification, it carries:
 
 The desktop exposes these through `ConnectionSnapshot.model` (`DeviceModel` in
 `apps/desktop/src-tauri/src/dto.rs`): the shell names the connected model, the music planner uses
-its rate instead of a Fit 4 constant, and an unverified model shows the write-disabled message.
-`DeviceModel` values are the profile's own; a missing value is reported as `null`/`None`, never
-filled from Fit 4 defaults.
+its rate instead of a Fit 4 constant, and the support tier drives the notice and the write gate.
+`DeviceModel` carries `support`, `family` and `quirksInheritedFrom` in addition to `verified`;
+the new fields are optional so a snapshot written by an older build stays readable. A missing
+value is reported as `null`/`None`, never filled from Fit 4 defaults.
 
 `docs/data/music-upload.md`'s transfer rate is the only music constant left in the Fit 4 profile.
 Sync defaults are deliberately not model-specific: the standard six areas are gated by the watch's
@@ -328,7 +341,7 @@ end necessarily connects with when the name cannot be resolved.
 - **Desktop demo mode.** `SessionSetup::demo` (`opener.rs`) uses the profile of the workspace's
   `SimModel`; the Fit 4 is the default and keeps its verified profile, while `magicwatch2` resolves
   its own unverified row. The App settings demo section persists the choice and recreates the
-  throwaway workspace when it changes. Demo writes therefore go through the same verified-model
+  throwaway workspace when it changes. Demo writes therefore go through the same support-tier
   gate as live writes, and the MagicWatch 2's are refused.
 - **Desktop live path.** `AppState::profile_for` (`apps/desktop/src-tauri/src/state.rs`) resolves,
   in order: the advertised Bluetooth name through `Registry::lookup`; the advertised name and the
@@ -339,12 +352,17 @@ end necessarily connects with when the name cannot be resolved.
 
   An unknown watch therefore keeps pairing, connecting and read-only reads with `Quirks::NONE`
   while `01/01`, `01/33` and the capability exchange decide its transport and supports. Watch
-  writes are the exception: `AppState::require_verified_model` refuses music upload/delete and
-  watchface activation/deletion unless the resolved profile is `verified`, with the message
-  "This model isn't verified yet; changes to the watch are disabled." The CLI applies the same
-  rule in `music upload`, `music delete` and `watchfaces`. This is stricter than the registry row
-  alone, and it is the one deliberate difference between the desktop and CLI live selection: the
-  CLI still refuses a name it cannot match instead of creating an unverified profile.
+  writes are the exception: `AppState::require_write_support` applies the tier matrix to music
+  upload/delete and watchface activation/deletion. `Verified` writes; `Experimental` writes only
+  when the command receives `experimentalConfirmed`, which every screen sets only after its
+  one-time warning dialog ("Experimental support: <model> hasn't been tested with this app; it
+  uses Watch Fit 4 behaviour. Continue?"); `Unverified` is refused with "This model isn't verified
+  yet; changes to the watch are disabled." The backend enforces the flag, so a screen cannot skip
+  the dialog. The CLI applies the same matrix in `music upload`, `music delete` and
+  `watchfaces`: an experimental model needs `--experimental-ok`, and an unverified one stays
+  blocked. This is stricter than the registry row alone, and it is the one deliberate difference
+  between the desktop and CLI live selection: the CLI still refuses a name it cannot match
+  instead of creating an unverified profile.
 
 ## Supporting other models
 
@@ -362,7 +380,7 @@ end necessarily connects with when the name cannot be resolved.
   not the protocol behaviour.
 - **UI strings naming the Watch Fit 4.** They are driven by the connected profile or generic now:
   `AppShell.tsx` uses `ConnectionSnapshot.model.displayName` for the brand scope and shows the
-  unverified-model / connection-limit notice; `WatchIdentity.tsx` and `lib/watch-art.ts` key the
+  support-tier / connection-limit notice; `WatchIdentity.tsx` and `lib/watch-art.ts` key the
   drawing from `model.id` and fall back to the generic mark; `HuaweiAccountHelp.tsx` says "some
   watches, including the verified Watch Fit 4"; `lib/music-sources.ts` takes the rate from the
   connection DTO and uses generic copy when the model reports none. The only Fit 4-specific drawing
@@ -374,11 +392,14 @@ end necessarily connects with when the name cannot be resolved.
   (the second model is resolved by name); the Fit 4 fallback rate in `lib/music-sources.ts` (used
   only when no model rate is known); the Fit 4 illustration catalog and demo mock copy; and
   generated/comment text in `bindings.ts` and the mock data.
-- **Verification.** A registry row starts with `verified: false` and `Quirks::NONE`. Promoting a
-  model means a real-watch trace for its transport, auth path, capability gates and every quirk
-  before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a registry
-  default. An unrecognised watch gets `DeviceProfile::unverified`, not a Fit 4 profile, and watch
-  writes stay disabled for every unverified model. The step-by-step procedure, the
+- **Verification.** A registry row starts with `Support::Unverified` and `Quirks::NONE`. A row
+  may be promoted to `Support::Experimental` when Gadgetbridge ships the same coordinator
+  behaviour as a verified model and no source documents a deviation; the four experimental Watch
+  Fit rows do this with `QuirksSource::InheritedFrom("watch-fit-4")`. Promoting to
+  `Support::Verified` means a real-watch trace for the transport, auth path, capability gates and
+  every quirk before its flags are added to its own `Quirks` constant; the Fit 4's flags are not a
+  registry default. An unrecognised watch gets `DeviceProfile::unverified`, not a Fit 4 profile,
+  and watch writes stay disabled for every unverified model. The step-by-step procedure, the
   `diagnose --report` summary and the evidence template are in
   [`devices/verification.md`](devices/verification.md).
 

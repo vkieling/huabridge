@@ -211,7 +211,7 @@ async fn magicwatch2_reconnects_plaintext_with_its_registry_profile() {
     let profile = magicwatch2_profile();
     assert_eq!(profile.id, "honor-magic-watch-2");
     assert_eq!(profile.quirks, Quirks::NONE);
-    assert!(!profile.verified);
+    assert!(!profile.verified());
     assert!(!profile.transactions_encrypted);
 
     let mut session = connect_with(

@@ -748,7 +748,7 @@ async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
     assert_eq!(workspace.model(), huawei_sim::SimModel::MagicWatch2);
     let setup = SessionSetup::demo(&workspace).expect("demo setup");
     assert_eq!(setup.profile.id, "honor-magic-watch-2");
-    assert!(!setup.profile.verified);
+    assert!(!setup.profile.verified());
     assert!(!setup.profile.transactions_encrypted);
 
     let mut opener = WatchOpener::new(setup);

@@ -379,6 +379,7 @@ export const tauriSource: DataSource = {
           request.title,
           request.artist,
           request.confirmed,
+          request.experimentalConfirmed,
         ),
       );
     } finally {
@@ -444,13 +445,23 @@ export const tauriSource: DataSource = {
 
   async deleteMusic(request: MusicDeleteRequest): Promise<MusicDeleteResult> {
     return call(
-      commands.deleteMusic(request.trackIds, request.playlistIds, request.confirmed),
+      commands.deleteMusic(
+        request.trackIds,
+        request.playlistIds,
+        request.confirmed,
+        request.experimentalConfirmed,
+      ),
     );
   },
 
   async manageWatchface(request: WatchfaceManageRequest): Promise<WatchfaceManageResult> {
     return call(
-      commands.manageWatchface(request.fileName, request.operation, request.confirmed),
+      commands.manageWatchface(
+        request.fileName,
+        request.operation,
+        request.confirmed,
+        request.experimentalConfirmed,
+      ),
     );
   },
 
@@ -525,13 +536,16 @@ export const tauriSource: DataSource = {
   async uploadLibraryTrack(
     id: string,
     confirmed: boolean,
+    experimentalConfirmed: boolean,
     onProgress: (progress: MusicUploadProgress) => void,
   ): Promise<MusicUploadResult> {
     const stop = subscribe(events.musicUploadProgress.listen, (progress: WireUploadProgress) =>
       onProgress(toUploadProgress(progress)),
     );
     try {
-      return await call(commands.uploadLibraryTrack(id, confirmed));
+      return await call(
+        commands.uploadLibraryTrack(id, confirmed, experimentalConfirmed),
+      );
     } finally {
       stop();
     }

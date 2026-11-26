@@ -189,6 +189,9 @@ enum MusicCommand {
         /// Acknowledge that this writes to the watch's music storage.
         #[arg(long = "confirm-upload")]
         confirm_upload: bool,
+        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        #[arg(long = "experimental-ok")]
+        experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
         device: Option<String>,
@@ -204,6 +207,9 @@ enum MusicCommand {
         /// Actually send the delete operations; without it nothing connects.
         #[arg(long)]
         yes: bool,
+        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        #[arg(long = "experimental-ok")]
+        experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
         device: Option<String>,
@@ -217,6 +223,9 @@ enum WatchfacesCommand {
     Activate {
         /// File name from `fetch watchfaces`, or its display name.
         name: String,
+        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        #[arg(long = "experimental-ok")]
+        experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
         device: Option<String>,
@@ -228,6 +237,9 @@ enum WatchfacesCommand {
         /// Acknowledge that this removes the face from the watch; it cannot be undone here.
         #[arg(long)]
         confirm: bool,
+        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        #[arg(long = "experimental-ok")]
+        experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
         #[arg(long)]
         device: Option<String>,
@@ -391,6 +403,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                 title,
                 artist,
                 confirm_upload,
+                experimental_ok,
                 device,
             } => {
                 let mut backend = options.backend("music upload", device.as_deref(), true)?;
@@ -399,6 +412,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                     title,
                     artist,
                     confirm_upload,
+                    experimental_ok,
                 };
                 commands::music_upload(&mut backend, &args, options.json)
                     .await
@@ -408,6 +422,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                 track_ids,
                 playlist_ids,
                 yes,
+                experimental_ok,
                 device,
             } => {
                 let mut backend = options.backend("music delete", device.as_deref(), true)?;
@@ -415,6 +430,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                     track_ids,
                     playlist_ids,
                     yes,
+                    experimental_ok,
                 };
                 commands::music_delete(&mut backend, &args, options.json)
                     .await
@@ -422,13 +438,18 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
             }
         },
         Command::Watchfaces { command } => match command {
-            WatchfacesCommand::Activate { name, device } => {
+            WatchfacesCommand::Activate {
+                name,
+                experimental_ok,
+                device,
+            } => {
                 let mut backend =
                     options.backend("watchfaces activate", device.as_deref(), true)?;
                 let args = commands::WatchfaceManageArgs {
                     name,
                     operation: huawei_proto::codec::watchface::WatchfaceOperation::Activate,
                     confirm: true,
+                    experimental_ok,
                 };
                 commands::watchface_manage(&mut backend, &args, options.json)
                     .await
@@ -437,6 +458,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
             WatchfacesCommand::Delete {
                 name,
                 confirm,
+                experimental_ok,
                 device,
             } => {
                 let mut backend = options.backend("watchfaces delete", device.as_deref(), true)?;
@@ -444,6 +466,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                     name,
                     operation: huawei_proto::codec::watchface::WatchfaceOperation::Delete,
                     confirm,
+                    experimental_ok,
                 };
                 commands::watchface_manage(&mut backend, &args, options.json)
                     .await
@@ -622,6 +645,7 @@ mod tests {
                         artist,
                         confirm_upload,
                         device,
+                        ..
                     },
             } => {
                 assert_eq!(file, std::path::PathBuf::from("/tmp/glass_harbour.mp3"));
@@ -659,6 +683,7 @@ mod tests {
                         playlist_ids,
                         yes,
                         device,
+                        ..
                     },
             } => {
                 assert_eq!(track_ids, vec![7, 9]);
@@ -687,7 +712,7 @@ mod tests {
         .expect("watchfaces activate parses");
         match cli.command {
             Command::Watchfaces {
-                command: WatchfacesCommand::Activate { name, device },
+                command: WatchfacesCommand::Activate { name, device, .. },
             } => {
                 assert_eq!(name, "face002");
                 assert_eq!(device.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
@@ -699,6 +724,7 @@ mod tests {
         match cli.command {
             Command::Watchfaces {
                 command: WatchfacesCommand::Delete { name, confirm, .. },
+
             } => {
                 assert_eq!(name, "face002");
                 assert!(!confirm, "delete without --confirm is a dry refusal");
@@ -708,6 +734,41 @@ mod tests {
 
         parse(&["huawei-fit", "watchfaces", "delete", "face002", "--confirm"])
             .expect("watchfaces delete with --confirm parses");
+    }
+
+    #[test]
+    fn every_watch_write_takes_the_experimental_acknowledgement() {
+        let cases = [
+            vec!["huawei-fit", "music", "upload", "track.mp3", "--experimental-ok"],
+            vec!["huawei-fit", "music", "delete", "--yes", "--experimental-ok"],
+            vec!["huawei-fit", "watchfaces", "activate", "face002", "--experimental-ok"],
+            vec![
+                "huawei-fit",
+                "watchfaces",
+                "delete",
+                "face002",
+                "--confirm",
+                "--experimental-ok",
+            ],
+        ];
+        for arguments in cases {
+            let cli = parse(&arguments).expect("experimental flag parses");
+            match cli.command {
+                Command::Music {
+                    command: MusicCommand::Upload { experimental_ok, .. },
+                }
+                | Command::Music {
+                    command: MusicCommand::Delete { experimental_ok, .. },
+                }
+                | Command::Watchfaces {
+                    command: WatchfacesCommand::Activate { experimental_ok, .. },
+                }
+                | Command::Watchfaces {
+                    command: WatchfacesCommand::Delete { experimental_ok, .. },
+                } => assert!(experimental_ok, "{arguments:?}"),
+                other => panic!("unexpected command {other:?}"),
+            }
+        }
     }
 
     #[test]

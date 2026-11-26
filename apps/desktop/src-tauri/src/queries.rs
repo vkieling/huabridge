@@ -2188,7 +2188,7 @@ mod tests {
         // A known non-Fit 4 row keeps its own id and stays unverified.
         let magicwatch = profile_for_model("honor magicwatch 2-C0FF").expect("registry name");
         assert_eq!(magicwatch.id, "honor-magic-watch-2");
-        assert!(!magicwatch.verified);
+        assert!(!magicwatch.verified());
         assert_eq!(
             profile_for_model("honor-magic-watch-2").map(|profile| profile.id),
             Some("honor-magic-watch-2".to_owned())

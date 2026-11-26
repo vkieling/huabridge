@@ -3016,6 +3016,7 @@ export const mockSource: DataSource = {
   async uploadLibraryTrack(
     id: string,
     _confirmed: boolean,
+    _experimentalConfirmed: boolean,
     onProgress: (progress: MusicUploadProgress) => void,
   ) {
     failIfAsked("The YouTube upload");

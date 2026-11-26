@@ -24,7 +24,8 @@ Reports only what macOS already holds for this process:
 target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
-Adds the registry row (id, `verified`, transport, auth hint, quirk count, expected SDP service),
+Adds the registry row (id, support tier, family, `verified`, quirk source and inheritance,
+transport, auth hint, quirk count, expected SDP service),
 the live SDP answer (record found, RFCOMM channel present as a boolean), and — when a verified
 credential exists — one read-only `fetch device` session with the chosen auth path, LinkParams
 bytes, encryption expectation/observation, capability summary, non-identifying product versions and

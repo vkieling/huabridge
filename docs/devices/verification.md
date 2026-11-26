@@ -1,11 +1,27 @@
-# Promoting a registry model from untested to verified
+# Promoting a registry model to verified
 
-This runbook turns one registry row from `verified: false` into a row with real-watch evidence.
-The first worked example is the **Honor MagicWatch 2** (`honor-magic-watch-2`): Bluetooth Classic,
-the **Huawei** SDP UUID (`HonorMagicWatch2Coordinator` extends `HuaweiBRCoordinator`), and
-Gadgetbridge's `isTransactionCrypted()` overridden to `false`. Its authentication path is not in
-the registry (`authHint = unknown`); the session must select it from LinkParams, exactly as
-Gadgetbridge does.
+This runbook turns one registry row into a row with real-watch evidence. A row moves through
+three tiers (`Support` in `crates/huawei-devices/src/profile.rs`):
+
+- `unverified`: no source states the model's behaviour. Read-only.
+- `experimental`: Gadgetbridge ships the model as experimental and its coordinator differs from a
+  verified model's only in presentation; the row borrows that model's quirks with
+  `QuirksSource::InheritedFrom`. Writes need an explicit per-operation acknowledgement
+  (`--experimental-ok` in the CLI, a warning dialog in the desktop).
+- `verified`: real hardware confirmed the profile end to end. The section 8 checklist decides
+  this flip.
+
+The first worked example is the **Honor MagicWatch 2** (`honor-magic-watch-2`), an `unverified`
+row: Bluetooth Classic, the **Huawei** SDP UUID (`HonorMagicWatch2Coordinator` extends
+`HuaweiBRCoordinator`), and Gadgetbridge's `isTransactionCrypted()` overridden to `false`. Its
+authentication path is not in the registry (`authHint = unknown`); the session must select it
+from LinkParams, exactly as Gadgetbridge does.
+
+The four **experimental HarmonyOS Watch Fit** rows (Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro) start
+from the Fit 4's behaviour with `quirksSource = inherited from watch-fit-4`. Their promotion run
+is the same; the goal is to replace the inherited quirks with observations and to confirm the
+screen (`408×480` from published specifications), the auth path and the transaction envelope on
+the model itself.
 
 The watch is the user's device. Read the live-watch rules in `AGENTS.md` first, get explicit
 authorization for the class of operation in this conversation, and run each step once.
@@ -60,9 +76,11 @@ For the MagicWatch 2 the expected SDP answer is:
 - an RFCOMM channel is present. The report prints only `rfcommChannelPresent: true`, not the
   number.
 
-`diagnose --report` also prints the registry row (`id`, `verified`, `transport`, `authHint`,
-`quirkCount`, `expectedSdp`), the host facts and, when a verified credential already exists, the
-session facts. Before the first `pair` the session is `skipped` with
+`diagnose --report` also prints the registry row (`id`, `support`, `family`, `verified`,
+`quirksSource`, `quirksInheritedFrom`, `transport`, `authHint`, `quirkCount`, `expectedSdp`), the
+host facts and, when a verified credential already exists, the session facts. For an experimental
+row, `support` is `experimental`, `family` is `harmonyFit`, `quirksSource` is `inherited` and
+`quirksInheritedFrom` is `watch-fit-4`; the report is the starting evidence, not a promotion. Before the first `pair` the session is `skipped` with
 `reason: "noVerifiedCredential"`; that is expected and is still a useful baseline to paste.
 
 **Accept / decline on the watch.** No prompt should appear for these read-only commands. If macOS
@@ -194,9 +212,9 @@ thing. Record it in all four places, in this order:
 The report is the evidence for steps 1–3: quote its `--json` values and the step result, not the
 raw trace.
 
-## 8. When to flip `verified`
+## 8. When to flip the tier to `verified`
 
-Flip the row to `verified: true` only when **all** of these hold:
+Flip the row to `Support::Verified` only when **all** of these hold:
 
 - SDP returns the UUID the registry row expects, with an RFCOMM channel.
 - One bind succeeded and a later run reconnected with the stored credential (the report shows
@@ -211,10 +229,16 @@ Flip the row to `verified: true` only when **all** of these hold:
   device name or health value.
 - `docs/devices/README.md` changes the row's Status to `verified` and adds its quirks sentence.
 
+For an experimental row, also replace `QuirksSource::InheritedFrom("watch-fit-4")` with
+`QuirksSource::Observed` and give the row its own `Quirks` constant; never leave it pointing at
+the Fit 4 after the model has observations of its own. If the model's quirks turn out not to match
+the Fit 4's, remove the inherited flags that do not reproduce and record that in the results
+template.
+
 Then change the registry row (a dedicated constructor like `watch_fit_4()` when the row needs its
 own quirk set). Keep the Gadgetbridge source in `RegistryEntry::source`; the table stays
-reproducible. If any item above is missing, the row stays `untested` and the evidence is attached
-to the open item.
+reproducible. If any item above is missing, the row stays at its current tier (`untested` or
+`experimental`) and the evidence is attached to the open item.
 
 ## 9. Results template
 
@@ -225,6 +249,8 @@ attached, not the trace.
 ### Model verification: <display name> (`<id>`)
 
 - Date / region / firmware: <YYYY-MM-DD> / <region> / <softwareVersion from --report>
+- Registry row: support=<verified|experimental|unverified>, family=<harmonyFit|other>,
+  quirksSource=<observed|inherited from watch-fit-4>
 - Registry row: transport=<classic|le>, SDP=<huawei|honor|none>, source=<Coordinator.java>
 - Gadgetbridge: isTransactionCrypted=<true|false>, supportsHiChainPake=<yes|no|absent>
 - SDP: expectedRecordFound=<bool>, rfcommChannelPresent=<bool>
@@ -257,7 +283,7 @@ test/sim case>
 
 **Follow-ups.** <open questions, unsupported areas, files re-check>
 
-**Verdict.** <stays untested | promote to verified> — <one sentence why every §8 condition holds>
+**Verdict.** <stays untested | stays experimental | promote to verified> — <one sentence why every §8 condition holds>
 
 **Privacy check.** Report pasted from `diagnose --report`; no address, account id, serial, key,
 nonce, device name or health value; no trace, `samples/`, PacketLogger capture or credential file

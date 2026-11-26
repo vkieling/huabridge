@@ -87,6 +87,12 @@ export interface LastSyncStatus {
   unreachable?: boolean;
 }
 
+/** Verification tier of the connected model. */
+export type DeviceSupport = "verified" | "experimental" | "unverified";
+
+/** Product line whose members share protocol behaviour. */
+export type DeviceFamily = "other" | "harmonyFit";
+
 /** The expected watchface screen a profile documents; the live value comes from `27/01`. */
 export interface DeviceScreen {
   width: number;
@@ -101,6 +107,15 @@ export interface DeviceModel {
   displayName: string;
   /** True only when real hardware confirmed this model's profile. */
   verified: boolean;
+  /**
+   * Verification tier. Optional so snapshots written before the tier existed stay readable; use
+   * `modelSupport()` rather than reading it directly.
+   */
+  support?: DeviceSupport | null;
+  /** Product line, when one is known. Optional for older snapshots. */
+  family?: DeviceFamily | null;
+  /** The model id whose quirks this row borrows; null means its own observations. */
+  quirksInheritedFrom?: string | null;
   transactionsEncrypted: boolean;
   /** Measured music transfer rate, when the model has one. */
   uploadRateBytesPerSecond: number | null;
@@ -490,6 +505,8 @@ export interface WatchfaceManageRequest {
   operation: WatchfaceOperation;
   /** True only after the confirmation dialog; the simulator accepts it either way. */
   confirmed: boolean;
+  /** True only after the experimental-model warning; ignored for a verified model. */
+  experimentalConfirmed: boolean;
 }
 
 /** What one watchface change observed, including the re-read list. */
@@ -649,6 +666,8 @@ export interface MusicUploadRequest {
   artist: string;
   /** True only after the confirmation dialog. */
   confirmed: boolean;
+  /** True only after the experimental-model warning; ignored for a verified model. */
+  experimentalConfirmed: boolean;
 }
 
 /** What one finished music upload did. */
@@ -735,6 +754,8 @@ export interface MusicDeleteRequest {
   playlistIds: number[];
   /** True only after the confirmation dialog; the simulator accepts it either way. */
   confirmed: boolean;
+  /** True only after the experimental-model warning; ignored for a verified model. */
+  experimentalConfirmed: boolean;
 }
 
 /** What one successful music delete acknowledged. */

@@ -15,12 +15,17 @@ use huawei_devices::registry::{
     self, DeviceMatch, HONOR_SDP_SERVICE_UUID, HUAWEI_SDP_SERVICE_UUID, Registry, RegistryEntry,
     SdpService, UNKNOWN_ID,
 };
-use huawei_devices::{AuthHint, DeviceProfile, Quirks, TransportKind};
+use huawei_devices::{
+    AuthHint, DeviceProfile, ModelFamily, Quirks, QuirksSource, Support, TransportKind,
+};
 
 /// Real Bluetooth names, one per coordinator family, spelled the way the watches advertise them.
 const REAL_NAMES: &[(&str, &str)] = &[
     ("HUAWEI WATCH FIT 4-1A2B", "watch-fit-4"),
-    ("huawei watch fit 4 pro-1A2B", "watch-fit-4"),
+    ("huawei watch fit 4 pro-1A2B", "huawei-watch-fit-4-pro"),
+    ("HUAWEI WATCH FIT 3-1A2B", "huawei-watch-fit-3"),
+    ("HUAWEI WATCH FIT 5-1A2B", "huawei-watch-fit-5"),
+    ("HUAWEI WATCH FIT 5 PRO-1A2B", "huawei-watch-fit-5-pro"),
     ("HUAWEI WATCH GT 6 PRO-0F11", "huawei-watch-gt-6"),
     ("HUAWEI WATCH GT RUNNER 2-1B", "huawei-watch-gt-runner-2"),
     ("WATCH ULTIMATE 2-2C", "huawei-watch-ultimate-2"),
@@ -53,8 +58,9 @@ fn id_for<'a>(registry: &'a Registry, name: &str) -> Option<&'a str> {
 #[test]
 fn table_has_one_row_per_gadgetbridge_watch_or_band_coordinator() {
     let registry = Registry::new();
-    // 53 watch and band coordinators under devices/huawei/ (headphones excluded).
-    assert_eq!(registry.entries().len(), 53);
+    // 53 watch and band coordinators under devices/huawei/ (headphones excluded); the Fit 4 Pro
+    // has its own row although Gadgetbridge serves it from the Fit 4 coordinator.
+    assert_eq!(registry.entries().len(), 54);
 
     let mut ids = HashSet::new();
     let mut display_names = HashSet::new();
@@ -222,11 +228,14 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
     let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
     assert_eq!(fit4.profile.id, "watch-fit-4");
     assert_eq!(fit4.profile.display_name, "HUAWEI WATCH FIT 4");
+    assert_eq!(fit4.profile.family, ModelFamily::HarmonyFit);
     assert_eq!(fit4.profile.transport, TransportKind::Classic);
     assert_eq!(fit4.profile.auth_hint, AuthHint::HiChainClassic);
     assert_eq!(fit4.profile.quirks, Quirks::WATCH_FIT_4);
+    assert_eq!(fit4.profile.quirks_source, QuirksSource::Observed);
     assert_eq!(fit4.profile.quirks.enabled_count(), 12);
-    assert!(fit4.profile.verified);
+    assert_eq!(fit4.profile.support, Support::Verified);
+    assert!(fit4.profile.verified());
     assert_eq!(fit4.sdp, SdpService::Huawei);
     assert_eq!(fit4.sdp_service_uuid(), Some(HUAWEI_SDP_SERVICE_UUID));
     assert_eq!(
@@ -235,10 +244,7 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
     );
     assert_eq!(
         fit4.profile.name_patterns,
-        vec![
-            "huawei watch fit 4-".to_owned(),
-            "huawei watch fit 4 pro-".to_owned()
-        ]
+        vec!["huawei watch fit 4-".to_owned()]
     );
     assert_eq!(
         fit4.source,
@@ -250,17 +256,107 @@ fn watch_fit_4_is_the_only_verified_model() -> Result<(), String> {
             continue;
         }
         assert!(
-            !other.profile.verified,
+            other.profile.support != Support::Verified,
             "{} claims to be verified",
             other.profile.id
         );
-        assert_eq!(
-            other.profile.quirks,
-            Quirks::NONE,
-            "{} claims undocumented quirks",
-            other.profile.id
-        );
+        if other.profile.family == ModelFamily::HarmonyFit {
+            assert_eq!(
+                other.profile.support,
+                Support::Experimental,
+                "{} is not experimental",
+                other.profile.id
+            );
+            assert_eq!(
+                other.profile.quirks_source,
+                QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
+                "{} must record where its quirks came from",
+                other.profile.id
+            );
+            assert_eq!(
+                other.profile.quirks,
+                Quirks::WATCH_FIT_4,
+                "{} must inherit the Fit 4 quirks",
+                other.profile.id
+            );
+        } else {
+            assert_eq!(
+                other.profile.support,
+                Support::Unverified,
+                "{} must stay unverified",
+                other.profile.id
+            );
+            assert_eq!(
+                other.profile.quirks,
+                Quirks::NONE,
+                "{} claims undocumented quirks",
+                other.profile.id
+            );
+            assert_eq!(other.profile.family, ModelFamily::Other);
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn every_experimental_fit_inherits_the_fit4_behaviour_without_its_measured_values(
+) -> Result<(), String> {
+    let registry = Registry::new();
+    for (name, id) in [
+        ("HUAWEI WATCH FIT 3-1A2B", "huawei-watch-fit-3"),
+        ("HUAWEI WATCH FIT 4 PRO-1A2B", "huawei-watch-fit-4-pro"),
+        ("HUAWEI WATCH FIT 5-1A2B", "huawei-watch-fit-5"),
+        ("HUAWEI WATCH FIT 5 PRO-1A2B", "huawei-watch-fit-5-pro"),
+    ] {
+        let model = entry(&registry, name)?;
+        assert_eq!(model.profile.id, id, "{name}");
+        assert_eq!(model.profile.family, ModelFamily::HarmonyFit, "{name}");
+        assert_eq!(model.profile.support, Support::Experimental, "{name}");
+        assert!(!model.profile.verified(), "{name}");
+        assert!(model.profile.support.can_write(), "{name}");
+        assert_eq!(
+            model.profile.quirks_source,
+            QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
+            "{name}"
+        );
+        assert_eq!(model.profile.quirks, Quirks::WATCH_FIT_4, "{name}");
+        assert!(model.profile.quirks.device_reads_must_be_encrypted, "{name}");
+        assert!(model.profile.quirks.music_metadata_name_can_differ, "{name}");
+        assert!(model.profile.transactions_encrypted, "{name}");
+        assert_eq!(model.profile.upload_rate_hint, None, "{name}");
+        assert_eq!(model.profile.connection_time_limit, None, "{name}");
+        assert_eq!(
+            model.profile.watchface_screen,
+            Some(huawei_devices::profile::ScreenResolution {
+                width: 408,
+                height: 480
+            }),
+            "{name}"
+        );
+        assert_eq!(model.sdp, SdpService::Huawei, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn fit4_pro_has_its_own_row_and_the_longest_match_selects_it() -> Result<(), String> {
+    let registry = Registry::new();
+    let pro = entry(&registry, "huawei watch fit 4 pro-1A2B")?;
+    assert_eq!(pro.profile.id, "huawei-watch-fit-4-pro");
+    assert_eq!(pro.profile.display_name, "Huawei Watch Fit 4 Pro");
+    assert_eq!(pro.profile.name_patterns, vec!["huawei watch fit 4 pro-"]);
+    // The Fit 4 row must not claim the Pro name.
+    let fit4 = entry(&registry, "HUAWEI WATCH FIT 4-1A2B")?;
+    assert!(!fit4.profile.matches_name("HUAWEI WATCH FIT 4 PRO-1A2B"));
+    // Longest match wins for real advertised names.
+    assert_eq!(
+        id_for(&registry, "HUAWEI WATCH FIT 4 PRO-1A2B"),
+        Some("huawei-watch-fit-4-pro")
+    );
+    assert_eq!(
+        id_for(&registry, "huawei watch fit 4-1A2B"),
+        Some("watch-fit-4")
+    );
     Ok(())
 }
 
@@ -274,7 +370,9 @@ fn registry_profile_agrees_with_the_contract_helper() -> Result<(), String> {
     assert_eq!(fit4.profile.transport, contract.transport);
     assert_eq!(fit4.profile.auth_hint, contract.auth_hint);
     assert_eq!(fit4.profile.quirks, contract.quirks);
-    assert_eq!(fit4.profile.verified, contract.verified);
+    assert_eq!(fit4.profile.quirks_source, contract.quirks_source);
+    assert_eq!(fit4.profile.support, contract.support);
+    assert_eq!(fit4.profile.verified(), contract.verified());
     assert_eq!(
         fit4.profile.transactions_encrypted,
         contract.transactions_encrypted
@@ -450,7 +548,11 @@ fn docs_table_lists_every_entry() -> Result<(), String> {
 
     let documented_rows = docs
         .lines()
-        .filter(|line| line.ends_with("| untested |") || line.ends_with("| verified |"))
+        .filter(|line| {
+            line.ends_with("| untested |")
+                || line.ends_with("| experimental |")
+                || line.ends_with("| verified |")
+        })
         .count();
     assert_eq!(
         documented_rows,
@@ -470,10 +572,10 @@ fn table_row(entry: &RegistryEntry) -> String {
         SdpService::Huawei => "Huawei",
         SdpService::Honor => "Honor",
     };
-    let status = if entry.profile.verified {
-        "verified"
-    } else {
-        "untested"
+    let status = match entry.profile.support {
+        Support::Verified => "verified",
+        Support::Experimental => "experimental",
+        Support::Unverified => "untested",
     };
     format!(
         "| {} | `{}` | {} | {} | `{}` | {} |",

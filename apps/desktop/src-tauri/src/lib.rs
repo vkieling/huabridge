@@ -652,6 +652,7 @@ async fn upload_music(
     title: Option<String>,
     artist: Option<String>,
     confirmed: bool,
+    experimental_confirmed: bool,
 ) -> CommandResult<MusicUploadResult> {
     let demo = state.is_demo();
     if !watch_write_confirmed(demo, confirmed) {
@@ -678,7 +679,7 @@ async fn upload_music(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
-    state.require_verified_model()?;
+    state.require_write_support(experimental_confirmed)?;
     let cache = state.cache(&address)?;
     let library = queries::music_library(&cache)?;
     if let Some(problem) = music_upload_problem(
@@ -692,7 +693,16 @@ async fn upload_music(
     // connection opens. The lease releases the slot on every return path, including a failed
     // connect and a refused file.
     let _operation = state.begin_upload()?;
-    perform_music_upload(state, app, file_name, data, title, artist).await
+    perform_music_upload(
+        state,
+        app,
+        file_name,
+        data,
+        title,
+        artist,
+        experimental_confirmed,
+    )
+    .await
 }
 
 /// The shared upload body, run while the caller holds the watch-operation lease.
@@ -707,9 +717,10 @@ async fn perform_music_upload(
     data: Vec<u8>,
     title: String,
     artist: String,
+    experimental_confirmed: bool,
 ) -> CommandResult<MusicUploadResult> {
-    // Every provider path ends here, so the verified-model gate covers all of them.
-    state.require_verified_model()?;
+    // Every provider path ends here, so the support-tier gate covers all of them.
+    state.require_write_support(experimental_confirmed)?;
     let (address, _) = state.current_device();
     let total = u32::try_from(data.len())
         .map_err(|_| CommandError::Upload("the file is larger than 4 GiB".to_owned()))?;
@@ -1043,6 +1054,7 @@ async fn upload_provider_episode(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
+    state.require_write_support(request.experimental_confirmed)?;
     let cache = state.cache(&address)?;
     let library = queries::music_library(&cache)?;
     let format = if let Some(declared) = request
@@ -1077,7 +1089,16 @@ async fn upload_provider_episode(
             return Err(CommandError::Upload(problem));
         }
         let _operation = state.begin_upload()?;
-        return perform_music_upload(state, app, file_name, payload, title, artist).await;
+        return perform_music_upload(
+            state,
+            app,
+            file_name,
+            payload,
+            title,
+            artist,
+            request.experimental_confirmed,
+        )
+        .await;
     }
 
     providers.ensure_consent()?;
@@ -1135,7 +1156,16 @@ async fn upload_provider_episode(
         )
     })?;
     drop(guard);
-    perform_music_upload(state, app, file_name, data, title, artist).await
+    perform_music_upload(
+        state,
+        app,
+        file_name,
+        data,
+        title,
+        artist,
+        request.experimental_confirmed,
+    )
+    .await
 }
 
 /* ------------------------------------------------------------------ youtube */
@@ -1432,6 +1462,7 @@ async fn upload_library_track(
     app: AppHandle,
     id: String,
     confirmed: bool,
+    experimental_confirmed: bool,
 ) -> CommandResult<MusicUploadResult> {
     let demo = state.is_demo();
     if !watch_write_confirmed(demo, confirmed) {
@@ -1448,6 +1479,7 @@ async fn upload_library_track(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
+    state.require_write_support(experimental_confirmed)?;
     let youtube = youtube_for(&state)?;
     let prepared = youtube.prepare_upload(&id)?;
     let cache = state.cache(&address)?;
@@ -1467,6 +1499,7 @@ async fn upload_library_track(
         data,
         prepared.track.title,
         prepared.track.artist,
+        experimental_confirmed,
     )
     .await?;
     if let Err(error) = youtube.mark_uploaded(&id, &result) {
@@ -1589,6 +1622,7 @@ async fn delete_music(
     track_ids: Vec<u32>,
     playlist_ids: Vec<u32>,
     confirmed: bool,
+    experimental_confirmed: bool,
 ) -> CommandResult<MusicDeleteResult> {
     let demo = state.is_demo();
     if !watch_write_confirmed(demo, confirmed) {
@@ -1598,7 +1632,7 @@ async fn delete_music(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
-    state.require_verified_model()?;
+    state.require_write_support(experimental_confirmed)?;
     let cache = state.cache(&address)?;
     let library = queries::music_library(&cache)?;
     let request = music_delete_request(&library, &track_ids, &playlist_ids)?;
@@ -1782,6 +1816,7 @@ async fn manage_watchface(
     file_name: String,
     operation: WatchfaceOperation,
     confirmed: bool,
+    experimental_confirmed: bool,
 ) -> CommandResult<WatchfaceManageResult> {
     let demo = state.is_demo();
     if !watch_write_confirmed(demo, confirmed) {
@@ -1797,7 +1832,7 @@ async fn manage_watchface(
     if address.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
-    state.require_verified_model()?;
+    state.require_write_support(experimental_confirmed)?;
     let cache = state.cache(&address)?;
     let faces = queries::watchfaces(&cache)?;
     watchface_target(&faces, &file_name, operation)?;

@@ -152,11 +152,52 @@ pub struct LastSyncStatus {
     pub unreachable: bool,
 }
 
+/// Verification tier of a connected model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceSupport {
+    /// Real hardware confirmed the profile end to end.
+    Verified,
+    /// Shipped by Gadgetbridge as experimental and modelled on a verified family member.
+    Experimental,
+    /// No source states the model's behaviour; watch writes stay blocked.
+    Unverified,
+}
+
+impl From<huawei_devices::Support> for DeviceSupport {
+    fn from(support: huawei_devices::Support) -> Self {
+        match support {
+            huawei_devices::Support::Verified => DeviceSupport::Verified,
+            huawei_devices::Support::Experimental => DeviceSupport::Experimental,
+            huawei_devices::Support::Unverified => DeviceSupport::Unverified,
+        }
+    }
+}
+
+/// Product line whose members are expected to share protocol behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceFamily {
+    /// No shared-behaviour family is claimed.
+    Other,
+    /// The HarmonyOS Watch Fit line.
+    HarmonyFit,
+}
+
+impl From<huawei_devices::ModelFamily> for DeviceFamily {
+    fn from(family: huawei_devices::ModelFamily) -> Self {
+        match family {
+            huawei_devices::ModelFamily::Other => DeviceFamily::Other,
+            huawei_devices::ModelFamily::HarmonyFit => DeviceFamily::HarmonyFit,
+        }
+    }
+}
+
 /// The model facts the shell and the music planner use.
 ///
 /// Built from the resolved [`huawei_devices::DeviceProfile`]; `None` fields are honest gaps, not
-/// Fit 4 defaults. The shell uses `verified` to explain why watch writes are disabled and the
-/// brand scope to name the connected model instead of assuming a Fit 4.
+/// Fit 4 defaults. The shell uses `support` to explain the write policy and the brand scope to
+/// name the connected model instead of assuming a Fit 4.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceModel {
@@ -166,6 +207,18 @@ pub struct DeviceModel {
     pub display_name: String,
     /// True only when real hardware confirmed this model's profile.
     pub verified: bool,
+    /// Verification tier; absent in snapshots written before the tier existed.
+    #[serde(default)]
+    #[specta(optional)]
+    pub support: Option<DeviceSupport>,
+    /// Product line, when one is known; absent in older snapshots.
+    #[serde(default)]
+    #[specta(optional)]
+    pub family: Option<DeviceFamily>,
+    /// The registry id whose quirks this row borrows; `None` means its own observations.
+    #[serde(default)]
+    #[specta(optional)]
+    pub quirks_inherited_from: Option<String>,
     /// Whether post-authentication payloads use the transaction envelope.
     pub transactions_encrypted: bool,
     /// Measured music transfer rate, when the model has one.
@@ -193,7 +246,13 @@ impl From<&huawei_devices::DeviceProfile> for DeviceModel {
         Self {
             id: profile.id.clone(),
             display_name: profile.display_name.clone(),
-            verified: profile.verified,
+            verified: profile.verified(),
+            support: Some(profile.support.into()),
+            family: Some(profile.family.into()),
+            quirks_inherited_from: profile
+                .quirks_source
+                .inherited_from()
+                .map(str::to_owned),
             transactions_encrypted: profile.transactions_encrypted,
             upload_rate_bytes_per_second: profile.upload_rate_hint,
             connection_time_limit_seconds: profile
