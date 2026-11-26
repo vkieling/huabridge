@@ -118,6 +118,28 @@ describe("selectable music rows", () => {
   });
 });
 
+describe("selectable track rows", () => {
+  it("is a pointer target with a hover cue only while the row is selectable", () => {
+    const row = declarations('.table-selectable tbody tr[data-selectable="true"]');
+    const inert = declarations('.table-selectable tbody tr[data-selectable="false"]:hover');
+
+    expect(row).toMatch(/cursor:\s*pointer/);
+    // The generic `.table tbody tr:hover` must not make an inert row look clickable.
+    expect(inert).toMatch(/background:\s*transparent/);
+  });
+
+  it("tints a selected row with the accent-soft token and centres its checkbox", () => {
+    const selected = declarations('.table-selectable tbody tr[data-selected="true"]');
+    const hovered = declarations('.table-selectable tbody tr[data-selected="true"]:hover');
+    const checkbox = declarations(".table-selectable td.check > .row-check");
+
+    expect(selected).toMatch(/background:\s*var\(--accent-soft\)/);
+    expect(hovered).toMatch(/background:\s*color-mix\(/);
+    // A block checkbox fills its cell's content box, so the cell's middle alignment centres it.
+    expect(checkbox).toMatch(/display:\s*block/);
+  });
+});
+
 describe("page scroll ownership", () => {
   it("keeps the sheet the containing block for its absolutely positioned children", () => {
     const sheet = declarations(".sheet");
