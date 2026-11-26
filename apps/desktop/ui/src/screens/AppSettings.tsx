@@ -26,9 +26,22 @@ const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
 ];
 
 const DEMO_MODEL_OPTIONS: { value: string; label: string }[] = [
-  { value: "watch-fit-4", label: "Watch Fit 4" },
+  { value: "watch-fit-4", label: "Fit 4" },
+  { value: "fit3", label: "Fit 3" },
+  { value: "fit4pro", label: "Fit 4 Pro" },
+  { value: "fit5", label: "Fit 5" },
+  { value: "fit5pro", label: "Fit 5 Pro" },
   { value: "magicwatch2", label: "MagicWatch 2" },
 ];
+
+const DEMO_MODEL_LABELS: Record<string, string> = {
+  "watch-fit-4": "Watch Fit 4",
+  fit3: "Watch Fit 3",
+  fit4pro: "Watch Fit 4 Pro",
+  fit5: "Watch Fit 5",
+  fit5pro: "Watch Fit 5 Pro",
+  magicwatch2: "MagicWatch 2",
+};
 
 export default function AppSettings() {
   const { choice, setTheme } = useTheme();
@@ -187,6 +200,7 @@ function DataSourcePanel() {
   const [failure, setFailure] = useState<string | null>(null);
   const enabled = demo.data?.enabled === true;
   const model = prefs.demoModel ?? "watch-fit-4";
+  const modelLabel = DEMO_MODEL_LABELS[model] ?? DEMO_MODEL_LABELS["watch-fit-4"];
 
   async function switchModel(next: boolean, nextModel: string) {
     setSwitching(true);
@@ -245,9 +259,10 @@ function DataSourcePanel() {
             <div className="settings-field-label">Demo watch model</div>
             <div className="settings-field-hint" id="demo-model-note">
               The simulator model demo mode reads. The Watch Fit 4 is the verified development
-              watch; the MagicWatch 2 is a plaintext-transaction model whose registry row is
-              unverified, so watch writes stay disabled in demo mode too. Changing this while demo
-              mode is on recreates the throwaway store.
+              watch. The Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro are experimental models that reuse
+              its protocol; their registry rows are unverified, so watch writes stay disabled in
+              demo mode too. The MagicWatch 2 is a plaintext-transaction model. Changing this
+              while demo mode is on recreates the throwaway store.
             </div>
           </div>
           <Segmented
@@ -262,10 +277,9 @@ function DataSourcePanel() {
           <div>
             <div className="settings-field-label">Use demo data (simulator, no Bluetooth)</div>
             <div className="settings-field-hint" id="demo-toggle-note">
-              Reads the synthetic {model === "magicwatch2" ? "MagicWatch 2" : "Watch Fit 4"} into a throwaway
-              store in a temporary directory. Nothing is sent to a watch, a phone or a server, and the
-              simulator has no readings of yours. Turning it off returns to the watch and requires
-              Bluetooth.
+              Reads the synthetic {modelLabel} into a throwaway store in a temporary directory.
+              Nothing is sent to a watch, a phone or a server, and the simulator has no readings of
+              yours. Turning it off returns to the watch and requires Bluetooth.
             </div>
           </div>
           <Switch

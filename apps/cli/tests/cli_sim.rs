@@ -368,6 +368,87 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
 }
 
 #[test]
+fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
+    let home = TempHome::new("diagnose-report-fit-family");
+    home.seed_credential();
+    for (model, expected_id) in [
+        ("fit3", Some("huawei-watch-fit-3")),
+        // The Fit 4 Pro row is being split out concurrently; until it exists the shared Fit 4
+        // row answers through its `huawei watch fit 4 pro-` pattern.
+        ("fit4pro", None),
+        ("fit5", Some("huawei-watch-fit-5")),
+        ("fit5pro", Some("huawei-watch-fit-5-pro")),
+    ] {
+        let output = command(&home)
+            .args([
+                "diagnose",
+                "--sim",
+                "default",
+                "--sim-model",
+                model,
+                "--report",
+                "--json",
+            ])
+            .output()
+            .expect("run Fit family diagnose report");
+        assert!(output.status.success(), "{model}: {output:?}");
+        let value = stdout_json(&output);
+        if let Some(id) = expected_id {
+            assert_eq!(value["model"]["id"], id, "{model}");
+            assert_eq!(value["model"]["verified"], false, "{model}");
+            assert_eq!(value["model"]["quirkCount"], 0, "{model}");
+        } else {
+            assert!(
+                value["model"]["id"] == "huawei-watch-fit-4-pro"
+                    || value["model"]["id"] == "watch-fit-4",
+                "{model}: {}",
+                value["model"]["id"]
+            );
+        }
+        assert_eq!(value["model"]["transport"], "classic", "{model}");
+        assert_eq!(value["session"]["status"], "ok", "{model}");
+        assert_eq!(value["session"]["authenticationPath"], "hiChain", "{model}");
+        assert_eq!(
+            value["session"]["linkParameters"]["deviceSupportType"], 4,
+            "{model}"
+        );
+        assert_eq!(
+            value["session"]["linkParameters"]["authenticationMode"], 4,
+            "{model}"
+        );
+        assert_eq!(
+            value["session"]["transactionsEncrypted"]["observed"], true,
+            "{model}"
+        );
+        assert_eq!(
+            value["session"]["transactionsEncrypted"]["expected"], true,
+            "{model}"
+        );
+    }
+
+    // The registry-id spelling is accepted as an alias for the compact simulator name.
+    let alias = command(&home)
+        .args([
+            "fetch",
+            "capabilities",
+            "--sim",
+            "default",
+            "--sim-model",
+            "watch-fit-3",
+        ])
+        .output()
+        .expect("run fetch capabilities through the alias");
+    assert!(alias.status.success(), "{alias:?}");
+    let stdout = String::from_utf8_lossy(&alias.stdout);
+    assert!(
+        stdout.contains("capabilities:")
+            && stdout.contains("services=27")
+            && stdout.contains("expandedCapabilityCount=8"),
+        "the Fit 3 alias still reads the Fit 4 capability map: {stdout}"
+    );
+}
+
+#[test]
 fn diagnose_report_without_a_credential_says_why_the_session_was_skipped() {
     let home = TempHome::new("diagnose-report-no-credential");
     let output = command(&home)

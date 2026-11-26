@@ -34,6 +34,10 @@ pub const DEMO_ACCOUNT: &str = "12345678901234567890";
 pub fn demo_device_name(model: SimModel) -> &'static str {
     match model {
         SimModel::WatchFit4 => "SIM Fit 4 (demo)",
+        SimModel::WatchFit3 => "SIM Fit 3 (demo)",
+        SimModel::WatchFit4Pro => "SIM Fit 4 Pro (demo)",
+        SimModel::WatchFit5 => "SIM Fit 5 (demo)",
+        SimModel::WatchFit5Pro => "SIM Fit 5 Pro (demo)",
         SimModel::MagicWatch2 => "SIM MagicWatch 2 (demo)",
     }
 }
@@ -41,10 +45,7 @@ pub fn demo_device_name(model: SimModel) -> &'static str {
 /// Model string the demo list shows for `model`.
 #[must_use]
 pub fn demo_model(model: SimModel) -> &'static str {
-    match model {
-        SimModel::WatchFit4 => "Watch Fit 4 SIM",
-        SimModel::MagicWatch2 => "MagicWatch 2 SIM",
-    }
+    model.product_model()
 }
 
 /// Firmware string the demo list shows for `model`; the simulator reports the same value.
@@ -52,6 +53,10 @@ pub fn demo_model(model: SimModel) -> &'static str {
 pub fn demo_firmware(model: SimModel) -> &'static str {
     match model {
         SimModel::WatchFit4 => "SIM-1.0.0.1",
+        SimModel::WatchFit3 => "SIM-1.0.0.3",
+        SimModel::WatchFit4Pro => "SIM-1.0.0.4",
+        SimModel::WatchFit5 => "SIM-1.0.0.5",
+        SimModel::WatchFit5Pro => "SIM-1.0.0.6",
         SimModel::MagicWatch2 => "SIM-9.0.0.2",
     }
 }
@@ -59,13 +64,14 @@ pub fn demo_firmware(model: SimModel) -> &'static str {
 /// The protocol profile the demo session uses for `model`.
 ///
 /// The Fit 4 keeps its verified profile. Every other simulator model resolves through the same
-/// registry lookup a live watch uses, so the demo shows the MagicWatch 2's own `verified: false`,
-/// `Quirks::NONE` row and the writes gate applies exactly as it does live.
+/// registry lookup a live watch uses, so the demo shows each Fit family variant's own
+/// `verified: false` row and the MagicWatch 2's `Quirks::NONE`, plaintext-transaction row. The
+/// writes gate therefore applies exactly as it does live.
 #[must_use]
 pub fn demo_profile(model: SimModel) -> DeviceProfile {
     match model {
         SimModel::WatchFit4 => DeviceProfile::watch_fit_4(),
-        SimModel::MagicWatch2 => huawei_devices::Registry::global()
+        _ => huawei_devices::Registry::global()
             .lookup(model.device_name())
             .cloned()
             .unwrap_or_else(|| DeviceProfile::unverified(model.device_name())),
@@ -169,19 +175,19 @@ impl Drop for DemoWorkspace {
 
 /// Writes the verified credential the `default` scenario expects.
 fn seed_credential(store: &FileCredentialStore, model: SimModel) -> CommandResult<()> {
-    // The Fit 4 negotiates support type 4/auth mode 4; the MagicWatch 2 plays the older
-    // support-type-1 classic path (`docs/sim.md`). Both are classic HiChain, so both credentials
-    // promote through the same lifecycle.
+    // The Fit 4 and the experimental Fit family negotiate support type 4/auth mode 4; the
+    // MagicWatch 2 plays the older support-type-1 classic path (`docs/sim.md`). Both are classic
+    // HiChain, so both credentials promote through the same lifecycle.
     let mode = match model {
-        SimModel::WatchFit4 => AuthenticationMode {
-            path: AuthPath::HiChain,
-            support_type: 4,
-            authentication_mode: 4,
-        },
         SimModel::MagicWatch2 => AuthenticationMode {
             path: AuthPath::HiChain,
             support_type: 1,
             authentication_mode: 2,
+        },
+        _ => AuthenticationMode {
+            path: AuthPath::HiChain,
+            support_type: 4,
+            authentication_mode: 4,
         },
     };
     let lifecycle = CredentialLifecycle::new(store);
