@@ -42,9 +42,14 @@ The four experimental rows therefore record:
 - `auth_hint: Unknown` (the path is negotiated per connection);
 - `upload_rate_hint: None` and `connection_time_limit: None` — the Fit 4's measured 71 KiB/s and
   its resolved connection budget are never copied;
-- `watchface_screen: 408×480` (`HWHD13`), from published specifications: Fit 3 1.82" AMOLED
-  408×480, Fit 4 Pro 1.82" AMOLED 480×408, Fit 5 1.82" AMOLED 480×408, Fit 5 Pro 1.92" LTPO
-  AMOLED 480×408. The live value still comes from `27/01`.
+- `watchface_screen: 408×480` (`HWHD13`), from published specifications:
+  [Fit 3](https://consumer.huawei.com/uk/wearables/watch-fit3/specs/) 1.82" AMOLED 408×480,
+  [Fit 4 Pro](https://consumer.huawei.com/en/wearables/watch-fit4-pro/specs/) 1.82" AMOLED
+  480×408, [Fit 5](https://consumer.huawei.com/ae-en/wearables/watch-fit5/specs/) 1.82" AMOLED
+  480×408, and [Fit 5 Pro](https://consumer.huawei.com/en/wearables/watch-fit5-pro/specs/) 1.92"
+  LTPO AMOLED 480×408 (the launch coverage lists the same 480×408 pixel count). The live value
+  still comes from `27/01`; a published-spec mismatch is a finding for `verification.md`, not a
+  reason to override the watch's answer.
 
 The four Gadgetbridge commits that added these coordinators are
 `f2c360ae8a` ("Add Huawei Watch Fit 3 gadget"), `dcb6f6fa59` ("Fit 4 / 4 Pro: Experimental

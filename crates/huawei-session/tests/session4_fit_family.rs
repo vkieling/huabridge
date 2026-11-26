@@ -106,17 +106,13 @@ fn registry_profile(model: SimModel) -> DeviceProfile {
         .clone()
 }
 
-/// The profile the session reads with: the registry row plus the Fit 4 protocol quirks.
+/// The profile the session reads with: exactly the registry row.
 ///
-/// The variant rows describe experimental, unverified models, so they may still carry
-/// `Quirks::NONE` until the coordinator settles their support tier. The simulator, like the
-/// Gadgetbridge coordinators, plays the Fit 4 protocol for the whole family, so the read path
-/// uses those quirks explicitly instead of depending on another lane's registry edit.
+/// The experimental rows carry the inherited `Quirks::WATCH_FIT_4` set themselves, so this test
+/// fails if the registry stops providing the encrypted device reads the simulator requires. No
+/// override here: the read path must work from the profile a front end receives.
 fn protocol_profile(model: SimModel) -> DeviceProfile {
-    let mut profile = registry_profile(model);
-    profile.quirks = Quirks::WATCH_FIT_4;
-    profile.transactions_encrypted = true;
-    profile
+    registry_profile(model)
 }
 
 /// The classic-HiChain mode the support-type-4 link negotiates (auth mode 4 in `01/33`).
@@ -232,25 +228,31 @@ fn every_fit_family_variant_resolves_its_registry_identity() {
             SimModel::WatchFit5 => assert_eq!(profile.id, "huawei-watch-fit-5"),
             SimModel::WatchFit5Pro => assert_eq!(profile.id, "huawei-watch-fit-5-pro"),
             SimModel::WatchFit4Pro => {
-                // The Fit 4 Pro row is being split out of the shared Fit 4 row in a concurrent
-                // change. Until it exists, `lookup` returns the Fit 4 row through its
-                // `huawei watch fit 4 pro-` pattern; the name pattern is the stable contract.
-                assert!(
-                    profile
-                        .name_patterns
-                        .iter()
-                        .any(|pattern| pattern == "huawei watch fit 4 pro-"),
-                    "{:?}",
-                    profile.name_patterns
-                );
-                assert!(
-                    profile.id == "huawei-watch-fit-4-pro" || profile.id == "watch-fit-4",
-                    "unexpected Fit 4 Pro row: {}",
-                    profile.id
+                // Gadgetbridge serves the Fit 4 and the Fit 4 Pro from one coordinator, but this
+                // registry keeps a separate row so the Pro never claims the Fit 4's measurements.
+                assert_eq!(profile.id, "huawei-watch-fit-4-pro");
+                assert_eq!(
+                    profile.name_patterns,
+                    vec!["huawei watch fit 4 pro-".to_owned()]
                 );
             }
             other => panic!("{other:?} is not a Fit family variant"),
         }
+        assert_eq!(
+            profile.support,
+            huawei_devices::Support::Experimental,
+            "{model:?}"
+        );
+        assert_eq!(
+            profile.family,
+            huawei_devices::ModelFamily::HarmonyFit,
+            "{model:?}"
+        );
+        assert_eq!(
+            profile.quirks_source,
+            huawei_devices::QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
+            "{model:?}"
+        );
         let advertised = model.device_name().to_lowercase();
         assert!(
             profile

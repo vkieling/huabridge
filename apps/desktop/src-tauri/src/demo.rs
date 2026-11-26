@@ -65,8 +65,8 @@ pub fn demo_firmware(model: SimModel) -> &'static str {
 ///
 /// The Fit 4 keeps its verified profile. Every other simulator model resolves through the same
 /// registry lookup a live watch uses, so the demo shows each Fit family variant's own
-/// `verified: false` row and the MagicWatch 2's `Quirks::NONE`, plaintext-transaction row. The
-/// writes gate therefore applies exactly as it does live.
+/// experimental row (inherited `Quirks::WATCH_FIT_4`) and the MagicWatch 2's `Quirks::NONE`,
+/// plaintext-transaction row. The writes gate therefore applies exactly as it does live.
 #[must_use]
 pub fn demo_profile(model: SimModel) -> DeviceProfile {
     match model {

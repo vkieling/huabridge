@@ -377,7 +377,8 @@ end necessarily connects with when the name cannot be resolved.
 - **Simulator.** `huawei-sim` models six watches. `SimModel::WatchFit4` (the default) keeps the
   Fit 4's dataset, auth peers, device responder and quirks (`Quirks::WATCH_FIT_4`,
   `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with
-  `DeviceProfile::watch_fit_4()`. `SimModel::Fit3`, `Fit4Pro`, `Fit5` and `Fit5Pro` are the
+  `DeviceProfile::watch_fit_4()`. `SimModel::WatchFit3`, `WatchFit4Pro`, `WatchFit5` and
+  `WatchFit5Pro` are the
   experimental Fit family variants: their Gadgetbridge coordinators only change the name prefix,
   so they reuse the Fit 4's support type 4, classic HiChain, envelope, pushes, capability map and
   quirks, and differ in identity, published `408 × 480` screen and a per-model dataset seed

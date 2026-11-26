@@ -381,12 +381,10 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
     let home = TempHome::new("diagnose-report-fit-family");
     home.seed_credential();
     for (model, expected_id) in [
-        ("fit3", Some("huawei-watch-fit-3")),
-        // The Fit 4 Pro row is being split out concurrently; until it exists the shared Fit 4
-        // row answers through its `huawei watch fit 4 pro-` pattern.
-        ("fit4pro", None),
-        ("fit5", Some("huawei-watch-fit-5")),
-        ("fit5pro", Some("huawei-watch-fit-5-pro")),
+        ("fit3", "huawei-watch-fit-3"),
+        ("fit4pro", "huawei-watch-fit-4-pro"),
+        ("fit5", "huawei-watch-fit-5"),
+        ("fit5pro", "huawei-watch-fit-5-pro"),
     ] {
         let output = command(&home)
             .args([
@@ -402,18 +400,18 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
             .expect("run Fit family diagnose report");
         assert!(output.status.success(), "{model}: {output:?}");
         let value = stdout_json(&output);
-        if let Some(id) = expected_id {
-            assert_eq!(value["model"]["id"], id, "{model}");
-            assert_eq!(value["model"]["verified"], false, "{model}");
-            assert_eq!(value["model"]["quirkCount"], 0, "{model}");
-        } else {
-            assert!(
-                value["model"]["id"] == "huawei-watch-fit-4-pro"
-                    || value["model"]["id"] == "watch-fit-4",
-                "{model}: {}",
-                value["model"]["id"]
-            );
-        }
+        assert_eq!(value["model"]["id"], expected_id, "{model}");
+        assert_eq!(value["model"]["verified"], false, "{model}");
+        assert_eq!(value["model"]["support"], "experimental", "{model}");
+        assert_eq!(value["model"]["family"], "harmonyFit", "{model}");
+        assert_eq!(value["model"]["quirksSource"], "inherited", "{model}");
+        assert_eq!(
+            value["model"]["quirksInheritedFrom"], "watch-fit-4",
+            "{model}"
+        );
+        // The experimental rows carry the inherited Fit 4 set, including the encrypted device
+        // reads the simulator (like the real watch) refuses in plaintext.
+        assert_eq!(value["model"]["quirkCount"], 12, "{model}");
         assert_eq!(value["model"]["transport"], "classic", "{model}");
         assert_eq!(value["session"]["status"], "ok", "{model}");
         assert_eq!(value["session"]["authenticationPath"], "hiChain", "{model}");
@@ -431,6 +429,37 @@ fn every_fit_family_model_is_selectable_and_keeps_the_fit4_session() {
         );
         assert_eq!(
             value["session"]["transactionsEncrypted"]["expected"], true,
+            "{model}"
+        );
+    }
+
+    // Every experimental row inherits `device_reads_must_be_encrypted`, so a plain `fetch device`
+    // (01/07 and 01/08) must succeed against each simulator variant that refuses plaintext reads.
+    for (model, product_model) in [
+        ("fit3", "Watch Fit 3 SIM"),
+        ("fit4pro", "Watch Fit 4 Pro SIM"),
+        ("fit5", "Watch Fit 5 SIM"),
+        ("fit5pro", "Watch Fit 5 Pro SIM"),
+    ] {
+        let out = home.samples().join(model);
+        let fetch = command(&home)
+            .args([
+                "fetch",
+                "device",
+                "--sim",
+                "default",
+                "--sim-model",
+                model,
+                "--json",
+                "--out",
+                out.to_str().expect("sample path"),
+            ])
+            .output()
+            .expect("fetch device through the Fit family simulator");
+        assert!(fetch.status.success(), "{model}: {fetch:?}");
+        let value = stdout_json(&fetch);
+        assert_eq!(
+            value["device"]["productInformation"]["productModel"], product_model,
             "{model}"
         );
     }

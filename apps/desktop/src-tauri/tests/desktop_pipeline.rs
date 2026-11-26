@@ -786,6 +786,7 @@ async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
 async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
     for (model, id) in [
         (huawei_sim::SimModel::WatchFit3, "huawei-watch-fit-3"),
+        (huawei_sim::SimModel::WatchFit4Pro, "huawei-watch-fit-4-pro"),
         (huawei_sim::SimModel::WatchFit5, "huawei-watch-fit-5"),
         (huawei_sim::SimModel::WatchFit5Pro, "huawei-watch-fit-5-pro"),
     ] {
@@ -793,7 +794,27 @@ async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_ses
         assert_eq!(workspace.model(), model);
         let setup = SessionSetup::demo(&workspace).expect("demo setup");
         assert_eq!(setup.profile.id, id, "{model:?}");
-        assert!(!setup.profile.verified, "{model:?} is experimental");
+        assert!(!setup.profile.verified(), "{model:?} is experimental");
+        assert_eq!(
+            setup.profile.support,
+            huawei_devices::Support::Experimental,
+            "{model:?}"
+        );
+        assert_eq!(
+            setup.profile.family,
+            huawei_devices::ModelFamily::HarmonyFit,
+            "{model:?}"
+        );
+        assert_eq!(
+            setup.profile.quirks_source,
+            huawei_devices::QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
+            "{model:?}"
+        );
+        assert_eq!(
+            setup.profile.quirks,
+            huawei_devices::Quirks::WATCH_FIT_4,
+            "{model:?}"
+        );
         assert!(setup.profile.transactions_encrypted, "{model:?}");
 
         let mut opener = WatchOpener::new(setup);
@@ -802,6 +823,32 @@ async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_ses
         assert_eq!(session.support_type(), 4, "{model:?}");
         assert_eq!(session.authentication_mode(), 4, "{model:?}");
         session.close().await;
+
+        // The inherited `device_reads_must_be_encrypted` quirk is what makes 01/07 and 01/08
+        // answer: the simulator refuses plaintext device reads exactly like the real Fit 4.
+        let report = fetch_areas(
+            &mut opener,
+            &[Area::Device],
+            &FetchOptions::new(
+                FetchWindow::new(
+                    chrono::DateTime::from_timestamp(1_699_000_000, 0).expect("window"),
+                    chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("window"),
+                    2_000,
+                )
+                .expect("window"),
+            )
+            .with_pause(Duration::ZERO),
+            &mut NullFetchProgress,
+        )
+        .await;
+        match report.area(Area::Device) {
+            Some(AreaOutcome::Ok(device)) => assert_eq!(
+                device["productInformation"]["productModel"],
+                model.product_model(),
+                "{model:?}"
+            ),
+            other => panic!("{model:?} must read device information, got {other:?}"),
+        }
     }
 }
 
