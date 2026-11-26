@@ -22,6 +22,7 @@ import Connect, {
   canPairWithAccount,
   PAIRING_WATCH_WARNING,
   PHONE_DISCONNECTED_LABEL,
+  PairingSteps,
   RepairPairingBody,
   WatchPicker,
   deviceDisplayName,
@@ -576,5 +577,23 @@ describe("Connect Huawei account", () => {
     expect(markup).toContain("made with a different Huawei account");
     expect(markup).toContain("Set the account ID it was paired with, or pair the watch again.");
     expect(markup).not.toContain("The watch rejected the saved pairing.");
+  });
+});
+
+describe("PairingSteps", () => {
+  it("marks earlier steps done and the reported stage current", () => {
+    const markup = renderToStaticMarkup(<PairingSteps stage="connecting" />);
+
+    expect(markup).toContain('class="pair-steps"');
+    expect(markup.match(/data-state="done"/g)).toHaveLength(2);
+    expect(markup.match(/data-state="current"/g)).toHaveLength(1);
+    expect(markup).toContain('aria-current="step"');
+    expect(markup).toContain("Connect</li>");
+    expect(markup).toContain("Read the features");
+  });
+
+  it("renders nothing without a current stage", () => {
+    expect(renderToStaticMarkup(<PairingSteps stage="failed" />)).toBe("");
+    expect(renderToStaticMarkup(<PairingSteps stage="idle" />)).toBe("");
   });
 });

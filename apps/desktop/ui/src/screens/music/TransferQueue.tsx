@@ -146,7 +146,7 @@ function RunningProgress({ item }: { item: TransferItem }) {
         </span>
       </div>
       <div
-        className="progress-track"
+        className="progress-track progress-music"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}

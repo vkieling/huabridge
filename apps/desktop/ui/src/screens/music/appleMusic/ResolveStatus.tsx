@@ -39,12 +39,12 @@ export default function ResolveStatus({
         </span>
       </div>
       {percent === null ? (
-        <div className="progress-track youtube-progress-indeterminate" aria-hidden="true">
+        <div className="progress-track progress-music youtube-progress-indeterminate" aria-hidden="true">
           <div className="progress-fill" />
         </div>
       ) : (
         <div
-          className="progress-track"
+          className="progress-track progress-music"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={100}

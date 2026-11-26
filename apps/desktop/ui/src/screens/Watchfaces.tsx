@@ -24,6 +24,7 @@ import type { WatchfaceInfo, WatchfaceOperation } from "../data/types";
 import { keys } from "../lib/keys";
 import { isExperimentalModel } from "../lib/model-support";
 import { setMusicManageBusy } from "../lib/music-manage";
+import { areaStyle } from "../components/areas";
 import { IconRefresh } from "../components/icons";
 import {
   EmptyState,
@@ -31,7 +32,6 @@ import {
   LoadingBlock,
   PageHeader,
   Panel,
-  Pill,
 } from "../components/ui";
 import WatchfaceManageDialog from "./watchfaces/WatchfaceManageDialog";
 
@@ -281,7 +281,7 @@ export default function Watchfaces() {
                 </div>
               ) : null}
               <div className="table-wrap">
-                <table className="table">
+                <table className="table watchface-table">
                   <caption className="sr-only">Installed watchfaces, with their version and flags</caption>
                   <thead>
                     <tr>
@@ -369,7 +369,15 @@ function FaceRow({
           )}
         </div>
       </td>
-      <td>{face.active ? <Pill tone="positive">Active</Pill> : <span className="muted">—</span>}</td>
+      <td>
+        {face.active ? (
+          <span className="pill pill-area" style={areaStyle("watchfaces")}>
+            Active
+          </span>
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
       <td>
         {face.active ? (
           <span className="muted">Showing</span>

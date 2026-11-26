@@ -28,6 +28,7 @@ import type {
   DeviceSummary,
   PairOutcome,
   PairProgress,
+  PairStage,
   PairingStatus,
 } from "../data/types";
 import { hasKnownWatch, switchDemoMode } from "../lib/demo";
@@ -158,6 +159,45 @@ export function pairView(
 
 /** The subset of `pairView` the settled panel and the repair dialog branch on. */
 export type PairView = ReturnType<typeof pairView>;
+
+/** The stages the Connect screen spells, in the order the watch reports them. */
+export const PAIR_STEPS: { stage: PairStage; label: string }[] = [
+  { stage: "discovering", label: "Find the watch" },
+  { stage: "selecting", label: "Check the link" },
+  { stage: "connecting", label: "Connect" },
+  { stage: "authenticating", label: "Authenticate" },
+  { stage: "capabilities", label: "Read the features" },
+  { stage: "done", label: "Paired" },
+];
+
+/**
+ * The quiet step strip for a pairing in flight.
+ *
+ * Only the current step takes the accent; earlier steps step back to muted and later ones stay
+ * faint. A failed or idle stage has no meaningful current step, so the strip renders nothing.
+ */
+export function PairingSteps({ stage }: { stage: PairStage }) {
+  const current = PAIR_STEPS.findIndex((step) => step.stage === stage);
+  if (current < 0) return null;
+  return (
+    <ol className="pair-steps" aria-label="Pairing steps">
+      {PAIR_STEPS.map((step, index) => {
+        const state = index < current ? "done" : index === current ? "current" : "todo";
+        return (
+          <li
+            key={step.stage}
+            className="pair-step"
+            data-state={state}
+            aria-current={state === "current" ? "step" : undefined}
+          >
+            <span className="pair-step-dot" aria-hidden />
+            {step.label}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 /**
  * Whether to show the settled panel for a saved pairing rather than the ready-to-pair flow.
@@ -424,6 +464,12 @@ export default function Connect() {
   const differentAccount = chosen?.accountMismatch === true;
   // The startup check owns the watch's one operation until it closes; pairing waits for it.
   const pairAllowed = canPairWithAccount(view, account.data) && !startupBusy;
+  // The step strip only has a current stage while this screen's attempt is live or just completed.
+  const pairingStage: PairStage | null = view.busy
+    ? (view.active?.progress?.stage ?? null)
+    : view.success
+      ? "done"
+      : null;
   // The search param is the dialog's only state: a stale-notice link followed on this screen opens
   // it on the next render, and closing removes the param so a later visit stays closed. A rejected
   // watch gets the ordinary flow instead, so the dialog does not open for it.
@@ -737,6 +783,7 @@ export default function Connect() {
                 : "Pairing another watch…"}
             </p>
           ) : null}
+          {pairingStage !== null ? <PairingSteps stage={pairingStage} /> : null}
         </div>
       </Panel>
 

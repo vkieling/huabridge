@@ -202,6 +202,50 @@ describe("Device Link panel", () => {
     expect(markup).not.toContain("Transaction envelope");
   });
 
+  it("puts the support tier in a semantic pill that matches the model notice", async () => {
+    const verified = await render({
+      connection: {
+        ...CONNECTION,
+        model: {
+          id: "watch-fit-4",
+          displayName: "HUAWEI WATCH FIT 4",
+          verified: true,
+          support: "verified",
+          family: "harmonyFit",
+          quirksInheritedFrom: null,
+          transactionsEncrypted: true,
+          uploadRateBytesPerSecond: 70 * 1024,
+          connectionTimeLimitSeconds: null,
+          watchfaceScreen: null,
+        },
+      },
+    });
+    const experimental = await render({
+      connection: {
+        ...CONNECTION,
+        model: {
+          id: "huawei-watch-fit-5",
+          displayName: "HUAWEI WATCH FIT 5",
+          verified: false,
+          support: "experimental",
+          family: "harmonyFit",
+          quirksInheritedFrom: "watch-fit-4",
+          transactionsEncrypted: true,
+          uploadRateBytesPerSecond: null,
+          connectionTimeLimitSeconds: null,
+          watchfaceScreen: null,
+        },
+      },
+    });
+    const unverified = await render();
+
+    expect(verified).toContain('<span class="pill pill-positive">Verified</span>');
+    expect(experimental).toContain('pill-warning');
+    expect(experimental).toContain("Experimental</span>");
+    expect(unverified).toContain('pill-neutral');
+    expect(unverified).toContain("Unverified</span>");
+  });
+
   it("says Off with the plaintext explanation when transactions are not sealed", async () => {
     const markup = await render({
       connection: {
@@ -233,10 +277,11 @@ describe("Device Link panel", () => {
     expect(markup).toContain("On battery");
   });
 
-  it("leads each stat with a decorative icon and no wordless meaning", async () => {
+  it("leads each stat with an area icon and no wordless meaning", async () => {
     const markup = await render();
 
-    expect(markup.match(/class="stat-label"><svg/g)).toHaveLength(3);
+    expect(markup.match(/class="stat-area-icon"/g)).toHaveLength(3);
+    expect(markup).toContain("--area-color:var(--area-device)");
     expect(markup).toContain(">Since<");
     expect(markup).toContain(">Battery<");
     expect(markup).toContain(">Last sync<");

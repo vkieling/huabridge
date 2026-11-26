@@ -127,6 +127,16 @@ describe("Watchfaces", () => {
     expect(markup).toContain("Activating or deleting a face changes the watch.");
   });
 
+  it("marks the active face with the watchfaces area badge and its neutral flag pills", () => {
+    const markup = render(FACES);
+
+    expect(markup).toContain('class="pill pill-area"');
+    expect(markup).toContain("--area-color:var(--area-watchfaces)");
+    expect(markup).toContain("--area-soft:var(--area-watchfaces-soft)");
+    // Factory and the other flags stay neutral outline chips.
+    expect(markup).toContain('class="pill pill-outline">Factory</span>');
+  });
+
   it("offers Set as active on every non-current face and Delete only on user faces", () => {
     const markup = render(FACES);
     // Digital grid is current, so it has no action; Street photo is a factory face (activate

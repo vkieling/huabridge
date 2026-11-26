@@ -19,8 +19,11 @@ import type {
   MusicUploadResult,
   ProviderDownloadProgress,
   ProviderUploadRequest,
+  YoutubeSource,
 } from "../../data/types";
 import type { TransferJob } from "../../lib/transfer-queue";
+import { MusicTabIcon } from "./MusicTabIcon";
+import type { MusicTab } from "./tab-state";
 
 export type MusicSourceId = "files" | "pocket-casts" | "spotify" | "apple-music" | "youtube";
 
@@ -116,4 +119,24 @@ export const MUSIC_SOURCES: MusicSource[] = [
 /** The source named by `?source=` (legacy) or by a component, falling back to Files. */
 export function findMusicSource(id: string | null): MusicSource {
   return MUSIC_SOURCES.find((source) => source.id === id) ?? MUSIC_SOURCES[0];
+}
+
+/** The tab whose mark names a downloaded track or playlist: Spotify, or the YouTube family. */
+export function sourceTab(source: YoutubeSource): MusicTab {
+  return source === "spotify" ? "spotify" : "youtube";
+}
+
+/**
+ * A source panel's title with its tab mark.
+ *
+ * The mark keeps the same brand colour it has in the tab bar, so a panel's headline and the tab
+ * that opened it read as the same place.
+ */
+export function SourcePanelTitle({ tab, label }: { tab: MusicTab; label: string }) {
+  return (
+    <span className="source-panel-title">
+      <MusicTabIcon tab={tab} size={16} />
+      <span>{label}</span>
+    </span>
+  );
 }

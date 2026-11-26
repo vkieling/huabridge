@@ -16,9 +16,11 @@ import type {
   CapabilityRow,
   CapabilityStatus,
   DeviceModel,
+  DeviceSupport,
   PairingStatus,
   SyncRun,
 } from "../data/types";
+import { batteryTone } from "../lib/connection";
 import { keys } from "../lib/keys";
 import { modelSupport } from "../lib/model-support";
 import { watchFriendlyName } from "../lib/watch-art";
@@ -35,6 +37,7 @@ import {
   Panel,
   Pill,
   Segmented,
+  Stat,
 } from "../components/ui";
 
 type CapabilityFilter = "all" | CapabilityStatus;
@@ -61,6 +64,13 @@ function supportLabel(model: DeviceModel | null | undefined): string {
       return "Unverified";
   }
 }
+
+/** The support tier's pill stays semantic: it agrees with the model notice under the title. */
+const SUPPORT_TONE: Record<DeviceSupport, "positive" | "warning" | "neutral"> = {
+  verified: "positive",
+  experimental: "warning",
+  unverified: "neutral",
+};
 
 /** The saved pairing state in the Link panel's words; not the macOS Bluetooth pairing. */
 function pairingLabel(status: PairingStatus | undefined): string {
@@ -261,39 +271,39 @@ export default function Device() {
         <Panel title="Link" note={link?.detail ?? "No session open"} actions={<StatusPill phase={link?.phase} />}>
           <div className="stack-sm">
             <div className="stat-row">
-              <div className="stat">
-                <div className="stat-label">
-                  <IconClock />
-                  Since
-                </div>
-                <div className="stat-value" style={{ fontSize: 18 }}>
-                  {link ? `${isoClock(link.since)}` : "—"}
-                </div>
-                <div className="stat-sub">{link ? formatRelative(link.since, now) : "No session"}</div>
-              </div>
-              <div className="stat">
-                <div className="stat-label">
-                  <IconBattery level={battery} charging={data.charging} />
-                  Battery
-                </div>
-                <div className="stat-value">
-                  {battery === null ? "—" : battery}
-                  {battery !== null ? <span className="unit">%</span> : null}
-                </div>
-                <div className="stat-sub">{data.charging ? "Charging" : "On battery"}</div>
-              </div>
-              <div className="stat">
-                <div className="stat-label">
-                  <IconRefresh />
-                  Last sync
-                </div>
-                <div className="stat-value" style={{ fontSize: 18 }}>
-                  {syncLog.data?.[0] ? isoClock(syncLog.data[0].finishedAt) : "—"}
-                </div>
-                <div className="stat-sub">
-                  {syncLog.data?.[0] ? formatRelative(syncLog.data[0].finishedAt, now) : "Never"}
-                </div>
-              </div>
+              <Stat
+                area="device"
+                icon={<IconClock />}
+                label="Since"
+                value={link ? isoClock(link.since) : "—"}
+                sub={link ? formatRelative(link.since, now) : "No session"}
+              />
+              <Stat
+                area="device"
+                icon={
+                  <IconBattery
+                    className="battery-level"
+                    level={battery}
+                    charging={data.charging}
+                    data-battery-tone={batteryTone(battery)}
+                  />
+                }
+                label="Battery"
+                value={battery === null ? "—" : battery}
+                unit={battery === null ? undefined : "%"}
+                sub={data.charging ? "Charging" : "On battery"}
+              />
+              <Stat
+                area="device"
+                icon={<IconRefresh />}
+                label="Last sync"
+                value={syncLog.data?.[0] ? isoClock(syncLog.data[0].finishedAt) : "—"}
+                sub={
+                  syncLog.data?.[0]
+                    ? formatRelative(syncLog.data[0].finishedAt, now)
+                    : "Never"
+                }
+              />
             </div>
             <dl className="kv">
               <div className="kv-row">
@@ -350,7 +360,9 @@ export default function Device() {
             </div>
             <div className="kv-row">
               <dt>Support</dt>
-              <dd>{supportLabel(model)}</dd>
+              <dd>
+                <Pill tone={SUPPORT_TONE[modelSupport(model)]}>{supportLabel(model)}</Pill>
+              </dd>
             </div>
             <div className="kv-row">
               <dt>Family</dt>

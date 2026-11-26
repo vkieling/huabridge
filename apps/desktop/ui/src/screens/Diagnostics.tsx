@@ -14,6 +14,7 @@ import { dataSource, errorMessage } from "../data";
 import { formatInt, isoClock, shortCommand } from "../data/format";
 import type { TraceDirection, TraceEvent } from "../data/types";
 import { keys } from "../lib/keys";
+import { traceTone } from "../lib/trace-level";
 import {
   EmptyState,
   ErrorBlock,
@@ -211,6 +212,7 @@ function TraceRow({
     <button
       type="button"
       className="trace-row"
+      data-trace-tone={traceTone(event)}
       aria-expanded={expanded}
       onClick={onToggle}
       aria-label={`${DIRECTION_LABEL[event.direction]} at ${isoClock(event.at)}: ${event.label}. ${expanded ? "Collapse" : "Expand"} details`}

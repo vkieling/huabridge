@@ -34,6 +34,7 @@ import {
 } from "../../lib/music-sources";
 import type { TransferJob } from "../../lib/transfer-queue";
 import type { MusicSourceProps, UploadProviderEpisodeFn } from "./sources";
+import { SourcePanelTitle } from "./sources";
 import ArchiveDialog from "./ArchiveDialog";
 import UploadDialog from "./UploadDialog";
 import type { PendingUpload } from "./UploadDialog";
@@ -162,7 +163,7 @@ export default function PocketCastsSource({
 
   if (status.isPending) {
     return (
-      <Panel title="Pocket Casts">
+      <Panel title={<SourcePanelTitle tab="pocket-casts" label="Pocket Casts" />}>
         <LoadingBlock label="Reading the Pocket Casts account" />
       </Panel>
     );
@@ -170,7 +171,7 @@ export default function PocketCastsSource({
 
   if (status.isError) {
     return (
-      <Panel title="Pocket Casts">
+      <Panel title={<SourcePanelTitle tab="pocket-casts" label="Pocket Casts" />}>
         <ErrorBlock
           title="The Pocket Casts account could not be read"
           message={errorMessage(status.error)}
@@ -238,7 +239,7 @@ function ConsentNotice({
   onAccept: () => void;
 }) {
   return (
-    <Panel title="Pocket Casts" note="One-time network notice">
+    <Panel title={<SourcePanelTitle tab="pocket-casts" label="Pocket Casts" />} note="One-time network notice">
       <div className="stack">
         <div className="notice">
           <div>
@@ -285,7 +286,7 @@ function SignInPanel({
   const password = useRef<HTMLInputElement>(null);
 
   return (
-    <Panel title="Pocket Casts" note="Sign in to your own account">
+    <Panel title={<SourcePanelTitle tab="pocket-casts" label="Pocket Casts" />} note="Sign in to your own account">
       <form
         className="stack"
         onSubmit={(event) => {
@@ -609,7 +610,7 @@ function ProviderBrowser({
 
   return (
     <Panel
-      title="Pocket Casts"
+      title={<SourcePanelTitle tab="pocket-casts" label="Pocket Casts" />}
       note={note}
       actions={
         <button type="button" className="btn btn-sm" onClick={onSignOut} disabled={signingOut}>

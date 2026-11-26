@@ -13,6 +13,9 @@ import { EmptyState, ErrorBlock, LoadingRows, Pill } from "../../../components/u
 import { formatBytes, formatDuration, formatInt } from "../../../data/format";
 import type { LibrarySummary, LibraryTrack, MusicLibrary } from "../../../data/types";
 import { estimateTransferSeconds } from "../../../lib/music-sources";
+import { MusicTabIcon } from "../MusicTabIcon";
+import { RowThumbnail } from "../RowThumbnail";
+import { sourceTab } from "../sources";
 import { libraryTrackFit } from "./logic";
 
 function sourceLabel(track: LibraryTrack): string {
@@ -159,6 +162,7 @@ export default function LibrarySection({
                         aria-label={`Select ${track.title}`}
                         onChange={(event) => onToggle(track.id, event.target.checked)}
                       />
+                      <RowThumbnail src={null} source={sourceTab(track.source)} />
                       <span className="select-row-main">
                         <span className="list-title">{track.title}</span>
                         <span className="list-sub">
@@ -176,7 +180,10 @@ export default function LibrarySection({
                       <span className="select-row-extra">
                         <span className="youtube-item-badges">
                           <Pill tone="outline">{track.format.toUpperCase()}</Pill>
-                          <Pill tone="accent">{sourceLabel(track)}</Pill>
+                          <Pill tone="accent">
+                            <MusicTabIcon tab={sourceTab(track.source)} size={11} />
+                            {sourceLabel(track)}
+                          </Pill>
                           {track.onWatch ? <Pill tone="positive">On watch</Pill> : null}
                         </span>
                         {!fit.ok

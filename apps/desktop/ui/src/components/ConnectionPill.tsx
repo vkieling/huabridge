@@ -10,12 +10,13 @@
 
 import type { ConnectionSnapshot, StartupStatus } from "../data/types";
 import {
+  batteryTone,
   connectionLinkDetail,
   connectionStatusDetail,
 } from "../lib/connection";
 import { linkLabel, startupLinkDetail } from "../lib/startup";
 import type { SyncStatusView } from "../lib/sync-status";
-import { IconRefresh } from "./icons";
+import { IconBattery, IconRefresh } from "./icons";
 
 export function ConnectionPill({
   link,
@@ -44,7 +45,15 @@ export function ConnectionPill({
       <span className="device-dot" data-phase={link?.phase ?? "disconnected"} aria-hidden />
       <span className="connection-label">{label}</span>
       {link?.batteryPercent !== null && link?.batteryPercent !== undefined ? (
-        <b className="num">{link.batteryPercent}%</b>
+        <span className="connection-battery">
+          <IconBattery
+            className="battery-level"
+            level={link.batteryPercent}
+            charging={link.charging}
+            data-battery-tone={batteryTone(link.batteryPercent)}
+          />
+          <span className="num">{link.batteryPercent}%</span>
+        </span>
       ) : null}
       {showSync ? (
         <>

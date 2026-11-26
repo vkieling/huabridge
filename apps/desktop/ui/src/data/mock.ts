@@ -1518,6 +1518,32 @@ const mockMusicStale = readMusicStale();
 const MOCK_NOW_STALE = toLocalIso(Date.parse(MOCK_NOW) + 20 * 60_000);
 
 /**
+ * The battery screenshot state: `?battery=low` (15%) or `?battery=critical` (8%).
+ *
+ * A numeric `?battery=NN` also works for a one-off check. It only changes the mock connection and
+ * device facts, so the low-level mark can be inspected without draining a real watch.
+ */
+function readMockBattery(): number | null {
+  if (typeof window === "undefined") return null;
+  const fromSearch = new URLSearchParams(window.location.search).get("battery");
+  const hash = window.location.hash;
+  const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+  const value = new URLSearchParams(hashQuery).get("battery") ?? fromSearch;
+  if (value === null) return null;
+  if (value === "low") return 15;
+  if (value === "critical") return 8;
+  const level = Number(value);
+  return Number.isFinite(level) && level >= 0 && level <= 100 ? Math.round(level) : null;
+}
+
+const mockBattery = readMockBattery();
+
+/** The same low level on both the link snapshot and the device facts. */
+function withMockBattery<T extends { batteryPercent: number | null }>(value: T): T {
+  return mockBattery === null ? value : { ...value, batteryPercent: mockBattery };
+}
+
+/**
  * The provider panel's screenshot state: `?provider=consent|signin|in|confirm`.
  *
  * Only the mock honours it; a Tauri build ignores the parameter. `confirm` additionally opens the
@@ -2534,14 +2560,14 @@ export const mockSource: DataSource = {
           : mockStartupView === "credential-missing"
             ? "unpaired"
             : "paired";
-      return {
+      return withMockBattery<ConnectionSnapshot>({
         ...demoConnection(),
         phase,
         pairing,
         detail: mockStartup.detail,
-      };
+      });
     }
-    return demoConnection();
+    return withMockBattery(demoConnection());
   },
 
   onConnectionChange(listener) {
@@ -2905,7 +2931,7 @@ export const mockSource: DataSource = {
         batteryPercent: null,
       };
     }
-    return demoDevice();
+    return withMockBattery(demoDevice());
   },
 
   async capabilities() {

@@ -44,6 +44,7 @@ import {
 import ResolveStatus from "./appleMusic/ResolveStatus";
 import TrackSection from "./appleMusic/TrackSection";
 import type { MusicSourceProps } from "./sources";
+import { SourcePanelTitle } from "./sources";
 import DownloadStatus from "./youtube/DownloadStatus";
 import ToolStatusCard from "./youtube/ToolStatusCard";
 
@@ -232,7 +233,7 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
 
   if (tools.isPending) {
     return (
-      <Panel title="Apple Music" note={note}>
+      <Panel title={<SourcePanelTitle tab="apple-music" label="Apple Music" />} note={note}>
         <LoadingBlock label="Checking the Apple Music tools" />
       </Panel>
     );
@@ -240,7 +241,7 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
 
   if (tools.isError) {
     return (
-      <Panel title="Apple Music" note={note}>
+      <Panel title={<SourcePanelTitle tab="apple-music" label="Apple Music" />} note={note}>
         <ErrorBlock
           title="The tool check did not answer"
           message={errorMessage(tools.error)}
@@ -252,7 +253,7 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
 
   if (status !== undefined && !status.noticeAccepted) {
     return (
-      <Panel title="Apple Music" note="One-time network notice">
+      <Panel title={<SourcePanelTitle tab="apple-music" label="Apple Music" />} note="One-time network notice">
         <div className="stack">
           <div className="notice" role="note">
             <div className="stack-sm">
@@ -316,7 +317,7 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
   const mappedResult = downloadStatusResult(downloadResult);
 
   return (
-    <Panel title="Apple Music" note={note}>
+    <Panel title={<SourcePanelTitle tab="apple-music" label="Apple Music" />} note={note}>
       <div className="stack">
         {usingMockSource ? (
           <div className="notice notice-accent" role="status">
