@@ -1627,6 +1627,7 @@ mod tests {
             rng: ChaCha20Rng::seed_from_u64(7),
             commands_served: 0,
             scenario: Scenario::Default,
+            model: crate::SimModel::WatchFit4,
         }
     }
 

@@ -170,6 +170,82 @@ fn hello_open_write_data_and_close() {
 }
 
 #[test]
+fn the_magicwatch2_model_is_selectable_and_advertises_support_type_one() {
+    let mut child = Command::new(BINARY)
+        .args(["--model", "magicwatch2", "--scenario", "default"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn huawei-sim-helper");
+    let mut stdin = child.stdin.take().expect("helper stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("helper stdout"));
+
+    let _ = next_event(&mut stdout);
+    send(
+        &mut stdin,
+        Request {
+            id: 1,
+            kind: RequestKind::PairedDevices,
+        },
+    );
+    let result = expect_result(&mut stdout, 1);
+    assert_eq!(
+        result.devices,
+        Some(vec![DeviceInfo {
+            address: "AA:BB:CC:DD:EE:FF".to_owned(),
+            name: Some("HONOR MagicWatch 2-XX11".to_owned()),
+            kind: WireDeviceKind::Classic,
+        }])
+    );
+
+    send(
+        &mut stdin,
+        Request {
+            id: 2,
+            kind: RequestKind::Open {
+                address: "AA:BB:CC:DD:EE:FF".to_owned(),
+                uuid: protocol::HUAWEI_SERVICE_UUID.to_owned(),
+                channel: None,
+                timeout_ms: Some(5_000),
+            },
+        },
+    );
+    assert!(expect_result(&mut stdout, 2).ok);
+    let frames = encode(
+        &Message::new(
+            0x01,
+            0x01,
+            Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]),
+        ),
+        244,
+    )
+    .expect("encode link parameters");
+    send(
+        &mut stdin,
+        Request {
+            id: 3,
+            kind: RequestKind::Write {
+                bytes: protocol::Payload::new(frames.concat()),
+                timeout_ms: Some(5_000),
+            },
+        },
+    );
+    assert!(expect_result(&mut stdout, 3).ok);
+    let Event::Data(data) = next_event(&mut stdout) else {
+        panic!("expected a data event after the write result");
+    };
+    let messages = FrameDecoder::new()
+        .push(data.bytes.as_slice())
+        .expect("the reply is a frame");
+    let reply = Tlv::parse(&messages[0].payload).expect("link reply TLV");
+    assert_eq!(reply.first(0x07).expect("support type"), [0x01]);
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
 fn unknown_scenario_is_a_usage_error() {
     let output = Command::new(BINARY)
         .args(["--scenario", "no-such-watch"])

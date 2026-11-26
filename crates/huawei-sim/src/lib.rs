@@ -1,4 +1,4 @@
-//! Virtual Huawei Watch Fit 4 for offline development and tests.
+//! Virtual Huawei watches for offline development and tests.
 //!
 //! The simulator is an independent implementation of the watch side. Hard rule: it must not use
 //! `huawei_proto::auth` or `huawei_proto::codec`, so a shared bug cannot make a test pass twice.
@@ -18,6 +18,7 @@ pub mod dataset;
 pub mod engine;
 pub mod export;
 pub mod generate;
+pub mod model;
 pub mod replay;
 pub mod scenario;
 pub mod transport;
@@ -49,8 +50,10 @@ pub enum Scenario {
     UnknownModel,
 }
 
-/// Synthetic Fit 4 dataset (lane S2a, `dataset.rs`).
+/// Synthetic dataset (lane S2a, `dataset.rs`).
 pub use dataset::SimDataset;
+/// Watch model the simulator plays.
+pub use model::SimModel;
 
 /// The current session key derived by an authentication peer.
 ///
@@ -110,6 +113,8 @@ pub struct SimContext {
     pub commands_served: u32,
     /// Scenario controlling deviations.
     pub scenario: Scenario,
+    /// Watch model whose identity and protocol rules this connection plays.
+    pub model: SimModel,
 }
 
 /// Answers requests for one service or command family.

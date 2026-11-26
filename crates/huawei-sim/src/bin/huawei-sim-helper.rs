@@ -1,7 +1,8 @@
 //! `huawei-sim-helper`: the simulator behind the same NDJSON protocol as the macOS Bluetooth
 //! helper (`docs/helper-protocol.md`). Lane S3.
 //!
-//! In its default mode it plays a virtual Watch Fit 4: `hello` on start, then one `result` per
+//! In its default mode it plays a virtual Watch Fit 4 (`--model magicwatch2` selects the second
+//! model): `hello` on start, then one `result` per
 //! request with `open`, `write`, `close`, `paired_devices`, `scan`, `services` and `diagnose`
 //! answered from the simulator instead of IOBluetooth. `write` feeds the bytes to
 //! [`huawei_sim::engine::SimWatch`] and returns whatever the engine produced as `data` events,
@@ -10,8 +11,8 @@
 //! `huawei-sim-helper export --out <dir>` instead writes the conformance suites described in
 //! `docs/sim.md` (one per area, in the Phase 0b fixture format).
 //!
-//! Flags: `--scenario <name>`, `--seed <u64>`, `--now <epoch-seconds|RFC3339>`,
-//! `--sim-files <dir>`, `--help`.
+//! Flags: `--model <watch-fit-4|magicwatch2>`, `--scenario <name>`, `--seed <u64>`,
+//! `--now <epoch-seconds|RFC3339>`, `--sim-files <dir>`, `--help`.
 #![forbid(unsafe_code)]
 // The helper writes NDJSON to stdout by contract; the workspace denies the print lints.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -29,7 +30,7 @@ use huawei_sim::engine::{DEFAULT_NOW_EPOCH, DEFAULT_SEED, SimConfig, SimWatch};
 use huawei_sim::replay::{PRIVACY_NOTICE, ReplayStore};
 use huawei_sim::scenario::SIM_ADDRESS;
 use huawei_sim::transport::SIM_MTU;
-use huawei_sim::{Scenario, export};
+use huawei_sim::{Scenario, SimModel, export};
 use huawei_transport::swift_helper::protocol::{
     self, ClosedEvent, ClosedReason, DataEvent, DeviceInfo, ErrorCode, Event, HUAWEI_SERVICE_UUID,
     HelloEvent, HelperError, PROTOCOL_VERSION, Request, RequestKind, ResultEvent, ServiceInfo,
@@ -70,6 +71,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut arguments = args.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
+            "--model" => {
+                let value = next_value(&mut arguments, "--model")?;
+                flags.model =
+                    SimModel::from_name(&value).ok_or_else(|| format!("unknown model: {value}"))?;
+            }
             "--scenario" => {
                 let value = next_value(&mut arguments, "--scenario")?;
                 flags.scenario = Scenario::from_name(&value)
@@ -119,10 +125,12 @@ fn run() -> Result<(), Box<dyn Error>> {
 
 fn usage() -> String {
     let mut text = String::from(
-        "huawei-sim-helper: virtual Watch Fit 4 behind the NDJSON helper protocol\n\n\
-         usage: huawei-sim-helper [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\
-         \x20      huawei-sim-helper [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>] --sim-files <dir>\n\
-         \x20      huawei-sim-helper export --out <dir> [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\n\
+        "huawei-sim-helper: virtual Huawei watch behind the NDJSON helper protocol\n\n\
+         usage: huawei-sim-helper [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\
+         \x20      huawei-sim-helper [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>] --sim-files <dir>\n\
+         \x20      huawei-sim-helper export --out <dir> [--model <name>] [--scenario <name>] [--seed <u64>] [--now <epoch|RFC3339>]\n\n\
+         --model selects watch-fit-4 (default, the verified development watch) or magicwatch2\n\
+         (plaintext transactions, smaller capability set).\n\
          --sim-files serves one fetch run's raw/ files (meta.json plus raw/*.bin, or raw/ itself)\n\
          instead of the generated files. That data is private: never share or commit it.\n\n\
          scenarios:\n",
@@ -159,6 +167,7 @@ fn parse_now(value: &str) -> Result<DateTime<Utc>, Box<dyn Error>> {
 /// Command-line configuration shared by both modes.
 #[derive(Debug, Clone)]
 struct Flags {
+    model: SimModel,
     scenario: Scenario,
     seed: u64,
     now: DateTime<Utc>,
@@ -168,6 +177,7 @@ struct Flags {
 impl Default for Flags {
     fn default() -> Self {
         Self {
+            model: SimModel::WatchFit4,
             scenario: Scenario::Default,
             seed: DEFAULT_SEED,
             now: DateTime::from_timestamp(DEFAULT_NOW_EPOCH, 0).unwrap_or_default(),
@@ -179,6 +189,7 @@ impl Default for Flags {
 impl Flags {
     fn config(&self) -> SimConfig {
         let config = SimConfig::for_scenario(self.scenario)
+            .with_model(self.model)
             .with_seed(self.seed)
             .with_now(self.now);
         match &self.replay {
@@ -317,7 +328,12 @@ impl Helper {
     fn device(&self) -> DeviceInfo {
         DeviceInfo {
             address: SIM_ADDRESS.to_owned(),
-            name: Some(self.flags.scenario.device_name().to_owned()),
+            name: Some(
+                self.flags
+                    .model
+                    .device_name_for(self.flags.scenario)
+                    .to_owned(),
+            ),
             kind: WireDeviceKind::Classic,
         }
     }
