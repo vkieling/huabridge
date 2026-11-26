@@ -980,7 +980,7 @@ export type DemoStatus = {
 	label: string,
 	/**  Directory holding the throwaway database and credential file. */
 	directory: string,
-	/**  Simulator model the workspace serves (`watch-fit-4` or `magicwatch2`). */
+	/**  Simulator model the workspace serves (`watch-fit-4`, `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`). */
 	model: string,
 };
 

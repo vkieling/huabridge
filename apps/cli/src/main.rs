@@ -57,7 +57,8 @@ struct Cli {
     )]
     sim: Option<String>,
 
-    /// Watch model the simulator plays: watch-fit-4 (default) or magicwatch2.
+    /// Watch model the simulator plays: watch-fit-4 (default), fit3, fit4pro, fit5, fit5pro or
+    /// magicwatch2.
     #[arg(long = "sim-model", global = true, value_name = "MODEL")]
     sim_model: Option<String>,
 
@@ -487,7 +488,8 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         Some(name) => {
             let model = SimModel::from_name(name).ok_or_else(|| {
                 CliError::usage(format!(
-                    "Unknown simulator model {name}; use watch-fit-4 or magicwatch2"
+                    "Unknown simulator model {name}; use watch-fit-4, fit3, fit4pro, fit5, fit5pro \
+                     or magicwatch2"
                 ))
             })?;
             if sim.is_none() {

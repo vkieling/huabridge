@@ -5,10 +5,11 @@ authentication peers, its area responders, a deterministic dataset and the engin
 together. It never touches Bluetooth and never reads a real credential. Everything it reports is
 synthetic, including the device name, serial number, PIN and session keys.
 
-It plays two models. `watch-fit-4` is the default and the verified development watch; `magicwatch2`
+It plays six models. `watch-fit-4` is the default and the verified development watch; `magicwatch2`
 is the Honor MagicWatch 2, whose Gadgetbridge coordinator says its post-authentication transactions
-are plaintext. The next section explains what each model changes; `SimModel` in
-`crates/huawei-sim/src/model.rs` is the single switch.
+are plaintext. `fit3`, `fit4pro`, `fit5` and `fit5pro` are experimental Fit family variants that
+reuse the Fit 4 protocol under each model's identity. The next section explains what each model
+changes; `SimModel` in `crates/huawei-sim/src/model.rs` is the single switch.
 
 Why independent: the simulator may use `huawei_proto::{crc, frame, message, tlv, crypto, policy}`
 but **not** `huawei_proto::{auth, codec}`. A bug shared with the client's codecs or auth state
@@ -23,7 +24,7 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   from `docs/fit4-connection-flow.md`: NUL-terminated JSON and a zeroed op-2 result request ID.
   The PIN is a fake six-digit value (`123456`); the stored `authToken` is 32 bytes of `0x5a`.
   The legacy (`01/13`) and HiChain Lite peers exist and are replay-tested against the S1 fixtures,
-  but the engine selects the classic path for both models and every scenario.
+  but the engine selects the classic path for every model and every scenario.
 - **Transaction envelope.** On the Fit 4, once the peer has a session credential the engine opens
   an `EnvelopeCipher` with the negotiated support type (4, which always seals with AES-GCM) and
   answers every encrypted request with an encrypted reply; `01/07` and `01/08` refuse a plaintext
@@ -65,12 +66,17 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 | `--model` | Bluetooth name | LinkParams support type | Auth path | Transactions | Quirks |
 |---|---|---|---|---|---|
 | `watch-fit-4` (default) | `HUAWEI WATCH FIT 4` | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | `Quirks::WATCH_FIT_4` |
+| `fit3` | `HUAWEI WATCH FIT 3-XX31` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
+| `fit4pro` | `HUAWEI WATCH FIT 4 Pro-XX41` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
+| `fit5` | `HUAWEI WATCH FIT 5-XX51` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
+| `fit5pro` | `HUAWEI WATCH FIT 5 Pro-XX52` (fake suffix) | `0x04` | classic HiChain (auth mode 4) | AES-GCM envelope | Fit 4 behaviour; registry row unverified |
 | `magicwatch2` | `HONOR MagicWatch 2-XX11` (fake suffix) | `0x01` | classic HiChain (auth mode 2) | **plaintext** | `Quirks::NONE` |
 
 In process: `SimConfig::for_scenario(scenario).with_model(SimModel::MagicWatch2)`. The helper and
-CLI accept `--model magicwatch2` / `--sim-model magicwatch2`; the desktop app persists the choice
-in its App settings demo section. `with_model` replaces `link_parameters` with the model's own
-reply, so a test that needs another link shape sets `SimConfig::link_parameters` afterwards.
+CLI accept `--model fit3` / `--sim-model fit3` (and the registry-id spellings `watch-fit-3`,
+`watch-fit-4-pro`, `watch-fit-5`, `watch-fit-5-pro`); the desktop app persists the choice in its
+App settings demo section. `with_model` replaces `link_parameters` with the model's own reply, so a
+test that needs another link shape sets `SimConfig::link_parameters` afterwards.
 
 ### MagicWatch 2: evidence and uncertainty
 
@@ -107,6 +113,48 @@ reply, so a test that needs another link shape sets `SimConfig::link_parameters`
   identity (`MagicWatch 2 SIM`, `SIM-HW-MW2`, `SIM-9.0.0.2`, serial `SIM0000000002`, battery 71 %).
   The TruSleep dictionary file is cleared because bit 143 is not advertised. Every value is still
   synthetic and inside the documented LiteOS-era ranges.
+
+### Fit family: evidence and uncertainty
+
+`fit3`, `fit4pro`, `fit5` and `fit5pro` are **experimental**. They are modelled on the verified
+Fit 4 because Gadgetbridge has no model-specific code for them:
+
+- **Coordinators.** `HuaweiWatchFit3Coordinator` (Fit 3 support `f2c360ae8a`, SpO₂ chart fix
+  `2a1dc9fca3`), `HuaweiWatchFit4ProCoordinator` (shared with the Fit 4, `dcb6f6fa59`) and
+  `HuaweiWatchFit5Coordinator`/`HuaweiWatchFit5ProCoordinator` (coordinator only, `a6a1188a11`) all
+  extend `HuaweiBRCoordinator`. None overrides `isTransactionCrypted()`, `supportsHiChainPake()`,
+  the authentication path, the quirks or the capability table.
+- **Names.** The name prefixes are `HuaweiConstants.HUAWEI_WATCH_FIT_{3,4,4_PRO,5,5_PRO}_NAME`
+  (`devices/../HuaweiConstants.java:110-114`): `huawei watch fit 3-`, `huawei watch fit 4-`,
+  `huawei watch fit 4 pro-`, `huawei watch fit 5-` and `huawei watch fit 5 pro-`, matched
+  case-insensitively. The simulator advertises the uppercase form with an obviously fake suffix.
+- **Protocol.** Every variant keeps the Fit 4's `0x04` support type, HiChain 3/auth mode 4
+  handshake, AES-GCM transaction envelope, `01/07`/`01/08` encryption requirement, account
+  submission and its two pushes, capability map (music, watchfaces and SpO₂ included) and 30-day
+  dataset. Only the identity strings, battery and generated values differ.
+- **Screen.** `27/01` reports the published panel resolution, `width = 408`, `height = 480`. Huawei
+  lists `480 × 408` pixels for the Fit 3 (1.82 in, 347 ppi), Fit 4 Pro (1.82 in, 347 ppi), Fit 5
+  (1.82 in, 347 ppi) and Fit 5 Pro (1.92 in, 328 ppi, same pixel count). This is an expectation
+  the client compares against the live answer; the Fit 4 and MagicWatch 2 keep the historical
+  synthetic `390 × 450` the exported fixtures carry.
+- **Identity and seed.** Each variant has fake `01/07` strings (`Watch Fit 3 SIM`, `SIM-HW-FIT3`,
+  `SIM-1.0.0.3`, serial `SIM0000000003`, and so on), its own battery level and its own seed XOR
+  (`dataset_seed_offset`), so two variants never produce identical synthetic values. The Fit 4 and
+  MagicWatch 2 use offset `0`, which keeps `fixtures/sim/` byte-identical.
+- **Registry rows.** A front end resolves the advertised name through the registry exactly as it
+  would live: `huawei-watch-fit-3`, `huawei-watch-fit-4-pro`, `huawei-watch-fit-5` and
+  `huawei-watch-fit-5-pro`, all `verified: false`. On a base without the Fit 4 Pro row, the shared
+  Fit 4 row answers through its `huawei watch fit 4 pro-` pattern. **Uncertainty:** an unverified
+  row may still carry `Quirks::NONE`; the client then sends `01/07` in plaintext and the virtual
+  watch, like the Fit 4, refuses it with `7F = 0x000186AA`. The support tier for these rows is the
+  registry lane's decision, not the simulator's.
+- **Writes.** No variant is verified, so `music upload`/`delete` and watchface activation/deletion
+  stay disabled at every front end until a real-watch run promotes the row
+  ([`devices/verification.md`](devices/verification.md)).
+- **Evidence gaps.** No Fit 3, Fit 4 Pro, Fit 5 or Fit 5 Pro link-params or `01/33` trace exists in
+  this workspace. The shared Fit 4 protocol is the best-supported reading of the Gadgetbridge
+  source; the first live `diagnose --report` per model must confirm transport, support type, auth
+  path and every quirk before the model is called verified.
 
 ## Scenarios
 
@@ -251,7 +299,8 @@ use huawei_sim::Scenario;
 let (transport, watch) = SimTransport::start(SimConfig::for_scenario(Scenario::Default))?;
 // transport implements huawei_transport::Transport; watch exposes state/violations.
 let discovery = SimDiscovery::new(); // one Fit 4 at AA:BB:CC:DD:EE:FF
-// SimDiscovery::for_model(SimModel::MagicWatch2, Scenario::Default) for the second model
+// SimDiscovery::for_model(SimModel::MagicWatch2, Scenario::Default) for the plaintext model
+// SimDiscovery::for_model(SimModel::WatchFit3, Scenario::Default) for a Fit family variant
 ```
 
 `SimTransport` needs a Tokio runtime, puts the engine on the watch end of a `MemoryLink` and
@@ -266,6 +315,7 @@ end to end:
 ```sh
 cargo run -p huawei-sim --bin huawei-sim-helper -- --scenario default --seed 7
 cargo run -p huawei-sim --bin huawei-sim-helper -- --model magicwatch2
+cargo run -p huawei-sim --bin huawei-sim-helper -- --model fit4pro
 ```
 
 It answers `hello`, `diagnose`, `paired_devices`, `scan`, `services`, `open`, `write` and `close`

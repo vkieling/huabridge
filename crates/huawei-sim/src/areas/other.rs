@@ -668,7 +668,7 @@ impl Responder for OtherResponder {
         let reply = match (request.service, request.command) {
             (0x08, 0x03) => event_alarms(),
             (0x08, 0x04) => self.smart_alarm(request),
-            (0x27, 0x01) => watchface_parameters(),
+            (0x27, 0x01) => watchface_parameters(context.model),
             (0x27, 0x02) => self.installed_watchfaces(),
             (0x27, 0x03) => return Some(vec![self.watchface_operation(request)]),
             (0x27, 0x06) => self.watchface_names(request),
@@ -1217,14 +1217,19 @@ fn event_alarms() -> Message {
 }
 
 /// `27/01`: watchface parameters.
-fn watchface_parameters() -> Message {
+///
+/// The screen size is the model's: the Fit 4 and the MagicWatch 2 keep the historical synthetic
+/// `390 × 450`, while the experimental Fit family reports its published `408 × 480` panel
+/// (`docs/sim.md`, "Fit family").
+fn watchface_parameters(model: crate::SimModel) -> Message {
+    let (width, height) = model.watchface_screen();
     Message::new(
         0x27,
         0x01,
         Tlv::encode(&[
             TlvField::new(0x01, WATCHFACE_MAX_VERSION.as_bytes().to_vec()),
-            TlvField::new(0x02, be16(WATCHFACE_WIDTH)),
-            TlvField::new(0x03, be16(WATCHFACE_HEIGHT)),
+            TlvField::new(0x02, be16(width)),
+            TlvField::new(0x03, be16(height)),
             TlvField::new(0x04, [WATCHFACE_FILE_TYPE]),
             TlvField::new(0x05, [WATCHFACE_SORT]),
             TlvField::new(0x06, WATCHFACE_OTHER_VERSIONS.as_bytes().to_vec()),

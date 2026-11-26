@@ -1970,7 +1970,7 @@ const CONNECTION: ConnectionSnapshot = {
  * The mock starts live, like the app, and the Settings switch flips it for this browser session
  * only: no store is written and reloading the page starts live again.
  */
-/** A screenshot may start in demo mode: `?demo=magicwatch2` (or `watch-fit-4`). */
+/** A screenshot may start in demo mode: `?demo=fit3` (also `watch-fit-4` and `magicwatch2`). */
 function readDemoModel(): string | null {
   if (typeof window === "undefined") return null;
   const fromSearch = new URLSearchParams(window.location.search).get("demo");
@@ -1978,12 +1978,66 @@ function readDemoModel(): string | null {
   const hashQuery = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
   const fromHash = new URLSearchParams(hashQuery).get("demo");
   const value = fromHash ?? fromSearch;
-  return value === "magicwatch2" || value === "watch-fit-4" ? value : null;
+  return value !== null && DEMO_MODEL_NAMES.has(value) ? value : null;
 }
+
+/** Every simulator model name the browser mock can seed. */
+const DEMO_MODEL_NAMES = new Set([
+  "watch-fit-4",
+  "fit3",
+  "fit4pro",
+  "fit5",
+  "fit5pro",
+  "magicwatch2",
+]);
 
 const demoFromUrl = readDemoModel();
 let demoEnabled = demoFromUrl !== null;
 let demoModel = demoFromUrl ?? "watch-fit-4";
+
+/** The Fit family rows the simulator plays, as the real registry rows report them. */
+const FIT_FAMILY_MODELS = {
+  fit3: {
+    id: "huawei-watch-fit-3",
+    displayName: "HUAWEI WATCH FIT 3",
+    productModel: "Watch Fit 3 SIM",
+    firmware: "SIM-1.0.0.3",
+    hardware: "SIM-HW-FIT3",
+    batteryPercent: 88,
+    deviceId: "dev-fit3-01",
+    demoName: "SIM Fit 3 (demo)",
+  },
+  fit4pro: {
+    id: "huawei-watch-fit-4-pro",
+    displayName: "HUAWEI WATCH FIT 4 Pro",
+    productModel: "Watch Fit 4 Pro SIM",
+    firmware: "SIM-1.0.0.4",
+    hardware: "SIM-HW-FIT4P",
+    batteryPercent: 90,
+    deviceId: "dev-fit4pro-01",
+    demoName: "SIM Fit 4 Pro (demo)",
+  },
+  fit5: {
+    id: "huawei-watch-fit-5",
+    displayName: "HUAWEI WATCH FIT 5",
+    productModel: "Watch Fit 5 SIM",
+    firmware: "SIM-1.0.0.5",
+    hardware: "SIM-HW-FIT5",
+    batteryPercent: 86,
+    deviceId: "dev-fit5-01",
+    demoName: "SIM Fit 5 (demo)",
+  },
+  fit5pro: {
+    id: "huawei-watch-fit-5-pro",
+    displayName: "HUAWEI WATCH FIT 5 Pro",
+    productModel: "Watch Fit 5 Pro SIM",
+    firmware: "SIM-1.0.0.6",
+    hardware: "SIM-HW-FIT5P",
+    batteryPercent: 84,
+    deviceId: "dev-fit5pro-01",
+    demoName: "SIM Fit 5 Pro (demo)",
+  },
+} as const;
 
 /** The MagicWatch 2's model facts, as the real registry row reports them. */
 const MAGICWATCH2_MODEL = {
@@ -2000,31 +2054,71 @@ const MAGICWATCH2_MODEL = {
   watchfaceScreen: null,
 } as const;
 
+/** The published Fit family screen, matching the simulator's `27/01` answer. */
+const FIT_FAMILY_SCREEN = { width: 408, height: 480, hwHdCode: "HWHD13" } as const;
+
+function fitFamilyVariant(): (typeof FIT_FAMILY_MODELS)[keyof typeof FIT_FAMILY_MODELS] | null {
+  return demoModel in FIT_FAMILY_MODELS
+    ? FIT_FAMILY_MODELS[demoModel as keyof typeof FIT_FAMILY_MODELS]
+    : null;
+}
+
 /** A demo watch's model facts; the browser mock has no live registry lookup. */
 function demoConnection(): ConnectionSnapshot {
-  if (!demoEnabled || demoModel !== "magicwatch2") return CONNECTION;
+  if (!demoEnabled) return CONNECTION;
+  if (demoModel === "magicwatch2") {
+    return {
+      ...CONNECTION,
+      deviceId: "dev-magicwatch2-01",
+      deviceName: "SIM MagicWatch 2 (demo)",
+      batteryPercent: 71,
+      model: { ...MAGICWATCH2_MODEL },
+    };
+  }
+  const variant = fitFamilyVariant();
+  if (variant === null) return CONNECTION;
   return {
     ...CONNECTION,
-    deviceId: "dev-magicwatch2-01",
-    deviceName: "SIM MagicWatch 2 (demo)",
-    batteryPercent: 71,
-    model: { ...MAGICWATCH2_MODEL },
+    deviceId: variant.deviceId,
+    deviceName: variant.demoName,
+    batteryPercent: variant.batteryPercent,
+    model: {
+      id: variant.id,
+      displayName: variant.displayName,
+      verified: false,
+      transactionsEncrypted: true,
+      uploadRateBytesPerSecond: null,
+      connectionTimeLimitSeconds: null,
+      watchfaceScreen: FIT_FAMILY_SCREEN,
+    },
   };
 }
 
-/** The demo watch's device facts; music and watchfaces are absent from its capability map. */
+/** The demo watch's device facts; the MagicWatch 2 lacks music and watchfaces. */
 function demoDevice(): DeviceInfo {
-  if (!demoEnabled || demoModel !== "magicwatch2") return DEVICE;
+  if (!demoEnabled) return DEVICE;
+  if (demoModel === "magicwatch2") {
+    return {
+      ...DEVICE,
+      deviceId: "dev-magicwatch2-01",
+      productModel: "MagicWatch 2",
+      firmware: "SIM-9.0.0.2",
+      hardware: "SIM-HW-MW2",
+      packageName: "com.huawei.health",
+      batteryPercent: 71,
+      serviceCount: 24,
+      watchfaces: [],
+    };
+  }
+  const variant = fitFamilyVariant();
+  if (variant === null) return DEVICE;
   return {
     ...DEVICE,
-    deviceId: "dev-magicwatch2-01",
-    productModel: "MagicWatch 2",
-    firmware: "SIM-9.0.0.2",
-    hardware: "SIM-HW-MW2",
-    packageName: "com.huawei.health",
-    batteryPercent: 71,
-    serviceCount: 24,
-    watchfaces: [],
+    deviceId: variant.deviceId,
+    productModel: variant.productModel.replace(" SIM", ""),
+    firmware: variant.firmware,
+    hardware: variant.hardware,
+    batteryPercent: variant.batteryPercent,
   };
 }
 

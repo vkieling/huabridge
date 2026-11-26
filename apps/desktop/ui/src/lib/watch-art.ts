@@ -1,20 +1,28 @@
 /**
  * The local, model-keyed artwork catalog for the watch identity block.
  *
- * Only the Watch Fit 4 has a specific illustration. Every other model — including the Fit 4 Pro,
- * which shares the registry coordinator but is a different case — gets the generic watch mark.
- * The catalog is a cosmetic keyed lookup, not a support claim: a generic mark is shown for any
- * model this build has not been verified against, and no artwork is downloaded at runtime.
+ * Every watch in the Fit family has its own simple illustration: the verified Watch Fit 4 and the
+ * experimental Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro. A Fit family id this build has no drawing
+ * for falls back to the family outline, and everything else keeps the generic watch mark. The
+ * catalog is a cosmetic keyed lookup, not a support claim: a drawing never means the model is
+ * verified.
  *
- * The Fit 4 entry is a hand-drawn vector silhouette (see `WatchArt.tsx`), not a product photograph.
- * It is an illustration, intentionally theme-neutral and redistributable with this repository.
+ * The drawings are hand-drawn vector silhouettes (see `WatchArt.tsx`), not product photographs.
+ * They are intentionally theme-neutral and redistributable with this repository.
  */
 
 import { watchDisplayName } from "./identity";
 import type { ConnectionSnapshot } from "../data/types";
 
 /** The artwork keys the sidebar knows. */
-export type WatchModelKey = "watch-fit-4" | "generic";
+export type WatchModelKey =
+  | "watch-fit-3"
+  | "watch-fit-4"
+  | "watch-fit-4-pro"
+  | "watch-fit-5"
+  | "watch-fit-5-pro"
+  | "fit-family"
+  | "generic";
 
 /** One catalog row. */
 export interface WatchArtwork {
@@ -22,22 +30,66 @@ export interface WatchArtwork {
   key: WatchModelKey;
   /** What the drawing depicts. */
   label: string;
-  /** True only for a model-specific drawing; the generic mark is a plain watch outline. */
+  /** True only for a model-specific drawing; the generic marks are plain watch outlines. */
   illustrated: boolean;
 }
 
-/** The local catalog. Adding a row is a deliberate, verified-model decision. */
+/** The local catalog. Adding a model-specific row is a deliberate design decision. */
 export const WATCH_ARTWORK: Record<WatchModelKey, WatchArtwork> = {
+  "watch-fit-3": {
+    key: "watch-fit-3",
+    label: "Illustration of a HUAWEI WATCH FIT 3",
+    illustrated: true,
+  },
   "watch-fit-4": {
     key: "watch-fit-4",
     label: "Illustration of a HUAWEI WATCH FIT 4",
     illustrated: true,
+  },
+  "watch-fit-4-pro": {
+    key: "watch-fit-4-pro",
+    label: "Illustration of a HUAWEI WATCH FIT 4 Pro",
+    illustrated: true,
+  },
+  "watch-fit-5": {
+    key: "watch-fit-5",
+    label: "Illustration of a HUAWEI WATCH FIT 5",
+    illustrated: true,
+  },
+  "watch-fit-5-pro": {
+    key: "watch-fit-5-pro",
+    label: "Illustration of a HUAWEI WATCH FIT 5 Pro",
+    illustrated: true,
+  },
+  "fit-family": {
+    key: "fit-family",
+    label: "Fit family watch outline",
+    illustrated: false,
   },
   generic: {
     key: "generic",
     label: "Generic watch mark",
     illustrated: false,
   },
+};
+
+/**
+ * The model ids the catalog keys directly.
+ *
+ * These are the registry ids the app can receive in `ConnectionSnapshot.model.id`; the demo and
+ * older snapshots also use the shorter `watch-fit-4` spelling.
+ */
+const MODEL_IDS: Record<string, WatchModelKey> = {
+  "huawei-watch-fit-3": "watch-fit-3",
+  "huawei-watch-fit-4": "watch-fit-4",
+  "huawei-watch-fit-4-pro": "watch-fit-4-pro",
+  "huawei-watch-fit-5": "watch-fit-5",
+  "huawei-watch-fit-5-pro": "watch-fit-5-pro",
+  "watch-fit-3": "watch-fit-3",
+  "watch-fit-4": "watch-fit-4",
+  "watch-fit-4-pro": "watch-fit-4-pro",
+  "watch-fit-5": "watch-fit-5",
+  "watch-fit-5-pro": "watch-fit-5-pro",
 };
 
 function normalized(name: string | null | undefined): string {
@@ -48,18 +100,22 @@ function normalized(name: string | null | undefined): string {
  * The catalog key for a recognized model name.
  *
  * A name is matched against the displayed identities this build can receive: the advertised
- * Bluetooth name (`HUAWEI WATCH FIT 4-EXAMPLE`), the registry label (`HUAWEI WATCH FIT 4`), the
- * demo name (`SIM Fit 4 (demo)`) and the documented product model alias (`SYA-B19`). The Fit 4 Pro
- * is excluded on purpose because its case is a different model.
+ * Bluetooth name (`HUAWEI WATCH FIT 3-EXAMPLE`), the registry label (`HUAWEI WATCH FIT 4`), the
+ * demo name (`SIM Fit 4 (demo)`) and the documented product model alias (`SYA-B19`, the Fit 4).
+ * A Fit family name without its own entry keeps the family outline; every other watch keeps the
+ * generic mark.
  */
 export function watchModelKey(...names: Array<string | null | undefined>): WatchModelKey {
   for (const name of names) {
     const value = normalized(name);
     if (!value) continue;
     if (value.includes("sya-b19")) return "watch-fit-4";
-    if (!/watch\s*fit\s*4/.test(value) && !/sim\s*fit\s*4/.test(value)) continue;
-    if (/fit\s*4\s*pro/.test(value)) return "generic";
-    return "watch-fit-4";
+    if (/fit\s*4\s*pro/.test(value)) return "watch-fit-4-pro";
+    if (/fit\s*5\s*pro/.test(value)) return "watch-fit-5-pro";
+    if (/fit\s*3/.test(value)) return "watch-fit-3";
+    if (/fit\s*5/.test(value)) return "watch-fit-5";
+    if (/fit\s*4/.test(value)) return "watch-fit-4";
+    if (/watch\s*fit|sim\s*fit/.test(value)) return "fit-family";
   }
   return "generic";
 }
@@ -69,9 +125,16 @@ export function watchModelKey(...names: Array<string | null | undefined>): Watch
  *
  * The connected model id is the authoritative key; the display-name matching stays as a fallback
  * for older snapshots and mock data that predate the `model` field. A model without an
- * illustration still gets the generic mark, never the Fit 4 drawing.
+ * illustration still gets the family or generic mark, never another model's drawing.
  */
 export function watchArtwork(link: ConnectionSnapshot | null | undefined): WatchArtwork {
-  if (link?.model?.id === "watch-fit-4") return WATCH_ARTWORK["watch-fit-4"];
+  const id = link?.model?.id;
+  if (id) {
+    if (id in MODEL_IDS) return WATCH_ARTWORK[MODEL_IDS[id]];
+    // A Fit family row this build has no drawing for keeps the family outline.
+    if (id.startsWith("huawei-watch-fit-") || id.startsWith("watch-fit-")) {
+      return WATCH_ARTWORK["fit-family"];
+    }
+  }
   return WATCH_ARTWORK[watchModelKey(watchDisplayName(link), link?.model?.displayName)];
 }

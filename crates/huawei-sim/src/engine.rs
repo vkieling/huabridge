@@ -1,6 +1,6 @@
 //! Request/response engine wiring auth peers and area responders. Lane S3.
 //!
-//! One [`SimWatch`] is one virtual Watch Fit 4 on one byte link. It decodes frames at the
+//! One [`SimWatch`] is one virtual watch on one byte link. It decodes frames at the
 //! negotiated slice size, runs the HiChain classic peer for the handshake commands, then opens the
 //! transaction envelope with the peer's session key and dispatches each decrypted request to the
 //! area responders (lane S2a/S2b). Replies are sealed when the request was sealed, and the
@@ -1131,7 +1131,10 @@ impl SimWatch {
             .replay
             .as_ref()
             .map_or(config.now, |replay| replay.until());
-        let mut dataset = SimDataset::generate(config.seed, now);
+        // Each model XORs its own seed offset in, so a Fit family variant has distinct synthetic
+        // values while the exported Fit 4 and MagicWatch 2 datasets stay byte-identical.
+        let mut dataset =
+            SimDataset::generate(config.seed ^ config.model.dataset_seed_offset(), now);
         config.model.apply_to_dataset(&mut dataset);
         config.scenario.apply_to_dataset(&mut dataset);
         if let Some(model) = config.main_device {

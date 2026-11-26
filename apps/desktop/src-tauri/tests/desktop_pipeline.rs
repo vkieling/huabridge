@@ -783,6 +783,29 @@ async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
+    for (model, id) in [
+        (huawei_sim::SimModel::WatchFit3, "huawei-watch-fit-3"),
+        (huawei_sim::SimModel::WatchFit5, "huawei-watch-fit-5"),
+        (huawei_sim::SimModel::WatchFit5Pro, "huawei-watch-fit-5-pro"),
+    ] {
+        let workspace = DemoWorkspace::open(model).expect("Fit family demo workspace");
+        assert_eq!(workspace.model(), model);
+        let setup = SessionSetup::demo(&workspace).expect("demo setup");
+        assert_eq!(setup.profile.id, id, "{model:?}");
+        assert!(!setup.profile.verified, "{model:?} is experimental");
+        assert!(setup.profile.transactions_encrypted, "{model:?}");
+
+        let mut opener = WatchOpener::new(setup);
+        let mut session = opener.open(Area::Device).await.expect("device session");
+        assert!(session.channel().transactions_encrypted(), "{model:?}");
+        assert_eq!(session.support_type(), 4, "{model:?}");
+        assert_eq!(session.authentication_mode(), 4, "{model:?}");
+        session.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_desktop_manage_session_deletes_a_playlist_from_the_simulator() {
     // The desktop's `delete_music` opens one session through `WatchOpener::open_manage`; this walks
     // the same opener in demo mode and proves the `Intent::MusicManage` session reaches the watch.

@@ -374,7 +374,8 @@ async fn set_demo_mode(
     let model = match model.as_deref() {
         Some(name) => huawei_sim::SimModel::from_name(name).ok_or_else(|| {
             CommandError::Demo(format!(
-                "unknown simulator model {name}; use watch-fit-4 or magicwatch2"
+                "unknown simulator model {name}; use watch-fit-4, fit3, fit4pro, fit5, fit5pro or \
+                 magicwatch2"
             ))
         })?,
         None => huawei_sim::SimModel::WatchFit4,

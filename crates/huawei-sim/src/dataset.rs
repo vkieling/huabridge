@@ -97,6 +97,78 @@ pub const MAGICWATCH2_SERIAL_NUMBER: &str = "SIM0000000002";
 /// Battery percentage the virtual MagicWatch 2 reports.
 pub const MAGICWATCH2_BATTERY_PERCENT: u8 = 71;
 
+/// Fake Bluetooth name of the virtual Watch Fit 3.
+///
+/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_3_NAME` prefix
+/// (`huawei watch fit 3-`, case-insensitive) with an obviously fake suffix.
+pub const FIT3_DEVICE_NAME: &str = "HUAWEI WATCH FIT 3-XX31";
+/// Fake `01/07` name of the virtual Watch Fit 3.
+pub const FIT3_SIM_DEVICE_NAME: &str = "SIM Fit 3";
+/// Fake Watch Fit 3 product model.
+pub const FIT3_PRODUCT_MODEL: &str = "Watch Fit 3 SIM";
+/// Fake Watch Fit 3 hardware revision.
+pub const FIT3_HARDWARE_VERSION: &str = "SIM-HW-FIT3";
+/// Fake Watch Fit 3 firmware version.
+pub const FIT3_FIRMWARE_VERSION: &str = "SIM-1.0.0.3";
+/// Fake Watch Fit 3 serial number (`SIM` prefix plus ten digits).
+pub const FIT3_SERIAL_NUMBER: &str = "SIM0000000003";
+/// Battery percentage the virtual Watch Fit 3 reports.
+pub const FIT3_BATTERY_PERCENT: u8 = 88;
+
+/// Fake Bluetooth name of the virtual Watch Fit 4 Pro.
+///
+/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_4_PRO_NAME` prefix
+/// (`huawei watch fit 4 pro-`, case-insensitive) with an obviously fake suffix.
+pub const FIT4PRO_DEVICE_NAME: &str = "HUAWEI WATCH FIT 4 Pro-XX41";
+/// Fake `01/07` name of the virtual Watch Fit 4 Pro.
+pub const FIT4PRO_SIM_DEVICE_NAME: &str = "SIM Fit 4 Pro";
+/// Fake Watch Fit 4 Pro product model.
+pub const FIT4PRO_PRODUCT_MODEL: &str = "Watch Fit 4 Pro SIM";
+/// Fake Watch Fit 4 Pro hardware revision.
+pub const FIT4PRO_HARDWARE_VERSION: &str = "SIM-HW-FIT4P";
+/// Fake Watch Fit 4 Pro firmware version.
+pub const FIT4PRO_FIRMWARE_VERSION: &str = "SIM-1.0.0.4";
+/// Fake Watch Fit 4 Pro serial number (`SIM` prefix plus ten digits).
+pub const FIT4PRO_SERIAL_NUMBER: &str = "SIM0000000004";
+/// Battery percentage the virtual Watch Fit 4 Pro reports.
+pub const FIT4PRO_BATTERY_PERCENT: u8 = 90;
+
+/// Fake Bluetooth name of the virtual Watch Fit 5.
+///
+/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_5_NAME` prefix
+/// (`huawei watch fit 5-`, case-insensitive) with an obviously fake suffix.
+pub const FIT5_DEVICE_NAME: &str = "HUAWEI WATCH FIT 5-XX51";
+/// Fake `01/07` name of the virtual Watch Fit 5.
+pub const FIT5_SIM_DEVICE_NAME: &str = "SIM Fit 5";
+/// Fake Watch Fit 5 product model.
+pub const FIT5_PRODUCT_MODEL: &str = "Watch Fit 5 SIM";
+/// Fake Watch Fit 5 hardware revision.
+pub const FIT5_HARDWARE_VERSION: &str = "SIM-HW-FIT5";
+/// Fake Watch Fit 5 firmware version.
+pub const FIT5_FIRMWARE_VERSION: &str = "SIM-1.0.0.5";
+/// Fake Watch Fit 5 serial number (`SIM` prefix plus ten digits).
+pub const FIT5_SERIAL_NUMBER: &str = "SIM0000000005";
+/// Battery percentage the virtual Watch Fit 5 reports.
+pub const FIT5_BATTERY_PERCENT: u8 = 86;
+
+/// Fake Bluetooth name of the virtual Watch Fit 5 Pro.
+///
+/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_5_PRO_NAME` prefix
+/// (`huawei watch fit 5 pro-`, case-insensitive) with an obviously fake suffix.
+pub const FIT5PRO_DEVICE_NAME: &str = "HUAWEI WATCH FIT 5 Pro-XX52";
+/// Fake `01/07` name of the virtual Watch Fit 5 Pro.
+pub const FIT5PRO_SIM_DEVICE_NAME: &str = "SIM Fit 5 Pro";
+/// Fake Watch Fit 5 Pro product model.
+pub const FIT5PRO_PRODUCT_MODEL: &str = "Watch Fit 5 Pro SIM";
+/// Fake Watch Fit 5 Pro hardware revision.
+pub const FIT5PRO_HARDWARE_VERSION: &str = "SIM-HW-FIT5P";
+/// Fake Watch Fit 5 Pro firmware version.
+pub const FIT5PRO_FIRMWARE_VERSION: &str = "SIM-1.0.0.6";
+/// Fake Watch Fit 5 Pro serial number (`SIM` prefix plus ten digits).
+pub const FIT5PRO_SERIAL_NUMBER: &str = "SIM0000000006";
+/// Battery percentage the virtual Watch Fit 5 Pro reports.
+pub const FIT5PRO_BATTERY_PERCENT: u8 = 84;
+
 /// `maxMET` of the 21.3 km run: `969101 × 3.5 ÷ 65536 = 51.76 ml/kg/min` (`docs/data/fit4-observed.md`).
 pub const LONG_RUN_MAX_MET: u32 = 969_101;
 
