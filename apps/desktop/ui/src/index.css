@@ -856,6 +856,13 @@ button {
   flex: none;
 }
 
+/* A shell-level notice sits under the page header and above the screen's first block. Its margins
+   collapse with the header's bottom margin and the next block's top margin, so the page keeps one
+   section rhythm instead of the notice opening a gap of its own. */
+.page-notice {
+  margin: var(--space-section) 0;
+}
+
 .freshness {
   display: flex;
   align-items: center;

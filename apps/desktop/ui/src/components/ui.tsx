@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { IconAlert, IconRefresh } from "./icons";
+import { usePageNotice } from "./page-notice";
 
 export function PageHeader({
   title,
@@ -22,19 +23,23 @@ export function PageHeader({
   actions?: ReactNode;
   freshness?: ReactNode;
 }) {
+  const notice = usePageNotice();
   return (
-    <header className="page-header">
-      <div>
-        <h1 className="page-title">{title}</h1>
-        {subtitle ? <div className="page-sub">{subtitle}</div> : null}
-      </div>
-      {actions || freshness ? (
-        <div className="page-actions">
-          {freshness ? <div className="freshness">{freshness}</div> : null}
-          {actions}
+    <>
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">{title}</h1>
+          {subtitle ? <div className="page-sub">{subtitle}</div> : null}
         </div>
-      ) : null}
-    </header>
+        {actions || freshness ? (
+          <div className="page-actions">
+            {freshness ? <div className="freshness">{freshness}</div> : null}
+            {actions}
+          </div>
+        ) : null}
+      </header>
+      {notice}
+    </>
   );
 }
 
