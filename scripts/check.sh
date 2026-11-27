@@ -2,7 +2,7 @@
 # Every offline gate in one command. Never touches a watch.
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 # Homebrew's rustup is not on the default PATH.
@@ -14,6 +14,9 @@ fi
 step() {
     printf '==> %s\n' "$1"
 }
+
+step "ShellCheck and actionlint"
+scripts/lint-scripts.sh
 
 step "cargo fmt --all --check"
 cargo fmt --all --check

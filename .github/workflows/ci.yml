@@ -18,6 +18,8 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version: "22"
+      - name: Install shell and workflow linters
+        run: brew install shellcheck actionlint
       - name: Run every offline gate
         run: scripts/check.sh
 
@@ -32,7 +34,7 @@ jobs:
           components: clippy,rustfmt
       - name: Formatting
         run: cargo fmt --all --check
-      - name: Clippy (desktop shell excluded: it is macOS-only for now)
+      - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
         run: cargo clippy --workspace --exclude huawei-desktop --all-targets -- -D warnings
-      - name: Tests (desktop shell excluded: it is macOS-only for now)
+      - name: "Tests (desktop shell excluded: it is macOS-only for now)"
         run: cargo test --workspace --exclude huawei-desktop
