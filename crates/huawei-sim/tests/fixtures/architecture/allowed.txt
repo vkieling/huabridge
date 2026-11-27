@@ -1,0 +1,6 @@
+// use huawei_proto::auth::State;
+//! huawei_proto::{auth, codec} must stay out of the simulator.
+use huawei_proto::{crc, frame, message, tlv};
+use huawei_proto::crypto::primitives::{self, METHOD_AES_CBC};
+use huawei_proto::crypto::random::SecureRandom;
+use huawei_proto::Message;
