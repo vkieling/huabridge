@@ -42,6 +42,17 @@ HUAWEI_DESKTOP_DEMO=1 "target/release/bundle/macos/Huawei Watch.app/Contents/Mac
 The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the link detail
 (`Demo mode · in-process simulator`).
 
+## External drag and drop
+
+The main window sets `dragDropEnabled: false`. That turns off Tauri's native file-drop handler so
+the webview receives ordinary HTML5 `dragenter`/`dragover`/`drop` events, which is the only route
+by which a public link dragged from Safari, Chrome or another browser reaches the Music screen.
+Tauri's native `DragDropEvent` carries file paths only and swallows browser URL pasteboards on
+macOS. The file picker (`<input type="file">`) is unaffected, and dropped audio files arrive as
+HTML5 `File` objects instead of sandbox-scoped paths. See
+[`docs/desktop-drag-drop.md`](../../../docs/desktop-drag-drop.md) for the evidence, the UI data
+contract and the manual packaged-app smoke test.
+
 ## Real watch
 
 On macOS, run `./scripts/relaunch-desktop.sh` from the repository root to build the current
