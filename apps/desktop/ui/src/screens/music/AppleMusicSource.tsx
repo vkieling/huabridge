@@ -43,6 +43,7 @@ import {
 } from "./appleMusic/logic";
 import ResolveStatus from "./appleMusic/ResolveStatus";
 import TrackSection from "./appleMusic/TrackSection";
+import { useDroppedLink } from "./link-drop";
 import type { MusicSourceProps } from "./sources";
 import { SourcePanelTitle } from "./sources";
 import DownloadStatus from "./youtube/DownloadStatus";
@@ -52,7 +53,13 @@ import ToolStatusCard from "./youtube/ToolStatusCard";
 const DEMO_APPLE_MUSIC_URL =
   "https://music.apple.com/us/playlist/example-apple-music-playlist/pl.demoAppleMusic0000000000000001";
 
-export default function AppleMusicSource({ library, unsupported, note }: MusicSourceProps) {
+export default function AppleMusicSource({
+  library,
+  unsupported,
+  note,
+  droppedLink,
+  onDroppedLinkResult,
+}: MusicSourceProps) {
   const queryClient = useQueryClient();
   const [search] = useSearchParams();
 
@@ -84,10 +91,23 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
   const [cancelling, setCancelling] = useState(false);
   const [downloadResult, setDownloadResult] = useState<AppleMusicDownloadResult | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const urlInput = useRef<HTMLInputElement>(null);
 
   const status = tools.data;
   const toolsReady =
     status !== undefined && status.ytDlp.found && status.ffmpeg.found;
+
+  useDroppedLink({
+    intent: droppedLink,
+    tab: "apple-music",
+    disabled: resolving || downloadRunning,
+    apply: (url) => {
+      setUrl(url);
+      setUrlError(null);
+    },
+    field: urlInput,
+    onOutcome: onDroppedLinkResult,
+  });
 
   // Browser screenshot states; inert in the Tauri build.
   const screenshot = usingMockSource ? search.get("apple") : null;
@@ -365,6 +385,7 @@ export default function AppleMusicSource({ library, unsupported, note }: MusicSo
                 id="apple-music-url"
                 type="url"
                 className="input"
+                ref={urlInput}
                 placeholder="https://music.apple.com/us/playlist/…"
                 value={url}
                 spellCheck={false}

@@ -23,6 +23,7 @@ import type {
   SyncRun,
 } from "../data/types";
 import { dataScope } from "../lib/data-scope";
+import { installDropNavigationGuard } from "../lib/drop-navigation";
 import { keys } from "../lib/keys";
 import { modelSupport } from "../lib/model-support";
 import { setMusicUploadRate } from "../lib/music-sources";
@@ -308,6 +309,10 @@ export default function AppShell() {
       sheet.scrollTop = 0;
     }
   }, [location.pathname, location.search, location.hash]);
+
+  // WKWebView's default for a dropped URL or file is navigation. Keep the app on its route; the
+  // Music screen's own drop zone still receives the event because this listener never stops it.
+  useEffect(() => installDropNavigationGuard(window), []);
 
   useEffect(
     () =>

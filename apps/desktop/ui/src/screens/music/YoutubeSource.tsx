@@ -23,6 +23,7 @@ import type {
   YoutubePlaylistItem,
 } from "../../data/types";
 import { keys } from "../../lib/keys";
+import { useDroppedLink } from "./link-drop";
 import type { MusicSourceProps } from "./sources";
 import { SourcePanelTitle } from "./sources";
 import DownloadStatus from "./youtube/DownloadStatus";
@@ -46,6 +47,8 @@ export default function YoutubeSource({
   library,
   unsupported,
   note,
+  droppedLink,
+  onDroppedLinkResult,
 }: MusicSourceProps) {
   const queryClient = useQueryClient();
   const [search] = useSearchParams();
@@ -78,10 +81,23 @@ export default function YoutubeSource({
   const [cancelling, setCancelling] = useState(false);
   const [downloadResult, setDownloadResult] = useState<YoutubeDownloadResult | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const urlInput = useRef<HTMLInputElement>(null);
 
   const status = tools.data;
   const toolsReady =
     status !== undefined && status.ytDlp.found && status.ffmpeg.found;
+
+  useDroppedLink({
+    intent: droppedLink,
+    tab: "youtube",
+    disabled: resolving || downloadRunning,
+    apply: (url) => {
+      setUrl(url);
+      setUrlError(null);
+    },
+    field: urlInput,
+    onOutcome: onDroppedLinkResult,
+  });
 
   // The browser screenshot states load the demo playlist and optionally select or download once.
   // They are inert in the Tauri build (`usingMockSource` is false there).
@@ -350,6 +366,7 @@ export default function YoutubeSource({
           error={urlError}
           disabled={readDisabled}
           disabledReason={readDisabledReason}
+          inputRef={urlInput}
         />
 
         {playlist !== null && !downloadRunning ? (

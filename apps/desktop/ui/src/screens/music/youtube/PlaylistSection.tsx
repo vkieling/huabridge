@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useRef } from "react";
+import type { RefObject } from "react";
 
 import { Pill } from "../../../components/ui";
 import { formatBytes, formatDuration, formatInt } from "../../../data/format";
@@ -63,6 +64,7 @@ export function PlaylistForm({
   error,
   disabled,
   disabledReason,
+  inputRef,
 }: {
   url: string;
   onUrlChange: (url: string) => void;
@@ -71,6 +73,7 @@ export function PlaylistForm({
   error: string | null;
   disabled: boolean;
   disabledReason: string | null;
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   return (
     <form
@@ -90,6 +93,7 @@ export function PlaylistForm({
             className="input"
             type="url"
             name="youtube-playlist-url"
+            ref={inputRef}
             value={url}
             onChange={(event) => onUrlChange(event.target.value)}
             placeholder="https://www.youtube.com/watch?v=… or /playlist?list=…"

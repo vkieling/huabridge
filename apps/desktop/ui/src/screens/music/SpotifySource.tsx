@@ -36,6 +36,7 @@ import type {
 } from "../../data/types";
 import { keys } from "../../lib/keys";
 import DownloadStatus from "./youtube/DownloadStatus";
+import { useDroppedLink } from "./link-drop";
 import type { MusicSourceProps } from "./sources";
 import { SourcePanelTitle } from "./sources";
 import {
@@ -54,7 +55,13 @@ import SpotifyToolStatusCard from "./spotify/ToolStatusCard";
 /** The mock's fixed public link, used only by the browser screenshot states. */
 const DEMO_SPOTIFY_URL = "https://open.spotify.com/playlist/demoSpotifyPlaylist001";
 
-export default function SpotifySource({ library, unsupported, note }: MusicSourceProps) {
+export default function SpotifySource({
+  library,
+  unsupported,
+  note,
+  droppedLink,
+  onDroppedLinkResult,
+}: MusicSourceProps) {
   const queryClient = useQueryClient();
   const [search] = useSearchParams();
 
@@ -88,6 +95,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
   const [cancelling, setCancelling] = useState(false);
   const [downloadResult, setDownloadResult] = useState<SpotifyDownloadResult | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const urlInput = useRef<HTMLInputElement>(null);
 
   const status = tools.data;
   const toolsReady =
@@ -95,6 +103,19 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
     status.spotdl.found &&
     status.ytDlp.found &&
     status.ffmpeg.found;
+
+  useDroppedLink({
+    intent: droppedLink,
+    tab: "spotify",
+    disabled: resolving || downloadRunning,
+    apply: (url) => {
+      setUrl(url);
+      setUrlError(null);
+      setResolveCancelled(false);
+    },
+    field: urlInput,
+    onOutcome: onDroppedLinkResult,
+  });
 
   // Browser screenshot states; inert in the Tauri build.
   const screenshot = usingMockSource ? search.get("spotify") : null;
@@ -389,6 +410,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
                 id="spotify-url"
                 type="url"
                 className="input"
+                ref={urlInput}
                 placeholder="https://open.spotify.com/playlist/…"
                 value={url}
                 spellCheck={false}

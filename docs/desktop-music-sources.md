@@ -35,6 +35,23 @@ Every panel element stays in the DOM so each tab's `aria-controls` target exists
 mounts on first visit and stays mounted but hidden, so a chosen file or a resolved playlist survives
 a tab switch without starting another tab's queries on first open.
 
+### Dropping a link
+
+`MusicLinkDrop` wraps the Music route only. A drag shows one neutral hint. A drop reads exactly one
+URI from `text/uri-list` (comment lines ignored) or one whitespace-free `text/plain` value; it never
+parses HTML, never imports files, and refuses more than one link. The existing provider validators
+route the URL to YouTube & Music, Spotify or Apple Music, switch to that tab with `replace: true`
+(other query parameters and every panel's draft stay put), clear that field's stale validation,
+retain any already loaded result, and prefill and focus the field. Nothing is requested until the
+user chooses **Load**.
+
+A drop is consumed once. If that panel is already reading or downloading, the drop is refused and
+never replayed, so an old async result cannot appear beside a new URL. Portaled dialogs sit outside
+the wrapper's DOM, so a drop on an overlay is refused instead of bypassing the dialog. A window-level
+guard in the shell prevents WKWebView's default navigation for an unhandled external drop without
+stopping propagation; text dropped into an ordinary editable field is left native. Every other
+screen quietly ignores the drop and keeps its route.
+
 ### The automatic On watch read
 
 Each visit to **On watch** arms exactly one automatic music read. It runs through the shell's
@@ -120,6 +137,9 @@ build.
 | Path | Role |
 |---|---|
 | `screens/Music.tsx` | Route entry: queries, read-state computation, header, notices, tabs, upload wrappers, status line |
+| `screens/music/MusicLinkDrop.tsx` | Drop-anywhere surface: hint, feedback, tab routing and dialog-portal refusal |
+| `screens/music/link-drop.ts` | Pure DataTransfer parser plus the once-per-drop panel consumer and deferred focus |
+| `lib/drop-navigation.ts` | Shell-level `dragover`/`drop` default guard; leaves editable text drops native |
 | `screens/music/auto-read.ts` | The 15-minute/upload-marker rule and the one-read-per-visit hook |
 | `screens/music/MusicLibrary.tsx` | On watch: Storage and formats, Playlists, Tracks, every empty/stale state, row selection and the delete flow; exports `formatSpace` |
 | `screens/music/MusicDeleteDialog.tsx` | The delete confirmation: what will be removed, the undo warning and the destructive action |

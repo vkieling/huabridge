@@ -22,6 +22,7 @@ import type {
   YoutubeSource,
 } from "../../data/types";
 import type { TransferJob } from "../../lib/transfer-queue";
+import type { DroppedLinkOutcome, DroppedMusicLink } from "./link-drop";
 import { MusicTabIcon } from "./MusicTabIcon";
 import type { MusicTab } from "./tab-state";
 
@@ -71,6 +72,10 @@ export interface MusicSourceProps {
   uploadLibraryTrack: UploadLibraryTrackFn;
   /** Adds jobs to the shared queue. Nothing runs until the source has confirmation. */
   enqueue: (jobs: TransferJob[]) => void;
+  /** A link dropped anywhere on the Music screen, for the tab it names. */
+  droppedLink?: DroppedMusicLink | null;
+  /** Reports whether this panel applied a dropped link or was busy reading/downloading. */
+  onDroppedLinkResult?: (outcome: DroppedLinkOutcome) => void;
 }
 
 export interface MusicSource {

@@ -46,6 +46,7 @@ import type { TransferJob } from "../lib/transfer-queue";
 import { shouldAutoReadMusic, useMusicAutoRead } from "./music/auto-read";
 import FilesSource from "./music/FilesSource";
 import { createLibraryUpload } from "./music/library-upload";
+import MusicLinkDrop, { useMusicLinkDrop } from "./music/MusicLinkDrop";
 import MusicLibrary, { formatSpace } from "./music/MusicLibrary";
 import PocketCastsSource from "./music/PocketCastsSource";
 import { findMusicSource } from "./music/sources";
@@ -78,7 +79,16 @@ function finishedAt(): number {
 }
 
 export default function Music() {
+  return (
+    <MusicLinkDrop>
+      <MusicScreen />
+    </MusicLinkDrop>
+  );
+}
+
+function MusicScreen() {
   const [search, setSearch] = useSearchParams();
+  const { intent, report } = useMusicLinkDrop();
   const tab = musicTabFromSearch(search);
   const queryClient = useQueryClient();
   const { openSync, syncBusy, startupBusy, uploadBusy, manageBusy } = useAppActions();
@@ -314,6 +324,8 @@ export default function Music() {
     uploadProviderEpisode,
     uploadLibraryTrack,
     enqueue: enqueueUploads,
+    droppedLink: intent,
+    onDroppedLinkResult: report,
   };
 
   const activeUploads = queue.items.filter(

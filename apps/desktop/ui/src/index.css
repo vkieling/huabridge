@@ -1628,6 +1628,34 @@ a.kpi:hover {
   color: var(--muted);
 }
 
+/* The Music screen's drag affordance and refusal message sit above the page, not in its flow, so
+   they are visible wherever the user has scrolled. Both stay inside the Music route and use the
+   neutral surface tones; no provider hue or full-screen tint. */
+.music-drop-hint,
+.music-drop-banner {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+}
+
+.music-drop-hint {
+  padding: 9px 13px;
+  border: 1px dashed var(--control);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.music-drop-banner {
+  pointer-events: auto;
+}
+
 .music-tabs {
   overflow-x: auto;
   scrollbar-width: none;
