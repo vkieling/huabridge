@@ -287,7 +287,7 @@ endpoints and accepts their two field spellings. The module is
 | `POST https://api.pocketcasts.com/user/login` with `{email, password, scope: "webplayer"}` | `token` (only field read) | `madisonrickert/pocketcasts-api` (`src/client.ts`, `src/types.ts`), `essoen/PocketCasts-mcp` (`src/api-client.ts`) |
 | `POST https://api.pocketcasts.com/user/podcast/list` with `{v: 1}` | `podcasts[]`: `uuid`, `title`, `author` | `essoen/PocketCasts-mcp`, `music-assistant/server` (`pocketcasts/api_client.py`) |
 | `POST https://api.pocketcasts.com/user/new_releases` | `episodes[]`: `uuid`, `title`, `url`, `podcastUuid`/`podcast_uuid`, `podcastTitle`/`podcast_title`, `duration`, `fileType`/`file_type`, `fileSize`/`file_size`, `published`/`published_at` | `madisonrickert/pocketcasts-api` (accepts both spellings), `music-assistant/server` |
-| `POST https://api.pocketcasts.com/up_next/list` | `episodes` as an array **or** a uuid-keyed object | `music-assistant/server` (`get_up_next_episodes`) |
+| `POST https://api.pocketcasts.com/up_next/list` | `episodes` as an array **or** a uuid-keyed object; each entry's `podcast` is a show UUID string, alongside `uuid`, `title`, `url`, `published` | `music-assistant/server` (`get_up_next_episodes`, `_get_special_folder_episodes`), `Automattic/pocket-casts-android` (`UpNextSyncResponse.Episode`) |
 | `GET https://podcast-api.pocketcasts.com/podcast/full/<uuid>` (no token) | `podcast.title` and `podcast.episodes[]` in snake_case (`file_type`, `file_size`, `published`, `url`, `duration`) | `music-assistant/server` (`get_podcast`, `get_podcast_episodes`) |
 
 Authenticated requests send `Authorization: Bearer <token>` and `Content-Type: application/json`.
@@ -295,9 +295,14 @@ The publisher enclosure is `url`; it is a normal public HTTP(S) file and redirec
 
 Parsing is deliberately tolerant: the camelCase and snake_case episode keys are both accepted, an
 Up Next object is normalised to a list, a missing size/duration/date becomes `None`, and an episode
-without a `uuid` is skipped rather than failing the whole listing. A podcast id is filtered to
-`[A-Za-z0-9-]` before it is put in the cache path. Every field the reader depends on is listed
-above; a response that disagrees with this table is an API change, not a parser bug to paper over.
+without a `uuid` is skipped rather than failing the whole listing. New releases reports the show as
+`podcastUuid`/`podcast_uuid` (or a nested `podcast` object); Up Next uses a bare `podcast` string
+holding the same UUID. That string is accepted only when it is a canonical UUID, so a title, slug or
+URL in that slot cannot become artwork or an archive id. A row with no usable show UUID keeps
+`imageUrl: null` and the tab-icon fallback; no best-effort per-row lookup is made. A podcast id is
+filtered to `[A-Za-z0-9-]` before it is put in the cache path. Every field the reader depends on is
+listed above; a response that disagrees with this table is an API change, not a parser bug to paper
+over.
 
 The format comes from `fileType`/`file_type` (`audio/mpeg` → `mp3`, `audio/mp4`/`x-m4a` → `m4a`,
 `audio/aac` → `aac`, `audio/wav` → `wav`, `audio/flac` → `flac`, `audio/ogg` → `ogg`,

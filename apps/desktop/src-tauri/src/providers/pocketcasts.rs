@@ -8,7 +8,7 @@
 //! | `POST /user/login {email,password,scope:"webplayer"}` → `token`, `uuid` | `madisonrickert/pocketcasts-api` (`src/client.ts`, `src/types.ts`), `essoen/PocketCasts-mcp` (`src/api-client.ts`) |
 //! | `POST /user/podcast/list {v:1}` → `podcasts[]` (`uuid`, `title`, `author`) | `essoen/PocketCasts-mcp`, `music-assistant/server` (`pocketcasts/api_client.py`) |
 //! | `POST /user/new_releases` → `episodes[]` | `madisonrickert/pocketcasts-api`, `music-assistant/server` |
-//! | `POST /up_next/list` → `episodes` (array or uuid-keyed map) | `music-assistant/server` (`get_up_next_episodes`) |
+//! | `POST /up_next/list` → `episodes` (array or uuid-keyed map); each entry's `podcast` is a UUID string | `music-assistant/server` (`get_up_next_episodes`), `Automattic/pocket-casts-android` (`UpNextSyncResponse.Episode`) |
 //! | `GET podcast-api.pocketcasts.com/podcast/full/<uuid>` → `podcast.episodes[]` (snake_case) | `music-assistant/server` (`get_podcast`, `get_podcast_episodes`) |
 //! | `POST /user/playlist/list` (JSON) → `playlists[]` | `Automattic/pocket-casts-android` (`SyncService.kt`, `FilterListResponse`) |
 //! | `POST /user/playlist/list` (protobuf) → `playlists[]` with `episodes[]` | `Automattic/pocket-casts-android` (`SyncService.kt`, `sync_api.proto` `UserPlaylistListResponse`, `PlaylistSyncResponse`) |
@@ -22,7 +22,9 @@
 //!
 //! Episode parsing accepts both the camelCase shape (`fileType`, `podcastUuid`) used by the user
 //! endpoints and the snake_case shape (`file_type`, `podcast_uuid`) used by the podcast cache, and
-//! tolerates missing optional fields. The enclosure URL is the publisher's own file.
+//! tolerates missing optional fields. Up Next's bare `podcast` field is a podcast UUID string, not
+//! a title; it is used only when it validates as a UUID. The enclosure URL is the publisher's own
+//! file.
 //!
 //! Privacy: neither a token, an e-mail, a password nor a publisher URL is logged or included in an
 //! error string. The opt-in `HUAWEI_FIT_TRACE=1` line names only the endpoint path, the HTTP status,
@@ -643,13 +645,36 @@ pub fn episode_item(value: &Value, show_title: Option<&str>) -> Option<ProviderI
     })
 }
 
-/// The podcast a raw episode belongs to, in either endpoint's shape.
+/// The podcast a raw episode belongs to, in every endpoint's shape.
+///
+/// New releases names the show in `podcastUuid`/`podcast_uuid`, and some responses nest a
+/// `podcast` object. Up Next instead puts a bare `podcast` string on each queue entry: the episode
+/// sync shape in `Automattic/pocket-casts-android` (`UpNextSyncResponse.Episode`) and Music
+/// Assistant's `_get_special_folder_episodes` both read that field. The string is accepted only
+/// when it is a canonical UUID, so a slug, title or URL in that slot can never become artwork or
+/// an archive id. A row without a usable show id keeps `image_url: None` and the tab-icon fallback.
 fn episode_podcast_uuid(value: &Value) -> Option<String> {
-    text(value, &["podcastUuid", "podcast_uuid"]).or_else(|| {
+    // Prefer any named field that is a real UUID; a malformed first alias must not hide a valid
+    // later one. With no valid UUID, keep the first named value for the archive id, exactly as
+    // before, but never adopt the bare queue string unless it validated.
+    let named = [
+        text(value, &["podcastUuid"]),
+        text(value, &["podcast_uuid"]),
         value
             .get("podcast")
-            .and_then(|podcast| text(podcast, &["uuid"]))
-    })
+            .and_then(|podcast| text(podcast, &["uuid"])),
+    ];
+    let mut fallback = None;
+    for candidate in named.into_iter().flatten() {
+        if is_podcast_uuid(&candidate) {
+            return Some(candidate);
+        }
+        fallback.get_or_insert(candidate);
+    }
+    if let Some(queue_uuid) = text(value, &["podcast"]).filter(|uuid| is_podcast_uuid(uuid)) {
+        return Some(queue_uuid);
+    }
+    fallback
 }
 
 /// The public cover-art URL for a validated Pocket Casts podcast UUID.
@@ -1565,7 +1590,7 @@ mod tests {
     }
 
     #[test]
-    fn an_episode_uses_its_podcast_uuid_in_either_shape() {
+    fn an_episode_uses_its_podcast_uuid_in_every_shape() {
         let show = "11111111-1111-4111-8111-111111111111";
         let expected = artwork_url(Some(show));
         for value in [
@@ -1584,9 +1609,18 @@ mod tests {
                 "title": "Nested",
                 "podcast": { "uuid": show },
             }),
+            serde_json::json!({
+                "uuid": "ep-1",
+                "title": "Up Next queue",
+                "podcast": show,
+            }),
         ] {
             let item = episode_item(&value, None).expect("item");
-            assert_eq!(item.image_url, expected);
+            assert_eq!(
+                item.image_url, expected,
+                "the show cover must not depend on the endpoint's spelling: {value}"
+            );
+            assert_eq!(item.podcast_id.as_deref(), Some(show));
         }
 
         let invalid = serde_json::json!({
@@ -1598,17 +1632,158 @@ mod tests {
     }
 
     #[test]
-    fn the_up_next_map_shape_uses_its_keys_as_ids() {
+    fn a_queue_podcast_field_must_be_a_uuid_but_a_valid_alias_still_wins() {
+        let show = "11111111-1111-4111-8111-111111111111";
+        for podcast in [
+            serde_json::json!("Example Show"),
+            serde_json::json!("11111111-1111-4111-8111-11111111111"),
+            serde_json::json!("https://evil.example/cover.jpg"),
+            serde_json::json!("../../11111111-1111-4111-8111-111111111111"),
+            serde_json::json!(null),
+        ] {
+            let value = serde_json::json!({
+                "uuid": "ep-1",
+                "title": "Unproven show id",
+                "podcast": podcast,
+            });
+            let item = episode_item(&value, None).expect("item");
+            assert_eq!(item.image_url, None, "refused artwork for {value}");
+            assert_eq!(item.podcast_id, None, "refused archive id for {value}");
+        }
+
+        let fallback = serde_json::json!({
+            "uuid": "ep-1",
+            "title": "Valid alias",
+            "podcast": "not-a-uuid",
+            "podcastUuid": show,
+        });
+        let item = episode_item(&fallback, None).expect("item");
+        assert_eq!(item.image_url, artwork_url(Some(show)));
+        assert_eq!(item.podcast_id.as_deref(), Some(show));
+
+        let later_alias = serde_json::json!({
+            "uuid": "ep-1",
+            "title": "Later valid alias",
+            "podcastUuid": "not-a-uuid",
+            "podcast_uuid": show,
+        });
+        let item = episode_item(&later_alias, None).expect("item");
+        assert_eq!(item.image_url, artwork_url(Some(show)));
+        assert_eq!(item.podcast_id.as_deref(), Some(show));
+
+        let nested = serde_json::json!({
+            "uuid": "ep-1",
+            "title": "Nested object",
+            "podcast": { "uuid": show, "title": "Example Show" },
+        });
+        let item = episode_item(&nested, None).expect("item");
+        assert_eq!(item.image_url, artwork_url(Some(show)));
+        assert_eq!(item.podcast_id.as_deref(), Some(show));
+    }
+
+    #[test]
+    fn the_up_next_queue_shape_matches_new_releases_cover_and_keeps_queue_order() {
+        let show = "11111111-1111-4111-8111-111111111111";
+        let episode = |uuid: &str, title: &str, extra: Value| {
+            let mut value = serde_json::json!({
+                "uuid": uuid,
+                "title": title,
+                "url": format!("https://publisher.example/{uuid}.mp3"),
+            });
+            if let Value::Object(fields) = extra {
+                for (key, field) in fields {
+                    value[key] = field;
+                }
+            }
+            value
+        };
+        let new_releases = serde_json::json!({
+            "episodes": [
+                episode(
+                    "ep-1",
+                    "The same episode",
+                    serde_json::json!({
+                        "podcastUuid": show,
+                        "podcastTitle": "Example Show",
+                        "duration": 60,
+                    }),
+                ),
+                episode(
+                    "ep-2",
+                    "Another episode",
+                    serde_json::json!({
+                        "podcastUuid": show,
+                        "podcastTitle": "Example Show",
+                    }),
+                ),
+            ]
+        });
+        // The real queue shape: an ordered array whose show reference is the `podcast` string.
+        let up_next = serde_json::json!({
+            "episodes": [
+                episode("ep-1", "The same episode", serde_json::json!({
+                    "podcast": show,
+                    "published": "2026-11-20T10:00:00Z",
+                })),
+                episode("ep-2", "Another episode", serde_json::json!({
+                    "podcast": show,
+                })),
+            ]
+        });
+
+        let releases = episodes(new_releases.get("episodes"));
+        let queue = episodes(up_next.get("episodes"));
+        assert_eq!(
+            queue
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ep-1", "ep-2"],
+            "queue order is the response order"
+        );
+        assert_eq!(queue.len(), releases.len());
+        for (queued, released) in queue.iter().zip(&releases) {
+            assert_eq!(queued.id, released.id);
+            assert_eq!(queued.title, released.title);
+            assert_eq!(queued.url, released.url);
+            assert_eq!(queued.image_url, released.image_url);
+            assert_eq!(queued.podcast_id.as_deref(), Some(show));
+            assert_eq!(queued.image_url, artwork_url(Some(show)));
+        }
+    }
+
+    #[test]
+    fn the_up_next_queue_map_shape_keeps_ids_and_reads_the_podcast_string() {
+        let show = "11111111-1111-4111-8111-111111111111";
         let value = serde_json::json!({
             "episodes": {
-                "ep-1": { "title": "One", "url": "https://publisher.example/one.mp3" },
-                "ep-2": { "uuid": "ep-2", "title": "Two", "url": "https://publisher.example/two.mp3" }
+                "ep-1": {
+                    "title": "One",
+                    "url": "https://publisher.example/ep-1.mp3",
+                    "podcast": show,
+                },
+                "ep-2": {
+                    "uuid": "ep-2",
+                    "title": "Two",
+                    "url": "https://publisher.example/ep-2.mp3",
+                    "podcast": show,
+                }
             }
         });
         let items = episodes(value.get("episodes"));
         assert_eq!(items.len(), 2);
-        assert!(items.iter().any(|item| item.id == "ep-1"));
-        assert!(items.iter().any(|item| item.id == "ep-2"));
+        let first = items.iter().find(|item| item.id == "ep-1").expect("ep-1");
+        let second = items.iter().find(|item| item.id == "ep-2").expect("ep-2");
+        assert_eq!(first.title, "One");
+        assert_eq!(second.title, "Two");
+        for item in [first, second] {
+            assert_eq!(
+                item.url,
+                format!("https://publisher.example/{}.mp3", item.id)
+            );
+            assert_eq!(item.image_url, artwork_url(Some(show)));
+            assert_eq!(item.podcast_id.as_deref(), Some(show));
+        }
     }
 
     #[test]

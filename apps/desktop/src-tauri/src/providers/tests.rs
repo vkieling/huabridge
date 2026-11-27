@@ -380,6 +380,69 @@ async fn listing_parses_tolerant_podcasts_and_episodes() {
 }
 
 #[tokio::test]
+async fn up_next_and_new_releases_agree_on_the_cover_for_the_same_episode() {
+    let show = "11111111-1111-4111-8111-111111111111";
+    let expected = format!("https://static.pocketcasts.com/discover/images/280/{show}.jpg");
+    // New releases names the show in podcastUuid; the Up Next queue entry uses the bare podcast
+    // UUID string seen in UpNextSyncResponse. The same episode must resolve to the same cover.
+    // The third row omits the show id and must keep the tab-icon fallback without guessing.
+    let server = mock_server(vec![
+        json_route(
+            "POST",
+            "/user/new_releases",
+            r#"{"episodes":[
+                {"uuid":"ep-1","title":"The same episode","url":"https://publisher.example/ep-1.mp3","podcastUuid":"11111111-1111-4111-8111-111111111111","podcastTitle":"Example Show","duration":60},
+                {"uuid":"ep-2","title":"Another episode","url":"https://publisher.example/ep-2.mp3","podcastUuid":"11111111-1111-4111-8111-111111111111","podcastTitle":"Example Show"}
+            ]}"#,
+        ),
+        json_route(
+            "POST",
+            "/up_next/list",
+            r#"{"episodes":[
+                {"uuid":"ep-1","title":"The same episode","url":"https://publisher.example/ep-1.mp3","podcast":"11111111-1111-4111-8111-111111111111","published":"2026-11-20T10:00:00Z"},
+                {"uuid":"ep-3","title":"No show id","url":"https://publisher.example/ep-3.mp3"},
+                {"uuid":"ep-2","title":"Another episode","url":"https://publisher.example/ep-2.mp3","podcast":"11111111-1111-4111-8111-111111111111"}
+            ]}"#,
+        ),
+    ])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+    providers.store().set_token("token-example").expect("token");
+
+    let releases = providers.new_releases().await.expect("releases");
+    let queue = providers.up_next().await.expect("up next");
+    assert_eq!(
+        queue
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ep-1", "ep-3", "ep-2"],
+        "the response order is the queue order"
+    );
+    assert_eq!(queue[0].id, releases[0].id);
+    assert_eq!(queue[0].title, releases[0].title);
+    assert_eq!(queue[0].url, releases[0].url);
+    assert_eq!(queue[0].image_url.as_deref(), Some(expected.as_str()));
+    assert_eq!(queue[0].image_url, releases[0].image_url);
+    assert_eq!(queue[0].podcast_id.as_deref(), Some(show));
+    assert_eq!(queue[1].image_url, None, "a missing show id is not guessed");
+    assert_eq!(queue[1].podcast_id, None);
+    assert_eq!(queue[2].image_url.as_deref(), Some(expected.as_str()));
+
+    let requests = requests(&server);
+    assert_eq!(
+        requests.len(),
+        2,
+        "artwork comes from the two listings, with no enrichment request"
+    );
+    assert!(requests.iter().all(|request| {
+        request.path == "/user/new_releases" || request.path == "/up_next/list"
+    }));
+}
+
+#[tokio::test]
 async fn no_request_is_made_before_the_notice_is_accepted() {
     let server = mock_server(vec![json_route(
         "POST",
