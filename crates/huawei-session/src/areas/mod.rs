@@ -68,6 +68,12 @@ pub struct ReaderOptions {
     /// `docs/sync-timing.md`). The GPS state machine, the `budget` checks and Fit 4 quirk 7 stay
     /// untouched; with PDR off the entry simply carries `pdr: None` and no error.
     pub include_pdr_files: bool,
+    /// Add `detailComplete` to each workout the reader finished without dropping a page.
+    ///
+    /// Off by default so the CLI's JSON stays byte-compatible. The desktop turns it on to decide
+    /// whether a workout detail may be skipped on the next sync; a missing field means "not
+    /// proven" and the detail is read again.
+    pub include_workout_completeness: bool,
 }
 
 impl Default for ReaderOptions {
@@ -77,6 +83,7 @@ impl Default for ReaderOptions {
             include_ecg_samples: false,
             include_ecg_file: true,
             include_pdr_files: true,
+            include_workout_completeness: false,
         }
     }
 }

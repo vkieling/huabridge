@@ -207,14 +207,20 @@ Otherwise the area keeps the full `base` window. This is what preserves first an
 | Database migrated from an older build | no row (migration 6 starts empty) | full window once, then covered |
 | User asks for a wider `since_days` | row starts later than `base.since` | full window (backfill) |
 | Last area read failed, was cancelled, or the store rejected it | no new row | full window for that source |
+| Activity or basic sleep hit `max_records` (`recordsTruncated`) | no row | full window; the stored prefix is kept, the rest is read next time |
 | Files area succeeded but one sub-read errored | that sub-read's source has no row | that source (and therefore the shared Files window) stays full |
-| Successful read with no data, or a capability gate | row exists | narrows from the covered end |
-| Successful read stored data | row exists | narrows from the newest point minus the overlap |
+| Files sub-read was skipped by a capability gate | no row | full window; a later supported read must backfill |
+| Files sleep used the legacy `sleep_state.bin` fallback | no row | full window; its periods are cached, not in the durable store |
+| Files stress was an unsupported version (`note`/`version`, raw bytes only) | no row | full window; no entries reached `stress_intervals` |
+| Successful, untruncated read with no data | row exists | narrows from the covered end |
+| Successful, untruncated read stored data | row exists | narrows from the newest point minus the overlap |
 
 Coverage is per source: basic sleep (`07/0D`), the Files sleep document (dictionary or legacy
 fallback), stress and the trajectory listing never advance one another's start. The Files area has
 one `2C/01` window, so it takes the earliest of its three sources; an uncovered source keeps the
-whole Files window open. Workout detail/trajectory skips use the per-workout markers, not coverage.
+whole Files window open. On a watch whose stress file is an unsupported version, `stress` coverage
+never forms and the Files window stays full (only the trajectory/detail markers still cut the
+per-workout transfers). Workout detail/trajectory skips use the per-workout markers, not coverage.
 
 ### How Gadgetbridge chooses its start
 
@@ -237,14 +243,14 @@ history just because a recent row exists.
 
 | Area | Stored history used | Overlap | Coverage source | Does the watch accept an arbitrary start? | Decision |
 |---|---|---|---|---|---|
-| `activity` (daily totals + minutes) | `MAX(activity_minutes.ts)` | 3 h | `activity` | Yes. `07/0A` carries `since`/`until` as u32 seconds and the reader re-sends it on every connection. | Narrow when `activity` coverage covers `base.since` and the newest minute. The current hour is still being backfilled; 3 h covers it plus one container. |
-| `sleep` (`07/0D`) | `MAX(sleep_periods.end_ts)` only | 36 h | `sleep-basic` | Yes. `07/0C` carries `since`/`until`. | Narrow when `sleep-basic` coverage covers the window. A Files dictionary night never narrows this stream. A night spans midnight and is finalised in the morning; 36 h covers the last complete night and the one in progress. |
-| `files` — sleep document | `MAX(truesleep_nights.end_ts)` | 36 h | `files-sleep` | Yes. `2C/01` carries `since`/`until` for the file list. | Narrow only with `files-sleep` coverage. The legacy `sleep_state.bin` fallback is the same source; a parsed fallback or a capability-gate skip is coverage. |
-| `files` — stress | `MAX(stress_intervals.end_ts)` | 36 h | `stress` | Yes. Same `2C/01` window. | Narrow only with `stress` coverage; a failed/`error` stress sub-read does not advance it. |
-| `files` — trajectories | `MIN(workouts.start_ts)` of a route not marked complete | 36 h; the old workout start for a missing route | `trajectories` | Yes. Same `2C/01` window. | Narrow only with `trajectories` coverage; a missing route widens to that workout. A wider `since_days` without coverage reads the full window so older workouts can be listed and fetched. |
+| `activity` (daily totals + minutes) | `MAX(activity_minutes.ts)` | 3 h | `activity` | Yes. `07/0A` carries `since`/`until` as u32 seconds and the reader re-sends it on every connection. | Narrow when `activity` coverage covers `base.since` and the newest minute, and the report is not `recordsTruncated`. The current hour is still being backfilled; 3 h covers it plus one container. |
+| `sleep` (`07/0D`) | `MAX(sleep_periods.end_ts)` only | 36 h | `sleep-basic` | Yes. `07/0C` carries `since`/`until`. | Narrow when `sleep-basic` coverage covers the window and the report is not `recordsTruncated`. A Files dictionary night never narrows this stream. A night spans midnight and is finalised in the morning; 36 h covers the last complete night and the one in progress. |
+| `files` — sleep document | `MAX(truesleep_nights.end_ts)` | 36 h | `files-sleep` | Yes. `2C/01` carries `since`/`until` for the file list. | Narrow only with `files-sleep` coverage from a parsed dictionary (`sleeps`). The legacy `sleep_state.bin` fallback and a capability skip do not count: neither proves durable dictionary history for a later supported read. |
+| `files` — stress | `MAX(stress_intervals.end_ts)` | 36 h | `stress` | Yes. Same `2C/01` window. | Narrow only with `stress` coverage from parsed `entries`. An `error`, a capability skip, or an unsupported version (`note`/`version`, raw bytes only) does not advance it. |
+| `files` — trajectories | `MIN(workouts.start_ts)` of a route not marked complete | 36 h; the old workout start for a missing route | `trajectories` | Yes. Same `2C/01` window. | Narrow only with `trajectories` coverage from a parsed `workoutFiles` array; a missing route widens to that workout. A wider `since_days` without coverage reads the full window so older workouts can be listed and fetched. |
 | `files` overall | Earliest of the three sources above | — | — | — | One `2C/01` window: an uncovered source keeps the whole Files window full. A missing route must not be hidden by a narrow list. |
 | `workouts` — list | None (the `17/07` list is cheap) | — | — | Yes, with the documented too-wide split (`17/07` `0x0001E079`). | List over the **full** run window, exactly as before. |
-| `workouts` — summary/pace/SpO₂/sections/samples | `workouts.detail_complete = 1` | — | — | The detail requests are keyed by workout number, not time. | Skip a workout already marked complete; a failed summary or an interrupted area leaves it unmarked and it is retried. |
+| `workouts` — summary/pace/SpO₂/sections/samples | `workouts.detail_complete = 1` | — | — | The detail requests are keyed by workout number, not time. | Skip only a workout whose document carries the reader's `detailComplete: true` proof (desktop-only; absent from the CLI JSON), and set the marker only after the summary, samples and durable extras all land. A missing/`false` proof, a failed summary, or a dropped page leaves it unmarked and it is retried. |
 | `files` — GPS/PDR | `workouts.trajectory_complete = 1` | — | — | Keyed by workout number. | Skip a trajectory already stored with a parsed GPS (and no PDR error when PDR is requested). |
 | `p2p` | None usable | — | — | The dictionary query carries a window in milliseconds, but this tree has no documented per-record start and the desktop does not offer the area. | Keep the full run window and document the gap. |
 | `device`, `alarms`, `watchfaces`, `apps`, `music`, `contacts`, `capabilities` | None (no time-range read) | — | — | Readers take the shared window but send lists/no health range. | Keep the shared window. |
@@ -265,13 +271,18 @@ workout value is part of the workout detail (detail marker).
   `(device, start_ts, end_ts)`; both keep a newer capture and never shrink
   (`overlapping_truesleep_and_stress_windows_upsert_and_never_shrink`).
 - Workout summaries merge fields, samples upsert by `(device, workout, ts)` and extras replace per
-  workout; the completeness markers never unset a stored row.
+  workout. The detail marker is a proof, not a guess: the reader adds `detailComplete` only when
+  the desktop asks for it and only when every requested summary/pace/SpO₂/section/sample page
+  parsed; `persist_area` writes it after the summary, samples and durable extras finish. Missing
+  or `false` keeps the workout unmarked, and migration 7 clears the markers the earlier build set
+  from a summary alone, so they are read once more.
 - A second run after a first full run leaves the stored history identical
   (`a_second_sync_requests_narrower_windows_and_keeps_the_same_history`).
 - Mixed-history regressions prove the source split and the conservative fallbacks:
   `recent_rows_without_coverage_keep_the_full_window`,
   `basic_and_dictionary_sleep_coverage_are_independent`,
   `a_partial_or_failed_read_does_not_cover_the_failed_source`,
+  `a_truncated_or_malformed_report_is_stored_without_claiming_coverage`,
   `a_wider_since_days_keeps_the_full_window_until_it_is_covered`, and
   `a_proven_empty_files_source_still_narrows`.
 
@@ -293,8 +304,8 @@ are `fetch all` over 12 areas; the desktop rows are the standard 6-area selectio
 |---|---|---|---|---|---|---|---|
 | Before: CLI defaults (`fetch all`, 30 d, PDR on) | 12 | 12 | 2407.3 | 1490.9 | 878.0 | 59 | 512,926 |
 | After: CLI defaults, same benchmark | 12 | 12 | 2176.2 | 1379.2 | 766.0 | 59 | 512,926 |
-| After: desktop first sync (flags off, full 30 d) | 6 | 6 | 1416.0 | 715.5 | 699.9 | 31 | 396,308 |
-| After: desktop second sync (3 h/36 h, details skipped) | 6 | 6 | 692.2 | 675.3 | 16.4 | 2 | 19,826 |
+| After: desktop first sync (flags off, full 30 d) | 6 | 6 | 1390.4 | 696.8 | 693.0 | 31 | 396,308 |
+| After: desktop second sync (3 h/36 h, details skipped, stress uncovered) | 6 | 6 | 686.9 | 671.1 | 15.4 | 2 | 19,826 |
 
 The CLI row is unchanged by design: the same commands, the same 59 transfers and the same
 512,926 bytes. (Its wall/read time varies with the machine; the counts and bytes are the invariant.)
@@ -304,8 +315,11 @@ only the two sleep/stress documents, no workout detail and no trajectory.
 The desktop second row is the synthetic second run in `sync_timing_desktop_benchmark`: it applies
 the same 3 h/36 h windows and the detail/trajectory skips the planner derives once a store has
 coverage. The session crate has no store, so the benchmark cannot call `incremental_plan`; the real
-first run records the coverage rows that make the second run narrow. With no coverage (a migrated
-store or a wider lookback) the second run reads the full window and its numbers match the first.
+first run records the coverage rows that make the second run narrow. It keeps the Files window full
+because the simulator's stress file is an unsupported version, which earns no coverage; only
+activity and basic sleep narrow, and the stored-complete trajectory set removes the GPS transfers.
+With no coverage at all (a migrated store or a wider lookback) the second run reads the full window
+and its numbers match the first.
 
 Per-area detail, before (CLI defaults):
 
@@ -332,15 +346,17 @@ Per-area detail, desktop first/second (same dataset):
 | Area | first read_ms | second read_ms |
 |---|---|---|
 | device | 0.4 | 0.3 |
-| activity | 463.1 | 2.2 |
+| activity | 459.0 | 2.2 |
 | sleep | 13.2 | 0.2 |
-| workouts | 34.7 | 1.1 |
+| workouts | 35.0 | 1.1 |
 | music | 0.2 | 0.2 |
-| files | 188.3 | 12.3 |
+| files | 185.2 | 11.4 |
 
 The open bucket dominates the second run: it still opens one authenticated connection per area
-(6 connections, 675 ms) because that is the live protocol, not something the window changes. The
-Files `workoutFiles` sub-read is 158.6 ms on the first run and 0.0 ms on the second.
+(6 connections, 671 ms) because that is the live protocol, not something the window changes. The
+Files `workoutFiles` sub-read is 156.7 ms on the first run and 0.0 ms on the second. The Files
+window itself stays full on this simulator because its stress file is an unsupported version (not
+coverage); the stored-complete trajectory set is what removes the 29 GPS transfers.
 
 ## Off-mode overhead and read behaviour
 
@@ -372,7 +388,11 @@ totals.
   `latest_truesleep_timestamp`, `latest_stress_timestamp`, `workout_numbers_with_*`,
   `oldest_incomplete_trajectory_start`, and `coverage`/`record_coverage` in
   `crates/huawei-store/src/records.rs`. Coverage is recorded only after the area is persisted and
-  only for an `Ok` area document; a Files sub-read that reported `error` does not advance its
-  source.
+  only for an `Ok`, untruncated area document; a Files sub-read must have consumed its payload
+  (parsed dictionary/entries/trajectory array) — an `error`, capability skip, legacy fallback or
+  unsupported stress version does not advance it.
+- `ReaderOptions::include_workout_completeness` is desktop-only (default off). It adds the
+  `detailComplete` field to each workout, which the CLI never emits; the store uses it, together
+  with a finished durable write, to decide the detail marker.
 - The benchmark and unit tests assert only counts, labels and byte arithmetic, never a wire byte
   or a health value.

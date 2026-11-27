@@ -202,6 +202,7 @@ pub async fn start_sync(
             .with_stop_when_unreachable(true)
             .with_ecg_file(false)
             .with_pdr_files(false)
+            .with_workout_completeness(true)
     } else {
         FetchOptions::new(window)
             .with_pause(LIVE_AREA_PAUSE)
@@ -209,6 +210,7 @@ pub async fn start_sync(
             .with_stop_when_unreachable(true)
             .with_ecg_file(false)
             .with_pdr_files(false)
+            .with_workout_completeness(true)
     };
     let options = plan.apply(options);
     let trace = Arc::new(TraceEmitter::new(Arc::clone(&state), Arc::clone(&observer)));
@@ -887,50 +889,57 @@ fn covered_sources(area: Area, outcome: &AreaOutcome<serde_json::Value>) -> Vec<
         return Vec::new();
     };
     match area {
-        Area::Activity => vec![SOURCE_ACTIVITY],
-        Area::Sleep => vec![SOURCE_SLEEP_BASIC],
+        // A capped report stored the first `max_records` items only; its window is not covered.
+        Area::Activity if untruncated_records(value) => vec![SOURCE_ACTIVITY],
+        Area::Sleep if untruncated_records(value) => vec![SOURCE_SLEEP_BASIC],
         Area::Files => files_covered_sources(value),
         _ => Vec::new(),
     }
 }
 
+/// True when an area document carries a complete, untruncated record list.
+fn untruncated_records(value: &serde_json::Value) -> bool {
+    value
+        .get("records")
+        .is_some_and(serde_json::Value::is_array)
+        && value
+            .get("recordsTruncated")
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+}
+
 /// The Files sources a parsed document covers.
+///
+/// Only a consumed payload counts. A capability skip is not coverage: it would mask a later
+/// supported first backfill, and there is no durable proof that the current capability map still
+/// matches the one that skipped the read. The legacy sleep file is also not coverage: its periods
+/// are cached but not in the durable store, so it cannot prove the dictionary source's history.
 fn files_covered_sources(value: &serde_json::Value) -> Vec<&'static str> {
     let mut sources = Vec::new();
-    // The dictionary document or the legacy `sleep_state.bin` fallback is the same Files sleep
-    // source; either parsed shape proves the read.
-    if subread_proved(value.get("sleep"), &["sleeps", "periods", "skipped"])
-        || subread_proved(value.get("sleepLegacy"), &["periods"])
+    if value
+        .get("sleep")
+        .and_then(|sleep| sleep.get("sleeps"))
+        .is_some_and(serde_json::Value::is_array)
     {
         sources.push(SOURCE_FILES_SLEEP);
     }
-    if subread_proved(
-        value.get("stress"),
-        &["entries", "note", "version", "skipped"],
-    ) {
+    // Only parsed version-3 entries are consumed and stored. An unsupported version carries a
+    // `note` and the raw bytes are kept, but no entries reach `stress_intervals`; that is not
+    // proof of a covered stress window.
+    if value
+        .get("stress")
+        .and_then(|stress| stress.get("entries"))
+        .is_some_and(serde_json::Value::is_array)
+    {
         sources.push(SOURCE_STRESS);
     }
-    if subread_proved(value.get("workoutFiles"), &["skipped"]) {
+    if value
+        .get("workoutFiles")
+        .is_some_and(serde_json::Value::is_array)
+    {
         sources.push(SOURCE_TRAJECTORIES);
     }
     sources
-}
-
-/// True when a sub-read document proves the read happened: no `error` at the top level, plus at
-/// least one of the keys its successful/capability-skip shape carries. An empty object is not
-/// evidence; an `error` object means the transfer or parse failed.
-fn subread_proved(value: Option<&serde_json::Value>, proven_keys: &[&str]) -> bool {
-    let Some(value) = value else {
-        return false;
-    };
-    if value.get("error").is_some() {
-        return false;
-    }
-    if value.is_array() {
-        // `workoutFiles` is a bare array when it parsed.
-        return true;
-    }
-    proven_keys.iter().any(|key| value.get(*key).is_some())
 }
 
 /// Records the coverage a successfully persisted area proves.
@@ -2124,7 +2133,6 @@ mod tests {
                 SOURCE_ACTIVITY,
                 SOURCE_SLEEP_BASIC,
                 SOURCE_FILES_SLEEP,
-                SOURCE_STRESS,
                 SOURCE_TRAJECTORIES,
             ] {
                 assert!(
@@ -2135,6 +2143,15 @@ mod tests {
                     "the first sync must record {source} coverage"
                 );
             }
+            // The simulator's stress file is an unsupported version: its bytes are stored but no
+            // entries are consumed, so it must not claim stress coverage.
+            assert!(
+                guard
+                    .coverage(huawei_sim::transport::SIM_ADDRESS, SOURCE_STRESS)
+                    .expect("coverage")
+                    .is_none(),
+                "an unsupported stress version is not durable coverage"
+            );
         }
 
         let history: Vec<(&str, i64)> = [
@@ -2449,6 +2466,133 @@ mod tests {
     }
 
     #[test]
+    fn a_truncated_or_malformed_report_is_stored_without_claiming_coverage() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open_in_memory().expect("database");
+        let cache = crate::cache::AreaCache::new(directory.path(), DEVICE);
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let window = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("window");
+
+        let activity = serde_json::json!({
+            "records": [{
+                "index": 0,
+                "baseTimestamp": 1_700_000_000,
+                "samples": [{ "t": 1_700_000_000, "steps": 10 }]
+            }],
+            "recordsTruncated": true
+        });
+        let activity_outcome = AreaOutcome::Ok(activity);
+        persist_area(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_100,
+            Area::Activity,
+            &activity_outcome,
+            &[],
+        )
+        .expect("persist truncated activity");
+        record_area_coverage(
+            &database,
+            DEVICE,
+            Area::Activity,
+            &activity_outcome,
+            &window,
+            1_700_000_100,
+        )
+        .expect("coverage");
+        let minutes: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM activity_minutes", [], |row| {
+                row.get(0)
+            })
+            .expect("minutes");
+        assert_eq!(minutes, 1, "the read rows are still stored");
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_ACTIVITY)
+                .expect("coverage")
+                .is_none(),
+            "a capped activity read must not claim its window is covered"
+        );
+
+        let sleep = serde_json::json!({
+            "records": [{
+                "index": 0,
+                "periods": [{
+                    "type": "light",
+                    "typeCode": 6,
+                    "start": 1_700_000_000,
+                    "startISO": "2023-11-14T22:13:20Z",
+                    "minutes": 60,
+                    "end": 1_700_003_600,
+                    "endISO": "2023-11-14T23:13:20Z"
+                }]
+            }],
+            "recordsTruncated": true
+        });
+        let sleep_outcome = AreaOutcome::Ok(sleep);
+        persist_area(
+            &database,
+            &cache,
+            DEVICE,
+            1_700_000_200,
+            Area::Sleep,
+            &sleep_outcome,
+            &[],
+        )
+        .expect("persist truncated sleep");
+        record_area_coverage(
+            &database,
+            DEVICE,
+            Area::Sleep,
+            &sleep_outcome,
+            &window,
+            1_700_000_200,
+        )
+        .expect("coverage");
+        let periods: i64 = database
+            .connection()
+            .query_row("SELECT COUNT(*) FROM sleep_periods", [], |row| row.get(0))
+            .expect("periods");
+        assert_eq!(periods, 1, "the read periods are still stored");
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_SLEEP_BASIC)
+                .expect("coverage")
+                .is_none(),
+            "a capped sleep read must not claim its window is covered"
+        );
+
+        // A missing/odd truncation flag is not proof either; an explicit false one is.
+        for value in [
+            serde_json::json!({ "records": [] }),
+            serde_json::json!({ "records": [], "recordsTruncated": true }),
+        ] {
+            let outcome = AreaOutcome::Ok(value);
+            assert!(covered_sources(Area::Activity, &outcome).is_empty());
+            assert!(covered_sources(Area::Sleep, &outcome).is_empty());
+        }
+        let complete = AreaOutcome::Ok(serde_json::json!({
+            "records": [],
+            "recordsTruncated": false
+        }));
+        assert_eq!(
+            covered_sources(Area::Activity, &complete),
+            vec![SOURCE_ACTIVITY]
+        );
+        assert_eq!(
+            covered_sources(Area::Sleep, &complete),
+            vec![SOURCE_SLEEP_BASIC]
+        );
+    }
+
+    #[test]
     fn a_partial_or_failed_read_does_not_cover_the_failed_source() {
         let partial = serde_json::json!({
             "sleep": { "source": "sequence_data", "sleeps": [] },
@@ -2468,8 +2612,20 @@ mod tests {
         });
         assert_eq!(
             covered_sources(Area::Files, &AreaOutcome::Ok(gated)),
-            vec![SOURCE_FILES_SLEEP, SOURCE_STRESS, SOURCE_TRAJECTORIES],
-            "a capability gate is durable evidence the source was not readable"
+            vec![SOURCE_TRAJECTORIES],
+            "a capability skip is not coverage: a later supported read must backfill"
+        );
+
+        let legacy = serde_json::json!({
+            "sleep": { "error": "empty dictionary" },
+            "sleepLegacy": { "periods": [], "files": ["sleep_state.bin"] },
+            "stress": { "version": 1, "note": "only version 3 is parsed", "entries": null },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(legacy)),
+            vec![SOURCE_TRAJECTORIES],
+            "the legacy sleep file and an unsupported stress version are not durable coverage"
         );
 
         let empty = serde_json::json!({

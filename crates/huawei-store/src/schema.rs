@@ -323,6 +323,17 @@ CREATE TABLE source_coverage (
 );
 "#;
 
+/// Seventh migration: distrust the first, unproven `detail_complete` markers.
+///
+/// The earlier build set the marker from a parsed summary alone, although the workout reader
+/// tolerates and drops a failed series/sample page. Those rows may hide a detail that never
+/// arrived. Clearing them makes the next sync read every workout detail once; from then on the
+/// marker is written only from the reader's explicit `detailComplete: true` proof and only after
+/// the durable writes finish.
+const MIGRATION_7: &str = r#"
+UPDATE workouts SET detail_complete = 0;
+"#;
+
 /// Errors from opening or migrating the database.
 ///
 /// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
@@ -365,6 +376,7 @@ pub fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_4),
         M::up(MIGRATION_5),
         M::up(MIGRATION_6),
+        M::up(MIGRATION_7),
     ])
 }
 
@@ -530,7 +542,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("store.sqlite3");
         let database = Database::open(&path).expect("open empty database");
-        assert_eq!(database.schema_version().expect("version"), 6);
+        assert_eq!(database.schema_version().expect("version"), 7);
 
         let tables: Vec<String> = database
             .connection()
@@ -571,7 +583,7 @@ mod tests {
 
         // Re-opening the same file applies no migration and keeps the data.
         let reopened = Database::open(&path).expect("reopen database");
-        assert_eq!(reopened.schema_version().expect("version"), 6);
+        assert_eq!(reopened.schema_version().expect("version"), 7);
         assert_eq!(
             migrations()
                 .pending_migrations(reopened.connection())
@@ -604,7 +616,7 @@ mod tests {
         assert_eq!(database.raw_dir(), directory.path().join("raw"));
 
         let memory = Database::open_in_memory().expect("in-memory database");
-        assert_eq!(memory.schema_version().expect("version"), 6);
+        assert_eq!(memory.schema_version().expect("version"), 7);
         assert!(!memory.data_dir().as_os_str().is_empty());
     }
 
@@ -637,7 +649,7 @@ mod tests {
         }
 
         let database = Database::open(&path).expect("upgrade database");
-        assert_eq!(database.schema_version().expect("version"), 6);
+        assert_eq!(database.schema_version().expect("version"), 7);
         let stored: Option<i64> = database
             .connection()
             .query_row(
@@ -647,6 +659,51 @@ mod tests {
             )
             .expect("stored value");
         assert_eq!(stored, None);
+    }
+
+    #[test]
+    fn the_unproven_workout_detail_markers_are_cleared_by_the_seventh_migration() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("store.sqlite3");
+        {
+            let mut connection = Connection::open(&path).expect("open raw database");
+            Migrations::new(vec![
+                M::up(MIGRATION_1),
+                M::up(MIGRATION_2),
+                M::up(MIGRATION_3),
+                M::up(MIGRATION_4),
+                M::up(MIGRATION_5),
+                M::up(MIGRATION_6),
+            ])
+            .to_latest(&mut connection)
+            .expect("six migrations");
+            connection
+                .execute(
+                    "INSERT INTO workouts
+                         (device_address, workout_number, detail_json, detail_complete)
+                     VALUES ('AA:BB:CC:DD:EE:FF', 7, '{}', 1)",
+                    [],
+                )
+                .expect("old marker");
+            assert_eq!(
+                connection
+                    .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                    .expect("version"),
+                6
+            );
+        }
+
+        let database = Database::open(&path).expect("upgrade database");
+        assert_eq!(database.schema_version().expect("version"), 7);
+        let complete: i64 = database
+            .connection()
+            .query_row(
+                "SELECT detail_complete FROM workouts WHERE workout_number = 7",
+                [],
+                |row| row.get(0),
+            )
+            .expect("marker");
+        assert_eq!(complete, 0, "an old unproven marker is not trusted");
     }
 
     #[test]

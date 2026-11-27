@@ -119,6 +119,8 @@ struct WorkoutDoc {
     #[serde(default)]
     summary_error: Option<String>,
     #[serde(default)]
+    detail_complete: Option<bool>,
+    #[serde(default)]
     has_trajectory_file: Option<bool>,
     #[serde(default)]
     data: Option<Vec<SamplePage>>,
@@ -330,10 +332,15 @@ pub fn persist_area(
                 detail: error.detail(),
             })?;
         persisted.areas += 1;
+        let mut complete_workouts = Vec::new();
         let records = match area {
             Area::Activity => persist_activity(database, device_address, value, captured_at)?,
             Area::Sleep => persist_sleep(database, device_address, value)?,
-            Area::Workouts => persist_workouts(database, device_address, value)?,
+            Area::Workouts => {
+                let (records, complete) = persist_workouts(database, device_address, value)?;
+                complete_workouts = complete;
+                records
+            }
             Area::Files => persist_files(database, device_address, value, captured_at)?,
             Area::P2p => persist_p2p(database, device_address, value)?,
             Area::Device => persist_device(database, device_address, value, captured_at)?,
@@ -357,6 +364,11 @@ pub fn persist_area(
                 captured_at,
             )?)
             .unwrap_or(i64::MAX);
+        }
+        // The completeness marker is the last write: the summary, samples and durable extras
+        // (pace/SpO₂/sections) must all be in the store before a later sync may skip this workout.
+        for number in complete_workouts {
+            database.set_workout_detail_complete(device_address, number)?;
         }
     }
     for file in raw_files {
@@ -803,25 +815,20 @@ fn persist_workouts(
     database: &Database,
     device_address: &str,
     value: &Value,
-) -> CommandResult<i64> {
+) -> CommandResult<(i64, Vec<i64>)> {
     let doc: WorkoutsDoc =
         serde_json::from_value(value.clone()).map_err(|error| CommandError::Cache {
             area: "workouts".to_owned(),
             detail: error.to_string(),
         })?;
     let mut records = 0;
+    let mut complete = Vec::new();
     for workout in doc.workouts {
         let Some(summary) = workout.summary else {
             continue;
         };
         let number = database.upsert_workout(device_address, &summary)?;
         records += 1;
-        // The desktop's incremental sync skips a workout whose detail is marked complete, so the
-        // marker may only be set when the whole detail read finished. A failed summary stays
-        // unmarked and is retried on the next sync.
-        if workout.summary_error.is_none() {
-            database.set_workout_detail_complete(device_address, workout.number)?;
-        }
         if let Some(pages) = workout.data {
             let samples: Vec<WorkoutSample> =
                 pages.into_iter().flat_map(|page| page.samples).collect();
@@ -832,9 +839,15 @@ fn persist_workouts(
             )?)
             .unwrap_or(i64::MAX);
         }
+        // The reader's desktop-only proof that every summary/series/sample page parsed. A missing
+        // field (the CLI shape, an old cache document) or `false` means "not proven" and the
+        // workout is read again; `persist_area` sets the marker only after the durable extras land.
+        if workout.detail_complete == Some(true) && workout.summary_error.is_none() {
+            complete.push(workout.number);
+        }
         let _ = number;
     }
-    Ok(records)
+    Ok((records, complete))
 }
 
 fn persist_files(
@@ -1127,6 +1140,64 @@ mod tests {
                 })
                 .expect("minutes"),
             1
+        );
+    }
+
+    #[test]
+    fn a_workout_detail_marker_requires_the_readers_proof() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open_in_memory().expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        let summary = serde_json::to_value(WorkoutSummary {
+            number: Some(7),
+            start: Some(1_700_000_000),
+            ..WorkoutSummary::default()
+        })
+        .expect("summary");
+        let persist = |detail_complete: Option<bool>| {
+            let mut workout = serde_json::json!({
+                "number": 7,
+                "summary": summary.clone(),
+                "hasTrajectoryFile": false
+            });
+            if let Some(complete) = detail_complete {
+                workout["detailComplete"] = serde_json::Value::Bool(complete);
+            }
+            persist_area(
+                &database,
+                &cache,
+                DEVICE,
+                1_700_000_100,
+                Area::Workouts,
+                &AreaOutcome::Ok(serde_json::json!({ "workouts": [workout] })),
+                &[],
+            )
+            .expect("persist workouts");
+        };
+
+        persist(None);
+        assert!(
+            database
+                .workout_numbers_with_detail(DEVICE)
+                .expect("details")
+                .is_empty(),
+            "a document without the reader's proof is not marked complete"
+        );
+        persist(Some(false));
+        assert!(
+            database
+                .workout_numbers_with_detail(DEVICE)
+                .expect("details")
+                .is_empty(),
+            "a dropped detail page keeps the workout unmarked"
+        );
+        persist(Some(true));
+        assert_eq!(
+            database
+                .workout_numbers_with_detail(DEVICE)
+                .expect("details"),
+            vec![7],
+            "the proof marks the workout only after its durable write"
         );
     }
 

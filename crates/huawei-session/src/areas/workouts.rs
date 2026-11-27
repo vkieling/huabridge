@@ -107,6 +107,13 @@ pub struct WorkoutRead {
     /// `17/0A` sample pages, unless `--no-workout-samples`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Vec<SamplePage>>,
+    /// Desktop-only proof that every requested detail page parsed.
+    ///
+    /// Absent unless `ReaderOptions::include_workout_completeness` is set, so the CLI JSON is
+    /// byte-compatible. `Some(false)` means at least one summary/pace/SpO₂/sections/sample page
+    /// was dropped by the reader's tolerated-failure path; the store must not skip that workout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail_complete: Option<bool>,
 }
 
 /// Where one workout is in its `17/08` → `17/0C` → `17/14` → `17/16` → `17/0A` sequence.
@@ -126,6 +133,8 @@ struct PartialWorkout {
     workout: WorkoutRead,
     stage: Stage,
     next: usize,
+    /// True while every requested summary/series/sample page has parsed on every connection.
+    complete: bool,
 }
 
 /// Everything one workout read has completed so far.
@@ -182,9 +191,11 @@ fn new_partial(numbers: &WorkoutNumbers) -> PartialWorkout {
             spo2: None,
             sections: None,
             data: None,
+            detail_complete: None,
         },
         stage: Stage::Summary,
         next: 0,
+        complete: true,
     }
 }
 
@@ -305,7 +316,12 @@ pub async fn read_resuming(
             .await?;
             partial.stage == Stage::Done
         };
-        if finished && let Some(partial) = state.current.take() {
+        if finished && let Some(mut partial) = state.current.take() {
+            // The desktop-only proof is present only when this caller asked for it; the CLI's
+            // report keeps its old shape.
+            partial.workout.detail_complete = options
+                .include_workout_completeness
+                .then_some(partial.complete && options.include_workout_samples);
             state.done.push(partial.workout);
         }
     }
@@ -337,6 +353,7 @@ async fn read_partial(
         workout,
         stage,
         next,
+        complete,
     } = partial;
     let number = u16::try_from(numbers.number).unwrap_or(u16::MAX);
     loop {
@@ -346,7 +363,10 @@ async fn read_partial(
                 match totals(session, number).await {
                     Ok(summary) => workout.summary = Some(summary),
                     Err(error) if error.is_resumable() => return Err(error),
-                    Err(_) => workout.summary_error = Some("17/08 failed".to_owned()),
+                    Err(_) => {
+                        workout.summary_error = Some("17/08 failed".to_owned());
+                        *complete = false;
+                    }
                 }
                 budget.completed_one();
                 *stage = Stage::Pace;
@@ -359,7 +379,8 @@ async fn read_partial(
                     continue;
                 }
                 let blocks = workout.pace.get_or_insert_with(Vec::new);
-                pace(session, number, numbers.pace_count, next, blocks, budget).await?;
+                *complete &=
+                    pace(session, number, numbers.pace_count, next, blocks, budget).await?;
                 *stage = Stage::Spo2;
                 *next = 0;
             }
@@ -370,7 +391,8 @@ async fn read_partial(
                     continue;
                 }
                 let blocks = workout.spo2.get_or_insert_with(Vec::new);
-                spo2(session, number, numbers.sp_o2_count, next, blocks, budget).await?;
+                *complete &=
+                    spo2(session, number, numbers.sp_o2_count, next, blocks, budget).await?;
                 *stage = Stage::Sections;
                 *next = 0;
             }
@@ -381,7 +403,7 @@ async fn read_partial(
                     continue;
                 }
                 let blocks = workout.sections.get_or_insert_with(Vec::new);
-                sections(
+                *complete &= sections(
                     session,
                     number,
                     numbers.sections_count,
@@ -400,7 +422,7 @@ async fn read_partial(
                     continue;
                 }
                 let pages = workout.data.get_or_insert_with(Vec::new);
-                sample_pages(
+                *complete &= sample_pages(
                     session,
                     number,
                     numbers.data_count,
@@ -539,7 +561,8 @@ pub async fn totals(
 /// # Errors
 ///
 /// A resumable rejection propagates; other page failures contribute no blocks, like the Swift
-/// `continue`.
+/// `continue`. The return value is false when such a tolerated failure dropped a page, so the
+/// caller can prove that the workout detail is complete.
 pub async fn pace(
     session: &mut AuthenticatedSession,
     number: u16,
@@ -547,8 +570,9 @@ pub async fn pace(
     next: &mut usize,
     blocks: &mut Vec<PaceBlock>,
     budget: &mut ConnectionBudget,
-) -> Result<(), AreaError> {
+) -> Result<bool, AreaError> {
     let total = page_limit(count);
+    let mut complete = true;
     while *next < total {
         budget.check()?;
         let payload = pace_request(number, u16::try_from(*next).unwrap_or(u16::MAX));
@@ -566,13 +590,16 @@ pub async fn pace(
                     if error.is_resumable() {
                         return Err(error);
                     }
+                    complete = false;
                 }
             }
+        } else {
+            complete = false;
         }
         *next += 1;
         budget.completed_one();
     }
-    Ok(())
+    Ok(complete)
 }
 
 /// `17/14`: every SpO₂ page from `next`, appending into `blocks` up to 500.
@@ -583,7 +610,8 @@ pub async fn pace(
 ///
 /// # Errors
 ///
-/// A resumable rejection propagates; other page failures contribute no blocks.
+/// A resumable rejection propagates; other page failures contribute no blocks. The return value
+/// is false when a tolerated failure dropped a page.
 pub async fn spo2(
     session: &mut AuthenticatedSession,
     number: u16,
@@ -591,8 +619,9 @@ pub async fn spo2(
     next: &mut usize,
     blocks: &mut Vec<Spo2Block>,
     budget: &mut ConnectionBudget,
-) -> Result<(), AreaError> {
+) -> Result<bool, AreaError> {
     let total = page_limit(count);
+    let mut complete = true;
     while *next < total {
         budget.check()?;
         let payload = spo2_request(number, u16::try_from(*next).unwrap_or(u16::MAX));
@@ -610,13 +639,16 @@ pub async fn spo2(
                     if error.is_resumable() {
                         return Err(error);
                     }
+                    complete = false;
                 }
             }
+        } else {
+            complete = false;
         }
         *next += 1;
         budget.completed_one();
     }
-    Ok(())
+    Ok(complete)
 }
 
 /// `17/16`: every sections page from `next`, appending into `sections` up to 500.
@@ -628,7 +660,9 @@ pub async fn spo2(
 ///
 /// # Errors
 ///
-/// A resumable rejection propagates; other page failures contribute no sections.
+/// A resumable rejection propagates; other page failures contribute no sections. The return value
+/// is false when a tolerated failure (including an unexpected `7f`) dropped a page; the documented
+/// "no more sections" answer does not.
 pub async fn sections(
     session: &mut AuthenticatedSession,
     number: u16,
@@ -636,8 +670,9 @@ pub async fn sections(
     next: &mut usize,
     sections: &mut Vec<Section>,
     budget: &mut ConnectionBudget,
-) -> Result<(), AreaError> {
+) -> Result<bool, AreaError> {
     let total = page_limit(count);
+    let mut complete = true;
     while *next < total {
         budget.check()?;
         let payload = sections_request(number, u16::try_from(*next).unwrap_or(u16::MAX));
@@ -653,14 +688,28 @@ pub async fn sections(
             if let Some(error) = session_too_long(&reply) {
                 return Err(error);
             }
-            if let Ok(SectionsReply::Sections(mut page)) = parse_sections(&reply) {
-                sections.append(&mut page);
+            match parse_sections(&reply) {
+                Ok(SectionsReply::Sections(mut page)) => sections.append(&mut page),
+                // The documented "no more sections" answer is a settled page, not a failure.
+                Ok(SectionsReply::NoMore) => {}
+                // Some other rejection is tolerated by the reader but the page's sections are
+                // missing; never call the workout complete.
+                Ok(SectionsReply::Skipped) => complete = false,
+                Err(error) => {
+                    let error = AreaError::from(error);
+                    if error.is_resumable() {
+                        return Err(error);
+                    }
+                    complete = false;
+                }
             }
+        } else {
+            complete = false;
         }
         *next += 1;
         budget.completed_one();
     }
-    Ok(())
+    Ok(complete)
 }
 
 /// `17/0A`: every sample page from `next`, appending into `pages`.
@@ -676,8 +725,9 @@ async fn sample_pages(
     next: &mut usize,
     pages: &mut Vec<SamplePage>,
     budget: &mut ConnectionBudget,
-) -> Result<(), AreaError> {
+) -> Result<bool, AreaError> {
     let total = usize::try_from(page_count).unwrap_or(0);
+    let mut complete = true;
     while *next < total {
         budget.check()?;
         let page_number = u16::try_from(*next).unwrap_or(u16::MAX);
@@ -706,11 +756,14 @@ async fn sample_pages(
                     if error.is_resumable() {
                         return Err(error);
                     }
+                    complete = false;
                 }
             }
+        } else {
+            complete = false;
         }
         *next += 1;
         budget.completed_one();
     }
-    Ok(())
+    Ok(complete)
 }

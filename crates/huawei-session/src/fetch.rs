@@ -416,6 +416,13 @@ impl FetchOptions {
         self
     }
 
+    /// Adds the desktop-only per-workout `detailComplete` proof (default off).
+    #[must_use]
+    pub fn with_workout_completeness(mut self, include: bool) -> Self {
+        self.reader.include_workout_completeness = include;
+        self
+    }
+
     /// Overrides the pause between area connections (tests pass `Duration::ZERO`).
     #[must_use]
     pub fn with_pause(mut self, pause: Duration) -> Self {

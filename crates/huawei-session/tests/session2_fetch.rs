@@ -170,6 +170,8 @@ enum Poison {
     NthFileInit(usize),
     /// Answer the first `2C/01` init on the connection with the given `7f` code.
     FirstFileInitCode(u32),
+    /// Reject the first `17/0A` sample page with a non-resumable watch error.
+    WorkoutSamplePage,
 }
 
 impl Poison {
@@ -191,6 +193,11 @@ impl Poison {
                 0x01,
                 Tlv::encode(&[TlvField::new(0x7f, code.to_be_bytes())]),
             ),
+            Self::WorkoutSamplePage => Message::new(
+                0x17,
+                0x0a,
+                Tlv::encode(&[TlvField::new(0x7f, 0x0001_E079_u32.to_be_bytes())]),
+            ),
         };
         encode_frames(&message, 1022)
             .expect("valid frames")
@@ -209,6 +216,15 @@ fn is_activity_totals_request(bytes: &[u8]) -> bool {
         messages
             .iter()
             .any(|message| (message.service, message.command) == (0x07, 0x03))
+    })
+}
+
+/// True when the write chunk carries a `17/0A` sample-page request (payload may be sealed).
+fn is_workout_sample_request(bytes: &[u8]) -> bool {
+    messages_of(bytes).is_some_and(|messages| {
+        messages
+            .iter()
+            .any(|message| (message.service, message.command) == (0x17, 0x0a))
     })
 }
 
@@ -252,6 +268,7 @@ impl Transport for PoisonTransport {
                 is_init && self.file_inits == ordinal
             }
             Some(Poison::FirstFileInitCode(_)) => is_file_init_request(bytes),
+            Some(Poison::WorkoutSamplePage) => is_workout_sample_request(bytes),
             None => false,
         };
         if hit && let Some(poison) = self.poison.take() {
@@ -1585,12 +1602,82 @@ async fn the_phase_two_flags_off_skip_the_ecg_and_pdr_transfers() {
     );
 }
 
+/// Phase 3: workout detail completeness is a desktop-only proof and a dropped page keeps it false.
+#[tokio::test]
+async fn workout_detail_completeness_is_reported_only_when_asked() {
+    let requested = [Area::Workouts];
+    let fetch_window = window(30, 2_000);
+
+    // The CLI shape has no field at all.
+    let mut plain = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut plain,
+        &requested,
+        &options(fetch_window.clone()),
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let cli = area_json(&report, Area::Workouts);
+    let cli_entries = cli["workouts"].as_array().expect("workouts");
+    assert!(
+        cli_entries
+            .iter()
+            .all(|entry| entry.get("detailComplete").is_none()),
+        "the CLI JSON must not grow a completeness field"
+    );
+
+    // With the desktop option every parsed page reports true.
+    let desktop = options(fetch_window.clone()).with_workout_completeness(true);
+    let mut clean = SimOpener::new(Scenario::Default);
+    let report = fetch_areas(
+        &mut clean,
+        &requested,
+        &desktop,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let entries = area_json(&report, Area::Workouts)["workouts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(!entries.is_empty());
+    assert!(
+        entries.iter().all(|entry| entry["detailComplete"] == true),
+        "a clean read must prove every detail"
+    );
+
+    // One non-resumable sample page is dropped: the area still succeeds, but that workout is not
+    // complete. The store must not mark it and the next sync retries it.
+    let mut dropped =
+        SimOpener::new(Scenario::Default).poisoning(Area::Workouts, Poison::WorkoutSamplePage);
+    let report = fetch_areas(
+        &mut dropped,
+        &requested,
+        &desktop,
+        &mut huawei_session::fetch::NullFetchProgress,
+    )
+    .await;
+    let entries = area_json(&report, Area::Workouts)["workouts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        entries.iter().any(|entry| entry["detailComplete"] == false),
+        "a dropped sample page must leave its workout unproven"
+    );
+    assert_no_violations(&dropped);
+}
+
 /// Phase 2: the CLI's default reader options keep both payloads on.
 #[test]
 fn the_cli_reader_defaults_keep_the_ecg_and_pdr_files_on() {
     let defaults = huawei_session::areas::ReaderOptions::default();
     assert!(defaults.include_ecg_file);
     assert!(defaults.include_pdr_files);
+    assert!(
+        !defaults.include_workout_completeness,
+        "the CLI JSON must not grow the desktop-only detailComplete field"
+    );
     // The builders are opt-in, so the default `FetchOptions` matches the CLI exactly.
     let window = FetchWindow::new(
         DateTime::from_timestamp(1_700_000_000, 0).expect("timestamp"),
@@ -3129,7 +3216,9 @@ async fn sync_timing_desktop_benchmark() {
         .with_pdr_files(false)
         .with_area_window(Area::Activity, overlap(3))
         .with_area_window(Area::Sleep, overlap(36))
-        .with_area_window(Area::Files, overlap(36))
+        // The simulator's stress file is an unsupported version, which is not coverage, so a real
+        // `incremental_plan` keeps the Files window full here. The stored-complete trajectory set
+        // still skips every GPS transfer.
         .with_skip_workout_details(detail_numbers)
         .with_skip_workout_trajectories(trajectory_numbers);
 
