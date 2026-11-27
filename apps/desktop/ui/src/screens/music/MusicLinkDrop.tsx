@@ -17,6 +17,7 @@ import { useSearchParams } from "react-router-dom";
 
 import {
   parseMusicLinkDrop,
+  preferredDropEffect,
   type DroppedLinkOutcome,
   type DroppedMusicLink,
 } from "./link-drop";
@@ -84,7 +85,9 @@ export default function MusicLinkDrop({ children }: { children: ReactNode }) {
     // Prevent the webview's default "navigate to the dropped URL" even for a drop we refuse.
     event.preventDefault();
     if (isInside(event.target) && event.dataTransfer !== null) {
-      event.dataTransfer.dropEffect = "link";
+      // A simultaneous copy + link drag must stay copy: assigning `link` would make the browser
+      // withhold the drop. Link-only drags get `link`; anything else gets the honest `none`.
+      event.dataTransfer.dropEffect = preferredDropEffect(event.dataTransfer.effectAllowed);
     }
   }
 

@@ -12,13 +12,42 @@
  * audio-file import path.
  */
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return (
-    target.closest(
-      "input, textarea, [contenteditable]:not([contenteditable='false'])",
-    ) !== null
-  );
+/** Input types that actually accept inserted text; everything else is not a safe text target. */
+const TEXT_INPUT_TYPES = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "email",
+  "password",
+  "number",
+]);
+
+/**
+ * The editable text control under the drop target, or null when the default must be cancelled.
+ *
+ * Disabled, read-only, file, checkbox and other non-text controls are not safe: a dropped file on a
+ * file input would import it, and a URL on a read-only field or ordinary page has no insertion
+ * target and can fall back to navigation. Contenteditable regions are safe only when they are
+ * actually editable.
+ */
+function editableTextControl(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element)) return null;
+  const control = target.closest("input, textarea, [contenteditable]");
+  if (!(control instanceof HTMLElement)) return null;
+
+  if (control instanceof HTMLInputElement) {
+    if (control.disabled || control.readOnly) return null;
+    const type = (control.getAttribute("type") ?? "text").toLowerCase();
+    return TEXT_INPUT_TYPES.has(type) ? control : null;
+  }
+
+  if (control instanceof HTMLTextAreaElement) {
+    return control.disabled || control.readOnly ? null : control;
+  }
+
+  const editable = control.getAttribute("contenteditable");
+  return editable === null || editable.toLowerCase() === "false" ? null : control;
 }
 
 function carriesFiles(data: DataTransfer | null): boolean {
@@ -31,11 +60,11 @@ function carriesFiles(data: DataTransfer | null): boolean {
 /**
  * Whether the browser's default drop action should be left alone for this event.
  *
- * Only text on an editable field is safe; it inserts text without navigating. Everything else is
- * an external link or file drop and is cancelled by {@link installDropNavigationGuard}.
+ * Only text on an editable text control is safe; it inserts text without navigating. Everything else
+ * is an external link or file drop and is cancelled by {@link installDropNavigationGuard}.
  */
 export function isSafeInternalTextDrop(event: DragEvent): boolean {
-  return isEditableTarget(event.target) && !carriesFiles(event.dataTransfer);
+  return editableTextControl(event.target) !== null && !carriesFiles(event.dataTransfer);
 }
 
 /**

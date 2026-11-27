@@ -42,10 +42,44 @@ export const DROP_FILES_MESSAGE =
 export const DROP_HTML_MESSAGE = "Drop a link, not page content.";
 export const DROP_PROTOCOL_MESSAGE =
   "That link uses a protocol this screen does not accept. Drop an https link.";
+export const DROP_CREDENTIALS_MESSAGE =
+  "That link contains a username or password. Drop the public link without credentials.";
+export const DROP_CHARACTERS_MESSAGE =
+  "That link contains spaces or control characters. Drop the clean link instead.";
 export const DROP_UNSUPPORTED_MESSAGE =
   "That link is not one this screen can read. Drop one public YouTube, Spotify or Apple Music link.";
 export const DROP_BUSY_MESSAGE =
   "Wait for the current read to finish, then drop the link again.";
+
+/** The only drop effects this screen can honestly offer. */
+export type MusicDropEffect = "copy" | "link" | "none";
+
+/**
+ * The drop effect to advertise for a drag's `effectAllowed`.
+ *
+ * Prefer `copy` when the source allows it, use `link` when the source is link-only, and never
+ * assign an effect the source excluded. `copy` is the safe default because a public link is copied
+ * into the field; `link` is the honest alternative for link-only drags. A move-only drag gets
+ * `none`, so the browser never thinks this screen will move the source.
+ */
+export function preferredDropEffect(
+  effectAllowed: string | null | undefined,
+): MusicDropEffect {
+  switch ((effectAllowed ?? "").toLowerCase()) {
+    case "link":
+    case "linkmove":
+      return "link";
+    case "copy":
+    case "copylink":
+    case "copymove":
+    case "all":
+    case "uninitialized":
+    case "":
+      return "copy";
+    default:
+      return "none";
+  }
+}
 
 /** The small part of `DataTransfer` the parser needs; tests and browsers both fit this shape. */
 export interface DropData {
@@ -87,10 +121,10 @@ function readData(data: DropData, type: string): string {
 
 /** RFC 2483 style lines: comments start with `#`, blank lines are skipped. */
 function uriListEntries(text: string): string[] {
-  return text
-    .split(/\r\n|\r|\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
+  return text.split(/\r\n|\r|\n/).filter((line) => {
+    const trimmed = line.trim();
+    return trimmed !== "" && !trimmed.startsWith("#");
+  });
 }
 
 /**
@@ -106,17 +140,40 @@ function plainTextEntry(text: string): string | null {
 }
 
 /**
+ * Reject characters a URL parser would silently strip or normalize.
+ *
+ * Browsers remove tabs and newlines from a URL and may turn some spaces into escapes; accepting the
+ * normalized form would make the field differ from what the user dropped. The check runs on the raw
+ * entry before `new URL`.
+ */
+function hasUnsafeUrlCharacters(value: string): boolean {
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    if (/\s/.test(character) || code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Classifies one URL with the provider checks.
  *
  * All three providers require `https://`; checking the scheme first keeps `javascript:`, `file:`,
- * `data:` and ordinary `http:` links away from every provider path.
+ * `data:` and ordinary `http:` links away from every provider path. Credentials are refused here
+ * rather than trusting a provider validator to notice after URL normalization.
  */
 function classifyUrl(raw: string): MusicLinkDropResult {
+  if (hasUnsafeUrlCharacters(raw)) return refused(DROP_CHARACTERS_MESSAGE);
+
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     return refused(DROP_UNSUPPORTED_MESSAGE);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return refused(DROP_CREDENTIALS_MESSAGE);
   }
   if (parsed.protocol !== "https:") return refused(DROP_PROTOCOL_MESSAGE);
 
@@ -135,9 +192,11 @@ function classifyUrl(raw: string): MusicLinkDropResult {
 /**
  * Reads one supported provider link from a drop.
  *
- * `text/uri-list` wins when it has an entry; plain text is the fallback. Files always refuse, even
- * when the same drop also carries a URI list, because the gesture was "drop this file". HTML is
- * never parsed; it only produces an explanatory refusal when it is the sole payload.
+ * `text/uri-list` wins whenever its raw value is nonempty. A nonempty list with only comments or
+ * blank lines is refused as empty; it does not fall through to plain text. Plain text is only the
+ * fallback when the URI-list format is missing or its raw value is empty/whitespace. Files always
+ * refuse, even when the same drop also carries a URI list, because the gesture was "drop this file".
+ * HTML is never parsed; it only produces an explanatory refusal when it is the sole payload.
  */
 export function parseMusicLinkDrop(data: DropData | null | undefined): MusicLinkDropResult {
   if (data === null || data === undefined) return refused(DROP_EMPTY_MESSAGE);
@@ -147,23 +206,22 @@ export function parseMusicLinkDrop(data: DropData | null | undefined): MusicLink
     return refused(DROP_FILES_MESSAGE);
   }
 
-  const uriEntries = uriListEntries(readData(data, "text/uri-list"));
-  if (uriEntries.length > 1) return refused(DROP_MULTIPLE_MESSAGE);
-
-  let raw: string | null = uriEntries[0] ?? null;
-  if (raw === null) {
-    const plain = readData(data, "text/plain");
-    if (plain.trim() !== "") {
-      raw = plainTextEntry(plain);
-      if (raw === null) return refused(DROP_MULTIPLE_MESSAGE);
-    }
+  const uriList = readData(data, "text/uri-list");
+  if (uriList.trim() !== "") {
+    const uriEntries = uriListEntries(uriList);
+    if (uriEntries.length === 0) return refused(DROP_EMPTY_MESSAGE);
+    if (uriEntries.length > 1) return refused(DROP_MULTIPLE_MESSAGE);
+    return classifyUrl(uriEntries[0]);
   }
 
-  if (raw === null) {
-    return refused(hasType(types, "text/html") ? DROP_HTML_MESSAGE : DROP_EMPTY_MESSAGE);
+  const plain = readData(data, "text/plain");
+  if (plain.trim() !== "") {
+    const raw = plainTextEntry(plain);
+    if (raw === null) return refused(DROP_MULTIPLE_MESSAGE);
+    return classifyUrl(raw);
   }
 
-  return classifyUrl(raw);
+  return refused(hasType(types, "text/html") ? DROP_HTML_MESSAGE : DROP_EMPTY_MESSAGE);
 }
 
 /** What a mounted provider panel gives `useDroppedLink`. */

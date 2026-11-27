@@ -13,6 +13,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DROP_BUSY_MESSAGE,
+  DROP_CHARACTERS_MESSAGE,
+  DROP_CREDENTIALS_MESSAGE,
   DROP_EMPTY_MESSAGE,
   DROP_FILES_MESSAGE,
   DROP_HTML_MESSAGE,
@@ -20,6 +22,7 @@ import {
   DROP_PROTOCOL_MESSAGE,
   DROP_UNSUPPORTED_MESSAGE,
   parseMusicLinkDrop,
+  preferredDropEffect,
   useDroppedLink,
 } from "./link-drop";
 import type { DropData, DroppedLinkOptions } from "./link-drop";
@@ -99,13 +102,62 @@ describe("parseMusicLinkDrop", () => {
     expect(parseMusicLinkDrop(drop)).toEqual({ ok: false, message: DROP_MULTIPLE_MESSAGE });
   });
 
-  it("falls back to plain text when the URI list has only comments", () => {
+  it("refuses a nonempty URI list that has only comments instead of using plain text", () => {
     const { drop } = data({
       "text/uri-list": "# a comment\n\n# another\n",
       "text/plain": SPOTIFY_URL,
     });
 
-    expect(parseMusicLinkDrop(drop)).toEqual({ ok: true, tab: "spotify", url: SPOTIFY_URL });
+    expect(parseMusicLinkDrop(drop)).toEqual({ ok: false, message: DROP_EMPTY_MESSAGE });
+  });
+
+  it("falls back to plain text when the URI-list format is missing or empty", () => {
+    const missing = data({ "text/plain": SPOTIFY_URL });
+    const empty = data({ "text/uri-list": "  \r\n ", "text/plain": SPOTIFY_URL });
+
+    expect(parseMusicLinkDrop(missing.drop)).toEqual({
+      ok: true,
+      tab: "spotify",
+      url: SPOTIFY_URL,
+    });
+    expect(parseMusicLinkDrop(empty.drop)).toEqual({
+      ok: true,
+      tab: "spotify",
+      url: SPOTIFY_URL,
+    });
+  });
+
+  it("refuses credentials even when a provider validator would see a normalized host", () => {
+    for (const value of [
+      "https://user:secret@open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+      "https://user@www.youtube.com/playlist?list=PLdemoPlaylist00000000000000000001",
+      "https://user:secret@music.apple.com/us/playlist/example/pl.demoAppleMusic0000000000000001",
+    ]) {
+      const { drop } = data({ "text/uri-list": value });
+      expect(parseMusicLinkDrop(drop)).toEqual({
+        ok: false,
+        message: DROP_CREDENTIALS_MESSAGE,
+      });
+    }
+  });
+
+  it("refuses whitespace and control characters a URL parser would normalize away", () => {
+    for (const value of [
+      "https://open.spotify.com/playlist/4uLU6hM\tCjMI75M1A2tKUQC",
+      "https://open.spotify.com/playlist/4uLU6hM CjMI75M1A2tKUQC",
+      "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC ",
+      "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC\t",
+      " https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC",
+      "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC\u0000",
+      "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC\u007f",
+      "https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC\u009f",
+    ]) {
+      const { drop } = data({ "text/uri-list": value });
+      expect(parseMusicLinkDrop(drop)).toEqual({
+        ok: false,
+        message: DROP_CHARACTERS_MESSAGE,
+      });
+    }
   });
 
   it("ignores HTML when a safe URI list is present", () => {
@@ -180,6 +232,26 @@ describe("parseMusicLinkDrop", () => {
     };
 
     expect(parseMusicLinkDrop(drop)).toEqual({ ok: false, message: DROP_EMPTY_MESSAGE });
+  });
+});
+
+describe("preferredDropEffect", () => {
+  it("prefers copy whenever the source allows it", () => {
+    for (const allowed of ["copy", "copyLink", "copyMove", "all", "uninitialized", ""]) {
+      expect(preferredDropEffect(allowed)).toBe("copy");
+    }
+    expect(preferredDropEffect(undefined)).toBe("copy");
+  });
+
+  it("uses link only for link-only drags", () => {
+    expect(preferredDropEffect("link")).toBe("link");
+    expect(preferredDropEffect("linkMove")).toBe("link");
+  });
+
+  it("never forces an incompatible effect", () => {
+    expect(preferredDropEffect("move")).toBe("none");
+    expect(preferredDropEffect("none")).toBe("none");
+    expect(preferredDropEffect("unexpected")).toBe("none");
   });
 });
 

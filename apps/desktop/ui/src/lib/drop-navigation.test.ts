@@ -80,6 +80,44 @@ describe("installDropNavigationGuard", () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
+  it("only treats actually editable text controls as safe", () => {
+    cleanup = installDropNavigationGuard(window);
+
+    function preventedOn(control: HTMLElement): boolean {
+      document.body.append(control);
+      const event = dragEvent("drop", plainText);
+      control.dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    const textarea = document.createElement("textarea");
+    const contenteditable = document.createElement("div");
+    contenteditable.setAttribute("contenteditable", "true");
+
+    const readonlyInput = document.createElement("input");
+    readonlyInput.readOnly = true;
+    const disabledInput = document.createElement("input");
+    disabledInput.disabled = true;
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    const readonlyTextarea = document.createElement("textarea");
+    readonlyTextarea.readOnly = true;
+    const frozenContent = document.createElement("div");
+    frozenContent.setAttribute("contenteditable", "false");
+
+    expect(preventedOn(document.createElement("input"))).toBe(false);
+    expect(preventedOn(textarea)).toBe(false);
+    expect(preventedOn(contenteditable)).toBe(false);
+    expect(preventedOn(readonlyInput)).toBe(true);
+    expect(preventedOn(disabledInput)).toBe(true);
+    expect(preventedOn(fileInput)).toBe(true);
+    expect(preventedOn(checkbox)).toBe(true);
+    expect(preventedOn(readonlyTextarea)).toBe(true);
+    expect(preventedOn(frozenContent)).toBe(true);
+  });
+
   it("still blocks a file dropped onto an input, so no audio file is imported", () => {
     cleanup = installDropNavigationGuard(window);
     const input = document.createElement("input");
