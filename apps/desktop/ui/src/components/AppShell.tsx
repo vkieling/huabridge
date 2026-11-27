@@ -531,7 +531,10 @@ export default function AppShell() {
         // the first read. Never fall back to a fixture id here.
         setSyncOpen(false);
         setSyncFailure(null);
-        navigate("/connect");
+        // The route table has no loaders or actions, so this navigation has no async work to
+        // complete. It is intentionally fire-and-forget: the user is being sent to the screen
+        // that explains how to choose a watch, and a failed push leaves the shell in place.
+        void navigate("/connect");
         return;
       }
       const activeScope = syncScope(request.deviceId, demoOn);

@@ -261,7 +261,12 @@ export default function Workouts() {
                 {filtered.map((workout) => (
                   <tr
                     key={workout.id}
-                    onClick={() => navigate(`/workouts/${workout.id}`)}
+                    onClick={() => {
+                      // The row is a second target for the same link. The route has no loader,
+                      // so the push is deliberately not awaited; the Link remains the accessible
+                      // navigation and this click is only a convenience.
+                      void navigate(`/workouts/${workout.id}`);
+                    }}
                     style={{ cursor: "pointer" }}
                   >
                     <td className="num col-date">
