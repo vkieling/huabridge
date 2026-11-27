@@ -35,9 +35,10 @@ Every panel element stays in the DOM so each tab's `aria-controls` target exists
 mounts on first visit and stays mounted but hidden, so a chosen file or a resolved playlist survives
 a tab switch without starting another tab's queries on first open.
 
-Dropping a public provider link or an audio file from another application is handled by the app
-shell's HTML5 drop listener and routed here; the native prerequisite, the DataTransfer rules and
-the packaged Safari/Chrome/Files smoke test are in [`desktop-drag-drop.md`](desktop-drag-drop.md).
+Dropping a public provider link while on Music opens the matching source tab; dragged audio files
+are refused and the Files tab keeps its picker. Drops outside Music are silently ignored. The
+native prerequisite, the link-only DataTransfer rules and the packaged Safari/Chrome/Files smoke
+test are in [`desktop-drag-drop.md`](desktop-drag-drop.md).
 
 ### The automatic On watch read
 

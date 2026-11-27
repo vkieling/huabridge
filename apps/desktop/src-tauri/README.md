@@ -48,10 +48,11 @@ The main window sets `dragDropEnabled: false`. That turns off Tauri's native fil
 the webview receives ordinary HTML5 `dragenter`/`dragover`/`drop` events, which is the only route
 by which a public link dragged from Safari, Chrome or another browser reaches the Music screen.
 Tauri's native `DragDropEvent` carries file paths only and swallows browser URL pasteboards on
-macOS. The file picker (`<input type="file">`) is unaffected, and dropped audio files arrive as
-HTML5 `File` objects instead of sandbox-scoped paths. See
-[`docs/desktop-drag-drop.md`](../../../docs/desktop-drag-drop.md) for the evidence, the UI data
-contract and the manual packaged-app smoke test.
+macOS. The file picker (`<input type="file">`) is unaffected. The Music drop handler is link-only:
+dragged audio files are refused by design, so the picker remains the only audio-file route and
+drops outside Music are silently ignored. See
+[`docs/desktop-drag-drop.md`](../../../docs/desktop-drag-drop.md) for the evidence, the link-only
+data contract and the manual packaged-app smoke test.
 
 ## Real watch
 
