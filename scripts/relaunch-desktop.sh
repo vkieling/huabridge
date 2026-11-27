@@ -25,7 +25,7 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 UI="$ROOT/apps/desktop/ui"
 TAURI="$ROOT/apps/desktop/src-tauri"

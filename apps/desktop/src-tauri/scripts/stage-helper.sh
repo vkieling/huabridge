@@ -5,8 +5,8 @@
 # `Contents/MacOS/`. The build itself is lane E's script; this one only names the file Tauri wants.
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-REPO=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+REPO=$(CDPATH='' cd -- "$ROOT/../../.." && pwd)
 
 if [ ! -x "$REPO/macos/scripts/build-helper.sh" ]; then
     echo "macos/scripts/build-helper.sh is missing" >&2

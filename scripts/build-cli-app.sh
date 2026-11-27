@@ -7,7 +7,7 @@
 # validation; the offline tests use --sim only.
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 if [ "$(uname -s)" != "Darwin" ]; then

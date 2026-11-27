@@ -3,7 +3,7 @@
 # Bundling the helper into an .app is done by the desktop lanes, not here.
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 swift build -c release --product huawei-bt-helper

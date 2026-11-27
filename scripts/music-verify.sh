@@ -7,7 +7,7 @@
 # No mode opens Bluetooth, starts the desktop app or makes a network request.
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 usage() {
