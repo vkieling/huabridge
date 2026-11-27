@@ -57,7 +57,7 @@ use providers::apple_music::{
 };
 use providers::spotify::{
     Spotify, SpotifyDownloadRequest, SpotifyDownloadResult, SpotifyResolveProgress,
-    SpotifyResolveResult, SpotifyToolStatus,
+    SpotifyResolveResult, SpotifyResolves, SpotifyToolStatus,
 };
 use providers::youtube::{
     LibrarySummary, Youtube, YoutubeDownloadProgress, YoutubeDownloadRequest,
@@ -1415,26 +1415,52 @@ fn spotify_accept_notice(state: State<'_, Arc<AppState>>) -> CommandResult<Spoti
 /// id. While spotDL reads the list, `spotify-resolve-progress` carries its phase and the matched /
 /// total song counts; the parser drops every song name, artist and URL. Each match is then probed
 /// with `yt-dlp -J` for its YouTube title and duration so the panel can show a duration mismatch.
-/// Demo mode answers from the synthetic fixture and starts no process.
+/// Only one link resolves at a time; `spotify_cancel_resolve` kills the running spotDL process
+/// group and the resolve returns [`CommandError::SpotifyCancelled`]. Demo mode answers from the
+/// synthetic fixture and starts no process.
 ///
 /// # Errors
 ///
 /// [`CommandError::SpotifyInvalidUrl`] for a refused link, [`CommandError::SpotifyNoticeRequired`]
 /// before the notice, [`CommandError::SpotifyToolMissing`] when `spotdl`, `yt-dlp` or `ffmpeg` is
-/// missing, and [`CommandError::Spotify`] for a process or parse failure.
+/// missing, [`CommandError::Spotify`] for a process or parse failure, and
+/// [`CommandError::SpotifyCancelled`] when the user stopped the read.
 #[tauri::command]
 #[specta::specta]
 async fn spotify_resolve(
     state: State<'_, Arc<AppState>>,
     app: AppHandle,
+    resolves: State<'_, Arc<SpotifyResolves>>,
     url: String,
 ) -> CommandResult<SpotifyResolveResult> {
     let state = shared(&state);
+    let control = Arc::clone(resolves.inner());
+    let guard = control.begin()?;
     Ok(spotify_for(&state)?
-        .resolve(&url, &mut |progress: SpotifyResolveProgress| {
-            let _ = progress.emit(&app);
-        })
+        .resolve(
+            &url,
+            guard.control(),
+            &mut |progress: SpotifyResolveProgress| {
+                let _ = progress.emit(&app);
+            },
+        )
         .await?)
+}
+
+/// Asks the running Spotify read to stop.
+///
+/// It sets the resolve's cancellation flag and kills the spotDL child's process group, so spotDL's
+/// own children stop with it. Its temporary save file and private environment are removed by the
+/// resolver's guards. A read that already finished is a no-op.
+///
+/// # Errors
+///
+/// Never.
+#[tauri::command]
+#[specta::specta]
+fn spotify_cancel_resolve(resolves: State<'_, Arc<SpotifyResolves>>) -> CommandResult<()> {
+    resolves.cancel();
+    Ok(())
 }
 
 /// Downloads the checked Spotify rows through the existing YouTube runner.
@@ -2228,6 +2254,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             spotify_tool_status,
             spotify_accept_notice,
             spotify_resolve,
+            spotify_cancel_resolve,
             spotify_download,
             apple_music_tool_status,
             apple_music_accept_notice,
@@ -2347,6 +2374,7 @@ pub fn run() {
         .manage(state)
         .manage(providers)
         .manage(Arc::new(YoutubeDownloads::new()))
+        .manage(Arc::new(SpotifyResolves::new()))
         .invoke_handler(invoke_handler)
         .setup(move |app| {
             builder.mount_events(app);

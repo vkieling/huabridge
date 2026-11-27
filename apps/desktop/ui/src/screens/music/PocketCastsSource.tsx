@@ -116,6 +116,24 @@ function fileNameOf(item: ProviderItem): string {
   return providerFileName(item.artist, item.title, item.format ?? "");
 }
 
+/** The Manual/Smart badge, shared by a playlist row and the playlist's episode heading. */
+function PlaylistKind({ kind }: { kind: ProviderPlaylist["kind"] }) {
+  return (
+    <Pill tone={kind === "manual" ? "outline" : "accent"}>
+      {kind === "manual" ? "Manual" : "Smart"}
+    </Pill>
+  );
+}
+
+/** The count line a playlist row and its episode heading both show. */
+function playlistSummary(playlist: ProviderPlaylist): string {
+  const count =
+    playlist.episodeCount !== null
+      ? `${playlist.episodeCount} ${playlist.episodeCount === 1 ? "episode" : "episodes"}`
+      : "Episodes follow the smart rules";
+  return `${count}${playlist.ignoredRules ? " · Download rules are ignored" : ""}`;
+}
+
 export default function PocketCastsSource({
   active = true,
   ...props
@@ -376,8 +394,12 @@ function ProviderBrowser({
   const [search] = useSearchParams();
   const screenshotConfirm = usingMockSource && search.get("provider") === "confirm";
   const [view, setView] = useState<ListView>("up-next");
-  const [podcastId, setPodcastId] = useState<string | null>(null);
-  const [playlistId, setPlaylistId] = useState<string | null>(null);
+  // The opened row itself, not only its id: the episode list heading keeps the title, the
+  // playlist kind and its download-rule note even while the list request is in flight.
+  const [podcast, setPodcast] = useState<ProviderItem | null>(null);
+  const [playlist, setPlaylist] = useState<ProviderPlaylist | null>(null);
+  const podcastId = podcast?.id ?? null;
+  const playlistId = playlist?.id ?? null;
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<{ signature: string } | null>(null);
   const [prunedVersion, setPrunedVersion] = useState<string | null>(null);
@@ -470,22 +492,22 @@ function ProviderBrowser({
 
   function changeView(next: ListView) {
     setView(next);
-    setPodcastId(null);
-    setPlaylistId(null);
+    setPodcast(null);
+    setPlaylist(null);
     setSelected([]);
     setConfirm(null);
     setScreenshotDismissed(true);
   }
 
-  function openPodcast(id: string) {
-    setPodcastId(id);
+  function openPodcast(row: ProviderItem) {
+    setPodcast(row);
     setSelected([]);
     setConfirm(null);
     setScreenshotDismissed(true);
   }
 
-  function openPlaylist(id: string) {
-    setPlaylistId(id);
+  function openPlaylist(row: ProviderPlaylist) {
+    setPlaylist(row);
     setSelected([]);
     setConfirm(null);
     setScreenshotDismissed(true);
@@ -648,7 +670,7 @@ function ProviderBrowser({
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
-                  setPodcastId(null);
+                  setPodcast(null);
                   setSelected([]);
                   setConfirm(null);
                   setScreenshotDismissed(true);
@@ -662,7 +684,7 @@ function ProviderBrowser({
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
-                  setPlaylistId(null);
+                  setPlaylist(null);
                   setSelected([]);
                   setConfirm(null);
                   setScreenshotDismissed(true);
@@ -682,6 +704,31 @@ function ProviderBrowser({
             </button>
           </div>
         </div>
+
+        {view === "podcasts" && podcast !== null ? (
+          <section className="stack-sm" aria-labelledby="pocket-casts-podcast-heading">
+            <div>
+              <h3 className="section-title" id="pocket-casts-podcast-heading">
+                {podcast.title}
+              </h3>
+              <div className="list-sub">{podcast.artist || "Author not reported"}</div>
+            </div>
+          </section>
+        ) : null}
+
+        {view === "playlists" && playlist !== null ? (
+          <section className="stack-sm" aria-labelledby="pocket-casts-playlist-heading">
+            <div>
+              <div className="inline" style={{ gap: 8, flexWrap: "wrap" }}>
+                <h3 className="section-title" id="pocket-casts-playlist-heading">
+                  {playlist.title}
+                </h3>
+                <PlaylistKind kind={playlist.kind} />
+              </div>
+              <div className="list-sub">{playlistSummary(playlist)}</div>
+            </div>
+          </section>
+        ) : null}
 
         {list.isFetching && !hasData ? <LoadingRows label="Loading Pocket Casts" /> : null}
 
@@ -727,7 +774,7 @@ function ProviderBrowser({
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => openPodcast(podcast.id)}
+                    onClick={() => openPodcast(podcast)}
                   >
                     Episodes
                   </button>
@@ -747,23 +794,14 @@ function ProviderBrowser({
                   <div className="stack-sm" style={{ gap: 2, minWidth: 0 }}>
                     <div className="inline">
                       <span className="list-title">{playlist.title}</span>
-                      <Pill tone={playlist.kind === "manual" ? "outline" : "accent"}>
-                        {playlist.kind === "manual" ? "Manual" : "Smart"}
-                      </Pill>
+                      <PlaylistKind kind={playlist.kind} />
                     </div>
-                    <div className="list-sub">
-                      {playlist.episodeCount !== null
-                        ? `${playlist.episodeCount} ${
-                            playlist.episodeCount === 1 ? "episode" : "episodes"
-                          }`
-                        : "Episodes follow the smart rules"}
-                      {playlist.ignoredRules ? " · Download rules are ignored" : ""}
-                    </div>
+                    <div className="list-sub">{playlistSummary(playlist)}</div>
                   </div>
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => openPlaylist(playlist.id)}
+                    onClick={() => openPlaylist(playlist)}
                   >
                     Episodes
                   </button>

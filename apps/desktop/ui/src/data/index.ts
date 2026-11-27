@@ -34,4 +34,9 @@ export const usingMockSource = dataSource === mockSource;
 
 export { MOCK_NOW, MOCK_TODAY } from "./mock";
 export type { DataSource } from "./source";
-export { DataSourceError, errorMessage, isNotReadError } from "./source";
+export {
+  DataSourceError,
+  errorMessage,
+  isNotReadError,
+  isSpotifyReadCancelled,
+} from "./source";

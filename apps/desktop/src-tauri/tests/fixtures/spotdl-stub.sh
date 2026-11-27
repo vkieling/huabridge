@@ -60,6 +60,15 @@ if [ -z "$save_file" ]; then
 fi
 
 case "$url" in
+    *cancelgrp*)
+        # A long read with its own child, so a test can prove cancellation kills the whole process
+        # group, not only this shell.
+        sleep 30 &
+        printf '%s\n' "$!" > "$PWD/.spotdl-stub-child.pid"
+        printf 'Processing query: %s\n' "$url"
+        sleep 30
+        exit 0
+        ;;
     *slow*)
         sleep 5
         exit 0

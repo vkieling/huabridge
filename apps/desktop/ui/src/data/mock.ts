@@ -2076,6 +2076,12 @@ export const MOCK_SPOTDL_MISSING =
 const mockSpotifyView = readSpotifyView();
 let spotifyNoticeAccepted = mockSpotifyView !== "notice";
 
+/** The canned cancellation error; it matches the backend's `SpotifyCancelled` sentence. */
+const MOCK_SPOTIFY_CANCELLED = "The Spotify read was cancelled.";
+
+/** The running mock read's interrupt, so a screenshot can exercise Cancel like the real command. */
+let cancelSpotifyResolve: (() => void) | null = null;
+
 const SPOTIFY_PLAYLIST_ID = "demoSpotifyPlaylist001";
 const SPOTIFY_PLAYLIST_TITLE = "Example Spotify Playlist";
 const SPOTIFY_ARTIST = "Demo Artist";
@@ -3329,24 +3335,54 @@ export const mockSource: DataSource = {
         "Spotify network access is off. Read and accept the Spotify notice before loading a link.",
       );
     }
-    // Staged like the real run: start, read the list, match each song. `reading` deliberately never
-    // settles so the "Matching 23 of 80" screenshot is deterministic.
-    const total = 80;
-    onProgress({ stage: "starting", completed: null, total: null });
-    await latency();
-    onProgress({ stage: "readingList", completed: null, total: null });
-    await latency();
-    if (mockSpotifyView === "reading") {
-      onProgress({ stage: "matching", completed: 23, total });
-      return new Promise<never>(() => {});
+    if (cancelSpotifyResolve !== null) {
+      throw new MockDataError(
+        "A Spotify link is already loading. Wait for it to finish or cancel it.",
+      );
     }
-    for (const completed of [23, 61, total]) {
-      onProgress({ stage: "matching", completed, total });
+    let cancelled = false;
+    const checkCancelled = () => {
+      if (cancelled) throw new MockDataError(MOCK_SPOTIFY_CANCELLED);
+    };
+    cancelSpotifyResolve = () => {
+      cancelled = true;
+    };
+    try {
+      // Staged like the real run: start, read the list, match each song. `reading` holds at
+      // "Matching 23 of 80" until Cancel, which the mock rejects like the backend does.
+      const total = 80;
+      onProgress({ stage: "starting", completed: null, total: null });
       await latency();
+      checkCancelled();
+      onProgress({ stage: "readingList", completed: null, total: null });
+      await latency();
+      checkCancelled();
+      if (mockSpotifyView === "reading") {
+        onProgress({ stage: "matching", completed: 23, total });
+        await new Promise<never>((_, reject) => {
+          cancelSpotifyResolve = () => {
+            cancelled = true;
+            reject(new MockDataError(MOCK_SPOTIFY_CANCELLED));
+          };
+        });
+      }
+      for (const completed of [23, 61, total]) {
+        checkCancelled();
+        onProgress({ stage: "matching", completed, total });
+        await latency();
+      }
+      checkCancelled();
+      onProgress({ stage: "done", completed: total, total });
+      await latency();
+      checkCancelled();
+      return spotifyResolveValue();
+    } finally {
+      cancelSpotifyResolve = null;
     }
-    onProgress({ stage: "done", completed: total, total });
-    await latency();
-    return spotifyResolveValue();
+  },
+
+  async spotifyCancelResolve() {
+    cancelSpotifyResolve?.();
   },
 
   async spotifyDownload(

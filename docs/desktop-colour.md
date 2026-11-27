@@ -61,8 +61,9 @@ pass an explicit `area` and `icon` to `PageHeader`.
 - A workout's sport icon, the sport dot in the workout filter, and the route's line and legend
   swatch. The route overrides `--map-route` with the sport hue in the map frame; the casing keeps
   the line legible over tiles.
-- A workout's heart-rate chart draws the `--hr-zone-*` soft bands behind the heart-area line, so
-  the zone cards and the plot name the same five bands.
+- A workout's heart-rate chart draws the `--hr-zone-*` soft bands behind the heart-area line at half
+  strength, so the zone cards and the plot name the same five bands without colouring the whole
+  plot.
 - The inset sleep-coloured edge on the selected night row; the row keeps its neutral active tint.
 - The tint behind an active nav row, a checked chip, or an area badge. Text on that tint stays ink.
 - Status pills and error/positive text keep their existing semantic tokens (`--positive`,

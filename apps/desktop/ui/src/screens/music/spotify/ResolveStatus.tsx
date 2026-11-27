@@ -14,9 +14,14 @@ import { formatReadElapsed, spotifyReadStatus, SPOTIFY_READ_HINT } from "./logic
 export default function ResolveStatus({
   progress,
   elapsedMs,
+  onCancel,
+  cancelling = false,
 }: {
   progress: SpotifyResolveProgress | null;
   elapsedMs: number;
+  /** Stops the read; the panel renders a Cancel button only while a read is running. */
+  onCancel?: () => void;
+  cancelling?: boolean;
 }) {
   const status = spotifyReadStatus(progress);
   const percent = status.fraction === null ? null : Math.round(status.fraction * 100);
@@ -34,6 +39,17 @@ export default function ResolveStatus({
         <span className="small muted spotify-resolve-elapsed">
           {formatReadElapsed(elapsedMs)}
         </span>
+        {onCancel ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onCancel}
+            disabled={cancelling}
+            aria-label="Cancel the Spotify read"
+          >
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </button>
+        ) : null}
       </div>
       {percent === null ? (
         <div className="progress-track progress-music youtube-progress-indeterminate" aria-hidden="true">

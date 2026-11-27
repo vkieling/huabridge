@@ -242,6 +242,11 @@ export interface DataSource {
     onProgress: (progress: SpotifyResolveProgress) => void,
   ): Promise<SpotifyResolveResult>;
   /**
+   * Stops the running Spotify read. The backend kills spotDL's process group and the pending
+   * `spotifyResolve` rejects with the distinct cancelled sentence; a finished read is a no-op.
+   */
+  spotifyCancelResolve(): Promise<void>;
+  /**
    * Downloads the checked rows through the existing YouTube runner. Progress uses the same
    * `youtubeDownloadProgress` event, keyed by the matched video id.
    */
@@ -321,4 +326,14 @@ export function errorMessage(error: unknown): string {
  */
 export function isNotReadError(error: unknown): boolean {
   return errorMessage(error).includes("read has not been made for this watch");
+}
+
+/**
+ * True for the command boundary's `CommandError::SpotifyCancelled` sentence.
+ *
+ * A cancelled Spotify read is a state, not a failure: the panel returns to idle with a quiet note
+ * instead of error styling. The sentence is the one stable part of the serialized error.
+ */
+export function isSpotifyReadCancelled(error: unknown): boolean {
+  return errorMessage(error) === "The Spotify read was cancelled.";
 }

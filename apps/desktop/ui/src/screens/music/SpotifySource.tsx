@@ -21,7 +21,12 @@ import {
   Panel,
   PanelLink,
 } from "../../components/ui";
-import { dataSource, errorMessage, usingMockSource } from "../../data";
+import {
+  dataSource,
+  errorMessage,
+  isSpotifyReadCancelled,
+  usingMockSource,
+} from "../../data";
 import type {
   SpotifyDownloadResult,
   SpotifyResolveProgress,
@@ -71,6 +76,8 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
   const [url, setUrl] = useState("");
   const [urlError, setUrlError] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [resolveCancelling, setResolveCancelling] = useState(false);
+  const [resolveCancelled, setResolveCancelled] = useState(false);
   const [resolveProgress, setResolveProgress] = useState<SpotifyResolveProgress | null>(null);
   const [readStartedAt, setReadStartedAt] = useState<number | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -137,12 +144,14 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
 
   async function readLink(raw: string): Promise<SpotifyResolveResult | null> {
     setUrlError(null);
+    setResolveCancelled(false);
     const check = checkSpotifyUrl(raw);
     if (!check.ok) {
       setUrlError(check.message);
       return null;
     }
     setResolving(true);
+    setResolveCancelling(false);
     setResolveProgress(null);
     setReadStartedAt(Date.now());
     setElapsedMs(0);
@@ -159,10 +168,27 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
       setDownloadError(null);
       return loaded;
     } catch (error) {
-      setUrlError(errorMessage(error));
+      if (isSpotifyReadCancelled(error)) {
+        // Cancel returns to the idle state with a quiet note; it is not a failed read.
+        setResolveCancelled(true);
+        setUrlError(null);
+      } else {
+        setUrlError(errorMessage(error));
+      }
       return null;
     } finally {
       setResolving(false);
+      setResolveCancelling(false);
+    }
+  }
+
+  async function cancelResolve() {
+    setResolveCancelling(true);
+    try {
+      await dataSource.spotifyCancelResolve();
+    } catch (error) {
+      setResolveCancelling(false);
+      setUrlError(errorMessage(error));
     }
   }
 
@@ -370,6 +396,7 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
                 onChange={(event) => {
                   setUrl(event.target.value);
                   setUrlError(null);
+                  setResolveCancelled(false);
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !readDisabled && !resolving) {
@@ -393,8 +420,18 @@ export default function SpotifySource({ library, unsupported, note }: MusicSourc
                 {urlError}
               </span>
             ) : null}
+            {resolveCancelled ? (
+              <span className="small muted" role="status">
+                Cancelled
+              </span>
+            ) : null}
             {resolving ? (
-              <ResolveStatus progress={resolveProgress} elapsedMs={elapsedMs} />
+              <ResolveStatus
+                progress={resolveProgress}
+                elapsedMs={elapsedMs}
+                onCancel={() => void cancelResolve()}
+                cancelling={resolveCancelling}
+              />
             ) : null}
             {readDisabledReason !== null ? (
               <span className="small muted">{readDisabledReason}</span>

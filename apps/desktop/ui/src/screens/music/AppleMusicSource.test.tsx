@@ -176,6 +176,14 @@ describe("Apple Music tools", () => {
     expect(markup).not.toContain(">Not found</span>");
   });
 
+  it("states the DRM limit once, in the warning notice", () => {
+    const markup = renderPanel();
+    const occurrences = markup.split("DRM-protected").length - 1;
+    expect(occurrences).toBe(1);
+    expect(markup).toContain("matches can be wrong");
+    expect(markup).toContain("low-confidence matches are unchecked");
+  });
+
   it("keeps the full card for a missing yt-dlp and disables Load", () => {
     const markup = renderPanel(YT_DLP_MISSING);
 
