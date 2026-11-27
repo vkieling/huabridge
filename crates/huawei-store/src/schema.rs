@@ -304,6 +304,25 @@ ALTER TABLE workouts ADD COLUMN detail_complete INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE workouts ADD COLUMN trajectory_complete INTEGER NOT NULL DEFAULT 0;
 "#;
 
+/// Sixth migration: durable per-source window coverage for the desktop's incremental sync.
+///
+/// A row means one data source was successfully stored over the continuous interval
+/// `[continuous_from, covered_to]`. The desktop only narrows a source to its newest point minus an
+/// overlap when `continuous_from <= requested_since`, so a first run, a migration, a wider
+/// `since_days`, or a partial/failed read keeps the full window. The rows are per source: the basic
+/// sleep stream (`07/0D`), the Files sleep document, stress and the trajectories never advance one
+/// another's start. There is no Swift counterpart.
+const MIGRATION_6: &str = r#"
+CREATE TABLE source_coverage (
+    device_address  TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    continuous_from INTEGER NOT NULL,
+    covered_to      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    PRIMARY KEY (device_address, source)
+);
+"#;
+
 /// Errors from opening or migrating the database.
 ///
 /// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
@@ -345,6 +364,7 @@ pub fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_3),
         M::up(MIGRATION_4),
         M::up(MIGRATION_5),
+        M::up(MIGRATION_6),
     ])
 }
 
@@ -510,7 +530,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let path = directory.path().join("store.sqlite3");
         let database = Database::open(&path).expect("open empty database");
-        assert_eq!(database.schema_version().expect("version"), 5);
+        assert_eq!(database.schema_version().expect("version"), 6);
 
         let tables: Vec<String> = database
             .connection()
@@ -530,6 +550,7 @@ mod tests {
             "sleep_periods",
             "sleep_records",
             "snapshots",
+            "source_coverage",
             "stress_intervals",
             "sync_runs",
             "track_points",
@@ -550,7 +571,7 @@ mod tests {
 
         // Re-opening the same file applies no migration and keeps the data.
         let reopened = Database::open(&path).expect("reopen database");
-        assert_eq!(reopened.schema_version().expect("version"), 5);
+        assert_eq!(reopened.schema_version().expect("version"), 6);
         assert_eq!(
             migrations()
                 .pending_migrations(reopened.connection())
@@ -583,7 +604,7 @@ mod tests {
         assert_eq!(database.raw_dir(), directory.path().join("raw"));
 
         let memory = Database::open_in_memory().expect("in-memory database");
-        assert_eq!(memory.schema_version().expect("version"), 5);
+        assert_eq!(memory.schema_version().expect("version"), 6);
         assert!(!memory.data_dir().as_os_str().is_empty());
     }
 
@@ -616,7 +637,7 @@ mod tests {
         }
 
         let database = Database::open(&path).expect("upgrade database");
-        assert_eq!(database.schema_version().expect("version"), 5);
+        assert_eq!(database.schema_version().expect("version"), 6);
         let stored: Option<i64> = database
             .connection()
             .query_row(

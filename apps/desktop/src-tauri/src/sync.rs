@@ -265,6 +265,7 @@ pub async fn start_sync(
         Arc::clone(&database),
         &address,
         started.timestamp(),
+        options.clone(),
         Arc::clone(&areas_state),
     );
     let mut timing = SyncTiming::new(sync_timing_enabled());
@@ -316,6 +317,7 @@ pub async fn start_sync(
         if let Some(error) = checkpoint.failure() {
             trace.event("store", format!("an area checkpoint failed: {error}"));
         }
+        let mut bulk_ok = false;
         match persist_report_to_store(
             &state,
             &database,
@@ -326,6 +328,7 @@ pub async fn start_sync(
             skip_raw_files,
         ) {
             Ok((records, areas_written)) => {
+                bulk_ok = true;
                 stored_records += records;
                 stored_areas += areas_written;
                 trace.event(
@@ -381,6 +384,19 @@ pub async fn start_sync(
                     records,
                     message.as_deref(),
                 );
+                // The checkpoint records coverage for the areas it wrote; this covers an area that
+                // only the final bulk write stored. A bulk failure records none, so the next run
+                // reads the full window instead of skipping data the store never received.
+                if bulk_ok {
+                    let _ = record_area_coverage(
+                        &guard,
+                        &address,
+                        area,
+                        outcome,
+                        options.window_for(area),
+                        finished.timestamp(),
+                    );
+                }
             }
         }
         let rows_elapsed = rows_started.elapsed();
@@ -675,6 +691,17 @@ const ACTIVITY_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(3);
 /// night in progress, so a record read near midnight is not frozen in its partial form.
 const SLEEP_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(36);
 
+/// Durable coverage source for the per-minute activity stream.
+const SOURCE_ACTIVITY: &str = "activity";
+/// Durable coverage source for the basic sleep stream (`07/0D`).
+const SOURCE_SLEEP_BASIC: &str = "sleep-basic";
+/// Durable coverage source for the Files sleep document (dictionary or legacy fallback).
+const SOURCE_FILES_SLEEP: &str = "files-sleep";
+/// Durable coverage source for the Files stress documents.
+const SOURCE_STRESS: &str = "stress";
+/// Durable coverage source for the Files workout-trajectory listing.
+const SOURCE_TRAJECTORIES: &str = "trajectories";
+
 /// The per-area starts and workout skip sets one desktop sync uses.
 #[derive(Debug, Default)]
 struct IncrementalPlan {
@@ -701,13 +728,19 @@ impl IncrementalPlan {
 /// Builds the desktop's per-area windows from durable history.
 ///
 /// `full_resync` (the Sync menu's recovery action) returns an empty plan: every area reads the full
-/// `base` window and every detail/trajectory is fetched again. Otherwise each area starts at its
-/// newest stored data point minus its safety overlap, clamped to the run's own `since`. Empty
-/// history (a first sync, a fresh store) therefore falls back to the full window area by area.
+/// `base` window and every detail/trajectory is fetched again.
 ///
-/// Areas without a durable history (device, alarms, watchfaces, apps, music, contacts,
-/// capabilities) keep the shared window; P2P does too because its dictionary query has no
-/// documented per-record start other than this window, and the desktop does not offer it.
+/// Narrowing needs durable proof that the requested window's older part was already stored: the
+/// source's continuous coverage must start at or before `base.since`. Without that proof — a first
+/// sync, a database migrated from an older build, a wider `since_days` than any previous run, or a
+/// source whose last read failed or is still partial — the area reads the full window. A source
+/// with a successful but empty/unsupported read has coverage, so it narrows from that run's end;
+/// coverage is recorded per source, so basic sleep, the Files sleep document, stress and the
+/// trajectories never advance one another's start.
+///
+/// Areas without a durable source (device, alarms, watchfaces, apps, music, contacts, capabilities)
+/// keep the shared window; P2P does too because its dictionary query has no documented per-record
+/// start other than this window, and the desktop does not offer it.
 fn incremental_plan(
     database: &Database,
     address: &str,
@@ -719,45 +752,53 @@ fn incremental_plan(
     }
     let mut plan = IncrementalPlan::default();
 
-    let activity_start = start_from_history(
+    let activity_start = covered_start(
+        database,
+        address,
+        SOURCE_ACTIVITY,
         database.latest_activity_timestamp(address)?,
         ACTIVITY_WINDOW_OVERLAP,
         base,
-    );
+    )?;
     plan.push_window(Area::Activity, activity_start, base)?;
 
-    let sleep_start = start_from_history(
-        database.latest_sleep_timestamp(address)?,
+    // The basic sleep stream is its own source; a Files dictionary night never narrows it.
+    let sleep_start = covered_start(
+        database,
+        address,
+        SOURCE_SLEEP_BASIC,
+        database.latest_sleep_basic_timestamp(address)?,
         SLEEP_WINDOW_OVERLAP,
         base,
-    );
+    )?;
     plan.push_window(Area::Sleep, sleep_start, base)?;
 
-    // Files carries the sleep dictionary, stress and the workout trajectories. One `2C/01` window
-    // covers all of them, so start at the earliest thing it still needs: a sleep or stress overlap,
-    // or an older workout whose route is still missing (a gap must not hide that route). A source
-    // with no stored row still gets its overlap once another source has history; only a store with
-    // no Files history at all falls back to the full window (a first sync).
-    let sleep_latest = database.latest_sleep_timestamp(address)?;
-    let stress_latest = database.latest_stress_timestamp(address)?;
-    let trajectory_start = database.oldest_incomplete_trajectory_start(address)?;
-    let files_start =
-        if sleep_latest.is_none() && stress_latest.is_none() && trajectory_start.is_none() {
-            base.since
-        } else {
-            let mut start = recent_start(sleep_latest, SLEEP_WINDOW_OVERLAP, base)
-                .min(recent_start(stress_latest, SLEEP_WINDOW_OVERLAP, base));
-            if let Some(seconds) = trajectory_start
-                && let Some(stored) = chrono::DateTime::from_timestamp(seconds, 0)
-            {
-                start = start.min(stored.max(base.since));
-            }
-            start
-        };
+    // Files carries the sleep document, stress and the workout trajectories. One `2C/01` window
+    // covers all of them, so it starts at the earliest source start. An uncovered source keeps the
+    // whole Files window open, which protects a first/backfilled sleep or stress document.
+    let files_sleep_start = covered_start(
+        database,
+        address,
+        SOURCE_FILES_SLEEP,
+        database.latest_truesleep_timestamp(address)?,
+        SLEEP_WINDOW_OVERLAP,
+        base,
+    )?;
+    let stress_start = covered_start(
+        database,
+        address,
+        SOURCE_STRESS,
+        database.latest_stress_timestamp(address)?,
+        SLEEP_WINDOW_OVERLAP,
+        base,
+    )?;
+    let trajectory_start = covered_trajectory_start(database, address, base)?;
+    let files_start = files_sleep_start.min(stress_start).min(trajectory_start);
     plan.push_window(Area::Files, files_start, base)?;
 
     // The workout list stays on the full window: `17/07` is cheap and is the source of the numbers
-    // the Files area needs. Only the per-workout detail is skipped.
+    // the Files area needs. Only the per-workout detail is skipped, and only when a successful
+    // detail read marked the workout complete.
     plan.skip_details = database.workout_numbers_with_detail(address)?;
     plan.skip_trajectories = database.workout_numbers_with_trajectory(address)?;
     Ok(plan)
@@ -782,33 +823,138 @@ impl IncrementalPlan {
     }
 }
 
-/// The start for one area: its newest stored point minus `overlap`, never before the run's `since`.
-fn start_from_history(
+/// A source's narrow start: its newest stored point minus `overlap`, when coverage proves the
+/// requested older part was already read.
+///
+/// `None` (or missing/incomplete coverage) keeps the full `base` window. `latest` is the newest
+/// stored point of this source only; a source proven successfully empty has `latest = None` and
+/// anchors on the last covered window end instead.
+fn covered_start(
+    database: &Database,
+    address: &str,
+    source: &str,
     latest: Option<i64>,
     overlap: chrono::Duration,
     base: &FetchWindow,
-) -> chrono::DateTime<Utc> {
-    latest
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map_or(base.since, |stored| (stored - overlap).max(base.since))
+) -> CommandResult<chrono::DateTime<Utc>> {
+    let Some(coverage) = database.coverage(address, source)? else {
+        return Ok(base.since);
+    };
+    if coverage.continuous_from > base.since.timestamp() {
+        return Ok(base.since);
+    }
+    if latest.is_some_and(|latest| coverage.covered_to < latest) {
+        // Data beyond the last proven window (a partial read or an imported document) is not
+        // covered: read the full window rather than skipping the gap in front of it.
+        return Ok(base.since);
+    }
+    let anchor = latest.unwrap_or(coverage.covered_to);
+    let stored = chrono::DateTime::from_timestamp(anchor, 0).unwrap_or(base.since);
+    Ok((stored - overlap).max(base.since))
 }
 
-/// A Files sub-source's start: its newest stored point minus `overlap`.
-///
-/// Unlike [`start_from_history`], a sub-source with no stored row still gets the overlap (measured
-/// from the run's end) instead of the full window: the Files area is narrowed only when at least
-/// one sub-source already has history, so a store with sleep but no stress does not force a full
-/// re-read while a first sync still does.
-fn recent_start(
-    latest: Option<i64>,
-    overlap: chrono::Duration,
+/// The Files trajectory start: recent once the listing has durable coverage, widened to the oldest
+/// stored route that is still incomplete.
+fn covered_trajectory_start(
+    database: &Database,
+    address: &str,
     base: &FetchWindow,
-) -> chrono::DateTime<Utc> {
-    latest
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map_or((base.until - overlap).max(base.since), |stored| {
-            (stored - overlap).max(base.since)
-        })
+) -> CommandResult<chrono::DateTime<Utc>> {
+    let Some(coverage) = database.coverage(address, SOURCE_TRAJECTORIES)? else {
+        return Ok(base.since);
+    };
+    if coverage.continuous_from > base.since.timestamp() {
+        return Ok(base.since);
+    }
+    let covered_to = chrono::DateTime::from_timestamp(coverage.covered_to, 0).unwrap_or(base.since);
+    let mut start = (covered_to - SLEEP_WINDOW_OVERLAP).max(base.since);
+    if let Some(seconds) = database.oldest_incomplete_trajectory_start(address)?
+        && let Some(stored) = chrono::DateTime::from_timestamp(seconds, 0)
+    {
+        start = start.min(stored.max(base.since));
+    }
+    Ok(start)
+}
+
+/// Sources one successful area outcome proves was stored over the window it read.
+///
+/// Only an `Ok` area document counts. Within Files, each sub-read counts only when it parsed or was
+/// skipped by a capability gate; an `error` sub-read (a failed transfer or parse) must not advance
+/// coverage, so a later run reads that source again. This is what keeps a partial failure from
+/// hiding old data.
+fn covered_sources(area: Area, outcome: &AreaOutcome<serde_json::Value>) -> Vec<&'static str> {
+    let AreaOutcome::Ok(value) = outcome else {
+        return Vec::new();
+    };
+    match area {
+        Area::Activity => vec![SOURCE_ACTIVITY],
+        Area::Sleep => vec![SOURCE_SLEEP_BASIC],
+        Area::Files => files_covered_sources(value),
+        _ => Vec::new(),
+    }
+}
+
+/// The Files sources a parsed document covers.
+fn files_covered_sources(value: &serde_json::Value) -> Vec<&'static str> {
+    let mut sources = Vec::new();
+    // The dictionary document or the legacy `sleep_state.bin` fallback is the same Files sleep
+    // source; either parsed shape proves the read.
+    if subread_proved(value.get("sleep"), &["sleeps", "periods", "skipped"])
+        || subread_proved(value.get("sleepLegacy"), &["periods"])
+    {
+        sources.push(SOURCE_FILES_SLEEP);
+    }
+    if subread_proved(
+        value.get("stress"),
+        &["entries", "note", "version", "skipped"],
+    ) {
+        sources.push(SOURCE_STRESS);
+    }
+    if subread_proved(value.get("workoutFiles"), &["skipped"]) {
+        sources.push(SOURCE_TRAJECTORIES);
+    }
+    sources
+}
+
+/// True when a sub-read document proves the read happened: no `error` at the top level, plus at
+/// least one of the keys its successful/capability-skip shape carries. An empty object is not
+/// evidence; an `error` object means the transfer or parse failed.
+fn subread_proved(value: Option<&serde_json::Value>, proven_keys: &[&str]) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    if value.get("error").is_some() {
+        return false;
+    }
+    if value.is_array() {
+        // `workoutFiles` is a bare array when it parsed.
+        return true;
+    }
+    proven_keys.iter().any(|key| value.get(*key).is_some())
+}
+
+/// Records the coverage a successfully persisted area proves.
+///
+/// Call it only after the area's data reached the store; a read that was not stored must not narrow
+/// the next run.
+fn record_area_coverage(
+    database: &Database,
+    address: &str,
+    area: Area,
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    updated_at: i64,
+) -> CommandResult<()> {
+    for source in covered_sources(area, outcome) {
+        database.record_coverage(
+            address,
+            source,
+            window.since.timestamp(),
+            window.until.timestamp(),
+            updated_at,
+        )?;
+    }
+    Ok(())
 }
 
 /// Persists each finished area as soon as the fetch loop reports it.
@@ -821,6 +967,8 @@ struct StoreCheckpoint {
     database: Arc<Mutex<Database>>,
     address: String,
     started_at: i64,
+    /// The exact per-area windows this run reads, so coverage records what was actually read.
+    options: FetchOptions,
     /// The dialog's per-area list, so a cancelled run still shows what its checkpoints stored.
     progress: Arc<Mutex<Vec<AreaProgress>>>,
     written: Vec<Area>,
@@ -835,6 +983,7 @@ impl StoreCheckpoint {
         database: Arc<Mutex<Database>>,
         address: &str,
         started_at: i64,
+        options: FetchOptions,
         progress: Arc<Mutex<Vec<AreaProgress>>>,
     ) -> Self {
         Self {
@@ -842,6 +991,7 @@ impl StoreCheckpoint {
             database,
             address: address.to_owned(),
             started_at,
+            options,
             progress,
             written: Vec::new(),
             records: 0,
@@ -905,6 +1055,16 @@ impl AreaCheckpoint for StoreCheckpoint {
                 sync_outcome,
                 records,
                 message.as_deref(),
+            )?;
+            // Only after the area document/rows are in the store: coverage is the proof a later
+            // run may narrow against, so a failed write must not create it.
+            record_area_coverage(
+                &guard,
+                &self.address,
+                area,
+                outcome,
+                self.options.window_for(area),
+                captured_at,
             )?;
             Ok((persisted.records, persisted.areas))
         })();
@@ -1234,6 +1394,9 @@ fn fraction(areas: &[AreaProgress]) -> f64 {
 mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
+
+    /// Obviously fake address used by the store-level plan tests.
+    const DEVICE: &str = "AA:BB:CC:DD:EE:FF";
 
     /// Keeps every progress snapshot and trace line a sink publishes.
     struct Recorder {
@@ -1954,6 +2117,25 @@ mod tests {
             workout_samples_before > 0,
             "the first sync reads workout samples"
         );
+        {
+            let database = state.database().expect("demo database");
+            let guard = lock(&database);
+            for source in [
+                SOURCE_ACTIVITY,
+                SOURCE_SLEEP_BASIC,
+                SOURCE_FILES_SLEEP,
+                SOURCE_STRESS,
+                SOURCE_TRAJECTORIES,
+            ] {
+                assert!(
+                    guard
+                        .coverage(huawei_sim::transport::SIM_ADDRESS, source)
+                        .expect("coverage")
+                        .is_some(),
+                    "the first sync must record {source} coverage"
+                );
+            }
+        }
 
         let history: Vec<(&str, i64)> = [
             "activity_minutes",
@@ -2086,19 +2268,28 @@ mod tests {
             2_000,
         )
         .expect("base window");
+        database
+            .record_coverage(
+                DEVICE,
+                SOURCE_ACTIVITY,
+                base.since.timestamp(),
+                base.until.timestamp(),
+                0,
+            )
+            .expect("coverage");
         // Ten days old: older than the 7-day window, so every start clamps to `since`.
         database
             .connection()
             .execute(
                 &format!(
                     "INSERT INTO activity_minutes (device_address, ts, steps) \
-                     VALUES ('AA:BB:CC:DD:EE:FF', {}, 1)",
+                     VALUES ('{DEVICE}', {}, 1)",
                     (now - chrono::Duration::days(10)).timestamp()
                 ),
                 [],
             )
             .expect("old activity row");
-        let plan = incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, false).expect("plan");
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
         assert!(
             plan.windows.iter().all(|(area, _)| *area != Area::Activity),
             "a 10-day gap must not narrow activity past the run window"
@@ -2111,13 +2302,13 @@ mod tests {
             .execute(
                 &format!(
                     "INSERT INTO activity_minutes (device_address, ts, steps) \
-                     VALUES ('AA:BB:CC:DD:EE:FF', {}, 1)",
+                     VALUES ('{DEVICE}', {}, 1)",
                     recent.timestamp()
                 ),
                 [],
             )
             .expect("recent activity row");
-        let plan = incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, false).expect("plan");
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
         let (_, window) = plan
             .windows
             .iter()
@@ -2127,6 +2318,269 @@ mod tests {
             window.since,
             recent - ACTIVITY_WINDOW_OVERLAP,
             "activity starts at the newest minute minus the overlap"
+        );
+    }
+
+    #[test]
+    fn recent_rows_without_coverage_keep_the_full_window() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let base = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("base window");
+        let recent = (now - chrono::Duration::hours(1)).timestamp();
+        database
+            .connection()
+            .execute_batch(&format!(
+                "INSERT INTO activity_minutes (device_address, ts, steps)
+                     VALUES ('{DEVICE}', {recent}, 1);
+                 INSERT INTO sleep_periods
+                     (device_address, start_ts, end_ts, minutes, type_code, type_name,
+                      record_index)
+                     VALUES ('{DEVICE}', {recent}, {recent}, 60, 6, 'light', 0);
+                 INSERT INTO truesleep_nights
+                     (device_address, start_ts, end_ts, summary_json, captured_at)
+                     VALUES ('{DEVICE}', {recent}, {recent}, '{{}}', 0);
+                 INSERT INTO stress_intervals
+                     (device_address, start_ts, end_ts, score, level, algorithm, type_code,
+                      payload_json, captured_at)
+                     VALUES ('{DEVICE}', {recent}, {recent}, 40, 1, NULL, NULL, NULL, 0);
+                 INSERT INTO workouts
+                     (device_address, workout_number, start_ts, detail_json,
+                      has_trajectory_file, trajectory_complete)
+                     VALUES ('{DEVICE}', 1, {recent}, '{{}}', 1, 0);"
+            ))
+            .expect("recent rows");
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
+        assert!(
+            plan.windows.is_empty(),
+            "a first run, a migration or a wider lookback must not narrow just because recent \
+             rows exist: {:?}",
+            plan.windows
+        );
+    }
+
+    #[test]
+    fn basic_and_dictionary_sleep_coverage_are_independent() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let base = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("base window");
+        let basic_end = (now - chrono::Duration::hours(2)).timestamp();
+        let dictionary_end = (now - chrono::Duration::hours(3)).timestamp();
+        database
+            .connection()
+            .execute_batch(&format!(
+                "INSERT INTO sleep_periods
+                     (device_address, start_ts, end_ts, minutes, type_code, type_name,
+                      record_index)
+                     VALUES ('{DEVICE}', {basic_end}, {basic_end}, 60, 6, 'light', 0);
+                 INSERT INTO truesleep_nights
+                     (device_address, start_ts, end_ts, summary_json, captured_at)
+                     VALUES ('{DEVICE}', {dictionary_end}, {dictionary_end}, '{{}}', 0);"
+            ))
+            .expect("sleep rows");
+
+        // Only the basic stream has coverage: Sleep narrows, Files stays full.
+        database
+            .record_coverage(
+                DEVICE,
+                SOURCE_SLEEP_BASIC,
+                base.since.timestamp(),
+                base.until.timestamp(),
+                0,
+            )
+            .expect("basic coverage");
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
+        let (_, sleep_window) = plan
+            .windows
+            .iter()
+            .find(|(area, _)| *area == Area::Sleep)
+            .expect("sleep window");
+        assert_eq!(
+            sleep_window.since,
+            chrono::DateTime::from_timestamp(basic_end, 0).expect("end") - SLEEP_WINDOW_OVERLAP
+        );
+        assert!(
+            plan.windows.iter().all(|(area, _)| *area != Area::Files),
+            "the Files sleep document has no coverage yet and must not narrow"
+        );
+
+        // Give the Files sources their own coverage: Files now narrows from the dictionary end,
+        // independently of the basic stream's later point.
+        for source in [SOURCE_FILES_SLEEP, SOURCE_STRESS, SOURCE_TRAJECTORIES] {
+            database
+                .record_coverage(
+                    DEVICE,
+                    source,
+                    base.since.timestamp(),
+                    base.until.timestamp(),
+                    0,
+                )
+                .expect("files coverage");
+        }
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
+        let (_, sleep_window) = plan
+            .windows
+            .iter()
+            .find(|(area, _)| *area == Area::Sleep)
+            .expect("sleep window");
+        let (_, files_window) = plan
+            .windows
+            .iter()
+            .find(|(area, _)| *area == Area::Files)
+            .expect("files window");
+        assert_eq!(
+            sleep_window.since,
+            chrono::DateTime::from_timestamp(basic_end, 0).expect("end") - SLEEP_WINDOW_OVERLAP
+        );
+        assert_eq!(
+            files_window.since,
+            chrono::DateTime::from_timestamp(dictionary_end, 0).expect("end")
+                - SLEEP_WINDOW_OVERLAP
+        );
+    }
+
+    #[test]
+    fn a_partial_or_failed_read_does_not_cover_the_failed_source() {
+        let partial = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "error": "2C/01 failed" },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(partial)),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "a failed stress sub-read must not advance stress coverage"
+        );
+
+        let gated = serde_json::json!({
+            "sleep": { "skipped": "07/16 TruSleep is not advertised" },
+            "stress": { "skipped": "20/09 auto stress is not advertised" },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(gated)),
+            vec![SOURCE_FILES_SLEEP, SOURCE_STRESS, SOURCE_TRAJECTORIES],
+            "a capability gate is durable evidence the source was not readable"
+        );
+
+        let empty = serde_json::json!({
+            "sleep": {},
+            "stress": {},
+            "workoutFiles": {}
+        });
+        assert!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(empty)).is_empty(),
+            "an empty object is not proof that a source was read"
+        );
+
+        assert!(
+            covered_sources(
+                Area::Sleep,
+                &AreaOutcome::Error("the watch closed the connection".to_owned())
+            )
+            .is_empty(),
+            "a failed area never advances coverage"
+        );
+    }
+
+    #[test]
+    fn a_wider_since_days_keeps_the_full_window_until_it_is_covered() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let narrow = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("narrow window");
+        let wide = FetchWindow::new(
+            now - chrono::Duration::days(30),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("wide window");
+        database
+            .record_coverage(
+                DEVICE,
+                SOURCE_ACTIVITY,
+                narrow.since.timestamp(),
+                narrow.until.timestamp(),
+                0,
+            )
+            .expect("7-day coverage");
+        database
+            .connection()
+            .execute(
+                &format!(
+                    "INSERT INTO activity_minutes (device_address, ts, steps) \
+                     VALUES ('{DEVICE}', {}, 1)",
+                    (now - chrono::Duration::hours(1)).timestamp()
+                ),
+                [],
+            )
+            .expect("recent activity");
+        let plan = incremental_plan(&database, DEVICE, &wide, false).expect("plan");
+        assert!(
+            plan.windows.iter().all(|(area, _)| *area != Area::Activity),
+            "a 30-day request must backfill even though recent rows exist"
+        );
+
+        database
+            .record_coverage(
+                DEVICE,
+                SOURCE_ACTIVITY,
+                wide.since.timestamp(),
+                wide.until.timestamp(),
+                0,
+            )
+            .expect("30-day backfill");
+        let plan = incremental_plan(&database, DEVICE, &wide, false).expect("plan");
+        assert!(
+            plan.windows.iter().any(|(area, _)| *area == Area::Activity),
+            "once the wide window is covered, activity narrows again"
+        );
+    }
+
+    #[test]
+    fn a_proven_empty_files_source_still_narrows() {
+        let database = Database::open_in_memory().expect("database");
+        let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("now");
+        let base = FetchWindow::new(
+            now - chrono::Duration::days(7),
+            now + chrono::Duration::hours(1),
+            2_000,
+        )
+        .expect("base window");
+        for source in [SOURCE_FILES_SLEEP, SOURCE_STRESS, SOURCE_TRAJECTORIES] {
+            database
+                .record_coverage(
+                    DEVICE,
+                    source,
+                    base.since.timestamp(),
+                    base.until.timestamp(),
+                    0,
+                )
+                .expect("coverage");
+        }
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
+        let (_, window) = plan
+            .windows
+            .iter()
+            .find(|(area, _)| *area == Area::Files)
+            .expect("files window");
+        assert_eq!(
+            window.since,
+            base.until - SLEEP_WINDOW_OVERLAP,
+            "a successful empty Files read still narrows from its covered end"
         );
     }
 
@@ -2183,7 +2637,18 @@ mod tests {
                 [],
             )
             .expect("pending trajectory");
-        let plan = incremental_plan(&database, "AA:BB:CC:DD:EE:FF", &base, false).expect("plan");
+        for source in [SOURCE_FILES_SLEEP, SOURCE_STRESS, SOURCE_TRAJECTORIES] {
+            database
+                .record_coverage(
+                    DEVICE,
+                    source,
+                    base.since.timestamp(),
+                    base.until.timestamp(),
+                    0,
+                )
+                .expect("coverage");
+        }
+        let plan = incremental_plan(&database, DEVICE, &base, false).expect("plan");
         let (_, window) = plan
             .windows
             .iter()

@@ -167,6 +167,18 @@ pub struct SyncRun {
     pub record_count: Option<i64>,
 }
 
+/// Continuous window coverage of one durable data source.
+///
+/// The desktop's incremental sync narrows a source only when this interval starts at or before the
+/// run's requested `since`, so an unknown, first, wider or partial read keeps the full window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceCoverage {
+    /// Start of the continuous interval that ends at [`Self::covered_to`].
+    pub continuous_from: i64,
+    /// End of the last successfully stored window in that interval.
+    pub covered_to: i64,
+}
+
 /// Metric the dashboard can chart from per-minute activity rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1051,18 +1063,37 @@ impl Database {
         )?)
     }
 
-    /// The newest stored sleep end from both the `07/0D` periods and the Files dictionary nights.
+    /// The newest stored basic-sleep (`07/0D`) period end.
+    ///
+    /// This is the Sleep area's own stream. It deliberately does not include
+    /// [`Self::latest_truesleep_timestamp`]: the Files dictionary is a separate source with its own
+    /// coverage, and one stream must never narrow the other's first read.
     ///
     /// # Errors
     ///
     /// [`RecordError::Sqlite`].
-    pub fn latest_sleep_timestamp(&self, device_address: &str) -> Result<Option<i64>, RecordError> {
+    pub fn latest_sleep_basic_timestamp(
+        &self,
+        device_address: &str,
+    ) -> Result<Option<i64>, RecordError> {
         Ok(self.connection().query_row(
-            "SELECT MAX(end_ts) FROM (
-                 SELECT end_ts FROM sleep_periods WHERE device_address = ?1
-                 UNION ALL
-                 SELECT end_ts FROM truesleep_nights WHERE device_address = ?1
-             )",
+            "SELECT MAX(end_ts) FROM sleep_periods WHERE device_address = ?1",
+            [device_address],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The newest stored Files dictionary (`sequence_data`) night end.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn latest_truesleep_timestamp(
+        &self,
+        device_address: &str,
+    ) -> Result<Option<i64>, RecordError> {
+        Ok(self.connection().query_row(
+            "SELECT MAX(end_ts) FROM truesleep_nights WHERE device_address = ?1",
             [device_address],
             |row| row.get(0),
         )?)
@@ -1082,6 +1113,87 @@ impl Database {
             [device_address],
             |row| row.get(0),
         )?)
+    }
+
+    /// The stored continuous window coverage of one data source, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn coverage(
+        &self,
+        device_address: &str,
+        source: &str,
+    ) -> Result<Option<SourceCoverage>, RecordError> {
+        Ok(self
+            .connection()
+            .query_row(
+                "SELECT continuous_from, covered_to FROM source_coverage
+                 WHERE device_address = ?1 AND source = ?2",
+                params![device_address, source],
+                |row| {
+                    Ok(SourceCoverage {
+                        continuous_from: row.get(0)?,
+                        covered_to: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Records that `source` was successfully stored over `[since, until]`.
+    ///
+    /// The interval is merged with the stored one only when it touches or overlaps it. A read that
+    /// starts after the stored `covered_to` is a gap, so the continuous interval restarts there; a
+    /// disconnected older read is not folded into the recent tail (the tail is what a narrowed
+    /// sync relies on). Keeping only one continuous interval per source is intentional: the desktop
+    /// narrows only against the interval that ends at the newest stored data.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Sqlite`].
+    pub fn record_coverage(
+        &self,
+        device_address: &str,
+        source: &str,
+        since: i64,
+        until: i64,
+        updated_at: i64,
+    ) -> Result<(), RecordError> {
+        let existing = self.coverage(device_address, source)?;
+        let (continuous_from, covered_to) = match existing {
+            None => (since, until),
+            Some(existing) if until < existing.continuous_from => {
+                // A disconnected older read: keep the recent tail, which is the interval a
+                // narrower sync can rely on. The older part is read again if it is ever requested.
+                (existing.continuous_from, existing.covered_to)
+            }
+            Some(existing) if since > existing.covered_to => {
+                // A forward gap: continuity restarts at the new read.
+                (since, until.max(existing.covered_to))
+            }
+            Some(existing) => (
+                existing.continuous_from.min(since),
+                existing.covered_to.max(until),
+            ),
+        };
+        self.connection().execute(
+            "INSERT INTO source_coverage
+                 (device_address, source, continuous_from, covered_to, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(device_address, source) DO UPDATE SET
+                 continuous_from = excluded.continuous_from,
+                 covered_to = excluded.covered_to,
+                 updated_at = excluded.updated_at",
+            params![
+                device_address,
+                source,
+                continuous_from,
+                covered_to,
+                updated_at
+            ],
+        )?;
+        Ok(())
     }
 
     /// The start of the oldest workout whose trajectory is not stored completely, if any.
@@ -3323,6 +3435,123 @@ mod tests {
             .stress_intervals(DEVICE, 0, i64::MAX)
             .expect("intervals");
         assert_eq!(intervals[0].score, 55);
+    }
+
+    #[test]
+    fn coverage_merges_only_continuous_windows() {
+        let (_directory, database) = database();
+        let coverage = |source| {
+            database
+                .coverage(DEVICE, source)
+                .expect("coverage")
+                .expect("row")
+        };
+        database
+            .record_coverage(DEVICE, "activity", 1_000, 2_000, 1)
+            .expect("first");
+        assert_eq!(
+            coverage("activity"),
+            SourceCoverage {
+                continuous_from: 1_000,
+                covered_to: 2_000
+            }
+        );
+
+        // A later run that touches the stored tail extends it and keeps the early start.
+        database
+            .record_coverage(DEVICE, "activity", 1_500, 2_500, 2)
+            .expect("forward");
+        assert_eq!(
+            coverage("activity"),
+            SourceCoverage {
+                continuous_from: 1_000,
+                covered_to: 2_500
+            }
+        );
+
+        // A backfill that touches the stored start extends it backwards.
+        database
+            .record_coverage(DEVICE, "activity", 500, 1_200, 3)
+            .expect("backfill");
+        assert_eq!(
+            coverage("activity"),
+            SourceCoverage {
+                continuous_from: 500,
+                covered_to: 2_500
+            }
+        );
+
+        // A forward gap restarts continuity; the tail is what narrowing trusts.
+        database
+            .record_coverage(DEVICE, "activity", 3_000, 3_500, 4)
+            .expect("gap");
+        assert_eq!(
+            coverage("activity"),
+            SourceCoverage {
+                continuous_from: 3_000,
+                covered_to: 3_500
+            }
+        );
+
+        // A disconnected older read does not displace the recent tail.
+        database
+            .record_coverage(DEVICE, "activity", 100, 450, 5)
+            .expect("old");
+        assert_eq!(
+            coverage("activity"),
+            SourceCoverage {
+                continuous_from: 3_000,
+                covered_to: 3_500
+            }
+        );
+
+        // Sources never share a row.
+        assert!(
+            database
+                .coverage(DEVICE, "sleep-basic")
+                .expect("missing")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn basic_sleep_and_dictionary_sleep_report_their_own_latest_timestamps() {
+        let (_directory, database) = database();
+        let base = day_start(DAY);
+        database
+            .upsert_sleep(
+                DEVICE,
+                &[SleepRecord {
+                    index: 0,
+                    periods: vec![sleep_period(base, 30, LIGHT_SLEEP_CODE, "light")],
+                }],
+            )
+            .expect("basic sleep");
+        let night = DurableBatch {
+            truesleep: vec![TruSleepNight {
+                start: base - 8 * 3_600,
+                end: base + 4 * 3_600,
+                summary: serde_json::json!({}),
+                stages: Vec::new(),
+            }],
+            ..DurableBatch::default()
+        };
+        database
+            .import_durable_batch(DEVICE, &night, 1_700_000_000, None)
+            .expect("dictionary");
+
+        assert_eq!(
+            database
+                .latest_sleep_basic_timestamp(DEVICE)
+                .expect("basic"),
+            Some(base + 30 * 60)
+        );
+        assert_eq!(
+            database
+                .latest_truesleep_timestamp(DEVICE)
+                .expect("dictionary"),
+            Some(base + 4 * 3_600)
+        );
     }
 
     #[test]

@@ -3102,7 +3102,9 @@ async fn sync_timing_desktop_benchmark() {
     print_desktop_run("desktop-first", &first_timing);
 
     // Derive the second run's plan from what the first stored: every workout detail and every
-    // trajectory is now complete, and the three time-ranged areas only need their overlaps.
+    // trajectory is now complete, and the three time-ranged areas only need their overlaps. The
+    // desktop records durable coverage for those reads; the session crate has no store, so this
+    // benchmark models that covered state explicitly rather than calling `incremental_plan`.
     let workouts = area_json(&first, Area::Workouts);
     let entries = workouts["workouts"].as_array().cloned().unwrap_or_default();
     let detail_numbers: Vec<i64> = entries
