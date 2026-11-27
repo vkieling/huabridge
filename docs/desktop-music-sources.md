@@ -42,15 +42,16 @@ URI from `text/uri-list` (comment lines ignored) or one whitespace-free `text/pl
 parses HTML, never imports files, and refuses more than one link. The existing provider validators
 route the URL to YouTube & Music, Spotify or Apple Music, switch to that tab with `replace: true`
 (other query parameters and every panel's draft stay put), clear that field's stale validation,
-retain any already loaded result, and prefill and focus the field. Nothing is requested until the
-user chooses **Load**.
+retain any already loaded result, and prefill and focus the field. No playlist read or download
+starts until the user chooses **Load**.
 
 A drop is consumed once. If that panel is already reading or downloading, the drop is refused and
 never replayed, so an old async result cannot appear beside a new URL. Portaled dialogs sit outside
 the wrapper's DOM, so a drop on an overlay is refused instead of bypassing the dialog. A window-level
 guard in the shell prevents WKWebView's default navigation for an unhandled external drop without
 stopping propagation; text dropped into an ordinary editable field is left native. Every other
-screen quietly ignores the drop and keeps its route.
+screen keeps its route. See [`desktop-drag-drop.md`](desktop-drag-drop.md) for the native setting
+and the packaged Safari, Chrome and Files picker smoke test.
 
 ### The automatic On watch read
 
