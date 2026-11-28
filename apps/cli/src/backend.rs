@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 
 use huabridge_devices::profile::DeviceProfile;
 use huabridge_devices::registry::Registry;
+use huabridge_proto::policy::DataSyncReply;
 use huabridge_session::LIVE_REQUEST_SPACING;
 use huabridge_session::account::Account;
 use huabridge_session::clock::SystemClock;
@@ -50,6 +51,48 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(12);
 /// The address `diagnose` uses when only the controller state is wanted; obviously fake.
 const CONTROLLER_PROBE_ADDRESS: &str = "00:00:00:00:00:00";
 
+/// Per-invocation connection switches.
+///
+/// These are diagnostics only and come from explicit CLI flags. Nothing here reads the environment,
+/// so the desktop app and a packaged build cannot inherit an experiment from a shell profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectSwitches {
+    /// `--experiment-configure`.
+    pub experiment_configure: bool,
+    /// `--experiment-main-device`.
+    pub experiment_main_device: bool,
+    /// `--experiment-datasync-reply`.
+    pub experiment_datasync_reply: DataSyncReply,
+    /// `--experiment-gb-init`.
+    pub experiment_gb_init: bool,
+    /// The per-connection `1a/05` submission; `--no-submit-account` leaves it off.
+    pub submit_account: bool,
+}
+
+impl Default for ConnectSwitches {
+    fn default() -> Self {
+        Self {
+            experiment_configure: false,
+            experiment_main_device: false,
+            experiment_datasync_reply: DataSyncReply::Off,
+            experiment_gb_init: false,
+            submit_account: true,
+        }
+    }
+}
+
+impl ConnectSwitches {
+    /// Applies every switch to one connection's options.
+    fn apply<'a>(self, options: ConnectOptions<'a>) -> ConnectOptions<'a> {
+        options
+            .with_experiment_configure(self.experiment_configure)
+            .with_experiment_main_device(self.experiment_main_device)
+            .with_experiment_datasync_reply(self.experiment_datasync_reply)
+            .with_experiment_gb_init(self.experiment_gb_init)
+            .with_submit_account(self.submit_account)
+    }
+}
+
 /// Which transport a command uses.
 #[derive(Debug, Clone)]
 enum Kind {
@@ -71,6 +114,7 @@ pub struct Backend {
     profile: Option<DeviceProfile>,
     store: FileCredentialStore,
     timeout: Duration,
+    switches: ConnectSwitches,
 }
 
 impl Backend {
@@ -108,6 +152,7 @@ impl Backend {
         replay: Option<Arc<ReplayStore>>,
         address: String,
         timeout: Duration,
+        switches: ConnectSwitches,
     ) -> Result<Self, CliError> {
         let config = SimConfig::for_scenario(scenario).with_model(model);
         let device_name = config.device_name().to_owned();
@@ -133,6 +178,7 @@ impl Backend {
             profile: Some(profile),
             store: credential_store()?,
             timeout,
+            switches,
         })
     }
 
@@ -141,7 +187,11 @@ impl Backend {
     /// # Errors
     ///
     /// [`CliError::Failure`] when the credential file location cannot be resolved.
-    pub fn for_live(address: String, timeout: Duration) -> Result<Self, CliError> {
+    pub fn for_live(
+        address: String,
+        timeout: Duration,
+        switches: ConnectSwitches,
+    ) -> Result<Self, CliError> {
         Ok(Self {
             kind: Kind::Live,
             address,
@@ -149,6 +199,7 @@ impl Backend {
             profile: None,
             store: credential_store()?,
             timeout,
+            switches,
         })
     }
 
@@ -441,6 +492,7 @@ impl Backend {
             } else {
                 PAIR_RECOVERY_PAUSE
             },
+            switches: self.switches,
         };
         let session = pair_recovering(
             &mut open,
@@ -510,7 +562,13 @@ impl Backend {
         account: &Account,
         profile: &DeviceProfile,
     ) -> Result<Connected, ConnectError> {
-        let options = ConnectOptions::new(SessionIntent::UploadMusic, &SystemClock)
+        let options = self
+            .switches
+            .apply(ConnectOptions::new(
+                SessionIntent::UploadMusic,
+                &SystemClock,
+            ))
+            .with_identity_check(true)
             .with_device_address(&self.address)
             .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
@@ -561,7 +619,13 @@ impl Backend {
         account: &Account,
         profile: &DeviceProfile,
     ) -> Result<Connected, ConnectError> {
-        let options = ConnectOptions::new(SessionIntent::MusicManage, &SystemClock)
+        let options = self
+            .switches
+            .apply(ConnectOptions::new(
+                SessionIntent::MusicManage,
+                &SystemClock,
+            ))
+            .with_identity_check(true)
             .with_device_address(&self.address)
             .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
@@ -612,7 +676,13 @@ impl Backend {
         account: &Account,
         profile: &DeviceProfile,
     ) -> Result<Connected, ConnectError> {
-        let options = ConnectOptions::new(SessionIntent::WatchfaceManage, &SystemClock)
+        let options = self
+            .switches
+            .apply(ConnectOptions::new(
+                SessionIntent::WatchfaceManage,
+                &SystemClock,
+            ))
+            .with_identity_check(true)
             .with_device_address(&self.address)
             .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
@@ -668,6 +738,7 @@ impl Backend {
                 account,
                 device_name: self.device_name.clone(),
                 timeout: self.timeout,
+                switches: self.switches,
                 handles: Vec::new(),
             })),
             Kind::Live => Ok(CliOpener::Live(LiveOpener {
@@ -677,6 +748,7 @@ impl Backend {
                 account,
                 device_name: self.device_name.clone(),
                 timeout: self.timeout,
+                switches: self.switches,
             })),
         }
     }
@@ -749,6 +821,7 @@ struct CliPairConnect<'a> {
     timeout: Duration,
     spacing: Duration,
     pause: Duration,
+    switches: ConnectSwitches,
 }
 
 impl PairConnect for CliPairConnect<'_> {
@@ -757,14 +830,18 @@ impl PairConnect for CliPairConnect<'_> {
         transport: DynTransport,
         progress: &'a mut dyn ProgressSink,
     ) -> PairAttemptFuture<'a> {
-        let options =
-            ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
-                .with_device_address(self.address)
-                .with_watch_name(self.device_name)
-                .with_timeout(self.timeout)
-                .with_overall_timeout(overall_timeout(self.timeout))
-                .with_request_spacing(self.spacing)
-                .with_progress(progress);
+        let options = self
+            .switches
+            .apply(ConnectOptions::new(
+                SessionIntent::Pair(BindConsent::Confirmed),
+                &SystemClock,
+            ))
+            .with_device_address(self.address)
+            .with_watch_name(self.device_name)
+            .with_timeout(self.timeout)
+            .with_overall_timeout(overall_timeout(self.timeout))
+            .with_request_spacing(self.spacing)
+            .with_progress(progress);
         boxed_pair_attempt(connect_with(
             transport,
             self.profile,
@@ -839,6 +916,7 @@ pub struct SimOpener {
     /// The watch name the main-device experiment's `01/3e` carries.
     device_name: String,
     timeout: Duration,
+    switches: ConnectSwitches,
     handles: Vec<SimWatchHandle>,
 }
 
@@ -855,7 +933,11 @@ impl SessionOpener for SimOpener {
             &self.profile,
             &self.store,
             &self.account,
-            ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+            self.switches
+                .apply(ConnectOptions::new(
+                    SessionIntent::Fetch(area),
+                    &SystemClock,
+                ))
                 .with_device_address(SIM_ADDRESS)
                 .with_watch_name(&self.device_name)
                 .with_timeout(self.timeout)
@@ -874,6 +956,7 @@ pub struct LiveOpener {
     /// The watch name the main-device experiment's `01/3e` carries.
     device_name: String,
     timeout: Duration,
+    switches: ConnectSwitches,
 }
 
 impl SessionOpener for LiveOpener {
@@ -895,7 +978,11 @@ impl SessionOpener for LiveOpener {
             &self.profile,
             &self.store,
             &self.account,
-            ConnectOptions::new(SessionIntent::Fetch(area), &SystemClock)
+            self.switches
+                .apply(ConnectOptions::new(
+                    SessionIntent::Fetch(area),
+                    &SystemClock,
+                ))
                 .with_device_address(&self.address)
                 .with_watch_name(&self.device_name)
                 .with_timeout(self.timeout)

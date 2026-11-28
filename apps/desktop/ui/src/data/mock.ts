@@ -2579,6 +2579,14 @@ export const mockSource: DataSource = {
     return mockMusicStale ? MOCK_NOW_STALE : MOCK_NOW;
   },
 
+  async openExternal(url: string) {
+    // The browser preview has no Tauri command; keep the mock's links usable without navigating
+    // the preview window itself.
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  },
+
   async listDevices() {
     await latency();
     failIfAsked("The device list");

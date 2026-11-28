@@ -159,6 +159,8 @@ describe("Apple Music notice gate", () => {
     expect(markup).toContain("The audio comes from YouTube, not Apple Music");
     expect(markup).toContain("Matches can be wrong");
     expect(markup).toContain("DRM-protected");
+    expect(markup).toContain("Apple Media Services Terms");
+    expect(markup).toContain("not affiliated with Apple");
     expect(markup).toContain("I understand");
     expect(markup).not.toContain('id="apple-music-url"');
     expect(markup).not.toContain("Download 0 to this Mac");

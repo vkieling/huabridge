@@ -162,6 +162,9 @@ pub enum CommandError {
     /// A timestamp or date could not be parsed.
     #[error("The date `{0}` could not be read.")]
     BadDate(String),
+    /// An external link could not be validated or opened in the system browser.
+    #[error("{0}")]
+    ExternalLink(String),
     /// The Bluetooth helper is not available.
     #[error("The Bluetooth helper could not be started: {0}")]
     Helper(String),

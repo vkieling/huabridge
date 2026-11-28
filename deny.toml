@@ -1,0 +1,58 @@
+# cargo-deny configuration. The offline checks (`licenses`, `bans`, `sources`) run as a blocking
+# step in the macOS CI job; the advisory database needs the network and runs only in the scheduled
+# `advisories` workflow and `scripts/advisories.sh`.
+#
+# The allow list is the SPDX set recorded in THIRD_PARTY_NOTICES.md, plus the workspace's own
+# AGPL-3.0-or-later. MPL-2.0 (file-level copyleft) and permissive licenses are AGPL-compatible;
+# LGPL-2.1-or-later appears only inside `OR` expressions that already offer MIT or Apache-2.0, so
+# it is deliberately not allowed on its own.
+
+[advisories]
+# Keep this section small: `cargo deny check advisories` is the opt-in, network-using check.
+ignore = []
+
+[licenses]
+# Every expression declared by a locked dependency, as listed in THIRD_PARTY_NOTICES.md.
+allow = [
+    "0BSD",
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = []
+
+[bans]
+# Duplicate major versions are worth reviewing but do not fail the gate; new ones show up in the
+# `cargo deny` output and in dependency PRs.
+multiple-versions = "warn"
+# Workspace-internal dependencies are path-only (`{ path = "..." }`), which cargo-deny reports as
+# wildcards. They are pinned by the workspace, so keep the noise but never fail on it.
+wildcards = "warn"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# Everything builds from crates.io. Vendored or forked sources need an explicit entry here.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

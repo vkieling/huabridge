@@ -296,6 +296,12 @@ export default function AppleMusicSource({
                 error; there is no account to add.
               </p>
               <p>
+                Apple's own terms, including the Apple Media Services Terms and Conditions, may
+                restrict automated access to Apple Music pages. This app reads only the public page
+                you paste, as itself and not as a browser, and it is not affiliated with Apple. You
+                are responsible for complying with Apple's terms.
+              </p>
+              <p>
                 Only the accepted flag is stored, in a mode-0600 file. No Apple Music account, token
                 or link is stored. Files stay in the library on this Mac until you send them to the
                 watch from Transfers. You can keep using Files without this.

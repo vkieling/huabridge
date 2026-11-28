@@ -63,7 +63,8 @@ The watch is the user's real device, bound to their Huawei account and phone.
   account-switch commands stay unsent; `huabridge_proto::policy` enforces this for the Rust code.
 - Every authenticated connection submits the account (`1a/05`) after capability discovery, as
   Gadgetbridge does; its absence was the Fit 4's ~26 s connection cut (`docs/data/fit4-observed.md`
-  quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for diagnostics only.
+  quirk 8). The diagnostics-only `--no-submit-account` CLI flag turns the step off for one
+  invocation; no environment variable does.
 - Reads follow `docs/data/`: `fetch` never binds and only sends the replies the watch requires
   (`2C/06`, P2P `cmd 3`) plus the account submission. Fetch files last and ask the user to confirm
   Huawei Health still reconnects after the first file run.

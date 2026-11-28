@@ -2,9 +2,9 @@
  * About HuaBridge: identity, licence, source and the notices that ship with the bundle.
  *
  * The version comes from the running Tauri bundle (`about`), and the notices from the bundled
- * resource (`third_party_notices`); neither value is copied into the front end. The source URL is
- * plain selectable text because this app has no external-link opener yet: a webview anchor would
- * navigate the window away from the app.
+ * resource (`third_party_notices`); neither value is copied into the front end. Both addresses use
+ * [`ExternalLink`], so the webview hands them to the system browser instead of navigating away from
+ * the app.
  *
  * The page is deliberately local and works without a watch or Bluetooth.
  */
@@ -15,13 +15,14 @@ import { useState } from "react";
 
 import { dataSource, errorMessage } from "../data";
 import { keys } from "../lib/keys";
+import { ExternalLink } from "../components/ExternalLink";
 import { ErrorBlock, LoadingBlock, PageHeader, Panel, Pill } from "../components/ui";
 
 /** The no-affiliation sentence the project's NOTICE.md and CLI both use. */
 export const NO_AFFILIATION =
   "Unofficial; not affiliated with Huawei, Honor, Google/YouTube, Spotify, Apple or Pocket Casts.";
 
-/** Plain-text addresses, shown without an anchor so the webview never leaves the app. */
+/** The addresses open in the system browser through the desktop navigation guard. */
 export const SOURCE_REPOSITORY = "https://github.com/vkielin/huabridge";
 export const GADGETBRIDGE_REPOSITORY = "https://codeberg.org/Freeyourgadget/Gadgetbridge";
 
@@ -69,11 +70,16 @@ export default function About() {
               <div>
                 <div className="settings-field-label">Source code</div>
                 <div className="settings-field-hint">
-                  The repository and issue tracker. Select the address to copy it.
+                  The repository and issue tracker. Opens in your browser.
                 </div>
               </div>
               <div className="settings-field-value">
-                <span className="mono about-url">{info?.sourceUrl ?? SOURCE_REPOSITORY}</span>
+                <ExternalLink
+                  className="mono about-url"
+                  href={info?.sourceUrl ?? SOURCE_REPOSITORY}
+                >
+                  {info?.sourceUrl ?? SOURCE_REPOSITORY}
+                </ExternalLink>
               </div>
             </div>
           </div>
@@ -111,7 +117,11 @@ export default function About() {
               behaviour was ported to Rust and modified in 2026. Gadgetbridge is not affiliated with
               HuaBridge and does not endorse it.
             </p>
-            <p className="mono about-url">{GADGETBRIDGE_REPOSITORY}</p>
+            <p>
+              <ExternalLink className="mono about-url" href={GADGETBRIDGE_REPOSITORY}>
+                {GADGETBRIDGE_REPOSITORY}
+              </ExternalLink>
+            </p>
             <p>
               The desktop UI ships IBM Plex Sans and IBM Plex Mono, and uses icon paths from Tabler
               Icons and Simple Icons. Each keeps its own licence; the copyright lines and full texts

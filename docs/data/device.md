@@ -23,7 +23,7 @@ Implementation: `HuaweiDeviceReader.swift`; reference `DeviceConfig.java`.
 `01/3C`, `01/12`, `01/1D`, `01/21`, `01/30` and `09/15` come from Gadgetbridge's
 `initializeDynamicServices` queue, not from the read path (`HuaweiDeviceReader.swift` does not send
 them). They are reachable only through the user-approved init-queue experiment
-(`HUABRIDGE_EXPERIMENT_GB_INIT=1`; [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
+(`--experiment-gb-init`; [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
 "Gadgetbridge init queue experiment"). `01/30` is a **write** that records agreement consent on the
 watch; the others are reads or session steps. The turn-by-turn table, gates and the list of
 settings writes the experiment deliberately skips are in that section.
@@ -43,7 +43,7 @@ halves; `huabridge_session::channel` answers from inside a wait, so the reply wo
 capability discovery when expanded bits 109 and 182 are set (`HuaweiState.supportsMultiDevice`,
 `HuaweiState.supportsReverseCapabilities`, `HuaweiSupportProvider.java:1059-1060`); here they are
 reachable only through the user-approved main-device experiment
-(`HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1`;
+(`--experiment-main-device`;
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
 user-approved 2026-11-23)"). The payload builders are `huabridge_proto::codec::device::
 {reverse_capabilities_payload, set_up_device_status_payload}`, byte-for-byte from
@@ -63,7 +63,7 @@ The battery push `01/27` (same layout, watch-initiated) is not requested by `fet
 
 `01/05` set time is **never** part of a normal read: it is a write to the watch's clock, it is on
 `huabridge_proto::policy::DENIED`, and only the user-approved post-auth configure experiment reaches it
-(`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`;
+(`--experiment-configure`;
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment"). The
 encoding is `DeviceConfig.TimeRequest` over `HuaweiUtil.getTimeAndZoneId`; the zone name is not sent.
 

@@ -277,6 +277,11 @@ function ConsentNotice({
             Accounts created with Google or Apple sign-in have no Pocket Casts password, so this
             panel cannot sign them in.
           </li>
+          <li>
+            Pocket Casts' own terms may restrict automated access to its service and downloading
+            episodes; this app is not affiliated with Pocket Casts, and you are responsible for
+            complying with those terms.
+          </li>
           <li>Nothing is requested from Pocket Casts until you accept this notice.</li>
         </ul>
         {failure ? <ErrorBlock title="The notice could not be saved" message={failure} /> : null}

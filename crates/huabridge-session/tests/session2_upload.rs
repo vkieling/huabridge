@@ -1629,7 +1629,7 @@ async fn an_upload_without_the_account_submission_sends_no_account_command() {
     assert!(!watch.account_submitted());
     assert!(
         !watch.served_commands().contains(&(0x1a, 0x05)),
-        "HUAWEI_FIT_SUBMIT_ACCOUNT=0 sends nothing"
+        "--no-submit-account sends nothing"
     );
 }
 

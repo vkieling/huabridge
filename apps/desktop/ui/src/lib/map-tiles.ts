@@ -107,7 +107,7 @@ export function describeTileProvider(raw: string | null | undefined): TileProvid
       kind: "osm",
       label: "OpenStreetMap",
       host: url.host,
-      attribution: `© <a href="${OSM_COPYRIGHT_URL}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors`,
+      attribution: `© <a href="${OSM_COPYRIGHT_URL}" rel="noopener noreferrer">OpenStreetMap</a> contributors`,
     };
   }
 

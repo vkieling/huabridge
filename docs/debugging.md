@@ -63,7 +63,7 @@ on a timer (`docs/data/fit4-observed.md` quirk 8). Every connection must send `1
 capability discovery, as Gadgetbridge does. With `HUABRIDGE_TRACE=1` look for
 `gb-init step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
 
-- no `1a/05` line at all: `HUAWEI_FIT_SUBMIT_ACCOUNT=0` is set, or the watch does not advertise both
+- no `1a/05` line at all: `--no-submit-account` was passed, or the watch does not advertise both
   `1a/05` and `1a/06` (the step then logs `ok=false` with the codec's gate message). Release builds
   submit by default.
 - `ok=false` with a timeout: the watch ignored the step; the connection continues but may still be

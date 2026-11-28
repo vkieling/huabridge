@@ -38,8 +38,9 @@ struct HuaweiBTHelperMain {
         engine.sendHello()
 
         let reader = Thread {
+            let lines = CappedLineReader()
             while true {
-                guard let line = readLine(strippingNewline: true) else {
+                guard let line = lines.nextLine() else {
                     mailbox.finish()
                     return
                 }

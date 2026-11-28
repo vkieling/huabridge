@@ -3,35 +3,55 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+# Read-only by default; jobs that need more (none today) grant it themselves.
+permissions:
+  contents: read
+
+# A new push to the same branch or PR supersedes the run still in flight.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   macos:
     name: macOS gates
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: "1.100.0"
           components: clippy,rustfmt
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: "22"
-      - name: Install shell and workflow linters
-        run: brew install shellcheck actionlint
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/desktop/ui/package-lock.json
+      - name: Install shell and workflow linters, cargo-deny
+        run: brew install shellcheck actionlint cargo-deny
       - name: Run every offline gate
         run: scripts/check.sh
+      - name: Licenses, bans and sources (cargo-deny)
+        run: cargo deny check licenses bans sources
 
   linux:
     name: Linux cargo gates
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: "1.100.0"
           components: clippy,rustfmt
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Formatting
         run: cargo fmt --all --check
       - name: "Clippy (desktop shell excluded: it is macOS-only for now)"

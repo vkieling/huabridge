@@ -6,8 +6,9 @@
 //! Mac's credential. On launch the remembered identity is selected before any Bluetooth helper is
 //! started, so every screen can read the cache for that address.
 //!
-//! With the user's setting on (the default for a remembered watch) the app then makes exactly one
-//! read-only authenticated check: a single `Intent::Fetch(Device)` connection that submits the
+//! With the user's setting on (an explicit opt-in for every newly remembered watch; a value the
+//! user already saved is preserved) the app then makes exactly one read-only authenticated check:
+//! a single `Intent::Fetch(Device)` connection that submits the
 //! account, closes, and never pairs, reads an area, keeps a socket or retries. A failure leaves the
 //! watch's history and pairing alone; the UI offers an explicit retry or pairing action.
 //!
@@ -64,8 +65,13 @@ pub struct StartupRecord {
     /// Last watch that actually completed a pairing or authenticated a read.
     #[serde(default)]
     pub watch: Option<RememberedWatch>,
-    /// Whether to make the one startup check. On by default for a remembered watch.
-    #[serde(default = "default_true")]
+    /// Whether to make the one startup check. Off by default for a newly remembered watch; the
+    /// user opts in from App settings.
+    ///
+    /// A record written before the opt-in default still has the field, so its `true` is preserved.
+    /// A legacy file that omitted the field is read as `true` too: that was the old behaviour, and
+    /// silently changing a saved setting is worse than keeping it.
+    #[serde(default = "default_legacy_true")]
     pub check_on_open: bool,
 }
 
@@ -74,7 +80,7 @@ impl Default for StartupRecord {
         Self {
             version: STARTUP_VERSION,
             watch: None,
-            check_on_open: true,
+            check_on_open: false,
         }
     }
 }
@@ -89,7 +95,6 @@ impl StartupRecord {
             .filter(|watch| watch.address.eq_ignore_ascii_case(address))
             .map(|watch| watch.name.clone())
             .unwrap_or_default();
-        let first_watch = self.watch.is_none();
         let name = name.trim();
         let name = if name.is_empty() {
             previous_name
@@ -102,10 +107,6 @@ impl StartupRecord {
             name,
             last_authenticated_at: at.to_owned(),
         });
-        if first_watch {
-            // A known watch starts with the check on; later watch changes keep the user's choice.
-            self.check_on_open = true;
-        }
     }
 }
 
@@ -113,7 +114,8 @@ fn startup_version() -> u32 {
     STARTUP_VERSION
 }
 
-fn default_true() -> bool {
+/// The old serialized default. A record without the field keeps its previous behaviour.
+fn default_legacy_true() -> bool {
     true
 }
 
@@ -722,12 +724,24 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_has_no_watch_and_defaults_the_check_on() {
+    fn a_missing_file_has_no_watch_and_defaults_the_check_off() {
         let directory = tempfile::tempdir().expect("temp dir");
         let store = StartupStore::at(directory.path().join("startup.json"));
         let loaded = store.load();
         assert!(loaded.watch.is_none());
-        assert!(loaded.check_on_open);
+        assert!(!loaded.check_on_open);
+    }
+
+    #[test]
+    fn a_legacy_record_without_the_field_keeps_the_old_default() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let store = StartupStore::at(directory.path().join("startup.json"));
+        fs::write(
+            store.path(),
+            r#"{"version":1,"watch":{"address":"AA:BB:CC:DD:EE:FF","name":"Watch Fit 4"}}"#,
+        )
+        .expect("legacy record");
+        assert!(store.load().check_on_open);
     }
 
     #[test]
@@ -741,7 +755,7 @@ mod tests {
         let watch = loaded.watch.expect("watch");
         assert_eq!(watch.address, "AA:BB:CC:DD:EE:FF");
         assert_eq!(watch.name, "Watch Fit 4");
-        assert!(loaded.check_on_open);
+        assert!(!loaded.check_on_open, "a newly remembered watch is opt-in");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -804,11 +818,25 @@ mod tests {
     }
 
     #[test]
-    fn the_status_never_claims_connected() {
-        let state = StartupState::from_record(
-            record("AA:BB:CC:DD:EE:FF", "Watch Fit 4"),
-            PairingStatus::Paired,
+    fn a_second_watch_keeps_an_explicit_on_setting() {
+        let mut record = record("AA:BB:CC:DD:EE:FF", "First watch");
+        record.check_on_open = true;
+        record.remember(
+            "11:22:33:44:55:66",
+            "Second watch",
+            "2026-11-25T11:00:00+01:00",
         );
+        assert!(
+            record.check_on_open,
+            "an explicit opt-in survives a watch change"
+        );
+    }
+
+    #[test]
+    fn the_status_never_claims_connected() {
+        let mut record = record("AA:BB:CC:DD:EE:FF", "Watch Fit 4");
+        record.check_on_open = true;
+        let state = StartupState::from_record(record, PairingStatus::Paired);
         let status = state.status();
         assert_eq!(status.phase, StartupPhase::Ready);
         assert!(status.detail.contains("link is closed"));
@@ -871,8 +899,11 @@ mod tests {
         let status = state.startup_status();
         assert!(status.known_watch);
         assert_eq!(status.phase, StartupPhase::Ready);
-        assert!(status.check_on_open);
-        assert!(status.automatic_check);
+        assert!(
+            !status.check_on_open,
+            "the startup check is opt-in for a newly restored watch"
+        );
+        assert!(!status.automatic_check);
         assert!(!directory.path().join("startup.json").exists());
     }
 
@@ -1065,7 +1096,7 @@ mod tests {
         let state = std::sync::Arc::new(AppState::for_test(directory.path()));
         let observer: std::sync::Arc<dyn crate::sync::SyncObserver> =
             std::sync::Arc::new(SilentObserver);
-        let outcome = check_saved_watch_with(state.clone(), observer, false, |_setup| async move {
+        let outcome = check_saved_watch_with(state.clone(), observer, true, |_setup| async move {
             Err(ConnectError::MissingSecretKey)
         })
         .await

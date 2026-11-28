@@ -1,0 +1,34 @@
+name: Advisories
+
+# Opt-in, network-using checks: the RustSec database and npm's audit endpoint. Kept out of the PR
+# workflows so a newly published advisory never blocks an unrelated change; run it weekly, on
+# demand, or locally with `scripts/advisories.sh`.
+on:
+  schedule:
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  advisories:
+    name: RustSec and npm audit
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+      - name: Install cargo-deny
+        run: brew install cargo-deny
+      - name: RustSec advisories (Cargo.lock)
+        run: cargo deny check advisories
+      - name: npm audit (production dependencies)
+        working-directory: apps/desktop/ui
+        run: npm audit --omit=dev

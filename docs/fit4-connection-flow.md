@@ -44,7 +44,7 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUABRIDGE_EXPERIMENT_DATASYNC_REPLY`) or the rest of Gadgetbridge's init queue (`HUABRIDGE_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is passed as a per-invocation CLI flag: the post-auth configure step (`--experiment-configure`), the main-device declaration (`--experiment-main-device`), the DataSync config reply (`--experiment-datasync-reply`) or the rest of Gadgetbridge's init queue (`--experiment-gb-init`). Each is read once per connection; only the flag (with `1` or `ack` for the DataSync reply) turns one on. None is read from the environment, so a packaged app or a shell profile cannot enable one by accident. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
 
 ## Authentication-time pushes
 
@@ -68,7 +68,7 @@ does the same:
 
 The simulator models the shape with `SimConfig::with_auth_pushes` (`docs/sim.md`).
 
-## Post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`)
+## Post-auth configure experiment (`--experiment-configure`)
 
 **Experiment only, approved by the user on 2026-11-23 for one live run. Tested that day: not the
 cause of the ~26 s cut** (the missing account submission was, quirk 8); the switch stays available
@@ -86,13 +86,13 @@ What it sends, right after authentication and before the intent's first command 
 | 3 | `01/08` battery | tag `01` |
 
 - Gadgetbridge's `SetTimeRequest(this, true)` re-sends `01/05` when the watch's reported time differs by even one second; the experiment sends it once, so the effect stays one variable.
-- **Policy:** `01/05` is on the deny-list (`huabridge_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huabridge_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huabridge_proto::policy::Experiment::CONFIGURE`, which `ConnectOptions::with_experiment_configure` / the environment variable sets on the channel. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
-- Read once per connection: only the literal value `1` turns it on. A reply that carries a `7f` error is logged at debug level and the connection continues.
+- **Policy:** `01/05` is on the deny-list (`huabridge_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huabridge_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huabridge_proto::policy::Experiment::CONFIGURE`, which `ConnectOptions::with_experiment_configure` sets on the channel when `--experiment-configure` is passed. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
+- Per invocation only: the flag turns it on for this connection. No environment variable can. A reply that carries a `7f` error is logged at debug level and the connection continues.
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUAWEI_FIT_EXPERIMENT_CONFIGURE=1 HUABRIDGE_TRACE=1 \
-    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
+  HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
+    music upload <file> --confirm-upload --experiment-configure
   ```
 
 - Trace lines to look for, in order: `configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`, then the intent's own commands. The upload's cut-off line must then be compared with the ~26 s baseline: a cut **later than 26 s** (or an upload that finishes) is the result; anything else means the configure step was not the cause.
@@ -100,7 +100,7 @@ What it sends, right after authentication and before the intent's first command 
 
 ## Main-device declaration (experiment, user-approved 2026-11-23)
 
-**Experiment only, approved by the user on 2026-11-23 for one live run, extended on the same day after its first result. Tested that day: not the cause of the cut.** The approval overrides this build's read-only policy for the declaration and the exchange it triggers: `01/3f` reverse capabilities, `01/3e` set-up device status, the `01/10` phone-info answer and the `01/10`/`37/02` messages that follow. None is on any intent's allow-list; they live in `huabridge_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huabridge_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1` sets on the channel.
+**Experiment only, approved by the user on 2026-11-23 for one live run, extended on the same day after its first result. Tested that day: not the cause of the cut.** The approval overrides this build's read-only policy for the declaration and the exchange it triggers: `01/3f` reverse capabilities, `01/3e` set-up device status, the `01/10` phone-info answer and the `01/10`/`37/02` messages that follow. None is on any intent's allow-list; they live in `huabridge_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huabridge_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `--experiment-main-device` sets on the channel.
 
 Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads alike (`docs/data/fit4-observed.md` quirk 8), while Huawei Health and Gadgetbridge upload whole songs. Gadgetbridge's `initializeDynamicServices` queues two requests after capability discovery that this host never sends (`HuaweiSupportProvider.java:1059-1060`):
 
@@ -118,19 +118,19 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
 - **The watch then treats the host as its phone** and expects the `01/10` answer, exactly as `AsynchronousResponse.handlePhoneInfo` (`AsynchronousResponse.java:429-447`) builds it with `GetPhoneInfoRequest`: `DeviceConfig.PhoneInfo.Request` (`DeviceConfig.java:814-860`) writes one TLV per requested tag, in the request's order, with forced values — `02`/`04` empty, `08` = `"14"`, `0f` skipped, `11` = int `1600103320`, `15` empty, `00` skipped, every other tag one `0x00` byte. A body that is only `7f = 0x000186A0` is an ack and gets no reply. The answer must work wherever the request arrives: inside a request wait and inside the upload loop's own reads. One hook in `Channel` (`answer_watch_request`) does both; `huabridge_session::channel` is the only implementation.
 - `01/10` and `37/02` arrive around the declaration; a main-device session skips a late `01/3e` reply, `37/02` (Gadgetbridge only routes it to callbacks) and skips `37/01` unless the DataSync reply experiment is on (see the next section).
 - Independent of the configure experiment: either switch may be on alone, and both together send the configure step first.
-- Read once per connection: only the literal value `1` turns it on.
+- Per invocation only: the flag turns it on for this connection.
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1 HUABRIDGE_TRACE=1 \
-    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
+  HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
+    music upload <file> --confirm-upload --experiment-main-device
   ```
 
 - Trace lines to look for, in order: `main-device step=01/3f ok=true code=None`, `main-device step=01/3e sent (no reply expected)`, `phone-info answered tags=8` (the count only, never the values), then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and a rejected `01/3f` logs `ok=false` with the reply's `7f` code in decimal as `code=Some(…)` (`code=None` means OK or no `7f`). An ack-only `01/10` logs `phone-info ack (no reply)`. (These lines need the trace filter to include `huabridge_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
 - Read the result as: the upload either completes inside one connection or is still cut at about 26 s. Completion means the missing declaration was the cause; a cut with the declaration and the phone-info answer both logged means it was not.
 - After the experiment, either remove the switch, make the declaration the default (with the resume/budget changes that implies), or document the outcome here; it must not stay an experiment by accident.
 
-## DataSync config reply experiment (`HUABRIDGE_EXPERIMENT_DATASYNC_REPLY`)
+## DataSync config reply experiment (`--experiment-datasync-reply`)
 
 **Experiment only, approved by the user on 2026-11-23 for one live upload. Tested that day: it is
 WeChat's config request, and answering it does not help** (quirk 13). The approval overrides
@@ -167,8 +167,8 @@ Two modes, read once per connection like the other experiments:
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUABRIDGE_EXPERIMENT_DATASYNC_REPLY=ack HUABRIDGE_TRACE=1 \
-    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
+  HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
+    music upload <file> --confirm-upload --experiment-datasync-reply ack
   ```
 
 - Trace lines to look for, one per config item per copy:
@@ -206,7 +206,7 @@ unverified peer was cut by the watch about 26 s after the connection opened.
   `gb-init step=1a/05 ok=true`.
 - **Now the default**, not an experiment: `1a/05` is on the `Fetch` and `UploadMusic` policy rows as
   well as `Pair`, and every front end (CLI fetch, CLI upload, desktop sync, desktop upload) goes
-  through the same `connect_with`. `HUAWEI_FIT_SUBMIT_ACCOUNT=0` (or
+  through the same `connect_with`. `--no-submit-account` (or
   `ConnectOptions::with_submit_account(false)`) turns it off for diagnostics only. The flag set
   `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` and `Experiment::ACCOUNT` are gone.
 - `pair` is unchanged: it submits the account itself, after the init chain, and never twice.
@@ -231,7 +231,7 @@ unverified peer was cut by the watch about 26 s after the connection opened.
   a diagnostic budget (`FetchOptions::with_session_budget`). The files area's six-second start
   margin applies only when a budget is set.
 
-## Gadgetbridge init queue experiment (`HUABRIDGE_EXPERIMENT_GB_INIT=1`)
+## Gadgetbridge init queue experiment (`--experiment-gb-init`)
 
 **Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs. Tested that
 day: not the cause of the ~26 s cut** (the account submission was, and the queue's own `1a/05` is
@@ -239,7 +239,7 @@ now sent by every connection before it). The approval overrides this build's rea
 the reads and the session steps below
 (`huabridge_proto::policy::EXPERIMENT_GB_INIT`, reachable only through
 `huabridge_proto::policy::Experiment::GB_INIT`, which `ConnectOptions::with_experiment_gb_init` /
-`HUABRIDGE_EXPERIMENT_GB_INIT=1` sets on the channel).
+`--experiment-gb-init` sets on the channel).
 
 Why: Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the
 account command (`HuaweiSupportProvider.java:1055-1102`). This host sends none of it, so if the
@@ -295,13 +295,13 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
   queues it; this host has no such store either and logs
   `gb-init step=02/05 skipped=no stored notification-capabilities byte …`.
 - `01/3F`/`01/3E`, `01/10` and `37/02` reuse the main-device code. With
-  `HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1` also on, the declaration is sent once, by that experiment,
+  `--experiment-main-device` also on, the declaration is sent once, by that experiment,
   and this one logs the two as skipped; `01/10` is answered and `37/02` skipped in both cases.
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUABRIDGE_EXPERIMENT_GB_INIT=1 HUABRIDGE_TRACE=1 \
-    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
+  HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
+    music upload <file> --confirm-upload --experiment-gb-init
   ```
 
 - Trace lines to look for, in this order:

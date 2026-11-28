@@ -58,15 +58,15 @@ function renderPage(): string {
 afterEach(cleanup);
 
 describe("About HuaBridge", () => {
-  it("names the app, version, licence and source without a navigation link", () => {
+  it("names the app, version, licence and source through the external-link component", () => {
     const markup = renderPage();
 
     expect(markup).toContain("About HuaBridge");
     expect(markup).toContain(ABOUT.tagline);
     expect(markup).toContain("Version 0.1.0");
     expect(markup).toContain("AGPL-3.0-or-later");
-    expect(markup).toContain(ABOUT.sourceUrl);
-    expect(markup).not.toContain(`href="${ABOUT.sourceUrl}"`);
+    expect(markup).toContain(`href="${ABOUT.sourceUrl}"`);
+    expect(markup).toContain('rel="noopener noreferrer"');
   });
 
   it("states the no-affiliation line and credits Gadgetbridge", () => {

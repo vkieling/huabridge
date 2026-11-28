@@ -477,7 +477,7 @@ pub fn describe(tlv: &Tlv) -> Vec<TlvEntry> {
 }
 
 // -------------------------------------------------------------------------------------------
-// Gadgetbridge's dynamic init queue (`HUABRIDGE_EXPERIMENT_GB_INIT`).
+// Gadgetbridge's dynamic init queue (`--experiment-gb-init`).
 //
 // `initializeDynamicServices` (`service/devices/huawei/HuaweiSupportProvider.java:1055-1102`)
 // queues these after capability discovery. Only the reads and the session/handshake steps are

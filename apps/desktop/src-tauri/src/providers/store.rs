@@ -103,6 +103,16 @@ impl ProviderStore {
         }
     }
 
+    /// A store with no backing file.
+    ///
+    /// Used when no home directory exists. Reads and writes report
+    /// [`ProviderStoreError::NoHomeDirectory`] instead of resolving a relative path against the
+    /// process working directory, where a notice file would otherwise appear.
+    #[must_use]
+    pub fn unavailable() -> Self {
+        Self { path: None }
+    }
+
     /// The default Pocket Casts store, honouring `HUABRIDGE_PROVIDERS_DIR`.
     ///
     /// Without that override the path is `<home>/.config/huabridge/providers/pocketcasts.json`.
@@ -316,6 +326,20 @@ mod tests {
         let store = ProviderStore::new(directory.path().join(POCKET_CASTS_FILE));
         assert_eq!(store.token().expect("token"), None);
         assert!(!store.consent().expect("consent"));
+    }
+
+    #[test]
+    fn a_store_without_a_home_never_uses_a_relative_path() {
+        let store = ProviderStore::unavailable();
+        assert!(store.path().is_none());
+        assert!(matches!(
+            store.consent(),
+            Err(ProviderStoreError::NoHomeDirectory)
+        ));
+        assert!(matches!(
+            store.set_consent(true),
+            Err(ProviderStoreError::NoHomeDirectory)
+        ));
     }
 
     #[test]

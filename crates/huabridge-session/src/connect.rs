@@ -16,8 +16,9 @@
 //!
 //! Every authenticated connection submits the account (`1a/05`) after capability discovery, exactly
 //! as Gadgetbridge's `SendExtendedAccountRequest` does: its absence was the Fit 4's ~26 s
-//! connection cut (`docs/data/fit4-observed.md` quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the
-//! step off for diagnostics. A `pair` run keeps its own submission and never sends it twice.
+//! connection cut (`docs/data/fit4-observed.md` quirk 8). The CLI's diagnostics-only
+//! `--no-submit-account` flag turns the step off per invocation. A `pair` run keeps its own
+//! submission and never sends it twice.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -476,55 +477,59 @@ pub struct ConnectOptions<'a> {
     /// Minimum start-to-start spacing between commands; zero by default (simulator, tests).
     /// Live connections use [`LIVE_REQUEST_SPACING`].
     pub request_spacing: Duration,
-    /// Experiment override for the post-auth configure step.
+    /// The approved post-auth configure experiment.
     ///
-    /// `None` reads [`EXPERIMENT_CONFIGURE_ENV`] once. `Some(true)` is the approved experiment:
-    /// right after authentication the connection sends Gadgetbridge's `01/07`, `01/05` and `01/08`
-    /// before the intent's first command, and the channel is granted the matching policy rows
-    /// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment"). Never set it outside
-    /// that experiment.
-    pub experiment_configure: Option<bool>,
-    /// Experiment override for the main-device declaration.
+    /// `true` is the experiment: right after authentication the connection sends Gadgetbridge's
+    /// `01/07`, `01/05` and `01/08` before the intent's first command, and the channel is granted
+    /// the matching policy rows (`docs/fit4-connection-flow.md`, "Post-auth configure
+    /// experiment"). Off by default. Diagnostics only; the CLI exposes it as
+    /// `--experiment-configure`, never as an environment variable.
+    pub experiment_configure: bool,
+    /// The approved main-device declaration experiment.
     ///
-    /// `None` reads [`EXPERIMENT_MAIN_DEVICE_ENV`] once. `Some(true)` is the approved experiment:
-    /// after capability discovery the connection sends Gadgetbridge's `01/3f` reverse capabilities
-    /// and then `01/3e` set-up device status with relationship `1`, each only when the matching
-    /// expanded bit was discovered, and the channel is granted the two policy rows
-    /// (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved
-    /// 2026-11-23)"). Independent of [`Self::experiment_configure`]; never set it outside that
-    /// experiment.
-    pub experiment_main_device: Option<bool>,
-    /// Experiment override for the DataSync config reply.
+    /// `true` is the experiment: after capability discovery the connection sends Gadgetbridge's
+    /// `01/3f` reverse capabilities and then `01/3e` set-up device status with relationship `1`,
+    /// each only when the matching expanded bit was discovered, and the channel is granted the two
+    /// policy rows (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment,
+    /// user-approved 2026-11-23)"). Independent of [`Self::experiment_configure`]. Off by default;
+    /// diagnostics only.
+    pub experiment_main_device: bool,
+    /// The approved DataSync config reply experiment.
     ///
-    /// `None` reads [`EXPERIMENT_DATASYNC_REPLY_ENV`] once. Anything but [`DataSyncReply::Off`] is
-    /// the approved experiment: a watch-initiated `37/01` config request is answered from the
-    /// shared watch-request hook, as Gadgetbridge does for its feature-manager package
-    /// ([`DataSyncReply::Gadgetbridge`]) or with the generic success acknowledgement for every
-    /// package ([`DataSyncReply::Ack`]). The channel gets the matching
+    /// Anything but [`DataSyncReply::Off`] is the experiment: a watch-initiated `37/01` config
+    /// request is answered from the shared watch-request hook, as Gadgetbridge does for its
+    /// feature-manager package ([`DataSyncReply::Gadgetbridge`]) or with the generic success
+    /// acknowledgement for every package ([`DataSyncReply::Ack`]). The channel gets the matching
     /// `Experiment::DATASYNC_REPLY` row (`docs/fit4-connection-flow.md`, "DataSync config reply
-    /// experiment"). Never set it outside that experiment.
-    pub experiment_datasync_reply: Option<DataSyncReply>,
+    /// experiment"). Off by default; diagnostics only.
+    pub experiment_datasync_reply: DataSyncReply,
     /// Per-connection account submission (`1a/05`), on by default.
     ///
-    /// `None` reads [`SUBMIT_ACCOUNT_ENV`] once: any value other than `0` keeps it on. After
-    /// capability discovery and before the intent's first command, a non-`pair` connection sends
-    /// the same `1a/05` the `pair` flow sends, gated on the same capabilities and capped at
+    /// After capability discovery and before the intent's first command, a non-`pair` connection
+    /// sends the same `1a/05` the `pair` flow sends, gated on the same capabilities and capped at
     /// [`GB_INIT_STEP_TIMEOUT`]; a timeout or error is logged and the connection continues.
-    /// Gadgetbridge sends it on every connection, and its absence was the Fit 4's ~26 s
-    /// connection cut (`docs/data/fit4-observed.md` quirk 8). `Some(false)` is the diagnostic
-    /// path. `pair` submits the account itself, so this never adds a second copy.
-    pub submit_account: Option<bool>,
-    /// Experiment override for the rest of Gadgetbridge's init queue.
+    /// Gadgetbridge sends it on every connection, and its absence was the Fit 4's ~26 s connection
+    /// cut (`docs/data/fit4-observed.md` quirk 8). `false` is the diagnostic path exposed by the
+    /// CLI as `--no-submit-account`. `pair` submits the account itself, so this never adds a second
+    /// copy.
+    pub submit_account: bool,
+    /// The approved Gadgetbridge init-queue experiment.
     ///
-    /// `None` reads [`EXPERIMENT_GB_INIT_ENV`] once. `Some(true)` is the approved experiment: after
-    /// capability discovery the connection runs Gadgetbridge's `initializeDynamicServices` queue in
-    /// order — `01/3c`, `1a/05`, `01/31`, `01/30`, `01/3f`/`01/3e`, `01/12`, `01/3d`, `01/35`,
-    /// `01/1d`, `02/05`, `02/02`, `27/01`, `2a/06`, `01/21`, `25/04`, `25/0d`, `03/02`, `09/15`,
-    /// `17/15`, `08/03`, `08/04` — each gated exactly as Gadgetbridge gates it and capped at
-    /// [`GB_INIT_STEP_TIMEOUT`]. Settings writes stay out. The channel gets
-    /// `Experiment::GB_INIT` (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue
-    /// experiment"). Never set it outside that experiment.
-    pub experiment_gb_init: Option<bool>,
+    /// `true` is the experiment: after capability discovery the connection runs Gadgetbridge's
+    /// `initializeDynamicServices` queue in order — `01/3c`, `1a/05`, `01/31`, `01/30`,
+    /// `01/3f`/`01/3e`, `01/12`, `01/3d`, `01/35`, `01/1d`, `02/05`, `02/02`, `27/01`,
+    /// `2a/06`, `01/21`, `25/04`, `25/0d`, `03/02`, `09/15`, `17/15`, `08/03`, `08/04` — each
+    /// gated exactly as Gadgetbridge gates it and capped at [`GB_INIT_STEP_TIMEOUT`]. Settings
+    /// writes stay out. The channel gets `Experiment::GB_INIT`
+    /// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment"). Off by default;
+    /// diagnostics only.
+    pub experiment_gb_init: bool,
+    /// Read `01/07` after capability discovery and expose the device-reported product model.
+    ///
+    /// The write front ends set this so they can compare the model the watch reports with the one
+    /// selected from the Bluetooth name (`docs/devices/verification.md`, "Write identity"). Read
+    /// sessions leave it off; they already read `01/07` for `Area::Device`.
+    pub identity_check: bool,
     /// The watch's advertised name, for the `01/3e` tag `02`.
     ///
     /// Gadgetbridge sends `supportProvider.getDevice().getName()`
@@ -535,61 +540,6 @@ pub struct ConnectOptions<'a> {
     /// `DeviceRef.name`; `None` falls back to the profile's display name.
     pub watch_name: Option<&'a str>,
 }
-
-/// Environment variable that turns on the approved post-auth configure experiment.
-///
-/// `HUAWEI_FIT_EXPERIMENT_CONFIGURE=1` sends Gadgetbridge's `01/07`, `01/05` and `01/08` right
-/// after authentication (see [`ConnectOptions::experiment_configure`]). Read once per connection;
-/// any other value, or no value, leaves it off. `01/05` is a **write** to the watch's clock and the
-/// user approved it for this experiment only (2026-11-23).
-pub const EXPERIMENT_CONFIGURE_ENV: &str = "HUAWEI_FIT_EXPERIMENT_CONFIGURE";
-
-/// Environment variable that turns on the approved main-device declaration experiment.
-///
-/// `HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1` sends Gadgetbridge's `01/3f` reverse capabilities and
-/// `01/3e` set-up device status (relationship `1`, "main device") after capability discovery (see
-/// [`ConnectOptions::experiment_main_device`]). Read once per connection; any other value, or no
-/// value, leaves it off. The user approved both commands on 2026-11-23, overriding this build's
-/// read-only policy for exactly those two commands and their replies.
-pub const EXPERIMENT_MAIN_DEVICE_ENV: &str = "HUABRIDGE_EXPERIMENT_MAIN_DEVICE";
-
-/// Pre-rename main-device switch, still accepted with one deprecation line.
-pub const EXPERIMENT_MAIN_DEVICE_ENV_LEGACY: &str = "HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE";
-
-/// Environment variable that turns on the approved DataSync config reply experiment.
-///
-/// `HUABRIDGE_EXPERIMENT_DATASYNC_REPLY=1` answers a watch `37/01` the way Gadgetbridge does — only
-/// a `featureManager` action-2 request gets its feature answer. `=ack` additionally answers every
-/// other package with the generic success acknowledgement, which is the mode the live run needs
-/// because the Fit 4's 214-byte request does not come from `featureManager`
-/// (`docs/data/fit4-observed.md` quirk 13). Read once per connection; any other value, or no value,
-/// leaves the reply off. The user approved the reply on 2026-11-23, overriding the read-only policy
-/// for exactly this command (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
-pub const EXPERIMENT_DATASYNC_REPLY_ENV: &str = "HUABRIDGE_EXPERIMENT_DATASYNC_REPLY";
-
-/// Pre-rename DataSync reply switch, still accepted with one deprecation line.
-pub const EXPERIMENT_DATASYNC_REPLY_ENV_LEGACY: &str = "HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY";
-
-/// Environment variable that turns the per-connection account submission off.
-///
-/// Every authenticated connection sends the `1a/05` account command after capability discovery,
-/// exactly as Gadgetbridge's `SendExtendedAccountRequest` does (see
-/// [`ConnectOptions::submit_account`]). Its absence was the Fit 4's ~26 s connection cut
-/// (`docs/data/fit4-observed.md` quirk 8; live run 2026-11-23: the 880,266-byte file uploaded in
-/// one 48.2 s connection with it). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for
-/// diagnostics; any other value, or no value, keeps it on. Read once per connection. The account id
-/// goes to the watch only and is never logged.
-pub const SUBMIT_ACCOUNT_ENV: &str = "HUAWEI_FIT_SUBMIT_ACCOUNT";
-
-/// Environment variable that turns on the approved Gadgetbridge init queue.
-///
-/// `HUABRIDGE_EXPERIMENT_GB_INIT=1` runs the rest of Gadgetbridge's `initializeDynamicServices`
-/// queue, in order and with its gates (see [`ConnectOptions::experiment_gb_init`]). Read once per
-/// connection; any other value, or no value, leaves it off. Settings writes are never part of it.
-pub const EXPERIMENT_GB_INIT_ENV: &str = "HUABRIDGE_EXPERIMENT_GB_INIT";
-
-/// Pre-rename Gadgetbridge-init switch, still accepted with one deprecation line.
-pub const EXPERIMENT_GB_INIT_ENV_LEGACY: &str = "HUAWEI_FIT_EXPERIMENT_GB_INIT";
 
 /// The command `HuaweiState.supportsSmartAlarm` gates the `08/04` read on.
 ///
@@ -638,52 +588,59 @@ impl<'a> ConnectOptions<'a> {
             legacy_bond_policy: LegacyBondPolicy::NotRequired,
             progress: None,
             request_spacing: Duration::ZERO,
-            experiment_configure: None,
-            experiment_main_device: None,
-            experiment_datasync_reply: None,
-            submit_account: None,
-            experiment_gb_init: None,
+            experiment_configure: false,
+            experiment_main_device: false,
+            experiment_datasync_reply: DataSyncReply::Off,
+            submit_account: true,
+            experiment_gb_init: false,
+            identity_check: false,
             watch_name: None,
         }
     }
 
     /// Turns the approved post-auth configure experiment on or off (see
-    /// [`Self::experiment_configure`] and [`EXPERIMENT_CONFIGURE_ENV`]).
+    /// [`Self::experiment_configure`]).
     #[must_use]
     pub fn with_experiment_configure(mut self, configure: bool) -> Self {
-        self.experiment_configure = Some(configure);
+        self.experiment_configure = configure;
         self
     }
 
     /// Turns the approved main-device declaration experiment on or off (see
-    /// [`Self::experiment_main_device`] and [`EXPERIMENT_MAIN_DEVICE_ENV`]).
+    /// [`Self::experiment_main_device`]).
     #[must_use]
     pub fn with_experiment_main_device(mut self, main_device: bool) -> Self {
-        self.experiment_main_device = Some(main_device);
+        self.experiment_main_device = main_device;
         self
     }
 
-    /// Selects the approved DataSync config reply (see [`Self::experiment_datasync_reply`] and
-    /// [`EXPERIMENT_DATASYNC_REPLY_ENV`]).
+    /// Selects the approved DataSync config reply (see [`Self::experiment_datasync_reply`]).
     #[must_use]
     pub fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
-        self.experiment_datasync_reply = Some(reply);
+        self.experiment_datasync_reply = reply;
         self
     }
 
-    /// Sets the per-connection account submission (see [`Self::submit_account`] and
-    /// [`SUBMIT_ACCOUNT_ENV`]). `false` is the diagnostic path that turns it off.
+    /// Sets the per-connection account submission (see [`Self::submit_account`]). `false` is the
+    /// diagnostic path that turns it off.
     #[must_use]
     pub fn with_submit_account(mut self, submit_account: bool) -> Self {
-        self.submit_account = Some(submit_account);
+        self.submit_account = submit_account;
         self
     }
 
-    /// Turns the approved Gadgetbridge init queue on or off (see
-    /// [`Self::experiment_gb_init`] and [`EXPERIMENT_GB_INIT_ENV`]).
+    /// Turns the approved Gadgetbridge init queue on or off (see [`Self::experiment_gb_init`]).
     #[must_use]
     pub fn with_experiment_gb_init(mut self, gb_init: bool) -> Self {
-        self.experiment_gb_init = Some(gb_init);
+        self.experiment_gb_init = gb_init;
+        self
+    }
+
+    /// Reads `01/07` after capability discovery for the write identity check (see
+    /// [`Self::identity_check`]).
+    #[must_use]
+    pub fn with_identity_check(mut self, identity_check: bool) -> Self {
+        self.identity_check = identity_check;
         self
     }
 
@@ -769,72 +726,8 @@ struct Run<'a> {
     experiment_datasync_reply: DataSyncReply,
     submit_account: bool,
     experiment_gb_init: bool,
+    identity_check: bool,
     watch_name: Option<&'a str>,
-}
-
-/// The configure experiment switch: the option when a caller set it, else
-/// [`EXPERIMENT_CONFIGURE_ENV`].
-///
-/// Only the literal value `1` enables the experiment; anything else keeps it off.
-fn experiment_configure_enabled(option: Option<bool>) -> bool {
-    option.unwrap_or_else(|| {
-        std::env::var(EXPERIMENT_CONFIGURE_ENV).is_ok_and(|value| value.trim() == "1")
-    })
-}
-
-/// The main-device experiment switch: the option when a caller set it, else
-/// [`EXPERIMENT_MAIN_DEVICE_ENV`].
-///
-/// Only the literal value `1` enables the experiment; anything else keeps it off. Independent of
-/// [`experiment_configure_enabled`]: either experiment may run alone.
-fn experiment_main_device_enabled(option: Option<bool>) -> bool {
-    option.unwrap_or_else(|| {
-        huabridge_config::env::string(
-            EXPERIMENT_MAIN_DEVICE_ENV,
-            EXPERIMENT_MAIN_DEVICE_ENV_LEGACY,
-        )
-        .is_some_and(|value| value.trim() == "1")
-    })
-}
-
-/// The DataSync reply switch: the option when a caller set it, else
-/// [`EXPERIMENT_DATASYNC_REPLY_ENV`].
-///
-/// `1` is Gadgetbridge's behaviour, `ack` adds the generic acknowledgement, and every other value
-/// keeps the reply off (`policy::DataSyncReply::from_env_value`). Independent of the other two
-/// experiments.
-fn effective_datasync_reply(option: Option<DataSyncReply>) -> DataSyncReply {
-    option.unwrap_or_else(|| {
-        huabridge_config::env::string(
-            EXPERIMENT_DATASYNC_REPLY_ENV,
-            EXPERIMENT_DATASYNC_REPLY_ENV_LEGACY,
-        )
-        .map_or(DataSyncReply::Off, |value| {
-            DataSyncReply::from_env_value(&value)
-        })
-    })
-}
-
-/// The per-connection account switch: the option when a caller set it, else
-/// [`SUBMIT_ACCOUNT_ENV`].
-///
-/// On unless the environment says the literal value `0`; the option, when present, wins.
-/// Independent of every other switch.
-fn submit_account_enabled(option: Option<bool>) -> bool {
-    option.unwrap_or_else(|| {
-        std::env::var(SUBMIT_ACCOUNT_ENV).map_or(true, |value| value.trim() != "0")
-    })
-}
-
-/// The Gadgetbridge-init switch: the option when a caller set it, else [`EXPERIMENT_GB_INIT_ENV`].
-///
-/// Only the literal value `1` enables the experiment; anything else keeps it off. Independent of
-/// every other switch.
-fn experiment_gb_init_enabled(option: Option<bool>) -> bool {
-    option.unwrap_or_else(|| {
-        huabridge_config::env::string(EXPERIMENT_GB_INIT_ENV, EXPERIMENT_GB_INIT_ENV_LEGACY)
-            .is_some_and(|value| value.trim() == "1")
-    })
 }
 
 /// Connects, authenticates and discovers capabilities.
@@ -1043,6 +936,7 @@ pub async fn connect_with<T: Transport + 'static>(
         experiment_datasync_reply,
         submit_account,
         experiment_gb_init,
+        identity_check,
         watch_name,
     } = options;
     let request_id_start = request_id_start
@@ -1059,11 +953,12 @@ pub async fn connect_with<T: Transport + 'static>(
         bond_policy: legacy_bond_policy,
         request_spacing,
         clock,
-        experiment_configure: experiment_configure_enabled(experiment_configure),
-        experiment_main_device: experiment_main_device_enabled(experiment_main_device),
-        experiment_datasync_reply: effective_datasync_reply(experiment_datasync_reply),
-        submit_account: submit_account_enabled(submit_account),
-        experiment_gb_init: experiment_gb_init_enabled(experiment_gb_init),
+        experiment_configure,
+        experiment_main_device,
+        experiment_datasync_reply,
+        submit_account,
+        experiment_gb_init,
+        identity_check,
         watch_name,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
@@ -1160,6 +1055,18 @@ async fn connect_inner<T: Transport + 'static>(
         });
     if !experiments.is_off() {
         channel.set_experiment(experiments);
+        tracing::info!(
+            configure = run.experiment_configure,
+            main_device = run.experiment_main_device,
+            datasync_reply = run.experiment_datasync_reply.name(),
+            gb_init = run.experiment_gb_init,
+            "diagnostic experiment active on this connection"
+        );
+    }
+    if !run.submit_account {
+        tracing::info!(
+            "diagnostic run: the 1a/05 account submission is disabled on this connection"
+        );
     }
     channel.set_datasync_reply(run.experiment_datasync_reply);
 
@@ -1331,6 +1238,15 @@ async fn connect_inner<T: Transport + 'static>(
         ProgressEvent::Finished(ConnectStage::Capabilities),
     );
 
+    // A write connection asks the watch who it is before it changes anything. The Bluetooth name
+    // that selected the profile is a hint; `01/07` tag `0a` is device-reported identity. The front
+    // ends pass it to `huabridge_devices::write_identity` and may only keep or lower the tier.
+    let reported_product_model = if run.identity_check {
+        read_reported_product_model(&mut channel, deadline).await
+    } else {
+        None
+    };
+
     // Gadgetbridge's main-device declaration comes after capability discovery and before the
     // intent's first command. Approved experiment only; either reply failing leaves the session
     // usable.
@@ -1394,7 +1310,52 @@ async fn connect_inner<T: Transport + 'static>(
         capabilities,
         channel,
         account_report,
+        reported_product_model,
     })
+}
+
+/// Reads `01/07` and returns tag `0a`, the product model the watch reports.
+///
+/// Only the write identity check calls this. A timeout, a protocol error or a `7f` watch error
+/// returns `None`: the connection continues, and [`huabridge_devices::write_identity`] then keeps a
+/// `Verified` profile from writing. Nothing here logs the value; the trace line carries only the
+/// step and whether a model was reported.
+async fn read_reported_product_model(
+    channel: &mut EncryptedChannel,
+    deadline: Instant,
+) -> Option<String> {
+    let payload = device_codec::product_information_request_payload();
+    let request = EncryptedRequest::new(
+        device_codec::SERVICE,
+        device_codec::PRODUCT_INFORMATION_COMMAND,
+        &payload,
+    )
+    .with_deadline(deadline)
+    .with_timeout(GB_INIT_STEP_TIMEOUT);
+    match channel.try_request(request).await {
+        Ok(reply) => match device_codec::parse_product_information(&reply.payload) {
+            Ok(information) => {
+                let model = information
+                    .product_model
+                    .filter(|model| !model.trim().is_empty());
+                tracing::debug!(
+                    step = %"01/07",
+                    ok = true,
+                    reported = model.is_some(),
+                    "write-identity"
+                );
+                model
+            }
+            Err(error) => {
+                tracing::debug!(step = %"01/07", ok = false, %error, "write-identity");
+                None
+            }
+        },
+        Err(error) => {
+            tracing::debug!(step = %"01/07", ok = false, %error, "write-identity");
+            None
+        }
+    }
 }
 
 /// How long the `01/3f` reverse-capabilities request may wait for its reply.
@@ -2594,9 +2555,19 @@ pub struct AuthenticatedSession {
     capabilities: SessionCapabilities,
     channel: EncryptedChannel,
     account_report: Option<AccountSubmissionReport>,
+    reported_product_model: Option<String>,
 }
 
 impl AuthenticatedSession {
+    /// The product model the watch reported in `01/07` tag `0a`, when a write connection asked.
+    ///
+    /// `None` means the check was not requested, the read failed, or the watch reported no model.
+    /// The write front ends pass it to [`huabridge_devices::write_identity`] before changing anything.
+    #[must_use]
+    pub fn reported_product_model(&self) -> Option<&str> {
+        self.reported_product_model.as_deref()
+    }
+
     /// The model profile the session was opened for.
     #[must_use]
     pub fn profile(&self) -> &DeviceProfile {
@@ -2905,20 +2876,17 @@ mod stale_pairing_tests {
     }
 
     #[test]
-    fn an_explicit_datasync_reply_option_wins_over_the_environment() {
-        // The CLI passes no option and reads the environment; tests and the desktop pass one.
-        assert_eq!(
-            effective_datasync_reply(Some(DataSyncReply::Ack)),
-            DataSyncReply::Ack
+    fn the_connection_defaults_keep_every_experiment_off() {
+        let options = ConnectOptions::new(
+            SessionIntent::Fetch(Area::Capabilities),
+            &crate::clock::SystemClock,
         );
-        assert_eq!(
-            effective_datasync_reply(Some(DataSyncReply::Off)),
-            DataSyncReply::Off
-        );
-        assert_eq!(
-            effective_datasync_reply(Some(DataSyncReply::Gadgetbridge)),
-            DataSyncReply::Gadgetbridge
-        );
+        assert!(!options.experiment_configure);
+        assert!(!options.experiment_main_device);
+        assert_eq!(options.experiment_datasync_reply, DataSyncReply::Off);
+        assert!(!options.experiment_gb_init);
+        assert!(options.submit_account);
+        assert!(!options.identity_check);
     }
 }
 
