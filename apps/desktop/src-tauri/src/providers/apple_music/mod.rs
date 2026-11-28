@@ -75,7 +75,7 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// cannot read. Whether the public page still carries the schema.org or web-player data for this
 /// agent cannot be checked offline (the test lane never contacts Apple); a live failure is visible
 /// as an "Apple Music's page could not be read" error rather than a partial import.
-const PAGE_USER_AGENT: &str = "HuaBridge/0.1 (+https://github.com/example/huabridge)";
+const PAGE_USER_AGENT: &str = "HuaBridge/0.1 (+https://github.com/vkielin/huabridge)";
 
 /// An Apple Music-source failure. Messages are safe to show and to store in a queue row.
 #[derive(Debug, thiserror::Error)]
