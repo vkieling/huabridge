@@ -11,3 +11,18 @@ apps/desktop/ui/node_modules/
 apps/desktop/ui/dist/
 # Tauri regenerates these schemas on every build.
 apps/desktop/src-tauri/gen/
+# Local credentials, account identifiers and app state; never commit these.
+/credentials.json
+/account.json
+/startup.json
+*.sqlite
+*.sqlite-*
+*.db
+*.log
+*.hci
+*.trace
+.env.*
+# Editor and test-run output.
+.vscode/
+.idea/
+coverage/

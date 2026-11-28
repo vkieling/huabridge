@@ -77,6 +77,9 @@ impl std::fmt::Debug for DigestMaterial {
 ///
 /// [`DigestError::UnsupportedAuthenticationVersion`] for anything outside `0x01`–`0x04`.
 pub fn digest_secret(auth_version: u8) -> Result<[u8; DIGEST_SECRET_LENGTH], DigestError> {
+    // Provenance: these interoperability constants are copied from Gadgetbridge's
+    // `HuaweiCrypto.java` (AGPL-3.0-or-later; see `NOTICE.md`). They are protocol constants needed
+    // to talk to the watch, not key material extracted from Huawei firmware or APKs.
     match auth_version {
         0x01 | 0x04 => Ok([
             0x70, 0xfb, 0x6c, 0x24, 0x03, 0x5f, 0xdb, 0x55, 0x2f, 0x38, 0x89, 0x8a, 0xee, 0xde,
@@ -227,6 +230,8 @@ pub fn derive_bond_encryption_key(
         return Err(DigestError::InvalidBluetoothAddress);
     }
 
+    // Bond-key constants: same provenance as `digest_secret` above (Gadgetbridge
+    // `HuaweiCrypto.java`, AGPL-3.0-or-later), not extracted from Huawei firmware or APKs.
     let (secret_one, secret_two): ([u8; 16], [u8; 16]) = if auth_version == 0x01 {
         (
             [

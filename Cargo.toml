@@ -7,6 +7,8 @@ exclude = ["macos"]
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
+repository = "https://github.com/vkielin/huabridge"
+authors = ["Vitor Kieling"]
 rust-version = "1.100"
 
 [workspace.lints.rust]

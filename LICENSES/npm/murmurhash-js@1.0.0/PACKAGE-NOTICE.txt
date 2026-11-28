@@ -1,0 +1,10 @@
+Package: murmurhash-js@1.0.0
+license (package.json): MIT
+author (package.json): Gary Court
+
+This package does not ship a LICENSE file. The license terms declared by the package
+are the MIT terms reproduced in LICENSES/.
+
+Copyright notice(s) found in the package files:
+
+- Copyright (c) 2011 Gary Court

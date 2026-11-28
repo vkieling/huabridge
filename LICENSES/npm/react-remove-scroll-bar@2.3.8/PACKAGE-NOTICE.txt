@@ -1,0 +1,6 @@
+Package: react-remove-scroll-bar@2.3.8
+license (package.json): MIT
+author (package.json): Anton Korzunov <thekashey@gmail.com>
+
+This package does not ship a LICENSE file. The license terms declared by the package
+are the MIT terms reproduced in LICENSES/.
