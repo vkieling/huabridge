@@ -181,10 +181,10 @@ describe("App settings startup", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain("Startup");
-    expect(markup).toContain("Check the saved watch when Fit Reader opens");
+    expect(markup).toContain("Check the saved watch when HuaBridge opens");
     expect(markup).toContain("One read-only authenticated check");
     expect(markup).toMatch(
-      /role="switch"[^>]*aria-checked="true"[^>]*aria-label="Check the saved watch when Fit Reader opens"/,
+      /role="switch"[^>]*aria-checked="true"[^>]*aria-label="Check the saved watch when HuaBridge opens"/,
     );
     expect(markup).toContain("never pairs");
   });
@@ -193,7 +193,7 @@ describe("App settings startup", () => {
     const { markup } = render(LIVE, ACCOUNT, { ...STARTUP, checkOnOpen: false });
 
     expect(markup).toMatch(
-      /role="switch"[^>]*aria-checked="false"[^>]*aria-label="Check the saved watch when Fit Reader opens"/,
+      /role="switch"[^>]*aria-checked="false"[^>]*aria-label="Check the saved watch when HuaBridge opens"/,
     );
     expect(markup).toContain("off by default");
   });

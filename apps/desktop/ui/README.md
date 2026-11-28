@@ -1,4 +1,4 @@
-# Fit Reader desktop UI
+# HuaBridge desktop UI
 
 The Tauri app's webview UI: React 19, TypeScript (strict), Vite, Tailwind 4, TanStack Query, React
 Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation, the

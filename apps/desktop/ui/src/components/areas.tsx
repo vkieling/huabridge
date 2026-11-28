@@ -13,6 +13,7 @@ import { useLocation } from "react-router-dom";
 import type { AreaKey } from "../lib/palette";
 import { areaColor, areaSoft } from "../lib/palette";
 import {
+  IconInfo,
   IconMusic,
   IconPlug,
   IconSliders,
@@ -65,6 +66,7 @@ const ROUTES: { match: RegExp; area: AreaKey; Icon: AreaIcon }[] = [
   { match: /^\/help\//, area: "neutral", Icon: IconSliders },
   { match: /^\/diagnostics/, area: "neutral", Icon: IconTerminal },
   { match: /^\/connect/, area: "neutral", Icon: IconPlug },
+  { match: /^\/about/, area: "neutral", Icon: IconInfo },
 ];
 
 /** The area and icon for a route path; unknown routes get the neutral Settings furniture. */

@@ -157,7 +157,7 @@ function StartupPanel() {
       <div className="settings-panel settings-panel-flat">
         <div className="settings-field">
           <div>
-            <div className="settings-field-label">Check the saved watch when Fit Reader opens</div>
+            <div className="settings-field-label">Check the saved watch when HuaBridge opens</div>
             <div className="settings-field-hint" id="startup-check-note">
               {startup.isError
                 ? errorMessage(startup.error)
@@ -170,7 +170,7 @@ function StartupPanel() {
           <Switch
             checked={status?.checkOnOpen === true}
             onChange={(next) => void toggle(next)}
-            label="Check the saved watch when Fit Reader opens"
+            label="Check the saved watch when HuaBridge opens"
             describedBy="startup-check-note"
             disabled={disabled}
           />

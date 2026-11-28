@@ -297,7 +297,7 @@ export default function AppShell() {
   );
 
   const screenTitle = useMemo(
-    () => TITLES.find((entry) => entry.match.test(location.pathname))?.title ?? "Fit Reader",
+    () => TITLES.find((entry) => entry.match.test(location.pathname))?.title ?? "HuaBridge",
     [location.pathname],
   );
 
@@ -681,13 +681,13 @@ export default function AppShell() {
         Skip to the screen
       </a>
       <div className="app-frame">
-        <aside className="sidebar" aria-label="Fit Reader">
+        <aside className="sidebar" aria-label="HuaBridge">
           <div className="brand">
             <div className="brand-mark">
               <BrandMark />
             </div>
             <div>
-              <div className="brand-name">Fit Reader</div>
+              <div className="brand-name">HuaBridge</div>
               <div className="brand-scope">{brandScope}</div>
             </div>
           </div>
@@ -781,7 +781,7 @@ export default function AppShell() {
                   <BrandMark />
                 </div>
                 <div>
-                  <div className="brand-name">Fit Reader</div>
+                  <div className="brand-name">HuaBridge</div>
                   <div className="brand-scope">{brandScope}</div>
                 </div>
               </div>
