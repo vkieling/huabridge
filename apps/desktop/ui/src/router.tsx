@@ -8,6 +8,7 @@
 import type { RouteObject } from "react-router-dom";
 
 import AppShell from "./components/AppShell";
+import About from "./screens/About";
 import AppSettings from "./screens/AppSettings";
 import Connect from "./screens/Connect";
 import DayDetail from "./screens/DayDetail";
@@ -45,6 +46,7 @@ export const routes: RouteObject[] = [
       { path: "help/huawei-account", element: <HuaweiAccountHelp /> },
       { path: "diagnostics", element: <Diagnostics /> },
       { path: "connect", element: <Connect /> },
+      { path: "about", element: <About /> },
       { path: "*", element: <NotFound /> },
     ],
   },

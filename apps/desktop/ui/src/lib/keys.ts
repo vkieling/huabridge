@@ -73,4 +73,8 @@ export const keys = {
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
   trace: ["trace"] as const,
+  /** The running bundle's identity; it cannot change while the window is open. */
+  about: ["about"] as const,
+  /** The bundled third-party notices, read only when the dialog opens. */
+  notices: ["about", "third-party-notices"] as const,
 };

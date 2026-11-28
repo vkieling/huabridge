@@ -95,6 +95,86 @@ fn ping() -> Pong {
     }
 }
 
+/* -------------------------------------------------------------------- about */
+
+/// App name shown on the About screen and in `--version`-style output.
+pub const ABOUT_NAME: &str = "HuaBridge";
+/// One-line description; the same sentence the CLI and the README use.
+pub const ABOUT_TAGLINE: &str = "An unofficial desktop and CLI companion for Huawei watches";
+/// The project licence; `Cargo.toml` carries the same expression.
+pub const ABOUT_LICENSE: &str = "AGPL-3.0-or-later";
+/// Canonical source repository.
+pub const ABOUT_SOURCE_URL: &str = "https://github.com/vkielin/huabridge";
+/// The notice file shipped in the bundle's resource directory.
+pub const NOTICES_FILE: &str = "THIRD_PARTY_NOTICES.md";
+
+/// Identity, licence and source details for the About screen.
+///
+/// The version comes from Tauri's package info, so it follows `tauri.conf.json` rather than a
+/// second copy in the front end.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AboutInfo {
+    /// Product name.
+    pub name: &'static str,
+    /// One-line description.
+    pub tagline: &'static str,
+    /// Version reported by the running bundle.
+    pub version: String,
+    /// SPDX licence expression.
+    pub license: &'static str,
+    /// Source repository.
+    pub source_url: &'static str,
+}
+
+/// The app's identity and licence details.
+#[tauri::command]
+#[specta::specta]
+fn about(app: AppHandle) -> AboutInfo {
+    AboutInfo {
+        name: ABOUT_NAME,
+        tagline: ABOUT_TAGLINE,
+        version: app.package_info().version.to_string(),
+        license: ABOUT_LICENSE,
+        source_url: ABOUT_SOURCE_URL,
+    }
+}
+
+/// The third-party notices shipped with this bundle.
+///
+/// The command takes no path: the only file it can read is the bundled resource, with a
+/// development fallback to the repository checkout when the resource directory has not been
+/// populated (for example a `cargo run` debug build).
+///
+/// # Errors
+///
+/// [`CommandError::About`] when neither the bundled file nor the development fallback can be read.
+#[tauri::command]
+#[specta::specta]
+fn third_party_notices(app: AppHandle) -> CommandResult<String> {
+    let bundled = app
+        .path()
+        .resolve(NOTICES_FILE, tauri::path::BaseDirectory::Resource)
+        .ok();
+    read_notices(bundled.as_deref()).map_err(CommandError::About)
+}
+
+/// Reads the notices from the first usable candidate.
+///
+/// `bundled` is the resolved `$RESOURCE/THIRD_PARTY_NOTICES.md`; the development fallback is the
+/// repository root next to `LICENSE` and `NOTICE.md`. Both are fixed paths, never caller input.
+fn read_notices(bundled: Option<&std::path::Path>) -> Result<String, String> {
+    if let Some(path) = bundled {
+        if path.is_file() {
+            return std::fs::read_to_string(path).map_err(|error| error.to_string());
+        }
+    }
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join(NOTICES_FILE);
+    std::fs::read_to_string(&checkout).map_err(|error| error.to_string())
+}
+
 /* --------------------------------------------------------------------- link */
 
 /// Lists the watches the system reports, or the synthetic demo watch.
@@ -2215,6 +2295,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .disable_serde_phases()
         .commands(tauri_specta::collect_commands![
             ping,
+            about,
+            third_party_notices,
             list_devices,
             connection,
             startup_status,
@@ -2432,6 +2514,35 @@ fn export_bindings(builder: &mut Builder<tauri::Wry>) {
 mod tests {
     use super::*;
     use crate::dto::{MusicTrackInfo, PlaylistInfo};
+
+    #[test]
+    fn notices_prefer_the_bundled_resource() {
+        let directory = tempfile::tempdir().expect("create temp dir");
+        let bundled = directory.path().join(NOTICES_FILE);
+        std::fs::write(&bundled, "# Bundled notices\n").expect("write bundled notices");
+
+        let text = read_notices(Some(&bundled)).expect("read bundled notices");
+
+        assert_eq!(text, "# Bundled notices\n");
+    }
+
+    #[test]
+    fn notices_fall_back_to_the_checkout_in_development() {
+        let missing = std::path::Path::new("/nonexistent/huabridge/THIRD_PARTY_NOTICES.md");
+
+        let text = read_notices(Some(missing)).expect("read checkout notices");
+
+        assert!(text.starts_with("# Third-party notices"));
+        assert!(text.contains("AGPL-3.0-or-later"));
+    }
+
+    #[test]
+    fn about_metadata_names_the_license_source_and_no_affiliation() {
+        assert_eq!(ABOUT_LICENSE, "AGPL-3.0-or-later");
+        assert_eq!(ABOUT_SOURCE_URL, "https://github.com/vkielin/huabridge");
+        assert_eq!(ABOUT_NAME, "HuaBridge");
+        assert!(ABOUT_TAGLINE.contains("unofficial"));
+    }
 
     fn library() -> MusicLibrary {
         MusicLibrary {

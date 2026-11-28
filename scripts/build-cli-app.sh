@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the Rust CLI and the Swift Bluetooth helper (both release) and assembles
 # target/HuaBridge.app/Contents/MacOS/{huabridge-fit,huabridge-bt-helper} with an Info.plist that
-# carries NSBluetoothAlwaysUsageDescription, signed ad hoc.
+# carries NSBluetoothAlwaysUsageDescription, the licence and notice resources the desktop bundle
+# also ships, and an ad-hoc signature.
 #
 # Building is offline. Running the bundle talks to macOS Bluetooth and is left to the live
 # validation; the offline tests use --sim only.
@@ -33,12 +34,21 @@ fi
 APP="$ROOT/target/HuaBridge.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
+RESOURCES="$CONTENTS/Resources"
 
 rm -rf "$APP"
-mkdir -p "$MACOS"
+mkdir -p "$MACOS" "$RESOURCES"
 cp "$ROOT/target/release/huabridge-fit" "$MACOS/huabridge-fit"
 cp "$HELPER" "$MACOS/huabridge-bt-helper"
 cp "$ROOT/apps/cli/Info.plist" "$CONTENTS/Info.plist"
+
+# Ship the same licence and notice files as the desktop bundle, so the app and the CLI are covered
+# by the copy the AGPL and the third-party licences require to travel with them.
+cp "$ROOT/LICENSE" "$RESOURCES/LICENSE"
+cp "$ROOT/NOTICE.md" "$RESOURCES/NOTICE.md"
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$RESOURCES/THIRD_PARTY_NOTICES.md"
+cp -R "$ROOT/LICENSES" "$RESOURCES/LICENSES"
+
 codesign --force --sign - "$APP" >/dev/null
 
 cat <<EOF

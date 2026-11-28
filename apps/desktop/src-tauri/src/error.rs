@@ -25,6 +25,9 @@ pub enum CommandError {
     /// The demo workspace could not be created.
     #[error("The demo workspace could not be created: {0}")]
     Demo(String),
+    /// The licence or third-party notice file shipped with the app could not be read.
+    #[error("The bundled licence and notice files could not be read: {0}")]
+    About(String),
     /// The credential file could not be opened.
     #[error("The credential file could not be opened: {0}")]
     Credentials(String),

@@ -27,6 +27,18 @@ export type AreaId =
 
 export type RangeKey = "week" | "month" | "year";
 
+/* ------------------------------------------------------------------- about */
+
+/** The desktop bundle's identity and licence, from Tauri's package info. */
+export interface AboutInfo {
+  name: string;
+  tagline: string;
+  version: string;
+  /** SPDX expression, `AGPL-3.0-or-later`. */
+  license: string;
+  sourceUrl: string;
+}
+
 /** Metrics the trends screen can plot. */
 export type MetricId =
   | "steps"

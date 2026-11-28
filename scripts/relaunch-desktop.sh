@@ -45,7 +45,12 @@ fi
 # TypeScript also checks test files, so the build needs dev dependencies.
 npm --prefix "$UI" ci --include=dev
 "$TAURI/scripts/stage-helper.sh"
-(cd "$TAURI" && "$UI/node_modules/.bin/tauri" build --config tauri.bundle.conf.json --bundles app)
+# The dev overlay keeps this local bundle ad-hoc signed: the shipped config leaves the identity to
+# the release environment and turns the hardened runtime on.
+(cd "$TAURI" && "$UI/node_modules/.bin/tauri" build \
+    --config tauri.bundle.conf.json \
+    --config tauri.dev.conf.json \
+    --bundles app)
 codesign --verify --deep "$APP"
 printf 'Built %s\n' "$APP"
 

@@ -3366,6 +3366,37 @@ select.input {
   color: var(--muted);
 }
 
+/* The notices file is long and line-oriented; the dialog widens for it and its own body scrolls. */
+.dialog.dialog-notices {
+  width: min(860px, calc(100vw - 32px));
+}
+
+.notices-scroll {
+  max-height: min(64vh, 620px);
+  overflow: auto;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  padding: 14px 16px;
+}
+
+.notices-text {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* About's source and credit addresses are copyable text, not anchors: no external-link surface. */
+.about-url {
+  font-size: 12px;
+  color: var(--ink);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
 .progress-track {
   height: 6px;
   border-radius: 999px;

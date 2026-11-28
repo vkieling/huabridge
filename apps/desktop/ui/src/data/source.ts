@@ -8,6 +8,7 @@
 
 import type { DayMetric } from "./derive";
 import type {
+  AboutInfo,
   AccountStatus,
   AppleMusicDownloadRequest,
   AppleMusicDownloadResult,
@@ -301,6 +302,15 @@ export interface DataSource {
 
   /* pairing */
   pair(deviceId: string, onProgress: (progress: PairProgress) => void): Promise<PairOutcome>;
+
+  /* about */
+  /** The running bundle's name, version, licence and source repository. */
+  about(): Promise<AboutInfo>;
+  /**
+   * The third-party notices shipped in the bundle's resource directory. The command takes no path:
+   * it can only read `THIRD_PARTY_NOTICES.md` (with a development fallback to the checkout).
+   */
+  thirdPartyNotices(): Promise<string>;
 }
 
 /** A data source failure the screens can show in a panel's error state. */

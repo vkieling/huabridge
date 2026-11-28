@@ -635,4 +635,12 @@ export const tauriSource: DataSource = {
       stop();
     }
   },
+
+  async about() {
+    return call(commands.about());
+  },
+
+  async thirdPartyNotices() {
+    return call(commands.thirdPartyNotices());
+  },
 };

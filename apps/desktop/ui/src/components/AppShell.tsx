@@ -59,6 +59,7 @@ import { watchFriendlyName } from "../lib/watch-art";
 import {
   BrandMark,
   IconClose,
+  IconInfo,
   IconMenu,
   IconMoon,
   IconMusic,
@@ -110,6 +111,7 @@ const NAV: {
       { to: "/app-settings", label: "App settings", icon: IconSliders, area: "neutral" },
       { to: "/diagnostics", label: "Diagnostics", icon: IconTerminal, area: "neutral" },
       { to: "/connect", label: "Connect a watch", icon: IconPlug, area: "neutral" },
+      { to: "/about", label: "About", icon: IconInfo, area: "neutral" },
     ],
   },
 ];
@@ -128,6 +130,7 @@ const TITLES: { match: RegExp; title: string }[] = [
   { match: /^\/help\/huawei-account/, title: "Huawei account" },
   { match: /^\/diagnostics/, title: "Diagnostics" },
   { match: /^\/connect/, title: "Connect a watch" },
+  { match: /^\/about/, title: "About" },
 ];
 
 /** The element id a router hash such as `#/app-settings#maps` asks the sheet to reveal. */
