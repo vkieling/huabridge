@@ -184,4 +184,12 @@ final class HelperProtocolTests: XCTestCase {
     func testEmptyWritePayloadIsValidBase64() {
         XCTAssertEqual(request(["id": 1, "request": "write", "b64": ""])?.kind, .write(Data()))
     }
+
+    func testAnOversizeWritePayloadIsRejectedBeforeDecoding() {
+        let oversize = String(
+            repeating: "A",
+            count: HelperProtocol.maximumWriteBase64Characters + 4
+        )
+        XCTAssertNotNil(invalid(["id": 1, "request": "write", "b64": oversize]))
+    }
 }

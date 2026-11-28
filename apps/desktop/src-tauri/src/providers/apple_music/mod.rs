@@ -67,8 +67,15 @@ const MATCH_BUDGET: Duration = Duration::from_secs(600);
 const PAGE_BYTES_CAP: usize = 16 * 1024 * 1024;
 /// The page request timeout.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
-/// A browser-like user agent: Apple serves the public page with its schema data to a browser.
-const PAGE_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+/// The app's own user agent for a public Apple Music page.
+///
+/// This app does not impersonate Safari: an automated client is honest about what it is, and a
+/// browser string would misrepresent the request to Apple. Apple may answer a non-browser client
+/// with a different page, a sign-in wall or a challenge; the parser then reports a page this app
+/// cannot read. Whether the public page still carries the schema.org or web-player data for this
+/// agent cannot be checked offline (the test lane never contacts Apple); a live failure is visible
+/// as an "Apple Music's page could not be read" error rather than a partial import.
+const PAGE_USER_AGENT: &str = "HuaBridge/0.1 (+https://github.com/example/huabridge)";
 
 /// An Apple Music-source failure. Messages are safe to show and to store in a queue row.
 #[derive(Debug, thiserror::Error)]
@@ -503,7 +510,7 @@ pub fn notice_store() -> ProviderStore {
     });
     match directory {
         Some(directory) => ProviderStore::new(directory.join(APPLE_MUSIC_FILE)),
-        None => ProviderStore::new(PathBuf::from(APPLE_MUSIC_FILE)),
+        None => ProviderStore::unavailable(),
     }
 }
 
@@ -527,7 +534,7 @@ async fn fetch_page(reference: &url::AppleMusicRef) -> Result<String, AppleMusic
         .timeout(PAGE_TIMEOUT)
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
-    let response = client
+    let mut response = client
         .get(url::canonical_url(reference))
         .header(
             reqwest::header::ACCEPT,
@@ -550,18 +557,38 @@ async fn fetch_page(reference: &url::AppleMusicRef) -> Result<String, AppleMusic
         trace_page(status.as_u16(), 0);
         return Err(AppleMusicError::Failed(message));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| AppleMusicError::Failed("Apple Music's page could not be read.".to_owned()))?;
-    trace_page(status.as_u16(), bytes.len());
-    if bytes.len() > PAGE_BYTES_CAP {
-        return Err(AppleMusicError::Failed(
-            "Apple Music returned a larger page than this app accepts.".to_owned(),
-        ));
+    if let Some(length) = response.content_length()
+        && length > PAGE_BYTES_CAP as u64
+    {
+        trace_page(status.as_u16(), 0);
+        return Err(page_too_large());
     }
-    String::from_utf8(bytes.to_vec())
+    // Stream with a cap instead of `bytes()`: a page (or a hostile response) cannot make the app
+    // allocate past `PAGE_BYTES_CAP` before the check.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| AppleMusicError::Failed("Apple Music's page could not be read.".to_owned()))?
+    {
+        push_page_chunk(&mut bytes, &chunk)?;
+    }
+    trace_page(status.as_u16(), bytes.len());
+    String::from_utf8(bytes)
         .map_err(|_| AppleMusicError::Failed("Apple Music's page could not be read.".to_owned()))
+}
+
+/// Appends one body chunk, refusing the page as soon as it would exceed [`PAGE_BYTES_CAP`].
+fn push_page_chunk(body: &mut Vec<u8>, chunk: &[u8]) -> Result<(), AppleMusicError> {
+    if body.len().saturating_add(chunk.len()) > PAGE_BYTES_CAP {
+        return Err(page_too_large());
+    }
+    body.extend_from_slice(chunk);
+    Ok(())
+}
+
+fn page_too_large() -> AppleMusicError {
+    AppleMusicError::Failed("Apple Music returned a larger page than this app accepts.".to_owned())
 }
 
 fn progress(
@@ -890,6 +917,37 @@ mod tests {
                 .to_string(),
             "The page was empty."
         );
+    }
+
+    #[test]
+    fn the_notice_store_never_falls_back_to_a_relative_path() {
+        let store = super::notice_store();
+        assert!(
+            store.path().is_none_or(std::path::Path::is_absolute),
+            "a missing home must leave the store unavailable, not create a file in the cwd: {:?}",
+            store.path()
+        );
+    }
+
+    #[test]
+    fn the_page_request_names_this_app_instead_of_spoofing_safari() {
+        assert!(
+            PAGE_USER_AGENT.starts_with("HuaBridge/"),
+            "{PAGE_USER_AGENT}"
+        );
+        assert!(!PAGE_USER_AGENT.contains("Mozilla"), "{PAGE_USER_AGENT}");
+        assert!(!PAGE_USER_AGENT.contains("Safari"), "{PAGE_USER_AGENT}");
+    }
+
+    #[test]
+    fn the_page_body_stops_at_the_cap_before_it_grows_past_it() {
+        let mut body = Vec::new();
+        push_page_chunk(&mut body, &vec![b'a'; PAGE_BYTES_CAP]).expect("exactly the cap");
+        assert_eq!(body.len(), PAGE_BYTES_CAP);
+
+        let error = push_page_chunk(&mut body, b"x").expect_err("one byte over the cap");
+        assert!(error.to_string().contains("larger page"), "{error}");
+        assert_eq!(body.len(), PAGE_BYTES_CAP, "the refused byte is not kept");
     }
 
     #[test]

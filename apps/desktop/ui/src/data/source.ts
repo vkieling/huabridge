@@ -69,6 +69,12 @@ export interface DataSource {
   /** The app's clock, in the watch's local offset. Screens format relative times against it. */
   now(): IsoInstant;
 
+  /**
+   * Opens an external HTTPS link in the system browser. The app window never navigates away from
+   * the bundle; the Tauri navigation guard denies that, and this is the explicit route.
+   */
+  openExternal(url: string): Promise<void>;
+
   /* watch and link */
   listDevices(): Promise<DeviceSummary[]>;
   connection(): Promise<ConnectionSnapshot>;

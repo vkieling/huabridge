@@ -240,8 +240,21 @@ impl CacheError {
     }
 }
 
+/// Placeholder for an empty, current-directory or parent-directory name.
+///
+/// The value is a single safe component: it never names a directory and never escapes the cache
+/// root.
+const SANITIZED_PLACEHOLDER: &str = "_unsafe_name_";
+
 /// Replaces path separators and other unsafe characters.
+///
+/// `""`, `"."` and `".."` become [`SANITIZED_PLACEHOLDER`]: joined with `format!("{}.json", …)`
+/// they would otherwise produce names such as `..json`, and a future join without the suffix would
+/// walk out of the cache root.
 fn sanitize(name: &str) -> String {
+    if matches!(name, "" | "." | "..") {
+        return SANITIZED_PLACEHOLDER.to_owned();
+    }
     name.chars()
         .map(|character| match character {
             '/' | '\\' | ':' | '\0' => '-',
@@ -325,5 +338,33 @@ mod tests {
             None,
             "another watch's marker is not borrowed"
         );
+    }
+
+    #[test]
+    fn traversal_and_empty_names_are_replaced_with_a_safe_component() {
+        assert_eq!(sanitize(""), SANITIZED_PLACEHOLDER);
+        assert_eq!(sanitize("."), SANITIZED_PLACEHOLDER);
+        assert_eq!(sanitize(".."), SANITIZED_PLACEHOLDER);
+        assert_eq!(sanitize("../../escape"), "..-..-escape");
+        assert_eq!(sanitize("AA:BB:CC:DD:EE:FF"), "AA-BB-CC-DD-EE-FF");
+    }
+
+    #[test]
+    fn an_unsafe_device_name_stays_under_the_cache_root() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        for device in ["", ".", "..", "../../escape"] {
+            let cache = AreaCache::new(directory.path(), device);
+            assert!(
+                cache
+                    .root
+                    .starts_with(directory.path().join(CACHE_DIRECTORY)),
+                "{device:?} escaped the cache root: {}",
+                cache.root.display()
+            );
+            assert!(
+                cache.document_path("music").starts_with(&cache.root),
+                "{device:?} escaped the device directory"
+            );
+        }
     }
 }

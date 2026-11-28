@@ -160,6 +160,7 @@ describe("Spotify notice gate", () => {
     expect(markup).toContain("The audio comes from YouTube, not Spotify");
     expect(markup).toContain("Matches can be wrong");
     expect(markup).toContain("break YouTube&#x27;s Terms of Service");
+    expect(markup).toContain("not affiliated with Spotify");
     expect(markup).toContain("I understand");
     expect(markup).not.toContain('id="spotify-url"');
     expect(markup).not.toContain("Download 0 to this Mac");

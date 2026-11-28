@@ -318,7 +318,9 @@ export default function SpotifySource({
               <p>
                 No Spotify account is used. spotDL runs in a private throw-away home with its own
                 default configuration, and this app only supports public links. If spotDL asks for a
-                sign-in, the panel reports it as an error; there is no account to add.
+                sign-in, the panel reports it as an error; there is no account to add. Spotify's own
+                terms may restrict automated access to its service; this app is not affiliated with
+                Spotify, and you are responsible for complying with those terms.
               </p>
               <p>
                 Only the accepted flag is stored, in a mode-0600 file. No Spotify account, token or

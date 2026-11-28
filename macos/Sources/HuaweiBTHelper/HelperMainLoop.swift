@@ -59,6 +59,77 @@ final class StdinMailbox {
     }
 }
 
+/// A bounded stdin reader: one UTF-8 line at a time, never buffering past a fixed ceiling.
+///
+/// `readLine` has no length limit, so a client could make the helper allocate until it is killed.
+/// This reader buffers at most `limit` bytes of a line; a longer line is discarded through its
+/// newline and returned as an empty string, which the engine answers with `bad_request` like any
+/// other malformed request. The partial line never reaches the parser.
+final class CappedLineReader {
+    private static let newline: UInt8 = 0x0A
+    private static let chunkSize = 64 * 1024
+
+    private let handle: FileHandle
+    private let limit: Int
+    private var pending = Data()
+    private var atEOF = false
+    private var discarding = false
+
+    init(handle: FileHandle = .standardInput, limit: Int = HelperProtocol.maximumRequestLineBytes) {
+        self.handle = handle
+        self.limit = limit
+    }
+
+    /// The next line without its newline, or `nil` at EOF.
+    func nextLine() -> String? {
+        while true {
+            if let newline = pending.firstIndex(of: Self.newline) {
+                let line = pending[pending.startIndex..<newline]
+                let tooLong = line.count > limit
+                let remainder = pending[pending.index(after: newline)...]
+                pending = Data(remainder)
+                if tooLong || discarding {
+                    discarding = false
+                    return ""
+                }
+                return String(decoding: line, as: UTF8.self)
+            }
+
+            if atEOF {
+                if discarding {
+                    discarding = false
+                    return ""
+                }
+                if pending.isEmpty { return nil }
+                let line = String(decoding: pending, as: UTF8.self)
+                pending.removeAll(keepingCapacity: true)
+                return line
+            }
+
+            if pending.count > limit {
+                // Stop keeping the rest of this line; the newline still has to be consumed.
+                pending.removeAll(keepingCapacity: true)
+                discarding = true
+            }
+
+            let chunk = try? handle.read(upToCount: Self.chunkSize)
+            guard let chunk, !chunk.isEmpty else {
+                atEOF = true
+                continue
+            }
+
+            if discarding {
+                if let newline = chunk.firstIndex(of: Self.newline) {
+                    discarding = false
+                    pending.append(chunk[chunk.index(after: newline)...])
+                }
+            } else {
+                pending.append(chunk)
+            }
+        }
+    }
+}
+
 /// A persistent run-loop source whose only job is to make a blocked `RunLoop.run` return.
 ///
 /// `CFRunLoopSourceSignal` plus `CFRunLoopWakeUp` are thread-safe. Unlike a bare wake-up, the

@@ -126,6 +126,7 @@ describe("Pocket Casts consent", () => {
     expect(markup).toContain("podcast-api.pocketcasts.com");
     expect(markup).toContain("own server");
     expect(markup).toContain("Google or Apple sign-in");
+    expect(markup).toContain("not affiliated with Pocket Casts");
     expect(markup).toContain("I understand, enable Pocket Casts");
     expect(markup).not.toContain('type="password"');
   });

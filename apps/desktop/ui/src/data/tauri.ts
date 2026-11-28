@@ -209,6 +209,10 @@ function toSleepNight(night: Awaited<ReturnType<typeof commands.sleepNight>>): S
 export const tauriSource: DataSource = {
   now: localNow,
 
+  async openExternal(url: string): Promise<void> {
+    await call(commands.openExternalUrl(url));
+  },
+
   async listDevices(): Promise<DeviceSummary[]> {
     return call(commands.listDevices());
   },

@@ -598,7 +598,7 @@ impl Providers {
         cap: u64,
         on_progress: impl FnMut(u64, Option<u64>),
     ) -> Result<u64, ProviderError> {
-        download::download_episode(self.client.http(), url, path, cap, on_progress)
+        download::download_episode(url, path, cap, on_progress)
             .await
             .map_err(ProviderError::Download)
     }
