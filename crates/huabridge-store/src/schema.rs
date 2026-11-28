@@ -1,4 +1,4 @@
-//! SQLite schema and migrations. Lane G.
+//! SQLite schema and migrations.
 //!
 //! The store is a single SQLite database per machine, holding every watch the user has used. Each
 //! table is keyed by the Bluetooth address plus a natural watch key (epoch timestamp, workout

@@ -1,7 +1,7 @@
 //! NDJSON request/event types for the Swift helper.
 //!
 //! Port of the wire contract in `docs/helper-protocol.md`, which the Swift `huabridge-bt-helper`
-//! (`macos/Sources/HuaweiBTHelper`, lane E) and `huabridge-sim-helper` both speak. Nothing here does
+//! (`macos/Sources/HuaweiBTHelper`) and `huabridge-sim-helper` both speak. Nothing here does
 //! I/O: the types, the base64 field and the line codec are shared so every front end agrees on
 //! the same JSON.
 //!

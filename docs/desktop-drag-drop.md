@@ -60,7 +60,7 @@ Windows and Linux use the same window setting; no platform-specific native code 
 ## Manual packaged-app smoke test
 
 Uses demo mode and fake public-shaped provider URLs. It never opens Bluetooth, reads an account or
-sends a watch command. This lane did not build or launch the app.
+sends a watch command. The author did not build or launch the app during the offline work.
 
 ### Build
 

@@ -1,5 +1,5 @@
 //! `huabridge-sim-helper`: the simulator behind the same NDJSON protocol as the macOS Bluetooth
-//! helper (`docs/helper-protocol.md`). Lane S3.
+//! helper (`docs/helper-protocol.md`).
 //!
 //! In its default mode it plays a virtual Watch Fit 4 (`--model` selects another model): `hello`
 //! on start, then one `result` per
@@ -9,7 +9,7 @@
 //! chunked for the `slow-link` scenario.
 //!
 //! `huabridge-sim-helper export --out <dir>` instead writes the conformance suites described in
-//! `docs/sim.md` (one per area, in the Phase 0b fixture format).
+//! `docs/sim.md` (one per area, in the fixture format).
 //!
 //! Flags: `--model <watch-fit-4|fit3|fit4pro|fit5|fit5pro|magicwatch2>`, `--scenario <name>`,
 //! `--seed <u64>`,

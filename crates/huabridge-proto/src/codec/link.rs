@@ -1,7 +1,7 @@
-//! Link parameters, device status and capability discovery codecs. Lane A.
+//! Link parameters, device status and capability discovery codecs.
 //!
-//! Phase 0a ports the `01/01` exchange from `HuaweiProtocol.swift` because every lane needs it
-//! and `ProtocolTests` covers it; lane A extends this file with the rest of the link codecs.
+//! The `01/01` exchange was ported first from `HuaweiProtocol.swift` because every path needs it
+//! and `ProtocolTests` covers it; the rest of the link codecs live in this file too.
 
 use serde::Serialize;
 

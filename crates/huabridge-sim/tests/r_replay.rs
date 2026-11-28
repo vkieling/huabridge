@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Lane R: replay of one local `fetch` run's raw files.
+//! Replay of one local `fetch` run's raw files.
 //!
 //! Every run directory here is synthetic and lives under the system temporary directory: the real
 //! `samples/` directory is never read (and does not exist in a clean checkout). The files are the
@@ -66,7 +66,7 @@ fn temp_directory(name: &str) -> PathBuf {
     ))
 }
 
-/// Every raw file the lane documents, from the generated dataset.
+/// Every documented raw file, from the generated dataset.
 fn generated_files(dataset: &SimDataset) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     files.insert(

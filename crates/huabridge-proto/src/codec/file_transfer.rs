@@ -1,4 +1,4 @@
-//! File download init/info/block/complete for `2C` and `0A`. Lane C3.
+//! File download init/info/block/complete for `2C` and `0A`.
 //!
 //! The new-sync (`0x2C`) messages and the old-sync (`0x0A`) messages are ports of
 //! `HuaweiFileDownloader` (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`) and the

@@ -1,4 +1,4 @@
-//! Shared test-only helpers for lane S2a.
+//! Shared test-only helpers for the core area responders.
 //!
 //! The decoders here are written from `docs/data/*.md` and the Swift readers, not from the
 //! simulator's encoders. Every responder suite first proves its decoder against a Swift-generated

@@ -1,4 +1,4 @@
-//! Fixture and property tests for the GPS track parser (lane C2).
+//! Fixture and property tests for the GPS track parser.
 //!
 //! The vectors come from `fixtures/files/gps.json`, exported from the frozen Swift reference
 //! (`macos/Tests/HuaweiFitCLITests/FixtureExport/FileFixtures.swift`).

@@ -1,4 +1,4 @@
-//! Workout summaries, samples, pace, SpO2 and sections (`17`). Lane C2.
+//! Workout summaries, samples, pace, SpO2 and sections (`17`).
 //!
 //! Port of `HuaweiWorkoutReader` (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`);
 //! spec: `service/devices/huawei/HuaweiWorkoutSyncManager.java`,
@@ -189,9 +189,9 @@ pub struct WorkoutSummary {
     /// Tag `10`: maximum MET, kept raw so it is visible next to the derived VO2max.
     #[serde(rename = "maxMET", skip_serializing_if = "Option::is_none")]
     pub max_met: Option<i64>,
-    /// Tag `10`: `maxMET * 3.5 / 65536` ml/kg/min. The Fit 4 trace shows
-    /// `969101 → 51.76` (`docs/data/fit4-observed.md`); Gadgetbridge truncates it to an integer,
-    /// the Swift reader does not, and neither does this port.
+    /// Tag `10`: `maxMET * 3.5 / 65536` ml/kg/min. A Fit 4 trace converts a recorded long run to a
+    /// plausible adult value (`docs/data/fit4-observed.md`); Gadgetbridge truncates it to an
+    /// integer, the Swift reader does not, and neither does this port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vo2_max_ml_kg_min: Option<f64>,
     /// Tag `11`: recovery time, minutes.

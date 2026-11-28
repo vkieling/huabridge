@@ -1,4 +1,4 @@
-//! Daily totals and per-minute activity records for fitness service `0x07`. Lane C1.
+//! Daily totals and per-minute activity records for fitness service `0x07`.
 //!
 //! Port of the codec parts of `HuaweiActivityReader`
 //! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); the read loop itself lives in
@@ -258,7 +258,7 @@ impl StepSample {
 ///
 /// `HuaweiActivityReader.decodeStepSample` stores `Double(value) / 1_000`
 /// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), matching `docs/data/activity.md`
-/// and the Fit 4 observation that a 12 km/h minute is 13 680 millicalories.
+/// and the Fit 4 observation that a brisk-walking minute carries a four-digit millicalorie value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kcal(f64);
 

@@ -1,4 +1,4 @@
-//! Fixture and property tests for the contacts codec (`03/02`). Lane C4.
+//! Fixture and property tests for the contacts codec (`03/02`).
 
 use std::collections::BTreeMap;
 

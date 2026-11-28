@@ -1,4 +1,4 @@
-//! Capability discovery (`01/02`, `01/03`, `01/37`) and the service/command table. Lane A.
+//! Capability discovery (`01/02`, `01/03`, `01/37`) and the service/command table.
 //!
 //! Port of `HuaweiCapabilities`, `HuaweiCapabilityTable`, `HuaweiCapabilityDiscovery` and
 //! `HuaweiExpandedCapability` (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityTable.swift`,

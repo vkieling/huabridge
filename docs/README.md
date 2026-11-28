@@ -8,8 +8,8 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 
 | Document | What it covers |
 |---|---|
-| [`architecture.md`](architecture.md) | Crate graph, contract types, lane ownership and the global code rules. |
-| [`porting-map.md`](porting-map.md) | Where every old Swift file and test landed in Rust, and the Gadgetbridge Java files that specify it. |
+| [`architecture.md`](architecture.md) | Crate graph, contract types and the global code rules. |
+| [`history/README.md`](history/README.md) | The port's phases and lanes, the removed Swift CLI, and the historical records below. |
 
 ## Connection, protocol and simulator
 
@@ -19,7 +19,6 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | [`helper-protocol.md`](helper-protocol.md) | The NDJSON protocol spoken by the macOS Bluetooth helper and by `huabridge-sim-helper`. |
 | [`sim.md`](sim.md) | The virtual watch: scenarios, dataset, replay files and what it deliberately does not implement. |
 | [`debugging.md`](debugging.md) | Diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and how each failure stage presents. |
-| [`investigation-2026-11.md`](investigation-2026-11.md) | Chronological record of how SDP and pairing were debugged, and why each guard or workaround exists. |
 | [`sync-timing.md`](sync-timing.md) | The opt-in timing for health sync, the benchmark recipe, the payload split and the desktop's per-area checkpoints. |
 
 ## Data areas
@@ -39,7 +38,6 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | [`data/watchfaces.md`](data/watchfaces.md) | `27` reads, the `28` install layout, activate/delete rules and the fetch question. |
 | [`data/fit4-observed.md`](data/fit4-observed.md) | Everything measured on the test Watch Fit 4 in November 2026, including its quirks. |
 | [`data/samples.md`](data/samples.md) | Where `fetch` stores a run (`samples/`), and why that directory is never committed or shared. |
-| [`data/PLAN.md`](data/PLAN.md) | The executed plan for turning the pairing CLI into a reader; kept for scope and safety decisions. |
 
 ## Device support
 
@@ -67,3 +65,12 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | Document | What it covers |
 |---|---|
 | [`music-verification.md`](music-verification.md) | The checks kept out of the offline gate: helper-boundary upload timing and the Spotify/Apple Music smokes. |
+
+## History
+
+| Document | What it covers |
+|---|---|
+| [`history/lane-ownership.md`](history/lane-ownership.md) | The original lane split of the Rust port; historical only. |
+| [`history/porting-map.md`](history/porting-map.md) | Where every old Swift file and test landed in Rust, and the Gadgetbridge Java files that specify it. |
+| [`history/data-reader-plan.md`](history/data-reader-plan.md) | The executed plan for turning the pairing CLI into a data reader. |
+| [`history/investigation-2026-11.md`](history/investigation-2026-11.md) | Chronological record of how SDP and pairing were debugged, and why each guard or workaround exists. |

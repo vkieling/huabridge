@@ -6,7 +6,7 @@
 //! `docs/data/sleep.md`. TruSleep's `sequence_data` dictionary stays in the files area; the Fit 4
 //! keeps recent nights in these records only (`docs/data/fit4-observed.md` quirk 4).
 //!
-//! Long reads resume across connections (lane RR): [`read_resuming`] keeps the completed records
+//! Long reads resume across connections: [`read_resuming`] keeps the completed records
 //! in a [`SleepResume`] and continues at the first record that was not read. `07/0C` is re-sent on
 //! every connection because the watch indexes `07/0D` inside its window.
 

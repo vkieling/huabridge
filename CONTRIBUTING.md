@@ -23,8 +23,8 @@ hardware.
 
 Required:
 
-- **Rust** through [rustup](https://rustup.rs). On macOS the Homebrew rustup is not on the default
-  PATH, so prefix commands with
+- **Rust** through [rustup](https://rustup.rs). If rustup is not on your PATH (e.g. Homebrew's
+  rustup at `/opt/homebrew/opt/rustup/bin`), prefix commands with
   `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. The stable toolchain with clippy and rustfmt
   is selected by `rust-toolchain.toml`.
 - **Node.js 22** (see `.nvmrc`) and npm, for `apps/desktop/ui`.
@@ -87,8 +87,8 @@ placeholders such as `AA:BB:CC:DD:EE:FF`, `FF:FF:FF:xx:xx:xx` and obviously fake
 
 ## Code layout and contracts
 
-`docs/architecture.md` has the crate graph, contract types and lane ownership; read it before
-adding a module or dependency. `docs/porting-map.md` maps the old Swift sources and the
+`docs/architecture.md` has the crate graph and contract types; read it before adding a module or
+dependency. `docs/history/porting-map.md` maps the old Swift sources and the
 Gadgetbridge Java files to Rust modules. Readers belong in `huabridge-proto` (parsing) and
 `huabridge-session` (orchestration) so the CLI, desktop app and simulator share them.
 `huabridge-sim` must never depend on `huabridge_proto::{auth, codec}`: the simulator is an

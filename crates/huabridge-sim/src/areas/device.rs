@@ -1,4 +1,4 @@
-//! Device-area responder. Lane S2a.
+//! Device-area responder.
 //!
 //! Port of `HuaweiDeviceReader` (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`); spec:
 //! `devices/huawei/packets/DeviceConfig.java` (`ProductInfo`, `BatteryLevel`, `SettingRelated`,

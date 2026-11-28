@@ -137,7 +137,7 @@ fn lookup_recognises_real_model_names() -> Result<(), String> {
             .ok_or_else(|| format!("{name:?} did not match any model"))?;
         assert_eq!(&profile.id, expected_id, "{name:?} matched the wrong model");
     }
-    // At least ten distinct models are covered, as the lane requires.
+    // At least ten distinct models are covered, so the registry exercises the matched-name set.
     let ids: HashSet<&str> = REAL_NAMES.iter().map(|(_, id)| *id).collect();
     assert!(ids.len() >= 10);
     Ok(())

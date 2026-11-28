@@ -1,4 +1,4 @@
-//! TruSleep `sequence_data` dictionary container parser. Lane C1.
+//! TruSleep `sequence_data` dictionary container parser.
 //!
 //! Port of the `sequence_data` parts of `HuaweiFileParsers`
 //! (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:

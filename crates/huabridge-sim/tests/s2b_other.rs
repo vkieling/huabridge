@@ -1,4 +1,4 @@
-//! Lane S2b: alarms, watchfaces, apps, music and contacts against `fixtures/data/`.
+//! Alarms, watchfaces, apps, music and contacts against `fixtures/data/`.
 //!
 //! Each decoder is written from `docs/data/other.md` and proven against the Swift-generated canned
 //! responses before it is applied to the simulator's replies. The observed Fit 4 has no event

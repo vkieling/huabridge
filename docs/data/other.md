@@ -145,7 +145,8 @@ Reply (`MusicControl.MusicOperation.Response`, `MusicControl.java:448-501`): `7f
 (operation `1` removes the playlist from `playlists`; operation `4` with id `0` removes the tracks
 from `allMusic` and `musicList`).
 
-Sources, all under `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
+Sources, all relative to a Gadgetbridge checkout under
+`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
 
 | What | File and method |
 |---|---|

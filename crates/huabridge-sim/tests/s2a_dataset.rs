@@ -1,4 +1,4 @@
-//! Lane S2a: the synthetic dataset is deterministic, inside the observed ranges and covers the
+//! The synthetic dataset is deterministic, inside the observed ranges and covers the
 //! counts `docs/data/fit4-observed.md` documents.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

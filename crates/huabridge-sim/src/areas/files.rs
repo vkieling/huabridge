@@ -1,4 +1,4 @@
-//! File-transfer responder. Lane S2b.
+//! File-transfer responder.
 //!
 //! Port of `HuaweiFileDownloader` and `HuaweiFileReader`
 //! (`macos/Sources/HuaweiWatchData/`); spec: `HuaweiFileDownloadManager.java`,
@@ -146,7 +146,7 @@ impl FilesResponder {
     }
 
     /// Serves the user's raw files for the names replay holds, and the generated dataset for the
-    /// rest (lane R, [`ReplayStore`]).
+    /// rest (replay, [`ReplayStore`]).
     ///
     /// Replay matches by request name. A replayed `ecg_analysis_data.bin` is served even when the
     /// capability map does not advertise ECG: the captured run proves the watch had the file.

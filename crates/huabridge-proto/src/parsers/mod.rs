@@ -1,5 +1,4 @@
-//! File parsers for downloaded raw files. Lane C1 (sleep sequence, stress) and lane C2
-//! (GPS, PDR, ECG).
+//! File parsers for downloaded raw files: the sleep sequence, stress, GPS, PDR and ECG formats.
 
 pub mod ecg;
 pub mod gps;

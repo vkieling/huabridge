@@ -1,8 +1,8 @@
 //! Wire types of the desktop YouTube source.
 //!
-//! These are the only shapes that cross the Tauri boundary. They are owned by Phase 0 (lane Y0)
-//! and mirrored in `apps/desktop/ui/src/data/types.ts`; a lane that needs another field asks the
-//! coordinator before editing them.
+//! These are the only shapes that cross the Tauri boundary. They are mirrored in
+//! `apps/desktop/ui/src/data/types.ts`; adding a field is a deliberate change to the Tauri
+//! contract, so update the bindings and the TypeScript side together.
 //!
 //! Nothing here holds a cookie, a signed-in account, a URL query string or a token. A playlist URL
 //! is validated by [`super::url`], used for one `yt-dlp` call and never stored.

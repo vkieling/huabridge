@@ -1,4 +1,4 @@
-//! The same-account command (`1a/05`). Lane A.
+//! The same-account command (`1a/05`).
 //!
 //! Port of `HuaweiAccountCommand` and `HuaweiAccountID`
 //! (`macos/Sources/HuaweiWatchCore/HuaweiAccountCommand.swift`); spec:

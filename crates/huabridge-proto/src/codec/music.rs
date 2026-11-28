@@ -1,5 +1,5 @@
 //! Stored music capabilities, tracks and playlists (`25/04`, `25/05`, `25/06`) and the
-//! delete operations (`25/08`). Lane C4.
+//! delete operations (`25/08`).
 //!
 //! Read port of `HuaweiMusicReader` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`);
 //! spec: `devices/huawei/packets/MusicControl.java` (`MusicInfoParams`, `MusicList`,
