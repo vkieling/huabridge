@@ -1,4 +1,4 @@
-//! Lane S2a: activity responder against `fixtures/data/activity.json`.
+//! Activity responder against `fixtures/data/activity.json`.
 //!
 //! The fixture cases are canned replies for `HuaweiActivityReader`; the decoder below is written
 //! from `docs/data/activity.md` and validated against every fixture case before it is used on the

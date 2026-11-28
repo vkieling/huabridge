@@ -1,4 +1,4 @@
-//! `ecg_analysis_data.bin` parser. Lane C2.
+//! `ecg_analysis_data.bin` parser.
 //!
 //! Port of `HuaweiFileParsers.parseECG` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`);
 //! spec: `devices/huawei/HuaweiEcgFileParser.java` (`parseEcgFile`) and `docs/data/files.md`.

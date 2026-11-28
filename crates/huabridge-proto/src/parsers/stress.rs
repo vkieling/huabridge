@@ -1,4 +1,4 @@
-//! `rrisqi_data.bin` stress parser. Lane C1.
+//! `rrisqi_data.bin` stress parser.
 //!
 //! Port of `HuaweiFileParsers.parseStress`
 //! (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:

@@ -4,9 +4,9 @@ The Tauri app's webview UI: React 19, TypeScript (strict), Vite, Tailwind 4, Tan
 Router, uPlot for dense series, MapLibre for routes, and Radix Dialog for the phone navigation, the
 sync sheet and the sync-area menu.
 
-Every screen runs on `src/data/source.ts`'s `DataSource` interface. Phase H ships
-`src/data/mock.ts` behind it (`src/data/index.ts` is the one selection point); lane W adds a
-Tauri-backed implementation without touching a screen. View models live in `src/data/types.ts`;
+Every screen runs on `src/data/source.ts`'s `DataSource` interface. `src/data/mock.ts` is the
+offline implementation (`src/data/index.ts` is the one selection point); the Tauri-backed
+implementation plugs in behind the same interface without touching a screen. View models live in `src/data/types.ts`;
 they are display types (kcal, metres, seconds, bpm, percent), not the Rust structs.
 
 ## Screens

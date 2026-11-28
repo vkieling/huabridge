@@ -1225,8 +1225,8 @@ async fn connect_inner<T: Transport + 'static>(
         run.timeout.max(Duration::from_secs(10)),
     )
     .map_err(|error| stage_channel(ConnectStage::Capabilities, error))?;
-    // The coordinator, not LinkParams, decides whether post-auth payloads are sealed
-    // (`HuaweiCoordinator.isTransactionCrypted`); the Fit 4 keeps the envelope, several Honor and
+    // Gadgetbridge's per-model coordinator, not LinkParams, decides whether post-auth payloads are
+    // sealed (`HuaweiCoordinator.isTransactionCrypted`); the Fit 4 keeps the envelope, several Honor and
     // older models send plaintext TLVs.
     channel.set_transactions_encrypted(profile.transactions_encrypted);
     if run.experiment_configure {

@@ -1,4 +1,4 @@
-//! Stored health records and query types. Lane G.
+//! Stored health records and query types.
 //!
 //! Every insert is an upsert keyed by the device address plus a natural watch key, so fetching
 //! the same window twice updates rows instead of duplicating them. The output types use the

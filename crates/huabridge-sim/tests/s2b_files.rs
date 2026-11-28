@@ -1,4 +1,4 @@
-//! Lane S2b: the file-transfer responder against `fixtures/data/file-transfer.json` and the
+//! The file-transfer responder against `fixtures/data/file-transfer.json` and the
 //! dataset.
 //!
 //! The fixture cases are replayed through the test-only port of `HuaweiFileDownloader.download`

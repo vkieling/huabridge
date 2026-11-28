@@ -332,7 +332,7 @@ const PUSHES: &[PolicyRow] = &[
 
 /// Music upload over `28` and the `25/09` metadata reply.
 ///
-/// Sources: `~/code/Gadgetbridge/.../service/devices/huawei/HuaweiSupportProvider.java`
+/// Sources: `service/devices/huawei/HuaweiSupportProvider.java` in a Gadgetbridge checkout
 /// (`onInstallApp`), `AsynchronousResponse.java` (`handleFileUpload` and the
 /// `UploadMusicFileInfo` branch), `packets/FileUpload.java` and `packets/MusicControl.java`.
 /// The sequence is written out in `docs/data/music-upload.md`.
@@ -397,7 +397,7 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 
 /// Music deletion over `25/08`.
 ///
-/// Sources: `~/code/Gadgetbridge/.../devices/huawei/packets/MusicControl.java`
+/// Sources: `devices/huawei/packets/MusicControl.java` in a Gadgetbridge checkout
 /// (`MusicOperation`), `service/devices/huawei/requests/SendMusicOperation.java` and
 /// `activities/musicmanager/MusicManagerActivity.java` (`deletePlaylistFromDevice` operation `1`,
 /// `deleteMusicFromDevice` operation `4`). One command, both directions; the layout is in
@@ -439,7 +439,7 @@ pub fn is_allowed_watchface_operation(intent: Intent, operation: u8) -> bool {
 
 /// Watchface activate/delete over `27/03`, plus the reads needed before and after it.
 ///
-/// Sources: `~/code/Gadgetbridge/.../devices/huawei/packets/Watchface.java`
+/// Sources: `devices/huawei/packets/Watchface.java` in a Gadgetbridge checkout
 /// (`WatchfaceOperation`), `service/devices/huawei/requests/SendWatchfaceOperation.java` and
 /// `HuaweiWatchfaceManager.setWatchface`/`deleteWatchface` (both re-read `27/02` afterwards). The
 /// reads are the same `27/01`/`27/02`/`27/06` rows as [`area_rows`]'s `WATCHFACES`, repeated here

@@ -1,4 +1,4 @@
-//! HiChain 3 classic peer (`01/28` JSON steps). Lane S1.
+//! HiChain 3 classic peer (`01/28` JSON steps).
 //!
 //! Port of `MockClassicHiChainPeer` (`macos/Tests/HuaweiFitCLITests/HiChainClassicTests.swift`),
 //! checked against the client half in `HuaweiHiChainClassic.swift` and Gadgetbridge's
@@ -215,7 +215,7 @@ impl HiChainClassicPeer {
     /// This is the key Gadgetbridge installs with `paramsProvider.setSecretKey` and the Swift
     /// `HuaweiAuthenticatedConnection.transactionKey` uses for the envelope. The [`AuthPeer`]
     /// contract originally carried a fixed 16-byte [`SessionKey`], so the full key is also exposed here
-    /// instead; see the lane report's contract request.
+    /// instead; this is a known gap in the shared peer contract.
     #[must_use]
     pub fn returned_credential(&self) -> Option<&[u8; 32]> {
         self.returned_credential.as_ref()

@@ -1,4 +1,4 @@
-//! Lane C3: P2P data-dictionary frames and page loop.
+//! P2P data-dictionary frames and page loop.
 //!
 //! The `data.p2p` fixture cases come from the frozen Swift exporter. The reader cases are driven
 //! through [`P2pReader`] with a scripted peer that mirrors the Swift fixture channel.

@@ -1,4 +1,4 @@
-//! Lane S2a: capability responder against `fixtures/codec/capabilities.json`.
+//! Capability responder against `fixtures/codec/capabilities.json`.
 //!
 //! The fixture mixes two kinds of cases: request payloads (in `expected.payloadHex`, produced by
 //! `HuaweiCapabilityDiscovery.*RequestPayload`) and canned responses used by the client decoder

@@ -1,4 +1,4 @@
-//! Fixture tests for the basic-sleep codec (`fixtures/data/sleep.json`). Lane C1.
+//! Fixture tests for the basic-sleep codec (`fixtures/data/sleep.json`).
 
 use huabridge_proto::Tlv;
 use huabridge_proto::codec::sleep::{

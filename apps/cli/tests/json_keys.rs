@@ -19,7 +19,7 @@ use support::{TempHome, command, keys, stdout_json};
 /// Optional sub-reads the virtual Fit 4 does not advertise (`wearStatus`) and optional error keys
 /// are absent from both CLIs, so they are absent here too. A gated area is `skipped` in the Rust
 /// runner where Swift prints an `error`; the key set is compared, and that one difference is
-/// documented in the lane report.
+/// documented in the verification report.
 const EXPECTED: &[(&str, &[&str])] = &[
     (
         "capabilities",

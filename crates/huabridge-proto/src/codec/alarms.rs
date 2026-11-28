@@ -1,4 +1,4 @@
-//! Event and smart alarms (`08/03`, `08/04`). Lane C4.
+//! Event and smart alarms (`08/03`, `08/04`).
 //!
 //! Read-only port of `HuaweiAlarmReader`
 //! (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`); spec:

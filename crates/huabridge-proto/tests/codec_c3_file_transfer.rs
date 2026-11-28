@@ -1,4 +1,4 @@
-//! Lane C3: `2C`/`0A` file-transfer codecs and reassembly.
+//! `2C`/`0A` file-transfer codecs and reassembly.
 //!
 //! The `data.file-transfer` fixture cases come from the frozen Swift exporter; the `0A` cases
 //! are built from the tables in `docs/data/files.md` because no old-sync fixture exists.

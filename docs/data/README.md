@@ -9,7 +9,7 @@ writes are the protocol acknowledgements the watch requires (see [files.md](file
 The implementation lives in `crates/huabridge-proto/src/codec` and
 `crates/huabridge-session/src/areas`. The table keeps the retired Swift readers those ports came
 from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sources/...`); see
-`docs/porting-map.md` for the full mapping.
+[`../history/porting-map.md`](../history/porting-map.md) for the full mapping.
 
 | File | Protocol | Purpose |
 |---|---|---|

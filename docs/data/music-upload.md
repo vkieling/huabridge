@@ -7,8 +7,8 @@ Gadgetbridge; one upload has been observed live (2026-11-23: an 880,266-byte fil
 asked for them, see "Track metadata"). The read side reports `frameCount = 0`, 0 tracks and 1
 playlist on a fresh watch (`fit4-observed.md`).
 
-Sources, all under
-`~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
+Sources, all relative to a Gadgetbridge checkout under
+`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
 
 | What | File and method |
 |---|---|
@@ -231,7 +231,8 @@ count and leaves the rest as TODOs.
 
 ## First live upload checklist
 
-This is for the coordinator's first run with the user present. It is not part of the offline gate.
+This is for the maintainer's first run with the device owner present. It is not part of the offline
+gate.
 
 - Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`), unless the DataSync reply experiment answers the `37/01` copies (`../fit4-connection-flow.md`, "DataSync config reply experiment").
 
@@ -593,8 +594,8 @@ Nothing here adds a command, a retry, a wait or a byte, and normal runs print no
 the 20/50 ms polling and is not a phase measurement either. An offline run against the simulator
 validates this plumbing only: its numbers are not Bluetooth throughput.
 
-The live benchmark stays a separate, explicitly approved run with the same file the coordinator used;
-it is not part of the offline gate. Record both lines (`upload timing` and, when the Swift helper is
+The live benchmark stays a separate, explicitly approved run with the same file used for the first
+measurement; it is not part of the offline gate. Record both lines (`upload timing` and, when the Swift helper is
 bundled, `write timing`) before deciding the next experiment. The reproducible helper-boundary A/B
 procedure and its sanitized metric sheet are in
 [`../music-verification.md`](../music-verification.md).

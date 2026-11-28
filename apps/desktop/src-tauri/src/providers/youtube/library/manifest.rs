@@ -23,7 +23,7 @@
 //! }
 //! ```
 //!
-//! Rules every lane keeps:
+//! Rules every change keeps:
 //!
 //! - writes are atomic: a unique sibling temporary file, `sync_all`, then `rename` over
 //!   `manifest.json`; a failed write removes the temporary and leaves the old index in place;

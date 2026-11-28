@@ -1,4 +1,4 @@
-//! Fixture and property tests for the ECG file parser (lane C2).
+//! Fixture and property tests for the ECG file parser.
 //!
 //! The vectors come from `fixtures/files/ecg.json`, exported from the frozen Swift reference
 //! (`macos/Tests/HuaweiFitCLITests/FixtureExport/FileFixtures.swift`). The `includeSamples` input

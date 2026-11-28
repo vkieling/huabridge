@@ -1,11 +1,11 @@
 //! Specta-typed DTOs for the Tauri commands and events.
 //!
-//! `huabridge-store` deliberately has no `specta` derives (coordinator decision), so the desktop
+//! `huabridge-store` deliberately has no `specta` derives (a layering choice), so the desktop
 //! crate owns its own transfer types. Every struct here is shaped like the matching view model in
 //! `apps/desktop/ui/src/data/types.ts`; `src/data/tauri.ts` maps the few payloads that are not yet
 //! final view models (daily metrics, workout detail) onto the screens' types.
 //!
-//! Sources for the field sets: `apps/desktop/ui/src/data/types.ts` (lane H) and the JSON keys in
+//! Sources for the field sets: `apps/desktop/ui/src/data/types.ts` and the JSON keys in
 //! `crates/huabridge-session/src/areas/*` and `crates/huabridge-store/src/records.rs`.
 
 use serde::{Deserialize, Serialize};

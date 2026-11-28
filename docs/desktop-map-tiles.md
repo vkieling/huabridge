@@ -210,7 +210,7 @@ for the next one.
   or tile-less route keeps the sketch frame and its independent expand action, without map
   controls.
 - Tile links on the workout screen and in the route panel point to `/app-settings#maps`, which the
-  settings lane owns.
+  App settings screen owns.
 
 ## Tests and validation limits
 

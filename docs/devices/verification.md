@@ -39,7 +39,8 @@ authorization for the class of operation in this conversation, and run each step
   - model id and name patterns (`crates/huabridge-devices/src/registry.rs`);
   - transport and SDP UUID (`docs/devices/README.md`, "Transport and the SDP service");
   - coordinator source under
-    `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/`;
+    `app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/` in a Gadgetbridge
+    checkout;
   - `isTransactionCrypted()` and any `supportsHiChainPake()` override.
 - The account is configured: `huabridge-fit account status` prints the masked id and its source.
   Do not print `~/.config/huabridge/account.json` or `credentials.json`.
@@ -118,8 +119,8 @@ auth type, HiChain request id). It never prints values.
   protocol dump into an issue, PR or doc.
 - The only sanctioned paste is `diagnose --report` output and the template in §9, both of which
   contain protocol ids, booleans and non-identifying version strings only.
-- `docs/debugging.md` explains how to read a failed trace; `docs/investigation-2026-11.md`
-  records why the existing SDP and pairing guards exist.
+- `docs/debugging.md` explains how to read a failed trace;
+  `docs/history/investigation-2026-11.md` records why the existing SDP and pairing guards exist.
 
 ## 5. Report after pairing
 
@@ -259,8 +260,8 @@ reproducible. If any item above is missing, the row stays at its current tier (`
 
 ## 9. Results template
 
-Copy this into the lane report or the PR. Replace every placeholder; keep the report itself
-attached, not the trace.
+Copy this into the pull request. Replace every placeholder; keep the report itself attached, not
+the trace.
 
 ```markdown
 ### Model verification: <display name> (`<id>`)

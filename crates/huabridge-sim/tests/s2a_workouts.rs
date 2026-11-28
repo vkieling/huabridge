@@ -1,4 +1,4 @@
-//! Lane S2a: workouts responder against `fixtures/data/workouts.json`.
+//! Workouts responder against `fixtures/data/workouts.json`.
 //!
 //! The fixture holds canned `17/08` containers and `17/0A` sample payloads. Both decoders are
 //! written from `docs/data/workouts.md` and proven against those cases before the same decoders

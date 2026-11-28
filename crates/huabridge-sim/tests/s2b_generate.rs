@@ -1,4 +1,4 @@
-//! Lane S2b: generated files against `fixtures/files/*.json` and the dataset ground truth.
+//! Generated files against `fixtures/files/*.json` and the dataset ground truth.
 //!
 //! Every decoder here is written from `docs/data/files.md` and `docs/data/sleep.md` (plus the
 //! reader behaviour they describe) and is first proven against the Swift-generated fixture cases.

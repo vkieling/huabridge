@@ -6,7 +6,7 @@ Observed on a HUAWEI WATCH FIT 4 from macOS in November 2026, cross-checked agai
 
 - Bluetooth Classic, RFCOMM. Huawei SDP service UUID `82FF3820-8411-400C-B85A-55BDB32CF060`.
 - The watch's RFCOMM channel was **16**.
-- macOS caches the watch's SDP records from pairing/connection (`IOBluetoothDevice.getServiceRecord(for:)`). The CLI uses the cached record first. A fresh `performSDPQuery` from this process never delivered its completion callback (see `investigation-2026-11.md`); it remains only as a fallback.
+- macOS caches the watch's SDP records from pairing/connection (`IOBluetoothDevice.getServiceRecord(for:)`). The CLI uses the cached record first. A fresh `performSDPQuery` from this process never delivered its completion callback (see [`history/investigation-2026-11.md`](history/investigation-2026-11.md)); it remains only as a fallback.
 - One connection is one `huabridge-bt-helper` child process. It opens the channel, serves the connection and is terminated (and its exit awaited) when the connection closes; before a new open for the same device, the client closes any live helper it still holds for it. See "Helper lifetime" below.
 
 ## Helper lifetime
@@ -287,8 +287,8 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
 - `01/30` is the one **write** in the chain: `DeviceConfig.AcceptAgreement.Request` records the
   three statements and their version/timestamp on the watch (tag `06` is the millisecond value as
   decimal ASCII, exactly as `String.valueOf(System.currentTimeMillis())` writes it). It is on the
-  list because Gadgetbridge sends it on every connection; if the coordinator wants it out, that is
-  a policy row change, not a code change.
+  list because Gadgetbridge sends it on every connection; if a maintainer wants it out, that is a
+  policy row change, not a code change.
 - `02/05` is implemented but gated off, as Gadgetbridge's own gate does: `supportsPromptPushMessage()`
   reads the byte that the `02/05` reply itself stores and defaults to `0xFF`
   (`HuaweiState.java:54`, `:879-887`), whose bit 1 is set. A first Gadgetbridge run therefore never

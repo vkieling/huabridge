@@ -604,7 +604,7 @@ place `confirmed: true` is set.
 ## Provider feasibility
 
 Recorded while designing the registry and for the Pocket Casts proof of concept, not verified
-against a live Pocket Casts account in this lane:
+against a live Pocket Casts account while the feature was designed:
 
 - **Pocket Casts — implemented POC.** The app talks to an unofficial private API and podcast feeds
   expose public publisher enclosure URLs. Sign-in is required for a user's subscriptions; the audio

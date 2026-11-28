@@ -1,9 +1,9 @@
 //! Sans-IO implementation of the Huawei watch wire protocol.
 //!
-//! Owner: lane A (link/capabilities), lane B1/B2 (crypto/auth), lanes C1–C4 (codecs and
-//! parsers), Phase 0a (CRC, TLV, frames, command policy, trace). No Bluetooth or filesystem
-//! access lives here; every module is pure byte handling so it can be reused by the CLI, the
-//! desktop app and `huabridge-sim`.
+//! Modules cover the link and capability codecs, crypto and authentication, the data-area codecs
+//! and parsers, and the CRC, TLV, frame, command-policy and trace primitives. No Bluetooth or
+//! filesystem access lives here; every module is pure byte handling so it can be reused by the
+//! CLI, the desktop app and `huabridge-sim`.
 #![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
 

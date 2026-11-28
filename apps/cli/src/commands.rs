@@ -612,7 +612,7 @@ pub struct MusicUploadArgs {
 /// `music upload`: send one audio file to the watch, traced step by step.
 ///
 /// The upload is the watch-driven `28/02`–`28/08` sequence of `docs/data/music-upload.md`. This
-/// command is the traced live run the diagnostics lane needs: it reads the `25/04` capabilities and
+/// command is the traced live run the diagnostics flow needs: it reads the `25/04` capabilities and
 /// the stored tracks first, applies the same pre-upload check as the desktop
 /// ([`huabridge_session::music_upload::upload_problem`]), then opens a second, upload-only session and
 /// prints every progress event the watch causes.

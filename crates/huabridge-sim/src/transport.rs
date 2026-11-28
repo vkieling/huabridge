@@ -1,4 +1,4 @@
-//! In-process transport that drives the engine. Lane S3.
+//! In-process transport that drives the engine.
 //!
 //! [`SimTransport::start`] puts one [`SimWatch`] on the watch end of a [`MemoryLink`] and hands
 //! the client end back as a [`Transport`], so `huabridge-session`, the CLI's `--sim` mode and the
