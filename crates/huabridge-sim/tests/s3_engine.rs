@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Lane S3: the engine over the in-process transport.
+//! The engine over the in-process transport.
 //!
 //! Every test starts [`huabridge_sim::transport::SimTransport`] (the real engine and shutdown path)
 //! and drives it with the raw-frame client in `s3_client.rs`. The handshake is the Fit 4 sequence

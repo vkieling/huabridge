@@ -1,4 +1,4 @@
-//! Legacy `01/13` digest peer. Lane S1.
+//! Legacy `01/13` digest peer.
 //!
 //! Port of the `(0x13, .awaitingAuthentication)`, `(0x0f, .awaitingBondParameters)` and
 //! `(0x0e, .awaitingBond)` branches of `MockHuaweiWatch` (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`);

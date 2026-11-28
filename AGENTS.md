@@ -2,20 +2,25 @@
 
 Cross-platform desktop and command-line access to Huawei watches: a Rust workspace (`crates/`,
 `apps/`) with a Tauri 2 desktop app, plus the macOS Bluetooth Classic helper in `macos/`. The
-Watch Fit 4 is the first and only verified model. The reference implementation is Gadgetbridge at
-`~/code/Gadgetbridge`
-(`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/{devices,service/devices}/huawei/`);
-Gadgetbridge plus the documented Fit 4 quirks in `docs/fit4-connection-flow.md` and
-`docs/data/fit4-observed.md` are the spec. The Swift CLI was removed in commit `e8412f6`; its
-sources stay recoverable from git history with `git show e8412f6^:macos/...`.
+Watch Fit 4 is the first and only verified model. The reference implementation is Gadgetbridge;
+its Huawei sources are under
+`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/{devices,service/devices}/huawei/` in a
+Gadgetbridge checkout. Gadgetbridge plus the documented Fit 4 quirks in
+`docs/fit4-connection-flow.md` and `docs/data/fit4-observed.md` are the spec. The Swift CLI was
+removed in commit `e8412f6`; its sources stay recoverable from git history with
+`git show e8412f6^:macos/...` and the port is described in `docs/history/README.md`.
+
+`CONTRIBUTING.md` is normative for human contributors; this file is for coding agents working in
+the repository.
 
 ## Working loop
 
 - `scripts/check.sh` is the only gate: cargo fmt, clippy `-D warnings`, all Rust tests, `swift
   test` in `macos/` (the Bluetooth helper), and the UI install/build/lint/test. It never connects to a
   watch.
-- Rust comes from Homebrew's rustup, which is not on the default PATH; every shell command starts
-  with `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.
+- If rustup is not on the default PATH (e.g. Homebrew's rustup at
+  `/opt/homebrew/opt/rustup/bin`), prefix shell commands with
+  `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`.
 - `macos/` now holds only the Bluetooth helper (`HuaweiWatchMacBT`, `HuaweiBTHelper`); `swift
   test` runs in `macos/` and must stay green. The Swift CLI is gone, so change Rust (or the
   simulator) instead of looking for Swift sources in the tree.
@@ -27,15 +32,15 @@ sources stay recoverable from git history with `git show e8412f6^:macos/...`.
 
 ## Layout and contracts
 
-- `docs/architecture.md`: crate graph, contract types, lane ownership and global code rules.
-  Read it before adding a module or a dependency.
-- `docs/porting-map.md`: one row per Swift file and Swift test peer, with its Rust module and the
-  Gadgetbridge Java files that specify it.
+- `docs/architecture.md`: crate graph, contract types and global code rules. Read it before adding
+  a module or a dependency.
+- `docs/history/porting-map.md`: one row per Swift file and Swift test peer, with its Rust module
+  and the Gadgetbridge Java files that specify it.
 - `docs/helper-protocol.md`: the NDJSON protocol spoken by the macOS Bluetooth helper and by
   `huabridge-sim-helper`.
-- `crates/*/src/lib.rs` and every `mod.rs` declare all modules up front. Lanes fill files; they do
-  not edit `lib.rs`, `mod.rs`, shared `Cargo.toml`s or a contract type without asking the
-  coordinator.
+- `crates/*/src/lib.rs` and every `mod.rs` declare all modules up front. Change the implementation
+  files; do not edit `lib.rs`, `mod.rs`, shared `Cargo.toml`s or a contract type without agreeing
+  on it in the issue or pull request first.
 - New readers go in `huabridge-proto` (parsing) and `huabridge-session` (orchestration) so the CLI, the
   desktop app and the simulator all reuse them.
 - `huabridge-config` is the only place that names the pre-rename environment variables and storage
@@ -78,8 +83,9 @@ tags, lengths and JSON key names only. Keep new trace output to that shape. Neve
 
 ## Where things are explained
 
-- `docs/architecture.md`: crate graph, contracts, lane ownership, code rules.
-- `docs/porting-map.md`: Swift → Rust → Gadgetbridge map.
+- `docs/architecture.md`: crate graph, contracts, code rules.
+- `docs/history/README.md`: how the port was organised, and the removed Swift CLI.
+- `docs/history/porting-map.md`: Swift → Rust → Gadgetbridge map.
 - `docs/fit4-connection-flow.md`: the Fit 4's observed connect/auth sequence, its quirks versus
   Gadgetbridge, and the credential lifecycle. Read before touching pairing, HiChain, the command
   session or credentials.
@@ -87,8 +93,8 @@ tags, lengths and JSON key names only. Keep new trace output to that shape. Neve
   how each failure stage presents.
 - `docs/devices/verification.md`: the runbook for promoting one registry row from untested to
   verified (authorization, `diagnose --report`, trace rules, per-area reads, quirks, evidence).
-- `docs/investigation-2026-11.md`: chronological record of how SDP and pairing were debugged;
-  consult for why a guard or workaround exists.
+- `docs/history/investigation-2026-11.md`: chronological record of how SDP and pairing were
+  debugged; consult for why a guard or workaround exists.
 - `docs/data/README.md`: the data areas, capability gates and `fetch` options.
   `capabilities.md`, `activity.md`, `sleep.md`, `workouts.md`, `files.md`, `p2p.md` and
   `other.md` hold the byte layouts. Read the relevant page before changing a reader or parser.

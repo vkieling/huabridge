@@ -1,4 +1,4 @@
-//! HiChain Lite peer. Lane S1.
+//! HiChain Lite peer.
 //!
 //! Port of `MockHuaweiHiChainLitePeer` (`macos/Tests/HuaweiFitCLITests/AuthenticationCoordinatorTests.swift`)
 //! and the HiChain Lite branch of `HuaweiAuthenticationCoordinator` /

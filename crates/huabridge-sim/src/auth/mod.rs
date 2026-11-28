@@ -1,4 +1,4 @@
-//! Simulator authentication peers. Lane S1.
+//! Simulator authentication peers.
 //!
 //! Watch-side ports of the synthetic peers in the frozen Swift reference:
 //! `MockClassicHiChainPeer` (`macos/Tests/HuaweiFitCLITests/HiChainClassicTests.swift`),
@@ -337,7 +337,7 @@ pub(crate) fn handle_common(
 
 /// Draws exactly `count` bytes from a peer's random source.
 ///
-/// `SimError` has no random-source variant (it is a Phase 0a contract type), so a failing or
+/// `SimError` has no random-source variant (it is a shared contract type), so a failing or
 /// exhausted scripted source surfaces as a malformed request. Fixture replays script every draw,
 /// so this only triggers on a test that under-scripts its source.
 pub(crate) fn random_bytes(random: &dyn SecureRandom, count: usize) -> Result<Vec<u8>, SimError> {

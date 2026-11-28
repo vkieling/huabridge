@@ -7,7 +7,7 @@
 //! the `huabridge_proto` parser for every exported reply payload, which is where the decoding lives.
 //! Reader orchestration (capability gates, request loops, page paging) is tested in
 //! `huabridge-session`; the parts that cannot be reproduced from a parser alone are listed in the
-//! lane report.
+//! verification report.
 //!
 //! The suites are produced by `huabridge-sim-helper export` (`docs/sim.md`), not by Swift, so they
 //! load through the ordinary `test-fixtures` loader.

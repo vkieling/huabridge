@@ -1,11 +1,11 @@
-//! Shared test-only helpers for lane S2b.
+//! Shared test-only helpers for the file, P2P and other-area responders.
 //!
 //! Two kinds of helper live here:
 //!
 //! - the drivers that speak the *client* side of `2C`/`0A` and the P2P dictionary, ported from
 //!   `HuaweiFileDownloader.swift`, `HuaweiFileReader.swift` and `HuaweiP2PReader.swift` so the
-//!   responder tests can drive the simulator exactly like the CLI does (and so the Phase 0b
-//!   fixture scripts can be replayed against the same drivers);
+//!   responder tests can drive the simulator exactly like the CLI does (and so the fixture
+//!   scripts can be replayed against the same drivers);
 //! - small TLV/JSON helpers.
 //!
 //! None of these decoders is imported by the simulator itself; they are written from

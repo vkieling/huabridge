@@ -1,4 +1,4 @@
-//! Contact capacity (`03/02`). Lane C4.
+//! Contact capacity (`03/02`).
 //!
 //! Read-only port of `HuaweiContactsReader`
 //! (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:

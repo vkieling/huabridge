@@ -1,4 +1,4 @@
-//! Basic sleep records for fitness service `0x07` (`07/0C`/`07/0D`). Lane C1.
+//! Basic sleep records for fitness service `0x07` (`07/0C`/`07/0D`).
 //!
 //! Port of `HuaweiActivityReader.readSleep`, `sleepRecordCount` and `sleepRecords`
 //! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:

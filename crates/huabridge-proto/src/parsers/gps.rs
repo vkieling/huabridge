@@ -1,4 +1,4 @@
-//! Workout `<n>_gps.bin` track parser. Lane C2.
+//! Workout `<n>_gps.bin` track parser.
 //!
 //! Port of `HuaweiFileParsers.parseGPS` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`);
 //! spec: `devices/huawei/HuaweiGpsParser.java` (`parseHuaweiGps`) and

@@ -1,4 +1,4 @@
-//! GPX and CSV export. Lane G.
+//! GPX and CSV export.
 //!
 //! The Swift CLI wrote JSON samples (`macos/Sources/HuaweiFitCLI/SampleStore.swift`,
 //! `docs/data/samples.md`); this module adds the two interchange formats the desktop app offers.

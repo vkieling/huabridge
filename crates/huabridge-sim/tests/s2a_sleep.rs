@@ -1,4 +1,4 @@
-//! Lane S2a: sleep responder against `fixtures/data/sleep.json`.
+//! Sleep responder against `fixtures/data/sleep.json`.
 //!
 //! Only the basic `07/0C`/`07/0D` periods are covered here; TruSleep files belong to `files`.
 

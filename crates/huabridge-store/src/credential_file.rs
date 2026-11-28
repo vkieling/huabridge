@@ -1,4 +1,4 @@
-//! Swift-compatible credential file (`~/.config/huabridge/credentials.json`, mode 0600). Lane G.
+//! Swift-compatible credential file (`~/.config/huabridge/credentials.json`, mode 0600).
 //!
 //! Port of `FileHuaweiCredentialStore` and `HuaweiCredentialMigration`
 //! (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`) plus the record format in
@@ -1207,7 +1207,7 @@ mod tests {
     /// Every case of `fixtures/credentials/file-store.json`.
     ///
     /// The fixture records semantic values (key sets, permissions, decoded records) because
-    /// Swift's `JSONEncoder` key order is not stable (Phase 0b).
+    /// Swift's `JSONEncoder` key order is not stable (as the fixtures show).
     #[test]
     fn credential_file_fixture_cases() {
         let suite = test_fixtures::load("credentials", "file-store");

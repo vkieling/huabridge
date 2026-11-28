@@ -3,9 +3,8 @@
 //! End-to-end command tests: the simulator, a throwaway store and the view-model queries.
 //!
 //! No Bluetooth and no real store: `AppState::demo()` creates a temporary database and credential
-//! file, and every session is a `SimTransport`. The coordinator's rule "one command per area
-//! against the sim and a temp store" is covered by `seed_demo` (all areas) plus the individual
-//! query calls.
+//! file, and every session is a `SimTransport`. The one-command-per-area rule against the sim and
+//! a temp store is covered by `seed_demo` (all areas) plus the individual query calls.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};

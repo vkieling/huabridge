@@ -1,4 +1,4 @@
-//! Device information and DeviceConfig (`01`) reads. Lane A.
+//! Device information and DeviceConfig (`01`) reads.
 //!
 //! Port of `HuaweiDeviceReader` (`macos/Sources/HuaweiWatchData/HuaweiDeviceReader.swift`); spec:
 //! `devices/huawei/packets/DeviceConfig.java` and
@@ -645,8 +645,7 @@ pub fn ota_change_log_request_payload(version: &str, language: &str) -> Vec<u8> 
 // `DataSync.ConfigCommand` (`devices/huawei/packets/DataSync.java`) is the message the Fit 4
 // sends on its own during fetch and upload sessions and repeats three times before it ends the
 // connection (`docs/data/fit4-observed.md` quirk 13). It lives in this file because
-// `codec/mod.rs`'s module list is frozen for this lane; the lane report asks for a
-// `codec/datasync.rs` when the list may change.
+// `codec/mod.rs`'s module list is frozen; a future change may split it into `codec/datasync.rs`.
 // -------------------------------------------------------------------------------------------
 
 /// Service id of the DataSync family (`DataSync.id`).
@@ -775,7 +774,7 @@ impl DataSyncConfig {
         mask_package(&self.source)
     }
 
-    /// One redacted debug line per item, in the shape lane DC asks for.
+    /// One redacted debug line per item, in the shape the trace convention uses.
     ///
     /// The lines carry the package names, the config id, the action and the data length only;
     /// `copy` is the per-connection count of identical requests. A request with no items still

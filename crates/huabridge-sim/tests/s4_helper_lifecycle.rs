@@ -1,7 +1,7 @@
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-//! Lane HL: the Rust helper client against the real `huabridge-sim-helper` process.
+//! The Rust helper client against the real `huabridge-sim-helper` process.
 //!
 //! The fake helper in `huabridge-transport` can misbehave on request, which is what the
 //! abandoned-open tests need. This suite instead drives the simulator binary the CLI's `--sim`

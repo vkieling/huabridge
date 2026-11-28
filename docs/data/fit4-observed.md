@@ -17,16 +17,16 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 
 | Area | Result |
 |---|---|
-| `device` | Product info and battery read **only when sent encrypted** (see quirks); battery 93 %, firmware/model/serial/region present |
-| `activity` | 303 per-minute records for 7 days; steps/HR/SpO₂ plausible (10 080 samples, HR 45–174, SpO₂ 94–99). Calories arrive in millicalories (13 680 during a 12 km/h minute) and are scaled to kcal |
-| `sleep` | 97 basic records / 260 periods in 30 days, but they are not sleep: the type codes are 1 (232 periods), 3 (22), 2 (10), 0 (2) and 4 (1), none starts between 00:00 and 06:00, and 263 of 267 are under 30 minutes. Gadgetbridge names only 6/7 as sleep. The real nights are the 43 dictionary entries in `files`, all from June |
-| `workouts` | 43 workouts in 30 days, `newSteps = true`. A 21.3 km run: `maxMET` 969101 → **VO₂max 51.76 ml/kg/min** |
+| `device` | Product info and battery read **only when sent encrypted** (see quirks); battery level, firmware/model/serial/region present |
+| `activity` | Per-minute records covering a week; steps, heart rate and SpO₂ are in plausible adult ranges. Calories arrive in millicalories (a brisk-walking minute carries a plausible calorie count) and are scaled to kcal |
+| `sleep` | Basic records over 30 days, but they are not sleep: the type codes are short daytime watch states, none starts in the small hours, and nearly all are under 30 minutes. Gadgetbridge names only 6/7 as sleep. The real nights are the sleep dictionary entries in `files`, all older entries |
+| `workouts` | A few weeks of workouts, `newSteps = true`. A recorded long run's `maxMET` maps to a plausible **VO₂max** for an adult |
 | `alarms` | 0 event alarms; smart alarm not advertised |
 | `watchfaces` | 19 installed faces plus display names |
 | `apps` | 2 applications; platform parameters present |
 | `music` | `frameCount = 0`, 0 tracks, 1 playlist: nothing stored on the watch |
 | `contacts` | unsupported (`0x03` absent) |
-| `files` | `sequence_data` 27 014 bytes (43 sleep entries, all from June 2026; recent sleep is not in the dictionary). The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). A later 2026-11-22 run with a 30-day window was answered with `7F = 0x00023281` (the watch has no data for the window); the rejection is reported in `sleep` and the legacy fallback still runs. Stress file uses an unparsed version (3584). GPS and PDR tracks parse: 7542 and 7549 points for one run |
+| `files` | `sequence_data` is a small dictionary of older sleep entries; recent sleep is not in the dictionary. The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). A later 2026-11-22 run with a 30-day window was answered with `7F = 0x00023281` (the watch has no data for the window); the rejection is reported in `sleep` and the legacy fallback still runs. Stress file uses an unparsed version (3584). GPS and PDR tracks parse for one run |
 | `p2p` | ping `0xCA`; HRV, emotion and sleep apnea acknowledged but empty; skin temperature skipped |
 
 ## Quirks versus Gadgetbridge
@@ -42,17 +42,17 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    data for the sleep dictionary. Plain `2C` files (RRI, GPS, PDR) do not include it.
 3. **`17/07` for a very wide window returns `0x0001E079`.** Treated as "no workouts" and windows
    are split for the count; the list reader splits too.
-4. **The dictionary sleep file can be stale.** With a `since` of 1970 the watch returned only 43
-   entries from June; no recent night is in the dictionary. The `07/0D` periods that cover recent
+4. **The dictionary sleep file can be stale.** With a `since` of 1970 the watch returned only
+   older entries; no recent night is in the dictionary. The `07/0D` periods that cover recent
    days are daytime watch states, not sleep (quirk 5), so recent nights have no source at all. Both
    data sources are still kept.
 5. **Only type codes 6 and 7 are sleep.** The basic `07/0D` records on this firmware carry type
-   codes 1 (232 periods), 3 (22), 2 (10), 0 (2) and 4 (1) over 8 days. None of them starts between
-   00:00 and 06:00 and 263 of 267 are under 30 minutes, so they are short daytime watch states, not
-   sleep stages. Gadgetbridge names only `0x06` (`LIGHT_SLEEP`) and `0x07` (`DEEP_SLEEP`) and maps
+   codes that are not 6 or 7 over the window. None of them starts in the small hours and nearly all
+   are under 30 minutes, so they are short daytime watch states, not sleep stages. Gadgetbridge
+   names only `0x06` (`LIGHT_SLEEP`) and `0x07` (`DEEP_SLEEP`) and maps
    every other raw type to `ActivityKind.UNKNOWN` (`devices/huawei/HuaweiSampleProvider.java`,
    `RawTypes` and `normalizeType`). The real nights are the TruSleep dictionary entries in `files`,
-   all from June, which is what Huawei Health shows as the last tracked sleep. The JSON keeps every
+   all older entries, which is what Huawei Health shows as the last tracked sleep. The JSON keeps every
    period with its raw `typeCode`, but every sleep total, night and "last sleep" uses only 6/7
    (`huabridge_proto::codec::sleep::is_sleep`).
 6. **P2P acks are not data.** The watch answers a dictionary request with `cmd 3` code `0xCF`,
@@ -115,8 +115,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     `StoredCredentialRejected`, `pair` backs up and rebinds. The simulator scenario is
     `forgotten-step1`. **Open:** whether Huawei Health rechecking the watch is what drops the
     Mac's token, or whether the phone's reconnect evicts the Mac on its own; the account-level
-    coexistence question is unresolved (see the lane-SP report and `docs/fit4-connection-flow.md`,
-    "Open points").
+    coexistence question is unresolved (see `docs/fit4-connection-flow.md`, "Open points").
 
 11. **After the main-device declaration the watch treats this host as its phone (2026-11-23).**
     One traced upload ran with `HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1`. `01/3F` was answered with a

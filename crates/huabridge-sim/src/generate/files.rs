@@ -1,4 +1,4 @@
-//! Raw file generator for the simulator's file transfers. Lane S2b.
+//! Raw file generator for the simulator's file transfers.
 //!
 //! Byte layouts come from `docs/data/files.md` (stress, ECG, GPS, PDR) and `docs/data/sleep.md`
 //! (TruSleep container); parser behaviour from `HuaweiFileParsers`

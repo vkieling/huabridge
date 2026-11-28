@@ -1251,8 +1251,9 @@ impl EncryptedChannel {
 
     /// Selects the model's transaction-encryption behaviour.
     ///
-    /// Port of `HuaweiSupportProvider`'s `paramsProvider.setTransactionsCrypted(...)`: the
-    /// coordinator's `isTransactionCrypted()` decides whether post-authentication payloads are
+    /// Port of `HuaweiSupportProvider`'s `paramsProvider.setTransactionsCrypted(...)`:
+    /// Gadgetbridge's per-model coordinator `isTransactionCrypted()` decides whether
+    /// post-authentication payloads are
     /// sealed. A plaintext model still keeps the session key and the envelope layer for decrypting
     /// a sealed push, exactly like Gadgetbridge keeps its secret key while skipping
     /// `HuaweiTLV.encrypt`.
