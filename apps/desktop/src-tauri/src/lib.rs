@@ -756,6 +756,12 @@ async fn perform_music_upload(
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
     }
+    let mut session = session;
+    if let Err(error) = state.require_session_write_support(&session, experimental_confirmed) {
+        session.close().await;
+        trace.event("music", "the reported model did not match the selected one");
+        return Err(error);
+    }
     let metadata = huawei_session::music_upload::MusicUploadMetadata {
         file_name: file_name.clone(),
         title: title.clone(),
@@ -1874,6 +1880,11 @@ async fn delete_music(
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
     }
+    if let Err(error) = state.require_session_write_support(&session, experimental_confirmed) {
+        session.close().await;
+        trace.event("music", "the reported model did not match the selected one");
+        return Err(error);
+    }
     let result = huawei_session::music_manage::delete_music(&mut session, &request).await;
     session.close().await;
     let outcome = match result {
@@ -2077,6 +2088,14 @@ async fn manage_watchface(
     };
     for line in opener.take_traces() {
         trace.connect_trace(huawei_proto::policy::Area::Watchfaces.name(), &line.event);
+    }
+    if let Err(error) = state.require_session_write_support(&session, experimental_confirmed) {
+        session.close().await;
+        trace.event(
+            "watchface",
+            "the reported model did not match the selected one",
+        );
+        return Err(error);
     }
     let request = huawei_session::watchface_manage::WatchfaceManageRequest {
         operation: codec_watchface_operation(operation),

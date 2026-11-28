@@ -28,12 +28,11 @@
 //! # Cancellation and process groups
 //!
 //! Every child is started in its own process group (`Command::process_group(0)`). Cancellation and
-//! the two download timeouts then kill the leader with [`tokio::process::Child::start_kill`].
-//! Killing the whole group needs `killpg`, which is a `libc` call and `libc` is not a dependency of
-//! this workspace (and every crate forbids unsafe code), so a spawned `ffmpeg` can outlive
-//! `yt-dlp` by the few seconds it needs to notice its parent is gone. The group is still requested
-//! so a later platform helper can kill it without touching the spawn. The playlist read and the
-//! metadata read are short and do not spawn children.
+//! the download timeouts kill the leader with [`tokio::process::Child::start_kill`] and the whole
+//! group with `/bin/kill -KILL -- -<pgid>`, the same argument-vector helper the Spotify source
+//! uses. That takes a `yt-dlp`-spawned `ffmpeg` down with it instead of letting the converter
+//! outlive a cancelled download. No new dependency (and no `unsafe`) is needed. The playlist and
+//! metadata reads are short and do not spawn children; they still use the same helper.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -1084,9 +1083,37 @@ async fn collect_tail(mut handle: tokio::task::JoinHandle<Vec<u8>>) -> Vec<u8> {
 
 /// Kills the child and waits a bounded time for it to be reaped.
 async fn stop_child(child: &mut tokio::process::Child) {
+    // `process_group(0)` made the child its own group leader, so its pid is also the pgid. Killing
+    // the group first stops a converter `yt-dlp` spawned; `start_kill` covers a child that already
+    // left the group or a platform without process groups.
+    if let Some(process_group) = child.id() {
+        kill_process_group(process_group);
+    }
     let _ = child.start_kill();
     let _ = tokio::time::timeout(KILL_WAIT, child.wait()).await;
 }
+
+/// Sends `SIGKILL` to a whole process group, so a `yt-dlp`-spawned `ffmpeg` stops too.
+///
+/// The group is created by `process_group(0)` on the spawn, making the child its own group leader.
+/// `/bin/kill` is invoked with an argument vector (never a shell); a group that already exited makes
+/// it fail harmlessly. This is the same helper shape the Spotify source uses
+/// (`providers/spotify/mod.rs`), and it needs no `libc` or `unsafe` code.
+#[cfg(unix)]
+fn kill_process_group(process_group: u32) {
+    if process_group == 0 {
+        return;
+    }
+    let _ = std::process::Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{process_group}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_process_group: u32) {}
 
 async fn wait_for_exit(
     child: &mut tokio::process::Child,
@@ -1833,6 +1860,67 @@ mod tests {
         );
         assert!(!paths.file_for("demoCancel1", "mp3").exists());
         assert!(!cache.path().join("demoCancel1").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_kills_yt_dlp_and_its_ffmpeg_group() {
+        let cache = tempfile::tempdir().expect("a cache directory");
+        let library_root = tempfile::tempdir().expect("a library directory");
+        let paths = LibraryPaths::new(library_root.path().join("music-library"));
+        let cancelled = AtomicBool::new(false);
+        let cancelled_ref = &cancelled;
+        let error = download_track_inner(
+            &tools(),
+            "demoGroup1",
+            None,
+            &DownloadContext {
+                source: YoutubeSourceKind::Youtube,
+                playlist_title: None,
+            },
+            &paths,
+            cache.path(),
+            &cancelled,
+            &mut |progress| {
+                if progress.stage == YoutubeDownloadStage::Downloading {
+                    cancelled_ref.store(true, Ordering::SeqCst);
+                }
+            },
+            &Limits::default(),
+        )
+        .await
+        .expect_err("cancellation stops the item");
+        assert!(error.to_string().contains("cancelled"), "{error}");
+
+        let child = std::fs::read_to_string(cache.path().join(".yt-dlp-stub-child"))
+            .expect("the stub recorded its background child")
+            .trim()
+            .parse::<u32>()
+            .expect("a pid");
+        let alive = || {
+            std::process::Command::new("/bin/kill")
+                .args(["-0", &child.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let started = Instant::now();
+        while alive() && started.elapsed() < Duration::from_secs(3) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let still_alive = alive();
+        if still_alive {
+            // Never leave the fixture's child behind when the assertion fails.
+            let _ = std::process::Command::new("/bin/kill")
+                .args(["-KILL", &child.to_string()])
+                .status();
+        }
+        assert!(
+            !still_alive,
+            "the background child {child} survived the group kill"
+        );
     }
 
     #[tokio::test]

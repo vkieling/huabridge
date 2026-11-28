@@ -275,7 +275,7 @@ to fit.
 
 The cut below was real, but it was the watch's **account judgment**, not a firmware limit. With
 `1a/05` submitted after capability discovery (now the default on every connection,
-`HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns it off), the same 880,266-byte file uploaded **completely in
+`--no-submit-account` turns it off), the same 880,266-byte file uploaded **completely in
 one 48.2 s connection at 17.8 KB/s**, and the trace showed `gb-init step=1a/05 ok=true`. Gadgetbridge
 sends that command on every connection (`HuaweiSupportProvider.initializeDynamicServices`); this
 host sent it only in `pair`, which is why the watch treated the upload connection as an unverified
@@ -346,13 +346,13 @@ after the `28/04` ack and before the first chunk. It is diagnostic only, never a
   limit is time. The knob stays for future timing experiments (for example, measuring whether the
   post-auth configure experiment below changes the deadline).
 
-### The post-auth configure experiment (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`) — tested, not the cause
+### The post-auth configure experiment (`--experiment-configure`) — tested, not the cause
 
 Gadgetbridge sends `01/07` (product information), `01/05` (set time) and `01/08` (battery) right
 after authentication, before capability discovery
 (`HuaweiSupportProvider.initializeDeviceConfigure`); this host normally sends none of them. The user
 approved one experiment on 2026-11-23 to see whether that missing step was why the watch ended the
-session: with `HUAWEI_FIT_EXPERIMENT_CONFIGURE=1` the connection sends exactly those three in that
+session: with `--experiment-configure` the connection sends exactly those three in that
 order, `01/05` built from the Mac's UTC time and zone offset exactly as `DeviceConfig.TimeRequest`
 does. It is a **write to the watch's clock**, allowed only through
 `huawei_proto::policy::Experiment::CONFIGURE`; with the switch off, `01/05` stays on the deny-list
@@ -365,7 +365,7 @@ account submission was (above). The switch stays available and off. To replay it
 then the upload's `28/02` and the usual rounds. See
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment".
 
-### The main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`) — tested, not the cause
+### The main-device declaration (`--experiment-main-device`) — tested, not the cause
 
 The second approved experiment (2026-11-23) sends Gadgetbridge's `01/3f` reverse capabilities and
 `01/3e` set-up device status with relationship `1` ("main device") after capability discovery and
@@ -384,7 +384,7 @@ connection still ended at about 26 s, so the declaration was not the cause. Read
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
 user-approved 2026-11-23)", and `docs/data/fit4-observed.md` quirk 11.
 
-### The DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`) — tested, not the cause
+### The DataSync config reply (`--experiment-datasync-reply`) — tested, not the cause
 
 The third approved experiment (2026-11-23) answers the watch's repeated `37/01` DataSync config
 request instead of skipping it. The Fit 4 sends the same 214-byte copy three times about 5 s apart

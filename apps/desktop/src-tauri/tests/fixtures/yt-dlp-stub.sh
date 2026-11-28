@@ -22,6 +22,7 @@
 #     demoBadMeta1             fail the metadata read
 #     demoHang01               sleep without printing progress (idle timeout)
 #     demoCancel1              print one progress line, sleep, print another (cancel)
+#     demoGroup1               start a background child, record its pid, then hang (group kill)
 #
 # When the working directory contains a `.yt-dlp-stub-record` marker, the argument vector of the
 # run is written to `.yt-dlp-stub-args`, one argument per line, so a test can assert it without
@@ -168,6 +169,15 @@ case "$id" in
         printf 'download:1024/4096\n'
         sleep 5
         printf 'download:4096/4096\n'
+        exit 0
+        ;;
+    demoGroup1)
+        # A stand-in for the ffmpeg yt-dlp starts: a background child in the same process group.
+        # The runner's cancel must take it down with yt-dlp, not leave it sleeping.
+        sleep 30 &
+        printf '%s' "$!" > "$PWD/.yt-dlp-stub-child"
+        printf 'download:1024/4096\n'
+        sleep 30
         exit 0
         ;;
 esac

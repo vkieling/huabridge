@@ -81,7 +81,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    `SendExtendedAccountRequest` (`1a/05`) on **every** connection
    (`HuaweiSupportProvider.initializeDynamicServices`, `HuaweiSupportProvider.java:1056`); this host
    sent it only in `pair`. With the then-experiment `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` (the account
-   submission is now the default; `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns it off) the 880,266-byte MP3
+   submission is now the default; `--no-submit-account` turns it off) the 880,266-byte MP3
    uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**, and the trace showed
    `gb-init step=1a/05 ok=true`. The cut
    is the watch's account judgment: without the submission it treats the host as an unverified
@@ -90,10 +90,10 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    reads an area in one connection and keeps the reconnect-and-resume path only for a genuine link
    drop or a diagnostic budget.
    The four hypotheses tested the same day and refuted as the cause are recorded here for the
-   record: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device
-   declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`, quirk 11), the `37/01` DataSync reply
-   (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`, quirk 13) and the rest of Gadgetbridge's init queue
-   (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). The **account submission was the cause**: the dedicated
+   record: the post-auth configure step (`--experiment-configure`), the main-device
+   declaration (`--experiment-main-device`, quirk 11), the `37/01` DataSync reply
+   (`--experiment-datasync-reply`, quirk 13) and the rest of Gadgetbridge's init queue
+   (`--experiment-gb-init`). The **account submission was the cause**: the dedicated
    account experiment isolated it (Gadgetbridge's init queue also sends `1a/05`, so the init-queue
    run was not independent of that step). See
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Account submission on every
@@ -119,7 +119,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     "Open points").
 
 11. **After the main-device declaration the watch treats this host as its phone (2026-11-23).**
-    One traced upload ran with `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`. `01/3F` was answered with a
+    One traced upload ran with `--experiment-main-device`. `01/3F` was answered with a
     6-byte plaintext `7f` (`main-device step=01/3f ok=true code=None`). `01/3E` (relationship `1`,
     the watch's own name) was sent at *t* and **never answered directly**: within 60 ms the watch
     sent `37/01` (107 B), then an encrypted `01/10` (59 B, a watch-initiated `DeviceConfig.PhoneInfo`
@@ -157,7 +157,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     push would send a fourth copy before the cut, so the retries look like an unanswered request.
     **Hypothesis:** `37/01` is a DataSync config query the watch retries twice and then times out on,
     ending the session. The user approved a reply experiment on 2026-11-23
-    (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`, see
+    (`--experiment-datasync-reply`, see
     [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment").
 
     The body was never captured (the trace showed only the envelope tags), so the host now decodes
@@ -177,7 +177,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     trace named the source package `com.tencent.wechatrtos` (the on-watch WeChat app) in all six
     copies of the six runs; the config id and action identify a WeChat config query, not
     Gadgetbridge's `featureManager` exchange. One upload ran with
-    `HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY=ack`, which answers every package with the DataSync
+    `--experiment-datasync-reply ack`, which answers every package with the DataSync
     success acknowledgement: the watch sent the three copies again (`copy=1`, `2`, `3`) and the
     connection still ended about 26 s after it opened. The unanswered request is therefore **not**
     the cause of the cut; the experiment stays off, the pushes stay skipped, and the hypothesis is

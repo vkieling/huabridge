@@ -13,7 +13,7 @@ selection or a run whose connection never authenticated.
 | `watch.address` | the remembered live address (local only, never printed) |
 | `watch.name` | the safe display name captured at success |
 | `watch.lastAuthenticatedAt` | when the watch last accepted this Mac's credential |
-| `checkOnOpen` | the user's setting; on by default for the first remembered watch |
+| `checkOnOpen` | the user's setting; off by default for a newly remembered watch and preserved once saved |
 
 Only a successful `pair`, a successful authenticated read, an upload completion or a successful
 startup check writes the file. A failed attempt leaves the previous record untouched. Demo mode
@@ -54,9 +54,9 @@ once per launch; toggling the setting afterwards neither re-runs it nor resets t
 
 ## Setting
 
-App settings → **Startup** controls `checkOnOpen`. It is on by default for a remembered watch and
-can be turned off. The explicit recovery button still runs one manual check even when the automatic
-setting is off.
+App settings → **Startup** controls `checkOnOpen`. It is off by default for a newly remembered
+watch, so the automatic check is an explicit opt-in; a value the user already saved is kept. The
+explicit recovery button still runs one manual check even when the automatic setting is off.
 
 ## Tests
 

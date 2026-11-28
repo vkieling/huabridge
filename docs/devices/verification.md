@@ -235,6 +235,23 @@ the Fit 4 after the model has observations of its own. If the model's quirks tur
 the Fit 4's, remove the inherited flags that do not reproduce and record that in the results
 template.
 
+### Write identity
+
+The Bluetooth name selects a profile for the read path only. Before a write, both front ends open
+the session with `ConnectOptions::with_identity_check`, read `01/07` tag `0a` and compare the
+device-reported product model with the selected row through `huawei_devices::registry::write_identity`. The
+comparison can keep or lower the tier, never raise it:
+
+- the same row (the Fit 4's `SYA-B19` alias, or the simulator identity) keeps its tier;
+- a different known row uses the weaker tier, so an experimental model still needs
+  `--experimental-ok`/the warning dialog;
+- an unrecognised or missing model blocks a `Verified` write with an explicit reason.
+
+When a new model is promoted, add its real `01/07` product model to `PRODUCT_MODEL_ALIASES` in
+`crates/huawei-devices/src/registry.rs`. Without that alias the row can still be read, but its
+writes stay unconfirmed. The report from §5 prints `versions.productModel`; use that value, and
+never the Bluetooth name, in the alias.
+
 Then change the registry row (a dedicated constructor like `watch_fit_4()` when the row needs its
 own quirk set). Keep the Gadgetbridge source in `RegistryEntry::source`; the table stays
 reproducible. If any item above is missing, the row stays at its current tier (`untested` or
