@@ -470,6 +470,81 @@ async fn no_request_is_made_before_the_notice_is_accepted() {
 }
 
 #[tokio::test]
+async fn an_oversize_provider_response_stops_before_it_fills_memory() {
+    let server = mock_server(vec![Route {
+        method: "POST",
+        path: "/user/new_releases".to_owned(),
+        status: 200,
+        // One byte over the cap, with no Content-Length: the streaming counter must stop it.
+        body: vec![b'{'; super::pocketcasts::MAX_RESPONSE_BYTES + 1],
+        delay: Duration::ZERO,
+        content_length: false,
+        headers: Vec::new(),
+        content_type: Some("application/json"),
+    }])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    providers.accept_notice().expect("consent");
+    providers.store().set_token("token-example").expect("token");
+
+    let error = providers.new_releases().await.expect_err("oversize");
+    assert!(
+        matches!(error, ProviderError::Api(PocketCastsError::TooLarge)),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_download_refuses_http_and_loopback_before_any_request() {
+    let server = mock_server(vec![Route {
+        method: "GET",
+        path: "/episode.mp3".to_owned(),
+        status: 200,
+        body: vec![b'a'; 16],
+        delay: Duration::ZERO,
+        content_length: true,
+        headers: Vec::new(),
+        content_type: None,
+    }])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    let path = directory.path().join("episode.mp3");
+
+    for url in [
+        format!(
+            "http://{}/episode.mp3",
+            server.base.trim_start_matches("http://")
+        ),
+        format!(
+            "https://{}/episode.mp3",
+            server.base.trim_start_matches("http://")
+        ),
+    ] {
+        let error = providers
+            .download_episode(&url, &path, 4_096, |_, _| {})
+            .await
+            .expect_err("refused");
+        assert!(
+            matches!(
+                error,
+                ProviderError::Download(
+                    super::download::DownloadError::UnsupportedUrl
+                        | super::download::DownloadError::BlockedHost
+                )
+            ),
+            "{error}"
+        );
+    }
+    assert!(
+        requests(&server).is_empty(),
+        "a refused URL must never reach the network"
+    );
+    assert!(!path.exists());
+}
+
+#[tokio::test]
 async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
     let server = mock_server(vec![Route {
         method: "GET",
@@ -484,20 +559,21 @@ async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
-    let providers = providers(&server, directory.path());
     let path = directory.path().join("episode.mp3");
     {
         let guard = TempDownload::new(path.clone());
-        let error = providers
-            .download_episode(
-                &format!("{}/episode.mp3", server.base),
-                guard.path(),
-                1_000,
-                |_, _| {},
-            )
-            .await
-            .expect_err("cap");
-        assert!(matches!(error, ProviderError::Download(_)));
+        let error = super::download::download_for_test(
+            &format!("{}/episode.mp3", server.base),
+            guard.path(),
+            1_000,
+            |_, _| {},
+        )
+        .await
+        .expect_err("cap");
+        assert!(matches!(
+            error,
+            super::download::DownloadError::TooLarge { .. }
+        ));
         assert!(error.to_string().contains("larger than"));
     }
     assert!(!path.exists(), "the temporary file is removed on failure");
@@ -506,15 +582,14 @@ async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
     let path = directory.path().join("episode-ok.mp3");
     {
         let guard = TempDownload::new(path.clone());
-        let received = providers
-            .download_episode(
-                &format!("{}/episode.mp3", server.base),
-                guard.path(),
-                4_096,
-                |_, _| {},
-            )
-            .await
-            .expect("download");
+        let received = super::download::download_for_test(
+            &format!("{}/episode.mp3", server.base),
+            guard.path(),
+            4_096,
+            |_, _| {},
+        )
+        .await
+        .expect("download");
         assert_eq!(received, 2_000);
         assert!(path.exists());
     }
@@ -535,19 +610,17 @@ async fn an_empty_download_is_a_failure_and_removes_the_file() {
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
-    let providers = providers(&server, directory.path());
     let path = directory.path().join("empty.mp3");
     {
         let guard = TempDownload::new(path.clone());
-        let error = providers
-            .download_episode(
-                &format!("{}/empty.mp3", server.base),
-                guard.path(),
-                4_096,
-                |_, _| {},
-            )
-            .await
-            .expect_err("empty");
+        let error = super::download::download_for_test(
+            &format!("{}/empty.mp3", server.base),
+            guard.path(),
+            4_096,
+            |_, _| {},
+        )
+        .await
+        .expect_err("empty");
         assert!(error.to_string().contains("empty file"));
     }
     assert!(!path.exists());
@@ -583,7 +656,6 @@ async fn the_upload_lease_covers_the_download_window() {
     }])
     .await;
     let directory = tempfile::tempdir().expect("temp dir");
-    let providers = providers(&server, directory.path());
     let state = Arc::new(AppState::demo().expect("state"));
     let lease = state
         .begin_upload()
@@ -596,15 +668,14 @@ async fn the_upload_lease_covers_the_download_window() {
     let path = directory.path().join("slow.mp3");
     {
         let guard = TempDownload::new(path);
-        providers
-            .download_episode(
-                &format!("{}/slow.mp3", server.base),
-                guard.path(),
-                4_096,
-                |_, _| {},
-            )
-            .await
-            .expect("download");
+        super::download::download_for_test(
+            &format!("{}/slow.mp3", server.base),
+            guard.path(),
+            4_096,
+            |_, _| {},
+        )
+        .await
+        .expect("download");
     }
     drop(lease);
     assert!(

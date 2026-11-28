@@ -8,6 +8,7 @@
 
 import { Link } from "react-router-dom";
 
+import { ExternalLink } from "../components/ExternalLink";
 import { PageHeader, Panel } from "../components/ui";
 
 /** The Huawei Cloud site whose `userId` cookie the browser method reads. */
@@ -64,8 +65,8 @@ export default function HuaweiAccountHelp() {
             <div>
               <div className="settings-field-label">Huawei Cloud in a browser</div>
               <p className="note-text" style={{ margin: "4px 0 0" }}>
-                Sign in at <a href={HUAWEI_CLOUD}>cloud.huawei.com</a>, open the browser's developer
-                tools, and look at the cookies for that site. The cookie named{" "}
+                Sign in at <ExternalLink href={HUAWEI_CLOUD}>cloud.huawei.com</ExternalLink>, open the
+                browser's developer tools, and look at the cookies for that site. The cookie named{" "}
                 <span className="mono">userId</span> holds the number. In Firefox it is under{" "}
                 <span className="mono">Storage → Cookies</span>; in Chrome or a Chromium browser it
                 is under <span className="mono">Application → Cookies</span>.

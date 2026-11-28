@@ -50,6 +50,11 @@ pub const ARTWORK_BASE: &str = "https://static.pocketcasts.com/discover/images/2
 
 const USER_AGENT: &str = "HuaweiFitCLI/0.1 (unofficial Pocket Casts client)";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Largest provider response body read into memory.
+///
+/// One podcast's full feed or the protobuf playlist list is well under this; the cap stops an
+/// endless or hostile stream from growing the app's memory without bound.
+pub const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Sync API protocol version sent in the protobuf playlist request (`UserPlaylistListRequest.v`).
 ///
@@ -84,6 +89,9 @@ pub enum PocketCastsError {
     /// The body was not the expected JSON shape.
     #[error("Pocket Casts returned a response this app could not read.")]
     Json,
+    /// The response body was larger than this app reads into memory.
+    #[error("Pocket Casts returned a larger response than this app accepts.")]
+    TooLarge,
     /// The response had no token where one is required.
     #[error("Pocket Casts returned no session token.")]
     NoToken,
@@ -527,7 +535,8 @@ impl PocketCastsClient {
                 status,
             });
         }
-        let value = response.json().await.map_err(|_| PocketCastsError::Json)?;
+        let body = read_body_capped(response).await?;
+        let value = serde_json::from_slice(&body).map_err(|_| PocketCastsError::Json)?;
         trace_network(endpoint, status);
         Ok(value)
     }
@@ -565,7 +574,8 @@ impl PocketCastsClient {
                 status,
             });
         }
-        let value = response.json().await.map_err(|_| PocketCastsError::Json)?;
+        let body = read_body_capped(response).await?;
+        let value = serde_json::from_slice(&body).map_err(|_| PocketCastsError::Json)?;
         trace_network(endpoint, status);
         Ok(value)
     }
@@ -603,13 +613,35 @@ impl PocketCastsClient {
                 status,
             });
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|_| PocketCastsError::Network)?;
+        let bytes = read_body_capped(response).await?;
         trace_network(endpoint, status);
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
+}
+
+/// Reads a response body into memory, aborting as soon as it would exceed
+/// [`MAX_RESPONSE_BYTES`].
+///
+/// The `Content-Length` is checked first, then every chunk is counted before it is appended, so a
+/// publisher that lies about (or omits) the length still cannot stream without bound.
+async fn read_body_capped(mut response: reqwest::Response) -> Result<Vec<u8>, PocketCastsError> {
+    if let Some(length) = response.content_length()
+        && length > MAX_RESPONSE_BYTES as u64
+    {
+        return Err(PocketCastsError::TooLarge);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| PocketCastsError::Network)?
+    {
+        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(PocketCastsError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// One raw response as an episode, or `None` when it has no usable id.

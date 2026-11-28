@@ -12,6 +12,8 @@ export default defineConfig({
   },
   build: {
     target: "safari14",
-    sourcemap: true,
+    // Production bundles ship without source maps so the shipped JavaScript cannot be mapped back
+    // to the UI sources. The dev server keeps its own inline maps, so debugging stays unchanged.
+    sourcemap: false,
   },
 });

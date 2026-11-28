@@ -13,10 +13,14 @@
 //! - an optional user-set path is a later feature; when it arrives it is tried first and is still
 //!   validated the same way.
 //!
-//! Two environment variables exist for tests and for a developer debugging a non-standard prefix:
-//! [`YT_DLP_OVERRIDE_ENV`] and [`FFMPEG_OVERRIDE_ENV`] name one executable each. A set override is
-//! `exclusive`: the normal directories are not searched, so a test can also ask for "missing".
-//! The app's own tests use [`detect_with`] and never touch the process environment.
+//! Two environment variables exist for tests and for a developer debugging a non-standard prefix,
+//! and only in debug or test builds: [`YT_DLP_OVERRIDE_ENV`] and [`FFMPEG_OVERRIDE_ENV`] name one
+//! executable each. A set override is `exclusive`: the normal directories are not searched, so a
+//! test can also ask for "missing". Release builds ignore both variables. The app's own tests use
+//! [`detect_with`] and never touch the process environment.
+//!
+//! `PATH` entries are searched only when they are non-empty absolute directories: a relative entry
+//! such as `.` would let a file in the process working directory impersonate `yt-dlp`.
 //!
 //! Nothing here touches the network.
 
@@ -117,18 +121,29 @@ pub struct ToolOverrides {
 }
 
 impl ToolOverrides {
-    /// Reads the two override variables. An empty value counts as unset.
+    /// Reads the two override variables, in debug and test builds only. An empty value counts as
+    /// unset.
+    ///
+    /// Release builds return the defaults, so an attacker-controlled environment variable cannot
+    /// choose the executable the app runs.
     #[must_use]
     pub fn from_env() -> Self {
-        let read = |name: &str| {
-            env::var_os(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        };
-        Self {
-            yt_dlp: read(YT_DLP_OVERRIDE_ENV),
-            ffmpeg: read(FFMPEG_OVERRIDE_ENV),
-            search_directories: None,
+        #[cfg(any(debug_assertions, test))]
+        {
+            let read = |name: &str| {
+                env::var_os(name)
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+            };
+            Self {
+                yt_dlp: read(YT_DLP_OVERRIDE_ENV),
+                ffmpeg: read(FFMPEG_OVERRIDE_ENV),
+                search_directories: None,
+            }
+        }
+        #[cfg(not(any(debug_assertions, test)))]
+        {
+            Self::default()
         }
     }
 }
@@ -158,16 +173,26 @@ pub fn detect_with(overrides: &ToolOverrides) -> YoutubeTools {
     }
 }
 
-/// `/opt/homebrew/bin`, `/usr/local/bin`, then each `PATH` entry in order.
+/// `/opt/homebrew/bin`, `/usr/local/bin`, then each usable `PATH` entry in order.
 fn default_search_directories() -> Vec<PathBuf> {
     let mut directories = vec![
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
     ];
     if let Some(path) = env::var_os("PATH") {
-        directories.extend(env::split_paths(&path));
+        directories.extend(path_directories(&path));
     }
     directories
+}
+
+/// The absolute, non-empty `PATH` entries, in order.
+///
+/// Empty entries mean the current directory in POSIX; relative entries can be changed by whoever
+/// can write to that directory. Neither may decide which executable the app runs.
+fn path_directories(path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    env::split_paths(path)
+        .filter(|directory| !directory.as_os_str().is_empty() && directory.is_absolute())
+        .collect()
 }
 
 /// Which executable a discovery pass is for.
@@ -570,5 +595,23 @@ mod tests {
             tools.yt_dlp_path(),
             Some(first.path().join("yt-dlp").as_path())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_and_empty_path_entries_are_never_searched() {
+        use std::ffi::OsStr;
+
+        let parsed = path_directories(OsStr::new("relative-dir::/usr/bin:/opt/homebrew/bin"));
+        assert_eq!(
+            parsed,
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/opt/homebrew/bin")
+            ],
+            "only absolute, non-empty entries survive"
+        );
+        assert!(path_directories(OsStr::new("")).is_empty());
+        assert!(path_directories(OsStr::new(".:..:bin")).is_empty());
     }
 }

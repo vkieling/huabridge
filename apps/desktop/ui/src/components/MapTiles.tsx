@@ -8,21 +8,20 @@
  */
 
 import { OSM_COPYRIGHT_URL, OSM_FIX_THE_MAP_URL, type TileProvider } from "../lib/map-tiles";
+import { ExternalLink } from "./ExternalLink";
 
 export type UsableTileProvider = Exclude<TileProvider, { kind: "invalid" }>;
 
 export function TileAttribution({ provider }: { provider: UsableTileProvider }) {
   if (provider.kind === "osm") {
     return (
-      <a
+      <ExternalLink
         className="link"
         href={OSM_COPYRIGHT_URL}
-        target="_blank"
-        rel="noopener noreferrer"
         title={OSM_COPYRIGHT_URL}
       >
         © OpenStreetMap contributors
-      </a>
+      </ExternalLink>
     );
   }
   return <span>custom tiles from {provider.host}</span>;
@@ -59,25 +58,17 @@ export function MapTilesWarning({
         {osm ? (
           <p style={{ margin: "6px 0 0" }}>
             OpenStreetMap's public tile servers are donation-funded and best-effort, run under the{" "}
-            <a
+            <ExternalLink
               className="link"
               href="https://operations.osmfoundation.org/policies/tiles/"
-              target="_blank"
-              rel="noopener noreferrer"
               title="https://operations.osmfoundation.org/policies/tiles/"
             >
               OSM tile usage policy
-            </a>
+            </ExternalLink>
             . Attribution stays visible on the map.{" "}
-            <a
-              className="link"
-              href={OSM_FIX_THE_MAP_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={OSM_FIX_THE_MAP_URL}
-            >
+            <ExternalLink className="link" href={OSM_FIX_THE_MAP_URL} title={OSM_FIX_THE_MAP_URL}>
               Report a map issue
-            </a>
+            </ExternalLink>
             .
           </p>
         ) : (

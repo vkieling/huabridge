@@ -1915,7 +1915,7 @@ enum CredentialFallback {
 }
 
 /// A strict six-group Bluetooth address, as stored in credentials and cache directory names.
-fn is_bluetooth_address(address: &str) -> bool {
+pub(crate) fn is_bluetooth_address(address: &str) -> bool {
     let parts = address.split(':').collect::<Vec<_>>();
     parts.len() == 6
         && parts.iter().all(|part| {

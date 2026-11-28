@@ -12,9 +12,11 @@
 //! 3. `~/.local/bin` (the usual `pipx` location),
 //! 4. each `PATH` directory, in order.
 //!
-//! `HUAWEI_FIT_SPOTDL_OVERRIDE` names one executable for tests or a non-standard prefix; a set
-//! override is exclusive, so a test can also ask for the missing state. The version probe is
-//! `spotdl --version` with a 5 s timeout. Nothing here touches the network.
+//! `HUAWEI_FIT_SPOTDL_OVERRIDE` names one executable for tests or a non-standard prefix, in debug
+//! and test builds only; release builds ignore it. A set override is exclusive, so a test can also
+//! ask for the missing state. The version probe is `spotdl --version` with a 5 s timeout. `PATH`
+//! entries are searched only when they are non-empty absolute directories. Nothing here touches
+//! the network.
 
 use std::collections::HashMap;
 use std::env;
@@ -105,16 +107,24 @@ pub struct SpotifyToolOverrides {
 }
 
 impl SpotifyToolOverrides {
-    /// Reads the override variables. An empty value counts as unset.
+    /// Reads the override variables, in debug and test builds only. An empty value counts as
+    /// unset; release builds ignore them.
     #[must_use]
     pub fn from_env() -> Self {
-        let spotdl = env::var_os(SPOTDL_OVERRIDE_ENV)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
-        Self {
-            spotdl,
-            search_directories: None,
-            youtube: ToolOverrides::from_env(),
+        #[cfg(any(debug_assertions, test))]
+        {
+            let spotdl = env::var_os(SPOTDL_OVERRIDE_ENV)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from);
+            Self {
+                spotdl,
+                search_directories: None,
+                youtube: ToolOverrides::from_env(),
+            }
+        }
+        #[cfg(not(any(debug_assertions, test)))]
+        {
+            Self::default()
         }
     }
 }
@@ -140,7 +150,7 @@ pub fn detect_with(overrides: &SpotifyToolOverrides) -> SpotifyTools {
     }
 }
 
-/// `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, then each `PATH` entry in order.
+/// `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, then each usable `PATH` entry in order.
 fn default_search_directories() -> Vec<PathBuf> {
     let mut directories = vec![
         PathBuf::from("/opt/homebrew/bin"),
@@ -150,9 +160,19 @@ fn default_search_directories() -> Vec<PathBuf> {
         directories.push(PathBuf::from(home).join(".local").join("bin"));
     }
     if let Some(path) = env::var_os("PATH") {
-        directories.extend(env::split_paths(&path));
+        directories.extend(path_directories(&path));
     }
     directories
+}
+
+/// The absolute, non-empty `PATH` entries, in order.
+///
+/// Empty entries mean the current directory in POSIX; relative entries can be changed by whoever
+/// can write to that directory. Neither may decide which executable the app runs.
+fn path_directories(path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    env::split_paths(path)
+        .filter(|directory| !directory.as_os_str().is_empty() && directory.is_absolute())
+        .collect()
 }
 
 fn detect_spotdl(override_path: Option<&Path>, directories: &[PathBuf]) -> ToolInfo {
@@ -440,6 +460,24 @@ mod tests {
         assert!(!tools.spotdl.found);
         assert!(!tools.yt_dlp.found);
         assert_eq!(tools.spotdl.problem.as_deref(), Some(MISSING_SPOTDL));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_and_empty_path_entries_are_never_searched() {
+        use std::ffi::OsStr;
+
+        let parsed = path_directories(OsStr::new("relative-dir::/usr/bin:/opt/homebrew/bin"));
+        assert_eq!(
+            parsed,
+            vec![
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/opt/homebrew/bin")
+            ],
+            "only absolute, non-empty entries survive"
+        );
+        assert!(path_directories(OsStr::new("")).is_empty());
+        assert!(path_directories(OsStr::new(".:..:bin")).is_empty());
     }
 
     #[cfg(unix)]

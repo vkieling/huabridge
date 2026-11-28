@@ -16,6 +16,7 @@ pub mod cache;
 pub mod demo;
 pub mod dto;
 pub mod error;
+pub mod links;
 pub mod opener;
 pub mod pair;
 pub mod persist;
@@ -96,6 +97,22 @@ fn ping() -> Pong {
 }
 
 /* --------------------------------------------------------------------- link */
+
+/// Opens one external HTTPS link in the system browser.
+///
+/// The webview never navigates away from the app bundle; [`links::navigation_guard`] denies any
+/// other origin and this command is the explicit route the UI uses for a link the user clicks.
+///
+/// # Errors
+///
+/// [`CommandError::ExternalLink`] for a non-HTTPS or malformed URL, or when the browser cannot be
+/// started.
+#[tauri::command]
+#[specta::specta]
+fn open_external_url(url: String) -> CommandResult<()> {
+    let url = links::validate_external_url(&url)?;
+    links::open_in_system_browser(&url)
+}
 
 /// Lists the watches the system reports, or the synthetic demo watch.
 ///
@@ -631,6 +648,25 @@ fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary)
     )
 }
 
+/// Largest file `upload_music` accepts over IPC.
+///
+/// This is the same 128 MiB ceiling as a provider download and a library track, so a hand-picked
+/// file cannot be larger than what the other upload paths accept. The whole byte vector is already
+/// deserialized when the command runs; the check still refuses an oversize file before this
+/// command copies it, opens the cache or claims the watch.
+pub const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
+
+/// The sentence for an oversize IPC upload, or `None` when it fits.
+#[must_use]
+fn upload_size_problem(len: usize) -> Option<String> {
+    (len > MAX_UPLOAD_BYTES).then(|| {
+        format!(
+            "This file is larger than the {} MB this app accepts for one upload.",
+            MAX_UPLOAD_BYTES / (1024 * 1024)
+        )
+    })
+}
+
 /// Uploads one music file to the watch, or to the simulator in demo mode.
 ///
 /// The webview has no native file-dialog plugin in this app, so the screen passes the selected
@@ -663,6 +699,9 @@ async fn upload_music(
     let demo = state.is_demo();
     if !watch_write_confirmed(demo, confirmed) {
         return Err(CommandError::UploadConfirmationRequired);
+    }
+    if let Some(problem) = upload_size_problem(data.len()) {
+        return Err(CommandError::Upload(problem));
     }
     let file_name = file_name.trim().to_owned();
     if file_name.is_empty() {
@@ -2154,7 +2193,21 @@ async fn pair(
 ) -> CommandResult<PairOutcome> {
     let state = shared(&state);
     let observer: Arc<dyn PairObserver> = Arc::new(PairEvents { app });
+    let device_id = pairing_device_id(&device_id)?;
     run_pair(state, observer, device_id, confirmed).await
+}
+
+/// The only shape a pairing command accepts: a six-group Bluetooth address.
+///
+/// The simulator and demo use `AA:BB:CC:DD:EE:FF`, which passes the same check as a real watch.
+/// The value also names the credential slot and the area-cache directory, so a path-like or empty
+/// id never reaches either.
+fn pairing_device_id(device_id: &str) -> CommandResult<String> {
+    let trimmed = device_id.trim();
+    if !state::is_bluetooth_address(trimmed) {
+        return Err(CommandError::UnknownDevice);
+    }
+    Ok(trimmed.to_owned())
 }
 
 /* ------------------------------------------------------------------- wiring */
@@ -2204,6 +2257,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .disable_serde_phases()
         .commands(tauri_specta::collect_commands![
             ping,
+            open_external_url,
             list_devices,
             connection,
             startup_status,
@@ -2371,6 +2425,7 @@ pub fn run() {
     let invoke_handler = builder.invoke_handler();
     let providers = Arc::new(Providers::live());
     let result = tauri::Builder::default()
+        .plugin(links::navigation_guard())
         .manage(state)
         .manage(providers)
         .manage(Arc::new(YoutubeDownloads::new()))
@@ -2444,6 +2499,42 @@ mod tests {
     fn the_simulator_needs_no_confirmation() {
         assert!(watch_write_confirmed(true, false));
         assert!(watch_write_confirmed(true, true));
+    }
+
+    #[test]
+    fn an_oversize_ipc_upload_is_refused_before_it_reaches_the_watch() {
+        assert_eq!(upload_size_problem(0), None);
+        assert_eq!(upload_size_problem(MAX_UPLOAD_BYTES), None);
+        let problem = upload_size_problem(MAX_UPLOAD_BYTES + 1).expect("oversize");
+        assert!(problem.contains("larger than"), "{problem}");
+        assert!(problem.contains("128 MB"), "{problem}");
+    }
+
+    #[test]
+    fn pairing_accepts_only_a_mac_shaped_device_id() {
+        assert_eq!(
+            pairing_device_id(" AA:BB:CC:DD:EE:FF ").expect("a MAC address"),
+            "AA:BB:CC:DD:EE:FF"
+        );
+        assert_eq!(
+            pairing_device_id("aa:bb:cc:dd:ee:ff").expect("lowercase is still a MAC address"),
+            "aa:bb:cc:dd:ee:ff"
+        );
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../../escape",
+            "AA:BB:CC:DD:EE",
+            "AA:BB:CC:DD:EE:FF:00",
+            "AA-BB-CC-DD-EE-FF",
+            "Huawei watch",
+        ] {
+            assert!(
+                matches!(pairing_device_id(invalid), Err(CommandError::UnknownDevice)),
+                "{invalid:?} was accepted"
+            );
+        }
     }
 
     fn delete_library() -> MusicLibrary {
