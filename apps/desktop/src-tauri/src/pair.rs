@@ -1,6 +1,6 @@
 //! Pairing from the desktop app.
 //!
-//! The app runs the same flow as `huawei-fit pair --confirm-same-account-pair`: the caller must
+//! The app runs the same flow as `huabridge-fit pair --confirm-same-account-pair`: the caller must
 //! confirm the same-account pairing prompt, the on-watch warning is on the Connect screen before
 //! the button is enabled, and the session is opened with `SessionIntent::Pair(BindConsent::
 //! Confirmed)`. Pairing is disabled in demo mode; the simulator already carries a synthetic
@@ -8,14 +8,14 @@
 
 use std::sync::Arc;
 
-use huawei_session::clock::SystemClock;
-use huawei_session::connect::{
+use huabridge_session::clock::SystemClock;
+use huabridge_session::connect::{
     BindConsent, ConnectError, ConnectOptions, ConnectStage, PAIR_RECOVERY_PAUSE,
     PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
     connect_with, pair_recovering,
 };
-use huawei_store::records::DeviceRecord;
-use huawei_transport::{DynTransport, TransportError};
+use huabridge_store::records::DeviceRecord;
+use huabridge_transport::{DynTransport, TransportError};
 
 use crate::dto::{
     ConnectionPhase, ConnectionSnapshot, PairOutcome, PairProgress, PairStage, PairingStatus,
@@ -113,7 +113,7 @@ pub async fn pair(
         async move {
             open_helper_transport(&address, crate::opener::LIVE_TIMEOUT)
                 .await
-                .map(huawei_transport::boxed)
+                .map(huabridge_transport::boxed)
                 .map_err(|error| match error {
                     ConnectError::Transport(error) => error,
                     other => TransportError::Failed(other.to_string()),
@@ -214,7 +214,7 @@ impl PairConnect for DesktopPairConnect<'_> {
     ) -> PairAttemptFuture<'a> {
         let options =
             ConnectOptions::new(SessionIntent::Pair(BindConsent::Confirmed), &SystemClock)
-                .with_request_spacing(huawei_session::LIVE_REQUEST_SPACING)
+                .with_request_spacing(huabridge_session::LIVE_REQUEST_SPACING)
                 .with_device_address(self.device_id)
                 .with_progress(progress);
         boxed_pair_attempt(connect_with(

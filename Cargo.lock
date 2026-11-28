@@ -1739,16 +1739,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
-name = "huawei-desktop"
+name = "huabridge-config"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "huabridge-desktop"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "huawei-devices",
- "huawei-proto",
- "huawei-session",
- "huawei-sim",
- "huawei-store",
- "huawei-transport",
+ "huabridge-config",
+ "huabridge-devices",
+ "huabridge-proto",
+ "huabridge-session",
+ "huabridge-sim",
+ "huabridge-store",
+ "huabridge-transport",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -1765,28 +1774,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "huawei-devices"
+name = "huabridge-devices"
 version = "0.1.0"
 dependencies = [
- "huawei-proto",
+ "huabridge-proto",
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "huawei-fit"
+name = "huabridge-fit"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "chrono",
  "clap",
  "directories",
- "huawei-devices",
- "huawei-proto",
- "huawei-session",
- "huawei-sim",
- "huawei-store",
- "huawei-transport",
+ "huabridge-devices",
+ "huabridge-proto",
+ "huabridge-session",
+ "huabridge-sim",
+ "huabridge-store",
+ "huabridge-transport",
  "predicates",
  "serde_json",
  "tokio",
@@ -1794,7 +1803,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "huawei-proto"
+name = "huabridge-proto"
 version = "0.1.0"
 dependencies = [
  "aes",
@@ -1806,6 +1815,7 @@ dependencies = [
  "hex",
  "hkdf",
  "hmac",
+ "huabridge-config",
  "pbkdf2",
  "proptest",
  "serde",
@@ -1819,14 +1829,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "huawei-session"
+name = "huabridge-session"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "huawei-devices",
- "huawei-proto",
- "huawei-sim",
- "huawei-transport",
+ "huabridge-config",
+ "huabridge-devices",
+ "huabridge-proto",
+ "huabridge-sim",
+ "huabridge-transport",
  "serde",
  "serde_json",
  "test-fixtures",
@@ -1836,7 +1847,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "huawei-sim"
+name = "huabridge-sim"
 version = "0.1.0"
 dependencies = [
  "aes",
@@ -1845,8 +1856,8 @@ dependencies = [
  "chrono",
  "hex",
  "hmac",
- "huawei-proto",
- "huawei-transport",
+ "huabridge-proto",
+ "huabridge-transport",
  "rand",
  "rand_chacha",
  "serde",
@@ -1859,14 +1870,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "huawei-store"
+name = "huabridge-store"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
  "directories",
- "huawei-proto",
- "huawei-session",
+ "huabridge-config",
+ "huabridge-proto",
+ "huabridge-session",
  "rusqlite",
  "rusqlite_migration",
  "serde",
@@ -1878,10 +1890,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "huawei-transport"
+name = "huabridge-transport"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "huabridge-config",
  "serde",
  "serde_json",
  "tempfile",

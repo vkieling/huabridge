@@ -86,7 +86,7 @@ function selectablePlaylists(library: MusicLibrary): MusicPlaylistInfo[] {
  * The delete failure panel.
  *
  * The command boundary sends one message string; for a link the watch never answered it is
- * `UNREACHABLE_DELETE_NOTE` (`crates/huawei-session/src/music_manage.rs`), which names Huawei
+ * `UNREACHABLE_DELETE_NOTE` (`crates/huabridge-session/src/music_manage.rs`), which names Huawei
  * Health, says nothing was deleted and that no retry happens. This panel shows it unchanged
  * rather than a raw helper timeout.
  */

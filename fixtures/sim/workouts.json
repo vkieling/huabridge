@@ -1970,7 +1970,7 @@
         "seed": 1592652154
       },
       "name": "workouts-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -1991,7 +1991,7 @@
         "service": 23
       },
       "name": "workout-capability",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -2012,7 +2012,7 @@
         "service": 23
       },
       "name": "workout-count",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -2033,7 +2033,7 @@
         "service": 23
       },
       "name": "workout-summary",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -2054,7 +2054,7 @@
         "service": 23
       },
       "name": "workout-samples",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -2075,7 +2075,7 @@
         "service": 23
       },
       "name": "workout-pace",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -2096,7 +2096,7 @@
         "service": 23
       },
       "name": "workout-spo2",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -2117,10 +2117,10 @@
         "service": 23
       },
       "name": "workout-sections",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.workouts"
 }

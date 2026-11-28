@@ -35,8 +35,8 @@ answer is experiment-only. Gadgetbridge's `AsynchronousResponse.handlePhoneInfo`
 and `04` model are empty, `08` Android version is `"14"`, `11` app version is the int `1600103320`,
 `15` OS platform version is empty, `00` and `0f` are skipped, and every other tag (including `10`,
 `13`, `14`, `16`) is a single `0x00`. The ack form (`7f = 0x000186A0` alone) gets **no** reply.
-`huawei_proto::codec::device::{parse_phone_info_request, phone_info_reply_payload}` implement both
-halves; `huawei_session::channel` answers from inside a wait, so the reply works during connect, a
+`huabridge_proto::codec::device::{parse_phone_info_request, phone_info_reply_payload}` implement both
+halves; `huabridge_session::channel` answers from inside a wait, so the reply works during connect, a
 `fetch` request and the music upload loop.
 
 `01/3E` and `01/3F` are **never** part of a normal read. Gadgetbridge sends them after
@@ -45,7 +45,7 @@ capability discovery when expanded bits 109 and 182 are set (`HuaweiState.suppor
 reachable only through the user-approved main-device experiment
 (`--experiment-main-device`;
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
-user-approved 2026-11-23)"). The payload builders are `huawei_proto::codec::device::
+user-approved 2026-11-23)"). The payload builders are `huabridge_proto::codec::device::
 {reverse_capabilities_payload, set_up_device_status_payload}`, byte-for-byte from
 `DeviceConfig.ReverseCapabilities.Request` and `DeviceConfig.SetUpDeviceStatusRequest`
 (`SetUpDeviceStatusRequest.java` hardcodes relationship `1`).
@@ -62,7 +62,7 @@ The battery push `01/27` (same layout, watch-initiated) is not requested by `fet
 `01/08` is used instead.
 
 `01/05` set time is **never** part of a normal read: it is a write to the watch's clock, it is on
-`huawei_proto::policy::DENIED`, and only the user-approved post-auth configure experiment reaches it
+`huabridge_proto::policy::DENIED`, and only the user-approved post-auth configure experiment reaches it
 (`--experiment-configure`;
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment"). The
 encoding is `DeviceConfig.TimeRequest` over `HuaweiUtil.getTimeAndZoneId`; the zone name is not sent.

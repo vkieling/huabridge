@@ -1,7 +1,11 @@
 {
-  "name": "huawei-desktop-ui",
+  "name": "huabridge-desktop-ui",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-or-later",
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

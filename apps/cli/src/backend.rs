@@ -7,8 +7,8 @@
 //!
 //! The live paths are the Rust port of `WatchConnection.open` / `BluetoothClient`
 //! (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`,
-//! `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`) behind `huawei_transport`'s helper
-//! client. The `--sim` paths use `huawei_sim` (`docs/sim.md`).
+//! `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`) behind `huabridge_transport`'s helper
+//! client. The `--sim` paths use `huabridge_sim` (`docs/sim.md`).
 
 use std::future::Future;
 use std::path::Path;
@@ -17,26 +17,26 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use huawei_devices::profile::DeviceProfile;
-use huawei_devices::registry::Registry;
-use huawei_proto::policy::DataSyncReply;
-use huawei_session::LIVE_REQUEST_SPACING;
-use huawei_session::account::Account;
-use huawei_session::clock::SystemClock;
-use huawei_session::connect::{
+use huabridge_devices::profile::DeviceProfile;
+use huabridge_devices::registry::Registry;
+use huabridge_proto::policy::DataSyncReply;
+use huabridge_session::LIVE_REQUEST_SPACING;
+use huabridge_session::account::Account;
+use huabridge_session::clock::SystemClock;
+use huabridge_session::connect::{
     AuthenticatedSession, BindConsent, ConnectError, ConnectOptions, PAIR_RECOVERY_PAUSE,
     PairAttemptFuture, PairConnect, ProgressEvent, ProgressSink, SessionIntent, boxed_pair_attempt,
     connect_with, pair_recovering,
 };
-use huawei_session::fetch::SessionOpener;
-use huawei_sim::Scenario;
-use huawei_sim::SimModel;
-use huawei_sim::engine::SimConfig;
-use huawei_sim::replay::ReplayStore;
-use huawei_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
-use huawei_store::credential_file::FileCredentialStore;
-use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperDiscovery};
-use huawei_transport::{
+use huabridge_session::fetch::SessionOpener;
+use huabridge_sim::Scenario;
+use huabridge_sim::SimModel;
+use huabridge_sim::engine::SimConfig;
+use huabridge_sim::replay::ReplayStore;
+use huabridge_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
+use huabridge_store::credential_file::FileCredentialStore;
+use huabridge_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperDiscovery};
+use huabridge_transport::{
     DeviceRef, Discovery, DynTransport, ServiceRecord, Transport, TransportError,
 };
 
@@ -102,7 +102,7 @@ enum Kind {
         scenario: Scenario,
         replay: Option<Arc<ReplayStore>>,
     },
-    /// The macOS Swift helper (`huawei-bt-helper`).
+    /// The macOS Swift helper (`huabridge-bt-helper`).
     Live,
 }
 
@@ -527,7 +527,7 @@ impl Backend {
                     SimTransport::start(sim_config(*model, *scenario, replay.as_ref()))
                         .map_err(|error| CliError::failure(error.to_string()))?;
                 Ok(Link {
-                    transport: huawei_transport::boxed(transport),
+                    transport: huabridge_transport::boxed(transport),
                 })
             }
             Kind::Live => {
@@ -541,7 +541,7 @@ impl Backend {
                     .await
                     .map_err(|error| CliError::failure(error.to_string()))?;
                 Ok(Link {
-                    transport: huawei_transport::boxed(transport),
+                    transport: huabridge_transport::boxed(transport),
                 })
             }
         }
@@ -549,7 +549,7 @@ impl Backend {
 
     /// Opens one upload session for `music upload`, and one more for every reconnect.
     ///
-    /// The session's intent is [`SessionIntent::UploadMusic`], so `huawei_proto::policy` allows only
+    /// The session's intent is [`SessionIntent::UploadMusic`], so `huabridge_proto::policy` allows only
     /// the `28`/`25/09` traffic of an upload even though the capabilities read ran on its own
     /// session. On `--sim` the virtual watch is narrowed to `Intent::UploadMusic` as well; each
     /// call starts a fresh virtual watch, which is what a reconnect to a real watch is.
@@ -585,7 +585,7 @@ impl Backend {
                 replay,
             } => {
                 let config = sim_config(*model, *scenario, replay.as_ref())
-                    .with_intent(huawei_proto::policy::Intent::UploadMusic);
+                    .with_intent(huabridge_proto::policy::Intent::UploadMusic);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
                     connect_with(transport, profile, &self.store, account, options).await?;
@@ -606,7 +606,7 @@ impl Backend {
 
     /// Opens one music delete session for `music delete`.
     ///
-    /// The session's intent is [`SessionIntent::MusicManage`], so `huawei_proto::policy` allows only
+    /// The session's intent is [`SessionIntent::MusicManage`], so `huabridge_proto::policy` allows only
     /// the `25/08` operation traffic of a delete. The CLI runs the delete on this one connection;
     /// there is no second session and no reconnect. On `--sim` the virtual watch is narrowed to
     /// `Intent::MusicManage` as well.
@@ -642,7 +642,7 @@ impl Backend {
                 replay,
             } => {
                 let config = sim_config(*model, *scenario, replay.as_ref())
-                    .with_intent(huawei_proto::policy::Intent::MusicManage);
+                    .with_intent(huabridge_proto::policy::Intent::MusicManage);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
                     connect_with(transport, profile, &self.store, account, options).await?;
@@ -663,7 +663,7 @@ impl Backend {
 
     /// Opens one watchface manage session for `watchfaces activate|delete`.
     ///
-    /// The session's intent is [`SessionIntent::WatchfaceManage`], so `huawei_proto::policy` allows
+    /// The session's intent is [`SessionIntent::WatchfaceManage`], so `huabridge_proto::policy` allows
     /// only the `27/01`/`27/02`/`27/06` reads and the single `27/03` operation. The operation is
     /// run on this one connection; the list is read before and after it. On `--sim` the virtual
     /// watch is narrowed to `Intent::WatchfaceManage` as well.
@@ -699,7 +699,7 @@ impl Backend {
                 replay,
             } => {
                 let config = sim_config(*model, *scenario, replay.as_ref())
-                    .with_intent(huawei_proto::policy::Intent::WatchfaceManage);
+                    .with_intent(huabridge_proto::policy::Intent::WatchfaceManage);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
                     connect_with(transport, profile, &self.store, account, options).await?;
@@ -796,15 +796,15 @@ async fn open_pair_link(
         } => {
             let (transport, _watch) =
                 SimTransport::start(sim_config(model, scenario, replay.as_ref()))?;
-            Ok(huawei_transport::boxed(transport))
+            Ok(huabridge_transport::boxed(transport))
         }
         Kind::Live => {
             let helper = SwiftHelper::spawn_resolved().await?;
             // The transport keeps the child alive and terminates it on close; the handle is no
             // longer needed once the channel is open.
             let transport = helper.open(OpenOptions::new(address, timeout)).await?;
-            Ok(huawei_transport::boxed(PairTransport {
-                transport: huawei_transport::boxed(transport),
+            Ok(huabridge_transport::boxed(PairTransport {
+                transport: huabridge_transport::boxed(transport),
             }))
         }
     }
@@ -859,7 +859,7 @@ impl PairConnect for CliPairConnect<'_> {
 /// One open byte link. The transport owns the link, including a live helper child.
 pub struct Link {
     /// The transport the channel frames over.
-    pub transport: huawei_transport::DynTransport,
+    pub transport: huabridge_transport::DynTransport,
 }
 
 /// The per-area `SessionOpener` for either transport.
@@ -873,7 +873,7 @@ pub enum CliOpener {
 impl CliOpener {
     /// Addresses whose virtual watch saw a policy violation; always empty on the live path.
     ///
-    /// The simulator records a host-to-watch command that `huawei_proto::policy` refused, so a
+    /// The simulator records a host-to-watch command that `huabridge_proto::policy` refused, so a
     /// non-empty list is a bug in the CLI or a reader.
     #[must_use]
     pub fn violations(&self) -> Vec<(u8, u8)> {
@@ -896,7 +896,7 @@ impl CliOpener {
 impl SessionOpener for CliOpener {
     async fn open(
         &mut self,
-        area: huawei_proto::policy::Area,
+        area: huabridge_proto::policy::Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
         match self {
             Self::Sim(opener) => opener.open(area).await,
@@ -923,7 +923,7 @@ pub struct SimOpener {
 impl SessionOpener for SimOpener {
     async fn open(
         &mut self,
-        area: huawei_proto::policy::Area,
+        area: huabridge_proto::policy::Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
         let config = sim_config(self.model, self.scenario, self.replay.as_ref());
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
@@ -962,7 +962,7 @@ pub struct LiveOpener {
 impl SessionOpener for LiveOpener {
     async fn open(
         &mut self,
-        area: huawei_proto::policy::Area,
+        area: huabridge_proto::policy::Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
         let helper = SwiftHelper::spawn_resolved()
             .await
@@ -1003,7 +1003,7 @@ impl SessionOpener for LiveOpener {
     }
 }
 
-/// The credential file from `HUAWEI_CREDENTIALS_FILE` or `~/.config/huawei-fit/credentials.json`.
+/// The credential file from `HUABRIDGE_CREDENTIALS_FILE` or `~/.config/huabridge/credentials.json`.
 fn credential_store() -> Result<FileCredentialStore, CliError> {
     FileCredentialStore::from_environment().map_err(|error| {
         CliError::failure(format!(
@@ -1110,7 +1110,7 @@ fn sim_diagnosis(scenario: Scenario) -> Map<String, Value> {
     map.insert("cachedHuaweiRecord".to_owned(), Value::Bool(true));
     map.insert(
         "cachedHuaweiRFCOMMChannel".to_owned(),
-        Value::from(huawei_sim::transport::SIM_RFCOMM_CHANNEL),
+        Value::from(huabridge_sim::transport::SIM_RFCOMM_CHANNEL),
     );
     map
 }
@@ -1161,7 +1161,7 @@ mod tests {
         let devices = vec![DeviceRef {
             address: "AA:BB:CC:DD:EE:FF".to_owned(),
             name: Some("watch".to_owned()),
-            kind: huawei_transport::DeviceKind::Classic,
+            kind: huabridge_transport::DeviceKind::Classic,
         }];
         assert!(find_device(&devices, "aa-bb-cc-dd-ee-ff").is_some());
         assert!(find_device(&devices, "FF:FF:FF:00:00:01").is_none());
@@ -1183,18 +1183,18 @@ mod tests {
     fn progress_lines_are_redacted_stage_names() {
         assert_eq!(
             describe_progress(&ProgressEvent::Started(
-                huawei_session::ConnectStage::LinkParameters
+                huabridge_session::ConnectStage::LinkParameters
             )),
             Some("… linkParameters".to_owned())
         );
         assert_eq!(
             describe_progress(&ProgressEvent::Finished(
-                huawei_session::ConnectStage::Authenticating
+                huabridge_session::ConnectStage::Authenticating
             )),
             None
         );
         let failed = describe_progress(&ProgressEvent::Failed {
-            stage: huawei_session::ConnectStage::Negotiation,
+            stage: huabridge_session::ConnectStage::Negotiation,
             reason: "refused".to_owned(),
         });
         assert_eq!(failed, Some("… negotiation failed: refused".to_owned()));

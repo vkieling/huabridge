@@ -1,9 +1,0 @@
-use huawei_proto::auth::hichain_lite::Peer;
-use huawei_proto::{crc, codec::link};
-use huawei_proto::{
-    crc,
-    auth::State,
-};
-use huawei_proto::auth as simulated_auth;
-let state = huawei_proto::codec::link::Summary::default();
-fn state() -> huawei_proto::auth::State { unimplemented() }

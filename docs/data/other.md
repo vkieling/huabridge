@@ -171,7 +171,7 @@ watch's track list lost exactly that song, while the playlists stayed unchanged.
 app after a delete was not observed, and the reply's echoed music-id value is not printed. No retry
 is attempted; a refusal stops the batch. An earlier attempt the same day stopped at link open with
 `transport timed out` and sent no frame; `fit4-observed.md` quirks 17 and 18 record both runs.
-The CLI command and the desktop both call `huawei_session::music_manage::delete_music` on one
+The CLI command and the desktop both call `huabridge_session::music_manage::delete_music` on one
 `MusicManage`-intent session. The redacted wire trace prints the sealed envelope's tags (`7c`, `7d`,
 `7e`) and, next to it, the decrypted command's own tags and length: a one-song request is 11 bytes
 with tags `01`, `02`, `04`, and its reply 17 bytes with tags `01`, `02`, `04`, `7f`. The session also
@@ -238,7 +238,7 @@ goes unanswered (`fit4-observed.md` quirk 13). Layout (`DataSync.ConfigCommand.R
 - The DataSync reply convention is the generic one: same service/command, `7f` set to the result
   code (`DataSync.getError`). The host's generation of replies is the user-approved experiment in
   [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment";
-  the codec is `huawei_proto::codec::device::{parse_datasync_config,
+  the codec is `huabridge_proto::codec::device::{parse_datasync_config,
   datasync_feature_reply_payload, datasync_config_ack_payload}`.
 - The data bytes (`07`) are never decoded into a printable value. The trace line carries the
   package names (long hex runs masked as `<id>`), the config id, the action, the data length and a

@@ -331,9 +331,9 @@ The earlier candidates are settled:
   about 26 s after the connection opened. The cause was the missing account submission (above), not
   any 28/04 field or a size ceiling; with `1a/05` the connection stays up and the file finishes.
 
-### Arm 2: the diagnostic stall (`HUAWEI_FIT_UPLOAD_STALL_MS`), and what it proved
+### Arm 2: the diagnostic stall (`HUABRIDGE_UPLOAD_STALL_MS`), and what it proved
 
-`HUAWEI_FIT_UPLOAD_STALL_MS=<milliseconds>` (or `UploadOptions::with_stall`) idles the connection
+`HUABRIDGE_UPLOAD_STALL_MS=<milliseconds>` (or `UploadOptions::with_stall`) idles the connection
 after the `28/04` ack and before the first chunk. It is diagnostic only, never a normal setting:
 
 - read **once per upload**, capped at **20,000 ms**; unset, empty, non-numeric or `0` means off. The
@@ -355,12 +355,12 @@ approved one experiment on 2026-11-23 to see whether that missing step was why t
 session: with `--experiment-configure` the connection sends exactly those three in that
 order, `01/05` built from the Mac's UTC time and zone offset exactly as `DeviceConfig.TimeRequest`
 does. It is a **write to the watch's clock**, allowed only through
-`huawei_proto::policy::Experiment::CONFIGURE`; with the switch off, `01/05` stays on the deny-list
+`huabridge_proto::policy::Experiment::CONFIGURE`; with the switch off, `01/05` stays on the deny-list
 and no extra frame is sent.
 
 The live run on 2026-11-23 kept the cut at about 26 s, so the step was not the cause; the missing
 account submission was (above). The switch stays available and off. To replay it, run with
-`HUAWEI_FIT_TRACE=1` and read, right after the authentication lines:
+`HUABRIDGE_TRACE=1` and read, right after the authentication lines:
 `configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`,
 then the upload's `28/02` and the usual rounds. See
 [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment".
@@ -372,7 +372,7 @@ The second approved experiment (2026-11-23) sends Gadgetbridge's `01/3f` reverse
 before `28/02`. It was another candidate for the cut: the Fit 4 advertises the two gates (expanded
 bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. The
 declaration and the follow-up exchange it triggers are allowed only through
-`huawei_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent.
+`huabridge_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent.
 
 The traced run (2026-11-23) answered `01/3f` but **never answered `01/3e`**: the declaration
 is fire-and-forget, and 60 ms later the watch started treating the Mac as its phone (`37/01`, a
@@ -391,7 +391,7 @@ request instead of skipping it. The Fit 4 sends the same 214-byte copy three tim
 and ended the connection about 11.5 s after the third (`fit4-observed.md` quirk 13). `=1` answers
 only Gadgetbridge's `featureManager` case; `=ack` also sends the generic success acknowledgement to
 an unknown package. The reply is allowed only through
-`huawei_proto::policy::Experiment::DATASYNC_REPLY`. The live `=ack` run sent the copies again and
+`huabridge_proto::policy::Experiment::DATASYNC_REPLY`. The live `=ack` run sent the copies again and
 still cut at about 26 s, so it was not the cause. Read
 `datasync config src=… dst=… config_id=… action=… data_len=… copy=…` for each copy and
 `datasync config answered src=… action=… mode=…` when one goes out; a `copy` that stops at 1 means
@@ -456,13 +456,13 @@ model both behaviours. It is opt-in through `UploadOptions`:
    stored on that connection" — never an endless reconnect loop. At most
    `MAX_UPLOAD_CONNECTIONS` (40) connections are opened, and the overall deadline stays 900 s.
 
-The command set is unchanged: `huawei_proto::policy` still allows exactly `28/02`–`28/08` and
+The command set is unchanged: `huabridge_proto::policy` still allows exactly `28/02`–`28/08` and
 `25/09` for `Intent::UploadMusic` (plus the `1a/05` account submission every authenticated intent
 carries). A reconnect re-runs `28/02`, which was already allowed.
 
 ### Trace lines to look for
 
-With `HUAWEI_FIT_TRACE=1` both front ends install the redacted trace and the `music_upload` debug
+With `HUABRIDGE_TRACE=1` both front ends install the redacted trace and the `music_upload` debug
 lines. A live upload of a file that fits prints, in order:
 
 ```
@@ -477,7 +477,7 @@ the watch ended the upload connection          connection=1 stored=… elapsed_s
                                                watch_messages=… chunk_messages=… chunk_bytes=… code=Some(…)
 ```
 
-A file that fits ends without either of the last two lines. When `HUAWEI_FIT_UPLOAD_STALL_MS` is
+A file that fits ends without either of the last two lines. When `HUABRIDGE_UPLOAD_STALL_MS` is
 set, `idling before the first chunk  connection=1 offset=… stall_ms=…` appears between the first two
 lines. A resumed upload (only with explicit resume options) also prints
 `reconnecting to resume the upload` and a second set of `received=`/`offset=` lines; see
@@ -496,7 +496,7 @@ the watch reports another name for the uploaded file     connection=1 announced_
 outcome says `metadata_sent: false`. The second line appears only when the watch reports a name
 other than the one announced (its UUID); lengths only, never the names.
 
-### Timing the remaining bottleneck (`HUAWEI_FIT_UPLOAD_TIMING=1`)
+### Timing the remaining bottleneck (`HUABRIDGE_UPLOAD_TIMING=1`)
 
 The transfer's average rate alone cannot say where the time goes. This opt-in summary splits one
 connection into measured buckets without changing any command, deadline, frame, size or retry
@@ -506,14 +506,14 @@ There is no per-frame output and no query to the watch.
 Run it with the bundled CLI (the `--device` address is still required for a live upload):
 
 ```sh
-HUAWEI_FIT_UPLOAD_TIMING=1 \
-  target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> \
+HUABRIDGE_UPLOAD_TIMING=1 \
+  target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> \
   --device <ADDRESS> --confirm-upload
 ```
 
-Timing-only output uses the dedicated `huawei_upload_timing` tracing target. The CLI installs only
-that target when `HUAWEI_FIT_UPLOAD_TIMING=1` is set alone, so the ordinary per-frame wire trace is
-**not** enabled and does not perturb the stdio/IPC cost being measured. `HUAWEI_FIT_TRACE=1` stays a
+Timing-only output uses the dedicated `huabridge_upload_timing` tracing target. The CLI installs only
+that target when `HUABRIDGE_UPLOAD_TIMING=1` is set alone, so the ordinary per-frame wire trace is
+**not** enabled and does not perturb the stdio/IPC cost being measured. `HUABRIDGE_TRACE=1` stays a
 separate switch for the sanitized wire tags; use it only when those tags are needed, and treat that
 run as a different measurement because it adds per-frame debug output.
 
@@ -666,22 +666,22 @@ These are gaps in the sources, not guessed behaviour:
   the download guard and the demo fixtures. `upload_provider_episode` ends in the same
   `perform_music_upload` body as `upload_music`; see [`../desktop-music-sources.md`](../desktop-music-sources.md),
   "Pocket Casts (proof of concept)".
-- `crates/huawei-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
-- `crates/huawei-session/src/music_upload.rs`: the watch-driven loop, the one-connection live
+- `crates/huabridge-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
+- `crates/huabridge-session/src/music_upload.rs`: the watch-driven loop, the one-connection live
   default and the opt-in resume path (`UploadSessions`, `UploadOptions`), the shared pre-upload
   check (`upload_problem` over `UploadCapabilities`), the cut-off diagnostics (`UploadStep`,
   `TransferProgress`, `UploadCutStatus`, `UploadProgress.connection`/`elapsed`, the per-connection
-  `ConnectionTally`), the diagnostic `HUAWEI_FIT_UPLOAD_STALL_MS` idle
+  `ConnectionTally`), the diagnostic `HUABRIDGE_UPLOAD_STALL_MS` idle
   (`UploadOptions::with_stall`, capped at `MAX_UPLOAD_STALL`), the opt-in bounded timing summary
-  (`HUAWEI_FIT_UPLOAD_TIMING=1`, "Timing the remaining bottleneck") and the post-completion metadata
+  (`HUABRIDGE_UPLOAD_TIMING=1`, "Timing the remaining bottleneck") and the post-completion metadata
   wait (`UPLOAD_METADATA_WAIT`, `UploadOptions::with_metadata_wait`, `MusicUploadOutcome.metadata_sent`
   and `watch_file_name`).
-- `apps/cli/src/commands.rs`: `huawei-fit music upload <file> --confirm-upload`, which reads the
+- `apps/cli/src/commands.rs`: `huabridge-fit music upload <file> --confirm-upload`, which reads the
   music capabilities live, applies the shared check and prints step, bytes and KB/s.
-- `crates/huawei-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in
+- `crates/huabridge-proto/src/policy.rs`: `Intent::UploadMusic`, which allows exactly the commands in
   the table and nothing else. Every `fetch` intent still refuses them. Deletion uses the separate
   `Intent::MusicManage` (`25/08` only; [`other.md`](other.md), "Music operations").
-- `crates/huawei-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
+- `crates/huabridge-sim/src/areas/other.rs`: the virtual watch's independent responder; it stores the
   bytes it receives and exposes them through `SimWatch::uploaded_music`. `UploadCutoff` ends a
   connection with the plaintext `28/06` `7f` burst, and `UploadResume` (`Continue`/`Restart`/
   `Refuse`) over an `UploadCarry` decides what the next connection reports for `28/04` tag `08`.

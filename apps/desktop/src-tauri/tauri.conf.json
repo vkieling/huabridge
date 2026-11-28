@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Huawei Watch",
+  "productName": "HuaBridge",
   "version": "0.1.0",
-  "identifier": "app.huaweiwatch.desktop",
+  "identifier": "io.github.vkielin.huabridge",
   "build": {
     "beforeDevCommand": "npm --prefix ui run dev",
     "devUrl": "http://localhost:1420",
@@ -13,12 +13,12 @@
     "windows": [
       {
         "label": "main",
-        "title": "Huawei Watch",
+        "title": "HuaBridge",
         "width": 1100,
         "height": 760,
         "minWidth": 820,
         "minHeight": 560,
-        "userAgent": "HuaweiWatchDesktop/0.1.0",
+        "userAgent": "HuaBridge/0.1.0",
         "dragDropEnabled": false
       }
     ],
@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright (C) 2026 Vitor Kieling",
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",

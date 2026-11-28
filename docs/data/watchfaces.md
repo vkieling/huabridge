@@ -230,7 +230,7 @@ about the Fit 4. The cache above is the device observation.
 ## 2. Install path — `28` file transfer with file type `1`
 
 The transfer machinery is the same as the music upload in
-[`music-upload.md`](music-upload.md) and `crates/huawei-session/src/music_upload.rs`; only the file
+[`music-upload.md`](music-upload.md) and `crates/huabridge-session/src/music_upload.rs`; only the file
 type, the `28/02` tags, the payload and the post-transfer confirm/activate differ.
 
 ### 2.1 What is uploaded
@@ -470,7 +470,7 @@ known command.
 Goal: switch to, or remove, a face the user installed, with an explicit user action (delete keeps
 its confirmation dialog), and never a factory face.
 
-Policy (`crates/huawei-proto/src/policy.rs`):
+Policy (`crates/huabridge-proto/src/policy.rs`):
 
 - `Intent::WatchfaceManage` is the only intent that opens `27/03`, in both directions, together
   with the `27/01`, `27/02` and `27/06` reads so the client can refresh before and after it.
@@ -483,14 +483,14 @@ Policy (`crates/huawei-proto/src/policy.rs`):
 
 Code and UI:
 
-- `crates/huawei-session/src/watchface_manage.rs` reads the list, resolves the target by file name
+- `crates/huabridge-session/src/watchface_manage.rs` reads the list, resolves the target by file name
   or unique display name, applies the host rules of §1.5, sends exactly one `27/03`, and re-reads
   `27/02`/`27/06` after any reply. The outcome is `{ operation, fileName, version, acknowledged,
   resultCode, activeAfter, faces, names }`; failures are typed (`FactoryProtected`,
   `CurrentFaceProtected`, `AlreadyActive`, `UnknownFace`, `AmbiguousFace`, `NotApplied { code,
   read }`, `RereadFailed`, …). `NotApplied` still carries the list the watch really has.
-- CLI: `huawei-fit watchfaces activate <name|filename>` and
-  `huawei-fit watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
+- CLI: `huabridge-fit watchfaces activate <name|filename>` and
+  `huabridge-fit watchfaces delete <name|filename> --confirm`. The delete refuses to connect without
   `--confirm`; nothing is retried.
 - Desktop: the Watchfaces screen has "Set as active" on every non-current face and "Delete" only
   on non-current, non-factory faces. "Set as active" starts immediately with the row showing
@@ -505,10 +505,10 @@ Code and UI:
   that disagrees with the applied state. It can also make the first post-operation `27/02`
   malformed for the re-read failure test.
 
-Tests: policy allow/deny in `crates/huawei-proto/src/policy.rs`, codec bytes in
+Tests: policy allow/deny in `crates/huabridge-proto/src/policy.rs`, codec bytes in
 `codec/watchface.rs`, session flows in
-`crates/huawei-session/tests/session2_watchface_manage.rs`, simulator behaviour in
-`crates/huawei-sim/tests/s2b_other.rs`, and the screen/dialog in
+`crates/huabridge-session/tests/session2_watchface_manage.rs`, simulator behaviour in
+`crates/huabridge-sim/tests/s2b_other.rs`, and the screen/dialog in
 `apps/desktop/ui/src/screens/Watchfaces.test.tsx` and
 `apps/desktop/ui/src/screens/watchfaces/WatchfaceManageDialog.test.tsx`.
 
@@ -578,11 +578,11 @@ whether `27/05` arrived and the `27/02` list afterwards. No retry on a failure.
 
 ## 5. In this repository
 
-- `crates/huawei-proto/src/codec/watchface.rs`: `27/01`, `27/02`, `27/06` builders/parsers,
+- `crates/huabridge-proto/src/codec/watchface.rs`: `27/01`, `27/02`, `27/06` builders/parsers,
   `TYPE_FLAGS`, and the `27/03` `WatchfaceOperation` enum, request builder and reply parser.
-- `crates/huawei-session/src/areas/watchface.rs`: the read orchestration; parameter failure is
+- `crates/huabridge-session/src/areas/watchface.rs`: the read orchestration; parameter failure is
   non-fatal, the face list is required, names are best-effort.
-- `crates/huawei-session/src/watchface_manage.rs`: the activate/delete orchestration, host rules,
+- `crates/huabridge-session/src/watchface_manage.rs`: the activate/delete orchestration, host rules,
   list re-read and typed errors.
 - `apps/cli/src/main.rs` / `commands.rs` / `backend.rs`: `watchfaces activate|delete` and the
   `WatchfaceManage` session opener.
@@ -590,9 +590,9 @@ whether `27/05` arrived and the `27/02` list afterwards. No retry on a failure.
   reuses the same mapping for its post-operation list and writes it to the watchfaces cache.
 - `apps/desktop/ui/src/screens/Watchfaces.tsx`: the list with the two actions; activation starts
   immediately and the delete confirmation is in `screens/watchfaces/WatchfaceManageDialog.tsx`.
-- `crates/huawei-sim/src/areas/other.rs`: independent `27/01`, `27/02`, `27/03` and `27/06`
+- `crates/huabridge-sim/src/areas/other.rs`: independent `27/01`, `27/02`, `27/03` and `27/06`
   responders; `27/03` mutates the virtual watch's list, refuses a factory delete and an unknown
   name, and can be armed to refuse every operation.
-- `crates/huawei-proto/src/policy.rs`: `Intent::WatchfaceManage` opens `27/03` and the reads; the
+- `crates/huabridge-proto/src/policy.rs`: `Intent::WatchfaceManage` opens `27/03` and the reads; the
   operation-level gate is `is_allowed_watchface_operation`. The upload rows exist only for
   `Intent::UploadMusic`.

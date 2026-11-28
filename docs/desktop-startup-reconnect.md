@@ -6,7 +6,7 @@ selection or a run whose connection never authenticated.
 
 ## What is stored
 
-`~/.config/huawei-fit/startup.json`, beside `credentials.json`, mode 0600 in a 0700 directory:
+`~/.config/huabridge/startup.json`, beside `credentials.json`, mode 0600 in a 0700 directory:
 
 | Field | Meaning |
 |---|---|

@@ -1,0 +1,106 @@
+name: Device report
+description: Share read-only results for a watch that is not in the device registry yet.
+title: "[device] "
+labels: ["device"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste credentials, Bluetooth addresses, Huawei account IDs, health values,
+        traces, PacketLogger captures, `.bin` files or `samples/` output.** Model names and
+        firmware versions are fine; identifiers are not. Use `AA:BB:CC:DD:EE:FF` in examples.
+
+        Read `docs/devices/verification.md` first. A device report never authorizes a write to
+        your watch, and maintainers will ask before any step that changes its state.
+
+  - type: input
+    id: model
+    attributes:
+      label: Exact model name
+      description: As printed on the watch or in its settings, including the variant if any.
+      placeholder: "HUAWEI WATCH FIT 4"
+    validations:
+      required: true
+
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware / software version
+      placeholder: "as shown on the watch"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Support tier you expect
+      description: From `docs/devices/README.md`; `unverified` is the default for an unknown row.
+      options:
+        - unverified
+        - experimental
+        - verified
+        - not in the registry at all
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version of the Mac
+      placeholder: "macOS 15.2"
+    validations:
+      required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: HuaBridge version or commit
+    validations:
+      required: true
+
+  - type: textarea
+    id: report
+    attributes:
+      label: "`huabridge-fit diagnose --report` output"
+      description: |
+        This is the evidence the registry needs. It contains the model, support tier and stage
+        results, and is designed to be shared; redact anything that looks personal before
+        pasting.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: observations
+    attributes:
+      label: What worked read-only
+      description: |
+        e.g. discovery, SDP services, `probe`, authenticated connection, capability discovery,
+        `fetch` areas. Say which failed and at which stage. Do not include raw traffic.
+    validations:
+      required: true
+
+  - type: textarea
+    id: source
+    attributes:
+      label: Gadgetbridge source for the model
+      description: |
+        Optional: the coordinator or request classes that describe the model, if you know them.
+        Do not paste code; a file path is enough.
+      placeholder: "devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I own this watch and consent to read-only diagnostics being discussed publicly.
+          required: true
+        - label: I removed credentials, addresses, account IDs, health values, traces and samples from this report.
+          required: true
+        - label: I have not performed a reset, unpair or account switch for this report.
+          required: true
+        - label: This is not a security vulnerability (those go through private reporting in `SECURITY.md`).
+          required: true

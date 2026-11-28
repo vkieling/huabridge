@@ -2,12 +2,12 @@
 
 Work from the cheapest, least intrusive tool upward. Every example uses a placeholder address.
 Build the wrapper once with `scripts/build-cli-app.sh`; the Rust CLI is
-`target/HuaweiFit.app/Contents/MacOS/huawei-fit`.
+`target/HuaBridge.app/Contents/MacOS/huabridge-fit`.
 
 ## 1. `diagnose`: macOS state, and the paste-able report
 
 ```sh
-target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
+target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF
 ```
 
 Reports only what macOS already holds for this process:
@@ -21,7 +21,7 @@ Reports only what macOS already holds for this process:
 ### `diagnose --report`: the paste-able verification summary
 
 ```sh
-target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
 Adds the registry row (id, support tier, family, `verified`, quirk source and inheritance,
@@ -38,10 +38,10 @@ still read locally and never pasted.
 
 Proves RFCOMM opens and the watch speaks the protocol. Add `--capture <new file>` to save the raw reply locally (git-ignored `*.bin`).
 
-## 3. `HUAWEI_FIT_TRACE=1`: redacted wire trace
+## 3. `HUABRIDGE_TRACE=1`: redacted wire trace
 
 ```sh
-HUAWEI_FIT_TRACE=1 target/HuaweiFit.app/Contents/MacOS/huawei-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
+HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json
 ```
 
 One line per message on stderr: direction, `service/command`, payload length, and TLV `tag:length` pairs. For safe single bytes it also prints the value: HiChain framing, the negotiation auth type, and the HiChain request ID, which is a timestamp. For JSON-bearing tags it prints key names, `message`/`operationCode` numbers, and `+NUL` when the string was NUL-terminated. It never prints values. An encrypted IV that happens to start with `{` is shown as "json(INVALID…)"; that is cosmetic.
@@ -60,7 +60,7 @@ How to read a failure:
 
 The watch treats a host that never submitted the account as an unverified peer and ends the session
 on a timer (`docs/data/fit4-observed.md` quirk 8). Every connection must send `1a/05` after
-capability discovery, as Gadgetbridge does. With `HUAWEI_FIT_TRACE=1` look for
+capability discovery, as Gadgetbridge does. With `HUABRIDGE_TRACE=1` look for
 `gb-init step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
 
 - no `1a/05` line at all: `--no-submit-account` was passed, or the watch does not advertise both
@@ -103,8 +103,8 @@ The run fails every area with `transport timed out` and each area waits about 12
 | third, 75 s | every area failed with the same message, zero records, about 12 s each |
 | fourth, cancelled at 15 s | `device` had failed, the rest were never started |
 
-`transport timed out` is `huawei_transport::TransportError::Timeout`, mapped from the helper's
-`ErrorCode::Timeout` (`crates/huawei-transport/src/swift_helper/process.rs`, `map_helper_error`):
+`transport timed out` is `huabridge_transport::TransportError::Timeout`, mapped from the helper's
+`ErrorCode::Timeout` (`crates/huabridge-transport/src/swift_helper/process.rs`, `map_helper_error`):
 the helper could not open (or get an answer on) the RFCOMM channel before its deadline. It is
 **not** a pairing rejection. A rejected stored credential reads `The watch no longer accepts this
 computer's stored pairing …` (`StoredCredentialRejected`), and the second run above proves the
@@ -145,21 +145,21 @@ What to try:
 
 1. Turn off Bluetooth on the phone (or force-quit Huawei Health) and sync again. This is the one
    change the hypothesis predicts; if it works, the phone is competing for the link.
-2. `huawei-fit diagnose --device AA:BB:CC:DD:EE:FF` shows what macOS holds (`isConnected`,
+2. `huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF` shows what macOS holds (`isConnected`,
    `cachedServiceCount`); a link Huawei Health holds often shows as connected.
-3. `huawei-fit probe --device AA:BB:CC:DD:EE:FF` proves RFCOMM opens and the watch answers at all.
+3. `huabridge-fit probe --device AA:BB:CC:DD:EE:FF` proves RFCOMM opens and the watch answers at all.
 4. If the area still times out with the phone's Bluetooth off, the link itself is the problem; the
-   trace (`HUAWEI_FIT_TRACE=1`) shows whether `opening RFCOMM` was followed by anything.
+   trace (`HUABRIDGE_TRACE=1`) shows whether `opening RFCOMM` was followed by anything.
 
 ## Credential state
 
 Credentials are in a file, not Keychain:
 
 ```sh
-huawei-fit credentials status --device AA:BB:CC:DD:EE:FF
+huabridge-fit credentials status --device AA:BB:CC:DD:EE:FF
 ```
 
-It prints the path and slot names only. `HUAWEI_CREDENTIALS_FILE`
+It prints the path and slot names only. `HUABRIDGE_CREDENTIALS_FILE`
 overrides the location. The Swift-only Keychain import (`credentials migrate`) was removed with
 the Swift CLI; older Keychain records are no longer read.
 

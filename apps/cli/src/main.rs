@@ -1,9 +1,9 @@
-//! `huawei-fit` command-line interface.
+//! `huabridge-fit` command-line interface.
 //!
 //! Port of the Swift CLI (`macos/Sources/HuaweiFitCLI/CommandLine.swift`) plus the offline
 //! `--sim` switch. Commands, options, output shapes and safety prompts match the Swift reference;
 //! `fetch`, `pair`, `probe`, `services` and `diagnose` talk to a watch only through
-//! `huawei_session` and `huawei_transport`, so the simulator and the macOS helper run the same
+//! `huabridge_session` and `huabridge_transport`, so the simulator and the macOS helper run the same
 //! code path.
 //!
 //! The CLI is the one place allowed to write to stdout/stderr; the workspace denies the lints.
@@ -25,16 +25,16 @@ use clap::{Parser, Subcommand};
 
 use crate::backend::{Backend, ConnectSwitches, DEFAULT_TIMEOUT, load_replay, normalize_address};
 use crate::output::CliError;
-use huawei_sim::Scenario;
-use huawei_sim::SimModel;
-use huawei_sim::transport::SIM_ADDRESS;
+use huabridge_sim::Scenario;
+use huabridge_sim::SimModel;
+use huabridge_sim::transport::SIM_ADDRESS;
 
 /// Top-level command line.
 #[derive(Debug, Parser)]
 #[command(
-    name = "huawei-fit",
+    name = "huabridge-fit",
     version,
-    about = "Read Huawei watch data over Bluetooth",
+    about = "An unofficial desktop and CLI companion for Huawei watches",
     long_about = "Read-only access to a Huawei watch, with a local store and an offline simulator.",
     disable_help_subcommand = true
 )]
@@ -276,7 +276,7 @@ struct RunOptions {
     verbose: bool,
     sim: Option<Scenario>,
     sim_model: SimModel,
-    replay: Option<std::sync::Arc<huawei_sim::replay::ReplayStore>>,
+    replay: Option<std::sync::Arc<huabridge_sim::replay::ReplayStore>>,
     timeout: Duration,
     switches: ConnectSwitches,
 }
@@ -352,7 +352,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
         Command::Account { action } => {
             if action != "status" {
                 return Err(CliError::usage(
-                    "account supports only status; set the ID in App settings or HUAWEI_USER_ID in .env",
+                    "account supports only status; set the ID in App settings or HUABRIDGE_USER_ID in .env",
                 ));
             }
             commands::account_status(options.json).map(|()| done)
@@ -477,7 +477,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                     options.backend("watchfaces activate", device.as_deref(), true)?;
                 let args = commands::WatchfaceManageArgs {
                     name,
-                    operation: huawei_proto::codec::watchface::WatchfaceOperation::Activate,
+                    operation: huabridge_proto::codec::watchface::WatchfaceOperation::Activate,
                     confirm: true,
                     experimental_ok,
                 };
@@ -494,7 +494,7 @@ async fn run(cli: Cli) -> Result<ExitCode, CliError> {
                 let mut backend = options.backend("watchfaces delete", device.as_deref(), true)?;
                 let args = commands::WatchfaceManageArgs {
                     name,
-                    operation: huawei_proto::codec::watchface::WatchfaceOperation::Delete,
+                    operation: huabridge_proto::codec::watchface::WatchfaceOperation::Delete,
                     confirm,
                     experimental_ok,
                 };
@@ -542,9 +542,9 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         None => DEFAULT_TIMEOUT,
     };
     let experiment_datasync_reply = match cli.experiment_datasync_reply.as_deref() {
-        None => huawei_proto::policy::DataSyncReply::Off,
+        None => huabridge_proto::policy::DataSyncReply::Off,
         Some(value) => {
-            let reply = huawei_proto::policy::DataSyncReply::from_flag_value(value);
+            let reply = huabridge_proto::policy::DataSyncReply::from_flag_value(value);
             if reply.is_off() {
                 return Err(CliError::usage(
                     "--experiment-datasync-reply accepts only `1` or `ack`",
@@ -573,21 +573,26 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
 
 /// Install the requested diagnostic filters.
 ///
-/// Three independent switches: `HUAWEI_FIT_TRACE=1` installs the full redacted wire trace
-/// (per-frame/per-write debug output), `HUAWEI_FIT_UPLOAD_TIMING=1` installs **only** the upload
-/// timing target and `HUAWEI_FIT_SYNC_TIMING=1` installs **only** the sync timing target. A
+/// Three independent switches: `HUABRIDGE_TRACE=1` installs the full redacted wire trace
+/// (per-frame/per-write debug output), `HUABRIDGE_UPLOAD_TIMING=1` installs **only** the upload
+/// timing target and `HUABRIDGE_SYNC_TIMING=1` installs **only** the sync timing target. A
 /// timing-only run therefore does not enable the per-frame output whose stdio/IPC cost it is
 /// trying to measure. Any combination keeps every selected target.
+///
+/// A `huabridge_config` directive is always installed, so the one-line notice for a pre-rename
+/// environment variable or a first-run data migration reaches stderr without turning any
+/// diagnostic on.
 fn init_trace() {
-    let Some(filter) = trace_filter(
-        huawei_proto::trace::enabled(),
+    let mut directives = vec!["huabridge_config=info".to_owned()];
+    if let Some(filter) = trace_filter(
+        huabridge_proto::trace::enabled(),
         upload_timing_enabled(),
         sync_timing_enabled(),
-    ) else {
-        return;
-    };
+    ) {
+        directives.push(filter);
+    }
     use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::new(filter);
+    let filter = EnvFilter::new(directives.join(","));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
@@ -608,35 +613,35 @@ fn trace_filter(trace: bool, upload_timing: bool, sync_timing: bool) -> Option<S
     if upload_timing {
         directives.push(format!(
             "{}=debug",
-            huawei_session::music_upload::UPLOAD_TIMING_TARGET
+            huabridge_session::music_upload::UPLOAD_TIMING_TARGET
         ));
     }
     if sync_timing {
         directives.push(format!(
             "{}=debug",
-            huawei_session::fetch::SYNC_TIMING_TARGET
+            huabridge_session::fetch::SYNC_TIMING_TARGET
         ));
     }
     if trace {
         directives.push(
-            "huawei_proto::trace=debug,huawei_session::channel=debug,\
-             huawei_session::connect=debug,huawei_session::music_upload=debug,\
-             huawei_session::music_manage=debug,huawei_session::watchface_manage=debug,\
-             huawei_transport::swift_helper=debug"
+            "huabridge_proto::trace=debug,huabridge_session::channel=debug,\
+             huabridge_session::connect=debug,huabridge_session::music_upload=debug,\
+             huabridge_session::music_manage=debug,huabridge_session::watchface_manage=debug,\
+             huabridge_transport::swift_helper=debug"
                 .to_owned(),
         );
     }
     Some(directives.join(","))
 }
 
-/// Reads `HUAWEI_FIT_UPLOAD_TIMING` at the front end, the same rule the session uses.
+/// Reads `HUABRIDGE_UPLOAD_TIMING` at the front end, the same rule the session uses.
 fn upload_timing_enabled() -> bool {
-    huawei_session::music_upload::upload_timing_enabled()
+    huabridge_session::music_upload::upload_timing_enabled()
 }
 
-/// Reads `HUAWEI_FIT_SYNC_TIMING` at the front end, the same rule the session uses.
+/// Reads `HUABRIDGE_SYNC_TIMING` at the front end, the same rule the session uses.
 fn sync_timing_enabled() -> bool {
-    huawei_session::fetch::sync_timing_enabled()
+    huabridge_session::fetch::sync_timing_enabled()
 }
 
 #[cfg(test)]
@@ -650,22 +655,22 @@ mod tests {
     #[test]
     fn every_swift_command_is_declared() {
         for arguments in [
-            vec!["huawei-fit", "doctor"],
-            vec!["huawei-fit", "devices"],
-            vec!["huawei-fit", "scan"],
-            vec!["huawei-fit", "services", "--device", "AA:BB:CC:DD:EE:FF"],
-            vec!["huawei-fit", "probe", "--device", "AA:BB:CC:DD:EE:FF"],
-            vec!["huawei-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"],
+            vec!["huabridge-fit", "doctor"],
+            vec!["huabridge-fit", "devices"],
+            vec!["huabridge-fit", "scan"],
+            vec!["huabridge-fit", "services", "--device", "AA:BB:CC:DD:EE:FF"],
+            vec!["huabridge-fit", "probe", "--device", "AA:BB:CC:DD:EE:FF"],
+            vec!["huabridge-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"],
             vec![
-                "huawei-fit",
+                "huabridge-fit",
                 "pair",
                 "--device",
                 "AA:BB:CC:DD:EE:FF",
                 "--confirm-same-account-pair",
             ],
-            vec!["huawei-fit", "fetch", "activity", "--since", "7d"],
-            vec!["huawei-fit", "credentials", "status"],
-            vec!["huawei-fit", "account", "status"],
+            vec!["huabridge-fit", "fetch", "activity", "--since", "7d"],
+            vec!["huabridge-fit", "credentials", "status"],
+            vec!["huabridge-fit", "account", "status"],
         ] {
             parse(&arguments).expect("command parses");
         }
@@ -674,7 +679,7 @@ mod tests {
     #[test]
     fn music_upload_takes_a_file_and_the_write_confirmation() {
         let cli = parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "music",
             "upload",
             "/tmp/glass_harbour.mp3",
@@ -712,7 +717,7 @@ mod tests {
     #[test]
     fn music_delete_takes_repeatable_ids_and_the_yes_flag() {
         let cli = parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "music",
             "delete",
             "--track-id",
@@ -745,15 +750,15 @@ mod tests {
             other => panic!("expected music delete, got {other:?}"),
         }
         // The dry run parses too; the command refuses an empty selection itself.
-        parse(&["huawei-fit", "music", "delete"]).expect("empty selection parses");
+        parse(&["huabridge-fit", "music", "delete"]).expect("empty selection parses");
         // A music id is a u16.
-        assert!(parse(&["huawei-fit", "music", "delete", "--track-id", "70000"]).is_err());
+        assert!(parse(&["huabridge-fit", "music", "delete", "--track-id", "70000"]).is_err());
     }
 
     #[test]
     fn watchfaces_take_a_name_and_delete_needs_its_confirmation() {
         let cli = parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "watchfaces",
             "activate",
             "face002",
@@ -771,7 +776,7 @@ mod tests {
             other => panic!("expected watchfaces activate, got {other:?}"),
         }
 
-        let cli = parse(&["huawei-fit", "watchfaces", "delete", "face002"]).expect("parses");
+        let cli = parse(&["huabridge-fit", "watchfaces", "delete", "face002"]).expect("parses");
         match cli.command {
             Command::Watchfaces {
                 command: WatchfacesCommand::Delete { name, confirm, .. },
@@ -782,36 +787,42 @@ mod tests {
             other => panic!("expected watchfaces delete, got {other:?}"),
         }
 
-        parse(&["huawei-fit", "watchfaces", "delete", "face002", "--confirm"])
-            .expect("watchfaces delete with --confirm parses");
+        parse(&[
+            "huabridge-fit",
+            "watchfaces",
+            "delete",
+            "face002",
+            "--confirm",
+        ])
+        .expect("watchfaces delete with --confirm parses");
     }
 
     #[test]
     fn every_watch_write_takes_the_experimental_acknowledgement() {
         let cases = [
             vec![
-                "huawei-fit",
+                "huabridge-fit",
                 "music",
                 "upload",
                 "track.mp3",
                 "--experimental-ok",
             ],
             vec![
-                "huawei-fit",
+                "huabridge-fit",
                 "music",
                 "delete",
                 "--yes",
                 "--experimental-ok",
             ],
             vec![
-                "huawei-fit",
+                "huabridge-fit",
                 "watchfaces",
                 "activate",
                 "face002",
                 "--experimental-ok",
             ],
             vec![
-                "huawei-fit",
+                "huabridge-fit",
                 "watchfaces",
                 "delete",
                 "face002",
@@ -853,13 +864,13 @@ mod tests {
 
     #[test]
     fn fetch_accepts_every_area_name_and_the_swift_switches() {
-        for area in huawei_proto::policy::Area::ALL {
-            let cli = parse(&["huawei-fit", "fetch", area.name()]).expect("area parses");
+        for area in huabridge_proto::policy::Area::ALL {
+            let cli = parse(&["huabridge-fit", "fetch", area.name()]).expect("area parses");
             assert!(matches!(cli.command, Command::Fetch { .. }));
         }
-        parse(&["huawei-fit", "fetch", "all"]).expect("all parses");
+        parse(&["huabridge-fit", "fetch", "all"]).expect("all parses");
         parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "fetch",
             "all",
             "--since",
@@ -879,59 +890,68 @@ mod tests {
 
     #[test]
     fn max_records_is_bounded_like_the_swift_parser() {
-        assert!(parse(&["huawei-fit", "fetch", "activity", "--max-records", "0"]).is_err());
-        assert!(parse(&["huawei-fit", "fetch", "activity", "--max-records", "100001"]).is_err());
+        assert!(parse(&["huabridge-fit", "fetch", "activity", "--max-records", "0"]).is_err());
+        assert!(
+            parse(&[
+                "huabridge-fit",
+                "fetch",
+                "activity",
+                "--max-records",
+                "100001"
+            ])
+            .is_err()
+        );
     }
 
     #[test]
     fn sim_takes_an_optional_scenario_and_sim_files_implies_the_simulator() {
-        let cli = parse(&["huawei-fit", "doctor", "--sim"]).expect("bare --sim");
+        let cli = parse(&["huabridge-fit", "doctor", "--sim"]).expect("bare --sim");
         let options = run_options(&cli).expect("options");
         assert_eq!(options.sim, Some(Scenario::Default));
 
-        let cli = parse(&["huawei-fit", "doctor", "--sim", "first-bind"]).expect("scenario");
+        let cli = parse(&["huabridge-fit", "doctor", "--sim", "first-bind"]).expect("scenario");
         let options = run_options(&cli).expect("options");
         assert_eq!(options.sim, Some(Scenario::FirstBind));
 
-        let cli = parse(&["huawei-fit", "doctor", "--sim", "nope"]).expect("parses");
+        let cli = parse(&["huabridge-fit", "doctor", "--sim", "nope"]).expect("parses");
         assert!(run_options(&cli).is_err());
     }
 
     #[test]
     fn the_simulator_can_run_every_command_without_a_device_option() {
         for command in ["doctor", "devices", "scan"] {
-            let cli = parse(&["huawei-fit", command, "--sim", "default"]).expect("parses");
+            let cli = parse(&["huabridge-fit", command, "--sim", "default"]).expect("parses");
             let options = run_options(&cli).expect("options");
             options
                 .backend(command, None, false)
                 .expect("sim needs no address");
         }
         // Without --sim the same commands do not need an address either.
-        let cli = parse(&["huawei-fit", "doctor"]).expect("parses");
+        let cli = parse(&["huabridge-fit", "doctor"]).expect("parses");
         let options = run_options(&cli).expect("options");
         assert!(options.backend("doctor", None, false).is_ok());
     }
 
     #[test]
     fn timeout_is_validated_like_the_swift_parser() {
-        let cli = parse(&["huawei-fit", "doctor", "--timeout", "0"]).expect("parses");
+        let cli = parse(&["huabridge-fit", "doctor", "--timeout", "0"]).expect("parses");
         assert!(run_options(&cli).is_err());
-        let cli = parse(&["huawei-fit", "doctor", "--timeout", "121"]).expect("parses");
+        let cli = parse(&["huabridge-fit", "doctor", "--timeout", "121"]).expect("parses");
         assert!(run_options(&cli).is_err());
-        let cli = parse(&["huawei-fit", "doctor", "--timeout", "35"]).expect("parses");
+        let cli = parse(&["huabridge-fit", "doctor", "--timeout", "35"]).expect("parses");
         assert_eq!(run_options(&cli).expect("options").timeout.as_secs(), 35);
     }
 
     #[test]
     fn diagnostic_connection_switches_are_explicit_and_per_invocation() {
-        let cli = parse(&["huawei-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"])
+        let cli = parse(&["huabridge-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"])
             .expect("plain diagnose parses");
         let options = run_options(&cli).expect("options");
         assert_eq!(options.switches, ConnectSwitches::default());
         assert!(options.switches.submit_account, "the default stays on");
 
         let cli = parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "diagnose",
             "--device",
             "AA:BB:CC:DD:EE:FF",
@@ -948,13 +968,13 @@ mod tests {
         assert!(options.switches.experiment_main_device);
         assert_eq!(
             options.switches.experiment_datasync_reply,
-            huawei_proto::policy::DataSyncReply::Ack
+            huabridge_proto::policy::DataSyncReply::Ack
         );
         assert!(options.switches.experiment_gb_init);
         assert!(!options.switches.submit_account);
 
         let cli = parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "diagnose",
             "--device",
             "AA:BB:CC:DD:EE:FF",
@@ -970,49 +990,52 @@ mod tests {
         assert_eq!(trace_filter(false, false, false), None);
 
         let upload = trace_filter(false, true, false).expect("upload timing filter");
-        assert_eq!(upload, "huawei_upload_timing=debug");
-        assert!(!upload.contains("huawei_proto::trace"));
-        assert!(!upload.contains("huawei_session::channel"));
-        assert!(!upload.contains("huawei_transport::swift_helper"));
+        assert_eq!(upload, "huabridge_upload_timing=debug");
+        assert!(!upload.contains("huabridge_proto::trace"));
+        assert!(!upload.contains("huabridge_session::channel"));
+        assert!(!upload.contains("huabridge_transport::swift_helper"));
 
         let sync = trace_filter(false, false, true).expect("sync timing filter");
-        assert_eq!(sync, "huawei_sync_timing=debug");
-        assert!(!sync.contains("huawei_proto::trace"));
-        assert!(!sync.contains("huawei_session::channel"));
-        assert!(!sync.contains("huawei_transport::swift_helper"));
+        assert_eq!(sync, "huabridge_sync_timing=debug");
+        assert!(!sync.contains("huabridge_proto::trace"));
+        assert!(!sync.contains("huabridge_session::channel"));
+        assert!(!sync.contains("huabridge_transport::swift_helper"));
 
         let both = trace_filter(false, true, true).expect("both timing filters");
-        assert_eq!(both, "huawei_upload_timing=debug,huawei_sync_timing=debug");
-        assert!(!both.contains("huawei_proto::trace"));
+        assert_eq!(
+            both,
+            "huabridge_upload_timing=debug,huabridge_sync_timing=debug"
+        );
+        assert!(!both.contains("huabridge_proto::trace"));
     }
 
     #[test]
     fn the_wire_trace_stays_separately_optional() {
         let trace = trace_filter(true, false, false).expect("trace filter");
-        assert!(trace.contains("huawei_proto::trace=debug"));
-        assert!(trace.contains("huawei_transport::swift_helper=debug"));
-        assert!(!trace.contains("huawei_upload_timing"));
-        assert!(!trace.contains("huawei_sync_timing"));
+        assert!(trace.contains("huabridge_proto::trace=debug"));
+        assert!(trace.contains("huabridge_transport::swift_helper=debug"));
+        assert!(!trace.contains("huabridge_upload_timing"));
+        assert!(!trace.contains("huabridge_sync_timing"));
 
         let with_upload = trace_filter(true, true, false).expect("trace and upload timing");
-        assert!(with_upload.starts_with("huawei_upload_timing=debug,"));
-        assert!(with_upload.contains("huawei_proto::trace=debug"));
+        assert!(with_upload.starts_with("huabridge_upload_timing=debug,"));
+        assert!(with_upload.contains("huabridge_proto::trace=debug"));
 
         let with_sync = trace_filter(true, false, true).expect("trace and sync timing");
-        assert!(with_sync.starts_with("huawei_sync_timing=debug,"));
-        assert!(with_sync.contains("huawei_proto::trace=debug"));
+        assert!(with_sync.starts_with("huabridge_sync_timing=debug,"));
+        assert!(with_sync.contains("huabridge_proto::trace=debug"));
 
         let all = trace_filter(true, true, true).expect("every switch");
         assert!(all.starts_with(
-            "huawei_upload_timing=debug,huawei_sync_timing=debug,huawei_proto::trace=debug"
+            "huabridge_upload_timing=debug,huabridge_sync_timing=debug,huabridge_proto::trace=debug"
         ));
-        assert!(all.contains("huawei_transport::swift_helper=debug"));
+        assert!(all.contains("huabridge_transport::swift_helper=debug"));
     }
 
     #[test]
     fn the_live_music_upload_accepts_the_documented_device_placeholder() {
         let cli = parse(&[
-            "huawei-fit",
+            "huabridge-fit",
             "music",
             "upload",
             "track.mp3",

@@ -1,10 +1,10 @@
 //! The `SessionOpener` the desktop sync runs on: the simulator in demo mode, the Swift helper in
 //! live mode.
 //!
-//! `huawei_session::fetch` opens one authenticated, read-only session per area; this module gives
+//! `huabridge_session::fetch` opens one authenticated, read-only session per area; this module gives
 //! it one fresh link per call, exactly like the CLI. In demo mode the link is a
-//! [`huawei_sim::SimTransport`] restricted to `Intent::Fetch(area)`; live mode spawns
-//! `huawei-bt-helper` and opens the Huawei RFCOMM channel (`docs/helper-protocol.md`). Live mode is
+//! [`huabridge_sim::SimTransport`] restricted to `Intent::Fetch(area)`; live mode spawns
+//! `huabridge-bt-helper` and opens the Huawei RFCOMM channel (`docs/helper-protocol.md`). Live mode is
 //! never exercised by the offline tests.
 
 use std::sync::Arc;
@@ -12,20 +12,20 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use huawei_devices::DeviceProfile;
-use huawei_proto::policy::Area;
-use huawei_session::account::Account;
-use huawei_session::clock::SystemClock;
-use huawei_session::connect::{
+use huabridge_devices::DeviceProfile;
+use huabridge_proto::policy::Area;
+use huabridge_session::account::Account;
+use huabridge_session::clock::SystemClock;
+use huabridge_session::connect::{
     AuthenticatedSession, ConnectError, ConnectOptions, ProgressEvent, SessionIntent, connect_with,
 };
-use huawei_session::credentials::CredentialStore;
-use huawei_session::fetch::SessionOpener;
-use huawei_session::music_upload::UploadSessions;
-use huawei_sim::SimModel;
-use huawei_sim::transport::SimTransport;
-use huawei_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperTransport};
-use huawei_transport::{Transport, TransportError};
+use huabridge_session::credentials::CredentialStore;
+use huabridge_session::fetch::SessionOpener;
+use huabridge_session::music_upload::UploadSessions;
+use huabridge_sim::SimModel;
+use huabridge_sim::transport::SimTransport;
+use huabridge_transport::swift_helper::process::{OpenOptions, SwiftHelper, SwiftHelperTransport};
+use huabridge_transport::{Transport, TransportError};
 
 use crate::demo::{DemoWorkspace, demo_profile};
 
@@ -68,7 +68,7 @@ impl SessionSetup {
     pub fn demo(workspace: &DemoWorkspace) -> crate::error::CommandResult<Self> {
         Ok(Self {
             mode: Mode::Demo,
-            device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            device_address: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
             profile: demo_profile(workspace.model()),
             sim_model: workspace.model(),
             account: workspace.account()?,
@@ -112,7 +112,7 @@ pub struct WatchOpener {
     traces: Vec<ConnectTrace>,
     credential_rejected: bool,
     /// Demo-mode watch handles, kept only so a test can inspect the commands each area served.
-    demo_handles: Vec<(Area, huawei_sim::transport::SimWatchHandle)>,
+    demo_handles: Vec<(Area, huabridge_sim::transport::SimWatchHandle)>,
 }
 
 impl WatchOpener {
@@ -154,9 +154,10 @@ impl WatchOpener {
 
     /// Opens the area connection on the simulator.
     async fn open_demo(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
-        let mut config = huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
-            .with_model(self.setup.sim_model)
-            .with_intent(huawei_proto::policy::Intent::Fetch(area));
+        let mut config =
+            huabridge_sim::engine::SimConfig::for_scenario(huabridge_sim::Scenario::Default)
+                .with_model(self.setup.sim_model)
+                .with_intent(huabridge_proto::policy::Intent::Fetch(area));
         if let Some(now) = self.setup.demo_now {
             config = config.with_now(now);
         }
@@ -181,10 +182,11 @@ impl WatchOpener {
     pub async fn open_upload(&mut self) -> Result<AuthenticatedSession, ConnectError> {
         match self.setup.mode {
             Mode::Demo => {
-                let mut config =
-                    huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
-                        .with_model(self.setup.sim_model)
-                        .with_intent(huawei_proto::policy::Intent::UploadMusic);
+                let mut config = huabridge_sim::engine::SimConfig::for_scenario(
+                    huabridge_sim::Scenario::Default,
+                )
+                .with_model(self.setup.sim_model)
+                .with_intent(huabridge_proto::policy::Intent::UploadMusic);
                 if let Some(now) = self.setup.demo_now {
                     config = config.with_now(now);
                 }
@@ -210,10 +212,11 @@ impl WatchOpener {
     pub async fn open_manage(&mut self) -> Result<AuthenticatedSession, ConnectError> {
         match self.setup.mode {
             Mode::Demo => {
-                let mut config =
-                    huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
-                        .with_model(self.setup.sim_model)
-                        .with_intent(huawei_proto::policy::Intent::MusicManage);
+                let mut config = huabridge_sim::engine::SimConfig::for_scenario(
+                    huabridge_sim::Scenario::Default,
+                )
+                .with_model(self.setup.sim_model)
+                .with_intent(huabridge_proto::policy::Intent::MusicManage);
                 if let Some(now) = self.setup.demo_now {
                     config = config.with_now(now);
                 }
@@ -239,10 +242,11 @@ impl WatchOpener {
     pub async fn open_watchface_manage(&mut self) -> Result<AuthenticatedSession, ConnectError> {
         match self.setup.mode {
             Mode::Demo => {
-                let mut config =
-                    huawei_sim::engine::SimConfig::for_scenario(huawei_sim::Scenario::Default)
-                        .with_model(self.setup.sim_model)
-                        .with_intent(huawei_proto::policy::Intent::WatchfaceManage);
+                let mut config = huabridge_sim::engine::SimConfig::for_scenario(
+                    huabridge_sim::Scenario::Default,
+                )
+                .with_model(self.setup.sim_model)
+                .with_intent(huabridge_proto::policy::Intent::WatchfaceManage);
                 if let Some(now) = self.setup.demo_now {
                     config = config.with_now(now);
                 }
@@ -268,7 +272,7 @@ impl WatchOpener {
     ) -> Result<AuthenticatedSession, ConnectError> {
         let mut progress = Vec::new();
         let spacing = match self.setup.mode {
-            Mode::Live => huawei_session::LIVE_REQUEST_SPACING,
+            Mode::Live => huabridge_session::LIVE_REQUEST_SPACING,
             Mode::Demo => Duration::ZERO,
         };
         let options = ConnectOptions::new(intent, &SystemClock)

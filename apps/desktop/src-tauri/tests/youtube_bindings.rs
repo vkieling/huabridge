@@ -1,7 +1,7 @@
 //! The generated bindings must carry the whole YouTube contract.
 //!
 //! The UI is written against `apps/desktop/ui/src/bindings.ts`, which is regenerated from the
-//! command registry by `cargo run -p huawei-desktop --example export-bindings`. This test fails if a
+//! command registry by `cargo run -p huabridge-desktop --example export-bindings`. This test fails if a
 //! command, event or DTO is dropped from the registry without a deliberate bindings refresh.
 
 /// The committed, generated bindings.

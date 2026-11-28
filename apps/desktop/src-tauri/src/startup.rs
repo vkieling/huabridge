@@ -1,7 +1,7 @@
 //! Startup restore and the one authenticated check the desktop app makes when it opens.
 //!
 //! The last live watch that completed a pairing or authenticated a read is remembered in
-//! `~/.config/huawei-fit/startup.json`, separate from the store's `devices.last_seen` field: that
+//! `~/.config/huabridge/startup.json`, separate from the store's `devices.last_seen` field: that
 //! field records a listing or an attempted run, which is not evidence that the watch accepted this
 //! Mac's credential. On launch the remembered identity is selected before any Bluetooth helper is
 //! started, so every screen can read the cache for that address.
@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use huawei_proto::policy::Area;
-use huawei_session::connect::ConnectError;
-use huawei_session::fetch::SessionOpener as _;
+use huabridge_proto::policy::Area;
+use huabridge_session::connect::ConnectError;
+use huabridge_session::fetch::SessionOpener as _;
 
 use crate::dto::{PairingStatus, StartupPhase, StartupStatus};
 use crate::error::CommandResult;
@@ -142,7 +142,7 @@ impl StartupStore {
     ///
     /// [`StartupError::Path`] when no config directory can be resolved.
     pub fn from_environment() -> Result<Self, StartupError> {
-        let credentials = huawei_store::credential_file::default_path()
+        let credentials = huabridge_store::credential_file::default_path()
             .map_err(|error| StartupError::Path(error.to_string()))?;
         Ok(Self::at(credentials.with_file_name(STARTUP_FILE)))
     }
@@ -1160,7 +1160,7 @@ mod tests {
 
     #[test]
     fn an_unanswered_or_rejected_check_has_one_honest_outcome() {
-        let transport = ConnectError::Transport(huawei_transport::TransportError::Failed(
+        let transport = ConnectError::Transport(huabridge_transport::TransportError::Failed(
             "offline".to_owned(),
         ));
         let (phase, detail, outcome) = classify_failure(&transport);
@@ -1169,7 +1169,7 @@ mod tests {
         assert!(detail.contains("Cached screens"));
 
         let rejected = ConnectError::StoredCredentialRejected {
-            stage: huawei_session::connect::ConnectStage::Authenticating,
+            stage: huabridge_session::connect::ConnectStage::Authenticating,
         };
         let (phase, _, outcome) = classify_failure(&rejected);
         assert_eq!(phase, StartupPhase::CredentialRejected);
@@ -1199,7 +1199,7 @@ mod tests {
     /// A test that hard-codes another id turns a legitimate "different account" warning into a
     /// flaky pairing state on a developer machine that has an account configured.
     fn test_account_id() -> String {
-        huawei_session::account::resolve_desktop().map_or_else(
+        huabridge_session::account::resolve_desktop().map_or_else(
             |_| "12345678901234567890".to_owned(),
             |resolved| resolved.account.id().to_owned(),
         )
@@ -1217,10 +1217,10 @@ mod tests {
         name: &str,
         account_id: &str,
     ) {
-        use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
-        use huawei_proto::crypto::primitives::AuthToken;
-        use huawei_session::credentials::{CredentialLifecycle, PromotionEvidence};
-        use huawei_store::credential_file::FileCredentialStore;
+        use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
+        use huabridge_proto::crypto::primitives::AuthToken;
+        use huabridge_session::credentials::{CredentialLifecycle, PromotionEvidence};
+        use huabridge_store::credential_file::FileCredentialStore;
 
         let store = FileCredentialStore::new(directory.join("credentials.json"));
         let mode = AuthenticationMode {
@@ -1249,7 +1249,7 @@ mod tests {
 
     /// Writes a successful sync log entry under the watch's desktop cache.
     fn seed_successful_history(directory: &Path, address: &str, name: &str) {
-        use huawei_store::schema::Database;
+        use huabridge_store::schema::Database;
         let database = Database::open(directory.join("store.sqlite3")).expect("store");
         let cache = crate::cache::AreaCache::new(database.data_dir(), address);
         cache
@@ -1271,8 +1271,8 @@ mod tests {
     }
 
     fn seed_database_device(directory: &Path, address: &str, name: &str) {
-        use huawei_store::records::DeviceRecord;
-        use huawei_store::schema::Database;
+        use huabridge_store::records::DeviceRecord;
+        use huabridge_store::schema::Database;
         let database = Database::open(directory.join("store.sqlite3")).expect("store");
         let mut record = DeviceRecord::new(address.to_owned());
         record.name = Some(name.to_owned());

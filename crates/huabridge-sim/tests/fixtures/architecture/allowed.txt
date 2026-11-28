@@ -1,0 +1,6 @@
+// use huabridge_proto::auth::State;
+//! huabridge_proto::{auth, codec} must stay out of the simulator.
+use huabridge_proto::{crc, frame, message, tlv};
+use huabridge_proto::crypto::primitives::{self, METHOD_AES_CBC};
+use huabridge_proto::crypto::random::SecureRandom;
+use huabridge_proto::Message;

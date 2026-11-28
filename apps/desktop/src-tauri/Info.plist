@@ -4,9 +4,9 @@
 <dict>
 	<!-- The helper process opens the RFCOMM channel; macOS asks the host app for this. -->
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Huawei Watch connects to your watch over Bluetooth to read activity, sleep and workouts. Nothing is sent to a server.</string>
+	<string>HuaBridge connects to your watch over Bluetooth to read activity, sleep and workouts. Nothing is sent to a server.</string>
 	<!-- Kept for macOS versions before NSBluetoothAlwaysUsageDescription existed. -->
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Huawei Watch connects to your watch over Bluetooth to read activity, sleep and workouts. Nothing is sent to a server.</string>
+	<string>HuaBridge connects to your watch over Bluetooth to read activity, sleep and workouts. Nothing is sent to a server.</string>
 </dict>
 </plist>

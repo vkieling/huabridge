@@ -1,4 +1,4 @@
-# HuaweiFitCLI
+# HuaBridge
 
 Cross-platform desktop and command-line access to Huawei watches: a Rust workspace (`crates/`,
 `apps/`) with a Tauri 2 desktop app, plus the macOS Bluetooth Classic helper in `macos/`. The
@@ -20,9 +20,9 @@ sources stay recoverable from git history with `git show e8412f6^:macos/...`.
   test` runs in `macos/` and must stay green. The Swift CLI is gone, so change Rust (or the
   simulator) instead of looking for Swift sources in the tree.
 - Live commands run from the Rust app wrapper: `scripts/build-cli-app.sh`, then
-  `target/HuaweiFit.app/Contents/MacOS/huawei-fit …`. The bundle carries the Bluetooth usage
+  `target/HuaBridge.app/Contents/MacOS/huabridge-fit …`. The bundle carries the Bluetooth usage
   description macOS requires; `cargo run` against the watch is not representative.
-- Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600); rebuilding never
+- Watch credentials live in `~/.config/huabridge/credentials.json` (mode 0600); rebuilding never
   prompts. The file store is the only credential source; Keychain is no longer read.
 
 ## Layout and contracts
@@ -32,13 +32,16 @@ sources stay recoverable from git history with `git show e8412f6^:macos/...`.
 - `docs/porting-map.md`: one row per Swift file and Swift test peer, with its Rust module and the
   Gadgetbridge Java files that specify it.
 - `docs/helper-protocol.md`: the NDJSON protocol spoken by the macOS Bluetooth helper and by
-  `huawei-sim-helper`.
+  `huabridge-sim-helper`.
 - `crates/*/src/lib.rs` and every `mod.rs` declare all modules up front. Lanes fill files; they do
   not edit `lib.rs`, `mod.rs`, shared `Cargo.toml`s or a contract type without asking the
   coordinator.
-- New readers go in `huawei-proto` (parsing) and `huawei-session` (orchestration) so the CLI, the
+- New readers go in `huabridge-proto` (parsing) and `huabridge-session` (orchestration) so the CLI, the
   desktop app and the simulator all reuse them.
-- `huawei-sim` must never depend on `huawei_proto::{auth, codec}`: the simulator is an
+- `huabridge-config` is the only place that names the pre-rename environment variables and storage
+  directories. New paths and switches go through its `env`/`migration` helpers instead of a
+  hardcoded `HUABRIDGE_*` name or `.config/huabridge`.
+- `huabridge-sim` must never depend on `huabridge_proto::{auth, codec}`: the simulator is an
   independent implementation of the watch side.
 - Use only dependencies already declared in the crate's `Cargo.toml`. Project-local
   `npm install` is allowed only in `apps/desktop/ui`.
@@ -52,7 +55,7 @@ The watch is the user's real device, bound to their Huawei account and phone.
 - One attempt per change; read the trace, fix offline, then try again. Automatic retries are out
   of scope.
 - Send only what the flow in `docs/fit4-connection-flow.md` lists. Time, settings, sync, reset and
-  account-switch commands stay unsent; `huawei_proto::policy` enforces this for the Rust code.
+  account-switch commands stay unsent; `huabridge_proto::policy` enforces this for the Rust code.
 - Every authenticated connection submits the account (`1a/05`) after capability discovery, as
   Gadgetbridge does; its absence was the Fit 4's ~26 s connection cut (`docs/data/fit4-observed.md`
   quirk 8). The diagnostics-only `--no-submit-account` CLI flag turns the step off for one
@@ -68,9 +71,9 @@ The watch is the user's real device, bound to their Huawei account and phone.
 The Huawei account ID, Bluetooth addresses, PINs, nonces, tokens, session keys and health values
 stay out of output, commits, docs and external requests. Use `AA:BB:CC:DD:EE:FF`,
 `FF:FF:FF:xx:xx:xx` and obviously fake IDs in examples. The CLI reads the account ID from
-`HUAWEI_USER_ID` in `.env` or the desktop app's `~/.config/huawei-fit/account.json` (0600 file,
+`HUABRIDGE_USER_ID` in `.env` or the desktop app's `~/.config/huabridge/account.json` (0600 file,
 0700 directory); check it through `account status` (masked) and keep the file's contents out of
-your own output. `HUAWEI_FIT_TRACE=1` is the sanctioned way to see wire traffic: it prints
+your own output. `HUABRIDGE_TRACE=1` is the sanctioned way to see wire traffic: it prints
 tags, lengths and JSON key names only. Keep new trace output to that shape. Never commit
 `samples/`, `.env`, PacketLogger captures or raw protocol dumps.
 

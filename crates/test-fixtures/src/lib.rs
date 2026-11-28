@@ -10,7 +10,7 @@
 //! suite.assert_all(|case| {
 //!     let bytes = case.hex_in("bytesHex");
 //!     let expected = case.u64_out("crc16") as u16;
-//!     if huawei_proto::crc::crc16(&bytes) == expected {
+//!     if huabridge_proto::crc::crc16(&bytes) == expected {
 //!         Ok(())
 //!     } else {
 //!         Err("CRC mismatch".into())

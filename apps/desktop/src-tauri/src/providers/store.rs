@@ -1,7 +1,7 @@
-//! The provider token and consent file (`~/.config/huawei-fit/providers/pocketcasts.json`).
+//! The provider token and consent file (`~/.config/huabridge/providers/pocketcasts.json`).
 //!
 //! One file per provider, created with mode 0600 in a 0700 directory, the same way
-//! `huawei-store::credential_file` writes `credentials.json`. The only contents are the session
+//! `huabridge-store::credential_file` writes `credentials.json`. The only contents are the session
 //! token and the one-time network-consent flag:
 //!
 //! ```json
@@ -30,7 +30,10 @@ pub const YOUTUBE_FILE: &str = "youtube.json";
 /// token or link.
 pub const SPOTIFY_FILE: &str = "spotify.json";
 /// Environment override, used by tests and by a developer who wants a throwaway store.
-pub const PROVIDERS_DIRECTORY_ENV: &str = "HUAWEI_FIT_PROVIDERS_DIR";
+pub const PROVIDERS_DIRECTORY_ENV: &str = "HUABRIDGE_PROVIDERS_DIR";
+
+/// Pre-rename provider directory override, still accepted with one deprecation line.
+pub const PROVIDERS_DIRECTORY_ENV_LEGACY: &str = "HUAWEI_FIT_PROVIDERS_DIR";
 
 /// Counter that keeps concurrent atomic writes from sharing a temporary name.
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -100,9 +103,9 @@ impl ProviderStore {
         }
     }
 
-    /// The default Pocket Casts store, honouring `HUAWEI_FIT_PROVIDERS_DIR`.
+    /// The default Pocket Casts store, honouring `HUABRIDGE_PROVIDERS_DIR`.
     ///
-    /// Without that override the path is `<home>/.config/huawei-fit/providers/pocketcasts.json`.
+    /// Without that override the path is `<home>/.config/huabridge/providers/pocketcasts.json`.
     /// A missing home directory is kept as `None` and reported by the first read or write.
     #[must_use]
     pub fn default_pocketcasts() -> Self {
@@ -113,7 +116,7 @@ impl ProviderStore {
 
     /// The default YouTube notice store, honouring [`PROVIDERS_DIRECTORY_ENV`].
     ///
-    /// Without that override the path is `<home>/.config/huawei-fit/providers/youtube.json`.
+    /// Without that override the path is `<home>/.config/huabridge/providers/youtube.json`.
     /// Only `consent` is ever written: YouTube needs no account, password, cookie or token here.
     #[must_use]
     pub fn default_youtube() -> Self {
@@ -124,7 +127,7 @@ impl ProviderStore {
 
     /// The default Spotify notice store, honouring [`PROVIDERS_DIRECTORY_ENV`].
     ///
-    /// Without that override the path is `<home>/.config/huawei-fit/providers/spotify.json`.
+    /// Without that override the path is `<home>/.config/huabridge/providers/spotify.json`.
     /// Only `consent` is ever written: the app never signs in to Spotify and stores no link.
     #[must_use]
     pub fn default_spotify() -> Self {
@@ -269,13 +272,13 @@ impl ProviderStore {
 /// The default provider directory, honouring [`PROVIDERS_DIRECTORY_ENV`].
 fn default_directory() -> Option<PathBuf> {
     if let Some(override_path) =
-        env::var_os(PROVIDERS_DIRECTORY_ENV).filter(|value| !value.is_empty())
+        huabridge_config::env::var(PROVIDERS_DIRECTORY_ENV, PROVIDERS_DIRECTORY_ENV_LEGACY)
     {
         return Some(PathBuf::from(override_path));
     }
     env::var_os("HOME")
         .filter(|value| !value.is_empty())
-        .map(|home| PathBuf::from(home).join(".config").join("huawei-fit"))
+        .map(|home| huabridge_config::adopt_config_directory(Path::new(&home)))
         .map(|config| config.join(PROVIDERS_DIRECTORY))
 }
 

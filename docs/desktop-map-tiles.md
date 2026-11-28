@@ -131,7 +131,7 @@ Verified against the OSM Foundation Tile Usage Policy
   `X-Requested-With` app ID) and web pages a valid `Referer`. The policy permits a browser's
   default User-Agent for web content, but packaged desktop apps are expected to identify
   themselves. This app's main window sets
-  `userAgent: "HuaweiWatchDesktop/0.1.0"` in `tauri.conf.json`, replacing the WebKit default for
+  `userAgent: "HuaBridge/0.1.0"` in `tauri.conf.json`, replacing the WebKit default for
   every request (tiles and any future remote content). Keep the name stable and bump the version
   with a release; do not randomise it.
 - Be able to switch providers without a software update. `tileUrl` is editable for this reason.

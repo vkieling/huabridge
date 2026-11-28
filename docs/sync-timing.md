@@ -10,23 +10,23 @@ persists each finished area as soon as it completes.
 
 ## Switch and target
 
-`HUAWEI_FIT_SYNC_TIMING=1` turns the timing on. Only the literal value `1` counts;
+`HUABRIDGE_SYNC_TIMING=1` turns the timing on. Only the literal value `1` counts;
 unset, empty, `0`, `true` and every other value leave it off. The switch is read once per run.
 
-The lines go to the dedicated `huawei_sync_timing` tracing target, not to
-`HUAWEI_FIT_TRACE=1` (`huawei_proto::trace`, `huawei_session::channel`, …). A timing-only run
+The lines go to the dedicated `huabridge_sync_timing` tracing target, not to
+`HUABRIDGE_TRACE=1` (`huabridge_proto::trace`, `huabridge_session::channel`, …). A timing-only run
 therefore does not enable the per-frame wire output whose cost it is measuring. Both switches can
 be set together when the wire tags are also needed, but that run is a different measurement.
 
 Both front ends install the target from the same session switch:
 
 - `apps/cli/src/main.rs`: `trace_filter`/`init_trace` add
-  `huawei_session::fetch::SYNC_TIMING_TARGET` when
-  `huawei_session::fetch::sync_timing_enabled()` is true.
+  `huabridge_session::fetch::SYNC_TIMING_TARGET` when
+  `huabridge_session::fetch::sync_timing_enabled()` is true.
 - `apps/desktop/src-tauri/src/lib.rs`: `init_trace` adds the same target under the same condition.
 
-Sync timing alone installs only `huawei_sync_timing=debug`. `HUAWEI_FIT_UPLOAD_TIMING=1`,
-`HUAWEI_FIT_SYNC_TIMING=1` and `HUAWEI_FIT_TRACE=1` are independent: each selected target is kept
+Sync timing alone installs only `huabridge_sync_timing=debug`. `HUABRIDGE_UPLOAD_TIMING=1`,
+`HUABRIDGE_SYNC_TIMING=1` and `HUABRIDGE_TRACE=1` are independent: each selected target is kept
 when they are combined, and enabling sync timing never adds the per-frame wire or provider trace.
 
 ## What is measured
@@ -62,11 +62,11 @@ making the benchmark meaningless.
 
 ## Sanitized simulator benchmark
 
-The ignored test runs a complete `fetch all` against `huawei-sim` with an explicitly enabled
+The ignored test runs a complete `fetch all` against `huabridge-sim` with an explicitly enabled
 recorder and prints only the lines above:
 
 ```sh
-cargo test -p huawei-session --test session2_fetch sync_timing_benchmark \
+cargo test -p huabridge-session --test session2_fetch sync_timing_benchmark \
   -- --ignored --nocapture
 ```
 
@@ -74,7 +74,7 @@ A second ignored test runs the desktop shape (both payload flags off, then a sec
 so the incremental win is measurable offline:
 
 ```sh
-cargo test -p huawei-session --test session2_fetch sync_timing_desktop_benchmark \
+cargo test -p huabridge-session --test session2_fetch sync_timing_desktop_benchmark \
   -- --ignored --nocapture
 ```
 
@@ -84,13 +84,13 @@ the accounting and the relative cost of the Files sub-reads.
 The CLI exposes the same lines for a real command. With the app wrapper built:
 
 ```sh
-HUAWEI_FIT_SYNC_TIMING=1 \
-  target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch capabilities \
+HUABRIDGE_SYNC_TIMING=1 \
+  target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch capabilities \
   --device AA:BB:CC:DD:EE:FF
 ```
 
-That run installs only `huawei_sync_timing=debug`. Add `HUAWEI_FIT_TRACE=1` when the redacted wire
-tags are also needed; the timing lines stay. Add `HUAWEI_FIT_UPLOAD_TIMING=1` for an upload run;
+That run installs only `huabridge_sync_timing=debug`. Add `HUABRIDGE_TRACE=1` when the redacted wire
+tags are also needed; the timing lines stay. Add `HUABRIDGE_UPLOAD_TIMING=1` for an upload run;
 none of the three switches disables another.
 
 ## Files consumers (inventory)
@@ -115,13 +115,13 @@ this tree:
 Goal: keep the detailed sleep (including its fallback), stress and GPS defaults; make the payloads
 with no consumer opt-in; leave the CLI's current output and the Files-last order unchanged.
 
-1. Two switches on `ReaderOptions` in `crates/huawei-session/src/areas/mod.rs`, both defaulting to
+1. Two switches on `ReaderOptions` in `crates/huabridge-session/src/areas/mod.rs`, both defaulting to
    `true` so every existing caller and all CLI semantics stay identical:
    - `include_ecg_file` (fetch `ecg_analysis_data.bin` when bit 106 is set);
    - `include_pdr_files` (fetch `<n>_pdr.bin` after each trajectory's GPS).
    They have `FetchOptions::with_ecg_file` and `with_pdr_files` builders next to `with_ecg_samples`.
 2. The two call sites are gated:
-   - `crates/huawei-session/src/areas/files.rs`, the `if has_ecg` branch in
+   - `crates/huabridge-session/src/areas/files.rs`, the `if has_ecg` branch in
      `read_resuming_timed`: with the flag off and bit 106 set, the sub-read is
      `skipped: "ECG file was not requested by this sync"` and no transfer starts. With bit 106
      clear the capability sentence is unchanged.
@@ -137,7 +137,7 @@ with no consumer opt-in; leave the CLI's current output and the Files-last order
 
 Pre-change checks and their tests:
 
-- **Export paths.** `crates/huawei-store/src/export.rs` builds GPX from GPS only; no PDR or ECG.
+- **Export paths.** `crates/huabridge-store/src/export.rs` builds GPX from GPS only; no PDR or ECG.
 - **Sleep fallback.** The dictionary `sleep` → `sleepLegacy` path is untouched; the desktop cache
   test proves the dictionary nights still populate with the flags off.
 - **Stress fallback.** New vs old RRI choice from `syncSettings` is untouched.
@@ -158,7 +158,7 @@ Tests added with phase 2:
 
 The timing shows where a durable checkpoint can be placed without changing the fetch contract:
 
-- **Earliest per-area document boundary.** In `crates/huawei-session/src/fetch.rs`
+- **Earliest per-area document boundary.** In `crates/huabridge-session/src/fetch.rs`
   `fetch_areas_with_checkpoint`, the `AreaRun` is complete before it is inserted into
   `FetchReport::results`. `AreaCheckpoint::area_finished` receives that document and its raw files
   there.
@@ -360,7 +360,7 @@ coverage); the stored-complete trajectory set is what removes the 29 GPS transfe
 
 ## Off-mode overhead and read behaviour
 
-When `HUAWEI_FIT_SYNC_TIMING` is unset, the production path still creates one empty `SyncTiming`
+When `HUABRIDGE_SYNC_TIMING` is unset, the production path still creates one empty `SyncTiming`
 per run but never formats a line, calls tracing or stores an area record. Per open attempt it takes
 two monotonic timestamps (around `open` and `read`) and, when the live pause is non-zero, one around
 the pause; the Files area uses a disabled `FilesTiming` whose empty vectors do not allocate and
@@ -378,8 +378,8 @@ totals.
 ## Implementation notes
 
 - Timing is disabled by default and keeps no per-area record when disabled; the enabled path is
-  `SyncTiming` in `crates/huawei-session/src/fetch.rs` and `FilesTiming` in
-  `crates/huawei-session/src/areas/files.rs`.
+  `SyncTiming` in `crates/huabridge-session/src/fetch.rs` and `FilesTiming` in
+  `crates/huabridge-session/src/areas/files.rs`.
 - `fetch_areas_with_timing` is the test seam; `fetch_areas_with_checkpoint` adds the desktop's
   per-area persistence hook and is otherwise the same loop. Production `fetch_areas` is unchanged
   for callers.
@@ -387,7 +387,7 @@ totals.
   provides `latest_activity_timestamp`, `latest_sleep_basic_timestamp`,
   `latest_truesleep_timestamp`, `latest_stress_timestamp`, `workout_numbers_with_*`,
   `oldest_incomplete_trajectory_start`, and `coverage`/`record_coverage` in
-  `crates/huawei-store/src/records.rs`. Coverage is recorded only after the area is persisted and
+  `crates/huabridge-store/src/records.rs`. Coverage is recorded only after the area is persisted and
   only for an `Ok`, untruncated area document; a Files sub-read must have consumed its payload
   (parsed dictionary/entries/trajectory array) — an `error`, capability skip, legacy fallback or
   unsupported stress version does not advance it.

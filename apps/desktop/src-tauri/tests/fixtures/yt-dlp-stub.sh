@@ -6,7 +6,7 @@
 # be exercised. The app never invokes this script; it is only copied or pointed at by tests.
 #
 # Usage from a test:
-#   HUAWEI_FIT_YT_DLP_OVERRIDE="$PWD/tests/fixtures/yt-dlp-stub.sh" cargo test ...
+#   HUABRIDGE_YT_DLP_OVERRIDE="$PWD/tests/fixtures/yt-dlp-stub.sh" cargo test ...
 # (the override is a Y1 implementation detail; the contract only fixes the fixture's behaviour).
 #
 # Behaviour switches, all offline:

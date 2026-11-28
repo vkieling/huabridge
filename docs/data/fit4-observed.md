@@ -54,7 +54,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    `RawTypes` and `normalizeType`). The real nights are the TruSleep dictionary entries in `files`,
    all from June, which is what Huawei Health shows as the last tracked sleep. The JSON keeps every
    period with its raw `typeCode`, but every sleep total, night and "last sleep" uses only 6/7
-   (`huawei_proto::codec::sleep::is_sleep`).
+   (`huabridge_proto::codec::sleep::is_sleep`).
 6. **P2P acks are not data.** The watch answers a dictionary request with `cmd 3` code `0xCF`,
    then sends `cmd 2` data only if it has any. An ack alone is reported as `empty`.
 7. **PDR for an old workout seemed to lack a file id** — **not reproduced after 2026-11-22**: with
@@ -65,8 +65,8 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    the cause was the missing `1a/05` account command.** Without it, live runs on 2026-11-22/23 cut
    every connection 25.25–26.1 s after it opened, reads and uploads alike, whatever the request
    rate: `fetch` runs with 400 ms spacing simply fit fewer commands
-   (`huawei_session::connect::LIVE_REQUEST_SPACING`), and an upload that idled 10 s before its first
-   chunk (`HUAWEI_FIT_UPLOAD_STALL_MS`, still inside one connection) still cut at 25.25 s — after
+   (`huabridge_session::connect::LIVE_REQUEST_SPACING`), and an upload that idled 10 s before its first
+   chunk (`HUABRIDGE_UPLOAD_STALL_MS`, still inside one connection) still cut at 25.25 s — after
    284,240 bytes and 304 chunks instead of 471,240 and 504. The identical upload byte counts seen on
    three runs (`63` `28/05` requests = `504` `28/06` sub-packets = 471,240 bytes, at 26.0 s, 25.3 s
    and 25.27 s) were the deterministic 9 → 18 KB/s rate ramp, not a count ceiling.
@@ -136,7 +136,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 12. **A DataSync event `37/02` follows the declaration.** The 110-byte `37/02` push arrived in the
     same burst as the phone-info request and is not a reply to anything. Gadgetbridge only routes it
     to `HuaweiDataSyncManager.handleEventCommandResponse`; it needs no answer. With the experiment
-    on, a main-device session skips it (`huawei_session::channel`, `is_ignorable`); the default
+    on, a main-device session skips it (`huabridge_session::channel`, `is_ignorable`); the default
     session is unchanged.
 
 13. **The watch sends the same 214-byte `37/01` three times and then cuts the session
@@ -161,8 +161,8 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment").
 
     The body was never captured (the trace showed only the envelope tags), so the host now decodes
-    it with `huawei_proto::codec::device::parse_datasync_config`
-    (`docs/data/other.md`, "DataSync config — `37`"). With `HUAWEI_FIT_TRACE=1` each copy logs one
+    it with `huabridge_proto::codec::device::parse_datasync_config`
+    (`docs/data/other.md`, "DataSync config — `37`"). With `HUABRIDGE_TRACE=1` each copy logs one
     line per item:
 
     `datasync config src=<package> dst=<package> config_id=<n> action=<n> data_len=<n> copy=<n>`

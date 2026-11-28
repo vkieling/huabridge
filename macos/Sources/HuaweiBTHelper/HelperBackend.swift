@@ -14,7 +14,7 @@ enum HelperBackendClose: Equatable {
 /// Optional timing of the write that just completed.
 ///
 /// Durations and counts only: the helper turns them into the additive `timing` object on a
-/// successful `write` result when `HUAWEI_FIT_UPLOAD_TIMING=1` is set. It never carries payload
+/// successful `write` result when `HUABRIDGE_UPLOAD_TIMING=1` is set. It never carries payload
 /// bytes, names or addresses.
 struct HelperWriteStatistics: Equatable {
     /// First fragment submission to the last fragment completion, in seconds.

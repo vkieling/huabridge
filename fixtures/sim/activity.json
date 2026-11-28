@@ -396444,7 +396444,7 @@
         "seed": 1592652154
       },
       "name": "activity-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -396465,7 +396465,7 @@
         "service": 7
       },
       "name": "activity-totals",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396486,7 +396486,7 @@
         "service": 7
       },
       "name": "activity-record-count",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396507,7 +396507,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396528,7 +396528,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396549,7 +396549,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396570,7 +396570,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396591,7 +396591,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396612,7 +396612,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396633,7 +396633,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396654,7 +396654,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396675,7 +396675,7 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -396696,10 +396696,10 @@
         "service": 7
       },
       "name": "activity-step-records",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.activity"
 }

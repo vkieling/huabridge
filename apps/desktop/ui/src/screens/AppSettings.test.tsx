@@ -26,7 +26,7 @@ const ACCOUNT: AccountStatus = {
 const DEMO: DemoStatus = {
   enabled: true,
   label: "Simulator · demo data",
-  directory: "/tmp/huawei-desktop-demo-example",
+  directory: "/tmp/huabridge-desktop-demo-example",
 };
 const STARTUP: StartupStatus = {
   knownWatch: true,
@@ -97,7 +97,7 @@ describe("App settings data source", () => {
     const { markup } = render(DEMO);
 
     expect(markup).toContain("Simulator · demo data");
-    expect(markup).toContain("/tmp/huawei-desktop-demo-example");
+    expect(markup).toContain("/tmp/huabridge-desktop-demo-example");
     expect(markup).toContain('aria-checked="true"');
   });
 
@@ -158,7 +158,7 @@ describe("App settings Huawei account", () => {
       pairingsAffected: 0,
     });
 
-    expect(markup).toContain("From HUAWEI_USER_ID in the environment · •••••••••9876");
+    expect(markup).toContain("From HUABRIDGE_USER_ID in the environment · •••••••••9876");
     expect(markup).toContain("Environment");
     expect(markup).not.toContain("Remove app value");
   });

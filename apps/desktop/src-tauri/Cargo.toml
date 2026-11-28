@@ -1,5 +1,5 @@
 [package]
-name = "huawei-desktop"
+name = "huabridge-desktop"
 description = "Tauri desktop shell for Huawei watches"
 version.workspace = true
 edition.workspace = true
@@ -11,13 +11,14 @@ publish = false
 workspace = true
 
 [lib]
-name = "huawei_desktop_lib"
+name = "huabridge_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build.workspace = true
 
 [dependencies]
+huabridge-config.workspace = true
 tauri.workspace = true
 specta.workspace = true
 tauri-specta.workspace = true
@@ -30,12 +31,12 @@ serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 reqwest.workspace = true
-huawei-proto.workspace = true
-huawei-devices.workspace = true
-huawei-transport.workspace = true
-huawei-session.workspace = true
-huawei-store.workspace = true
-huawei-sim.workspace = true
+huabridge-proto.workspace = true
+huabridge-devices.workspace = true
+huabridge-transport.workspace = true
+huabridge-session.workspace = true
+huabridge-store.workspace = true
+huabridge-sim.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
