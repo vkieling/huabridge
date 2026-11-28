@@ -1,4 +1,6 @@
-# HuaweiFitCLI
+# HuaBridge
+
+HuaBridge — an unofficial desktop and CLI companion for Huawei watches.
 
 Cross-platform desktop and command-line access to Huawei watches. The protocol is implemented
 in Rust (`crates/`, `apps/`); `macos/` holds the macOS Bluetooth Classic helper. The Watch Fit 4
@@ -12,14 +14,15 @@ are recoverable from git history (`git show e8412f6^:macos/...`).
 
 | Path | Contents |
 |---|---|
-| `crates/huawei-proto` | sans-IO protocol: CRC, TLV, frames, command policy, trace, crypto, auth, codecs, parsers |
-| `crates/huawei-devices` | model registry (transport, auth hint, quirks) |
-| `crates/huawei-transport` | `Transport`/`Discovery` traits, memory/mock links, macOS Swift-helper client |
-| `crates/huawei-session` | async connect → auth → capabilities → readers, credential lifecycle |
-| `crates/huawei-store` | SQLite store, Swift-compatible credential file, JSON export |
-| `crates/huawei-sim` | virtual Fit 4 for offline development |
+| `crates/huabridge-config` | environment-name compatibility and the one-time config/data migration |
+| `crates/huabridge-proto` | sans-IO protocol: CRC, TLV, frames, command policy, trace, crypto, auth, codecs, parsers |
+| `crates/huabridge-devices` | model registry (transport, auth hint, quirks) |
+| `crates/huabridge-transport` | `Transport`/`Discovery` traits, memory/mock links, macOS Swift-helper client |
+| `crates/huabridge-session` | async connect → auth → capabilities → readers, credential lifecycle |
+| `crates/huabridge-store` | SQLite store, Swift-compatible credential file, JSON export |
+| `crates/huabridge-sim` | virtual Fit 4 for offline development |
 | `crates/test-fixtures` | loader for `fixtures/*.json` |
-| `apps/cli` | `huawei-fit` |
+| `apps/cli` | `huabridge-fit` |
 | `apps/desktop` | Tauri 2 shell and React UI |
 | `macos/` | macOS Bluetooth helper: `HuaweiWatchMacBT` byte transport and the `HuaweiBTHelper` NDJSON process |
 | `docs/` | protocol, data, architecture and porting documentation |
@@ -34,11 +37,25 @@ Rust comes from Homebrew's rustup, which is not on the default PATH:
 ```sh
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 cargo test --workspace
-cargo build -p huawei-desktop
+cargo build -p huabridge-desktop
 ```
 
 `scripts/check.sh` runs every offline gate: `cargo fmt --check`, clippy with `-D warnings`, all
 Rust tests, `swift test` in `macos/`, and the UI install/build/lint. It never connects to a watch.
+
+## Migrating from the pre-HuaBridge name
+
+The project used to be called `HuaweiFitCLI`; the rename is automatic and non-destructive.
+
+- `~/.config/huawei-fit` is **copied** to `~/.config/huabridge` the first time a front end reads
+  its configuration (`credentials.json`, `account.json`, `startup.json`, `providers/*`).
+- The desktop data tree (`~/Library/Application Support/huawei-fit` on macOS,
+  `~/.local/share/huawei-fit` on Linux: `store.sqlite3`, raw files, cache, downloads and the music
+  library) is copied to `huabridge` the first time the store opens.
+- The old directories stay in place; nothing is moved or deleted, so an older build still works.
+  A new directory is never overwritten. Delete the old tree yourself once you no longer need it.
+- The `HUABRIDGE_*` environment variables replace the old `HUAWEI_*` / `HUAWEI_FIT_*` names. The
+  new name wins when both are set; the old name still works and logs one deprecation line.
 
 The Swift Bluetooth helper builds and tests on its own:
 
@@ -68,9 +85,9 @@ the release binary; `scripts/build-cli-app.sh` bundles it next to the Rust CLI.
   does not open the Huawei RFCOMM data channel or send application protocol bytes.
 - `--capture` writes raw response bytes to a new file only; it refuses to overwrite. Treat the
   capture as private protocol data.
-- The Huawei user ID is read from `HUAWEI_USER_ID`: the environment first, otherwise the nearest
+- The Huawei user ID is read from `HUABRIDGE_USER_ID`: the environment first, otherwise the nearest
   `.env` from the current directory upward, and finally the desktop app's
-  `~/.config/huawei-fit/account.json`. The desktop app prefers that file, then the environment,
+  `~/.config/huabridge/account.json`. The desktop app prefers that file, then the environment,
   then `.env`, so a Finder launch works and App settings wins. `.env` is git-ignored;
   `account status` shows only a masked ID.
 - `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, retries once
@@ -81,13 +98,13 @@ the release binary; `scripts/build-cli-app.sh` bundles it next to the Rust CLI.
 
 ## Commands
 
-`apps/cli` is the Rust `huawei-fit`, with the retired Swift CLI's commands, options, output shapes
+`apps/cli` is the Rust `huabridge-fit`, with the retired Swift CLI's commands, options, output shapes
 and safety prompts plus an offline `--sim` switch. Build the macOS app wrapper (Rust CLI + Swift
 Bluetooth helper, ad-hoc signed, with the Bluetooth usage description) with:
 
 ```sh
 scripts/build-cli-app.sh
-target/HuaweiFit.app/Contents/MacOS/huawei-fit doctor
+target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
 ```
 
 The same binary runs straight from Cargo. The read commands never write to the watch; `pair`,
@@ -96,28 +113,28 @@ explicit user command (`watchfaces delete` additionally requires `--confirm`). L
 run from the app wrapper because the bundle carries the Bluetooth usage description macOS requires:
 
 ```sh
-cargo run -p huawei-fit -- doctor
-cargo run -p huawei-fit -- account status
-cargo run -p huawei-fit -- devices
-cargo run -p huawei-fit -- scan --timeout 15
-cargo run -p huawei-fit -- services --device AA:BB:CC:DD:EE:FF
-cargo run -p huawei-fit -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
-cargo run -p huawei-fit -- diagnose --device AA:BB:CC:DD:EE:FF
-cargo run -p huawei-fit -- pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confirm-same-account-pair
-cargo run -p huawei-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
-cargo run -p huawei-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
-cargo run -p huawei-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
-cargo run -p huawei-fit -- watchfaces activate <file-name-or-display-name> --device AA:BB:CC:DD:EE:FF
-cargo run -p huawei-fit -- watchfaces delete <file-name-or-display-name> --confirm --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-fit -- doctor
+cargo run -p huabridge-fit -- account status
+cargo run -p huabridge-fit -- devices
+cargo run -p huabridge-fit -- scan --timeout 15
+cargo run -p huabridge-fit -- services --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-fit -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
+cargo run -p huabridge-fit -- diagnose --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-fit -- pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confirm-same-account-pair
+cargo run -p huabridge-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+cargo run -p huabridge-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+cargo run -p huabridge-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+cargo run -p huabridge-fit -- watchfaces activate <file-name-or-display-name> --device AA:BB:CC:DD:EE:FF
+cargo run -p huabridge-fit -- watchfaces delete <file-name-or-display-name> --confirm --device AA:BB:CC:DD:EE:FF
 ```
 
 `--sim <scenario>` replaces the watch with the in-process simulator (`docs/sim.md`), so the whole
 CLI can be exercised without Bluetooth:
 
 ```sh
-cargo run -p huawei-fit -- pair --sim first-bind --confirm-same-account-pair
-cargo run -p huawei-fit -- fetch all --sim default --json
-cargo run -p huawei-fit -- fetch files --sim default --sim-files samples/<run>
+cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
+cargo run -p huabridge-fit -- fetch all --sim default --json
+cargo run -p huabridge-fit -- fetch files --sim default --sim-files samples/<run>
 ```
 
 Scenarios: `default`, `first-bind`, `resume-bind`, `forgotten-step1`, `bad-proof`, `phone-busy`,
@@ -127,14 +144,14 @@ variant that reuses the Fit 4 protocol under that model's identity. The default 
 `--sim-files` replays one run's `raw/` files. Every
 simulated connection starts a fresh virtual watch, so `pair --sim first-bind` exercises the bind path
 but the token it issues belongs to that instance; to exercise `fetch --sim` across runs point
-`HUAWEI_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
+`HUABRIDGE_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
 simulator's documented `authToken`).
 
 `credentials status` prints the credential-file path and slot names. The file store is the only
 credential source; the Swift-only Keychain import (`credentials migrate`) was removed with the
 Swift CLI.
 
-Set `HUAWEI_FIT_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
+Set `HUABRIDGE_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
 only). `fetch` authenticates with the stored credential, never binds, and submits the account
 (`1a/05`) on every connection as Gadgetbridge does; each area gets its own connection and a short
 pause. Its exit status is non-zero when
@@ -148,7 +165,7 @@ each step with the bytes sent and the KB/s rate. Without `--confirm-upload` it r
 `--sim` the file goes to the simulator instead of a watch:
 
 ```sh
-cargo run -p huawei-fit -- music upload track.mp3 --title "Track" --artist "Artist" \
+cargo run -p huabridge-fit -- music upload track.mp3 --title "Track" --artist "Artist" \
   --confirm-upload --device AA:BB:CC:DD:EE:FF
 ```
 
@@ -160,7 +177,7 @@ live runbook are in [`docs/data/watchfaces.md`](docs/data/watchfaces.md).
 
 ## Models and support
 
-`crates/huawei-devices` resolves a watch by its advertised Bluetooth name. The Watch Fit 4
+`crates/huabridge-devices` resolves a watch by its advertised Bluetooth name. The Watch Fit 4
 (`watch-fit-4`) is `verified`: it has real-watch traces and every write is allowed. The four
 HarmonyOS Watch Fit models below are `experimental`: they use the Fit 4's quirks with
 `quirksSource = inherited from watch-fit-4`, keep the transaction envelope and negotiate auth at

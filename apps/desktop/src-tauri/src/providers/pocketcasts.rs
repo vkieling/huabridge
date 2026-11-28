@@ -27,7 +27,7 @@
 //! file.
 //!
 //! Privacy: neither a token, an e-mail, a password nor a publisher URL is logged or included in an
-//! error string. The opt-in `HUAWEI_FIT_TRACE=1` line names only the endpoint path, the HTTP status,
+//! error string. The opt-in `HUABRIDGE_TRACE=1` line names only the endpoint path, the HTTP status,
 //! the top-level JSON key names and counts. Playlist titles and ids stay out of the trace.
 
 use std::collections::HashMap;
@@ -48,7 +48,7 @@ pub const PODCAST_API_BASE: &str = "https://podcast-api.pocketcasts.com";
 /// Pocket Casts provider use. `280` is their standard thumbnail size; a list row shows it at 40 px.
 pub const ARTWORK_BASE: &str = "https://static.pocketcasts.com/discover/images/280";
 
-const USER_AGENT: &str = "HuaweiFitCLI/0.1 (unofficial Pocket Casts client)";
+const USER_AGENT: &str = "HuaBridge/0.1 (unofficial Pocket Casts client)";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest provider response body read into memory.
 ///
@@ -67,7 +67,7 @@ pub const SYNC_API_VERSION: &str = "2";
 /// Android sends its build model (for example `Pixel 9`). The service uses it only for diagnostics,
 /// so a stable desktop label is enough; this value needs live confirmation together with
 /// [`SYNC_API_VERSION`].
-pub const SYNC_API_MODEL: &str = "huawei-fit-desktop";
+pub const SYNC_API_MODEL: &str = "huabridge-desktop";
 
 /// A Pocket Casts request failed. Messages never contain credentials, tokens or response bodies.
 #[derive(Debug, thiserror::Error)]
@@ -462,7 +462,7 @@ impl PocketCastsClient {
             playlists = parse_playlists_protobuf(&bytes)?;
             if trace_enabled() {
                 tracing::debug!(
-                    target: "huawei_desktop_lib::providers",
+                    target: "huabridge_desktop_lib::providers",
                     endpoint = "/user/playlist/list",
                     status = 200_u16,
                     playlists = playlists.len(),
@@ -1508,14 +1508,14 @@ mod pb {
 }
 
 fn trace_enabled() -> bool {
-    huawei_proto::trace::enabled()
+    huabridge_proto::trace::enabled()
 }
 
 /// Logs a request outcome: endpoint, status and top-level key names only.
 fn trace_network(endpoint: &str, status: u16) {
     if trace_enabled() {
         tracing::debug!(
-            target: "huawei_desktop_lib::providers",
+            target: "huabridge_desktop_lib::providers",
             endpoint,
             status,
             "provider request"
@@ -1533,7 +1533,7 @@ fn trace_response(endpoint: &str, status: u16, value: &Value) {
         .map(|object| object.keys().map(String::as_str).collect())
         .unwrap_or_default();
     tracing::debug!(
-        target: "huawei_desktop_lib::providers",
+        target: "huabridge_desktop_lib::providers",
         endpoint,
         status,
         ?keys,

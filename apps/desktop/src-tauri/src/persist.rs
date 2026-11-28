@@ -1,7 +1,7 @@
 //! Turns the session's `fetch` report into store rows and one raw area document per area.
 //!
-//! `huawei_session::fetch` serialises each area with the CLI's camelCase keys, so this module
-//! reads those documents back into the few shapes `huawei-store` upserts:
+//! `huabridge_session::fetch` serialises each area with the CLI's camelCase keys, so this module
+//! reads those documents back into the few shapes `huabridge-store` upserts:
 //!
 //! - activity: daily totals and per-minute samples (`activity_minutes`);
 //! - sleep: `07/0D` records and periods (`sleep_periods`);
@@ -19,21 +19,21 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use huawei_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
-use huawei_proto::codec::p2p::{RecordOutput, ValueOutput};
-use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
-use huawei_proto::codec::workout::{
+use huabridge_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
+use huabridge_proto::codec::p2p::{RecordOutput, ValueOutput};
+use huabridge_proto::codec::sleep::{SleepPeriod, SleepRecord};
+use huabridge_proto::codec::workout::{
     PaceBlock, SamplePage, Section, Spo2Block, WorkoutSample, WorkoutSummary,
 };
-use huawei_proto::parsers::gps::GpsTrack;
-use huawei_proto::parsers::pdr::PdrTrack;
-use huawei_proto::policy::Area;
-use huawei_session::fetch::{AreaOutcome, FetchReport};
-use huawei_store::records::{
+use huabridge_proto::parsers::gps::GpsTrack;
+use huabridge_proto::parsers::pdr::PdrTrack;
+use huabridge_proto::policy::Area;
+use huabridge_session::fetch::{AreaOutcome, FetchReport};
+use huabridge_store::records::{
     DeviceRecord, DurableBatch, DurableImportMarker, DurableImportSummary, DurableWorkoutDetail,
     StressInterval, SyncOutcome, TruSleepNight, TruSleepStage,
 };
-use huawei_store::schema::Database;
+use huabridge_store::schema::Database;
 
 use crate::cache::AreaCache;
 use crate::error::{CommandError, CommandResult};
@@ -321,7 +321,7 @@ pub fn persist_area(
     captured_at: i64,
     area: Area,
     outcome: &AreaOutcome<Value>,
-    raw_files: &[huawei_session::areas::files::RawFile],
+    raw_files: &[huabridge_session::areas::files::RawFile],
 ) -> CommandResult<Persisted> {
     let mut persisted = Persisted::default();
     if let AreaOutcome::Ok(value) = outcome {
@@ -382,7 +382,7 @@ pub fn persist_area(
 fn store_raw_file(
     database: &Database,
     device_address: &str,
-    file: &huawei_session::areas::files::RawFile,
+    file: &huabridge_session::areas::files::RawFile,
     captured_at: i64,
 ) -> CommandResult<()> {
     database.store_raw_file(
@@ -1072,7 +1072,7 @@ mod tests {
             }]
         });
         let outcome = AreaOutcome::Ok(activity);
-        let raw = huawei_session::areas::files::RawFile {
+        let raw = huabridge_session::areas::files::RawFile {
             name: "1_gps.bin".to_owned(),
             data: vec![1, 2, 3],
         };
@@ -1110,7 +1110,7 @@ mod tests {
         assert_eq!(stored, 1, "the repeated file is one raw row");
 
         // The final bulk write skips the checkpointed area and its raw file.
-        let window = huawei_session::fetch::FetchWindow::new(
+        let window = huabridge_session::fetch::FetchWindow::new(
             chrono::Utc::now() - chrono::Duration::days(7),
             chrono::Utc::now(),
             2_000,
@@ -1220,7 +1220,7 @@ mod tests {
         cache.write("music", &previous).expect("previous snapshot");
         let reported_time = cache.modified("music");
 
-        let window = huawei_session::fetch::FetchWindow::new(
+        let window = huabridge_session::fetch::FetchWindow::new(
             chrono::Utc::now() - chrono::Duration::days(7),
             chrono::Utc::now(),
             2_000,

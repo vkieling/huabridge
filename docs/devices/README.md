@@ -1,9 +1,9 @@
 # Device registry
 
-`crates/huawei-devices/src/registry.rs` is a table of every Huawei and Honor watch and band that
+`crates/huabridge-devices/src/registry.rs` is a table of every Huawei and Honor watch and band that
 Gadgetbridge has a coordinator for, so the app can recognise a device by its Bluetooth name and
 know its transport and likely authentication mode. The code keeps this table and
-`crates/huawei-devices/tests/registry.rs` keeps it honest (one test fails if this page and the
+`crates/huabridge-devices/tests/registry.rs` keeps it honest (one test fails if this page and the
 table disagree).
 
 Sources: the coordinator files under
@@ -15,7 +15,7 @@ disagree, the traces win for the Fit 4; Gadgetbridge is the spec for every other
 
 ## Support tiers and the HarmonyOS Watch Fit family
 
-Every row has one of three [`Support`](../../crates/huawei-devices/src/profile.rs) tiers:
+Every row has one of three [`Support`](../../crates/huabridge-devices/src/profile.rs) tiers:
 
 | Tier | Meaning | Watch writes |
 |---|---|---|

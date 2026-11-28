@@ -11,7 +11,7 @@
         "seed": 1592652154
       },
       "name": "alarms-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -32,7 +32,7 @@
         "service": 8
       },
       "name": "event-alarms",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -53,10 +53,10 @@
         "service": 8
       },
       "name": "smart-alarm",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.alarms"
 }

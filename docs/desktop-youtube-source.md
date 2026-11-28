@@ -48,7 +48,7 @@ Out of scope, deliberately:
 2. **One-time notice.** The first time the panel opens it shows the notice in
    [ToS notice text](#tos-notice-text) and an accept button. The backend refuses every playlist
    read and download until the flag is stored, so the UI gate is not the only check. The flag lives
-   in `~/.config/huawei-fit/providers/youtube.json` (mode 0600, directory 0700) as
+   in `~/.config/huabridge/providers/youtube.json` (mode 0600, directory 0700) as
    `{"consent":true}`. No account or cookie is written.
 3. **Tools.** The panel asks `youtube_tool_status`. When both tools are ready they collapse into one
    line (`yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready`) with a disclosure for the paths; a missing tool
@@ -282,7 +282,7 @@ result repeats the outcome per id, so a panel that missed an event still learns 
 What lane Y1 actually does, where the prose above leaves a choice. These are the places a later
 lane or a reviewer should look first.
 
-- **Test seams.** `HUAWEI_FIT_YT_DLP_OVERRIDE` and `HUAWEI_FIT_FFMPEG_OVERRIDE` name one
+- **Test seams.** `HUABRIDGE_YT_DLP_OVERRIDE` and `HUABRIDGE_FFMPEG_OVERRIDE` name one
   executable each (test-only, empty means unset). A set override is exclusive: the Homebrew
   prefixes and `PATH` are not searched, so a test can also ask for the missing-tool state. The
   app's unit tests call `tools::detect_with` with explicit candidates instead of changing the
@@ -435,7 +435,7 @@ The same four limits every source follows (`desktop-music-sources.md`, "Watch li
 ## Commands and types
 
 All eight commands are registered in `specta_builder` and exported to
-`apps/desktop/ui/src/bindings.ts` by `cargo run -p huawei-desktop --example export-bindings`.
+`apps/desktop/ui/src/bindings.ts` by `cargo run -p huabridge-desktop --example export-bindings`.
 The DTOs live in `providers/youtube/types.rs`.
 
 | Command | Arguments | Returns | Notes |
@@ -491,7 +491,7 @@ against YouTube's terms. Only download what you have the right to.*
   the library shows them. They are sent nowhere except to the watch as its ordinary music metadata.
 - Neither the playlist URL nor the video URL is stored, logged or traced. The trace gets counts,
   byte totals, durations and exit statuses only.
-- `HUAWEI_FIT_TRACE=1` lines for this source look like
+- `HUABRIDGE_TRACE=1` lines for this source look like
   `music youtube playlist read: 3 items, 1 unavailable, 412 ms` and
   `music youtube download: 2 ok, 1 failed, 5120000 bytes, 93000 ms` — no id, title or path.
 - The notice file contains only `{"consent":true}`. There is no cookie jar, no OAuth token and no
@@ -503,7 +503,7 @@ against YouTube's terms. Only download what you have the right to.*
 
 ## Demo mode
 
-Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts `yt-dlp`:
+Demo mode (`HUABRIDGE_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts `yt-dlp`:
 
 - `providers/youtube/demo.rs` answers with both tools "found", the notice accepted, a three-item
   playlist (`demoTrack01`–`demoTrack03`) and a two-track library of the shared one-second silence

@@ -249,7 +249,7 @@ describe("tauriSource", () => {
     mocks.invoke.mockResolvedValue({
       enabled: true,
       label: "Simulator · demo data",
-      directory: "/tmp/huawei-desktop-demo-example",
+      directory: "/tmp/huabridge-desktop-demo-example",
     });
     const status = await tauriSource.setDemoMode(true);
     expect(status.enabled).toBe(true);

@@ -2,15 +2,15 @@
 //!
 //! Every test gets its own temp HOME and credential file and runs with `current_dir` inside it,
 //! so the account resolver never walks up into the repository's `.env` and the credential file
-//! never touches `~/.config/huawei-fit`. The credential is seeded through the real
+//! never touches `~/.config/huabridge`. The credential is seeded through the real
 //! `FileCredentialStore`, exactly as `pair` writes it.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use huawei_session::{CredentialSlot, CredentialStore};
-use huawei_store::credential_file::{
+use huabridge_session::{CredentialSlot, CredentialStore};
+use huabridge_store::credential_file::{
     AuthCredentialRecord, FileCredentialStore, StoredAuthenticationMode, account_fingerprint,
 };
 
@@ -18,7 +18,7 @@ use huawei_store::credential_file::{
 pub const ACCOUNT: &str = "12345678901234567890";
 /// The virtual watch's address (`docs/sim.md`).
 pub const ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
-/// The simulator's verified `authToken` (32 bytes of `0x5a`, `huawei_sim::engine`).
+/// The simulator's verified `authToken` (32 bytes of `0x5a`, `huabridge_sim::engine`).
 pub const STORED_TOKEN: [u8; 32] = [0x5a; 32];
 
 /// A unique temporary directory, removed on drop.
@@ -31,8 +31,10 @@ impl TempHome {
     pub fn new(name: &str) -> Self {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("huawei-fit-cli-{}-{id}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "huabridge-fit-cli-{}-{id}-{name}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("temp home");
         Self { path }
@@ -43,7 +45,7 @@ impl TempHome {
         &self.path
     }
 
-    /// `HUAWEI_CREDENTIALS_FILE` for this test.
+    /// `HUABRIDGE_CREDENTIALS_FILE` for this test.
     pub fn credentials_path(&self) -> PathBuf {
         self.path.join("credentials.json")
     }
@@ -121,13 +123,14 @@ pub fn seed_credential_token_at(path: &Path, token: &[u8]) {
 
 /// A CLI command with this test's environment.
 pub fn command(home: &TempHome) -> assert_cmd::Command {
-    let mut command = assert_cmd::Command::cargo_bin("huawei-fit").expect("the CLI binary builds");
+    let mut command =
+        assert_cmd::Command::cargo_bin("huabridge-fit").expect("the CLI binary builds");
     command
         .current_dir(home.path())
         .env("HOME", home.path())
-        .env("HUAWEI_CREDENTIALS_FILE", home.credentials_path())
-        .env("HUAWEI_USER_ID", ACCOUNT)
-        .env_remove("HUAWEI_FIT_TRACE");
+        .env("HUABRIDGE_CREDENTIALS_FILE", home.credentials_path())
+        .env("HUABRIDGE_USER_ID", ACCOUNT)
+        .env_remove("HUABRIDGE_TRACE");
     command
 }
 

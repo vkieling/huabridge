@@ -1,4 +1,4 @@
-//! Sync orchestration: `huawei_session::fetch` → `huawei-store` → the UI's refetch.
+//! Sync orchestration: `huabridge_session::fetch` → `huabridge-store` → the UI's refetch.
 //!
 //! One run opens a fresh authenticated connection per area (`WatchOpener`), forwards the fetch
 //! progress to the sync dialog and the trace ring, persists every successful area document, and
@@ -13,16 +13,16 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
-use huawei_proto::policy::Area;
-use huawei_session::areas::files::RawFile;
-use huawei_session::fetch::{
+use huabridge_proto::policy::Area;
+use huabridge_session::areas::files::RawFile;
+use huabridge_session::fetch::{
     AreaCheckpoint, AreaOutcome, AreaStatus, FetchEvent, FetchOptions, FetchProgressSink,
     FetchReport, FetchWindow, SYNC_TIMING_TARGET, SyncTiming, fetch_areas_with_checkpoint,
     sync_timing_enabled,
 };
-use huawei_store::records::SyncOutcome;
-use huawei_store::schema::Database;
-use huawei_transport::Discovery as _;
+use huabridge_store::records::SyncOutcome;
+use huabridge_store::schema::Database;
+use huabridge_transport::Discovery as _;
 
 use crate::dto::{
     AreaProgress, AreaState, CANCELLED_AREA_SKIP, CANCELLED_READING_AREA, ConnectionPhase,
@@ -99,7 +99,7 @@ pub async fn start_sync(
     let demo = state.is_demo();
     let (current_address, _) = state.current_device();
     let address = if demo {
-        huawei_sim::transport::SIM_ADDRESS.to_owned()
+        huabridge_sim::transport::SIM_ADDRESS.to_owned()
     } else if request.device_id.is_empty() {
         current_address
     } else {
@@ -177,7 +177,7 @@ pub async fn start_sync(
     {
         // Keep the record's name in step with what the shell shows, and record a first sighting. A
         // registry label or the neutral fallback is not a learned name and is never stored.
-        let mut record = huawei_store::records::DeviceRecord::new(address.clone());
+        let mut record = huabridge_store::records::DeviceRecord::new(address.clone());
         record.name = Some(device_name.clone());
         record.last_seen = Some(Utc::now().timestamp());
         let guard = database
@@ -627,7 +627,7 @@ pub async fn seed_demo(
         state,
         observer,
         SyncRequest {
-            device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
             areas,
             since_days: 30,
             full_resync: false,
@@ -643,7 +643,7 @@ pub fn demo_store_is_empty(state: &AppState) -> bool {
     state
         .with_database(|database| {
             Ok(database
-                .device(huawei_sim::transport::SIM_ADDRESS)?
+                .device(huabridge_sim::transport::SIM_ADDRESS)?
                 .is_none())
         })
         .unwrap_or(true)
@@ -656,7 +656,7 @@ pub fn demo_store_is_empty(state: &AppState) -> bool {
 /// the stored name, then the recognized model label, then a neutral `Huawei watch` — never the
 /// address.
 async fn paired_device_name(address: &str) -> Option<String> {
-    let helper = huawei_transport::swift_helper::process::SwiftHelper::spawn_resolved()
+    let helper = huabridge_transport::swift_helper::process::SwiftHelper::spawn_resolved()
         .await
         .ok()?;
     let devices = helper.discovery().paired_devices().await.ok()?;
@@ -1159,7 +1159,7 @@ fn document_records(value: &serde_json::Value) -> i64 {
 ///
 /// `store` is the report write (area documents, rows and raw files);
 /// `rows` is the per-area `sync_runs` loop; `fetch_ms` is the monotonic span around the
-/// `fetch_areas` call. It is emitted only when `HUAWEI_FIT_SYNC_TIMING=1`.
+/// `fetch_areas` call. It is emitted only when `HUABRIDGE_SYNC_TIMING=1`.
 fn persist_timing_line(
     ok: bool,
     records: i64,
@@ -1265,8 +1265,12 @@ impl TraceEmitter {
     }
 
     /// Publishes one connect-stage line.
-    pub(crate) fn connect_trace(&self, area: &str, event: &huawei_session::connect::ProgressEvent) {
-        use huawei_session::connect::ProgressEvent;
+    pub(crate) fn connect_trace(
+        &self,
+        area: &str,
+        event: &huabridge_session::connect::ProgressEvent,
+    ) {
+        use huabridge_session::connect::ProgressEvent;
         let label = match event {
             ProgressEvent::Started(stage) => Some(format!("{} started", stage.as_str())),
             ProgressEvent::Finished(stage) => Some(format!("{} finished", stage.as_str())),
@@ -1802,7 +1806,7 @@ mod tests {
             Arc::clone(&state),
             observer,
             SyncRequest {
-                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec!["activity".to_owned()],
                 since_days: 7,
                 full_resync: false,
@@ -1832,7 +1836,7 @@ mod tests {
             Arc::clone(&state),
             observer,
             SyncRequest {
-                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec!["activity".to_owned()],
                 since_days: 7,
                 full_resync: false,
@@ -1864,7 +1868,7 @@ mod tests {
             Arc::clone(&state),
             observer,
             SyncRequest {
-                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec!["not-an-area".to_owned()],
                 since_days: 7,
                 full_resync: false,
@@ -1938,7 +1942,7 @@ mod tests {
         assert!(run.ok);
 
         let cache = state
-            .cache(huawei_sim::transport::SIM_ADDRESS)
+            .cache(huabridge_sim::transport::SIM_ADDRESS)
             .expect("cache");
         let files = cache
             .read("files")
@@ -2041,7 +2045,7 @@ mod tests {
         let observer: Arc<dyn SyncObserver> =
             Arc::new(CancelAfterAreas::new(Arc::clone(&state), 3));
         let request = |areas: Vec<&str>| SyncRequest {
-            device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
             areas: areas.into_iter().map(str::to_owned).collect(),
             since_days: 7,
             full_resync: false,
@@ -2137,7 +2141,7 @@ mod tests {
             ] {
                 assert!(
                     guard
-                        .coverage(huawei_sim::transport::SIM_ADDRESS, source)
+                        .coverage(huabridge_sim::transport::SIM_ADDRESS, source)
                         .expect("coverage")
                         .is_some(),
                     "the first sync must record {source} coverage"
@@ -2147,7 +2151,7 @@ mod tests {
             // entries are consumed, so it must not claim stress coverage.
             assert!(
                 guard
-                    .coverage(huawei_sim::transport::SIM_ADDRESS, SOURCE_STRESS)
+                    .coverage(huabridge_sim::transport::SIM_ADDRESS, SOURCE_STRESS)
                     .expect("coverage")
                     .is_none(),
                 "an unsupported stress version is not durable coverage"
@@ -2171,7 +2175,7 @@ mod tests {
             Arc::clone(&state),
             Arc::new(Recorder::new()),
             SyncRequest {
-                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: ["activity", "sleep", "workouts", "files"]
                     .into_iter()
                     .map(str::to_owned)
@@ -2221,7 +2225,7 @@ mod tests {
             Arc::clone(&state),
             Arc::new(Recorder::new()),
             SyncRequest {
-                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec![
                     "activity".to_owned(),
                     "workouts".to_owned(),
@@ -2247,7 +2251,7 @@ mod tests {
             Arc::clone(&state),
             Arc::new(Recorder::new()),
             SyncRequest {
-                device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 areas: vec![
                     "activity".to_owned(),
                     "workouts".to_owned(),

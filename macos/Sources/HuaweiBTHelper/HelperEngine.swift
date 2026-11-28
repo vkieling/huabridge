@@ -3,7 +3,7 @@ import Foundation
 /// Optional, privacy-safe timings for one successful `write` result.
 ///
 /// Durations are microseconds and counts only. The helper emits this object only when
-/// `HUAWEI_FIT_UPLOAD_TIMING=1`; clients that do not know it ignore the additive field in protocol
+/// `HUABRIDGE_UPLOAD_TIMING=1`; clients that do not know it ignore the additive field in protocol
 /// version 1 (`docs/helper-protocol.md`, "Write acknowledgement").
 struct HelperWriteTiming: Equatable {
     /// Time from the engine accepting the write to its completion.
@@ -26,11 +26,11 @@ struct HelperWriteTiming: Equatable {
 
     /// Literal `1` only, read once when the helper engine starts.
     static var enabled: Bool {
-        ProcessInfo.processInfo.environment["HUAWEI_FIT_UPLOAD_TIMING"] == "1"
+        ProcessInfo.processInfo.environment["HUABRIDGE_UPLOAD_TIMING"] == "1"
     }
 }
 
-/// Request dispatch and connection state for `huawei-bt-helper`.
+/// Request dispatch and connection state for `huabridge-bt-helper`.
 ///
 /// Owns no radio: every Bluetooth action goes through `BluetoothBackend`. The main run loop calls
 /// `handle(line:)` for each stdin line; the backend calls back with data, write completion and

@@ -13,43 +13,43 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use huawei_desktop_lib::demo::DEMO_ACCOUNT;
-use huawei_desktop_lib::dto::{MusicLibrary, MusicUploadResult, SyncRequest, SyncTrigger};
-use huawei_desktop_lib::opener::{OpenerUpload, WatchOpener};
-use huawei_desktop_lib::persist::persist_report;
-use huawei_desktop_lib::providers::store::ProviderStore;
-use huawei_desktop_lib::providers::youtube::library::{LibraryPaths, manifest, upload};
-use huawei_desktop_lib::providers::youtube::{LibraryTrack, Youtube, YoutubeSourceKind};
-use huawei_desktop_lib::queries;
-use huawei_desktop_lib::state::AppState;
-use huawei_desktop_lib::sync::{SyncObserver, start_sync};
-use huawei_devices::DeviceProfile;
-use huawei_proto::policy::{Area, Intent};
-use huawei_session::account::Account;
-use huawei_session::clock::SystemClock;
-use huawei_session::connect::{
+use huabridge_desktop_lib::demo::DEMO_ACCOUNT;
+use huabridge_desktop_lib::dto::{MusicLibrary, MusicUploadResult, SyncRequest, SyncTrigger};
+use huabridge_desktop_lib::opener::{OpenerUpload, WatchOpener};
+use huabridge_desktop_lib::persist::persist_report;
+use huabridge_desktop_lib::providers::store::ProviderStore;
+use huabridge_desktop_lib::providers::youtube::library::{LibraryPaths, manifest, upload};
+use huabridge_desktop_lib::providers::youtube::{LibraryTrack, Youtube, YoutubeSourceKind};
+use huabridge_desktop_lib::queries;
+use huabridge_desktop_lib::state::AppState;
+use huabridge_desktop_lib::sync::{SyncObserver, start_sync};
+use huabridge_devices::DeviceProfile;
+use huabridge_proto::policy::{Area, Intent};
+use huabridge_session::account::Account;
+use huabridge_session::clock::SystemClock;
+use huabridge_session::connect::{
     AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
 };
-use huawei_session::fetch::{
+use huabridge_session::fetch::{
     FetchOptions, FetchWindow, NullFetchProgress, SessionOpener, fetch_areas,
 };
-use huawei_session::music_upload::{
+use huabridge_session::music_upload::{
     MusicUploadMetadata, UploadOptions, UploadSessions as _, upload_music,
 };
-use huawei_sim::Scenario;
-use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
-use huawei_sim::engine::SimConfig;
-use huawei_sim::transport::{SIM_ADDRESS, SimTransport};
-use huawei_store::credential_file::FileCredentialStore;
+use huabridge_sim::Scenario;
+use huabridge_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
+use huabridge_sim::engine::SimConfig;
+use huabridge_sim::transport::{SIM_ADDRESS, SimTransport};
+use huabridge_store::credential_file::FileCredentialStore;
 
 const TRACK_ID: &str = "synthetic01";
 
 struct Quiet;
 
 impl SyncObserver for Quiet {
-    fn sync_progress(&self, _progress: &huawei_desktop_lib::dto::SyncProgress) {}
-    fn connection(&self, _snapshot: &huawei_desktop_lib::dto::ConnectionSnapshot) {}
-    fn trace(&self, _event: &huawei_desktop_lib::dto::TraceEvent) {}
+    fn sync_progress(&self, _progress: &huabridge_desktop_lib::dto::SyncProgress) {}
+    fn connection(&self, _snapshot: &huabridge_desktop_lib::dto::ConnectionSnapshot) {}
+    fn trace(&self, _event: &huabridge_desktop_lib::dto::TraceEvent) {}
 }
 
 /// The service the command builds from the demo workspace's data directory.
@@ -113,8 +113,8 @@ impl SessionOpener for MusicReadOpener {
     }
 }
 
-fn capabilities(library: &MusicLibrary) -> huawei_session::music_upload::UploadCapabilities {
-    huawei_session::music_upload::UploadCapabilities {
+fn capabilities(library: &MusicLibrary) -> huabridge_session::music_upload::UploadCapabilities {
+    huabridge_session::music_upload::UploadCapabilities {
         synced: library.synced,
         formats: library.formats.clone(),
         available_space_mb: library
@@ -173,7 +173,7 @@ async fn a_library_track_uploads_to_the_simulator_and_lists_on_watch() {
     let cache = state.cache(&address).expect("cache");
     let before = queries::music_library(&cache).expect("music snapshot");
     assert!(
-        huawei_session::music_upload::upload_problem(
+        huabridge_session::music_upload::upload_problem(
             &prepared.file_name,
             prepared.size_bytes,
             &capabilities(&before),
@@ -197,7 +197,7 @@ async fn a_library_track_uploads_to_the_simulator_and_lists_on_watch() {
         title: checked.track.title.clone(),
         artist: checked.track.artist.clone(),
     };
-    let mut on_upload = |_event: huawei_session::music_upload::UploadProgress| {};
+    let mut on_upload = |_event: huabridge_session::music_upload::UploadProgress| {};
     let outcome = upload_music(
         &mut sessions,
         &UploadOptions::new(),

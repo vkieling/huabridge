@@ -1,6 +1,6 @@
 import Foundation
 
-/// `huawei-bt-helper`: the NDJSON Bluetooth Classic helper (`docs/helper-protocol.md`).
+/// `huabridge-bt-helper`: the NDJSON Bluetooth Classic helper (`docs/helper-protocol.md`).
 ///
 /// The main thread owns the run loop (IOBluetooth callbacks need it). A background thread reads
 /// stdin lines into a FIFO mailbox and wakes the main run loop through a persistent source; the

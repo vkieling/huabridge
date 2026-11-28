@@ -18,7 +18,7 @@
 //! - **An allow-listed link becomes a canonical page URL.** The pasted string never reaches a
 //!   process; the page request is rebuilt from the validated storefront, kind, slug and id.
 //! - **The network needs the notice.** Every read and download refuses before the stored one-time
-//!   notice (`~/.config/huawei-fit/providers/apple-music.json`, mode 0600).
+//!   notice (`~/.config/huabridge/providers/apple-music.json`, mode 0600).
 //! - **One watch path.** A downloaded row is uploaded through the same library preparation and
 //!   `perform_music_upload` as every other source. This module never opens Bluetooth.
 //! - **Nothing personal reaches the trace.** Counts, durations and statuses only — no title,
@@ -38,7 +38,7 @@ pub use types::{
 };
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use tokio::task::JoinSet;
@@ -496,19 +496,18 @@ impl AppleMusic {
 /// source stays self-contained.
 #[must_use]
 pub fn notice_store() -> ProviderStore {
-    let directory = std::env::var_os(PROVIDERS_DIRECTORY_ENV)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| {
-                    PathBuf::from(home)
-                        .join(".config")
-                        .join("huawei-fit")
-                        .join("providers")
-                })
-        });
+    let directory = huabridge_config::env::var(
+        PROVIDERS_DIRECTORY_ENV,
+        super::store::PROVIDERS_DIRECTORY_ENV_LEGACY,
+    )
+    .map(PathBuf::from)
+    .or_else(|| {
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|home| {
+                huabridge_config::adopt_config_directory(Path::new(&home)).join("providers")
+            })
+    });
     match directory {
         Some(directory) => ProviderStore::new(directory.join(APPLE_MUSIC_FILE)),
         None => ProviderStore::unavailable(),
@@ -778,9 +777,9 @@ fn demo_progress(video_id: &str, size_bytes: u64) -> [YoutubeDownloadProgress; 4
 }
 
 fn trace_page(status: u16, bytes: usize) {
-    if huawei_proto::trace::enabled() {
+    if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huawei_desktop_lib::providers",
+            target: "huabridge_desktop_lib::providers",
             status,
             bytes,
             "music apple music page"
@@ -789,7 +788,7 @@ fn trace_page(status: u16, bytes: usize) {
 }
 
 fn trace_resolve(result: &AppleMusicResolveResult, started: Instant) {
-    if !huawei_proto::trace::enabled() {
+    if !huabridge_proto::trace::enabled() {
         return;
     }
     let low = result
@@ -802,7 +801,7 @@ fn trace_resolve(result: &AppleMusicResolveResult, started: Instant) {
         })
         .count();
     tracing::debug!(
-        target: "huawei_desktop_lib::providers",
+        target: "huabridge_desktop_lib::providers",
         tracks = result.items.len(),
         matched = result.items.len() - result.unmatched_count as usize,
         low,
@@ -813,7 +812,7 @@ fn trace_resolve(result: &AppleMusicResolveResult, started: Instant) {
 }
 
 fn trace_download(items: &[AppleMusicDownloadItem], started: Instant) {
-    if !huawei_proto::trace::enabled() {
+    if !huabridge_proto::trace::enabled() {
         return;
     }
     let ok = items.iter().filter(|item| item.ok).count();
@@ -823,7 +822,7 @@ fn trace_download(items: &[AppleMusicDownloadItem], started: Instant) {
         .map(|track: &LibraryTrack| track.size_bytes)
         .sum();
     tracing::debug!(
-        target: "huawei_desktop_lib::providers",
+        target: "huabridge_desktop_lib::providers",
         ok,
         failed = items.len() - ok,
         bytes,

@@ -21,7 +21,7 @@
         "seed": 1592652154
       },
       "name": "music-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -42,7 +42,7 @@
         "service": 37
       },
       "name": "music-parameters",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -63,7 +63,7 @@
         "service": 37
       },
       "name": "music-tracks",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -84,10 +84,10 @@
         "service": 37
       },
       "name": "music-playlists",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.music"
 }

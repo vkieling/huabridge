@@ -15,7 +15,7 @@
 //! - **An allow-listed link becomes an id.** The pasted URL is validated by [`url`] and never
 //!   passed to a process; the process receives a URL rebuilt from the id.
 //! - **The network needs the notice.** Every playlist read and download refuses before the stored
-//!   one-time notice (`~/.config/huawei-fit/providers/youtube.json`, mode 0600).
+//!   one-time notice (`~/.config/huabridge/providers/youtube.json`, mode 0600).
 //! - **One watch path.** A library track is uploaded through `perform_music_upload` in `lib.rs`
 //!   under the same operation lease and confirmation as Files. This module never opens Bluetooth.
 //! - **The watch is not re-read.** `onWatch` comes from the cached music snapshot and the recorded
@@ -531,7 +531,7 @@ fn demo_progress(video_id: &str, size_bytes: u64) -> [YoutubeDownloadProgress; 4
 
 /// Counts and timings only: no id, title or path reaches the trace.
 fn trace_download(items: &[YoutubeDownloadItem], started: Instant) {
-    if !huawei_proto::trace::enabled() {
+    if !huabridge_proto::trace::enabled() {
         return;
     }
     let ok = items.iter().filter(|item| item.ok).count();
@@ -542,7 +542,7 @@ fn trace_download(items: &[YoutubeDownloadItem], started: Instant) {
         .map(|track| track.size_bytes)
         .sum();
     tracing::debug!(
-        target: "huawei_desktop_lib::providers",
+        target: "huabridge_desktop_lib::providers",
         ok,
         failed,
         bytes,

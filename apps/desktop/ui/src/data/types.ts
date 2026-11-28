@@ -2,7 +2,7 @@
  * View models for the desktop screens.
  *
  * These types are shaped for the screens, not for the Rust structs: the Tauri-backed data source
- * (lane W) maps `huawei-session` / `huawei-store` output onto them. Every number is in display
+ * (lane W) maps `huabridge-session` / `huabridge-store` output onto them. Every number is in display
  * units already (kcal, metres, seconds, bpm, percent) and every timestamp is an ISO 8601 string.
  */
 

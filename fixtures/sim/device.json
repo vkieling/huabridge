@@ -47,7 +47,7 @@
         "seed": 1592652154
       },
       "name": "device-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -68,7 +68,7 @@
         "service": 1
       },
       "name": "product-information",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -89,7 +89,7 @@
         "service": 1
       },
       "name": "battery",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -110,7 +110,7 @@
         "service": 1
       },
       "name": "file-sync-flags",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -131,7 +131,7 @@
         "service": 1
       },
       "name": "wear-status",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -152,10 +152,10 @@
         "service": 1
       },
       "name": "connect-status",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.device"
 }

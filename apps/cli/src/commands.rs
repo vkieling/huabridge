@@ -2,7 +2,7 @@
 //!
 //! Every command keeps the Swift output: the same JSON key names (camelCase), the same human
 //! summary lines, and the same safety prompts. `fetch` and `pair` open sessions through
-//! [`huawei_session`]; `probe` sends its one `01/01` request through [`huawei_session::channel`].
+//! [`huabridge_session`]; `probe` sends its one `01/01` request through [`huabridge_session::channel`].
 //! No command writes a time, settings, sync, reset or account-switch command — the policy refuses
 //! them before the transport sees a byte.
 
@@ -13,26 +13,26 @@ use std::time::Duration;
 use chrono::{DateTime, Local, NaiveDate, TimeZone as _, Utc};
 use serde_json::{Map, Value};
 
-use huawei_devices::Support;
-use huawei_devices::profile::DeviceProfile;
-use huawei_proto::codec::link;
-use huawei_proto::codec::music::{ALL_SONGS_PLAYLIST, OPERATION_SUCCESS};
-use huawei_proto::codec::watchface::WatchfaceOperation;
-use huawei_proto::frame;
-use huawei_proto::policy::{Area, Intent};
-use huawei_proto::tlv::Tlv;
-use huawei_session::account::{self as account_source, AccountError};
-use huawei_session::channel::{Channel, Request};
-use huawei_session::connect::{AuthenticatedSession, ConnectError, ProgressEvent, ProgressSink};
-use huawei_session::credentials::CredentialLifecycle;
-use huawei_session::fetch::{
+use huabridge_devices::Support;
+use huabridge_devices::profile::DeviceProfile;
+use huabridge_proto::codec::link;
+use huabridge_proto::codec::music::{ALL_SONGS_PLAYLIST, OPERATION_SUCCESS};
+use huabridge_proto::codec::watchface::WatchfaceOperation;
+use huabridge_proto::frame;
+use huabridge_proto::policy::{Area, Intent};
+use huabridge_proto::tlv::Tlv;
+use huabridge_session::account::{self as account_source, AccountError};
+use huabridge_session::channel::{Channel, Request};
+use huabridge_session::connect::{AuthenticatedSession, ConnectError, ProgressEvent, ProgressSink};
+use huabridge_session::credentials::CredentialLifecycle;
+use huabridge_session::fetch::{
     AreaOutcome, FetchEvent, FetchOptions, FetchProgressSink, FetchWindow, SessionOpener,
     fetch_areas,
 };
-use huawei_session::music_manage::{DeleteMusicRequest, UNREACHABLE_DELETE_NOTE};
-use huawei_session::music_upload::{UPLOAD_METADATA_WAIT, UploadOptions, UploadSessions};
-use huawei_session::watchface_manage::{UNREACHABLE_MANAGE_NOTE, WatchfaceManageRequest};
-use huawei_store::credential_file::FileCredentialStore;
+use huabridge_session::music_manage::{DeleteMusicRequest, UNREACHABLE_DELETE_NOTE};
+use huabridge_session::music_upload::{UPLOAD_METADATA_WAIT, UploadOptions, UploadSessions};
+use huabridge_session::watchface_manage::{UNREACHABLE_MANAGE_NOTE, WatchfaceManageRequest};
+use huabridge_store::credential_file::FileCredentialStore;
 
 use crate::backend::{Backend, HUAWEI_SERVICE_UUID, find_device, normalize_address};
 use crate::output::{CliError, emit};
@@ -358,7 +358,7 @@ pub async fn diagnose(
 /// Collects the report's one read-only session, or says why it cannot.
 async fn report_session(
     backend: &Backend,
-    profile: Option<&huawei_devices::profile::DeviceProfile>,
+    profile: Option<&huabridge_devices::profile::DeviceProfile>,
     credential: &str,
 ) -> Result<SessionFacts, CliError> {
     let Some(profile) = profile else {
@@ -578,7 +578,7 @@ pub async fn fetch(
 /// A partial failure keeps exit 0 so `fetch all` stays usable when one area's service is absent, but
 /// the stderr line says how many failed. The line goes to stderr in `--json` mode too, so stdout
 /// stays one JSON document.
-fn fetch_status(report: &huawei_session::FetchReport, areas: &[Area]) -> ExitCode {
+fn fetch_status(report: &huabridge_session::FetchReport, areas: &[Area]) -> ExitCode {
     let failed = areas
         .iter()
         .filter(|area| matches!(report.area(**area), Some(AreaOutcome::Error(_))))
@@ -614,7 +614,7 @@ pub struct MusicUploadArgs {
 /// The upload is the watch-driven `28/02`–`28/08` sequence of `docs/data/music-upload.md`. This
 /// command is the traced live run the diagnostics lane needs: it reads the `25/04` capabilities and
 /// the stored tracks first, applies the same pre-upload check as the desktop
-/// ([`huawei_session::music_upload::upload_problem`]), then opens a second, upload-only session and
+/// ([`huabridge_session::music_upload::upload_problem`]), then opens a second, upload-only session and
 /// prints every progress event the watch causes.
 ///
 /// # Errors
@@ -678,7 +678,7 @@ pub async fn music_upload(
     let capabilities = read_capabilities(backend, &resolved.account, &profile).await?;
     let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
     if let Some(problem) =
-        huawei_session::music_upload::upload_problem(&file_name, size, &capabilities)
+        huabridge_session::music_upload::upload_problem(&file_name, size, &capabilities)
     {
         return Err(CliError::failure(problem));
     }
@@ -704,12 +704,12 @@ pub async fn music_upload(
         current: first,
         previous: Vec::new(),
     };
-    let metadata = huawei_session::music_upload::MusicUploadMetadata {
+    let metadata = huabridge_session::music_upload::MusicUploadMetadata {
         file_name: file_name.clone(),
         title: title.clone(),
         artist: artist.clone(),
     };
-    let mut progress = |event: huawei_session::music_upload::UploadProgress| {
+    let mut progress = |event: huabridge_session::music_upload::UploadProgress| {
         let transfer = event.transfer();
         let prefix = if event.connection > 1 {
             format!("connection {} · ", event.connection)
@@ -723,7 +723,7 @@ pub async fn music_upload(
             transfer.kibibytes_per_second()
         );
     };
-    let outcome = huawei_session::music_upload::upload_music(
+    let outcome = huabridge_session::music_upload::upload_music(
         &mut sessions,
         &options,
         &data,
@@ -761,7 +761,7 @@ pub async fn music_upload(
             .clone()
             .map_or(Value::Null, Value::String),
     );
-    let transfer = huawei_session::music_upload::TransferProgress {
+    let transfer = huabridge_session::music_upload::TransferProgress {
         sent: outcome.bytes_sent,
         total: size,
         elapsed: outcome.elapsed,
@@ -829,9 +829,9 @@ pub struct MusicDeleteArgs {
 /// `music delete`: remove selected songs and playlists with `25/08`.
 ///
 /// Without `--yes` this never connects: it echoes the ids it would send and exits. With `--yes` it
-/// checks the stored credential, opens one [`huawei_session::connect::SessionIntent::MusicManage`]
+/// checks the stored credential, opens one [`huabridge_session::connect::SessionIntent::MusicManage`]
 /// session through [`Backend::open_manage`] and runs
-/// [`huawei_session::music_manage::delete_music`] once. Songs travel together in operation `4` with
+/// [`huabridge_session::music_manage::delete_music`] once. Songs travel together in operation `4` with
 /// playlist `0` ("All songs"); each playlist is one operation `1`. Nothing is retried, and there is
 /// no follow-up read: `fetch music` is the authoritative list after a delete.
 ///
@@ -918,7 +918,7 @@ pub async fn music_delete(
             }
         })?;
     let outcome =
-        huawei_session::music_manage::delete_music(&mut connected.session, &request).await;
+        huabridge_session::music_manage::delete_music(&mut connected.session, &request).await;
     connected.session.close().await;
     let outcome = outcome.map_err(|error| CliError::failure(error.description()))?;
 
@@ -979,9 +979,9 @@ pub struct WatchfaceManageArgs {
 /// `watchfaces activate|delete`: one `27/03` operation with a list read before and after it.
 ///
 /// A delete without `--confirm` never connects. With a confirmed delete, the command checks the
-/// stored credential, opens one [`huawei_session::connect::SessionIntent::WatchfaceManage`] session
+/// stored credential, opens one [`huabridge_session::connect::SessionIntent::WatchfaceManage`] session
 /// through [`Backend::open_watchface_manage`] and runs
-/// [`huawei_session::watchface_manage::manage`] once. The session refuses a factory face and the
+/// [`huabridge_session::watchface_manage::manage`] once. The session refuses a factory face and the
 /// current face before it sends anything, and the desktop shows the same rules. Nothing is retried
 /// and there is no second connection.
 ///
@@ -1038,7 +1038,8 @@ pub async fn watchface_manage(
         operation: args.operation,
         target: name.to_owned(),
     };
-    let outcome = huawei_session::watchface_manage::manage(&mut connected.session, &request).await;
+    let outcome =
+        huabridge_session::watchface_manage::manage(&mut connected.session, &request).await;
     connected.session.close().await;
     let outcome = outcome.map_err(|error| CliError::failure(error.description()))?;
 
@@ -1168,8 +1169,8 @@ fn join_ids(ids: &[u16]) -> String {
 /// [`Backend::open_upload`] path the first connection uses. A bind never happens here.
 struct BackendSessions<'a> {
     backend: &'a Backend,
-    account: huawei_session::account::Account,
-    profile: huawei_devices::profile::DeviceProfile,
+    account: huabridge_session::account::Account,
+    profile: huabridge_devices::profile::DeviceProfile,
     /// Connection cap, for the reconnect line.
     max_connections: u32,
     /// The connection the upload is using.
@@ -1202,15 +1203,16 @@ impl UploadSessions for BackendSessions<'_> {
 /// Reads the `25/04` capabilities and stored tracks on a fresh read-only session.
 async fn read_capabilities(
     backend: &Backend,
-    account: &huawei_session::account::Account,
-    profile: &huawei_devices::profile::DeviceProfile,
-) -> Result<huawei_session::music_upload::UploadCapabilities, CliError> {
+    account: &huabridge_session::account::Account,
+    profile: &huabridge_devices::profile::DeviceProfile,
+) -> Result<huabridge_session::music_upload::UploadCapabilities, CliError> {
     let mut opener = backend.opener(account.clone(), profile.clone())?;
     let mut session = opener
         .open(Area::Music)
         .await
         .map_err(|error| CliError::failure(error.to_string()))?;
-    let capabilities = huawei_session::music_upload::read_upload_capabilities(&mut session).await;
+    let capabilities =
+        huabridge_session::music_upload::read_upload_capabilities(&mut session).await;
     session.close().await;
     check_sim_policy(&opener)?;
     capabilities.map_err(|error| {
@@ -1328,7 +1330,7 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
             let mut result = Map::new();
             result.insert("configured".to_owned(), Value::Bool(false));
             emit(&result, json, || {
-                println!("Huawei account ID: not configured (set HUAWEI_USER_ID in .env)");
+                println!("Huawei account ID: not configured (set HUABRIDGE_USER_ID in .env)");
             });
             Ok(())
         }
@@ -1385,7 +1387,7 @@ fn credential_state(backend: &Backend) -> String {
             Ok(None) => "none".to_owned(),
             Err(error) => format!("error: {error}"),
         },
-        Err(huawei_session::credentials::CredentialLifecycleError::AccountMismatch) => {
+        Err(huabridge_session::credentials::CredentialLifecycleError::AccountMismatch) => {
             "accountMismatch".to_owned()
         }
         Err(error) => format!("error: {error}"),
@@ -1423,7 +1425,7 @@ fn area_value(outcome: &AreaOutcome<Value>) -> Value {
 /// `meta.json`: the Swift keys, no address, account id or key.
 fn meta(
     device_name: &str,
-    report: &huawei_session::FetchReport,
+    report: &huabridge_session::FetchReport,
     directory: &Path,
 ) -> Map<String, Value> {
     let mut meta = Map::new();
@@ -1440,7 +1442,7 @@ fn meta(
 }
 
 /// The device list in the Swift `json` shape.
-fn device_values(devices: &[huawei_transport::DeviceRef]) -> Vec<Value> {
+fn device_values(devices: &[huabridge_transport::DeviceRef]) -> Vec<Value> {
     devices
         .iter()
         .map(|device| {
@@ -1631,7 +1633,7 @@ mod tests {
 
     #[test]
     fn meta_has_the_swift_keys_and_no_address() {
-        let report = huawei_session::FetchReport::new(
+        let report = huabridge_session::FetchReport::new(
             &FetchWindow::new(now(), now() + chrono::Duration::days(1), 10).expect("window"),
         );
         let meta = meta("watch", &report, Path::new("/tmp/run"));
@@ -1655,7 +1657,7 @@ mod tests {
     fn fetch_exit_status_is_nonzero_only_when_every_area_failed() {
         let window =
             FetchWindow::new(now(), now() + chrono::Duration::days(1), 10).expect("window");
-        let mut report = huawei_session::fetch::FetchReport::new(&window);
+        let mut report = huabridge_session::fetch::FetchReport::new(&window);
         report.results.insert(
             Area::Activity.name().to_owned(),
             AreaOutcome::Ok(serde_json::json!({ "days": [] })),
@@ -1685,7 +1687,8 @@ mod tests {
 
     #[test]
     fn capture_refuses_to_overwrite() {
-        let root = std::env::temp_dir().join(format!("huawei-fit-capture-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("huabridge-fit-capture-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("scratch");
         let path = root.join("probe.bin");
@@ -1698,7 +1701,7 @@ mod tests {
 
     #[test]
     fn the_write_gate_matrix_allows_verified_and_confirmed_experimental_only() {
-        let registry = huawei_devices::Registry::global();
+        let registry = huabridge_devices::Registry::global();
         let verified = registry
             .lookup("HUAWEI WATCH FIT 4-1A2B")
             .expect("verified Fit 4");

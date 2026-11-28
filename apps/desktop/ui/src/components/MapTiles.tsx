@@ -48,7 +48,7 @@ export function MapTilesWarning({
         <p style={{ margin: "6px 0 0" }}>
           Nothing has been requested yet. Confirming sends the visible map area and zoom level to{" "}
           <span className="mono">{provider.host}</span>, together with the app's request headers
-          (which identify HuaweiWatchDesktop). The provider learns which area this workout's map
+          (which identify HuaBridge). The provider learns which area this workout's map
           shows; the GPS track itself is not sent. The choice is saved on this machine and can be
           turned off here or in Settings.
         </p>

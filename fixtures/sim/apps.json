@@ -39,7 +39,7 @@
         "seed": 1592652154
       },
       "name": "apps-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -60,7 +60,7 @@
         "service": 42
       },
       "name": "app-parameters",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -81,10 +81,10 @@
         "service": 42
       },
       "name": "installed-apps",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.apps"
 }

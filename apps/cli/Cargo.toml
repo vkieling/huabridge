@@ -1,18 +1,18 @@
 [package]
-name = "huawei-fit"
+name = "huabridge-fit"
 description = "Command-line interface for Huawei watches"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-default-run = "huawei-fit"
+default-run = "huabridge-fit"
 
 [lints]
 workspace = true
 
 [[bin]]
-name = "huawei-fit"
+name = "huabridge-fit"
 path = "src/main.rs"
 
 [dependencies]
@@ -22,12 +22,12 @@ tokio.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 directories.workspace = true
-huawei-proto.workspace = true
-huawei-devices.workspace = true
-huawei-transport.workspace = true
-huawei-session.workspace = true
-huawei-store.workspace = true
-huawei-sim.workspace = true
+huabridge-proto.workspace = true
+huabridge-devices.workspace = true
+huabridge-transport.workspace = true
+huabridge-session.workspace = true
+huabridge-store.workspace = true
+huabridge-sim.workspace = true
 
 [dev-dependencies]
 assert_cmd.workspace = true

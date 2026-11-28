@@ -1,0 +1,16 @@
+[package]
+name = "huabridge-devices"
+description = "Huawei/Honor model registry: transport kind, auth hint and quirks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+huabridge-proto.workspace = true

@@ -851,7 +851,7 @@ export type AreaSyncStatus = {
 	 *  True when the last run skipped this area without attempting it.
 	 *
 	 *  A dead link or a cancelled run leaves later areas `skipped` with
-	 *  [`huawei_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
+	 *  [`huabridge_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
 	 *  screens must not say "the watch does not support this area".
 	 */
 	notRead?: boolean,
@@ -1318,7 +1318,7 @@ export type DeviceInfo = {
 /**
  *  The model facts the shell and the music planner use.
  *
- *  Built from the resolved [`huawei_devices::DeviceProfile`]; `None` fields are honest gaps, not
+ *  Built from the resolved [`huabridge_devices::DeviceProfile`]; `None` fields are honest gaps, not
  *  Fit 4 defaults. The shell uses `support` to explain the write policy and the brand scope to
  *  name the connected model instead of assuming a Fit 4.
  */
@@ -2188,7 +2188,7 @@ export type SyncRun = {
 	/**
 	 *  At least one area's link never opened in this run.
 	 *
-	 *  `fetch`'s typed [`huawei_session::fetch::FetchReport::unreachable_areas`] translated once,
+	 *  `fetch`'s typed [`huabridge_session::fetch::FetchReport::unreachable_areas`] translated once,
 	 *  in `sync.rs`; the shell never matches the note's prose. Old cached runs default to `false`.
 	 */
 	unreachable?: boolean,

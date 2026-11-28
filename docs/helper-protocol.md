@@ -1,9 +1,9 @@
 # Bluetooth helper protocol
 
-The macOS Bluetooth Classic path lives in a small Swift binary, `huawei-bt-helper`, because
+The macOS Bluetooth Classic path lives in a small Swift binary, `huabridge-bt-helper`, because
 IOBluetooth has no Rust binding. The Rust transport starts it as a child process and speaks
 newline-delimited JSON (NDJSON) over its standard streams. The simulator ships the same protocol
-through `huawei-sim-helper`, so `huawei-session` and the CLI are identical against a watch and the
+through `huabridge-sim-helper`, so `huabridge-session` and the CLI are identical against a watch and the
 simulator.
 
 ## Transport and framing
@@ -94,5 +94,5 @@ accepted, so it can time out before it is ever submitted; that result does not t
 
 The helper never logs addresses, payload bytes or key material. A `data` event is the only place
 bytes appear, and the Rust side feeds them straight into the frame decoder and the redacted trace
-layer (`huawei_proto::trace`). Helper stderr is captured for diagnostics but must stay free of
+layer (`huabridge_proto::trace`). Helper stderr is captured for diagnostics but must stay free of
 identifiers.

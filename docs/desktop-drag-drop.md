@@ -80,7 +80,7 @@ configs parse, and `productName` `Huawei Watch` matches the script's output path
 Launch the demo bundle (person running the test):
 
 ```sh
-HUAWEI_DESKTOP_DEMO=1 "target/release/bundle/macos/Huawei Watch.app/Contents/MacOS/huawei-desktop"
+HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/MacOS/huabridge-desktop"
 ```
 
 Confirm `SIM Fit 4 (demo)` before dropping anything.

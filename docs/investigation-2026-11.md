@@ -43,7 +43,7 @@ The negotiation, PIN-decryption, HiChain JSON and transaction-encryption code ot
 
 ## 3. Live attempts
 
-A consent-gated `pair --confirm-same-account-pair` command and the redacted `HUAWEI_FIT_TRACE` were added. Each attempt was made once; the trace was read and the fix made offline before the next.
+A consent-gated `pair --confirm-same-account-pair` command and the redacted `HUABRIDGE_TRACE` were added. Each attempt was made once; the trace was read and the fix made offline before the next.
 
 | Attempt | Got as far as | Failure | Fix |
 |---|---|---|---|
@@ -55,7 +55,7 @@ A consent-gated `pair --confirm-same-account-pair` command and the redacted `HUA
 
 After attempt 4 the watch reported itself paired to the user, and the Keychain held a persistent credential. In attempt 5 negotiation returned `02`, meaning the watch recognised us as a known peer.
 
-Afterwards the account ID source moved from Keychain to `HUAWEI_USER_ID` in `.env`. `diagnose` reported `credentialState: verified`, confirming the stored credential's account fingerprint matches the `.env` value.
+Afterwards the account ID source moved from Keychain to `HUABRIDGE_USER_ID` in `.env`. `diagnose` reported `credentialState: verified`, confirming the stored credential's account fingerprint matches the `.env` value.
 
 ## Safety held throughout
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stages the Swift Bluetooth helper as a Tauri sidecar for this host triple.
 #
-# `tauri build` looks for `binaries/huawei-bt-helper-<target-triple>` and copies it into
+# `tauri build` looks for `binaries/huabridge-bt-helper-<target-triple>` and copies it into
 # `Contents/MacOS/`. The build itself is lane E's script; this one only names the file Tauri wants.
 set -eu
 
@@ -16,6 +16,6 @@ fi
 HELPER=$("$REPO/macos/scripts/build-helper.sh" | tail -n 1)
 TARGET=$(rustc -vV | awk '/^host: / { print $2 }')
 mkdir -p "$ROOT/binaries"
-cp "$HELPER" "$ROOT/binaries/huawei-bt-helper-$TARGET"
-chmod 755 "$ROOT/binaries/huawei-bt-helper-$TARGET"
-printf '%s\n' "$ROOT/binaries/huawei-bt-helper-$TARGET"
+cp "$HELPER" "$ROOT/binaries/huabridge-bt-helper-$TARGET"
+chmod 755 "$ROOT/binaries/huabridge-bt-helper-$TARGET"
+printf '%s\n' "$ROOT/binaries/huabridge-bt-helper-$TARGET"
