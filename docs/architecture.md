@@ -141,10 +141,10 @@ pub enum Direction { HostToWatch, WatchToHost }
 pub struct Experiment(/* bit set */);
 impl Experiment {
     pub const OFF: Self;
-    pub const CONFIGURE: Self;         // HUAWEI_FIT_EXPERIMENT_CONFIGURE
-    pub const MAIN_DEVICE: Self;       // HUABRIDGE_EXPERIMENT_MAIN_DEVICE
-    pub const DATASYNC_REPLY: Self;    // HUABRIDGE_EXPERIMENT_DATASYNC_REPLY
-    pub const GB_INIT: Self;           // HUABRIDGE_EXPERIMENT_GB_INIT
+    pub const CONFIGURE: Self;         // --experiment-configure
+    pub const MAIN_DEVICE: Self;       // --experiment-main-device
+    pub const DATASYNC_REPLY: Self;    // --experiment-datasync-reply
+    pub const GB_INIT: Self;           // --experiment-gb-init
     pub const fn with(self, other: Self) -> Self;
     pub const fn allows(self, service: u8, command: u8, direction: Direction) -> bool;
 }
@@ -176,8 +176,13 @@ through `is_allowed` before it reaches the transport.
 Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`, `WatchfaceManage`)
 carries the `1a/05` account submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
 on every connection, and its absence was the Fit 4's ~26 s connection cut
-(`docs/data/fit4-observed.md` quirk 8). `HUAWEI_FIT_SUBMIT_ACCOUNT=0` turns the step off for
-diagnostics without changing the policy.
+(`docs/data/fit4-observed.md` quirk 8). The CLI's diagnostics-only `--no-submit-account` flag turns
+the step off for one invocation without changing the policy; no environment variable can.
+
+The three write intents (`UploadMusic`, `MusicManage`, `WatchfaceManage`) also carry an `01/07`
+product-information read and its reply. After connecting they compare the device-reported product
+model with the profile the Bluetooth name selected; see "Selection at the front ends". The read
+never changes a setting and is not an experiment.
 
 `Experiment` is the flag set of the four remaining approved exceptions, all off by default and
 combined with `with`: `CONFIGURE` adds `01/07`, `01/05` and `01/08` (`EXPERIMENT_CONFIGURE`) on top
@@ -414,6 +419,20 @@ end necessarily connects with when the name cannot be resolved.
   blocked. This is stricter than the registry row alone, and it is the one deliberate difference
   between the desktop and CLI live selection: the CLI still refuses a name it cannot match
   instead of creating an unverified profile.
+
+  **Write identity.** A Bluetooth name is a hint, not proof: any device can advertise a Fit 4-like
+  name. Every write session therefore enables `ConnectOptions::with_identity_check`, reads `01/07`
+  and passes tag `0a` (the product model) to `huabridge_devices::registry::write_identity`. The name-selected
+  profile is kept only when the reported model names the same row (the Fit 4's documented `SYA-B19`
+  alias, or a simulator identity). A different known row lowers the tier to the weaker of the two,
+  so a spoofed Fit 4 name that reports a Fit 3 gets experimental treatment and the existing
+  acknowledgement. An unrecognised or missing model lowers a `Verified` selection to `Unverified`
+  and the write is refused with that reason; an already experimental selection keeps its tier
+  because it still needs the user's explicit confirmation. The reported identity can never upgrade
+  a tier. A `01/07` timeout or error is not fatal to the connection; it turns the write check into
+  "unknown" and the write is refused. Both front ends run the check on the session that is about to
+  write, before the first write command. The read path does not send `01/07`; `fetch device` still
+  reads it for its ordinary report.
 
 ## Supporting other models
 

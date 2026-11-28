@@ -416,7 +416,7 @@ impl Channel {
     ///
     /// [`DataSyncReply::Off`] is the default and keeps every copy an ignorable push. The mode is
     /// set once per connection by [`crate::connect::connect_with`] from
-    /// `HUABRIDGE_EXPERIMENT_DATASYNC_REPLY`; it only has an effect together with
+    /// `--experiment-datasync-reply`; it only has an effect together with
     /// [`policy::Experiment::DATASYNC_REPLY`].
     pub fn set_datasync_reply(&mut self, reply: DataSyncReply) {
         self.datasync_reply = reply;

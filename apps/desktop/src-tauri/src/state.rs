@@ -13,6 +13,7 @@ use std::time::Duration;
 use chrono::Utc;
 use huabridge_devices::{DeviceProfile, Support};
 use huabridge_session::account::{Account, resolve_desktop};
+use huabridge_session::connect::AuthenticatedSession;
 use huabridge_session::credentials::{CredentialSlot, CredentialStore};
 use huabridge_store::credential_file::{
     AuthCredentialRecord, FileCredentialStore, account_fingerprint,
@@ -1809,6 +1810,52 @@ impl AppState {
                 profile.display_name,
             )),
             Support::Unverified => Err(CommandError::UnverifiedModel),
+        }
+    }
+
+    /// Applies the support matrix again with the product model the watch reported after connecting.
+    ///
+    /// The Bluetooth name selected `profile_for`, but any device can advertise a Fit 4-like name.
+    /// Every write session enables `ConnectOptions::with_identity_check`, reads `01/07` and passes
+    /// the device-reported model to `huabridge_devices::registry::write_identity`, which can only keep or lower
+    /// the selected tier. A mismatch to a known experimental row needs the same warning
+    /// confirmation; an unknown model blocks the write with the reason the watch gave.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ExperimentalModelConfirmationRequired`],
+    /// [`CommandError::UnverifiedModel`], or [`CommandError::Session`] with the
+    /// device-reported-model reason.
+    pub(crate) fn require_session_write_support(
+        &self,
+        session: &AuthenticatedSession,
+        experimental_confirmed: bool,
+    ) -> CommandResult<()> {
+        let (address, name, demo, demo_model) = {
+            let inner = self.lock();
+            (
+                inner.device_address.clone(),
+                inner.device_name.clone(),
+                inner.mode == Mode::Demo,
+                inner.demo_model,
+            )
+        };
+        let profile = if demo {
+            demo_profile(demo_model)
+        } else {
+            self.profile_for(&address, &name)
+        };
+        let identity =
+            huabridge_devices::registry::write_identity(&profile, session.reported_product_model());
+        match identity.support {
+            Support::Verified => Ok(()),
+            Support::Experimental if experimental_confirmed => Ok(()),
+            Support::Experimental => Err(CommandError::ExperimentalModelConfirmationRequired(
+                identity.display_name,
+            )),
+            Support::Unverified => Err(identity
+                .reason
+                .map_or(CommandError::UnverifiedModel, CommandError::Session)),
         }
     }
 

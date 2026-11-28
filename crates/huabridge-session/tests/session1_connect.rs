@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use huabridge_devices::DeviceProfile;
+use huabridge_devices::{DeviceProfile, Support};
 use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
 use huabridge_proto::codec::capabilities::ExpandedCapability;
 use huabridge_proto::crypto::primitives::AuthToken;
@@ -1891,6 +1891,70 @@ async fn a_timed_out_init_step_keeps_the_connection_and_the_chain() {
         "the chain moves on after the timeout"
     );
     assert!(served.contains(&(0x08, 0x04)), "the last step still runs");
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// Opens one write session with the identity check and an optional product-model override.
+async fn connect_write_identity(
+    product_model: Option<&str>,
+) -> (AuthenticatedSession, SimWatchHandle) {
+    let mut config = SimConfig::for_scenario(Scenario::Default).with_intent(Intent::UploadMusic);
+    if let Some(model) = product_model {
+        config = config.with_product_model(model);
+    }
+    let (transport, watch) = SimTransport::start(config).expect("start simulator");
+    let store = store_with_verified();
+    let session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store,
+        &account(),
+        options(SessionIntent::UploadMusic).with_identity_check(true),
+    )
+    .await
+    .expect("reconnect succeeds");
+    (session, watch)
+}
+
+/// A real Fit 4 simulator reports its own identity, so the verified write tier survives.
+#[tokio::test]
+async fn the_fit4_sim_confirms_the_verified_write_identity() {
+    let (mut session, watch) = connect_write_identity(None).await;
+    assert_eq!(
+        session.reported_product_model(),
+        Some(huabridge_sim::SimModel::WatchFit4.product_model())
+    );
+    assert!(
+        watch.served_commands().contains(&(0x01, 0x07)),
+        "the write session reads the product model"
+    );
+    let identity = huabridge_devices::registry::write_identity(
+        session.profile(),
+        session.reported_product_model(),
+    );
+    assert_eq!(identity.support, Support::Verified);
+    assert!(identity.reason.is_none());
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// The same Fit 4 name with a different reported model is the spoofing case: no verified writes.
+#[tokio::test]
+async fn a_fit4_name_with_another_reported_model_never_gets_verified_writes() {
+    let other = huabridge_sim::SimModel::MagicWatch2.product_model();
+    let (mut session, watch) = connect_write_identity(Some(other)).await;
+    assert_eq!(session.reported_product_model(), Some(other));
+    let identity = huabridge_devices::registry::write_identity(
+        session.profile(),
+        session.reported_product_model(),
+    );
+    assert_eq!(
+        identity.support,
+        Support::Unverified,
+        "a Fit 4 Bluetooth name cannot grant writes for a MagicWatch 2 identity"
+    );
+    assert!(identity.reason.is_some());
     assert!(watch.violations().is_empty());
     session.close().await;
 }

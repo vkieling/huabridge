@@ -284,6 +284,28 @@ const ACCOUNT: &[PolicyRow] = &[
     row(0x1a, 0x05, WATCH, "docs/fit4-connection-flow.md step 8"),
 ];
 
+/// The `01/07` product-information read a write connection makes before it changes the watch.
+///
+/// The reply's tag `0a` is the device-reported product model, which the front ends compare with the
+/// profile selected from the Bluetooth name (`docs/devices/verification.md`, "Write identity").
+/// Only the write intents carry the row: a read already gets `01/07` from
+/// [`Area::Device`](crate::policy::Area::Device), and a name-selected read path does not need the
+/// extra round trip.
+const IDENTITY: &[PolicyRow] = &[
+    row(
+        0x01,
+        0x07,
+        HOST,
+        "docs/data/device.md product info (write identity check)",
+    ),
+    row(
+        0x01,
+        0x07,
+        WATCH,
+        "docs/data/device.md product info reply (write identity check)",
+    ),
+];
+
 /// Pushes that are always skippable, in either intent.
 /// Source: `docs/fit4-connection-flow.md` "Unsolicited pushes".
 const PUSHES: &[PolicyRow] = &[
@@ -1175,11 +1197,11 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
 
 /// Which reply the user-approved DataSync experiment sends to a watch `37/01`.
 ///
-/// `HUABRIDGE_EXPERIMENT_DATASYNC_REPLY` selects it once per connection
-/// (`huabridge_session::connect::EXPERIMENT_DATASYNC_REPLY_ENV`): `1` is Gadgetbridge's behaviour
-/// (`Gadgetbridge`), `ack` also answers packages Gadgetbridge has no callback for (`Ack`), and
-/// anything else keeps the old skip (`Off`). `docs/fit4-connection-flow.md`, "DataSync config
-/// reply experiment".
+/// The CLI flag `--experiment-datasync-reply` selects it once per connection through
+/// `huabridge_session::connect::ConnectOptions::with_experiment_datasync_reply`: `1` is
+/// Gadgetbridge's behaviour (`Gadgetbridge`), `ack` also answers packages Gadgetbridge has no
+/// callback for (`Ack`), and anything else keeps the old skip (`Off`).
+/// `docs/fit4-connection-flow.md`, "DataSync config reply experiment".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DataSyncReply {
     /// No reply: every `37/01` stays an ignorable push (the default).
@@ -1194,17 +1216,17 @@ pub enum DataSyncReply {
 }
 
 impl DataSyncReply {
-    /// The environment value that selects [`Self::Gadgetbridge`].
-    pub const ENV_GADGETBRIDGE: &'static str = "1";
-    /// The environment value that selects [`Self::Ack`].
-    pub const ENV_ACK: &'static str = "ack";
+    /// The flag value that selects [`Self::Gadgetbridge`].
+    pub const FLAG_GADGETBRIDGE: &'static str = "1";
+    /// The flag value that selects [`Self::Ack`].
+    pub const FLAG_ACK: &'static str = "ack";
 
-    /// Parses an environment value; only the two documented values enable a reply.
+    /// Parses a CLI flag value; only the two documented values enable a reply.
     #[must_use]
-    pub fn from_env_value(value: &str) -> Self {
+    pub fn from_flag_value(value: &str) -> Self {
         match value.trim() {
-            Self::ENV_GADGETBRIDGE => Self::Gadgetbridge,
-            Self::ENV_ACK => Self::Ack,
+            Self::FLAG_GADGETBRIDGE => Self::Gadgetbridge,
+            Self::FLAG_ACK => Self::Ack,
             _ => Self::Off,
         }
     }
@@ -1229,27 +1251,27 @@ impl DataSyncReply {
 /// Which user-approved experiments a caller is running.
 ///
 /// A flag set, because the experiments are independent and may be on together:
-/// [`Self::CONFIGURE`] is `HUAWEI_FIT_EXPERIMENT_CONFIGURE`, [`Self::MAIN_DEVICE`] is
-/// `HUABRIDGE_EXPERIMENT_MAIN_DEVICE`, [`Self::DATASYNC_REPLY`] is
-/// `HUABRIDGE_EXPERIMENT_DATASYNC_REPLY` and [`Self::GB_INIT`] is `HUABRIDGE_EXPERIMENT_GB_INIT`.
+/// [`Self::CONFIGURE`] is `--experiment-configure`, [`Self::MAIN_DEVICE`] is
+/// `--experiment-main-device`, [`Self::DATASYNC_REPLY`] is
+/// `--experiment-datasync-reply` and [`Self::GB_INIT`] is `--experiment-gb-init`.
 /// [`Self::OFF`] is the default everywhere; changing it needs an explicit decision and is
 /// documented in `docs/fit4-connection-flow.md`. The account submission is not an experiment: it
-/// is on for every authenticated connection (`HUAWEI_FIT_SUBMIT_ACCOUNT=0` only for diagnostics).
+/// is on for every authenticated connection (`--no-submit-account` only for diagnostics).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Experiment(u8);
 
 impl Experiment {
     /// No experiment: the intent tables and the deny-list decide.
     pub const OFF: Self = Self(0);
-    /// `HUAWEI_FIT_EXPERIMENT_CONFIGURE`: send Gadgetbridge's post-auth configure step.
+    /// `--experiment-configure`: send Gadgetbridge's post-auth configure step.
     pub const CONFIGURE: Self = Self(1 << 0);
-    /// `HUABRIDGE_EXPERIMENT_MAIN_DEVICE`: declare this host the watch's main device (`01/3f`,
+    /// `--experiment-main-device`: declare this host the watch's main device (`01/3f`,
     /// then `01/3e`), approved by the user on 2026-11-23.
     pub const MAIN_DEVICE: Self = Self(1 << 1);
-    /// `HUABRIDGE_EXPERIMENT_DATASYNC_REPLY`: answer the watch's repeated `37/01` DataSync config
+    /// `--experiment-datasync-reply`: answer the watch's repeated `37/01` DataSync config
     /// request, approved by the user on 2026-11-23.
     pub const DATASYNC_REPLY: Self = Self(1 << 2);
-    /// `HUABRIDGE_EXPERIMENT_GB_INIT`: run the rest of Gadgetbridge's non-settings init queue,
+    /// `--experiment-gb-init`: run the rest of Gadgetbridge's non-settings init queue,
     /// approved by the user on 2026-11-23.
     pub const GB_INIT: Self = Self(1 << 3);
 
@@ -1348,6 +1370,7 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
             push(ACCOUNT);
+            push(IDENTITY);
             push(UPLOAD_MUSIC);
             push(PUSHES);
         }
@@ -1355,6 +1378,7 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
             push(ACCOUNT);
+            push(IDENTITY);
             push(MUSIC_MANAGE);
             push(PUSHES);
         }
@@ -1362,6 +1386,7 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
             push(ACCOUNT);
+            push(IDENTITY);
             push(WATCHFACE_MANAGE);
             push(PUSHES);
         }
@@ -2207,20 +2232,20 @@ mod tests {
     }
 
     #[test]
-    fn datasync_reply_parses_its_two_environment_values() {
+    fn datasync_reply_parses_its_two_flag_values() {
         assert_eq!(
-            DataSyncReply::from_env_value("1"),
+            DataSyncReply::from_flag_value("1"),
             DataSyncReply::Gadgetbridge
         );
         assert_eq!(
-            DataSyncReply::from_env_value(" 1\n"),
+            DataSyncReply::from_flag_value(" 1\n"),
             DataSyncReply::Gadgetbridge
         );
-        assert_eq!(DataSyncReply::from_env_value("ack"), DataSyncReply::Ack);
-        assert_eq!(DataSyncReply::from_env_value(" ack\n"), DataSyncReply::Ack);
+        assert_eq!(DataSyncReply::from_flag_value("ack"), DataSyncReply::Ack);
+        assert_eq!(DataSyncReply::from_flag_value(" ack\n"), DataSyncReply::Ack);
         for value in ["", "0", "true", "gadgetbridge", "ACK", "2"] {
             assert_eq!(
-                DataSyncReply::from_env_value(value),
+                DataSyncReply::from_flag_value(value),
                 DataSyncReply::Off,
                 "{value:?} must keep the experiment off"
             );

@@ -177,7 +177,7 @@ describe("App settings Huawei account", () => {
 });
 
 describe("App settings startup", () => {
-  it("shows the remembered watch with the check on by default", () => {
+  it("shows the remembered watch and its opt-in check setting", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain("Startup");
@@ -187,6 +187,15 @@ describe("App settings startup", () => {
       /role="switch"[^>]*aria-checked="true"[^>]*aria-label="Check the saved watch when Fit Reader opens"/,
     );
     expect(markup).toContain("never pairs");
+  });
+
+  it("shows the opt-in check off for a newly remembered watch", () => {
+    const { markup } = render(LIVE, ACCOUNT, { ...STARTUP, checkOnOpen: false });
+
+    expect(markup).toMatch(
+      /role="switch"[^>]*aria-checked="false"[^>]*aria-label="Check the saved watch when Fit Reader opens"/,
+    );
+    expect(markup).toContain("off by default");
   });
 
   it("disables the switch in demo mode and without a known watch", () => {

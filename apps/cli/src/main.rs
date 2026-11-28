@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use crate::backend::{Backend, DEFAULT_TIMEOUT, load_replay, normalize_address};
+use crate::backend::{Backend, ConnectSwitches, DEFAULT_TIMEOUT, load_replay, normalize_address};
 use crate::output::CliError;
 use huabridge_sim::Scenario;
 use huabridge_sim::SimModel;
@@ -69,6 +69,29 @@ struct Cli {
     /// Per-request deadline in seconds (greater than 0, at most 120).
     #[arg(long, global = true, value_name = "SECONDS")]
     timeout: Option<f64>,
+
+    /// Diagnostics only: send Gadgetbridge's post-auth `01/07`, `01/05` and `01/08` step.
+    ///
+    /// `01/05` sets the watch clock. The user approved this experiment for one live run on
+    /// 2026-11-23; it is never a normal setting and is never read from the environment.
+    #[arg(long = "experiment-configure", global = true)]
+    experiment_configure: bool,
+
+    /// Diagnostics only: declare this Mac the watch's main device (`01/3f`, `01/3e`).
+    #[arg(long = "experiment-main-device", global = true)]
+    experiment_main_device: bool,
+
+    /// Diagnostics only: answer a watch `37/01` DataSync config request (`1` or `ack`).
+    #[arg(long = "experiment-datasync-reply", global = true, value_name = "MODE")]
+    experiment_datasync_reply: Option<String>,
+
+    /// Diagnostics only: run the rest of Gadgetbridge's non-settings init queue.
+    #[arg(long = "experiment-gb-init", global = true)]
+    experiment_gb_init: bool,
+
+    /// Diagnostics only: leave the `1a/05` account submission off this connection.
+    #[arg(long = "no-submit-account", global = true)]
+    no_submit_account: bool,
 
     /// Command to run.
     #[command(subcommand)]
@@ -255,6 +278,7 @@ struct RunOptions {
     sim_model: SimModel,
     replay: Option<std::sync::Arc<huabridge_sim::replay::ReplayStore>>,
     timeout: Duration,
+    switches: ConnectSwitches,
 }
 
 impl RunOptions {
@@ -276,6 +300,7 @@ impl RunOptions {
                 self.replay.clone(),
                 address,
                 timeout,
+                self.switches,
             );
         }
         if requires_device && device.is_none() {
@@ -288,7 +313,11 @@ impl RunOptions {
                 "Bluetooth is not yet supported on this platform; use --sim <scenario>",
             ));
         }
-        Backend::for_live(normalize_address(device.unwrap_or_default()), timeout)
+        Backend::for_live(
+            normalize_address(device.unwrap_or_default()),
+            timeout,
+            self.switches,
+        )
     }
 }
 
@@ -512,6 +541,25 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         }
         None => DEFAULT_TIMEOUT,
     };
+    let experiment_datasync_reply = match cli.experiment_datasync_reply.as_deref() {
+        None => huabridge_proto::policy::DataSyncReply::Off,
+        Some(value) => {
+            let reply = huabridge_proto::policy::DataSyncReply::from_flag_value(value);
+            if reply.is_off() {
+                return Err(CliError::usage(
+                    "--experiment-datasync-reply accepts only `1` or `ack`",
+                ));
+            }
+            reply
+        }
+    };
+    let switches = ConnectSwitches {
+        experiment_configure: cli.experiment_configure,
+        experiment_main_device: cli.experiment_main_device,
+        experiment_datasync_reply,
+        experiment_gb_init: cli.experiment_gb_init,
+        submit_account: !cli.no_submit_account,
+    };
     Ok(RunOptions {
         json: cli.json,
         verbose: cli.verbose,
@@ -519,6 +567,7 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         sim_model,
         replay,
         timeout,
+        switches,
     })
 }
 
@@ -891,6 +940,49 @@ mod tests {
         assert!(run_options(&cli).is_err());
         let cli = parse(&["huabridge-fit", "doctor", "--timeout", "35"]).expect("parses");
         assert_eq!(run_options(&cli).expect("options").timeout.as_secs(), 35);
+    }
+
+    #[test]
+    fn diagnostic_connection_switches_are_explicit_and_per_invocation() {
+        let cli = parse(&["huabridge-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"])
+            .expect("plain diagnose parses");
+        let options = run_options(&cli).expect("options");
+        assert_eq!(options.switches, ConnectSwitches::default());
+        assert!(options.switches.submit_account, "the default stays on");
+
+        let cli = parse(&[
+            "huabridge-fit",
+            "diagnose",
+            "--device",
+            "AA:BB:CC:DD:EE:FF",
+            "--experiment-configure",
+            "--experiment-main-device",
+            "--experiment-datasync-reply",
+            "ack",
+            "--experiment-gb-init",
+            "--no-submit-account",
+        ])
+        .expect("the diagnostic switches parse");
+        let options = run_options(&cli).expect("options");
+        assert!(options.switches.experiment_configure);
+        assert!(options.switches.experiment_main_device);
+        assert_eq!(
+            options.switches.experiment_datasync_reply,
+            huabridge_proto::policy::DataSyncReply::Ack
+        );
+        assert!(options.switches.experiment_gb_init);
+        assert!(!options.switches.submit_account);
+
+        let cli = parse(&[
+            "huabridge-fit",
+            "diagnose",
+            "--device",
+            "AA:BB:CC:DD:EE:FF",
+            "--experiment-datasync-reply",
+            "nope",
+        ])
+        .expect("the value parses as a string");
+        assert!(run_options(&cli).is_err());
     }
 
     #[test]

@@ -716,6 +716,12 @@ pub struct SimConfig {
     /// Models the watch that sends DataSync pushes before the session key exists
     /// (`docs/data/fit4-observed.md` quirk 14). `None` sends none, the default.
     pub auth_pushes: Option<AuthPushes>,
+    /// Test seam: the product model `01/07` reports, overriding the model's own identity.
+    ///
+    /// The Bluetooth name stays the model's (or the scenario's) name, so a test can model a watch
+    /// that advertises a Fit 4 name but reports a different product model. `None` uses the model's
+    /// documented identity; the client's write identity check then sees the override.
+    pub product_model: Option<String>,
 }
 
 impl Default for SimConfig {
@@ -748,6 +754,7 @@ impl Default for SimConfig {
             session_limit: None,
             ignore_command: None,
             auth_pushes: None,
+            product_model: None,
         }
     }
 }
@@ -783,6 +790,7 @@ impl std::fmt::Debug for SimConfig {
             .field("session_limit", &self.session_limit)
             .field("ignore_command", &self.ignore_command)
             .field("auth_pushes", &self.auth_pushes)
+            .field("product_model", &self.product_model)
             .finish()
     }
 }
@@ -812,6 +820,13 @@ impl SimConfig {
     #[must_use]
     pub fn with_seed(mut self, seed: u64) -> Self {
         self.seed = seed;
+        self
+    }
+
+    /// Overrides the product model `01/07` reports (see [`SimConfig::product_model`]).
+    #[must_use]
+    pub fn with_product_model(mut self, product_model: impl Into<String>) -> Self {
+        self.product_model = Some(product_model.into());
         self
     }
 
@@ -1137,6 +1152,9 @@ impl SimWatch {
             SimDataset::generate(config.seed ^ config.model.dataset_seed_offset(), now);
         config.model.apply_to_dataset(&mut dataset);
         config.scenario.apply_to_dataset(&mut dataset);
+        if let Some(model) = &config.product_model {
+            dataset.device.product_model = model.clone();
+        }
         if let Some(model) = config.main_device {
             // The live read on 2026-11-23 showed both bits set on the Fit 4; the exported dataset
             // predates that and stays without them, so only an armed model adds them.
