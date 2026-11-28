@@ -56,7 +56,7 @@ export function accountSourceNote(status: AccountStatus): string {
     case "app":
       return "set in App settings";
     case "environment":
-      return "from HUAWEI_USER_ID";
+      return "from HUABRIDGE_USER_ID";
     case "dotenv":
       return "from .env";
     case "none":

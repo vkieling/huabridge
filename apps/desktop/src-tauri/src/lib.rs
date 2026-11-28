@@ -1,6 +1,6 @@
 //! Tauri commands, events and the application builder.
 //!
-//! The backend is deliberately thin: `huawei-session` opens and reads, `huawei-store` persists
+//! The backend is deliberately thin: `huabridge-session` opens and reads, `huabridge-store` persists
 //! and queries, and this crate only maps those results onto the DTOs in [`dto`] and emits the
 //! events the screens listen to. No command writes a health value to the trace, the log or an
 //! error string.
@@ -33,12 +33,12 @@ use specta::Type;
 use tauri::{AppHandle, Manager as _, State};
 use tauri_specta::{Builder, Event as _};
 
-use huawei_session::account::{
+use huabridge_session::account::{
     self as account_source, Account, AccountError, AccountSourceKind, ResolvedAccount,
 };
-use huawei_session::connect::ConnectError;
-use huawei_session::music_upload::UploadSessions as _;
-use huawei_transport::Discovery as _;
+use huabridge_session::connect::ConnectError;
+use huabridge_session::music_upload::UploadSessions as _;
+use huabridge_transport::Discovery as _;
 
 use dto::{
     AccountStatus, AreaSyncStatus, CapabilityReport, ConnectionSnapshot, DayDetail, DayMetric,
@@ -128,7 +128,7 @@ async fn list_devices(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Devi
             last_seen,
         }]);
     }
-    let helper = huawei_transport::swift_helper::process::SwiftHelper::spawn_resolved().await?;
+    let helper = huabridge_transport::swift_helper::process::SwiftHelper::spawn_resolved().await?;
     let discovery = helper.discovery();
     let devices = discovery.paired_devices().await?;
     let mut summaries = Vec::with_capacity(devices.len());
@@ -376,13 +376,13 @@ async fn set_demo_mode(
 ) -> CommandResult<DemoStatus> {
     let state = shared(&state);
     let model = match model.as_deref() {
-        Some(name) => huawei_sim::SimModel::from_name(name).ok_or_else(|| {
+        Some(name) => huabridge_sim::SimModel::from_name(name).ok_or_else(|| {
             CommandError::Demo(format!(
                 "unknown simulator model {name}; use watch-fit-4, fit3, fit4pro, fit5, fit5pro or \
                  magicwatch2"
             ))
         })?,
-        None => huawei_sim::SimModel::WatchFit4,
+        None => huabridge_sim::SimModel::WatchFit4,
     };
     state.set_demo(enabled, model)?;
     if enabled && demo_store_is_empty(&state) {
@@ -594,15 +594,17 @@ fn watch_write_confirmed(demo: bool, confirmed: bool) -> bool {
 }
 
 /// Message when the music area has never been read, so the local check has no capabilities.
-pub use huawei_session::music_upload::MUSIC_NOT_READ;
+pub use huabridge_session::music_upload::MUSIC_NOT_READ;
 
 /// The capability values the shared pre-upload check needs, from the cached music library.
 ///
-/// The check itself lives in `huawei_session::music_upload::upload_problem` so the CLI, this
+/// The check itself lives in `huabridge_session::music_upload::upload_problem` so the CLI, this
 /// command and the screen's TypeScript copy give the same answer.
 #[must_use]
-fn upload_capabilities(library: &MusicLibrary) -> huawei_session::music_upload::UploadCapabilities {
-    huawei_session::music_upload::UploadCapabilities {
+fn upload_capabilities(
+    library: &MusicLibrary,
+) -> huabridge_session::music_upload::UploadCapabilities {
+    huabridge_session::music_upload::UploadCapabilities {
         synced: library.synced,
         formats: library.formats.clone(),
         available_space_mb: library
@@ -624,7 +626,7 @@ fn upload_capabilities(library: &MusicLibrary) -> huawei_session::music_upload::
 /// "Watch storage: %2$d MB"), so the comparison scales it to bytes.
 #[must_use]
 fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary) -> Option<String> {
-    huawei_session::music_upload::upload_problem(
+    huabridge_session::music_upload::upload_problem(
         file_name,
         file_size,
         &upload_capabilities(library),
@@ -741,7 +743,7 @@ async fn perform_music_upload(
     trace.event("music", "upload session requested");
     // Profile-driven pacing: the verified Fit 4 has no limit, so this is the old live behaviour;
     // a model whose profile documents a connection limit gets it as the per-connection budget.
-    let options = huawei_session::music_upload::UploadOptions::for_profile(&setup.profile);
+    let options = huabridge_session::music_upload::UploadOptions::for_profile(&setup.profile);
     let mut opener = WatchOpener::new(setup);
     let session = match opener.open_upload().await {
         Ok(session) => session,
@@ -754,15 +756,15 @@ async fn perform_music_upload(
         }
     };
     for line in opener.take_traces() {
-        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+        trace.connect_trace(huabridge_proto::policy::Area::Music.name(), &line.event);
     }
-    let metadata = huawei_session::music_upload::MusicUploadMetadata {
+    let metadata = huabridge_session::music_upload::MusicUploadMetadata {
         file_name: file_name.clone(),
         title: title.clone(),
         artist: artist.clone(),
     };
     let max_connections = options.max_connections;
-    let mut progress = |event: huawei_session::music_upload::UploadProgress| {
+    let mut progress = |event: huabridge_session::music_upload::UploadProgress| {
         let transfer = event.transfer();
         trace.event(
             "music",
@@ -793,7 +795,7 @@ async fn perform_music_upload(
         .emit(&app);
     };
     let mut sessions = OpenerUpload::new(&mut opener, session);
-    let uploaded = huawei_session::music_upload::upload_music(
+    let uploaded = huabridge_session::music_upload::upload_music(
         &mut sessions,
         &options,
         &data,
@@ -818,7 +820,7 @@ async fn perform_music_upload(
     state.mark_credential_accepted(&address);
     // A reconnect opened its own session and collected its own connect lines.
     for line in opener.take_traces() {
-        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+        trace.connect_trace(huabridge_proto::policy::Area::Music.name(), &line.event);
     }
     trace.event(
         "music",
@@ -1736,7 +1738,7 @@ fn music_delete_request(
     library: &MusicLibrary,
     track_ids: &[u32],
     playlist_ids: &[u32],
-) -> CommandResult<huawei_session::music_manage::DeleteMusicRequest> {
+) -> CommandResult<huabridge_session::music_manage::DeleteMusicRequest> {
     if !library.synced {
         return Err(CommandError::MusicDelete(MUSIC_NOT_READ.to_owned()));
     }
@@ -1775,7 +1777,7 @@ fn music_delete_request(
                 "Playlist id {id} does not fit the watch's id field."
             ))
         })?;
-        if id == huawei_proto::codec::music::ALL_SONGS_PLAYLIST {
+        if id == huabridge_proto::codec::music::ALL_SONGS_PLAYLIST {
             return Err(CommandError::MusicDelete(
                 "'All songs' is not a playlist that can be deleted.".to_owned(),
             ));
@@ -1793,7 +1795,7 @@ fn music_delete_request(
             playlists.push(id);
         }
     }
-    Ok(huawei_session::music_manage::DeleteMusicRequest {
+    Ok(huabridge_session::music_manage::DeleteMusicRequest {
         track_ids: tracks,
         playlist_ids: playlists,
     })
@@ -1807,7 +1809,9 @@ fn music_delete_request(
 /// credential, a protocol error) keeps the session wording, because the repair is different.
 fn music_delete_open_error(error: ConnectError) -> CommandError {
     if error.is_unreachable() {
-        CommandError::MusicDelete(huawei_session::music_manage::UNREACHABLE_DELETE_NOTE.to_owned())
+        CommandError::MusicDelete(
+            huabridge_session::music_manage::UNREACHABLE_DELETE_NOTE.to_owned(),
+        )
     } else {
         error.into()
     }
@@ -1872,9 +1876,9 @@ async fn delete_music(
         }
     };
     for line in opener.take_traces() {
-        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+        trace.connect_trace(huabridge_proto::policy::Area::Music.name(), &line.event);
     }
-    let result = huawei_session::music_manage::delete_music(&mut session, &request).await;
+    let result = huabridge_session::music_manage::delete_music(&mut session, &request).await;
     session.close().await;
     let outcome = match result {
         Ok(outcome) => outcome,
@@ -1892,7 +1896,7 @@ async fn delete_music(
     // A completed delete proves the saved credential still works.
     state.mark_credential_accepted(&address);
     for line in opener.take_traces() {
-        trace.connect_trace(huawei_proto::policy::Area::Music.name(), &line.event);
+        trace.connect_trace(huabridge_proto::policy::Area::Music.name(), &line.event);
     }
     trace.event(
         "music",
@@ -1952,19 +1956,19 @@ fn watchface_target(
 /// Maps the screen's operation to the wire operation.
 fn codec_watchface_operation(
     operation: WatchfaceOperation,
-) -> huawei_proto::codec::watchface::WatchfaceOperation {
+) -> huabridge_proto::codec::watchface::WatchfaceOperation {
     match operation {
         WatchfaceOperation::Activate => {
-            huawei_proto::codec::watchface::WatchfaceOperation::Activate
+            huabridge_proto::codec::watchface::WatchfaceOperation::Activate
         }
-        WatchfaceOperation::Delete => huawei_proto::codec::watchface::WatchfaceOperation::Delete,
+        WatchfaceOperation::Delete => huabridge_proto::codec::watchface::WatchfaceOperation::Delete,
     }
 }
 
 /// Writes one post-operation watchface list to the cache.
 fn write_watchface_cache(
     cache: &crate::cache::AreaCache,
-    read: &huawei_proto::codec::watchface::WatchfacesRead,
+    read: &huabridge_proto::codec::watchface::WatchfacesRead,
 ) -> CommandResult<()> {
     cache
         .write("watchfaces", read)
@@ -1983,10 +1987,10 @@ fn write_watchface_cache(
 fn finish_watchface_manage(
     cache: &crate::cache::AreaCache,
     result: Result<
-        huawei_session::watchface_manage::WatchfaceManageOutcome,
-        huawei_session::watchface_manage::WatchfaceManageError,
+        huabridge_session::watchface_manage::WatchfaceManageOutcome,
+        huabridge_session::watchface_manage::WatchfaceManageError,
     >,
-) -> CommandResult<huawei_session::watchface_manage::WatchfaceManageOutcome> {
+) -> CommandResult<huabridge_session::watchface_manage::WatchfaceManageOutcome> {
     match result {
         Ok(outcome) => {
             write_watchface_cache(cache, &outcome.read())?;
@@ -1994,8 +1998,9 @@ fn finish_watchface_manage(
         }
         Err(error) => {
             let message = error.description();
-            if let huawei_session::watchface_manage::WatchfaceManageError::NotApplied {
-                read, ..
+            if let huabridge_session::watchface_manage::WatchfaceManageError::NotApplied {
+                read,
+                ..
             } = &error
             {
                 write_watchface_cache(cache, read)?;
@@ -2068,7 +2073,7 @@ async fn manage_watchface(
             trace.event("watchface", "the manage session could not be opened");
             return Err(if error.is_unreachable() {
                 CommandError::Watchface(
-                    huawei_session::watchface_manage::UNREACHABLE_MANAGE_NOTE.to_owned(),
+                    huabridge_session::watchface_manage::UNREACHABLE_MANAGE_NOTE.to_owned(),
                 )
             } else {
                 error.into()
@@ -2076,19 +2081,22 @@ async fn manage_watchface(
         }
     };
     for line in opener.take_traces() {
-        trace.connect_trace(huawei_proto::policy::Area::Watchfaces.name(), &line.event);
+        trace.connect_trace(
+            huabridge_proto::policy::Area::Watchfaces.name(),
+            &line.event,
+        );
     }
-    let request = huawei_session::watchface_manage::WatchfaceManageRequest {
+    let request = huabridge_session::watchface_manage::WatchfaceManageRequest {
         operation: codec_watchface_operation(operation),
         target: file_name,
     };
-    let result = huawei_session::watchface_manage::manage(&mut session, &request).await;
+    let result = huabridge_session::watchface_manage::manage(&mut session, &request).await;
     session.close().await;
     let answered = matches!(
         &result,
         Ok(_)
-            | Err(huawei_session::watchface_manage::WatchfaceManageError::NotApplied { .. })
-            | Err(huawei_session::watchface_manage::WatchfaceManageError::RereadFailed { .. })
+            | Err(huabridge_session::watchface_manage::WatchfaceManageError::NotApplied { .. })
+            | Err(huabridge_session::watchface_manage::WatchfaceManageError::RereadFailed { .. })
     );
     if result.is_err() {
         trace.event("watchface", "manage failed");
@@ -2101,7 +2109,10 @@ async fn manage_watchface(
         state.mark_credential_accepted(&address);
     }
     for line in opener.take_traces() {
-        trace.connect_trace(huawei_proto::policy::Area::Watchfaces.name(), &line.event);
+        trace.connect_trace(
+            huabridge_proto::policy::Area::Watchfaces.name(),
+            &line.event,
+        );
     }
     // The post-operation read is the new cache document in the applied and not-applied cases; no
     // second connection is opened.
@@ -2304,16 +2315,18 @@ fn trim_trailing_whitespace(path: &str) -> std::io::Result<()> {
 
 /// Builds and runs the desktop application.
 ///
-/// With `HUAWEI_FIT_TRACE=1`, writes the same redacted wire trace as the CLI's `init_trace` to
-/// stderr: tags, lengths and JSON key names only. With `HUAWEI_FIT_SYNC_TIMING=1`, installs the
+/// With `HUABRIDGE_TRACE=1`, writes the same redacted wire trace as the CLI's `init_trace` to
+/// stderr: tags, lengths and JSON key names only. With `HUABRIDGE_SYNC_TIMING=1`, installs the
 /// dedicated sync timing target without enabling the wire or provider trace; the switches can be
-/// combined. With neither set, no subscriber is installed.
+/// combined. The `huabridge_config` directive is always installed, so the one-line notice for a
+/// pre-rename environment variable or a first-run data migration reaches stderr.
 fn init_trace() {
-    let Some(filter) = trace_filter(huawei_proto::trace::enabled(), sync_timing_enabled()) else {
-        return;
-    };
+    let mut directives = vec!["huabridge_config=info".to_owned()];
+    if let Some(filter) = trace_filter(huabridge_proto::trace::enabled(), sync_timing_enabled()) {
+        directives.push(filter);
+    }
     use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::new(filter);
+    let filter = EnvFilter::new(directives.join(","));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
@@ -2334,24 +2347,24 @@ fn trace_filter(trace: bool, sync_timing: bool) -> Option<String> {
     if sync_timing {
         directives.push(format!(
             "{}=debug",
-            huawei_session::fetch::SYNC_TIMING_TARGET
+            huabridge_session::fetch::SYNC_TIMING_TARGET
         ));
     }
     if trace {
         directives.push(
-            "huawei_proto::trace=debug,huawei_session::channel=debug,\
-             huawei_session::connect=debug,huawei_session::music_upload=debug,\
-             huawei_session::music_manage=debug,huawei_transport::swift_helper=debug,\
-             huawei_desktop_lib::providers=debug"
+            "huabridge_proto::trace=debug,huabridge_session::channel=debug,\
+             huabridge_session::connect=debug,huabridge_session::music_upload=debug,\
+             huabridge_session::music_manage=debug,huabridge_transport::swift_helper=debug,\
+             huabridge_desktop_lib::providers=debug"
                 .to_owned(),
         );
     }
     Some(directives.join(","))
 }
 
-/// Reads `HUAWEI_FIT_SYNC_TIMING` at the desktop front end, the same rule the session uses.
+/// Reads `HUABRIDGE_SYNC_TIMING` at the desktop front end, the same rule the session uses.
 fn sync_timing_enabled() -> bool {
-    huawei_session::fetch::sync_timing_enabled()
+    huabridge_session::fetch::sync_timing_enabled()
 }
 
 pub fn run() {
@@ -2627,7 +2640,7 @@ mod tests {
     #[test]
     fn an_unreachable_delete_open_names_huawei_health_and_says_nothing_was_deleted() {
         let error = music_delete_open_error(ConnectError::Transport(
-            huawei_transport::TransportError::Timeout,
+            huabridge_transport::TransportError::Timeout,
         ));
         let message = error.to_string();
         assert!(message.starts_with("The music delete failed:"));
@@ -2643,7 +2656,7 @@ mod tests {
     #[test]
     fn a_rejected_credential_keeps_the_pairing_repair_wording() {
         let error = music_delete_open_error(ConnectError::StoredCredentialRejected {
-            stage: huawei_session::connect::ConnectStage::Authenticating,
+            stage: huabridge_session::connect::ConnectStage::Authenticating,
         });
         let message = error.to_string();
         assert!(
@@ -2654,21 +2667,23 @@ mod tests {
     }
 
     fn seed_pairing(directory: &std::path::Path, account_id: &str) {
-        use huawei_session::credentials::CredentialStore as _;
-        use huawei_store::credential_file::{AuthCredentialRecord, account_fingerprint};
+        use huabridge_session::credentials::CredentialStore as _;
+        use huabridge_store::credential_file::{AuthCredentialRecord, account_fingerprint};
         let record = AuthCredentialRecord {
             version: 1,
             account_fingerprint: account_fingerprint(account_id),
             credential: vec![0x5a; 32],
             authentication_mode: None,
         };
-        huawei_store::credential_file::FileCredentialStore::new(directory.join("credentials.json"))
-            .write(
-                huawei_session::credentials::CredentialSlot::PersistentAuthCredential,
-                Some("AA:BB:CC:DD:EE:FF"),
-                &record.encode().expect("encode credential"),
-            )
-            .expect("write credential");
+        huabridge_store::credential_file::FileCredentialStore::new(
+            directory.join("credentials.json"),
+        )
+        .write(
+            huabridge_session::credentials::CredentialSlot::PersistentAuthCredential,
+            Some("AA:BB:CC:DD:EE:FF"),
+            &record.encode().expect("encode credential"),
+        )
+        .expect("write credential");
     }
 
     #[test]
@@ -2684,7 +2699,7 @@ mod tests {
             Err(CommandError::AccountConfirmationRequired)
         ));
         assert!(
-            huawei_session::account::read_account_file_at(&file)
+            huabridge_session::account::read_account_file_at(&file)
                 .expect("read")
                 .is_none(),
             "a refused change writes nothing"
@@ -2696,7 +2711,7 @@ mod tests {
         assert_eq!(status.masked.as_deref(), Some("•••••••••2222"));
         assert_eq!(status.pairings_affected, 1);
         assert_eq!(
-            huawei_session::account::read_account_file_at(&file)
+            huabridge_session::account::read_account_file_at(&file)
                 .expect("read")
                 .expect("value")
                 .id(),
@@ -2719,7 +2734,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let state = AppState::for_test(directory.path());
         let file = directory.path().join("account.json");
-        huawei_session::account::save_account_to(
+        huabridge_session::account::save_account_to(
             &file,
             &Account::new("1111111111111").expect("valid"),
         )
@@ -2727,15 +2742,15 @@ mod tests {
 
         let app = account_status_from(
             &state,
-            huawei_session::account::resolve_desktop_from(&[], directory.path(), Some(&file)),
+            huabridge_session::account::resolve_desktop_from(&[], directory.path(), Some(&file)),
         )
         .expect("app status");
         assert_eq!(app.source, "app");
 
-        huawei_session::account::clear_account_file_at(&file).expect("clear");
+        huabridge_session::account::clear_account_file_at(&file).expect("clear");
         let none = account_status_from(
             &state,
-            huawei_session::account::resolve_desktop_from(&[], directory.path(), Some(&file)),
+            huabridge_session::account::resolve_desktop_from(&[], directory.path(), Some(&file)),
         )
         .expect("none status");
         assert!(!none.configured);
@@ -2743,12 +2758,12 @@ mod tests {
         assert!(none.masked.is_none());
 
         let environment = vec![(
-            huawei_session::account::ACCOUNT_ENV.to_owned(),
+            huabridge_session::account::ACCOUNT_ENV.to_owned(),
             "3333333333333".to_owned(),
         )];
         let env = account_status_from(
             &state,
-            huawei_session::account::resolve_desktop_from(
+            huabridge_session::account::resolve_desktop_from(
                 &environment,
                 directory.path(),
                 Some(&file),
@@ -2764,22 +2779,22 @@ mod tests {
     fn sync_timing_alone_does_not_enable_wire_or_provider_trace() {
         assert_eq!(trace_filter(false, false), None);
         let sync = trace_filter(false, true).expect("sync timing filter");
-        assert_eq!(sync, "huawei_sync_timing=debug");
-        assert!(!sync.contains("huawei_proto::trace"));
-        assert!(!sync.contains("huawei_session::channel"));
-        assert!(!sync.contains("huawei_transport::swift_helper"));
-        assert!(!sync.contains("huawei_desktop_lib::providers"));
+        assert_eq!(sync, "huabridge_sync_timing=debug");
+        assert!(!sync.contains("huabridge_proto::trace"));
+        assert!(!sync.contains("huabridge_session::channel"));
+        assert!(!sync.contains("huabridge_transport::swift_helper"));
+        assert!(!sync.contains("huabridge_desktop_lib::providers"));
     }
 
-    fn watchface_read(active: &str) -> huawei_proto::codec::watchface::WatchfacesRead {
-        use huawei_proto::codec::watchface::WatchfaceFace;
+    fn watchface_read(active: &str) -> huabridge_proto::codec::watchface::WatchfacesRead {
+        use huabridge_proto::codec::watchface::WatchfaceFace;
         let face = |name: &str, kind: u64| WatchfaceFace {
             file_name: Some(name.to_owned()),
             version: Some("1.0".to_owned()),
             r#type: Some(kind),
             ..WatchfaceFace::default()
         };
-        huawei_proto::codec::watchface::WatchfacesRead {
+        huabridge_proto::codec::watchface::WatchfacesRead {
             faces: vec![
                 face("face_a", if active == "face_a" { 0x01 } else { 0x00 }),
                 face("face_b", if active == "face_b" { 0x01 } else { 0x00 }),
@@ -2788,7 +2803,7 @@ mod tests {
                 ("face_a".to_owned(), "Face A".to_owned()),
                 ("face_b".to_owned(), "Face B".to_owned()),
             ])),
-            ..huawei_proto::codec::watchface::WatchfacesRead::default()
+            ..huabridge_proto::codec::watchface::WatchfacesRead::default()
         }
     }
 
@@ -2802,7 +2817,7 @@ mod tests {
         let error = finish_watchface_manage(
             &cache,
             Err(
-                huawei_session::watchface_manage::WatchfaceManageError::NotApplied {
+                huabridge_session::watchface_manage::WatchfaceManageError::NotApplied {
                     operation: "activate",
                     code: Some(0),
                     result: "7f = 0x00000000".to_owned(),
@@ -2813,7 +2828,7 @@ mod tests {
         .expect_err("a list that did not change is an error");
         assert!(error.to_string().contains("did not apply"), "{error}");
 
-        let cached: huawei_proto::codec::watchface::WatchfacesRead = serde_json::from_value(
+        let cached: huabridge_proto::codec::watchface::WatchfacesRead = serde_json::from_value(
             cache
                 .read("watchfaces")
                 .expect("cache read")
@@ -2837,8 +2852,8 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let cache = crate::cache::AreaCache::new(directory.path(), "AA:BB:CC:DD:EE:FF");
         let read = watchface_read("face_b");
-        let outcome = huawei_session::watchface_manage::WatchfaceManageOutcome {
-            operation: huawei_proto::codec::watchface::WatchfaceOperation::Activate,
+        let outcome = huabridge_session::watchface_manage::WatchfaceManageOutcome {
+            operation: huabridge_proto::codec::watchface::WatchfaceOperation::Activate,
             file_name: "face_b".to_owned(),
             version: "1.0".to_owned(),
             acknowledged: true,
@@ -2857,28 +2872,28 @@ mod tests {
     fn the_wire_trace_keeps_every_directive_when_sync_timing_is_added() {
         let trace = trace_filter(true, false).expect("trace filter");
         for directive in [
-            "huawei_proto::trace=debug",
-            "huawei_session::channel=debug",
-            "huawei_session::connect=debug",
-            "huawei_session::music_upload=debug",
-            "huawei_session::music_manage=debug",
-            "huawei_transport::swift_helper=debug",
-            "huawei_desktop_lib::providers=debug",
+            "huabridge_proto::trace=debug",
+            "huabridge_session::channel=debug",
+            "huabridge_session::connect=debug",
+            "huabridge_session::music_upload=debug",
+            "huabridge_session::music_manage=debug",
+            "huabridge_transport::swift_helper=debug",
+            "huabridge_desktop_lib::providers=debug",
         ] {
             assert!(trace.contains(directive), "missing {directive}: {trace}");
         }
-        assert!(!trace.contains("huawei_sync_timing"));
+        assert!(!trace.contains("huabridge_sync_timing"));
 
         let both = trace_filter(true, true).expect("trace and sync timing");
-        assert!(both.starts_with("huawei_sync_timing=debug,"));
+        assert!(both.starts_with("huabridge_sync_timing=debug,"));
         for directive in [
-            "huawei_proto::trace=debug",
-            "huawei_session::channel=debug",
-            "huawei_session::connect=debug",
-            "huawei_session::music_upload=debug",
-            "huawei_session::music_manage=debug",
-            "huawei_transport::swift_helper=debug",
-            "huawei_desktop_lib::providers=debug",
+            "huabridge_proto::trace=debug",
+            "huabridge_session::channel=debug",
+            "huabridge_session::connect=debug",
+            "huabridge_session::music_upload=debug",
+            "huabridge_session::music_manage=debug",
+            "huabridge_transport::swift_helper=debug",
+            "huabridge_desktop_lib::providers=debug",
         ] {
             assert!(both.contains(directive), "missing {directive}: {both}");
         }

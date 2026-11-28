@@ -94,22 +94,22 @@ pub fn print_failure(error: &CliError, json: bool) {
 pub fn usage() -> String {
     String::from(
         "\
-Huawei Fit 4 CLI
+HuaBridge — an unofficial desktop and CLI companion for Huawei watches
 
 Usage:
-  huawei-fit account status [--json]
-  huawei-fit credentials status [--device address] [--json]
-  huawei-fit diagnose --device <address> [--report] [--json]
-  huawei-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
+  huabridge-fit account status [--json]
+  huabridge-fit credentials status [--device address] [--json]
+  huabridge-fit diagnose --device <address> [--report] [--json]
+  huabridge-fit fetch <area> --device <address> [--since date] [--until date] [--out dir] [--json]
          areas: capabilities device activity sleep workouts alarms watchfaces apps music contacts files p2p all
-  huawei-fit pair --device <address> --confirm-same-account-pair [--timeout seconds]
-  huawei-fit doctor
-  huawei-fit devices [--json]
-  huawei-fit scan [--timeout seconds] [--json]
-  huawei-fit services --device <address> [--timeout seconds] [--json]
-  huawei-fit probe --device <address> [--timeout seconds] [--capture path] [--json]
-  huawei-fit music upload <file> --device <address> --confirm-upload [--title title] [--artist artist] [--json]
-  huawei-fit music delete --device <address> --track-id <id> [--track-id <id>] [--playlist-id <id>] [--yes] [--json]
+  huabridge-fit pair --device <address> --confirm-same-account-pair [--timeout seconds]
+  huabridge-fit doctor
+  huabridge-fit devices [--json]
+  huabridge-fit scan [--timeout seconds] [--json]
+  huabridge-fit services --device <address> [--timeout seconds] [--json]
+  huabridge-fit probe --device <address> [--timeout seconds] [--capture path] [--json]
+  huabridge-fit music upload <file> --device <address> --confirm-upload [--title title] [--artist artist] [--json]
+  huabridge-fit music delete --device <address> --track-id <id> [--track-id <id>] [--playlist-id <id>] [--yes] [--json]
 
 Offline:
   --sim <scenario>       use the virtual Watch Fit 4 (default: default)
@@ -119,9 +119,9 @@ Offline:
 
 probe sends one unencrypted DeviceConfig/LinkParams (service 0x01, command 0x01)
 request only. It does not authenticate, sync, pair through an API, or reset the watch.
-The Huawei user ID is read from HUAWEI_USER_ID (environment, else the nearest .env, else the app's ~/.config/huawei-fit/account.json); it is only shown masked.
+The Huawei user ID is read from HUABRIDGE_USER_ID (environment, else the nearest .env, else the app's ~/.config/huabridge/account.json); it is only shown masked.
 pair authenticates (first bind, resume or reconnect) and sends the account ID; no time/settings/sync/reset.
-diagnose reads only state macOS already has. HUAWEI_FIT_TRACE=1 prints a redacted wire trace.
+diagnose reads only state macOS already has. HUABRIDGE_TRACE=1 prints a redacted wire trace.
 diagnose --report also queries SDP and, with a verified credential, reads capabilities and product
 versions on one read-only session; it never binds. Its output is safe to paste into an issue.
 fetch reads health data with the stored credential (never binds) and writes samples under --out.
@@ -158,7 +158,7 @@ mod tests {
             assert!(text.contains(command), "missing {command}");
         }
         assert!(text.contains("--sim <scenario>"));
-        assert!(text.contains("HUAWEI_FIT_TRACE=1"));
+        assert!(text.contains("HUABRIDGE_TRACE=1"));
     }
 
     #[test]

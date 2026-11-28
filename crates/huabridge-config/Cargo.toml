@@ -1,0 +1,17 @@
+[package]
+name = "huabridge-config"
+description = "Shared environment and storage-location configuration for HuaBridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

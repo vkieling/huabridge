@@ -1,14 +1,14 @@
 # Desktop shell
 
-Tauri 2 backend for the watch screens. In demo mode it reads the `huawei-sim` virtual Fit 4 into a
+Tauri 2 backend for the watch screens. In demo mode it reads the `huabridge-sim` virtual Fit 4 into a
 temporary SQLite database and credential file, so every screen works without Bluetooth.
 
 ## Build and test (offline)
 
 ```sh
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-cargo build -p huawei-desktop
-cargo test -p huawei-desktop
+cargo build -p huabridge-desktop
+cargo test -p huabridge-desktop
 (cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm run test)
 ```
 
@@ -17,7 +17,7 @@ and a temp store. They never open Bluetooth, the real store or the credential fi
 
 ## Demo mode
 
-The app starts live. `HUAWEI_DESKTOP_DEMO=1` starts the simulator instead; any other value, or the
+The app starts live. `HUABRIDGE_DESKTOP_DEMO=1` starts the simulator instead; any other value, or the
 variable being unset, means the real watch, so a misspelt flag never silently shows demo data. The
 `set_demo_mode` command switches at runtime, and the Watch settings screen has the same switch. The
 startup seed runs once per process (the demo database is in a fresh temp directory), so the screens
@@ -26,7 +26,7 @@ open with 30 days of simulated data.
 To run only the backend without Bluetooth, use the example binding exporter:
 
 ```sh
-cargo run -p huawei-desktop --example export-bindings
+cargo run -p huabridge-desktop --example export-bindings
 ```
 
 To screenshot the screens with sim data, build the bundle and launch it with demo mode on; the
@@ -36,7 +36,7 @@ sidecar and Bluetooth usage description are only needed for a real watch:
 apps/desktop/src-tauri/scripts/stage-helper.sh   # optional for demo; required for a live bundle
 (cd apps/desktop/ui && npm run build)
 (cd apps/desktop/src-tauri && ../ui/node_modules/.bin/tauri build --config tauri.bundle.conf.json --bundles app)
-HUAWEI_DESKTOP_DEMO=1 "target/release/bundle/macos/Huawei Watch.app/Contents/MacOS/huawei-desktop"
+HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/MacOS/huabridge-desktop"
 ```
 
 The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the link detail
@@ -63,11 +63,11 @@ instance after the new bundle verifies. Use `./scripts/relaunch-desktop.sh --bui
 build without quitting or launching anything. A normal launch can run the app's one-time
 authenticated watch check if enabled in App settings; it does not pair or run a full sync.
 
-A live build resolves the helper from `HUAWEI_BT_HELPER`, next to the executable, or
-`Contents/MacOS/huawei-bt-helper`. It still needs the account id and the credential file
-(`HUAWEI_CREDENTIALS_FILE` or `~/.config/huawei-fit/credentials.json`). The account id comes from
-App settings (`~/.config/huawei-fit/account.json`, mode 0600, directory 0700), then
-`HUAWEI_USER_ID` in the process environment, then the nearest `.env`; this order makes a Finder
+A live build resolves the helper from `HUABRIDGE_BT_HELPER`, next to the executable, or
+`Contents/MacOS/huabridge-bt-helper`. It still needs the account id and the credential file
+(`HUABRIDGE_CREDENTIALS_FILE` or `~/.config/huabridge/credentials.json`). The account id comes from
+App settings (`~/.config/huabridge/account.json`, mode 0600, directory 0700), then
+`HUABRIDGE_USER_ID` in the process environment, then the nearest `.env`; this order makes a Finder
 launch work and lets the app value win. `account_status`, `set_account_id` and `clear_account_id`
 back the App settings section and the Connect gate; the raw id never crosses the IPC boundary,
 only a last-four mask. Pairing is refused in demo mode and requires the Connect screen's preflight

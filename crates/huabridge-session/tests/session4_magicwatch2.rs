@@ -1,0 +1,334 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+//! End-to-end session tests against the virtual Honor MagicWatch 2.
+//!
+//! The profile is the registry row, not a Fit 4 profile: `Quirks::NONE`, `verified: false` and
+//! `transactions_encrypted: false`. The simulator plays support type 1 with a classic HiChain
+//! handshake, so the only difference from the Fit 4 that matters to the session is the missing
+//! transaction envelope — exactly the path a plaintext Gadgetbridge coordinator takes.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+
+use huabridge_devices::DeviceProfile;
+use huabridge_devices::quirks::Quirks;
+use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
+use huabridge_proto::crypto::primitives::AuthToken;
+use huabridge_proto::policy::{Area, Intent};
+use huabridge_session::account::Account;
+use huabridge_session::clock::Clock;
+use huabridge_session::connect::{
+    AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
+};
+use huabridge_session::credentials::{
+    CredentialError, CredentialLifecycle, CredentialSlot, CredentialStore, PromotionEvidence,
+};
+use huabridge_session::fetch::{
+    AreaOutcome, FetchOptions, FetchReport, FetchWindow, SessionOpener, fetch_areas,
+};
+use huabridge_sim::SimModel;
+use huabridge_sim::engine::{DEFAULT_STORED_TOKEN, SimConfig};
+use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
+
+const ACCOUNT: &str = "12345678901234567890";
+
+type RecordKey = (String, Option<String>);
+
+/// In-memory credential store; the session must not depend on `huabridge-store`.
+#[derive(Default)]
+struct MemoryStore(Mutex<HashMap<RecordKey, Vec<u8>>>);
+
+impl CredentialStore for MemoryStore {
+    fn read(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        Ok(guard.get(&key).cloned())
+    }
+
+    fn write(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+        value: &[u8],
+    ) -> Result<(), CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        guard.insert(key, value.to_vec());
+        Ok(())
+    }
+
+    fn delete(
+        &self,
+        slot: CredentialSlot,
+        device_address: Option<&str>,
+    ) -> Result<(), CredentialError> {
+        let key = (slot.as_str().to_owned(), device_address.map(str::to_owned));
+        let mut guard = self
+            .0
+            .lock()
+            .map_err(|_| CredentialError::Storage("poisoned".into()))?;
+        guard.remove(&key);
+        Ok(())
+    }
+}
+
+/// The registry profile a MagicWatch 2 session must use.
+fn magicwatch2_profile() -> DeviceProfile {
+    huabridge_devices::Registry::global()
+        .lookup(SimModel::MagicWatch2.device_name())
+        .expect("the virtual MagicWatch 2 name matches its registry row")
+        .clone()
+}
+
+/// The classic-HiChain mode the support-type-1 link negotiates (auth mode 2 in `01/33`).
+fn magicwatch2_mode() -> AuthenticationMode {
+    AuthenticationMode {
+        path: AuthPath::HiChain,
+        support_type: 1,
+        authentication_mode: 2,
+    }
+}
+
+fn store_with_verified() -> MemoryStore {
+    let store = MemoryStore::default();
+    let lifecycle = CredentialLifecycle::new(&store);
+    lifecycle
+        .begin_registration(
+            &AuthToken::new(DEFAULT_STORED_TOKEN.to_vec()),
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            Some(&magicwatch2_mode()),
+        )
+        .expect("register pending");
+    lifecycle
+        .promote_pending(
+            ACCOUNT,
+            Some(SIM_ADDRESS),
+            PromotionEvidence::ClassicHiChainBindProofsVerified,
+        )
+        .expect("promote");
+    store
+}
+
+fn account() -> Account {
+    Account::new(ACCOUNT).expect("valid account id")
+}
+
+struct FixedClock(DateTime<Utc>);
+
+impl Clock for FixedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+fn clock() -> &'static FixedClock {
+    static CLOCK: std::sync::OnceLock<FixedClock> = std::sync::OnceLock::new();
+    CLOCK.get_or_init(|| {
+        FixedClock(DateTime::from_timestamp(1_700_000_000, 0).expect("fixed clock"))
+    })
+}
+
+/// Opens one fresh, already-bound MagicWatch 2 per area.
+struct MagicWatch2Opener {
+    profile: DeviceProfile,
+    store: MemoryStore,
+    handles: Vec<SimWatchHandle>,
+}
+
+impl MagicWatch2Opener {
+    fn new() -> Self {
+        Self {
+            profile: magicwatch2_profile(),
+            store: store_with_verified(),
+            handles: Vec::new(),
+        }
+    }
+}
+
+impl SessionOpener for MagicWatch2Opener {
+    async fn open(&mut self, area: Area) -> Result<AuthenticatedSession, ConnectError> {
+        let config = SimConfig::for_scenario(huabridge_sim::Scenario::Default)
+            .with_model(SimModel::MagicWatch2)
+            .with_intent(Intent::Fetch(area));
+        let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+        self.handles.push(watch);
+        connect_with(
+            transport,
+            &self.profile,
+            &self.store,
+            &account(),
+            ConnectOptions::new(SessionIntent::Fetch(area), clock())
+                .with_device_address(SIM_ADDRESS)
+                .with_timeout(Duration::from_secs(5)),
+        )
+        .await
+    }
+}
+
+fn window(days: i64) -> FetchWindow {
+    let now = SimConfig::default().now;
+    FetchWindow::new(now - chrono::Duration::days(days), now, 2_000).expect("valid window")
+}
+
+fn options() -> FetchOptions {
+    FetchOptions::new(window(7)).with_pause(Duration::ZERO)
+}
+
+fn area_ok(report: &FetchReport, area: Area) -> &serde_json::Value {
+    match report.area(area) {
+        Some(AreaOutcome::Ok(value)) => value,
+        other => panic!("expected {area:?} to be read, got {other:?}"),
+    }
+}
+
+fn area_skipped(report: &FetchReport, area: Area) -> String {
+    match report.area(area) {
+        Some(AreaOutcome::Skipped(reason)) => reason.clone(),
+        other => panic!("expected {area:?} to be skipped, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn magicwatch2_reconnects_plaintext_with_its_registry_profile() {
+    let config = SimConfig::for_scenario(huabridge_sim::Scenario::Default)
+        .with_model(SimModel::MagicWatch2)
+        .with_intent(Intent::Fetch(Area::Device));
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+    let profile = magicwatch2_profile();
+    assert_eq!(profile.id, "honor-magic-watch-2");
+    assert_eq!(profile.quirks, Quirks::NONE);
+    assert!(!profile.verified());
+    assert!(!profile.transactions_encrypted);
+
+    let mut session = connect_with(
+        transport,
+        &profile,
+        &store_with_verified(),
+        &account(),
+        ConnectOptions::new(SessionIntent::Fetch(Area::Device), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_secs(5)),
+    )
+    .await
+    .expect("the plaintext model connects");
+
+    assert_eq!(session.pairing_intent_name(), "reconnect");
+    assert_eq!(session.authentication_path(), AuthPath::HiChain);
+    assert_eq!(session.support_type(), 1);
+    assert_eq!(session.authentication_mode(), 2);
+    assert_eq!(session.encryption_method(), 0x00);
+    assert!(
+        !session.channel().transactions_encrypted(),
+        "the channel follows the profile"
+    );
+    assert!(!watch.is_encrypted());
+    assert!(watch.account_submitted());
+    assert_eq!(watch.account_pushes_sent(), 0);
+    assert!(watch.violations().is_empty());
+    assert!(!watch.sealed_on_plaintext_model());
+    assert_eq!(session.capabilities().quirks, Quirks::NONE);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn every_supported_area_reads_and_the_unsupported_ones_skip() {
+    let mut opener = MagicWatch2Opener::new();
+    let requested = [
+        Area::Capabilities,
+        Area::Device,
+        Area::Activity,
+        Area::Sleep,
+        Area::Workouts,
+        Area::Alarms,
+        Area::Apps,
+        Area::Music,
+        Area::Contacts,
+        Area::P2p,
+        Area::Watchfaces,
+        Area::Files,
+    ];
+    let mut progress = Vec::new();
+    let report = fetch_areas(&mut opener, &requested, &options(), &mut progress).await;
+
+    for area in [
+        Area::Capabilities,
+        Area::Device,
+        Area::Activity,
+        Area::Sleep,
+        Area::Workouts,
+        Area::Alarms,
+        Area::Apps,
+        Area::P2p,
+        Area::Files,
+    ] {
+        area_ok(&report, area);
+    }
+
+    // The capability answer, not a Fit 4 constant, decides these.
+    assert!(area_skipped(&report, Area::Music).contains("0x25"));
+    assert!(area_skipped(&report, Area::Watchfaces).contains("0x27"));
+    assert!(area_skipped(&report, Area::Contacts).contains("03/02"));
+
+    let activity = area_ok(&report, Area::Activity);
+    assert!(
+        activity["records"]
+            .as_array()
+            .is_some_and(|records| !records.is_empty()),
+        "the shorter MagicWatch 2 dataset still has activity: {activity}"
+    );
+    let workouts = area_ok(&report, Area::Workouts);
+    assert!(
+        workouts["workouts"]
+            .as_array()
+            .is_some_and(|records| !records.is_empty()),
+        "the shorter MagicWatch 2 dataset still has workouts: {workouts}"
+    );
+
+    assert_eq!(opener.handles.len(), requested.len());
+    for handle in &opener.handles {
+        assert!(handle.violations().is_empty(), "{:?}", handle.violations());
+        assert!(!handle.is_encrypted());
+        assert!(!handle.sealed_on_plaintext_model());
+    }
+}
+
+#[tokio::test]
+async fn the_virtual_magicwatch2_has_no_fit4_quirks_in_its_profile() {
+    let profile = magicwatch2_profile();
+    assert_eq!(profile.quirks.enabled_count(), 0);
+    assert!(!profile.transactions_encrypted);
+
+    let mut opener = MagicWatch2Opener::new();
+    let report = fetch_areas(
+        &mut opener,
+        &[Area::Device, Area::Activity],
+        &options(),
+        &mut Vec::new(),
+    )
+    .await;
+    // Device reads are plaintext on this model, so `01/07`/`01/08` succeed.
+    area_ok(&report, Area::Device);
+    let device = opener.handles.first().expect("device connection");
+    assert!(
+        device.served_commands().contains(&(0x01, 0x07)),
+        "{:?}",
+        device.served_commands()
+    );
+    for handle in &opener.handles {
+        assert!(!handle.is_encrypted());
+    }
+}

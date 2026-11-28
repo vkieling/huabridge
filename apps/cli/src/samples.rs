@@ -76,7 +76,7 @@ impl SampleStore {
     /// Writes every raw file the run downloaded below `<directory>/raw/`.
     ///
     /// The Swift file reader writes these while it reads (`HuaweiFetchOptions.rawDirectory`); the
-    /// Rust session returns them in [`huawei_session::FetchReport::raw_files`] instead, so the
+    /// Rust session returns them in [`huabridge_session::FetchReport::raw_files`] instead, so the
     /// CLI owns the layout (`docs/data/samples.md`).
     ///
     /// # Errors
@@ -85,7 +85,7 @@ impl SampleStore {
     pub fn write_raw(
         &self,
         directory: &Path,
-        files: &[huawei_session::areas::files::RawFile],
+        files: &[huabridge_session::areas::files::RawFile],
     ) -> Result<(), io::Error> {
         if files.is_empty() {
             return Ok(());
@@ -203,7 +203,7 @@ mod tests {
             static COUNTER: AtomicU32 = AtomicU32::new(0);
             let id = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "huawei-fit-test-{}-{id}-{name}",
+                "huabridge-fit-test-{}-{id}-{name}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);

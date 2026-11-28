@@ -124,5 +124,5 @@ A measure that is not a new area uses `metricArea` / `metricColor`; a new sport 
 - `lib/color-guard.test.ts` — no new hex/rgb/hsl literals in `.ts`/`.tsx`. Allowed: `palette.ts`
   fallbacks, tests, mock cover art, watch artwork.
 - Screenshots from the mock (`?mock=normal&theme=light|dark`) are the visual check; see the shot
-  script under `~/.cache/huawei-desktop/` for the loopback Chrome flow. `?battery=low` (15%) and
+  script under `~/.cache/huabridge-desktop/` for the loopback Chrome flow. `?battery=low` (15%) and
   `?battery=critical` (8%) are the mock's low-battery states.

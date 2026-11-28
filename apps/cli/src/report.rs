@@ -16,11 +16,11 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value, json};
 
-use huawei_devices::profile::{AuthHint, DeviceProfile, TransportKind};
-use huawei_devices::registry::{Registry, UNKNOWN_ID};
-use huawei_devices::{ModelFamily, QuirksSource, Support};
-use huawei_proto::codec::device::ProductInformation;
-use huawei_session::connect::AuthenticatedSession;
+use huabridge_devices::profile::{AuthHint, DeviceProfile, TransportKind};
+use huabridge_devices::registry::{Registry, UNKNOWN_ID};
+use huabridge_devices::{ModelFamily, QuirksSource, Support};
+use huabridge_proto::codec::device::ProductInformation;
+use huabridge_session::connect::AuthenticatedSession;
 
 use crate::output::CliError;
 
@@ -277,9 +277,9 @@ pub fn expected_sdp(profile: Option<&DeviceProfile>) -> &'static str {
             .iter()
             .find(|entry| entry.profile.id == profile.id)
             .map_or("unknown", |entry| match entry.sdp {
-                huawei_devices::registry::SdpService::Huawei => "huawei",
-                huawei_devices::registry::SdpService::Honor => "honor",
-                huawei_devices::registry::SdpService::None => "none",
+                huabridge_devices::registry::SdpService::Huawei => "huawei",
+                huabridge_devices::registry::SdpService::Honor => "honor",
+                huabridge_devices::registry::SdpService::None => "none",
             })
     })
 }
@@ -526,7 +526,7 @@ fn encryption_method(method: u8) -> &'static str {
 pub async fn connected_facts(session: &mut AuthenticatedSession) -> ConnectedFacts {
     let capabilities = session.capabilities().capabilities.clone();
     let (versions, product_information_error) =
-        match huawei_session::areas::device::product_information(session).await {
+        match huabridge_session::areas::device::product_information(session).await {
             Ok(info) => (Some(ProductVersions::from_information(&info)), None),
             Err(error) => (None, Some(error.to_string())),
         };
@@ -758,7 +758,7 @@ pub fn render_human(report: &VerificationReport) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "HuaweiFit verification report (format {})",
+        "HuaBridge verification report (format {})",
         report.format_version
     );
     let _ = match (&report.model.display_name, report.model.transport) {
@@ -920,8 +920,11 @@ fn safe_word(map: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// Builds the SDP facts from `services` records.
 #[must_use]
-pub fn sdp_facts(records: &[huawei_transport::ServiceRecord], expected: Option<&str>) -> SdpFacts {
-    use huawei_devices::registry::{HONOR_SDP_SERVICE_UUID, HUAWEI_SDP_SERVICE_UUID};
+pub fn sdp_facts(
+    records: &[huabridge_transport::ServiceRecord],
+    expected: Option<&str>,
+) -> SdpFacts {
+    use huabridge_devices::registry::{HONOR_SDP_SERVICE_UUID, HUAWEI_SDP_SERVICE_UUID};
 
     let huawei = records
         .iter()
@@ -958,8 +961,8 @@ pub fn sdp_failure(error: &CliError) -> SdpFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use huawei_proto::codec::device::ProductInformation;
-    use huawei_transport::ServiceRecord;
+    use huabridge_proto::codec::device::ProductInformation;
+    use huabridge_transport::ServiceRecord;
 
     fn diagnosis_with_secrets() -> Map<String, Value> {
         let mut map = Map::new();
@@ -1051,7 +1054,7 @@ mod tests {
             &diagnosis_with_secrets(),
             sdp_facts(
                 &[ServiceRecord {
-                    uuid: huawei_devices::registry::HUAWEI_SDP_SERVICE_UUID.to_owned(),
+                    uuid: huabridge_devices::registry::HUAWEI_SDP_SERVICE_UUID.to_owned(),
                     name: None,
                     rfcomm_channel: Some(16),
                 }],

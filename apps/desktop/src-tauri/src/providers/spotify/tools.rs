@@ -12,7 +12,7 @@
 //! 3. `~/.local/bin` (the usual `pipx` location),
 //! 4. each `PATH` directory, in order.
 //!
-//! `HUAWEI_FIT_SPOTDL_OVERRIDE` names one executable for tests or a non-standard prefix; a set
+//! `HUABRIDGE_SPOTDL_OVERRIDE` names one executable for tests or a non-standard prefix; a set
 //! override is exclusive, so a test can also ask for the missing state. The version probe is
 //! `spotdl --version` with a 5 s timeout. Nothing here touches the network.
 
@@ -30,7 +30,10 @@ use super::super::youtube::tools::{ToolOverrides, YoutubeTools};
 use super::isolation::{self, PrivateEnvironment};
 
 /// Test-only override for the `spotdl` executable. When set, it is the only candidate.
-pub const SPOTDL_OVERRIDE_ENV: &str = "HUAWEI_FIT_SPOTDL_OVERRIDE";
+pub const SPOTDL_OVERRIDE_ENV: &str = "HUABRIDGE_SPOTDL_OVERRIDE";
+
+/// Pre-rename override, still accepted with one deprecation line.
+pub const SPOTDL_OVERRIDE_ENV_LEGACY: &str = "HUAWEI_FIT_SPOTDL_OVERRIDE";
 
 /// How long a version probe may take before the tool is reported as found with a problem.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -108,8 +111,7 @@ impl SpotifyToolOverrides {
     /// Reads the override variables. An empty value counts as unset.
     #[must_use]
     pub fn from_env() -> Self {
-        let spotdl = env::var_os(SPOTDL_OVERRIDE_ENV)
-            .filter(|value| !value.is_empty())
+        let spotdl = huabridge_config::env::var(SPOTDL_OVERRIDE_ENV, SPOTDL_OVERRIDE_ENV_LEGACY)
             .map(PathBuf::from);
         Self {
             spotdl,

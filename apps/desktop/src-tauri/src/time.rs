@@ -138,7 +138,7 @@ pub fn mask_serial(serial: &str) -> String {
     format!("****{visible}")
 }
 
-/// The human label of a `huawei_proto::policy::Area`, as the sync dialog shows it.
+/// The human label of a `huabridge_proto::policy::Area`, as the sync dialog shows it.
 #[must_use]
 pub fn area_label(area: &str) -> &'static str {
     match area {

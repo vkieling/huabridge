@@ -1,7 +1,7 @@
 /**
  * Diagnostics: the redacted trace stream.
  *
- * What is printed is exactly what `huawei_proto::trace` allows: direction, time, service and
+ * What is printed is exactly what `huabridge_proto::trace` allows: direction, time, service and
  * command, the length on the wire, TLV tags and JSON key names. Values, addresses, account ids and
  * keys never reach this screen, and the note says so without decoration.
  */
@@ -133,7 +133,7 @@ export default function Diagnostics() {
         footer={
           <>
             <span>
-              HUAWEI_FIT_TRACE=1 shows the same fields in the CLI. Run a sync to see a full area.
+              HUABRIDGE_TRACE=1 shows the same fields in the CLI. Run a sync to see a full area.
             </span>
             <Link className="panel-link" to="/connect">
               Connect and trace →

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! End-to-end tests for every `huawei-fit` command against the virtual Watch Fit 4.
+//! End-to-end tests for every `huabridge-fit` command against the virtual Watch Fit 4.
 //!
 //! Nothing here touches Bluetooth: `--sim` starts an in-process simulator on a memory link. Each
 //! test uses its own temp HOME, credential file and working directory, so no real account,
@@ -266,7 +266,7 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
 
     // Nothing identifying reaches either form of the report.
     let json = String::from_utf8_lossy(&output.stdout);
-    for secret in [ADDRESS, ACCOUNT, huawei_sim::dataset::SIM_SERIAL_NUMBER] {
+    for secret in [ADDRESS, ACCOUNT, huabridge_sim::dataset::SIM_SERIAL_NUMBER] {
         assert!(!json.contains(secret), "JSON leaked {secret}: {json}");
     }
     let human = command(&home)
@@ -275,10 +275,10 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
         .expect("run human report");
     assert!(human.status.success(), "{human:?}");
     let text = String::from_utf8_lossy(&human.stdout);
-    assert!(text.contains("HuaweiFit verification report"));
+    assert!(text.contains("HuaBridge verification report"));
     assert!(text.contains("watch-fit-4"));
     assert!(text.contains("Steps: linkParameters=ok"));
-    for secret in [ADDRESS, ACCOUNT, huawei_sim::dataset::SIM_SERIAL_NUMBER] {
+    for secret in [ADDRESS, ACCOUNT, huabridge_sim::dataset::SIM_SERIAL_NUMBER] {
         assert!(
             !text.contains(secret),
             "human report leaked {secret}: {text}"
@@ -608,9 +608,10 @@ fn pair_reconnects_with_a_stored_credential() {
 fn pair_backs_up_and_recovers_from_a_stale_verified_credential() {
     let home = TempHome::new("pair-stale");
     home.seed_stale_credential();
-    let original = huawei_store::credential_file::FileCredentialStore::new(home.credentials_path())
-        .load_entries()
-        .expect("stale credential file");
+    let original =
+        huabridge_store::credential_file::FileCredentialStore::new(home.credentials_path())
+            .load_entries()
+            .expect("stale credential file");
     let output = command(&home)
         .args(["pair", "--sim", "default", "--confirm-same-account-pair"])
         .output()
@@ -638,7 +639,7 @@ fn pair_backs_up_and_recovers_from_a_stale_verified_credential() {
     assert_eq!(backups.len(), 1, "{backups:?}");
     // The first attempt saves a client identity before it fails, so the backup is the file as it
     // stood at recovery time: every originally seeded entry must still be there, byte-for-byte.
-    let backup = huawei_store::credential_file::FileCredentialStore::new(&backups[0])
+    let backup = huabridge_store::credential_file::FileCredentialStore::new(&backups[0])
         .load_entries()
         .expect("backup entries");
     for (key, value) in &original {
@@ -797,7 +798,7 @@ fn fetch_exits_nonzero_when_the_watch_forgot_the_pairing() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("huawei-fit pair --confirm-same-account-pair"),
+        stdout.contains("huabridge-fit pair --confirm-same-account-pair"),
         "{stdout}"
     );
 
@@ -901,9 +902,9 @@ fn sync_timing_is_opt_in_and_visible_without_the_wire_trace() {
     let timed_home = TempHome::new("sync-timing-on");
     timed_home.seed_credential();
     let timed = command(&timed_home)
-        .env("HUAWEI_FIT_SYNC_TIMING", "1")
-        .env_remove("HUAWEI_FIT_TRACE")
-        .env_remove("HUAWEI_FIT_UPLOAD_TIMING")
+        .env("HUABRIDGE_SYNC_TIMING", "1")
+        .env_remove("HUABRIDGE_TRACE")
+        .env_remove("HUABRIDGE_UPLOAD_TIMING")
         .args([
             "fetch",
             "files",
@@ -950,9 +951,9 @@ fn sync_timing_is_opt_in_and_visible_without_the_wire_trace() {
     let plain_home = TempHome::new("sync-timing-off");
     plain_home.seed_credential();
     let plain = command(&plain_home)
-        .env_remove("HUAWEI_FIT_SYNC_TIMING")
-        .env_remove("HUAWEI_FIT_TRACE")
-        .env_remove("HUAWEI_FIT_UPLOAD_TIMING")
+        .env_remove("HUABRIDGE_SYNC_TIMING")
+        .env_remove("HUABRIDGE_TRACE")
+        .env_remove("HUABRIDGE_UPLOAD_TIMING")
         .args([
             "fetch",
             "files",
@@ -982,8 +983,8 @@ fn sync_timing_and_the_wire_trace_can_be_combined() {
     let home = TempHome::new("sync-timing-trace");
     home.seed_credential();
     let output = command(&home)
-        .env("HUAWEI_FIT_SYNC_TIMING", "1")
-        .env("HUAWEI_FIT_TRACE", "1")
+        .env("HUABRIDGE_SYNC_TIMING", "1")
+        .env("HUABRIDGE_TRACE", "1")
         .args([
             "fetch",
             "files",
@@ -1078,8 +1079,8 @@ fn account_status_masks_the_configured_id() {
 fn account_status_reports_a_missing_value_without_failing() {
     let home = TempHome::new("account-missing");
     let output = command(&home)
-        .env_remove("HUAWEI_USER_ID")
-        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status");
@@ -1101,10 +1102,10 @@ fn masked_account(id: &str) -> String {
 fn account_status_with_an_existing_dotenv_is_byte_identical() {
     let home = TempHome::new("account-dotenv");
     let env_file = home.path().join(".env");
-    std::fs::write(&env_file, format!("HUAWEI_USER_ID={ACCOUNT}\n")).expect("write .env");
-    // A config file is present but must not win in the CLI: `HUAWEI_USER_ID` and `.env` keep
+    std::fs::write(&env_file, format!("HUABRIDGE_USER_ID={ACCOUNT}\n")).expect("write .env");
+    // A config file is present but must not win in the CLI: `HUABRIDGE_USER_ID` and `.env` keep
     // their historical precedence, and the app setting is only the last fallback.
-    let config = home.path().join(".config/huawei-fit");
+    let config = home.path().join(".config/huabridge");
     std::fs::create_dir_all(&config).expect("config dir");
     std::fs::write(
         config.join("account.json"),
@@ -1113,8 +1114,8 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
     .expect("write config");
 
     let output = command(&home)
-        .env_remove("HUAWEI_USER_ID")
-        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
         .args(["account", "status"])
         .output()
         .expect("run account status");
@@ -1130,8 +1131,8 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
     );
 
     let json = command(&home)
-        .env_remove("HUAWEI_USER_ID")
-        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status json");
@@ -1146,7 +1147,7 @@ fn account_status_with_an_existing_dotenv_is_byte_identical() {
 #[test]
 fn account_status_falls_back_to_the_app_setting_and_names_it() {
     let home = TempHome::new("account-file");
-    let config = home.path().join(".config/huawei-fit");
+    let config = home.path().join(".config/huabridge");
     std::fs::create_dir_all(&config).expect("config dir");
     std::fs::write(
         config.join("account.json"),
@@ -1155,8 +1156,8 @@ fn account_status_falls_back_to_the_app_setting_and_names_it() {
     .expect("write config");
 
     let output = command(&home)
-        .env_remove("HUAWEI_USER_ID")
-        .env_remove("HUAWEI_FIT_ACCOUNT_FILE")
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
         .args(["account", "status", "--json"])
         .output()
         .expect("run account status");
@@ -1171,6 +1172,117 @@ fn account_status_falls_back_to_the_app_setting_and_names_it() {
     let masked = value["maskedAccountID"].as_str().expect("masked");
     assert_eq!(masked, masked_account("1234567890123"));
     assert!(!stdout_text(&output).contains("1234567890123"));
+}
+
+#[test]
+fn a_pre_rename_environment_name_is_accepted_with_one_warning() {
+    let home = TempHome::new("rename-env");
+    let output = command(&home)
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .env("HUAWEI_USER_ID", ACCOUNT)
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["configured"], true);
+    assert_eq!(value["source"], "environment");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("HUAWEI_USER_ID is deprecated; use HUABRIDGE_USER_ID"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_current_environment_name_wins_over_the_pre_rename_one() {
+    let home = TempHome::new("rename-env-precedence");
+    let output = command(&home)
+        .env("HUABRIDGE_USER_ID", "1111222233334444")
+        .env("HUAWEI_USER_ID", "9999888877776666")
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    let masked = value["maskedAccountID"].as_str().expect("masked");
+    assert!(masked.ends_with("4444"), "{masked}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("deprecated"), "{stderr}");
+}
+
+#[test]
+fn a_pre_rename_dotenv_key_is_accepted() {
+    let home = TempHome::new("rename-dotenv");
+    std::fs::write(
+        home.path().join(".env"),
+        format!("HUAWEI_USER_ID={ACCOUNT}\n"),
+    )
+    .expect("write .env");
+    let output = command(&home)
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["configured"], true);
+    assert!(
+        value["maskedAccountID"]
+            .as_str()
+            .expect("masked")
+            .ends_with("7890")
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("HUAWEI_USER_ID is deprecated; use HUABRIDGE_USER_ID"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_pre_rename_config_directory_is_copied_on_first_access() {
+    let home = TempHome::new("rename-config");
+    let legacy = home.path().join(".config/huawei-fit");
+    std::fs::create_dir_all(&legacy).expect("legacy config dir");
+    std::fs::write(
+        legacy.join("account.json"),
+        "{\"userId\":\"1234567890123\"}",
+    )
+    .expect("write legacy account");
+    let current = home.path().join(".config/huabridge");
+
+    let output = command(&home)
+        .env_remove("HUABRIDGE_USER_ID")
+        .env_remove("HUABRIDGE_ACCOUNT_FILE")
+        .args(["account", "status", "--json"])
+        .output()
+        .expect("run account status");
+    assert!(output.status.success(), "{output:?}");
+    let value = stdout_json(&output);
+    assert_eq!(value["configured"], true);
+    assert_eq!(value["sourceKind"], "configFile");
+    assert_eq!(
+        value["source"],
+        current.join("account.json").display().to_string()
+    );
+
+    // Copied, never moved: the new file exists and the legacy tree is untouched.
+    assert_eq!(
+        std::fs::read_to_string(current.join("account.json")).expect("copied account"),
+        "{\"userId\":\"1234567890123\"}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(legacy.join("account.json")).expect("legacy account"),
+        "{\"userId\":\"1234567890123\"}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("migrated the pre-HuaBridge data"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -1276,7 +1388,7 @@ fn music_delete_without_yes_lists_the_ids_and_never_connects() {
     // No credential is seeded: a session would fail before printing this result.
     let home = TempHome::new("music-delete-dry-run");
     let output = command(&home)
-        .env("HUAWEI_FIT_TRACE", "1")
+        .env("HUABRIDGE_TRACE", "1")
         .args([
             "music",
             "delete",
@@ -1360,7 +1472,7 @@ fn music_delete_sends_the_playlist_operation_to_the_virtual_watch() {
     let home = TempHome::new("music-delete");
     home.seed_credential();
     let output = command(&home)
-        .env("HUAWEI_FIT_TRACE", "1")
+        .env("HUABRIDGE_TRACE", "1")
         .args([
             "music",
             "delete",
@@ -1572,7 +1684,7 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(1_024)).expect("fixture");
 
     let output = command(&home)
-        .env("HUAWEI_FIT_UPLOAD_TIMING", "1")
+        .env("HUABRIDGE_UPLOAD_TIMING", "1")
         .args([
             "music",
             "upload",
@@ -1637,8 +1749,8 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
     );
     // The summary is gated: the same upload without the switch has no such line.
     let plain = command(&home)
-        .env_remove("HUAWEI_FIT_UPLOAD_TIMING")
-        .env_remove("HUAWEI_FIT_TRACE")
+        .env_remove("HUABRIDGE_UPLOAD_TIMING")
+        .env_remove("HUABRIDGE_TRACE")
         .args([
             "music",
             "upload",
@@ -1669,7 +1781,7 @@ fn music_upload_traces_every_frame_without_identifiers() {
     std::fs::write(&file, [0x49_u8, 0x44, 0x33, 0x04].repeat(512)).expect("fixture");
 
     let output = command(&home)
-        .env("HUAWEI_FIT_TRACE", "1")
+        .env("HUABRIDGE_TRACE", "1")
         .args([
             "music",
             "upload",
@@ -1700,7 +1812,7 @@ fn the_trace_prints_without_identifiers() {
     let home = TempHome::new("trace");
     home.seed_credential();
     let output = command(&home)
-        .env("HUAWEI_FIT_TRACE", "1")
+        .env("HUABRIDGE_TRACE", "1")
         .args([
             "fetch",
             "capabilities",

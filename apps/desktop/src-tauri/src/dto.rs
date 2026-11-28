@@ -1,12 +1,12 @@
 //! Specta-typed DTOs for the Tauri commands and events.
 //!
-//! `huawei-store` deliberately has no `specta` derives (coordinator decision), so the desktop
+//! `huabridge-store` deliberately has no `specta` derives (coordinator decision), so the desktop
 //! crate owns its own transfer types. Every struct here is shaped like the matching view model in
 //! `apps/desktop/ui/src/data/types.ts`; `src/data/tauri.ts` maps the few payloads that are not yet
 //! final view models (daily metrics, workout detail) onto the screens' types.
 //!
 //! Sources for the field sets: `apps/desktop/ui/src/data/types.ts` (lane H) and the JSON keys in
-//! `crates/huawei-session/src/areas/*` and `crates/huawei-store/src/records.rs`.
+//! `crates/huabridge-session/src/areas/*` and `crates/huabridge-store/src/records.rs`.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -164,12 +164,12 @@ pub enum DeviceSupport {
     Unverified,
 }
 
-impl From<huawei_devices::Support> for DeviceSupport {
-    fn from(support: huawei_devices::Support) -> Self {
+impl From<huabridge_devices::Support> for DeviceSupport {
+    fn from(support: huabridge_devices::Support) -> Self {
         match support {
-            huawei_devices::Support::Verified => DeviceSupport::Verified,
-            huawei_devices::Support::Experimental => DeviceSupport::Experimental,
-            huawei_devices::Support::Unverified => DeviceSupport::Unverified,
+            huabridge_devices::Support::Verified => DeviceSupport::Verified,
+            huabridge_devices::Support::Experimental => DeviceSupport::Experimental,
+            huabridge_devices::Support::Unverified => DeviceSupport::Unverified,
         }
     }
 }
@@ -184,18 +184,18 @@ pub enum DeviceFamily {
     HarmonyFit,
 }
 
-impl From<huawei_devices::ModelFamily> for DeviceFamily {
-    fn from(family: huawei_devices::ModelFamily) -> Self {
+impl From<huabridge_devices::ModelFamily> for DeviceFamily {
+    fn from(family: huabridge_devices::ModelFamily) -> Self {
         match family {
-            huawei_devices::ModelFamily::Other => DeviceFamily::Other,
-            huawei_devices::ModelFamily::HarmonyFit => DeviceFamily::HarmonyFit,
+            huabridge_devices::ModelFamily::Other => DeviceFamily::Other,
+            huabridge_devices::ModelFamily::HarmonyFit => DeviceFamily::HarmonyFit,
         }
     }
 }
 
 /// The model facts the shell and the music planner use.
 ///
-/// Built from the resolved [`huawei_devices::DeviceProfile`]; `None` fields are honest gaps, not
+/// Built from the resolved [`huabridge_devices::DeviceProfile`]; `None` fields are honest gaps, not
 /// Fit 4 defaults. The shell uses `support` to explain the write policy and the brand scope to
 /// name the connected model instead of assuming a Fit 4.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -241,8 +241,8 @@ pub struct DeviceScreen {
     pub hw_hd_code: Option<String>,
 }
 
-impl From<&huawei_devices::DeviceProfile> for DeviceModel {
-    fn from(profile: &huawei_devices::DeviceProfile) -> Self {
+impl From<&huabridge_devices::DeviceProfile> for DeviceModel {
+    fn from(profile: &huabridge_devices::DeviceProfile) -> Self {
         Self {
             id: profile.id.clone(),
             display_name: profile.display_name.clone(),
@@ -1453,7 +1453,7 @@ pub struct SyncRun {
     pub note: Option<String>,
     /// At least one area's link never opened in this run.
     ///
-    /// `fetch`'s typed [`huawei_session::fetch::FetchReport::unreachable_areas`] translated once,
+    /// `fetch`'s typed [`huabridge_session::fetch::FetchReport::unreachable_areas`] translated once,
     /// in `sync.rs`; the shell never matches the note's prose. Old cached runs default to `false`.
     #[serde(default)]
     pub unreachable: bool,
@@ -1482,7 +1482,7 @@ pub struct AreaSyncStatus {
     /// True when the last run skipped this area without attempting it.
     ///
     /// A dead link or a cancelled run leaves later areas `skipped` with
-    /// [`huawei_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
+    /// [`huabridge_session::fetch::UNREACHABLE_AREA_SKIP`]; that is not the capability gate, so the
     /// screens must not say "the watch does not support this area".
     #[serde(default)]
     pub not_read: bool,
@@ -1629,13 +1629,13 @@ mod tests {
 
     #[test]
     fn the_model_dto_carries_the_registry_support_tier_and_quirk_source() {
-        let fit4 = DeviceModel::from(&huawei_devices::DeviceProfile::watch_fit_4());
+        let fit4 = DeviceModel::from(&huabridge_devices::DeviceProfile::watch_fit_4());
         assert_eq!(fit4.support, Some(DeviceSupport::Verified));
         assert_eq!(fit4.family, Some(DeviceFamily::HarmonyFit));
         assert_eq!(fit4.quirks_inherited_from, None);
         assert!(fit4.transactions_encrypted);
 
-        let fit3 = huawei_devices::Registry::global()
+        let fit3 = huabridge_devices::Registry::global()
             .lookup("HUAWEI WATCH FIT 3-1A2B")
             .map(DeviceModel::from)
             .expect("Fit 3 row");
@@ -1645,7 +1645,7 @@ mod tests {
         assert!(fit3.transactions_encrypted);
         assert!(!fit3.verified);
 
-        let unknown = DeviceModel::from(&huawei_devices::DeviceProfile::unverified("Mystery"));
+        let unknown = DeviceModel::from(&huabridge_devices::DeviceProfile::unverified("Mystery"));
         assert_eq!(unknown.support, Some(DeviceSupport::Unverified));
         assert_eq!(unknown.family, Some(DeviceFamily::Other));
         assert_eq!(unknown.quirks_inherited_from, None);

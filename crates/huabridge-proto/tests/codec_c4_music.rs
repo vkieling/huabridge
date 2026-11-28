@@ -1,0 +1,90 @@
+//! Fixture and property tests for the music codec (`25/04`, `25/05`, `25/06`). Lane C4.
+
+use std::collections::BTreeMap;
+
+use huabridge_proto::Message;
+use huabridge_proto::codec::music::{self, MusicError};
+use proptest::prelude::*;
+use serde_json::Value;
+use test_fixtures::{Case, Suite};
+
+/// `Suite::assert_all` reports one string per failing case.
+type Failure = String;
+
+/// Builds the `service/command` response map declared by a fixture case.
+fn responses(case: &Case) -> Result<BTreeMap<(u8, u8), Vec<u8>>, Failure> {
+    let mut map = BTreeMap::new();
+    let Some(object) = case.json_in("responses").as_object() else {
+        return Ok(map);
+    };
+    for (key, value) in object {
+        let Some((service, command)) = key.split_once('/') else {
+            return Err(format!("response key {key} is not service/command"));
+        };
+        let text = value
+            .as_str()
+            .ok_or_else(|| format!("response {key} is not a hex string"))?;
+        let service = service
+            .parse::<u8>()
+            .map_err(|error| format!("response key {key}: {error}"))?;
+        let command = command
+            .parse::<u8>()
+            .map_err(|error| format!("response key {key}: {error}"))?;
+        let payload = hex::decode(text).map_err(|error| format!("response {key}: {error}"))?;
+        map.insert((service, command), payload);
+    }
+    Ok(map)
+}
+
+/// Answers each request from the fixture map; a missing entry is a fixture bug, not a code bug.
+fn responder(
+    map: &BTreeMap<(u8, u8), Vec<u8>>,
+) -> impl FnMut(&Message) -> Result<Vec<u8>, MusicError> + '_ {
+    move |message| {
+        map.get(&(message.service, message.command))
+            .cloned()
+            .ok_or_else(|| {
+                MusicError::Malformed(format!(
+                    "fixture has no response for {:02x}/{:02x}",
+                    message.service, message.command
+                ))
+            })
+    }
+}
+
+fn run(case: &Case) -> Result<Value, Failure> {
+    let map = responses(case)?;
+    let mut request = responder(&map);
+    let value = match case.name.as_str() {
+        // The exporter calls `read` without capabilities, so extended bit 122 is absent.
+        "read-capabilities-track-and-playlist" => serde_json::to_value(
+            music::read(|_| false, &mut request).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?,
+        other => return Err(format!("unhandled music fixture case {other}")),
+    };
+    Ok(value)
+}
+
+#[test]
+fn music_fixtures_match_the_swift_reader() {
+    let suite = Suite::load("data", "music");
+    suite.assert_all(|case| {
+        let actual = run(case)?;
+        let expected = case.json_out("output");
+        if actual == *expected {
+            Ok(())
+        } else {
+            Err(format!("expected {expected}, got {actual}"))
+        }
+    });
+}
+
+proptest! {
+    #[test]
+    fn music_parsers_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..512)) {
+        let _ = music::parse_info(&bytes);
+        let _ = music::parse_track_page(&bytes, 65_535);
+        let _ = music::parse_playlists(&bytes);
+    }
+}

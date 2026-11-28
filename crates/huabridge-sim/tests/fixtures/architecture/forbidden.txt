@@ -1,0 +1,9 @@
+use huabridge_proto::auth::hichain_lite::Peer;
+use huabridge_proto::{crc, codec::link};
+use huabridge_proto::{
+    crc,
+    auth::State,
+};
+use huabridge_proto::auth as simulated_auth;
+let state = huabridge_proto::codec::link::Summary::default();
+fn state() -> huabridge_proto::auth::State { unimplemented() }

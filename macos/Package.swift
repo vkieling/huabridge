@@ -5,10 +5,10 @@ import PackageDescription
 // workspace reached parity; the sources are recoverable from git history (see
 // docs/porting-map.md).
 let package = Package(
-    name: "HuaweiFitCLI",
+    name: "HuaBridgeBTHelper",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "huawei-bt-helper", targets: ["HuaweiBTHelper"]),
+        .executable(name: "huabridge-bt-helper", targets: ["HuaweiBTHelper"]),
     ],
     targets: [
         /// macOS IOBluetooth RFCOMM byte transport.

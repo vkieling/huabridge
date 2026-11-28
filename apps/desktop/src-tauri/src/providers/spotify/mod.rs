@@ -17,7 +17,7 @@
 //! - **An allow-listed link becomes an id.** The pasted URL is validated by [`url`] and never passed
 //!   to a process; spotDL receives a URL rebuilt from the id.
 //! - **The network needs the notice.** Every resolve and download refuses before the stored
-//!   one-time notice (`~/.config/huawei-fit/providers/spotify.json`, mode 0600).
+//!   one-time notice (`~/.config/huabridge/providers/spotify.json`, mode 0600).
 //! - **One watch path.** A downloaded row is uploaded through the same library preparation and
 //!   `perform_music_upload` as every other source. This module never opens Bluetooth.
 //! - **Nothing personal reaches the trace.** Counts and durations only — no URL, title, id or path.
@@ -807,7 +807,7 @@ fn demo_progress(video_id: &str, size_bytes: u64) -> [YoutubeDownloadProgress; 4
 }
 
 fn trace_download(items: &[types::SpotifyDownloadItem], started: Instant) {
-    if !huawei_proto::trace::enabled() {
+    if !huabridge_proto::trace::enabled() {
         return;
     }
     let ok = items.iter().filter(|item| item.ok).count();
@@ -817,7 +817,7 @@ fn trace_download(items: &[types::SpotifyDownloadItem], started: Instant) {
         .map(|track: &LibraryTrack| track.size_bytes)
         .sum();
     tracing::debug!(
-        target: "huawei_desktop_lib::providers",
+        target: "huabridge_desktop_lib::providers",
         ok,
         failed = items.len() - ok,
         bytes,

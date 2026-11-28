@@ -3,7 +3,7 @@
 Two live checks kept out of the offline gate:
 
 1. an **A/B timing comparison** of the same music upload through the polling helper and the
-   event-driven helper, using `HUAWEI_FIT_UPLOAD_TIMING=1`;
+   event-driven helper, using `HUABRIDGE_UPLOAD_TIMING=1`;
 2. a **public Spotify playlist smoke** following one lawful sample through matching, download, the
    local library and the ordinary watch upload.
 
@@ -49,11 +49,11 @@ BENCH="$PWD/target/music-verification"
 mkdir -p "$BENCH"
 
 ./scripts/build-cli-app.sh
-CLI_SHA=$(shasum -a 256 target/release/huawei-fit | awk '{print $1}')
+CLI_SHA=$(shasum -a 256 target/release/huabridge-fit | awk '{print $1}')
 CURRENT_HELPER=$(macos/scripts/build-helper.sh | tail -n 1)
 
 OLD_SRC="$BENCH/old-helper-src"
-rm -rf "$OLD_SRC" "$BENCH/HuaweiFit-event-driven.app" "$BENCH/HuaweiFit-polling.app"
+rm -rf "$OLD_SRC" "$BENCH/HuaBridge-event-driven.app" "$BENCH/HuaBridge-polling.app"
 mkdir -p "$OLD_SRC"
 git archive 3ba9029 macos | tar -x -C "$OLD_SRC"
 OLD_HELPER=$(cd "$OLD_SRC/macos" && ./scripts/build-helper.sh | tail -n 1)
@@ -61,13 +61,13 @@ printf 'cli %s\ncurrent_helper %s\nold_helper %s\n' "$CLI_SHA" \
     "$(shasum -a 256 "$CURRENT_HELPER" | awk '{print $1}')" \
     "$(shasum -a 256 "$OLD_HELPER" | awk '{print $1}')"
 
-cp -R target/HuaweiFit.app "$BENCH/HuaweiFit-event-driven.app"
-cp -R target/HuaweiFit.app "$BENCH/HuaweiFit-polling.app"
-cp "$OLD_HELPER" "$BENCH/HuaweiFit-polling.app/Contents/MacOS/huawei-bt-helper"
-codesign --force --sign - "$BENCH/HuaweiFit-polling.app/Contents/MacOS/huawei-bt-helper"
-codesign --force --sign - "$BENCH/HuaweiFit-polling.app"
+cp -R target/HuaBridge.app "$BENCH/HuaBridge-event-driven.app"
+cp -R target/HuaBridge.app "$BENCH/HuaBridge-polling.app"
+cp "$OLD_HELPER" "$BENCH/HuaBridge-polling.app/Contents/MacOS/huabridge-bt-helper"
+codesign --force --sign - "$BENCH/HuaBridge-polling.app/Contents/MacOS/huabridge-bt-helper"
+codesign --force --sign - "$BENCH/HuaBridge-polling.app"
 
-for app in "$BENCH/HuaweiFit-event-driven.app" "$BENCH/HuaweiFit-polling.app"; do
+for app in "$BENCH/HuaBridge-event-driven.app" "$BENCH/HuaBridge-polling.app"; do
     codesign --verify --deep --strict "$app"
 done
 ```
@@ -82,9 +82,9 @@ invalidates the attempt.
 ### What `diagnose` does and does not prove
 
 ```sh
-"$BENCH/HuaweiFit-event-driven.app/Contents/MacOS/huawei-fit" diagnose \
+"$BENCH/HuaBridge-event-driven.app/Contents/MacOS/huabridge-fit" diagnose \
     --device AA:BB:CC:DD:EE:FF
-"$BENCH/HuaweiFit-polling.app/Contents/MacOS/huawei-fit" diagnose \
+"$BENCH/HuaBridge-polling.app/Contents/MacOS/huabridge-fit" diagnose \
     --device AA:BB:CC:DD:EE:FF
 ```
 
@@ -153,22 +153,22 @@ BENCH="$PWD/target/music-verification"
 RUNS="$BENCH/runs"
 mkdir -p "$RUNS"
 
-HUAWEI_FIT_UPLOAD_TIMING=1 \
-  "$BENCH/HuaweiFit-event-driven.app/Contents/MacOS/huawei-fit" music upload \
+HUABRIDGE_UPLOAD_TIMING=1 \
+  "$BENCH/HuaBridge-event-driven.app/Contents/MacOS/huabridge-fit" music upload \
   "$BENCH/fixtures/fit4-time-a.mp3" \
   --title "Timing sample" --artist "Synthetic" \
   --device AA:BB:CC:DD:EE:FF --confirm-upload --json \
   > "$RUNS/event-driven.json" 2> "$RUNS/event-driven.log"
 
-HUAWEI_FIT_UPLOAD_TIMING=1 \
-  "$BENCH/HuaweiFit-polling.app/Contents/MacOS/huawei-fit" music upload \
+HUABRIDGE_UPLOAD_TIMING=1 \
+  "$BENCH/HuaBridge-polling.app/Contents/MacOS/huabridge-fit" music upload \
   "$BENCH/fixtures/fit4-time-b.mp3" \
   --title "Timing sample" --artist "Synthetic" \
   --device AA:BB:CC:DD:EE:FF --confirm-upload --json \
   > "$RUNS/polling.json" 2> "$RUNS/polling.log"
 ```
 
-Same boundaries require: `HUAWEI_FIT_UPLOAD_TIMING=1` **alone** (no `HUAWEI_FIT_TRACE=1`, which
+Same boundaries require: `HUABRIDGE_UPLOAD_TIMING=1` **alone** (no `HUABRIDGE_TRACE=1`, which
 changes the stdio/IPC cost); no stall or experiment switches; default account submission; the same
 fixture, title/artist, CLI and `--device`; one attempt per arm per pair. The bundle path differs by
 design; only the helper inside changes. Read the error and stop on failure. No automatic retry and
@@ -267,7 +267,7 @@ YouTube runner downloads the match, the library stores it, and the ordinary uplo
 ### Preconditions
 
 - Coordinator and user present; provider-network and watch-upload classes authorized.
-- Live desktop build: `HUAWEI_DESKTOP_DEMO` unset, no `?mock=...`.
+- Live desktop build: `HUABRIDGE_DESKTOP_DEMO` unset, no `?mock=...`.
 - Spotify notice accepted by the user. The stored flag is only `{"consent":true}`; no account,
   token or link.
 - `spotDL` 4.x, `yt-dlp` and `ffmpeg` installed by the user and shown by the panel; the app never
@@ -416,7 +416,7 @@ No watch, desktop app or provider was used:
 - The fixture pair is 880,640 bytes with one SHA-256, MP3 128 kbps, 55.04 s.
 - Simulator uploads of both names produced one complete timing line each, no per-frame trace and no
   helper line; this validates plumbing only, not Bluetooth throughput.
-- `cargo test -p huawei-fit --test cli_sim music_upload_prints_a_bounded_timing_summary` passes.
+- `cargo test -p huabridge-fit --test cli_sim music_upload_prints_a_bounded_timing_summary` passes.
 - Helper at `3ba9029` builds; both bundles pass `codesign --verify --deep --strict` and answer
   `hello` with protocol version 1.
 

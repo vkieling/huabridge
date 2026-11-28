@@ -40,7 +40,7 @@ Out of scope, deliberately:
 2. **One-time notice.** The first time the panel opens it shows the notice in
    [ToS notice text](#tos-notice-text) and an accept button. The backend refuses every read and
    download until the flag is stored. The flag lives in
-   `~/.config/huawei-fit/providers/apple-music.json` (mode 0600, directory 0700) as
+   `~/.config/huabridge/providers/apple-music.json` (mode 0600, directory 0700) as
    `{"consent":true}`. No account, token or link is written.
 3. **Tools.** The panel asks `apple_music_tool_status`. It needs `yt-dlp` and `ffmpeg` — the same
    executables and the same install hints as the YouTube tab. When both work they collapse into one
@@ -226,7 +226,7 @@ appleMusicId, title } | null }`.
 ## Commands and types
 
 All four commands are registered in `specta_builder` and exported to
-`apps/desktop/ui/src/bindings.ts` by `cargo run -p huawei-desktop --example export-bindings`.
+`apps/desktop/ui/src/bindings.ts` by `cargo run -p huabridge-desktop --example export-bindings`.
 The DTOs live in `providers/apple_music/types.rs`. The tool status deliberately reuses
 `YoutubeToolStatus`, because this source needs the same two executables.
 
@@ -323,7 +323,7 @@ it.
   metadata.
 - Neither the Apple Music link nor the matched YouTube URL is stored, logged or traced. The trace
   gets statuses, counts, matched/low counts, byte totals, durations and elapsed times only.
-- `HUAWEI_FIT_TRACE=1` lines for this source look like
+- `HUABRIDGE_TRACE=1` lines for this source look like
   `music apple music page: status=200 bytes=113653`,
   `music apple music resolve: 3 tracks, 2 matched, 1 low, 0 truncated, 820 ms` and
   `music apple music download: 2 ok, 0 failed, 5120000 bytes, 93000 ms` — no title, artist or path.
@@ -336,7 +336,7 @@ it.
 
 ## Demo mode
 
-Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never requests
+Demo mode (`HUABRIDGE_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never requests
 `music.apple.com` and never starts `yt-dlp`:
 
 - `providers/apple_music/demo.rs` answers with both tools "found", the notice accepted, and a

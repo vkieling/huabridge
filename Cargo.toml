@@ -86,10 +86,11 @@ predicates = "3.1.4"
 proptest = "1.12.0"
 
 # Workspace-internal crates.
-huawei-proto = { path = "crates/huawei-proto" }
-huawei-devices = { path = "crates/huawei-devices" }
-huawei-transport = { path = "crates/huawei-transport" }
-huawei-session = { path = "crates/huawei-session" }
-huawei-store = { path = "crates/huawei-store" }
-huawei-sim = { path = "crates/huawei-sim" }
+huabridge-config = { path = "crates/huabridge-config" }
+huabridge-proto = { path = "crates/huabridge-proto" }
+huabridge-devices = { path = "crates/huabridge-devices" }
+huabridge-transport = { path = "crates/huabridge-transport" }
+huabridge-session = { path = "crates/huabridge-session" }
+huabridge-store = { path = "crates/huabridge-store" }
+huabridge-sim = { path = "crates/huabridge-sim" }
 test-fixtures = { path = "crates/test-fixtures" }

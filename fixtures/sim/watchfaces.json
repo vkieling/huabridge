@@ -152,7 +152,7 @@
         "seed": 1592652154
       },
       "name": "watchfaces-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -173,7 +173,7 @@
         "service": 39
       },
       "name": "watchface-parameters",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -194,7 +194,7 @@
         "service": 39
       },
       "name": "installed-watchfaces",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -215,10 +215,10 @@
         "service": 39
       },
       "name": "watchface-names",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.watchfaces"
 }

@@ -5,13 +5,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>huawei-fit</string>
+	<string>huabridge-fit</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.gadgetbridge.huaweifitcli.rust</string>
+	<string>io.github.vkielin.huabridge.cli</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Huawei Fit CLI</string>
+	<string>HuaBridge CLI</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
