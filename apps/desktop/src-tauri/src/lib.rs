@@ -165,10 +165,10 @@ fn third_party_notices(app: AppHandle) -> CommandResult<String> {
 /// `bundled` is the resolved `$RESOURCE/THIRD_PARTY_NOTICES.md`; the development fallback is the
 /// repository root next to `LICENSE` and `NOTICE.md`. Both are fixed paths, never caller input.
 fn read_notices(bundled: Option<&std::path::Path>) -> Result<String, String> {
-    if let Some(path) = bundled {
-        if path.is_file() {
-            return std::fs::read_to_string(path).map_err(|error| error.to_string());
-        }
+    if let Some(path) = bundled
+        && path.is_file()
+    {
+        return std::fs::read_to_string(path).map_err(|error| error.to_string());
     }
     let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
