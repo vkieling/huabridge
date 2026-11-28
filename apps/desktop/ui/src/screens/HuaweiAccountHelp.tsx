@@ -100,7 +100,7 @@ export default function HuaweiAccountHelp() {
           <div className="stack-sm">
             <p className="note-text" style={{ margin: 0 }}>
               The ID is stored locally in{" "}
-              <span className="mono">~/.config/huawei-fit/account.json</span> (mode 0600, directory
+              <span className="mono">~/.config/huabridge/account.json</span> (mode 0600, directory
               0700). It is shown only masked in this app and is never sent anywhere except to the
               watch as part of pairing and the account submission. It is kept out of logs, traces and
               error messages.

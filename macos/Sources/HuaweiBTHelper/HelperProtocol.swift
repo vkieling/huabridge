@@ -1,6 +1,6 @@
 import Foundation
 
-/// NDJSON request and event types for `huawei-bt-helper`.
+/// NDJSON request and event types for `huabridge-bt-helper`.
 ///
 /// Contract: `docs/helper-protocol.md`. This file is deliberately free of IOBluetooth so the
 /// codec and dispatch can be tested offline. The request-name key is not named by the document;

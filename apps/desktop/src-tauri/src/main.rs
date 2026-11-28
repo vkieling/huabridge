@@ -7,5 +7,5 @@
 )]
 
 fn main() {
-    huawei_desktop_lib::run();
+    huabridge_desktop_lib::run();
 }

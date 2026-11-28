@@ -395,10 +395,10 @@ A read-only developer probe of the live playlist endpoints reads the app's saved
 only counts (no titles, ids, e-mail or token):
 
 ```sh
-HUAWEI_FIT_TRACE=1 cargo run -p huawei-desktop --example pocketcasts-probe
+HUABRIDGE_TRACE=1 cargo run -p huabridge-desktop --example pocketcasts-probe
 ```
 
-It needs an existing `~/.config/huawei-fit/providers/pocketcasts.json`; `HUAWEI_FIT_PROVIDERS_DIR`
+It needs an existing `~/.config/huabridge/providers/pocketcasts.json`; `HUABRIDGE_PROVIDERS_DIR`
 selects a different directory. It never signs in, changes a playlist, archives an episode, or opens
 a watch connection.
 
@@ -437,15 +437,15 @@ an unreviewed or stale batch.
   are sent to Pocket Casts and that a download tells the publisher this Mac's address. The Rust
   commands refuse every network operation until the consent is stored, so the UI gate is not the
   only check.
-- The consent and the session token live in `~/.config/huawei-fit/providers/pocketcasts.json`
+- The consent and the session token live in `~/.config/huabridge/providers/pocketcasts.json`
   (mode 0600 in a 0700 directory), written atomically like `credentials.json`:
-  `{"token":"…","consent":true}`. `HUAWEI_FIT_PROVIDERS_DIR` overrides the directory for tests.
+  `{"token":"…","consent":true}`. `HUABRIDGE_PROVIDERS_DIR` overrides the directory for tests.
 - The e-mail, password and any account name are never stored. The password uses uncontrolled inputs
   and is cleared before the request is awaited. The token is never returned to the webview, put in
   a URL or written to a trace.
 - A 401/403 on any request clears the token (keeping consent) and returns exactly
   `Sign in to Pocket Casts again.`; the panel then shows the sign-in form again.
-- Trace output (`HUAWEI_FIT_TRACE=1`) names only the endpoint path, the HTTP status and top-level
+- Trace output (`HUABRIDGE_TRACE=1`) names only the endpoint path, the HTTP status and top-level
   JSON key names. Publisher URLs, credentials and response values are not logged.
 - Accounts created with Google or Apple sign-in have no Pocket Casts password. The panel says so in
   its help text, and the provider's refusal message repeats it; there is no password to try.

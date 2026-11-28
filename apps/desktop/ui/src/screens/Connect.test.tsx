@@ -565,7 +565,7 @@ describe("Connect Huawei account", () => {
 
   it("names the source without claiming the app setting", () => {
     expect(accountSourceNote({ ...ACCOUNT, source: "app" })).toBe("set in App settings");
-    expect(accountSourceNote({ ...ACCOUNT, source: "environment" })).toBe("from HUAWEI_USER_ID");
+    expect(accountSourceNote({ ...ACCOUNT, source: "environment" })).toBe("from HUABRIDGE_USER_ID");
     expect(accountSourceNote({ ...ACCOUNT, source: "dotenv" })).toBe("from .env");
     expect(accountSourceNote(NO_ACCOUNT)).toBe("not set");
   });

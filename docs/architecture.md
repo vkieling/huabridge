@@ -13,16 +13,17 @@ Cargo.toml                 workspace: members, shared dependencies and lints
 rust-toolchain.toml        pinned stable toolchain with clippy and rustfmt
 clippy.toml                unwrap/expect/panic allowed in tests only
 crates/
-  huawei-proto/            sans-IO wire protocol: CRC, TLV, frames, policy, trace, crypto,
+  huabridge-config/        environment-name compatibility and the one-time path migration
+  huabridge-proto/         sans-IO wire protocol: CRC, TLV, frames, policy, trace, crypto,
                            auth state machines, codecs, file parsers
-  huawei-devices/          model registry: transport, auth hint, quirks
-  huawei-transport/        Transport/Discovery traits; memory link, mock, Swift helper client
-  huawei-session/          async orchestration: connect → auth → capabilities → readers
-  huawei-store/            SQLite store, Swift-compatible credential file, JSON export
-  huawei-sim/              virtual Fit 4: auth peers, area responders, dataset, engine
+  huabridge-devices/       model registry: transport, auth hint, quirks
+  huabridge-transport/     Transport/Discovery traits; memory link, mock, Swift helper client
+  huabridge-session/       async orchestration: connect → auth → capabilities → readers
+  huabridge-store/         SQLite store, Swift-compatible credential file, JSON export
+  huabridge-sim/           virtual Fit 4: auth peers, area responders, dataset, engine
   test-fixtures/           dev-only loader for fixtures/*.json
 apps/
-  cli/                     `huawei-fit` (Rust), parity with the Swift CLI plus `--sim`
+  cli/                     `huabridge-fit` (Rust), parity with the Swift CLI plus `--sim`
   desktop/src-tauri/       Tauri 2 commands and events over session + store
   desktop/ui/              React + TypeScript + Vite + Tailwind
 macos/                     macOS Bluetooth helper: HuaweiWatchMacBT (IOBluetooth transport) and
@@ -37,12 +38,14 @@ scripts/check.sh           every offline gate in one command
 An arrow means "depends on". There are no cycles and no crate depends on a front end.
 
 ```
-huawei-proto
-├── huawei-devices
-├── huawei-transport
-├── huawei-session ── huawei-proto, huawei-devices, huawei-transport
-├── huawei-store   ── huawei-proto, huawei-session
-├── huawei-sim     ── huawei-proto, huawei-transport
+huabridge-config   (leaf: every other crate may depend on it)
+
+huabridge-proto
+├── huabridge-devices
+├── huabridge-transport
+├── huabridge-session ── huabridge-proto, huabridge-devices, huabridge-transport
+├── huabridge-store   ── huabridge-proto, huabridge-session
+├── huabridge-sim     ── huabridge-proto, huabridge-transport
 └── test-fixtures  (dev-dependency of every crate with fixture tests)
 
 apps/cli                ── every crate above
@@ -51,15 +54,21 @@ apps/desktop/src-tauri  ── proto, devices, transport, session, store
 
 Why the split:
 
-- `huawei-proto` is pure byte handling so it can run on any thread, in any order, and be replayed
-  from fixtures. It has no I/O, no clock and no Bluetooth.
-- `huawei-transport` owns the only asynchronous boundary to hardware. `huawei-session` never
+- `huabridge-config` is the only place that knows the pre-rename names. It reads a `HUABRIDGE_*`
+  variable with the old `HUAWEI_*` / `HUAWEI_FIT_*` name as a fallback (one deprecation line) and
+  copies `~/.config/huawei-fit` and the `huawei-fit` data tree to their HuaBridge locations once,
+  without moving or deleting the old tree. Every front end and library asks it for paths and
+  switches instead of hardcoding a name.
+- `huabridge-proto` is pure byte handling so it can run on any thread, in any order, and be replayed
+  from fixtures. It has no I/O, no clock and no Bluetooth. (`huabridge-config` reads the process
+  environment for the trace switch, as the Swift reference did.)
+- `huabridge-transport` owns the only asynchronous boundary to hardware. `huabridge-session` never
   names a concrete transport.
-- `huawei-store` depends on `huawei-session` only for the record and outcome types; the reverse
+- `huabridge-store` depends on `huabridge-session` only for the record and outcome types; the reverse
   dependency does not exist, so the session can be used without a database.
-- `huawei-sim` is an independent implementation of the watch side. **It must not use
-  `huawei_proto::auth` or `huawei_proto::codec`.** If it shared the client's code, a symmetric
-  bug could make a test pass twice. It may use `huawei_proto::{crc, frame, message, tlv}`.
+- `huabridge-sim` is an independent implementation of the watch side. **It must not use
+  `huabridge_proto::auth` or `huabridge_proto::codec`.** If it shared the client's code, a symmetric
+  bug could make a test pass twice. It may use `huabridge_proto::{crc, frame, message, tlv}`.
 
 ## Global rules
 
@@ -68,7 +77,7 @@ Why the split:
   enforces this (`clippy.toml` re-allows them in tests).
 - Errors are `thiserror` enums, one per module.
 - Library crates never print. Diagnostics go through `tracing`, redacted by
-  `huawei_proto::trace`: tags, lengths and JSON key names only.
+  `huabridge_proto::trace`: tags, lengths and JSON key names only.
 - Types holding secrets implement `Debug` by hand with redacted output and zeroize where the
   dependency set provides `zeroize`.
 - Every ported function has a doc comment naming its Swift and Java sources.
@@ -83,20 +92,20 @@ Why the split:
 These types and signatures are owned by the coordinator. Lanes implement behaviour behind them
 and ask for changes instead of editing them.
 
-### Messages, frames, TLV and CRC (`huawei-proto`)
+### Messages, frames, TLV and CRC (`huabridge-proto`)
 
 ```rust
-// huawei_proto::message
+// huabridge_proto::message
 pub struct Message { pub service: u8, pub command: u8, pub payload: Vec<u8> }
 impl Message { pub fn tlv(&self) -> Result<Tlv, ProtoError>; }
 
-// huawei_proto::frame
+// huabridge_proto::frame
 pub fn encode(message: &Message, slice_size: u16) -> Result<Vec<Vec<u8>>, ProtoError>;
 impl FrameDecoder {
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Message>, ProtoError>;
 }
 
-// huawei_proto::tlv
+// huabridge_proto::tlv
 pub struct Tlv { /* ordered (tag, value) list */ }
 impl Tlv {
     pub fn parse(data: &[u8]) -> Result<Tlv, ProtoError>;
@@ -107,11 +116,11 @@ impl Tlv {
     pub fn encode_empty_tags(tags: &[u8]) -> Vec<u8>;
 }
 
-// huawei_proto::crc
+// huabridge_proto::crc
 pub fn crc16(bytes: &[u8]) -> u16;
 ```
 
-`huawei_proto::codec::link` holds the `01/01` exchange: `request()` builds the exact
+`huabridge_proto::codec::link` holds the `01/01` exchange: `request()` builds the exact
 Gadgetbridge frame, `parse()` returns a serialisable summary that reports the server-nonce
 length but never the nonce, and `parse_typed()` returns the authentication inputs, defaulting
 absent Fit 4 tags `08`/`0c` to `0x00`.
@@ -121,7 +130,7 @@ and otherwise a `0x01`, `0x02`…, `0x03` fragment sequence of at most 256 frame
 `FrameDecoder` buffers partial reads, validates every CRC and reassembles fragments strictly in
 sequence. Both are ports of `HuaweiProtocol.swift`.
 
-### Command policy (`huawei-proto::policy`)
+### Command policy (`huabridge-proto::policy`)
 
 ```rust
 pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage, WatchfaceManage }
@@ -132,9 +141,9 @@ pub struct Experiment(/* bit set */);
 impl Experiment {
     pub const OFF: Self;
     pub const CONFIGURE: Self;         // HUAWEI_FIT_EXPERIMENT_CONFIGURE
-    pub const MAIN_DEVICE: Self;       // HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE
-    pub const DATASYNC_REPLY: Self;    // HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY
-    pub const GB_INIT: Self;           // HUAWEI_FIT_EXPERIMENT_GB_INIT
+    pub const MAIN_DEVICE: Self;       // HUABRIDGE_EXPERIMENT_MAIN_DEVICE
+    pub const DATASYNC_REPLY: Self;    // HUABRIDGE_EXPERIMENT_DATASYNC_REPLY
+    pub const GB_INIT: Self;           // HUABRIDGE_EXPERIMENT_GB_INIT
     pub const fn with(self, other: Self) -> Self;
     pub const fn allows(self, service: u8, command: u8, direction: Direction) -> bool;
 }
@@ -176,7 +185,7 @@ phone-info exchange; `DATASYNC_REPLY` adds the `37/01` answer; `GB_INIT` adds th
 Gadgetbridge's non-settings init queue. The deny-list reason for `01/05` still stands with
 `CONFIGURE` off.
 
-### Trace (`huawei-proto::trace`)
+### Trace (`huabridge-proto::trace`)
 
 ```rust
 pub struct TraceEvent {
@@ -188,13 +197,13 @@ pub struct TraceEvent {
     pub json_keys: Vec<String>,
 }
 pub fn summarize(direction: Direction, message: &Message) -> TraceEvent;
-pub fn enabled() -> bool;              // HUAWEI_FIT_TRACE=1
+pub fn enabled() -> bool;              // HUABRIDGE_TRACE=1
 ```
 
 The direction is an argument because a `Message` does not know which way it travelled. Trace
 output never contains values, key material, nonces, PINs, tokens, addresses or health values.
 
-### Transport (`huawei-transport`)
+### Transport (`huabridge-transport`)
 
 ```rust
 pub trait Transport: Send {
@@ -225,7 +234,7 @@ pub enum TransportError { Closed, Timeout, NotFound, PermissionDenied, Busy, Sdp
 `async fn` in traits cannot be dispatched dynamically, so `ErasedTransport` boxes the futures
 and `DynTransport` is the object-safe handle.
 
-### Devices (`huawei-devices`)
+### Devices (`huabridge-devices`)
 
 ```rust
 pub struct DeviceProfile {
@@ -275,20 +284,20 @@ weakening an unverified model for no benefit.
 
 | Flag | Effect | Where it is applied | Gadgetbridge default |
 |---|---|---|---|
-| `missing_link_parameter_security_tags` | Absent `08`/`0c` default to `0x00` | general: `huawei_proto::codec::link::parse_typed` | Same: `DeviceConfig.LinkParams.Response` defaults both to `0x00` |
-| `hichain_json_nul_terminated` | Trailing NUL bytes are stripped before JSON parsing | general: `huawei_proto::auth::hichain_classic::json_payload` | Android `org.json` ignores trailing bytes, so the effect matches |
+| `missing_link_parameter_security_tags` | Absent `08`/`0c` default to `0x00` | general: `huabridge_proto::codec::link::parse_typed` | Same: `DeviceConfig.LinkParams.Response` defaults both to `0x00` |
+| `hichain_json_nul_terminated` | Trailing NUL bytes are stripped before JSON parsing | general: `huabridge_proto::auth::hichain_classic::json_payload` | Android `org.json` ignores trailing bytes, so the effect matches |
 | `hichain_op2_result_zero_request_id` | A non-JSON result frame is matched by tag-`02` operation code | general: `ParsedResponse::correlates`, `OutboundRequest::matches` | Gadgetbridge never checks request IDs |
-| `unsolicited_pushes_share_read_batch` | A push in the reply's read batch is skipped, not fatal | general: `huawei_session::channel` request loop | Gadgetbridge routes pushes from a dedicated read thread |
-| `sequence_data_block_needs_dictionary_id` | `2C/04` repeats tag `04 = 700013` for `sequence_data` | general: `huawei_proto::codec::file_transfer::block_request` | Same: `FileDownloadService2C.RequestBlock` adds tag `04` for `dictId > 0` and file id `0x16` |
-| `wide_workout_window_returns_error` | `17/07` `0x0001E079` splits the window and retries | general: `huawei_session::areas::workouts::{count_window, number_list}` | Same: `HuaweiWorkoutSyncManager.syncSmallerTimeslot` halves the window on a count error |
-| `dictionary_sleep_file_can_be_stale` | Both the dictionary and the `07/0D`/legacy sleep sources are kept | general: `huawei_session::areas::{files,sleep}` | Gadgetbridge reads basic sleep and the TruSleep file independently |
-| `basic_sleep_stage_codes_differ` | Only codes `6`/`7` count as sleep; other codes stay raw `typeCode` | general: `huawei_proto::codec::sleep::is_sleep`, `huawei-store` normalisation | Same: `HuaweiSampleProvider.normalizeType` maps every other code to `UNKNOWN` |
-| `p2p_ack_is_not_data` | A `cmd 3` code `0xCF` without data is `empty`, not an error | general: `huawei_proto::codec::p2p::P2pReader` | Same acknowledgement semantics |
-| `pdr_reply_without_file_id` | Reserved: no workaround remains. A `2C/01` reply without tag `03` is `MissingFileId` | none: `huawei_proto::codec::file_transfer::parse_init_response` still errors | Also requires tag `03`; the observation was not reproduced after 2026-11-22 |
-| `music_metadata_name_can_differ` | A `25/09` under the watch's stored name is answered for the one upload in flight | **gated**: `huawei_session::music_upload::answer_metadata` | Strict match against the name announced in `28/02`; a mismatch is skipped |
+| `unsolicited_pushes_share_read_batch` | A push in the reply's read batch is skipped, not fatal | general: `huabridge_session::channel` request loop | Gadgetbridge routes pushes from a dedicated read thread |
+| `sequence_data_block_needs_dictionary_id` | `2C/04` repeats tag `04 = 700013` for `sequence_data` | general: `huabridge_proto::codec::file_transfer::block_request` | Same: `FileDownloadService2C.RequestBlock` adds tag `04` for `dictId > 0` and file id `0x16` |
+| `wide_workout_window_returns_error` | `17/07` `0x0001E079` splits the window and retries | general: `huabridge_session::areas::workouts::{count_window, number_list}` | Same: `HuaweiWorkoutSyncManager.syncSmallerTimeslot` halves the window on a count error |
+| `dictionary_sleep_file_can_be_stale` | Both the dictionary and the `07/0D`/legacy sleep sources are kept | general: `huabridge_session::areas::{files,sleep}` | Gadgetbridge reads basic sleep and the TruSleep file independently |
+| `basic_sleep_stage_codes_differ` | Only codes `6`/`7` count as sleep; other codes stay raw `typeCode` | general: `huabridge_proto::codec::sleep::is_sleep`, `huabridge-store` normalisation | Same: `HuaweiSampleProvider.normalizeType` maps every other code to `UNKNOWN` |
+| `p2p_ack_is_not_data` | A `cmd 3` code `0xCF` without data is `empty`, not an error | general: `huabridge_proto::codec::p2p::P2pReader` | Same acknowledgement semantics |
+| `pdr_reply_without_file_id` | Reserved: no workaround remains. A `2C/01` reply without tag `03` is `MissingFileId` | none: `huabridge_proto::codec::file_transfer::parse_init_response` still errors | Also requires tag `03`; the observation was not reproduced after 2026-11-22 |
+| `music_metadata_name_can_differ` | A `25/09` under the watch's stored name is answered for the one upload in flight | **gated**: `huabridge_session::music_upload::answer_metadata` | Strict match against the name announced in `28/02`; a mismatch is skipped |
 
-Plumbing rule: `huawei-proto` does not depend on `huawei-devices` (the graph has
-`huawei-devices → huawei-proto`), so proto helpers never read `Quirks`. The session passes a
+Plumbing rule: `huabridge-proto` does not depend on `huabridge-devices` (the graph has
+`huabridge-devices → huabridge-proto`), so proto helpers never read `Quirks`. The session passes a
 `Copy` `Quirks` value, or the boolean it needs, from `SessionCapabilities` to the consumer. The
 gated site above reads `session.capabilities().quirks`; the general sites take no flag.
 
@@ -335,7 +344,7 @@ The profile is the single source of model-specific behaviour. Besides transport,
 and verification, it carries:
 
 - `transactions_encrypted`. Source: `HuaweiCoordinator.isTransactionCrypted()` (default `true`; the
-  coordinators that override it return `false`). `huawei_session::channel` seals post-auth payloads
+  coordinators that override it return `false`). `huabridge_session::channel` seals post-auth payloads
   only when this is true, exactly as `HuaweiPacket.serialize`/`attemptDecrypt` honour
   `areTransactionsCrypted`; `01/07` and `01/08` follow the same switch as every other request. The
   session key and the envelope layer still exist on a plaintext model, because a sealed push still
@@ -411,7 +420,7 @@ end necessarily connects with when the name cannot be resolved.
   macOS helper (`macos/HuaweiWatchMacBT`) only opens RFCOMM through IOBluetooth. The LE rows
   resolve by name and transport kind, yet there is no CoreBluetooth LE transport, so a live LE
   watch cannot connect until one is added.
-- **Simulator.** `huawei-sim` models six watches. `SimModel::WatchFit4` (the default) keeps the
+- **Simulator.** `huabridge-sim` models six watches. `SimModel::WatchFit4` (the default) keeps the
   Fit 4's dataset, auth peers, device responder and quirks (`Quirks::WATCH_FIT_4`,
   `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with
   `DeviceProfile::watch_fit_4()`. `SimModel::WatchFit3`, `WatchFit4Pro`, `WatchFit5` and
@@ -435,7 +444,7 @@ end necessarily connects with when the name cannot be resolved.
   matching alone.
 
   Intentional Fit 4 leftovers outside tests/docs/fixtures: `DeviceProfile::watch_fit_4` and its
-  registry row (`crates/huawei-devices`), `Backend::for_sim`'s Fit 4 arm and the default demo model
+  registry row (`crates/huabridge-devices`), `Backend::for_sim`'s Fit 4 arm and the default demo model
   (the other models are resolved by name); the Fit 4 fallback rate in `lib/music-sources.ts` (used
   only when no model rate is known); the Fit 4 illustration catalog and demo mock copy; and
   generated/comment text in `bindings.ts` and the mock data.
@@ -450,7 +459,7 @@ end necessarily connects with when the name cannot be resolved.
   `diagnose --report` summary and the evidence template are in
   [`devices/verification.md`](devices/verification.md).
 
-### Session (`huawei-session`)
+### Session (`huabridge-session`)
 
 ```rust
 pub trait Clock: Send + Sync { fn now(&self) -> DateTime<Utc>; }
@@ -470,7 +479,7 @@ pub struct FetchReport { /* results, stopped: Option<FetchStop>, raw_files */ }
 ```
 
 `CredentialSlot` string values (`client-identity`, …) are the on-disk names in
-`~/.config/huawei-fit/credentials.json` and must not change. `AreaOutcome` lets one failing area
+`~/.config/huabridge/credentials.json` and must not change. `AreaOutcome` lets one failing area
 report an error without stopping the rest of a run. `FetchStop` is the one typed exception: with
 `FetchOptions::stop_when_unreachable` (off for the CLI, on for the desktop sync) two consecutive
 links that never open (`UNREACHABLE_AREAS_BEFORE_STOP`) stop the run, the areas after it become
@@ -478,7 +487,7 @@ links that never open (`UNREACHABLE_AREAS_BEFORE_STOP`) stop the run, the areas 
 dead open. The shell never parses the error prose for that, and both keys are omitted from the
 JSON when no run recorded them, so the CLI's output is unchanged.
 
-### Simulator (`huawei-sim`)
+### Simulator (`huabridge-sim`)
 
 ```rust
 pub trait Responder {
@@ -513,28 +522,29 @@ belong to the named lane; shared files are owned by the coordinator.
 
 | Lane | Owns |
 |---|---|
+| HuaBridge rename | `crates/huabridge-config/**`, the environment names and the one-time config/data migration |
 | Phase 0a | the move to `macos/`, root `Cargo.toml`, `rust-toolchain.toml`, `clippy.toml`, every crate skeleton and `lib.rs`/`mod.rs`, contract types, `crc.rs`, `tlv.rs`, `frame.rs`, `message.rs`, `policy.rs`, `trace.rs`, `docs/architecture.md`, `docs/porting-map.md`, `docs/helper-protocol.md`, `scripts/check.sh`, CI, desktop and UI skeletons |
 | Phase 0b | `fixtures/**`, `crates/test-fixtures/src/lib.rs` |
-| A | `crates/huawei-proto/src/codec/{encoding,link,security,capabilities,device,account}.rs` |
-| B1 | `crates/huawei-proto/src/crypto/**` |
-| B2 | `crates/huawei-proto/src/auth/**` |
-| C1 | `crates/huawei-proto/src/codec/{activity,sleep}.rs`, `src/parsers/{sequence,stress}.rs` |
-| C2 | `crates/huawei-proto/src/codec/workout.rs`, `src/parsers/{gps,pdr,ecg}.rs` |
-| C3 | `crates/huawei-proto/src/codec/{file_transfer,p2p}.rs` |
-| C4 | `crates/huawei-proto/src/codec/{alarms,watchface,apps,music,contacts}.rs` |
-| D | `crates/huawei-devices/src/registry.rs` |
+| A | `crates/huabridge-proto/src/codec/{encoding,link,security,capabilities,device,account}.rs` |
+| B1 | `crates/huabridge-proto/src/crypto/**` |
+| B2 | `crates/huabridge-proto/src/auth/**` |
+| C1 | `crates/huabridge-proto/src/codec/{activity,sleep}.rs`, `src/parsers/{sequence,stress}.rs` |
+| C2 | `crates/huabridge-proto/src/codec/workout.rs`, `src/parsers/{gps,pdr,ecg}.rs` |
+| C3 | `crates/huabridge-proto/src/codec/{file_transfer,p2p}.rs` |
+| C4 | `crates/huabridge-proto/src/codec/{alarms,watchface,apps,music,contacts}.rs` |
+| D | `crates/huabridge-devices/src/registry.rs` |
 | E | `macos/Sources/HuaweiBTHelper/**` |
-| F | `crates/huawei-transport/src/{memory,mock,swift_helper}` |
-| G | `crates/huawei-store/src/{schema,records,credential_file,export}.rs` |
+| F | `crates/huabridge-transport/src/{memory,mock,swift_helper}` |
+| G | `crates/huabridge-store/src/{schema,records,credential_file,export}.rs` |
 | H | `apps/desktop/ui/**` (shell) |
-| S1 | `crates/huawei-sim/src/auth/**` |
-| S2a | `crates/huawei-sim/src/dataset.rs`, `src/areas/{capabilities,device,activity,sleep,workouts}.rs` |
-| S2b | `crates/huawei-sim/src/areas/{files,p2p,other}.rs`, `src/generate/**` |
-| S3 | `crates/huawei-sim/src/{scenario,engine,transport,export}.rs`, `src/bin/huawei-sim-helper.rs` |
-| R | `crates/huawei-sim/src/replay.rs` |
+| S1 | `crates/huabridge-sim/src/auth/**` |
+| S2a | `crates/huabridge-sim/src/dataset.rs`, `src/areas/{capabilities,device,activity,sleep,workouts}.rs` |
+| S2b | `crates/huabridge-sim/src/areas/{files,p2p,other}.rs`, `src/generate/**` |
+| S3 | `crates/huabridge-sim/src/{scenario,engine,transport,export}.rs`, `src/bin/huabridge-sim-helper.rs` |
+| R | `crates/huabridge-sim/src/replay.rs` |
 | K | Swift/sim conformance fixes reported as contract requests |
-| Session-1 | `crates/huawei-session/src/{account,channel,connect,capabilities}.rs` |
-| Session-2 | `crates/huawei-session/src/{fetch,areas/mod}.rs`, `crates/huawei-proto` reader fixes via request |
+| Session-1 | `crates/huabridge-session/src/{account,channel,connect,capabilities}.rs` |
+| Session-2 | `crates/huabridge-session/src/{fetch,areas/mod}.rs`, `crates/huabridge-proto` reader fixes via request |
 | P | `apps/cli/src/main.rs` |
 | W | `apps/desktop/src-tauri/**`, `apps/desktop/ui/**` (wiring) |
 | Live | `docs/live/**`, coordinator-run on the real watch |
@@ -544,7 +554,7 @@ belong to the named lane; shared files are owned by the coordinator.
 - `swift test` in `macos/` runs the Bluetooth helper's suite offline.
 - `cargo test --workspace` runs the Rust unit tests, including the ported `ProtocolTests`
   cases, the policy refusal tests and the simulator conformance checks
-  (`crates/huawei-proto/tests/sim_conformance.rs`).
+  (`crates/huabridge-proto/tests/sim_conformance.rs`).
 - `scripts/check.sh` runs both, plus formatting, clippy with `-D warnings`, and the UI build and
   lint. It never connects to a watch.
 - Fixtures in `fixtures/` are ground truth. A disagreement with a fixture means the code is

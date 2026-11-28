@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::Utc;
-use huawei_devices::{DeviceProfile, Support};
-use huawei_session::account::{Account, resolve_desktop};
-use huawei_session::credentials::{CredentialSlot, CredentialStore};
-use huawei_store::credential_file::{
+use huabridge_devices::{DeviceProfile, Support};
+use huabridge_session::account::{Account, resolve_desktop};
+use huabridge_session::credentials::{CredentialSlot, CredentialStore};
+use huabridge_store::credential_file::{
     AuthCredentialRecord, FileCredentialStore, account_fingerprint,
 };
-use huawei_store::schema::Database;
+use huabridge_store::schema::Database;
 use tokio::sync::oneshot;
 
 use crate::cache::{AreaCache, CACHE_DIRECTORY};
@@ -32,16 +32,22 @@ use crate::opener::{Mode, SessionSetup};
 use crate::queries;
 use crate::startup::{RememberedWatch, RestoreSource, StartupState, StartupStore};
 use crate::time;
-use huawei_sim::SimModel;
+use huabridge_sim::SimModel;
 
 /// Environment variable that turns the simulator on. The app is live by default; only the exact
 /// value `1` selects demo mode.
-pub const DEMO_ENV: &str = "HUAWEI_DESKTOP_DEMO";
+pub const DEMO_ENV: &str = "HUABRIDGE_DESKTOP_DEMO";
+
+/// Pre-rename demo switch, still accepted with one deprecation line.
+pub const DEMO_ENV_LEGACY: &str = "HUAWEI_DESKTOP_DEMO";
 /// Optional environment variable that selects the simulator model at startup.
 ///
 /// The app setting (`set_demo_mode`'s `model`) is the normal way; this is for screenshots and
 /// tests that start straight in demo mode.
-pub const DEMO_MODEL_ENV: &str = "HUAWEI_DESKTOP_DEMO_MODEL";
+pub const DEMO_MODEL_ENV: &str = "HUABRIDGE_DESKTOP_DEMO_MODEL";
+
+/// Pre-rename demo model switch, still accepted with one deprecation line.
+pub const DEMO_MODEL_ENV_LEGACY: &str = "HUAWEI_DESKTOP_DEMO_MODEL";
 /// How many trace lines the diagnostics screen can catch up on.
 pub const TRACE_LIMIT: usize = 2_000;
 /// Pause between live area connections; the simulator does not need one.
@@ -203,7 +209,7 @@ struct Inner {
 }
 
 impl AppState {
-    /// Builds the state from the environment: live mode unless `HUAWEI_DESKTOP_DEMO=1`.
+    /// Builds the state from the environment: live mode unless `HUABRIDGE_DESKTOP_DEMO=1`.
     ///
     /// # Errors
     ///
@@ -212,10 +218,10 @@ impl AppState {
     /// be opened, the state still starts live and the first command reports the error through its
     /// own path. Falling back to the simulator would show demo data as if it were the watch's.
     pub fn new() -> CommandResult<Self> {
-        let demo = demo_from_env(std::env::var(DEMO_ENV).ok().as_deref());
+        let demo =
+            demo_from_env(huabridge_config::env::string(DEMO_ENV, DEMO_ENV_LEGACY).as_deref());
         if demo {
-            let model = std::env::var(DEMO_MODEL_ENV)
-                .ok()
+            let model = huabridge_config::env::string(DEMO_MODEL_ENV, DEMO_MODEL_ENV_LEGACY)
                 .and_then(|value| SimModel::from_name(&value))
                 .unwrap_or_default();
             let workspace = DemoWorkspace::open(model)?;
@@ -229,7 +235,7 @@ impl AppState {
                     demo_model: model,
                     database: Some(Arc::new(Mutex::new(database))),
                     live_credentials: None,
-                    device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                    device_address: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                     device_name: name.to_owned(),
                     discovered_names: HashMap::new(),
                     connection: demo_connection(name, &now),
@@ -334,7 +340,7 @@ impl AppState {
                 demo_model: model,
                 database: Some(Arc::new(Mutex::new(database))),
                 live_credentials: None,
-                device_address: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+                device_address: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
                 device_name: demo_device_name(model).to_owned(),
                 discovered_names: HashMap::new(),
                 connection: demo_connection(demo_device_name(model), &now),
@@ -467,7 +473,7 @@ impl AppState {
             inner.demo_model = model;
             inner.database = Some(database);
             inner.live_credentials = None;
-            inner.device_address = huawei_sim::transport::SIM_ADDRESS.to_owned();
+            inner.device_address = huabridge_sim::transport::SIM_ADDRESS.to_owned();
             inner.device_name = name.to_owned();
             inner.connection = demo_connection(name, &time::now_iso());
             inner.pairing = PairingStatus::Paired;
@@ -1681,7 +1687,7 @@ impl AppState {
     ///
     /// # Errors
     ///
-    /// [`CommandError::Account`] when a live build has no `HUAWEI_USER_ID`, or a store error.
+    /// [`CommandError::Account`] when a live build has no `HUABRIDGE_USER_ID`, or a store error.
     pub fn session_setup(
         &self,
         device_address: &str,
@@ -1734,7 +1740,7 @@ impl AppState {
     /// and every front end refuses watch writes for it until its registry row is verified.
     fn profile_for(&self, device_address: &str, profile_name: &str) -> DeviceProfile {
         if !profile_name.trim().is_empty()
-            && let Some(profile) = huawei_devices::Registry::global().lookup(profile_name)
+            && let Some(profile) = huabridge_devices::Registry::global().lookup(profile_name)
         {
             return profile.clone();
         }
@@ -1836,7 +1842,7 @@ impl AppState {
 }
 
 /// Resolves the Huawei account id for a live session with the desktop order: the app setting,
-/// then `HUAWEI_USER_ID`, then the nearest `.env`.
+/// then `HUABRIDGE_USER_ID`, then the nearest `.env`.
 ///
 /// # Errors
 ///
@@ -1934,7 +1940,7 @@ fn cache_address_from_directory(name: &str) -> Option<String> {
 fn demo_connection(device_name: &str, since: &str) -> ConnectionSnapshot {
     ConnectionSnapshot {
         phase: ConnectionPhase::Connected,
-        device_id: Some(huawei_sim::transport::SIM_ADDRESS.to_owned()),
+        device_id: Some(huabridge_sim::transport::SIM_ADDRESS.to_owned()),
         device_name: device_name.to_owned(),
         since: since.to_owned(),
         detail: "Demo mode · in-process simulator".to_owned(),
@@ -2016,7 +2022,7 @@ fn last_sync_status(run: &SyncRun) -> LastSyncStatus {
 mod tests {
     use super::*;
     use crate::dto::{AreaProgress, DeviceSupport, SyncTrigger};
-    use huawei_sim::SimModel;
+    use huabridge_sim::SimModel;
 
     fn run(ok: bool, states: &[AreaState]) -> SyncRun {
         SyncRun {
@@ -2047,7 +2053,7 @@ mod tests {
     fn snapshot(phase: ConnectionPhase, since: &str) -> ConnectionSnapshot {
         ConnectionSnapshot {
             phase,
-            device_id: Some(huawei_sim::transport::SIM_ADDRESS.to_owned()),
+            device_id: Some(huabridge_sim::transport::SIM_ADDRESS.to_owned()),
             device_name: demo_device_name(SimModel::WatchFit4).to_owned(),
             since: since.to_owned(),
             detail: "test".to_owned(),
@@ -2159,11 +2165,11 @@ mod tests {
         state.set_pairing(PairingStatus::Attention);
 
         assert_eq!(
-            state.pairing_for_listing(huawei_sim::transport::SIM_ADDRESS),
+            state.pairing_for_listing(huabridge_sim::transport::SIM_ADDRESS),
             PairingStatus::Attention
         );
         assert_ne!(
-            state.pairing_for_listing(huawei_sim::transport::SIM_ADDRESS),
+            state.pairing_for_listing(huabridge_sim::transport::SIM_ADDRESS),
             PairingStatus::Paired,
             "the list's boolean must stay conservative for an explicit rejection"
         );
@@ -2503,7 +2509,7 @@ mod tests {
             .expect("verified record");
         assert_eq!(pairing_from_slots(&slots(&store)), PairingStatus::Paired);
 
-        let key = huawei_store::credential_file::entry_key(
+        let key = huabridge_store::credential_file::entry_key(
             CredentialSlot::PersistentAuthCredential,
             Some(address),
         );
@@ -2520,7 +2526,7 @@ mod tests {
         state.set_pairing(PairingStatus::Attention);
         state.set_last_sync_from_run(&run(true, &[AreaState::Done]));
 
-        state.mark_paired_idle(huawei_sim::transport::SIM_ADDRESS, "Watch Fit 4");
+        state.mark_paired_idle(huabridge_sim::transport::SIM_ADDRESS, "Watch Fit 4");
 
         let connection = state.connection();
         assert_eq!(connection.phase, ConnectionPhase::Disconnected);
@@ -2596,7 +2602,7 @@ mod tests {
     fn the_stored_name_of_the_same_address_is_the_last_known_name() {
         let state = AppState::demo().expect("demo state");
         state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4-EXAMPLE");
-        let mut record = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:02");
+        let mut record = huabridge_store::records::DeviceRecord::new("FF:FF:FF:00:00:02");
         record.name = Some("Saved Fit 4".to_owned());
         state
             .with_database(|database| Ok(database.upsert_device(&record)?))
@@ -2613,7 +2619,7 @@ mod tests {
         state.select_device("FF:FF:FF:00:00:01", "HUAWEI WATCH FIT 4");
         assert_eq!(state.current_device().1, "HUAWEI WATCH FIT 4");
 
-        let mut record = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
+        let mut record = huabridge_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
         record.name = Some("Saved Fit 4".to_owned());
         state
             .with_database(|database| Ok(database.upsert_device(&record)?))
@@ -2694,7 +2700,7 @@ mod tests {
     #[test]
     fn a_stored_model_resolves_through_the_display_label_table() {
         let state = AppState::demo().expect("demo state");
-        let mut record = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
+        let mut record = huabridge_store::records::DeviceRecord::new("FF:FF:FF:00:00:01");
         record.model = Some("Huawei Watch Fit 3".to_owned());
         state
             .with_database(|database| Ok(database.upsert_device(&record)?))
@@ -2707,7 +2713,7 @@ mod tests {
         );
 
         // A stored genuine advertised name is still read with the original registry rules.
-        let mut named = huawei_store::records::DeviceRecord::new("FF:FF:FF:00:00:02");
+        let mut named = huabridge_store::records::DeviceRecord::new("FF:FF:FF:00:00:02");
         named.name = Some("HUAWEI WATCH FIT 3-EXAMPLE".to_owned());
         state
             .with_database(|database| Ok(database.upsert_device(&named)?))
@@ -2722,7 +2728,7 @@ mod tests {
 
     /// Stores one model string for a fake address.
     fn store_model(state: &AppState, address: &str, model: &str) {
-        let mut record = huawei_store::records::DeviceRecord::new(address);
+        let mut record = huabridge_store::records::DeviceRecord::new(address);
         record.model = Some(model.to_owned());
         state
             .with_database(|database| Ok(database.upsert_device(&record)?))
@@ -2765,7 +2771,7 @@ mod tests {
         assert_eq!(profile.id, "honor-magic-watch-2");
         assert_eq!(profile.display_name, "Honor MagicWatch 2");
         assert!(!profile.verified());
-        assert_eq!(profile.quirks, huawei_devices::Quirks::NONE);
+        assert_eq!(profile.quirks, huabridge_devices::Quirks::NONE);
 
         // The advertised name still wins over a stale stored label.
         state.remember_discovered_name("FF:FF:FF:00:00:20", "HONOR MagicWatch 2-C0FF");
@@ -2785,7 +2791,7 @@ mod tests {
         assert_eq!(profile.id, "unverified");
         assert_eq!(profile.display_name, "SIM Mystery Watch-1234");
         assert!(!profile.verified());
-        assert_eq!(profile.quirks, huawei_devices::Quirks::NONE);
+        assert_eq!(profile.quirks, huabridge_devices::Quirks::NONE);
 
         // With no advertised name the stored model is the best honest name.
         let stored_only = state.profile_for("FF:FF:FF:00:00:30", "");
@@ -2918,7 +2924,7 @@ mod tests {
             .set_demo(true, SimModel::WatchFit4)
             .expect("stay in demo");
         let (address, name) = state.current_device();
-        assert_eq!(address, huawei_sim::transport::SIM_ADDRESS);
+        assert_eq!(address, huabridge_sim::transport::SIM_ADDRESS);
         assert_eq!(name, demo_device_name(SimModel::WatchFit4));
         assert_ne!(name, "HUAWEI WATCH FIT 4-EXAMPLE");
     }

@@ -170,26 +170,26 @@ pub enum CommandError {
     SleepNightNotFound(String),
 }
 
-impl From<huawei_store::schema::StoreError> for CommandError {
-    fn from(error: huawei_store::schema::StoreError) -> Self {
+impl From<huabridge_store::schema::StoreError> for CommandError {
+    fn from(error: huabridge_store::schema::StoreError) -> Self {
         Self::Store(error.to_string())
     }
 }
 
-impl From<huawei_store::records::RecordError> for CommandError {
-    fn from(error: huawei_store::records::RecordError) -> Self {
+impl From<huabridge_store::records::RecordError> for CommandError {
+    fn from(error: huabridge_store::records::RecordError) -> Self {
         Self::Store(error.to_string())
     }
 }
 
-impl From<huawei_session::connect::ConnectError> for CommandError {
-    fn from(error: huawei_session::connect::ConnectError) -> Self {
+impl From<huabridge_session::connect::ConnectError> for CommandError {
+    fn from(error: huabridge_session::connect::ConnectError) -> Self {
         Self::Session(error.to_string())
     }
 }
 
-impl From<huawei_transport::TransportError> for CommandError {
-    fn from(error: huawei_transport::TransportError) -> Self {
+impl From<huabridge_transport::TransportError> for CommandError {
+    fn from(error: huabridge_transport::TransportError) -> Self {
         Self::Helper(error.to_string())
     }
 }

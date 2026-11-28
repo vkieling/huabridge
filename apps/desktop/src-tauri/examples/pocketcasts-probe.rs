@@ -6,11 +6,11 @@
 //! publisher URL. The opt-in trace line names only the endpoint, status and top-level key names.
 //!
 //! ```sh
-//! HUAWEI_FIT_TRACE=1 cargo run -p huawei-desktop --example pocketcasts-probe
+//! HUABRIDGE_TRACE=1 cargo run -p huabridge-desktop --example pocketcasts-probe
 //! ```
 //!
-//! Run it from a checkout with an existing `~/.config/huawei-fit/providers/pocketcasts.json`
-//! (`HUAWEI_FIT_PROVIDERS_DIR` points at a throwaway directory for a test account). The output is:
+//! Run it from a checkout with an existing `~/.config/huabridge/providers/pocketcasts.json`
+//! (`HUABRIDGE_PROVIDERS_DIR` points at a throwaway directory for a test account). The output is:
 //!
 //! ```text
 //! playlists: 12
@@ -24,8 +24,10 @@
 // This example is a command-line report: printing the counts is the whole point.
 #![allow(clippy::print_stdout)]
 
-use huawei_desktop_lib::providers::pocketcasts::{API_BASE, PODCAST_API_BASE, PocketCastsClient};
-use huawei_desktop_lib::providers::store::ProviderStore;
+use huabridge_desktop_lib::providers::pocketcasts::{
+    API_BASE, PODCAST_API_BASE, PocketCastsClient,
+};
+use huabridge_desktop_lib::providers::store::ProviderStore;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

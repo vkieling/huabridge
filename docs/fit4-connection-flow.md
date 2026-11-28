@@ -7,7 +7,7 @@ Observed on a HUAWEI WATCH FIT 4 from macOS in November 2026, cross-checked agai
 - Bluetooth Classic, RFCOMM. Huawei SDP service UUID `82FF3820-8411-400C-B85A-55BDB32CF060`.
 - The watch's RFCOMM channel was **16**.
 - macOS caches the watch's SDP records from pairing/connection (`IOBluetoothDevice.getServiceRecord(for:)`). The CLI uses the cached record first. A fresh `performSDPQuery` from this process never delivered its completion callback (see `investigation-2026-11.md`); it remains only as a fallback.
-- One connection is one `huawei-bt-helper` child process. It opens the channel, serves the connection and is terminated (and its exit awaited) when the connection closes; before a new open for the same device, the client closes any live helper it still holds for it. See "Helper lifetime" below.
+- One connection is one `huabridge-bt-helper` child process. It opens the channel, serves the connection and is terminated (and its exit awaited) when the connection closes; before a new open for the same device, the client closes any live helper it still holds for it. See "Helper lifetime" below.
 
 ## Helper lifetime
 
@@ -44,7 +44,7 @@ All on service `0x01` unless noted. "enc" means the transaction-encryption envel
 | 7 | `01/02`, `01/03`, `01/37` enc | supported services / commands / expanded capabilities | Required before the account command. |
 | 8 | `1a/05` enc | send account ID (tag `01`; `03` only if capability `0xAC`) | Reply not yet observed. See below. |
 
-Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`) or the rest of Gadgetbridge's init queue (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
+Gadgetbridge's own initialization continues with product info, **SetTime**, battery and dynamic services. This host sends the account submission (`1a/05`) on every connection, as Gadgetbridge does, but stops before the rest so nothing else on the watch is changed — except when one of the four user-approved experiments below is switched on: the post-auth configure step (`HUAWEI_FIT_EXPERIMENT_CONFIGURE=1`), the main-device declaration (`HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1`), the DataSync config reply (`HUABRIDGE_EXPERIMENT_DATASYNC_REPLY`) or the rest of Gadgetbridge's init queue (`HUABRIDGE_EXPERIMENT_GB_INIT=1`). Each is read once per connection; only the literal value `1` (or `ack` for the DataSync reply) turns one on. All four were tested on 2026-11-23 and none was the cause of the ~26 s cut: the missing account submission was (quirk 8).
 
 ## Authentication-time pushes
 
@@ -86,13 +86,13 @@ What it sends, right after authentication and before the intent's first command 
 | 3 | `01/08` battery | tag `01` |
 
 - Gadgetbridge's `SetTimeRequest(this, true)` re-sends `01/05` when the watch's reported time differs by even one second; the experiment sends it once, so the effect stays one variable.
-- **Policy:** `01/05` is on the deny-list (`huawei_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huawei_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huawei_proto::policy::Experiment::CONFIGURE`, which `ConnectOptions::with_experiment_configure` / the environment variable sets on the channel. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
+- **Policy:** `01/05` is on the deny-list (`huabridge_proto::policy::DENIED`) and stays refused in every intent. The three rows live in `huabridge_proto::policy::EXPERIMENT_CONFIGURE` and are reachable only through `huabridge_proto::policy::Experiment::CONFIGURE`, which `ConnectOptions::with_experiment_configure` / the environment variable sets on the channel. With the switch off nothing changes: no extra frame is sent and `01/05` is still refused.
 - Read once per connection: only the literal value `1` turns it on. A reply that carries a `7f` error is logged at debug level and the connection continues.
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUAWEI_FIT_EXPERIMENT_CONFIGURE=1 HUAWEI_FIT_TRACE=1 \
-    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  HUAWEI_FIT_EXPERIMENT_CONFIGURE=1 HUABRIDGE_TRACE=1 \
+    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
   ```
 
 - Trace lines to look for, in order: `configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`, then the intent's own commands. The upload's cut-off line must then be compared with the ~26 s baseline: a cut **later than 26 s** (or an upload that finishes) is the result; anything else means the configure step was not the cause.
@@ -100,7 +100,7 @@ What it sends, right after authentication and before the intent's first command 
 
 ## Main-device declaration (experiment, user-approved 2026-11-23)
 
-**Experiment only, approved by the user on 2026-11-23 for one live run, extended on the same day after its first result. Tested that day: not the cause of the cut.** The approval overrides this build's read-only policy for the declaration and the exchange it triggers: `01/3f` reverse capabilities, `01/3e` set-up device status, the `01/10` phone-info answer and the `01/10`/`37/02` messages that follow. None is on any intent's allow-list; they live in `huawei_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huawei_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` sets on the channel.
+**Experiment only, approved by the user on 2026-11-23 for one live run, extended on the same day after its first result. Tested that day: not the cause of the cut.** The approval overrides this build's read-only policy for the declaration and the exchange it triggers: `01/3f` reverse capabilities, `01/3e` set-up device status, the `01/10` phone-info answer and the `01/10`/`37/02` messages that follow. None is on any intent's allow-list; they live in `huabridge_proto::policy::EXPERIMENT_MAIN_DEVICE` and are reachable only through `huabridge_proto::policy::Experiment::MAIN_DEVICE`, which `ConnectOptions::with_experiment_main_device` / `HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1` sets on the channel.
 
 Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads alike (`docs/data/fit4-observed.md` quirk 8), while Huawei Health and Gadgetbridge upload whole songs. Gadgetbridge's `initializeDynamicServices` queues two requests after capability discovery that this host never sends (`HuaweiSupportProvider.java:1059-1060`):
 
@@ -115,28 +115,28 @@ Why: every Fit 4 connection ends about 26 s after it opens, reads and uploads al
 - Each step is gated by its own bit, so a watch that advertises only one gets only that one. A watch that advertises neither gets nothing.
 - Tag `02` is the watch name the session knows: the CLI passes the paired-device name (`DeviceRef.name`, what macOS reports and what Gadgetbridge's `GBDevice.getName()` holds for a Bluetooth-Classic Huawei watch, e.g. `HUAWEI WATCH FIT 4-E4E`); `ConnectOptions::with_watch_name` sets it, and without it the profile's display name (`HUAWEI WATCH FIT 4`) is sent.
 - **`01/3f` is a request; `01/3e` is fire-and-forget.** The live run answered `01/3f` with a 6-byte plaintext `7f` (`ok=true code=None`). `01/3e` got **no direct reply**: within 60 ms the watch sent `37/01` (107 B), an encrypted `01/10` (59 B, a watch-initiated `DeviceConfig.PhoneInfo` request), another `37/01` (124 B) and `37/02` (110 B, a DataSync event). Gadgetbridge's init chain simply moves on after its 2 s `initTimeout` (`HuaweiSupportProvider.java:256`, `:838`), so the host must do the same: `EncryptedChannel::send`, no wait, and a late `01/3e` reply, if any, is skipped like a push. Waiting for a reply made the channel close the whole link on its own timeout.
-- **The watch then treats the host as its phone** and expects the `01/10` answer, exactly as `AsynchronousResponse.handlePhoneInfo` (`AsynchronousResponse.java:429-447`) builds it with `GetPhoneInfoRequest`: `DeviceConfig.PhoneInfo.Request` (`DeviceConfig.java:814-860`) writes one TLV per requested tag, in the request's order, with forced values — `02`/`04` empty, `08` = `"14"`, `0f` skipped, `11` = int `1600103320`, `15` empty, `00` skipped, every other tag one `0x00` byte. A body that is only `7f = 0x000186A0` is an ack and gets no reply. The answer must work wherever the request arrives: inside a request wait and inside the upload loop's own reads. One hook in `Channel` (`answer_watch_request`) does both; `huawei_session::channel` is the only implementation.
+- **The watch then treats the host as its phone** and expects the `01/10` answer, exactly as `AsynchronousResponse.handlePhoneInfo` (`AsynchronousResponse.java:429-447`) builds it with `GetPhoneInfoRequest`: `DeviceConfig.PhoneInfo.Request` (`DeviceConfig.java:814-860`) writes one TLV per requested tag, in the request's order, with forced values — `02`/`04` empty, `08` = `"14"`, `0f` skipped, `11` = int `1600103320`, `15` empty, `00` skipped, every other tag one `0x00` byte. A body that is only `7f = 0x000186A0` is an ack and gets no reply. The answer must work wherever the request arrives: inside a request wait and inside the upload loop's own reads. One hook in `Channel` (`answer_watch_request`) does both; `huabridge_session::channel` is the only implementation.
 - `01/10` and `37/02` arrive around the declaration; a main-device session skips a late `01/3e` reply, `37/02` (Gadgetbridge only routes it to callbacks) and skips `37/01` unless the DataSync reply experiment is on (see the next section).
 - Independent of the configure experiment: either switch may be on alone, and both together send the configure step first.
 - Read once per connection: only the literal value `1` turns it on.
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1 HUAWEI_FIT_TRACE=1 \
-    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1 HUABRIDGE_TRACE=1 \
+    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
   ```
 
-- Trace lines to look for, in order: `main-device step=01/3f ok=true code=None`, `main-device step=01/3e sent (no reply expected)`, `phone-info answered tags=8` (the count only, never the values), then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and a rejected `01/3f` logs `ok=false` with the reply's `7f` code in decimal as `code=Some(…)` (`code=None` means OK or no `7f`). An ack-only `01/10` logs `phone-info ack (no reply)`. (These lines need the trace filter to include `huawei_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
+- Trace lines to look for, in order: `main-device step=01/3f ok=true code=None`, `main-device step=01/3e sent (no reply expected)`, `phone-info answered tags=8` (the count only, never the values), then the intent's own commands (`28/02`). A step whose gate is missing logs `main-device step=01/3e skipped=…` instead, and a rejected `01/3f` logs `ok=false` with the reply's `7f` code in decimal as `code=Some(…)` (`code=None` means OK or no `7f`). An ack-only `01/10` logs `phone-info ack (no reply)`. (These lines need the trace filter to include `huabridge_session::connect`, which `init_trace` in the CLI and the desktop app now does.)
 - Read the result as: the upload either completes inside one connection or is still cut at about 26 s. Completion means the missing declaration was the cause; a cut with the declaration and the phone-info answer both logged means it was not.
 - After the experiment, either remove the switch, make the declaration the default (with the resume/budget changes that implies), or document the outcome here; it must not stay an experiment by accident.
 
-## DataSync config reply experiment (`HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY`)
+## DataSync config reply experiment (`HUABRIDGE_EXPERIMENT_DATASYNC_REPLY`)
 
 **Experiment only, approved by the user on 2026-11-23 for one live upload. Tested that day: it is
 WeChat's config request, and answering it does not help** (quirk 13). The approval overrides
 this build's read-only policy for exactly one command and direction: the answer to the watch's
-`37/01` DataSync `ConfigCommand` (`huawei_proto::policy::EXPERIMENT_DATASYNC_REPLY`, reachable only
-through `huawei_proto::policy::Experiment::DATASYNC_REPLY`). The request is a config **query**; the
+`37/01` DataSync `ConfigCommand` (`huabridge_proto::policy::EXPERIMENT_DATASYNC_REPLY`, reachable only
+through `huabridge_proto::policy::Experiment::DATASYNC_REPLY`). The request is a config **query**; the
 reply is either Gadgetbridge's feature answer or a generic success acknowledgement, never a
 settings write.
 
@@ -155,7 +155,7 @@ Two modes, read once per connection like the other experiments:
 | `ack` | The `featureManager` case above, and every other request gets the generic success acknowledgement: tags `01`/`02` swapped, `7f = 100000` (`DataSync.getError` returns `HuaweiDataSyncCommon.REPLY_OK` when `7f` is absent, so the explicit value is unambiguous). No `83` items are echoed: an item without its `07` data could read as an empty config value |
 | anything else | off: every copy stays a skipped push, exactly as before |
 
-- Read-only part, always on: every `37/01` is decoded and, under `HUAWEI_FIT_TRACE=1`, logged. The
+- Read-only part, always on: every `37/01` is decoded and, under `HUABRIDGE_TRACE=1`, logged. The
   same hook serves `fetch` waits and the upload loop (`Channel::answer_watch_request`), so both see
   the lines. The reply never counts as the awaited response.
 - Why `ack` exists: the live request is 214 bytes, while Gadgetbridge's feature exchange is much
@@ -167,8 +167,8 @@ Two modes, read once per connection like the other experiments:
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUAWEI_FIT_EXPERIMENT_DATASYNC_REPLY=ack HUAWEI_FIT_TRACE=1 \
-    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  HUABRIDGE_EXPERIMENT_DATASYNC_REPLY=ack HUABRIDGE_TRACE=1 \
+    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
   ```
 
 - Trace lines to look for, one per config item per copy:
@@ -219,27 +219,27 @@ unverified peer was cut by the watch about 26 s after the connection opened.
 - To see the step with the trace on:
 
   ```sh
-  HUAWEI_FIT_TRACE=1 \
-    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  HUABRIDGE_TRACE=1 \
+    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
   ```
 
   The line is `gb-init step=1a/05 ok=true code=None` (or `code=Some(…)` with the watch's `7f`
   status, or `ok=false` with the step error). The step needs the trace filter to include
-  `huawei_session::connect`, which `init_trace` in the CLI and the desktop app already set.
+  `huabridge_session::connect`, which `init_trace` in the CLI and the desktop app already set.
 - Because the submission keeps the connection alive, `fetch` no longer passes a per-connection
   budget: it reads an area in one connection and reconnects/resumes only for a genuine link drop or
   a diagnostic budget (`FetchOptions::with_session_budget`). The files area's six-second start
   margin applies only when a budget is set.
 
-## Gadgetbridge init queue experiment (`HUAWEI_FIT_EXPERIMENT_GB_INIT=1`)
+## Gadgetbridge init queue experiment (`HUABRIDGE_EXPERIMENT_GB_INIT=1`)
 
 **Experiment only, approved by the user on 2026-11-23 for live upload and fetch runs. Tested that
 day: not the cause of the ~26 s cut** (the account submission was, and the queue's own `1a/05` is
 now sent by every connection before it). The approval overrides this build's read-only policy for
 the reads and the session steps below
-(`huawei_proto::policy::EXPERIMENT_GB_INIT`, reachable only through
-`huawei_proto::policy::Experiment::GB_INIT`, which `ConnectOptions::with_experiment_gb_init` /
-`HUAWEI_FIT_EXPERIMENT_GB_INIT=1` sets on the channel).
+(`huabridge_proto::policy::EXPERIMENT_GB_INIT`, reachable only through
+`huabridge_proto::policy::Experiment::GB_INIT`, which `ConnectOptions::with_experiment_gb_init` /
+`HUABRIDGE_EXPERIMENT_GB_INIT=1` sets on the channel).
 
 Why: Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the
 account command (`HuaweiSupportProvider.java:1055-1102`). This host sends none of it, so if the
@@ -295,13 +295,13 @@ own map gates them in, and each one logs `skipped=<gate>` otherwise.
   queues it; this host has no such store either and logs
   `gb-init step=02/05 skipped=no stored notification-capabilities byte …`.
 - `01/3F`/`01/3E`, `01/10` and `37/02` reuse the main-device code. With
-  `HUAWEI_FIT_EXPERIMENT_MAIN_DEVICE=1` also on, the declaration is sent once, by that experiment,
+  `HUABRIDGE_EXPERIMENT_MAIN_DEVICE=1` also on, the declaration is sent once, by that experiment,
   and this one logs the two as skipped; `01/10` is answered and `37/02` skipped in both cases.
 - Run it with the CLI bundle and the trace on:
 
   ```sh
-  HUAWEI_FIT_EXPERIMENT_GB_INIT=1 HUAWEI_FIT_TRACE=1 \
-    target/HuaweiFit.app/Contents/MacOS/huawei-fit music upload <file> --confirm-upload
+  HUABRIDGE_EXPERIMENT_GB_INIT=1 HUABRIDGE_TRACE=1 \
+    target/HuaBridge.app/Contents/MacOS/huabridge-fit music upload <file> --confirm-upload
   ```
 
 - Trace lines to look for, in this order:
@@ -332,16 +332,16 @@ watch-initiated request even while idle. This host's path is equivalent:
   hands it straight to the helper. During `open` the same callback buffers at most 256 chunks /
   2 MiB; those bytes are released after the successful `open` result, and a failed open discards
   them. The socket is always drained.
-- `huawei-bt-helper` has no pump or fixed read window. Its owner thread blocks in a wakeable run
+- `huabridge-bt-helper` has no pump or fixed read window. Its owner thread blocks in a wakeable run
   loop; the receive callback emits each chunk as a `data` NDJSON event immediately
   (`macos/Sources/HuaweiBTHelper/HelperEngine.swift`). The 50 ms read loop and 20 ms idle poll are
   gone.
-- `huawei-transport`'s `read_events` task decodes those events continuously and forwards them to an
+- `huabridge-transport`'s `read_events` task decodes those events continuously and forwards them to an
   unbounded channel; `SwiftHelperTransport::read` only awaits that queue
-  (`crates/huawei-transport/src/swift_helper/process.rs:305-355`, `:605`).
-- `huawei_session::channel` decodes the queue only inside a request wait or `read_message`, and
+  (`crates/huabridge-transport/src/swift_helper/process.rs:305-355`, `:605`).
+- `huabridge_session::channel` decodes the queue only inside a request wait or `read_message`, and
   both call `answer_watch_request` for every message they decode
-  (`crates/huawei-session/src/channel.rs`). During an upload the loop reads again for every chunk
+  (`crates/huabridge-session/src/channel.rs`). During an upload the loop reads again for every chunk
   request and during a fetch for every command, so a watch request is dispatched within
   milliseconds; between two commands it waits in the queue and is dispatched on the next read.
 
@@ -365,15 +365,15 @@ Because there is no gap, `HUAWEI_FIT_EXPERIMENT_ACTIVE_READ` was not built.
 
 ## Credentials
 
-The Huawei user ID comes from one of three places, resolved by `huawei_session::account`:
+The Huawei user ID comes from one of three places, resolved by `huabridge_session::account`:
 
 | Front end | Precedence |
 |---|---|
-| Desktop app | `~/.config/huawei-fit/account.json`, then `HUAWEI_USER_ID` in the environment, then the nearest `.env` |
-| CLI | `HUAWEI_USER_ID` in the environment, then the nearest `.env`, then `account.json` |
+| Desktop app | `~/.config/huabridge/account.json`, then `HUABRIDGE_USER_ID` in the environment, then the nearest `.env` |
+| CLI | `HUABRIDGE_USER_ID` in the environment, then the nearest `.env`, then `account.json` |
 
 The app setting is a `0600` JSON file (`{ "userId": "<digits>" }`) inside the `0700` credential
-directory; `HUAWEI_FIT_ACCOUNT_FILE` overrides its path for tests. App settings writes it
+directory; `HUABRIDGE_ACCOUNT_FILE` overrides its path for tests. App settings writes it
 atomically; `account status` names the app setting explicitly when that fallback is used and only
 ever prints a masked id. The desktop order
 means a Finder launch, whose working directory has no `.env`, still works, and a value set in the
@@ -384,13 +384,21 @@ Credential records store only a SHA-256 fingerprint of the id, so changing it ma
 read as `accountMismatch`: the device list and Connect show attention and a saved pairing needs to
 be made again. The change is refused while a sync, upload or delete owns the watch.
 
-Watch credentials live in `~/.config/huawei-fit/credentials.json` (mode 0600, directory 0700; override with `HUAWEI_CREDENTIALS_FILE`). The file maps `slot[:deviceAddress]` to base64 record data. It is the only credential source: the Keychain is no longer read, and the one-time Keychain import (`credentials migrate`) was removed with the Swift CLI in commit `e8412f6`:
+Watch credentials live in `~/.config/huabridge/credentials.json` (mode 0600, directory 0700; override with `HUABRIDGE_CREDENTIALS_FILE`). The file maps `slot[:deviceAddress]` to base64 record data. It is the only credential source: the Keychain is no longer read, and the one-time Keychain import (`credentials migrate`) was removed with the Swift CLI in commit `e8412f6`:
 
 | Slot | Content |
 |---|---|
 | `client-identity:<ADDR>` | synthetic `FF:FF:FF:xx:xx:xx` address, serial, 32-hex "android ID" used as HiChain self auth ID |
 | `pending-auth-credential:<ADDR>` | op-1 authToken saved the moment it is issued, before op 2 |
 | `persistent-auth-credential:<ADDR>` | the same authToken, promoted only after op-2 peer proofs verify |
+
+The pre-rename directory `~/.config/huawei-fit` is copied to `~/.config/huabridge` on first
+access (credentials, account setting, startup state and provider files); the old directory is left
+in place and an existing new one is never overwritten. The same applies to the desktop data tree
+(`~/Library/Application Support/huawei-fit` to `~/Library/Application Support/huabridge`, or the
+Linux `~/.local/share` pair), which brings over the SQLite history, raw files, cache and music library.
+Old `HUAWEI_*` / `HUAWEI_FIT_*` environment names still work as a fallback with one deprecation
+line; the `HUABRIDGE_*` name wins when both are set.
 
 The persistent secret is the **op-1 authToken** (Gadgetbridge's `authkey`), never the op-2 session key. `pair` picks its intent from this state:
 

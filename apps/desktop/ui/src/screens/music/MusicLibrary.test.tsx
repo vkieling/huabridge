@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MusicLibrary as MusicLibraryView } from "../../data/types";
 import MusicLibrary, { DeleteFailureNotice } from "./MusicLibrary";
 
-/** Mirrors `UNREACHABLE_DELETE_NOTE` in `crates/huawei-session/src/music_manage.rs`. */
+/** Mirrors `UNREACHABLE_DELETE_NOTE` in `crates/huabridge-session/src/music_manage.rs`. */
 const UNREACHABLE_DELETE_NOTE =
   "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then try again. Nothing was deleted, and there is no automatic retry.";
 

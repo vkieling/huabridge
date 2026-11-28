@@ -1,7 +1,7 @@
 /**
  * The Huawei account section of App settings.
  *
- * The id is stored by the backend in `~/.config/huawei-fit/account.json`; this screen only ever
+ * The id is stored by the backend in `~/.config/huabridge/account.json`; this screen only ever
  * sees a last-four mask. The change dialog is URL state (`?account=change`), so a screenshot or a
  * deep link can open it without a click, and closing removes the parameter.
  */
@@ -27,9 +27,9 @@ export function accountSummary(status: AccountStatus): string {
     case "app":
       return "Set in this app";
     case "environment":
-      return "From HUAWEI_USER_ID in the environment";
+      return "From HUABRIDGE_USER_ID in the environment";
     case "dotenv":
-      return "From HUAWEI_USER_ID in a .env file";
+      return "From HUABRIDGE_USER_ID in a .env file";
     case "none":
       return "Not set";
   }

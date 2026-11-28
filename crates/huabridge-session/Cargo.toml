@@ -1,0 +1,27 @@
+[package]
+name = "huabridge-session"
+description = "Async orchestration: connect, authenticate, discover capabilities and read areas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+huabridge-config.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+huabridge-proto.workspace = true
+huabridge-devices.workspace = true
+huabridge-transport.workspace = true
+
+[dev-dependencies]
+huabridge-sim.workspace = true
+test-fixtures.workspace = true

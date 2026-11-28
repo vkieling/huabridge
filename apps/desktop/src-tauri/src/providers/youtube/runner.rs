@@ -179,9 +179,9 @@ async fn resolve_playlist_with(
     .map_err(resolve_failure)?;
     let playlist = parse_playlist(&capture.stdout, reference)?;
 
-    if huawei_proto::trace::enabled() {
+    if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huawei_desktop_lib::providers",
+            target: "huabridge_desktop_lib::providers",
             items = playlist.items.len(),
             unavailable = playlist.unavailable_count,
             elapsed_ms = started.elapsed().as_millis() as u64,
@@ -229,9 +229,9 @@ async fn resolve_video_with(
         .duration_seconds
         .map(|seconds| u64::from(seconds).saturating_mul(ESTIMATED_BYTES_PER_SECOND));
 
-    if huawei_proto::trace::enabled() {
+    if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huawei_desktop_lib::providers",
+            target: "huabridge_desktop_lib::providers",
             elapsed_ms = started.elapsed().as_millis() as u64,
             "music youtube video read"
         );

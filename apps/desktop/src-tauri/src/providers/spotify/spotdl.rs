@@ -291,9 +291,9 @@ async fn save_with(
     let bytes = read_save_file(&save_file)?;
     let collection = parse_save_file(&bytes)?;
 
-    if huawei_proto::trace::enabled() {
+    if huabridge_proto::trace::enabled() {
         tracing::debug!(
-            target: "huawei_desktop_lib::providers",
+            target: "huabridge_desktop_lib::providers",
             songs = collection.songs.len(),
             matched = collection
                 .songs

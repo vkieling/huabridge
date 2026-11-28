@@ -35,6 +35,6 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
       - name: "Clippy (desktop shell excluded: it is macOS-only for now)"
-        run: cargo clippy --workspace --exclude huawei-desktop --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude huabridge-desktop --all-targets -- -D warnings
       - name: "Tests (desktop shell excluded: it is macOS-only for now)"
-        run: cargo test --workspace --exclude huawei-desktop
+        run: cargo test --workspace --exclude huabridge-desktop

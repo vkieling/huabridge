@@ -10,50 +10,50 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use huawei_desktop_lib::cache::AreaCache;
-use huawei_desktop_lib::demo::DemoWorkspace;
-use huawei_desktop_lib::dto::{
+use huabridge_desktop_lib::cache::AreaCache;
+use huabridge_desktop_lib::demo::DemoWorkspace;
+use huabridge_desktop_lib::dto::{
     ConnectionPhase, PairStage, SyncRequest, SyncTrigger, TraceDirection,
 };
-use huawei_desktop_lib::opener::{SessionSetup, WatchOpener};
-use huawei_desktop_lib::pair::{PairObserver, pair};
-use huawei_desktop_lib::persist::persist_report;
-use huawei_desktop_lib::queries;
-use huawei_desktop_lib::state::AppState;
-use huawei_desktop_lib::sync::{SyncObserver, seed_demo, start_sync};
-use huawei_devices::DeviceProfile;
-use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
-use huawei_proto::crypto::primitives::AuthToken;
-use huawei_proto::policy::{Area, Intent};
-use huawei_session::account::Account;
-use huawei_session::clock::SystemClock;
-use huawei_session::connect::{
+use huabridge_desktop_lib::opener::{SessionSetup, WatchOpener};
+use huabridge_desktop_lib::pair::{PairObserver, pair};
+use huabridge_desktop_lib::persist::persist_report;
+use huabridge_desktop_lib::queries;
+use huabridge_desktop_lib::state::AppState;
+use huabridge_desktop_lib::sync::{SyncObserver, seed_demo, start_sync};
+use huabridge_devices::DeviceProfile;
+use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
+use huabridge_proto::crypto::primitives::AuthToken;
+use huabridge_proto::policy::{Area, Intent};
+use huabridge_session::account::Account;
+use huabridge_session::clock::SystemClock;
+use huabridge_session::connect::{
     AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
 };
-use huawei_session::credentials::{CredentialLifecycle, PromotionEvidence};
-use huawei_session::fetch::{
+use huabridge_session::credentials::{CredentialLifecycle, PromotionEvidence};
+use huabridge_session::fetch::{
     AreaOutcome, FetchOptions, FetchReport, FetchStop, FetchWindow, NullFetchProgress,
     SessionOpener, UNREACHABLE_AREA_SKIP, fetch_areas,
 };
-use huawei_session::music_manage::{DeleteMusicRequest, delete_music};
-use huawei_sim::Scenario;
-use huawei_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
-use huawei_sim::engine::SimConfig;
-use huawei_sim::transport::{SIM_ADDRESS, SimTransport};
-use huawei_store::credential_file::FileCredentialStore;
-use huawei_store::schema::Database;
+use huabridge_session::music_manage::{DeleteMusicRequest, delete_music};
+use huabridge_sim::Scenario;
+use huabridge_sim::areas::other::{MusicLibraryModel, MusicPlaylistModel, MusicTrackModel};
+use huabridge_sim::engine::SimConfig;
+use huabridge_sim::transport::{SIM_ADDRESS, SimTransport};
+use huabridge_store::credential_file::FileCredentialStore;
+use huabridge_store::schema::Database;
 
 struct Quiet;
 
 impl SyncObserver for Quiet {
-    fn sync_progress(&self, _progress: &huawei_desktop_lib::dto::SyncProgress) {}
-    fn connection(&self, _snapshot: &huawei_desktop_lib::dto::ConnectionSnapshot) {}
-    fn trace(&self, _event: &huawei_desktop_lib::dto::TraceEvent) {}
+    fn sync_progress(&self, _progress: &huabridge_desktop_lib::dto::SyncProgress) {}
+    fn connection(&self, _snapshot: &huabridge_desktop_lib::dto::ConnectionSnapshot) {}
+    fn trace(&self, _event: &huabridge_desktop_lib::dto::TraceEvent) {}
 }
 
 impl PairObserver for Quiet {
-    fn pair_progress(&self, _progress: &huawei_desktop_lib::dto::PairProgress) {}
-    fn trace(&self, _event: &huawei_desktop_lib::dto::TraceEvent) {}
+    fn pair_progress(&self, _progress: &huabridge_desktop_lib::dto::PairProgress) {}
+    fn trace(&self, _event: &huabridge_desktop_lib::dto::TraceEvent) {}
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -69,7 +69,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(
         run.areas
             .iter()
-            .all(|area| area.state != huawei_desktop_lib::dto::AreaState::Failed),
+            .all(|area| area.state != huabridge_desktop_lib::dto::AreaState::Failed),
         "{:?}",
         run.areas
     );
@@ -103,7 +103,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert!(capabilities.expanded_bits.iter().any(|bit| bit.set));
 
     // Activity and sleep are typed rows, aggregated by the day query.
-    let today = huawei_desktop_lib::time::local_date(chrono::Utc::now().timestamp());
+    let today = huabridge_desktop_lib::time::local_date(chrono::Utc::now().timestamp());
     let day = state
         .with_database(|database| queries::day_summary(database, &cache, &address, &today))
         .expect("day summary");
@@ -154,7 +154,7 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
                 database,
                 &cache,
                 &address,
-                &huawei_desktop_lib::time::shift_day(&today, -6).expect("date"),
+                &huabridge_desktop_lib::time::shift_day(&today, -6).expect("date"),
                 &today,
             )
         })
@@ -248,7 +248,7 @@ async fn a_partial_sync_reads_only_the_requested_areas() {
         Arc::clone(&state),
         Arc::new(Quiet),
         SyncRequest {
-            device_id: huawei_sim::transport::SIM_ADDRESS.to_owned(),
+            device_id: huabridge_sim::transport::SIM_ADDRESS.to_owned(),
             areas: vec!["device".to_owned(), "activity".to_owned()],
             since_days: 7,
             full_resync: false,
@@ -294,7 +294,7 @@ async fn the_trace_is_redacted_and_the_pair_refuses_in_demo() {
     let outcome = pair(
         Arc::clone(&state),
         Arc::new(Quiet),
-        huawei_sim::transport::SIM_ADDRESS.to_owned(),
+        huabridge_sim::transport::SIM_ADDRESS.to_owned(),
         true,
     )
     .await
@@ -342,7 +342,7 @@ fn verified_music_store(directory: &std::path::Path) -> FileCredentialStore {
     };
     lifecycle
         .begin_registration(
-            &AuthToken::new(huawei_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
+            &AuthToken::new(huabridge_sim::engine::DEFAULT_STORED_TOKEN.to_vec()),
             TEST_ACCOUNT,
             Some(SIM_ADDRESS),
             Some(&mode),
@@ -461,7 +461,7 @@ async fn a_simulated_music_read_persists_and_reaches_the_view_model() {
     assert!(!library.incomplete);
     assert_eq!(
         library.read_at,
-        huawei_desktop_lib::time::local_iso_millis(snapshot_millis)
+        huabridge_desktop_lib::time::local_iso_millis(snapshot_millis)
     );
 }
 
@@ -523,7 +523,7 @@ async fn the_standard_sync_reads_music_into_the_view_model() {
         .iter()
         .find(|area| area.area == Area::Music.name())
         .expect("the standard sync requests music");
-    assert_eq!(music.state, huawei_desktop_lib::dto::AreaState::Done);
+    assert_eq!(music.state, huabridge_desktop_lib::dto::AreaState::Done);
 
     let (address, _) = state.current_device();
     let cache = state.cache(&address).expect("cache");
@@ -747,9 +747,9 @@ async fn a_dead_link_stops_the_desktop_fetch_and_keeps_the_read_areas() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
-    let workspace = DemoWorkspace::open(huawei_sim::SimModel::MagicWatch2)
+    let workspace = DemoWorkspace::open(huabridge_sim::SimModel::MagicWatch2)
         .expect("MagicWatch 2 demo workspace");
-    assert_eq!(workspace.model(), huawei_sim::SimModel::MagicWatch2);
+    assert_eq!(workspace.model(), huabridge_sim::SimModel::MagicWatch2);
     let setup = SessionSetup::demo(&workspace).expect("demo setup");
     assert_eq!(setup.profile.id, "honor-magic-watch-2");
     assert!(!setup.profile.verified());
@@ -789,10 +789,16 @@ async fn the_magicwatch2_demo_reads_plaintext_and_skips_music() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_session() {
     for (model, id) in [
-        (huawei_sim::SimModel::WatchFit3, "huawei-watch-fit-3"),
-        (huawei_sim::SimModel::WatchFit4Pro, "huawei-watch-fit-4-pro"),
-        (huawei_sim::SimModel::WatchFit5, "huawei-watch-fit-5"),
-        (huawei_sim::SimModel::WatchFit5Pro, "huawei-watch-fit-5-pro"),
+        (huabridge_sim::SimModel::WatchFit3, "huawei-watch-fit-3"),
+        (
+            huabridge_sim::SimModel::WatchFit4Pro,
+            "huawei-watch-fit-4-pro",
+        ),
+        (huabridge_sim::SimModel::WatchFit5, "huawei-watch-fit-5"),
+        (
+            huabridge_sim::SimModel::WatchFit5Pro,
+            "huawei-watch-fit-5-pro",
+        ),
     ] {
         let workspace = DemoWorkspace::open(model).expect("Fit family demo workspace");
         assert_eq!(workspace.model(), model);
@@ -801,22 +807,22 @@ async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_ses
         assert!(!setup.profile.verified(), "{model:?} is experimental");
         assert_eq!(
             setup.profile.support,
-            huawei_devices::Support::Experimental,
+            huabridge_devices::Support::Experimental,
             "{model:?}"
         );
         assert_eq!(
             setup.profile.family,
-            huawei_devices::ModelFamily::HarmonyFit,
+            huabridge_devices::ModelFamily::HarmonyFit,
             "{model:?}"
         );
         assert_eq!(
             setup.profile.quirks_source,
-            huawei_devices::QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
+            huabridge_devices::QuirksSource::InheritedFrom("watch-fit-4".to_owned()),
             "{model:?}"
         );
         assert_eq!(
             setup.profile.quirks,
-            huawei_devices::Quirks::WATCH_FIT_4,
+            huabridge_devices::Quirks::WATCH_FIT_4,
             "{model:?}"
         );
         assert!(setup.profile.transactions_encrypted, "{model:?}");
@@ -860,7 +866,8 @@ async fn the_experimental_fit_family_demo_uses_its_registry_row_and_the_fit4_ses
 async fn the_desktop_manage_session_deletes_a_playlist_from_the_simulator() {
     // The desktop's `delete_music` opens one session through `WatchOpener::open_manage`; this walks
     // the same opener in demo mode and proves the `Intent::MusicManage` session reaches the watch.
-    let workspace = DemoWorkspace::open(huawei_sim::SimModel::WatchFit4).expect("demo workspace");
+    let workspace =
+        DemoWorkspace::open(huabridge_sim::SimModel::WatchFit4).expect("demo workspace");
     let setup = SessionSetup::demo(&workspace).expect("demo setup");
     let mut opener = WatchOpener::new(setup);
     let mut session = opener.open_manage().await.expect("manage session");

@@ -44,5 +44,5 @@ EOF
 
 Offline tests never read `samples/`. They build synthetic payloads from the layouts in these
 docs: step bitmaps, sleep containers, sequence files, stress entries, GPS deltas, workout totals
-and a canned file-transfer channel (`crates/huawei-proto/tests/`, plus the
+and a canned file-transfer channel (`crates/huabridge-proto/tests/`, plus the
 `fixtures/sim` conformance suite).

@@ -18,18 +18,18 @@ use chrono::Timelike as _;
 use serde::Deserialize;
 use serde_json::Value;
 
-use huawei_devices::Registry;
-use huawei_proto::codec::alarms::{AlarmsRead, EventAlarm};
-use huawei_proto::codec::apps::AppsRead;
-use huawei_proto::codec::contacts::ContactCapacity;
-use huawei_proto::codec::music::MusicRead;
-use huawei_proto::codec::watchface::WatchfacesRead;
-use huawei_proto::codec::workout::{
+use huabridge_devices::Registry;
+use huabridge_proto::codec::alarms::{AlarmsRead, EventAlarm};
+use huabridge_proto::codec::apps::AppsRead;
+use huabridge_proto::codec::contacts::ContactCapacity;
+use huabridge_proto::codec::music::MusicRead;
+use huabridge_proto::codec::watchface::WatchfacesRead;
+use huabridge_proto::codec::workout::{
     WorkoutSample as RawWorkoutSample, WorkoutSummary as RawWorkoutSummary,
 };
-use huawei_proto::policy::Area;
-use huawei_store::records::{Metric, SleepNight as StoreSleepNight, TruSleepNight};
-use huawei_store::schema::Database;
+use huabridge_proto::policy::Area;
+use huabridge_store::records::{Metric, SleepNight as StoreSleepNight, TruSleepNight};
+use huabridge_store::schema::Database;
 
 use crate::cache::AreaCache;
 use crate::dto::*;
@@ -59,17 +59,17 @@ fn points(
     metric: Metric,
     from: i64,
     to: i64,
-) -> CommandResult<Vec<huawei_store::records::MetricPoint>> {
+) -> CommandResult<Vec<huabridge_store::records::MetricPoint>> {
     Ok(database.metric_range(
         device,
         metric,
         from,
         to,
-        huawei_store::records::Bucket::Minute,
+        huabridge_store::records::Bucket::Minute,
     )?)
 }
 
-fn weighted(points: &[huawei_store::records::MetricPoint]) -> Option<f64> {
+fn weighted(points: &[huabridge_store::records::MetricPoint]) -> Option<f64> {
     let mut total = 0.0;
     let mut count = 0i64;
     for point in points {
@@ -120,13 +120,13 @@ fn day_aggregate(
     let spo2 = points(database, device, Metric::Spo2, start, end)?;
     // A zero is not a measurement: the store already keeps NULL heart-rate rows out, and this
     // guard covers a watch that writes 0 instead of leaving the field absent.
-    let heart: Vec<huawei_store::records::MetricPoint> = heart
+    let heart: Vec<huabridge_store::records::MetricPoint> = heart
         .into_iter()
         .filter(|point| point.value > 0.0)
         .collect();
     // SpO₂ is a percentage; the bit is absent when the watch has no reading, and the store already
     // rejects 0 and 0xFF. Keep the same guard here so no layer can average an impossible value.
-    let spo2: Vec<huawei_store::records::MetricPoint> = spo2
+    let spo2: Vec<huabridge_store::records::MetricPoint> = spo2
         .into_iter()
         .filter(|point| (1.0..=100.0).contains(&point.value))
         .collect();
@@ -909,9 +909,9 @@ struct WorkoutDoc {
     #[serde(default)]
     has_trajectory_file: bool,
     #[serde(default)]
-    data: Option<Vec<huawei_proto::codec::workout::SamplePage>>,
+    data: Option<Vec<huabridge_proto::codec::workout::SamplePage>>,
     #[serde(default)]
-    sections: Option<Vec<huawei_proto::codec::workout::Section>>,
+    sections: Option<Vec<huabridge_proto::codec::workout::Section>>,
 }
 
 fn workout_docs(cache: &AreaCache) -> CommandResult<Vec<WorkoutDoc>> {
@@ -978,7 +978,7 @@ fn is_distance_kind(kind: WorkoutKind) -> bool {
     )
 }
 
-fn samples_of(workout: &WorkoutDoc) -> Vec<huawei_proto::codec::workout::WorkoutSample> {
+fn samples_of(workout: &WorkoutDoc) -> Vec<huabridge_proto::codec::workout::WorkoutSample> {
     workout
         .data
         .as_ref()
@@ -991,7 +991,7 @@ fn samples_of(workout: &WorkoutDoc) -> Vec<huawei_proto::codec::workout::Workout
         .unwrap_or_default()
 }
 
-fn average_heart_rate(samples: &[huawei_proto::codec::workout::WorkoutSample]) -> Option<i64> {
+fn average_heart_rate(samples: &[huabridge_proto::codec::workout::WorkoutSample]) -> Option<i64> {
     let values: Vec<i64> = samples
         .iter()
         .filter_map(|sample| sample.heart_rate)
@@ -1925,7 +1925,7 @@ pub fn area_sync_status(database: &Database, device: &str) -> CommandResult<Vec<
             records: last.as_ref().and_then(|run| run.record_count),
             // The stop and the capability gate both store `skipped`; only the message tells them
             // apart, and it is the fetcher's own constant, not user prose.
-            not_read: message.as_deref() == Some(huawei_session::fetch::UNREACHABLE_AREA_SKIP),
+            not_read: message.as_deref() == Some(huabridge_session::fetch::UNREACHABLE_AREA_SKIP),
             message,
             last_ok_at: last_ok
                 .as_ref()
@@ -2118,7 +2118,7 @@ pub fn is_address_like(value: &str) -> bool {
 /// `AppState::profile_for` (protocol behaviour), so a name can never show one model while the
 /// session runs another.
 #[must_use]
-pub fn profile_for_model(model: &str) -> Option<huawei_devices::DeviceProfile> {
+pub fn profile_for_model(model: &str) -> Option<huabridge_devices::DeviceProfile> {
     let registry = Registry::global();
     if let Some(profile) = registry.lookup(model) {
         return Some(profile.clone());
@@ -2175,13 +2175,13 @@ pub fn profile_input_name(advertised: Option<&str>, stored: Option<&str>) -> Opt
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use huawei_proto::codec::sleep::{SleepPeriod, SleepRecord};
-    use huawei_session::fetch::{AreaOutcome, FetchReport};
-    use huawei_store::records::{
+    use huabridge_proto::codec::sleep::{SleepPeriod, SleepRecord};
+    use huabridge_session::fetch::{AreaOutcome, FetchReport};
+    use huabridge_store::records::{
         DeviceRecord, DurableBatch, DurableWorkoutDetail, StressInterval, SyncOutcome,
         TruSleepNight, TruSleepStage,
     };
-    use huawei_store::schema::Database;
+    use huabridge_store::schema::Database;
     use serde_json::json;
 
     use super::*;
@@ -2191,9 +2191,9 @@ mod tests {
 
     fn period(start: i64, minutes: u16, type_code: i64) -> SleepPeriod {
         SleepPeriod {
-            type_name: huawei_proto::codec::sleep::sleep_type_name(type_code).to_owned(),
+            type_name: huabridge_proto::codec::sleep::sleep_type_name(type_code).to_owned(),
             type_code,
-            is_sleep: Some(huawei_proto::codec::sleep::is_sleep(type_code)),
+            is_sleep: Some(huabridge_proto::codec::sleep::is_sleep(type_code)),
             start,
             start_iso: String::new(),
             minutes,
@@ -2555,7 +2555,7 @@ mod tests {
                 stopped,
                 SyncOutcome::Skipped,
                 Some(0),
-                Some(huawei_session::fetch::UNREACHABLE_AREA_SKIP),
+                Some(huabridge_session::fetch::UNREACHABLE_AREA_SKIP),
                 1_700_002_100,
             )
             .expect("finish skipped");
@@ -2568,11 +2568,11 @@ mod tests {
         assert!(files.not_read);
         assert_eq!(
             files.message.as_deref(),
-            Some(huawei_session::fetch::UNREACHABLE_AREA_SKIP)
+            Some(huabridge_session::fetch::UNREACHABLE_AREA_SKIP)
         );
     }
 
-    use huawei_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
+    use huabridge_proto::codec::activity::{DailyTotals, Kcal, StepRecord, StepSample};
 
     /// One stored day: date, heart rate, resting heart rate, SpO₂ (each `None` when absent).
     type StoredDay = (&'static str, Option<u8>, Option<u8>, Option<u8>);
@@ -3167,7 +3167,7 @@ mod tests {
     }
 
     fn music_snapshot() -> MusicRead {
-        use huawei_proto::codec::music::{MusicCapabilities, Playlist, Track};
+        use huabridge_proto::codec::music::{MusicCapabilities, Playlist, Track};
         MusicRead {
             capabilities: MusicCapabilities {
                 available_space: Some(4_198),
@@ -3343,7 +3343,7 @@ mod tests {
     }
 
     fn durable_report(workouts: Value, files: Value) -> FetchReport {
-        let window = huawei_session::fetch::FetchWindow::new(
+        let window = huabridge_session::fetch::FetchWindow::new(
             chrono::Utc::now() - chrono::Duration::days(30),
             chrono::Utc::now(),
             2_000,
@@ -3655,7 +3655,7 @@ mod tests {
     }
 
     fn activity_report() -> FetchReport {
-        let window = huawei_session::fetch::FetchWindow::new(
+        let window = huabridge_session::fetch::FetchWindow::new(
             chrono::Utc::now() - chrono::Duration::days(1),
             chrono::Utc::now(),
             2_000,

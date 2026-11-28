@@ -119,6 +119,6 @@ describe("the desktop request identity", () => {
     };
     const main = config.app?.windows?.find((window) => window.label === "main");
 
-    expect(main?.userAgent).toMatch(/^HuaweiWatchDesktop\/\d+\.\d+\.\d+$/);
+    expect(main?.userAgent).toMatch(/^HuaBridge\/\d+\.\d+\.\d+$/);
   });
 });

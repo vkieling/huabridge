@@ -52,7 +52,7 @@ Out of scope, deliberately:
 2. **One-time notice.** The first time the panel opens it shows the notice in
    [ToS notice text](#tos-notice-text) and an accept button. The backend refuses every resolve and
    download until the flag is stored. The flag lives in
-   `~/.config/huawei-fit/providers/spotify.json` (mode 0600, directory 0700) as
+   `~/.config/huabridge/providers/spotify.json` (mode 0600, directory 0700) as
    `{"consent":true}`. No account, token or link is written.
 3. **Tools.** The panel asks `spotify_tool_status`. When all three tools work they collapse into one
    line (`spotDL 4.2.11, yt-dlp 2026.11.23 and ffmpeg 8.0.1 ready`) with a disclosure for the paths.
@@ -304,7 +304,7 @@ The Spotify source shares `<app data>/music-library/` with YouTube (schema in
 ## Commands and types
 
 All five commands are registered in `specta_builder` and exported to
-`apps/desktop/ui/src/bindings.ts` by `cargo run -p huawei-desktop --example export-bindings`.
+`apps/desktop/ui/src/bindings.ts` by `cargo run -p huabridge-desktop --example export-bindings`.
 The DTOs live in `providers/spotify/types.rs`.
 
 | Command | Arguments | Returns | Notes |
@@ -396,7 +396,7 @@ only what you have the right to keep.*
   the library shows them. They are sent nowhere except to the watch as its ordinary music metadata.
 - Neither the Spotify link nor the matched YouTube URL is stored, logged or traced. The trace gets
   counts, matched counts, byte totals, durations and exit statuses only.
-- `HUAWEI_FIT_TRACE=1` lines for this source look like
+- `HUABRIDGE_TRACE=1` lines for this source look like
   `music spotify resolve: 3 songs, 2 matched, 820 ms` and
   `music spotify download: 2 ok, 1 failed, 5120000 bytes, 93000 ms` — no id, title or path.
 - The notice file contains only `{"consent":true}`. There is no Spotify token, cookie jar or
@@ -407,7 +407,7 @@ only what you have the right to keep.*
 
 ## Demo mode
 
-Demo mode (`HUAWEI_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts spotDL or yt-dlp:
+Demo mode (`HUABRIDGE_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never starts spotDL or yt-dlp:
 
 - `providers/spotify/demo.rs` answers with all three tools "found", the notice accepted, and a
   three-row list: one clean match, one duration mismatch (232 s vs 245 s), and one row with no

@@ -10,7 +10,7 @@ import { StalePairingNotice } from "./StalePairingNotice";
 
 /** The session text the desktop receives for `ConnectError::StoredCredentialRejected`. */
 const STORED_CREDENTIAL_REJECTED =
-  "The watch session failed: The watch no longer accepts this computer's stored pairing (it was probably reset, or Huawei Health on your phone reconnected). Run `huawei-fit pair --confirm-same-account-pair`; it backs up the old record and pairs again.";
+  "The watch session failed: The watch no longer accepts this computer's stored pairing (it was probably reset, or Huawei Health on your phone reconnected). Run `huabridge-fit pair --confirm-same-account-pair`; it backs up the old record and pairs again.";
 
 describe("StalePairingNotice", () => {
   it("shows the plain sentence and opens Connect to pair again", () => {
@@ -24,7 +24,7 @@ describe("StalePairingNotice", () => {
     expect(markup).toContain("Pair again");
     expect(markup).toContain('href="/connect?repair=1"');
     // The technical CLI guidance stays out of the screen.
-    expect(markup).not.toContain("huawei-fit pair");
+    expect(markup).not.toContain("huabridge-fit pair");
     // The rejection is the evidence; the app cannot prove Huawei Health caused it.
     expect(STALE_PAIRING_MESSAGE).not.toContain("This happens when");
     expect(STALE_PAIRING_MESSAGE).not.toContain("Huawei Health");

@@ -6,8 +6,8 @@ writes are the protocol acknowledgements the watch requires (see [files.md](file
 [p2p.md](p2p.md)) and the two explicit music writes, one upload and one delete, described in
 [music-upload.md](music-upload.md) and [other.md](other.md).
 
-The implementation lives in `crates/huawei-proto/src/codec` and
-`crates/huawei-session/src/areas`. The table keeps the retired Swift readers those ports came
+The implementation lives in `crates/huabridge-proto/src/codec` and
+`crates/huabridge-session/src/areas`. The table keeps the retired Swift readers those ports came
 from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sources/...`); see
 `docs/porting-map.md` for the full mapping.
 
@@ -30,23 +30,23 @@ from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sou
 
 ```sh
 # capability map only (no health data)
-huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --json
+huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --json
 
 # one area into samples/<timestamp>/
-huawei-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
+huabridge-fit fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
 
 # everything, including raw files
-huawei-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
+huabridge-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
-`fetch` uses the verified credential from `~/.config/huawei-fit/credentials.json` and never binds.
+`fetch` uses the verified credential from `~/.config/huabridge/credentials.json` and never binds.
 Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge does;
 that is what keeps the Fit 4 from ending it after about 26 s (`fit4-observed.md` quirk 8). It
 requires `pair` to have succeeded once. Live commands must run through the app bundle:
 
 ```sh
 scripts/build-cli-app.sh
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF
 ```
 
 Options:

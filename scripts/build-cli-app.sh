@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the Rust CLI and the Swift Bluetooth helper (both release) and assembles
-# target/HuaweiFit.app/Contents/MacOS/{huawei-fit,huawei-bt-helper} with an Info.plist that
+# target/HuaBridge.app/Contents/MacOS/{huabridge-fit,huabridge-bt-helper} with an Info.plist that
 # carries NSBluetoothAlwaysUsageDescription, signed ad hoc.
 #
 # Building is offline. Running the bundle talks to macOS Bluetooth and is left to the live
@@ -21,23 +21,23 @@ if [ -d /opt/homebrew/opt/rustup/bin ]; then
     export PATH
 fi
 
-cargo build -p huawei-fit --release
+cargo build -p huabridge-fit --release
 
 # The helper lane builds the Swift binary; the script prints its absolute path last.
 HELPER=$(macos/scripts/build-helper.sh | tail -n 1)
 if [ ! -x "$HELPER" ]; then
-    echo "huawei-bt-helper was not built at $HELPER" >&2
+    echo "huabridge-bt-helper was not built at $HELPER" >&2
     exit 1
 fi
 
-APP="$ROOT/target/HuaweiFit.app"
+APP="$ROOT/target/HuaBridge.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 
 rm -rf "$APP"
 mkdir -p "$MACOS"
-cp "$ROOT/target/release/huawei-fit" "$MACOS/huawei-fit"
-cp "$HELPER" "$MACOS/huawei-bt-helper"
+cp "$ROOT/target/release/huabridge-fit" "$MACOS/huabridge-fit"
+cp "$HELPER" "$MACOS/huabridge-bt-helper"
 cp "$ROOT/apps/cli/Info.plist" "$CONTENTS/Info.plist"
 codesign --force --sign - "$APP" >/dev/null
 
@@ -45,7 +45,7 @@ cat <<EOF
 Built $APP
 The bundle carries NSBluetoothAlwaysUsageDescription, which macOS requires for Bluetooth access.
 Run its CLI directly to keep output in this terminal:
-  "$MACOS/huawei-fit" doctor
+  "$MACOS/huabridge-fit" doctor
 Offline commands need no bundle:
-  cargo run -p huawei-fit -- fetch capabilities --sim default
+  cargo run -p huabridge-fit -- fetch capabilities --sim default
 EOF

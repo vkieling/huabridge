@@ -1,7 +1,7 @@
 # Promoting a registry model to verified
 
 This runbook turns one registry row into a row with real-watch evidence. A row moves through
-three tiers (`Support` in `crates/huawei-devices/src/profile.rs`):
+three tiers (`Support` in `crates/huabridge-devices/src/profile.rs`):
 
 - `unverified`: no source states the model's behaviour. Read-only.
 - `experimental`: Gadgetbridge ships the model as experimental and its coordinator differs from a
@@ -36,15 +36,15 @@ authorization for the class of operation in this conversation, and run each step
   is the leading explanation for `transport timed out` runs (`docs/debugging.md`, "Unreachable
   watch / Huawei Health holding the link").
 - You know which row is under test and what Gadgetbridge says about it:
-  - model id and name patterns (`crates/huawei-devices/src/registry.rs`);
+  - model id and name patterns (`crates/huabridge-devices/src/registry.rs`);
   - transport and SDP UUID (`docs/devices/README.md`, "Transport and the SDP service");
   - coordinator source under
     `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/`;
   - `isTransactionCrypted()` and any `supportsHiChainPake()` override.
-- The account is configured: `huawei-fit account status` prints the masked id and its source.
-  Do not print `~/.config/huawei-fit/account.json` or `credentials.json`.
+- The account is configured: `huabridge-fit account status` prints the masked id and its source.
+  Do not print `~/.config/huabridge/account.json` or `credentials.json`.
 - Build the live wrapper once: `scripts/build-cli-app.sh`. Every live example below uses
-  `target/HuaweiFit.app/Contents/MacOS/huawei-fit`. `cargo run` is not representative: the bundle
+  `target/HuaBridge.app/Contents/MacOS/huabridge-fit`. `cargo run` is not representative: the bundle
   carries the Bluetooth usage description macOS requires.
 - `samples/` stays git-ignored. Traces, PacketLogger captures, `.env` and raw protocol dumps never
   enter a commit, a PR or an issue.
@@ -60,9 +60,9 @@ live run is one attempt per change.
 ## 2. Radio-free checks and SDP
 
 ```sh
-target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF
-target/HuaweiFit.app/Contents/MacOS/huawei-fit services --device AA:BB:CC:DD:EE:FF --json
-target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF
+target/HuaBridge.app/Contents/MacOS/huabridge-fit services --device AA:BB:CC:DD:EE:FF --json
+target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
 `diagnose` reads only state macOS already holds: the TCC grant, IOBluetooth's paired/connected
@@ -90,7 +90,7 @@ bond.
 ## 3. One pairing attempt
 
 ```sh
-HUAWEI_FIT_TRACE=1 target/HuaweiFit.app/Contents/MacOS/huawei-fit \
+HUABRIDGE_TRACE=1 target/HuaBridge.app/Contents/MacOS/huabridge-fit \
   pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair --json \
   2> "$TMPDIR/huawei-verify-honor-magicwatch-2-pair.log"
 ```
@@ -109,7 +109,7 @@ then ask for a new attempt.
 
 ## 4. Trace capture rules
 
-`HUAWEI_FIT_TRACE=1` writes one line per message on **stderr**: direction, `service/command`,
+`HUABRIDGE_TRACE=1` writes one line per message on **stderr**: direction, `service/command`,
 payload length, `tag:length` pairs, JSON key names and safe single bytes (framing, negotiation
 auth type, HiChain request id). It never prints values.
 
@@ -124,7 +124,7 @@ auth type, HiChain request id). It never prints values.
 ## 5. Report after pairing
 
 ```sh
-target/HuaweiFit.app/Contents/MacOS/huawei-fit diagnose --device AA:BB:CC:DD:EE:FF --report
+target/HuaBridge.app/Contents/MacOS/huabridge-fit diagnose --device AA:BB:CC:DD:EE:FF --report
 ```
 
 With the stored credential this opens **one read-only `fetch device` session** and reports:
@@ -163,19 +163,19 @@ transport timeout is not. Use a fresh sample root so this run is distinguishable
 
 ```sh
 OUT=samples/$(date +%F)-honor-magicwatch-2
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch device      --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch activity    --device AA:BB:CC:DD:EE:FF --since 7d --max-records 2000 --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch sleep       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch workouts    --device AA:BB:CC:DD:EE:FF --since 30d --no-workout-samples --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch alarms      --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch watchfaces  --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch apps        --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch music       --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch contacts    --device AA:BB:CC:DD:EE:FF --out "$OUT"
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch p2p         --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch capabilities --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch device      --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch activity    --device AA:BB:CC:DD:EE:FF --since 7d --max-records 2000 --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch sleep       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch workouts    --device AA:BB:CC:DD:EE:FF --since 30d --no-workout-samples --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch alarms      --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch watchfaces  --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch apps        --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch music       --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch contacts    --device AA:BB:CC:DD:EE:FF --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch p2p         --device AA:BB:CC:DD:EE:FF --out "$OUT"
 # Files last: it is the longest area and needs a link the phone is not holding.
-target/HuaweiFit.app/Contents/MacOS/huawei-fit fetch files       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
+target/HuaBridge.app/Contents/MacOS/huabridge-fit fetch files       --device AA:BB:CC:DD:EE:FF --since 7d --out "$OUT"
 ```
 
 - `--since`/`--until` accept `YYYY-MM-DD`, ISO 8601 or a day offset; the default window is the last
@@ -196,7 +196,7 @@ summary.
 A deviation is only a quirk when the trace shows it and Gadgetbridge does not already do the same
 thing. Record it in all four places, in this order:
 
-1. **`Quirks` field** (`crates/huawei-devices/src/quirks.rs`): a named `bool` whose doc comment
+1. **`Quirks` field** (`crates/huabridge-devices/src/quirks.rs`): a named `bool` whose doc comment
    states the observation, the date and the trace command. Contract types are coordinator-owned;
    ask before editing, and do not reuse a Fit 4 flag for a different observation.
 2. **Registry row**: add the flag to the model's own `Quirks` constant (only after verification);
@@ -204,8 +204,8 @@ thing. Record it in all four places, in this order:
 3. **`docs/architecture.md`**, "Model quirks": one row with *Flag*, *Effect*, *Where it is applied*
    and the *Gadgetbridge default*. A gated effect names the consumer that reads the flag; a
    general tolerant superset says so and justifies why it is safe for every model.
-4. **Simulator and tests**: `huawei-sim` reproduces the watch side without
-   `huawei_proto::{auth, codec}` (it may use `crc`, `frame`, `message`, `tlv`), and a session or
+4. **Simulator and tests**: `huabridge-sim` reproduces the watch side without
+   `huabridge_proto::{auth, codec}` (it may use `crc`, `frame`, `message`, `tlv`), and a session or
    conformance test proves the flag changes the outcome. If the deviation cannot be reproduced,
    say so in the architecture table and keep the flag off.
 

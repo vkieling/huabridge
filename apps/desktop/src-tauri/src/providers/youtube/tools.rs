@@ -32,9 +32,15 @@ use std::time::{Duration, Instant, SystemTime};
 use super::types::{ToolInfo, YoutubeToolStatus};
 
 /// Test-only override for the `yt-dlp` executable. When set, it is the only candidate.
-pub const YT_DLP_OVERRIDE_ENV: &str = "HUAWEI_FIT_YT_DLP_OVERRIDE";
+pub const YT_DLP_OVERRIDE_ENV: &str = "HUABRIDGE_YT_DLP_OVERRIDE";
+
+/// Pre-rename override, still accepted with one deprecation line.
+pub const YT_DLP_OVERRIDE_ENV_LEGACY: &str = "HUAWEI_FIT_YT_DLP_OVERRIDE";
 /// Test-only override for the `ffmpeg` executable. When set, it is the only candidate.
-pub const FFMPEG_OVERRIDE_ENV: &str = "HUAWEI_FIT_FFMPEG_OVERRIDE";
+pub const FFMPEG_OVERRIDE_ENV: &str = "HUABRIDGE_FFMPEG_OVERRIDE";
+
+/// Pre-rename override, still accepted with one deprecation line.
+pub const FFMPEG_OVERRIDE_ENV_LEGACY: &str = "HUAWEI_FIT_FFMPEG_OVERRIDE";
 
 /// How long a version probe may take before the tool is reported as found with a problem.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -120,14 +126,11 @@ impl ToolOverrides {
     /// Reads the two override variables. An empty value counts as unset.
     #[must_use]
     pub fn from_env() -> Self {
-        let read = |name: &str| {
-            env::var_os(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        };
+        let read =
+            |name: &str, legacy: &str| huabridge_config::env::var(name, legacy).map(PathBuf::from);
         Self {
-            yt_dlp: read(YT_DLP_OVERRIDE_ENV),
-            ffmpeg: read(FFMPEG_OVERRIDE_ENV),
+            yt_dlp: read(YT_DLP_OVERRIDE_ENV, YT_DLP_OVERRIDE_ENV_LEGACY),
+            ffmpeg: read(FFMPEG_OVERRIDE_ENV, FFMPEG_OVERRIDE_ENV_LEGACY),
             search_directories: None,
         }
     }

@@ -270,7 +270,7 @@ public final class HuaweiBluetoothSession: NSObject {
     private var writeQueue: RFCOMMWriteQueue?
     /// Statistics of the most recently finished write; set before the write completion runs.
     ///
-    /// Additive for `huawei-bt-helper`: the helper reads it while handling the completion and
+    /// Additive for `huabridge-bt-helper`: the helper reads it while handling the completion and
     /// attaches it to the successful `write` result only when the timing switch is on.
     public private(set) var lastWriteStatistics: RFCOMMWriteStatistics?
 
@@ -279,7 +279,7 @@ public final class HuaweiBluetoothSession: NSObject {
         self.timeout = timeout
     }
 
-    /// Additive API for `huawei-bt-helper` (lane E): whether this session holds an open RFCOMM
+    /// Additive API for `huabridge-bt-helper` (lane E): whether this session holds an open RFCOMM
     /// channel. Reads/writes stop being valid once this turns false.
     public var isOpen: Bool {
         !isClosed && !channelWasClosed && channel?.isOpen() == true
@@ -291,7 +291,7 @@ public final class HuaweiBluetoothSession: NSObject {
         receiveError
     }
 
-    /// Additive API for `huawei-bt-helper` (lane E): the negotiated RFCOMM MTU of the open
+    /// Additive API for `huabridge-bt-helper` (lane E): the negotiated RFCOMM MTU of the open
     /// channel. `nil` before the channel opens; the helper reports it as the `open` result.
     public var currentMTU: UInt16? {
         channel?.getMTU()
@@ -301,7 +301,7 @@ public final class HuaweiBluetoothSession: NSObject {
         try discoverRFCOMMChannel(serviceUUIDBytes: BluetoothClient.huaweiServiceUUIDBytes)
     }
 
-    /// Additive API for `huawei-bt-helper` (lane E): the same cached-SDP-first discovery as
+    /// Additive API for `huabridge-bt-helper` (lane E): the same cached-SDP-first discovery as
     /// `discoverHuaweiRFCOMMChannel`, for a caller-supplied service UUID.
     public func discoverRFCOMMChannel(serviceUUIDBytes: [UInt8]) throws -> BluetoothRFCOMMChannelID {
         guard !sdpQueryStarted else {
@@ -360,7 +360,7 @@ public final class HuaweiBluetoothSession: NSObject {
         try connect(resolvingChannel: { try self.discoverHuaweiRFCOMMChannel() })
     }
 
-    /// Additive API for `huawei-bt-helper` (lane E): open a known RFCOMM channel without SDP.
+    /// Additive API for `huabridge-bt-helper` (lane E): open a known RFCOMM channel without SDP.
     public func connect(usingChannelID channelID: BluetoothRFCOMMChannelID) throws {
         try connect(resolvingChannel: { channelID })
     }

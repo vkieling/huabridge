@@ -1,10 +1,10 @@
 //! Demo mode: the simulator, a throwaway store and a synthetic credential.
 //!
 //! Demo mode exists so every screen can be used and screenshotted without a watch. It is the
-//! healthy `default` scenario of `huawei-sim` for the selected model — a bound watch that
+//! healthy `default` scenario of `huabridge-sim` for the selected model — a bound watch that
 //! reconnects with a stored authToken — with a credential file and a SQLite database in a
 //! per-process temporary directory.
-//! Nothing in this module touches `~/.config/huawei-fit`, the user's real store or Bluetooth.
+//! Nothing in this module touches `~/.config/huabridge`, the user's real store or Bluetooth.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,16 +14,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 
-use huawei_devices::DeviceProfile;
-use huawei_proto::auth::path::{AuthPath, AuthenticationMode};
-use huawei_proto::crypto::primitives::AuthToken;
-use huawei_session::account::Account;
-use huawei_session::credentials::{CredentialLifecycle, CredentialStore, PromotionEvidence};
-use huawei_sim::SimModel;
-use huawei_sim::engine::DEFAULT_STORED_TOKEN;
-use huawei_sim::transport::SIM_ADDRESS;
-use huawei_store::credential_file::FileCredentialStore;
-use huawei_store::schema::Database;
+use huabridge_devices::DeviceProfile;
+use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
+use huabridge_proto::crypto::primitives::AuthToken;
+use huabridge_session::account::Account;
+use huabridge_session::credentials::{CredentialLifecycle, CredentialStore, PromotionEvidence};
+use huabridge_sim::SimModel;
+use huabridge_sim::engine::DEFAULT_STORED_TOKEN;
+use huabridge_sim::transport::SIM_ADDRESS;
+use huabridge_store::credential_file::FileCredentialStore;
+use huabridge_store::schema::Database;
 
 use crate::error::{CommandError, CommandResult};
 
@@ -71,7 +71,7 @@ pub fn demo_firmware(model: SimModel) -> &'static str {
 pub fn demo_profile(model: SimModel) -> DeviceProfile {
     match model {
         SimModel::WatchFit4 => DeviceProfile::watch_fit_4(),
-        _ => huawei_devices::Registry::global()
+        _ => huabridge_devices::Registry::global()
             .lookup(model.device_name())
             .cloned()
             .unwrap_or_else(|| DeviceProfile::unverified(model.device_name())),
@@ -105,7 +105,7 @@ impl DemoWorkspace {
             .unwrap_or_default();
         let sequence = WORKSPACE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let directory = std::env::temp_dir().join(format!(
-            "huawei-desktop-demo-{}-{stamp}-{sequence}",
+            "huabridge-desktop-demo-{}-{stamp}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&directory).map_err(|error| CommandError::Demo(error.to_string()))?;

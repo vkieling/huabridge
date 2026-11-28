@@ -16,7 +16,7 @@ documented test PINs (`123456`, `246810`). No watch data, real nonce, token or k
   exporter, and `git show e8412f6^:macos/Sources/...` any Swift source it used.
 - The fixtures are **not regenerated**. Nothing in the repository produces `fixtures/*` from Swift
   any more, and `scripts/check.sh` no longer checks them for drift against a Swift producer.
-- New fixtures come only from live-verified Rust output or from `huawei-sim-helper export`
+- New fixtures come only from live-verified Rust output or from `huabridge-sim-helper export`
   (`fixtures/sim`), with any sample data redacted per `AGENTS.md`.
 
 Do not edit a fixture by hand. If Rust disagrees with a fixture, the Rust code is wrong unless the
@@ -46,7 +46,7 @@ Error expectations use `{ "kind": "<Swift enum case>", "description": "…" }`; 
 part. When a Swift case carries associated values the kind embeds them, for example
 `watchError(100010)`. `generatedBy` names the producer the file originally came from; that Swift
 path is history now (see "Provenance"), while the simulator suites name
-`huawei-sim-helper export`.
+`huabridge-sim-helper export`.
 
 ## Loading
 
@@ -55,7 +55,7 @@ let suite = test_fixtures::load("proto", "crc16");
 suite.assert_all(|case| {
     let bytes = case.hex_in("bytesHex");
     let expected = case.u64_out("crc16") as u16;
-    if huawei_proto::crc::crc16(&bytes) == expected { Ok(()) } else { Err("CRC mismatch".into()) }
+    if huabridge_proto::crc::crc16(&bytes) == expected { Ok(()) } else { Err("CRC mismatch".into()) }
 });
 ```
 
@@ -73,4 +73,4 @@ ran exactly as many times as the file declares, so a filtered runner cannot pass
 | `data` | `activity`, `sleep`, `workouts`, `alarms`, `watchfaces`, `apps`, `music`, `contacts`, `p2p`, `file-transfer` |
 | `files` | `sequence-data`, `stress`, `ecg`, `gps`, `pdr` |
 | `credentials` | `file-store` |
-| `sim` | `capabilities`, `device`, `activity`, `sleep`, `workouts`, `alarms`, `watchfaces`, `apps`, `music`, `contacts`, `files`, `p2p` (exported by `huawei-sim-helper export`; see `crates/huawei-proto/tests/sim_conformance.rs`) |
+| `sim` | `capabilities`, `device`, `activity`, `sleep`, `workouts`, `alarms`, `watchfaces`, `apps`, `music`, `contacts`, `files`, `p2p` (exported by `huabridge-sim-helper export`; see `crates/huabridge-proto/tests/sim_conformance.rs`) |

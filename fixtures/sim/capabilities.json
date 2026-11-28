@@ -242,7 +242,7 @@
         "seed": 1592652154
       },
       "name": "capabilities-dataset",
-      "source": "huawei-sim dataset"
+      "source": "huabridge-sim dataset"
     },
     {
       "expected": {
@@ -263,7 +263,7 @@
         "service": 1
       },
       "name": "supported-services",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -284,7 +284,7 @@
         "service": 1
       },
       "name": "supported-commands",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     },
     {
       "expected": {
@@ -305,10 +305,10 @@
         "service": 1
       },
       "name": "expanded-capabilities",
-      "source": "huawei-sim engine (decrypted)"
+      "source": "huabridge-sim engine (decrypted)"
     }
   ],
-  "generatedBy": "huawei-sim-helper export",
+  "generatedBy": "huabridge-sim-helper export",
   "schema": 1,
   "suite": "sim.capabilities"
 }

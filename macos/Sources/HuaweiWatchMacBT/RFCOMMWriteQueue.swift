@@ -4,7 +4,7 @@ import IOBluetooth
 /// Fragment count and RFCOMM window for one finished write.
 ///
 /// Optional diagnostics: the helper attaches these to a successful `write` result only when
-/// `HUAWEI_FIT_UPLOAD_TIMING=1` is set. They are durations and counts, never bytes or names.
+/// `HUABRIDGE_UPLOAD_TIMING=1` is set. They are durations and counts, never bytes or names.
 public struct RFCOMMWriteStatistics: Equatable {
     /// First fragment submission to the last fragment completion, in seconds.
     public let fragmentDuration: TimeInterval

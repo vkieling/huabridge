@@ -1,6 +1,6 @@
 # Simulator
 
-`huawei-sim` is an independent implementation of the watch side of the protocol: the watch's
+`huabridge-sim` is an independent implementation of the watch side of the protocol: the watch's
 authentication peers, its area responders, a deterministic dataset and the engine that wires them
 together. It never touches Bluetooth and never reads a real credential. Everything it reports is
 synthetic, including the device name, serial number, PIN and session keys.
@@ -9,10 +9,10 @@ It plays six models. `watch-fit-4` is the default and the verified development w
 is the Honor MagicWatch 2, whose Gadgetbridge coordinator says its post-authentication transactions
 are plaintext. `fit3`, `fit4pro`, `fit5` and `fit5pro` are experimental Fit family variants that
 reuse the Fit 4 protocol under each model's identity. The next section explains what each model
-changes; `SimModel` in `crates/huawei-sim/src/model.rs` is the single switch.
+changes; `SimModel` in `crates/huabridge-sim/src/model.rs` is the single switch.
 
-Why independent: the simulator may use `huawei_proto::{crc, frame, message, tlv, crypto, policy}`
-but **not** `huawei_proto::{auth, codec}`. A bug shared with the client's codecs or auth state
+Why independent: the simulator may use `huabridge_proto::{crc, frame, message, tlv, crypto, policy}`
+but **not** `huabridge_proto::{auth, codec}`. A bug shared with the client's codecs or auth state
 machines therefore cannot make a replay test pass twice (`docs/architecture.md`).
 
 ## What it models
@@ -43,7 +43,7 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 - **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
-  `huawei_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
+  `huabridge_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
   `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_gb_init`, all off
   by default; the `1a/05` account submission needs no flag and is allowed for every authenticated
   intent). A refused command is recorded in
@@ -248,7 +248,7 @@ keep describing the observed watch.
   (`SimWatch::datasync_answers()`, plaintext TLV bodies) and no copy follows; the engine never
   answers the answer, like `SendDataSyncConfigCommand`'s `addToResponse = false`.
 - **Policy.** Only while the model is armed does the watch accept the host's `37/01` answer
-  (`huawei_proto::policy::EXPERIMENT_DATASYNC_REPLY`); without the model it is a violation.
+  (`huabridge_proto::policy::EXPERIMENT_DATASYNC_REPLY`); without the model it is a violation.
 - **Session window.** `with_upload_window(bytes)` ends an upload connection at that many accepted
   `28/06` bytes unless a `37/01` answer arrived on the connection, the same plaintext cut-off burst
   as `UploadCutoff::AfterBytes`. It is the DataSync equivalent of the main-device window and proves
@@ -287,19 +287,19 @@ Nothing here changes the fixture export while the model is off (`SimConfig::defa
 
 Seed and clock are configurable (`--seed`, `--now`); the defaults (`0x5eedf17a`,
 `2023-11-14T22:13:20Z`) make every test repeatable. Randomness comes from
-`huawei_proto::crypto::random::SeededRandom`, never from the OS.
+`huabridge_proto::crypto::random::SeededRandom`, never from the OS.
 
 ## Ways to run it
 
 ### In-process
 
 ```rust
-use huawei_sim::engine::SimConfig;
-use huawei_sim::transport::{SimTransport, SimDiscovery};
-use huawei_sim::Scenario;
+use huabridge_sim::engine::SimConfig;
+use huabridge_sim::transport::{SimTransport, SimDiscovery};
+use huabridge_sim::Scenario;
 
 let (transport, watch) = SimTransport::start(SimConfig::for_scenario(Scenario::Default))?;
-// transport implements huawei_transport::Transport; watch exposes state/violations.
+// transport implements huabridge_transport::Transport; watch exposes state/violations.
 let discovery = SimDiscovery::new(); // one Fit 4 at AA:BB:CC:DD:EE:FF
 // SimDiscovery::for_model(SimModel::MagicWatch2, Scenario::Default) for the plaintext model
 // SimDiscovery::for_model(SimModel::WatchFit3, Scenario::Default) for a Fit family variant
@@ -310,14 +310,14 @@ returns the client end. Dropping it aborts the engine task.
 
 ### As a helper process
 
-`huawei-sim-helper` speaks the same NDJSON protocol as the macOS Bluetooth helper
+`huabridge-sim-helper` speaks the same NDJSON protocol as the macOS Bluetooth helper
 (`docs/helper-protocol.md`) on stdio, so `SwiftHelperTransport` and the session layer can be tested
 end to end:
 
 ```sh
-cargo run -p huawei-sim --bin huawei-sim-helper -- --scenario default --seed 7
-cargo run -p huawei-sim --bin huawei-sim-helper -- --model magicwatch2
-cargo run -p huawei-sim --bin huawei-sim-helper -- --model fit4pro
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --scenario default --seed 7
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --model magicwatch2
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --model fit4pro
 ```
 
 It answers `hello`, `diagnose`, `paired_devices`, `scan`, `services`, `open`, `write` and `close`
@@ -330,7 +330,7 @@ from the simulator. `open` returns MTU 244; `write` feeds the engine and returns
 parser can be regression-tested against the user's own bytes without a watch:
 
 ```sh
-cargo run -p huawei-sim --bin huawei-sim-helper -- --sim-files samples/20261121-234500
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- --sim-files samples/20261121-234500
 ```
 
 - `<dir>` is one run directory (`meta.json` plus `raw/`) or its `raw/` child. `meta.json` supplies
@@ -343,7 +343,7 @@ cargo run -p huawei-sim --bin huawei-sim-helper -- --sim-files samples/20261121-
 - A directory inside the repository's `fixtures/` is refused, because fixtures are checked in.
 - The helper prints one line saying replay data is private. Nothing else is printed: no file name,
   no device name from `meta.json`, no value. Diagnostics are counts and byte sizes only.
-- In process, load the same directory with `huawei_sim::replay::ReplayStore::load` and pass it to
+- In process, load the same directory with `huabridge_sim::replay::ReplayStore::load` and pass it to
   `SimConfig::with_replay`.
 
 `--sim-files` is a helper-mode flag; `export` rejects it.
@@ -351,7 +351,7 @@ cargo run -p huawei-sim --bin huawei-sim-helper -- --sim-files samples/20261121-
 ### Fixture export
 
 ```sh
-cargo run -p huawei-sim --bin huawei-sim-helper -- export --out /tmp/sim-fixtures
+cargo run -p huabridge-sim --bin huabridge-sim-helper -- export --out /tmp/sim-fixtures
 ```
 
 writes one Phase 0b-style suite per area (`capabilities.json`, `device.json`, …, `p2p.json`). Each
@@ -417,5 +417,5 @@ the S1 fixtures already cover.
 
 The simulator's data, PIN, `authToken`, session keys and envelope key are constants chosen to be
 obviously fake. They must stay that way: do not paste a real watch's values into a scenario, a
-fixture or an issue. `HUAWEI_FIT_TRACE=1` still applies to the client side and prints tags, lengths
+fixture or an issue. `HUABRIDGE_TRACE=1` still applies to the client side and prints tags, lengths
 and JSON key names only.
