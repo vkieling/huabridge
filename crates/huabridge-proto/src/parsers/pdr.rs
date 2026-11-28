@@ -1,4 +1,4 @@
-//! Workout `<n>_pdr.bin` track parser. Lane C2.
+//! Workout `<n>_pdr.bin` track parser.
 //!
 //! Port of `HuaweiFileParsers.parsePDR` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`);
 //! spec: `devices/huawei/HuaweiPdrParser.java` (`parseHuaweiPdr`) and `docs/data/files.md`.

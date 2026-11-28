@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Lane S3: `huabridge-sim-helper` as a child process.
+//! `huabridge-sim-helper` as a child process.
 //!
 //! The binary must speak `docs/helper-protocol.md` exactly like the Swift helper, because the
 //! macOS Bluetooth path is tested through the same Rust client. This suite checks hello, device

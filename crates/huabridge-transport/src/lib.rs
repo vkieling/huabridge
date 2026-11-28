@@ -53,7 +53,7 @@ pub enum TransportError {
     /// The platform cannot provide this operation.
     #[error("unsupported: {0}")]
     Unsupported(String),
-    /// Declared for a later lane and intentionally empty today.
+    /// Reserved for a transport that cannot provide an operation yet.
     #[error("not implemented yet: {0}")]
     Unimplemented(&'static str),
 }

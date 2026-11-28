@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Lane R: `huabridge-sim-helper --sim-files`.
+//! `huabridge-sim-helper --sim-files`.
 //!
 //! The flag loads one synthetic run, prints exactly one privacy line, and starts the NDJSON helper;
 //! a fixtures directory is refused before the helper speaks. Nothing here touches a watch.

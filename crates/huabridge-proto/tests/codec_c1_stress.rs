@@ -1,4 +1,4 @@
-//! Fixture tests for the `rrisqi_data.bin` stress parser (`fixtures/files/stress.json`). Lane C1.
+//! Fixture tests for the `rrisqi_data.bin` stress parser (`fixtures/files/stress.json`).
 
 use huabridge_proto::parsers::stress::{StressParse, parse};
 use proptest::prelude::*;

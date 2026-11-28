@@ -1,5 +1,5 @@
 //! Legacy `01/13` digest challenge authentication, the shared PIN/bond exchanges and the
-//! legacy authentication flow. Lane B2.
+//! legacy authentication flow.
 //!
 //! Port of `HuaweiLegacyAuthentication`, `HuaweiAuthExchange`, `HuaweiLegacyAuthenticationFlow`
 //! and the `HuaweiAuthenticationExchanges` builders (`HuaweiAuthentication.swift`,
@@ -8,8 +8,8 @@
 //! `service/devices/huawei/requests/{GetAuthRequest,GetBondParamsRequest,GetBondRequest,GetPincodeRequest}.java`.
 //!
 //! The PIN, bond-parameters and bond builders live here because both the legacy and the HiChain
-//! Lite flows use them; `huabridge-proto` declares one module per auth family up front, so the shared
-//! exchanges stay in this module instead of adding a module behind the coordinator's back.
+//! Lite flows use them; `huabridge-proto` declares one module per auth family up front, so the
+//! shared exchanges stay in this module rather than in a caller-specific one.
 
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -339,7 +339,7 @@ pub fn pin_code_request_payload() -> Vec<u8> {
 /// Parses and decrypts a `01/2c` PIN reply.
 ///
 /// Port of `HuaweiAuthenticationExchanges.parsePinCode(_:authVersion:encryptionMethod:)`
-/// (`HuaweiAuthenticationExchanges.swift`); the decryption itself is lane B1's
+/// (`HuaweiAuthenticationExchanges.swift`); the decryption itself is
 /// [`crate::crypto::pin::parse_pin_code`].
 ///
 /// # Errors
@@ -587,7 +587,7 @@ impl<'a> LegacyFlow<'a> {
                 ),
             });
         }
-        // The coordinator validates the auth version before any credential is drawn.
+        // Gadgetbridge's coordinator validates the auth version before any credential is drawn.
         if !(0x01..=0x04).contains(&parameters.authentication_version) {
             return Err(LegacyError::UnsupportedAuthenticationVersion(
                 parameters.authentication_version,

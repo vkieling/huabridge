@@ -7,11 +7,11 @@ queue. The tab id and every URL stay `youtube`; only the visible label is YouTub
 only reads and downloads; the library and its send/delete actions are on the **Transfers** tab. It
 is desktop-only: the CLI has no YouTube command and no new crate is added for it.
 
-**Status:** implemented for the desktop UI. Lanes Y1 and Y2 provide tool discovery, URL validation,
-playlist reads, downloads, the app-local library and on-watch matching; lane Y3 adds the YouTube
-tab and, since the tab redesign, the library, delete and send actions on Transfers. The backend is
-tested offline; demo mode stays fully offline. Live behaviour on a real watch is covered by the
-project's normal one-attempt rules, not by this document.
+**Status:** implemented for the desktop UI. `providers/youtube/**` provides tool discovery, URL
+validation, playlist reads, downloads, the app-local library and on-watch matching; the YouTube tab
+and the library, delete and send actions on Transfers are in the UI. The backend is tested offline;
+demo mode stays fully offline. Live behaviour on a real watch is covered by the project's normal
+one-attempt rules, not by this document.
 
 This source changes the earlier "YouTube is a placeholder" decision recorded in
 [`desktop-music-sources.md`](desktop-music-sources.md). The reason is the tool: the app does not
@@ -89,7 +89,7 @@ own spotDL and downloads the matched YouTube audio through this same runner
 
 ## Tool discovery
 
-`providers/youtube/tools.rs` (lane Y1) discovers two executables. No network, no shell.
+`providers/youtube/tools.rs` discovers two executables. No network, no shell.
 
 | Step | Rule |
 |---|---|
@@ -119,7 +119,7 @@ binary that was found. The app never relies on `yt-dlp` finding `ffmpeg` by itse
 
 ## URL validation
 
-`providers/youtube/url.rs` (lane Y1). The pasted URL is the only untrusted input, and it never
+`providers/youtube/url.rs`. The pasted URL is the only untrusted input, and it never
 becomes a process argument. `screens/music/youtube/logic.ts` mirrors the same rules for immediate
 display validation; the backend repeats every check.
 
@@ -277,10 +277,10 @@ Progress mapping (`YoutubeDownloadProgress`):
 The callback is invoked at most once per output line, and at least on every stage change. The batch
 result repeats the outcome per id, so a panel that missed an event still learns the final state.
 
-## Y1 implementation notes
+## Implementation notes
 
-What lane Y1 actually does, where the prose above leaves a choice. These are the places a later
-lane or a reviewer should look first.
+What the implementation does where the prose above leaves a choice. These are the places a
+reviewer should look first.
 
 - **Test seams.** `HUABRIDGE_YT_DLP_OVERRIDE` and `HUABRIDGE_FFMPEG_OVERRIDE` name one
   executable each (test-only, empty means unset). A set override is exclusive: the Homebrew
@@ -389,9 +389,9 @@ Directory 0700, files 0600. `manifest.json` is the index:
   directory and is seeded with that two-track fixture once, when `manifest.json` does not exist
   yet; deleting a demo row sticks, and a demo upload sends the WAV to the simulator.
 
-### Library API (lane seams)
+### Library API
 
-Lane Y1 installs a finished download with
+A finished download is installed with
 `manifest::add_track(paths: &LibraryPaths, finished: &Path, track: LibraryTrack) -> Result<LibrarySummary, YoutubeError>`
 (validate, move into `files/`, record the real size, replace a same-id row). The other entry points
 are `manifest::{load, save, insert, delete, mark_uploaded, reconcile_on_watch}` and
@@ -520,26 +520,23 @@ Demo mode (`HUABRIDGE_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never star
   `?mock=normal&queue=active` seeds one running and one waiting mock transfer for the Transfers
   screenshots (the running job never finishes); it is inert in a Tauri build. Progress is simulated
   with short timers.
-- For lane Y1's tests, `apps/desktop/src-tauri/tests/fixtures/yt-dlp-stub.sh` answers `-J` with a
+- For the tool and runner tests, `apps/desktop/src-tauri/tests/fixtures/yt-dlp-stub.sh` answers `-J` with a
   canned playlist and writes a tiny file for a download run, so the runner's argument parsing,
   progress and cancel paths are tested without a network or the real tool. The script is a test
   fixture; it is never shipped or invoked by the app.
 
-## Lane ownership
+## Code map
 
-| Lane | Files | Work |
+| Area | Files | Work |
 |---|---|---|
-| **Y0** (done) | `providers/youtube/{mod.rs,types.rs}`, `providers/youtube/library/mod.rs`, commands in `src-tauri/src/lib.rs`, `error.rs` variants, `providers/store.rs` notice file, `data/{types,source,tauri,mock}.ts`, `screens/music/{sources.tsx,YoutubeSource.tsx}`, `lib/keys.ts`, this doc, bindings, the bindings test | contract, stubs, mock |
-| **Y1** (done) | `providers/youtube/tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; in `mod.rs`: `status`, `accept_notice`, `resolve_playlist`, `download`, `require_notice`/`require_tools`; `tests/fixtures/yt-dlp-stub.sh` | discovery, versions, URL rules, playlist JSON, download, progress, cancel |
-| **Y2** (done) | `providers/youtube/library/{mod,manifest,upload}.rs`; in `mod.rs`: `library`, `delete`, `prepare_upload`, `mark_uploaded` | manifest and atomic write, files, dedup, delete, on-watch matching, upload preparation |
-| **Y3** (done) | `screens/music/YoutubeSource.tsx` and its test; `screens/music/Transfers.tsx` for the library, delete dialog and send-to-watch job | notice, tools, URL, playlist rows, selection, download progress + cancel; library rows, delete and send now on Transfers |
-| **Spotify** | `providers/spotify/**`, the four commands, `screens/music/SpotifySource.tsx`, `screens/music/spotify/**`, library `source` variant | spotDL metadata resolve, duration warning, Spotify metadata into the shared YouTube runner |
+| Contract and mock | `providers/youtube/{mod.rs,types.rs}`, `providers/youtube/library/mod.rs`, commands in `src-tauri/src/lib.rs`, `error.rs` variants, `providers/store.rs` notice file, `data/{types,source,tauri,mock}.ts`, `screens/music/{sources.tsx,YoutubeSource.tsx}`, `lib/keys.ts`, bindings, the bindings test | contract, stubs, mock |
+| Tools and runner | `providers/youtube/tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; in `mod.rs`: `status`, `accept_notice`, `resolve_playlist`, `download`, `require_notice`/`require_tools`; `tests/fixtures/yt-dlp-stub.sh` | discovery, versions, URL rules, playlist JSON, download, progress, cancel |
+| Library | `providers/youtube/library/{mod,manifest,upload}.rs`; in `mod.rs`: `library`, `delete`, `prepare_upload`, `mark_uploaded` | manifest and atomic write, files, dedup, delete, on-watch matching, upload preparation |
+| UI | `screens/music/YoutubeSource.tsx` and its test; `screens/music/Transfers.tsx` for the library, delete dialog and send-to-watch job | notice, tools, URL, playlist rows, selection, download progress + cancel; library rows, delete and send on Transfers |
+| Spotify | `providers/spotify/**`, the four commands, `screens/music/SpotifySource.tsx`, `screens/music/spotify/**`, library `source` variant | spotDL metadata resolve, duration warning, Spotify metadata into the shared YouTube runner |
 
-Shared, coordinator-owned: `lib.rs` command bodies, `types.rs`, the DTOs and every command
-signature. A lane that needs a field or a signature change asks instead of editing them.
-
-Merge order: Y0 is the base. Y1 and Y2 can run in parallel (different files, different methods of
-`mod.rs`). Y3 runs against the mock and does not need either backend lane to finish.
+The command bodies in `lib.rs`, `types.rs`, the DTOs and every command signature are shared
+surface: a change to one is a deliberate cross-screen change, not a local detail.
 
 ## Tests
 
@@ -550,7 +547,7 @@ Merge order: Y0 is the base. Y1 and Y2 can run in parallel (different files, dif
 | `data/mock.youtube.test.ts` | tool status, three-item playlist with `inLibrary`, two-track library, per-item failure, delete |
 | `screens/music/sources.test.ts` | the one YouTube entry, availability, Spotify still coming later, fallback |
 | `screens/Music.test.tsx` | the six-tab bar and its icons, the YouTube screenshot tab mapping, the available Spotify tab |
-| Y1 tests | playlists/mixes/videos accepted and refused (including `RDMM`, `WL/LL/LM`, look-alike hosts, ports, `si=` and `shorts`), short/watch links shared with a real playlist, a mix or an account list, version parsing, stub-script playlist/mix/single parse, unavailable entries, progress mapping, timeout, stdout cap, cancel, argument vectors (playlist, seeded/bare mix, `--no-playlist` video), demo download, resolve → download → resolve `inLibrary` |
+| Tool and runner tests | playlists/mixes/videos accepted and refused (including `RDMM`, `WL/LL/LM`, look-alike hosts, ports, `si=` and `shorts`), short/watch links shared with a real playlist, a mix or an account list, version parsing, stub-script playlist/mix/single parse, unavailable entries, progress mapping, timeout, stdout cap, cancel, argument vectors (playlist, seeded/bare mix, `--no-playlist` video), demo download, resolve → download → resolve `inLibrary` |
 | `providers/youtube/library/{manifest,upload}.rs` unit tests | round-trip and dedup, atomic write leaves the old index, no temporary after a failed rename, corrupt/unknown-version backup, 0700/0600 modes, id validation and traversal refusal, oversized/empty/unsupported install refusal, delete with a missing file and an unknown id, recorded-name then normalized title/artist matching, unsynced snapshot unchanged, prepare refusals (format, free space, missing file) |
 | `tests/youtube_library.rs` | the pipeline: install a synthetic track, the cached watch check, the operation lease, upload through the simulator, recorded watch file name, and on-watch after a simulated music read (and off-watch after the track disappears) |
 | `screens/music/YoutubeSource.test.tsx` | notice gate, collapsed ready-tools line with paths, missing-tool cards, URL rules (playlist/mix/video, short/watch links shared with a playlist, preselection, sign-in lists), playlist rows + fit reasons, the Mix note, the Single video badge, download progress, no library on the tab |

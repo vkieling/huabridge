@@ -1,4 +1,4 @@
-//! Shared codec helpers (big-endian reads, ordered-map lookups). Lane A.
+//! Shared codec helpers (big-endian reads, ordered-map lookups).
 //!
 //! Port of the TLV helpers in `HuaweiDataEncoding`
 //! (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`); the unified `0x7f` result

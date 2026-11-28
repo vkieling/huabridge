@@ -84,7 +84,7 @@ impl SecureRandom for OsRandom {
 /// Deterministic SHA-256 counter source for tests and transcript replay.
 ///
 /// Not a cryptographic random generator: it exists so a test can pin every IV and nonce without
-/// changing the calling code, mirroring the fixed-randomness seams of Phase 0b.
+/// changing the calling code, mirroring the fixed-randomness seams of the fixtures.
 pub struct SeededRandom {
     seed: Vec<u8>,
     counter: Mutex<u64>,

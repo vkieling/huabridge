@@ -1,4 +1,4 @@
-//! Classic HiChain 3 authentication (`01/28` JSON steps). Lane B2.
+//! Classic HiChain 3 authentication (`01/28` JSON steps).
 //!
 //! Port of `HuaweiHiChainClassicExchange` and `HuaweiHiChainClassicFlow`
 //! (`macos/Sources/HuaweiWatchCore/HuaweiHiChainClassic.swift`); spec:

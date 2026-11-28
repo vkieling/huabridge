@@ -659,7 +659,7 @@ impl Registry {
     /// The record for an unrecognised Bluetooth name: no transport claim, no quirks, no
     /// capabilities, so the caller discovers all of them and stays read-only until it has.
     ///
-    /// The lane contract asks this to return a [`DeviceProfile`], but `TransportKind` has no
+    /// The transport contract asks this to return a [`DeviceProfile`], but `TransportKind` has no
     /// "unknown" variant and a profile has no capability field, so returning one would invent a
     /// transport. [`UnknownDevice`] is the truthful form and is what [`Registry::resolve`] hands
     /// out; see `docs/devices/README.md`.

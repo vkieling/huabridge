@@ -1,5 +1,5 @@
 //! Watchface parameters, list, names and activate/delete (`27/01`, `27/02`, `27/06`, `27/03`).
-//! Lane C4.
+//!.
 //!
 //! Read port of `HuaweiWatchfaceReader`
 //! (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`) plus the operation request and

@@ -230,7 +230,7 @@ describe("AppShell model scope", () => {
 });
 
 describe("AppShell navigation", () => {
-  /** Render the shell at a path without touching the shared helper lane 1 owns. */
+  /** Render the shell at a path without touching the shared helper module. */
   function renderAt(path: string): string {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },

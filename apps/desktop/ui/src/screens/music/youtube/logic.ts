@@ -102,7 +102,7 @@ function isMix(list: string): boolean {
 }
 
 /**
- * Checks a pasted link the way lane Y1's `url.rs` does, without starting anything.
+ * Checks a pasted link the way `url.rs` does, without starting anything.
  *
  * The same host, path, id and account-list rules are mirrored here so the panel can say why before
  * it starts a process; the backend repeats every one. The query is read raw, not percent-decoded,

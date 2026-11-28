@@ -1,12 +1,12 @@
 //! The desktop **YouTube** music source.
 //!
 //! Music → YouTube & Music takes one public playlist, mix or video link, reads it with the user's
-//! own Homebrew-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `ffmpeg`,
+//! own user-installed `yt-dlp`, downloads the checked items as MP3 128 kbps with `ffmpeg`,
 //! keeps them in an app-local library, and hands a chosen track to the existing app-wide transfer
 //! queue.
 //! It is desktop-only: the CLI has no YouTube command.
 //!
-//! The full design is `docs/desktop-youtube-source.md`. The invariants every lane keeps:
+//! The full design is `docs/desktop-youtube-source.md`. The invariants every change keeps:
 //!
 //! - **No bundling, no auto-install.** A missing tool is reported in the panel with the Homebrew
 //!   command; nothing is downloaded from the network to fix it.
@@ -23,17 +23,17 @@
 //! - **Nothing personal reaches the trace.** Tags, counts, byte totals and durations only — no URL,
 //!   title, video id or path.
 //!
-//! # Lane ownership
+//! # Code map
 //!
-//! | Lane | Files | Work |
+//! | Area | Files | Work |
 //! |---|---|---|
-//! | Y0 (this phase) | `youtube/mod.rs`, `types.rs`, `library/mod.rs`, commands in `lib.rs`, UI types/mock/registry, this doc | contract and stubs |
-//! | Y1 | `tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; `status`/`accept_notice`/`resolve_playlist`/`download` in `mod.rs` | discovery, validation, playlist JSON, download + progress; the `YoutubeDownloads` slot and cancel flag in `mod.rs` are final |
-//! | Y2 | `library/manifest.rs`, `library/upload.rs`; `library`/`delete`/`prepare_upload`/`mark_uploaded` in `mod.rs` | manifest, files, dedup, on-watch matching, upload preparation |
-//! | Y3 | `screens/music/YoutubeSource.tsx` and its tests; `screens/music/sources.tsx` panel body | the panel: notice, tools, URL, playlist, selection, library, queue |
+//! | Contract | `youtube/mod.rs`, `types.rs`, `library/mod.rs`, commands in `lib.rs`, UI types/mock/registry, this doc | contract and stubs |
+//! | Tools and runner | `tools.rs`, `url.rs`, `runner.rs`, `demo.rs`; `status`/`accept_notice`/`resolve_playlist`/`download` in `mod.rs` | discovery, validation, playlist JSON, download + progress; the `YoutubeDownloads` slot and cancel flag in `mod.rs` are final |
+//! | Library | `library/manifest.rs`, `library/upload.rs`; `library`/`delete`/`prepare_upload`/`mark_uploaded` in `mod.rs` | manifest, files, dedup, on-watch matching, upload preparation |
+//! | UI | `screens/music/YoutubeSource.tsx` and its tests; `screens/music/sources.tsx` panel body | the panel: notice, tools, URL, playlist, selection, library, queue |
 //!
-//! `mod.rs` is shared by Y1 and Y2 method by method; the method table above is the boundary. The
-//! command signatures and the DTOs in [`types`] are final.
+//! The methods in `mod.rs` are grouped by the table above. The command signatures and the DTOs in
+//! [`types`] are the Tauri contract.
 
 pub mod demo;
 pub mod library;
@@ -69,7 +69,7 @@ pub const LIBRARY_FILES_DIRECTORY: &str = "files";
 pub const MANIFEST_FILE: &str = "manifest.json";
 /// Working directory for every `yt-dlp` run, under the app's data directory.
 pub const DOWNLOAD_CACHE_DIRECTORY: &str = "youtube-cache";
-/// The message the stubs return until the owning lane lands.
+/// The message the stubs return until the real implementation lands.
 pub const NOT_IMPLEMENTED: &str = "The YouTube source is not implemented in this build yet.";
 
 /// A YouTube-source failure. Messages are safe to show and to store in a queue row.

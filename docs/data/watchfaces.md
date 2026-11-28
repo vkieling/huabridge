@@ -12,8 +12,8 @@ Installing a `.hwt` (`28` file type `1`) and the `27/05` upload confirmation are
 implemented**: the `28` watchface upload stays on the policy deny-list, and the desktop screen
 offers activate/delete but no install.
 
-Sources, all under
-`~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
+Sources, all relative to a Gadgetbridge checkout under
+`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
 
 | What | File and method |
 |---|---|
@@ -432,7 +432,7 @@ The absence of a command in the reference implementation is strong evidence but 
 firmware lacks an undocumented one. The one plausible read-only probe uses the **legacy debug-file
 channel**, which is the only documented path that accepts an arbitrary file name (`0A/03`).
 
-### 3.1 The single live experiment the coordinator could run later (do not run it now)
+### 3.1 A possible later live experiment (do not run it now)
 
 **Experiment: `0A` debug-file listing probe, one read-only connection.**
 

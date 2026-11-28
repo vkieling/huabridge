@@ -1,4 +1,4 @@
-//! Fixture and property tests for the alarms codec (`08/03`, `08/04`). Lane C4.
+//! Fixture and property tests for the alarms codec (`08/03`, `08/04`).
 
 use std::collections::BTreeMap;
 

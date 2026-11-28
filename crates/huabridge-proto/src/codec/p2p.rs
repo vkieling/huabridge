@@ -1,4 +1,4 @@
-//! P2P data-dictionary frames (`34/01`). Lane C3.
+//! P2P data-dictionary frames (`34/01`).
 //!
 //! Port of `HuaweiP2PReader` (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`); spec:
 //! `devices/huawei/packets/P2P.java`, `service/devices/huawei/p2p/HuaweiBaseP2PService.java` and

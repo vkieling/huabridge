@@ -3,7 +3,7 @@ import PackageDescription
 
 // The macOS Bluetooth Classic helper only. The Swift CLI sources were removed once the Rust
 // workspace reached parity; the sources are recoverable from git history (see
-// docs/porting-map.md).
+// docs/history/README.md).
 let package = Package(
     name: "HuaBridgeBTHelper",
     platforms: [.macOS(.v13)],

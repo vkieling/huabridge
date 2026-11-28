@@ -7,8 +7,8 @@ know its transport and likely authentication mode. The code keeps this table and
 table disagree).
 
 Sources: the coordinator files under
-`~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/`
-(paths in the table are relative to that root) and, for the Watch Fit 4 only,
+`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/` in a Gadgetbridge
+checkout (paths in the table are relative to that root) and, for the Watch Fit 4 only,
 [`docs/fit4-connection-flow.md`](../fit4-connection-flow.md) plus
 [`docs/data/fit4-observed.md`](../data/fit4-observed.md). Where Gadgetbridge and the Fit 4 traces
 disagree, the traces win for the Fit 4; Gadgetbridge is the spec for every other model.
@@ -106,8 +106,7 @@ on the development Watch Fit 4, see the connection-flow document).
 - **Honor Watch 5, Watch 5 Pro, Watch 6** — these three coordinators override
   `supportsHiChainPake()`, so Gadgetbridge always runs the Honor PAKE/STS stack for them. The
   contract `AuthHint` has no PAKE variant, so the table reports `Unknown` rather than wrongly
-  claiming classic HiChain. Adding a variant is a Phase 0 contract request, listed in the lane
-  report.
+  claiming classic HiChain. Adding a variant would be a deliberate change to the shared contract.
 - **Every other model** — `Unknown`, which is accurate: the mode is negotiated per connection
   from LinkParams' device support type (4 → HiChain 3, 2/8 → HiChain Lite, 0/1/3 → HiChain).
 

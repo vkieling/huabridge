@@ -1,4 +1,4 @@
-//! Sleep-area responder. Lane S2a.
+//! Sleep-area responder.
 //!
 //! Port of `HuaweiActivityReader.readSleep`/`sleepRecords`/`parseSleepContainer`
 //! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:

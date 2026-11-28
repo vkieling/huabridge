@@ -1,5 +1,5 @@
-//! Command codecs. Lane A owns link/security/device/capability/account codecs; lanes C1–C4
-//! own the data-area codecs. Each file is filled in by the lane named in its header.
+//! Command codecs: link, security, device, capability and account codecs, plus the data-area
+//! codecs. Each file documents the Gadgetbridge sources it follows.
 
 pub mod account;
 pub mod activity;

@@ -149,7 +149,7 @@ Fit 4 because Gadgetbridge has no model-specific code for them:
   `transactions_encrypted` is true, so `01/07` succeeds and `Quirks::NONE` only disables the
   documented Fit 4 workarounds. A client that sent `01/07` plaintext would get the Fit 4's
   `7F = 0x000186AA`, exactly as a plaintext-transaction model would. The support tier for these
-  rows is the registry lane's decision, not the simulator's.
+  rows comes from the device registry, not from the simulator.
 - **Writes.** No variant is verified, so `music upload`/`delete` and watchface activation/deletion
   stay disabled at every front end until a real-watch run promotes the row
   ([`devices/verification.md`](devices/verification.md)).
@@ -354,7 +354,7 @@ cargo run -p huabridge-sim --bin huabridge-sim-helper -- --sim-files samples/202
 cargo run -p huabridge-sim --bin huabridge-sim-helper -- export --out /tmp/sim-fixtures
 ```
 
-writes one Phase 0b-style suite per area (`capabilities.json`, `device.json`, …, `p2p.json`). Each
+writes one fixture suite per area (`capabilities.json`, `device.json`, …, `p2p.json`). Each
 suite has `schema: 1`, `suite: "sim.<area>"` and:
 
 1. a `<area>-dataset` case with the dataset ground truth for that area: counts and values, the

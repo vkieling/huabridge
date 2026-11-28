@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Lane S3: deterministic fixture export.
+//! Deterministic fixture export.
 //!
-//! `export::documents` must produce the same bytes for the same seed and clock, one Phase 0b suite
+//! `export::documents` must produce the same bytes for the same seed and clock, one fixture suite
 //! per area, and `export::write` must put them on disk with the `fixtures/sim` names. The suites
 //! carry the dataset ground truth plus the decrypted traffic the engine served.
 

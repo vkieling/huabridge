@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Lane DC: the virtual watch's repeated `37/01` DataSync config request.
+//! The virtual watch's repeated `37/01` DataSync config request.
 //!
 //! The Fit 4 sends the same 214-byte `37/01` config request three times during a long session and
 //! ends the connection when no copy is answered (`docs/data/fit4-observed.md` quirk 13). These

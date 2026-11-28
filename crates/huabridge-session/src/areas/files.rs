@@ -24,7 +24,7 @@
 //! `settings decide new vs old sync`: `01/31` bits `0x02` (TruSleep) and `0x04` (RRI). A failed
 //! settings read falls back to new sync, like the Swift `?? true`.
 //!
-//! Long reads resume across connections (lane RR2): [`read_resuming`] keeps every finished
+//! Long reads resume across connections: [`read_resuming`] keeps every finished
 //! sub-read, the workout list and each finished GPS/PDR entry in a [`FilesResume`], so a live
 //! connection can end after the watch's 26–30 s limit and the next one continues with the next
 //! file. A file interrupted mid-transfer is downloaded again from the start (block-level resume is

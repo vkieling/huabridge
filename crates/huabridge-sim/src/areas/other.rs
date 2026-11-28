@@ -1,4 +1,4 @@
-//! Alarms, watchfaces, apps, music and contacts responders. Lane S2b.
+//! Alarms, watchfaces, apps, music and contacts responders.
 //!
 //! Port of `HuaweiAlarmReader`, `HuaweiWatchfaceReader`, `HuaweiSimpleReaders`
 //! (`macos/Sources/HuaweiWatchData/`); spec: `devices/huawei/packets/Alarm.java`,
@@ -162,7 +162,7 @@ impl MusicLibraryModel {
 /// Contact capacity returned by `03/02` on a watch that advertises the service.
 ///
 /// The observed Fit 4 does not (`0x03` is absent), so this branch is unreachable for the default
-/// dataset; 100 is the synthetic capacity the Phase 0b fixtures use.
+/// dataset; 100 is the synthetic capacity the fixtures use.
 pub const MAX_CONTACTS: u16 = 100;
 
 /// File id the synthetic watch assigns in `28/03`.
