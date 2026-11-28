@@ -55,7 +55,8 @@ Response: 81 {
 
 Bitmap 2 is present when `bitmap1 & 0x80` is set and is the next byte. Fields are emitted only
 when their bit is set, so the JSON stays sparse. The Fit 4 reports calories in millicalories
-(13 680 for a 12 km/h minute ≈ 13.68 kcal), so `kcal` is scaled and `kcalRaw` keeps the wire value;
+(a minute of brisk walking carries a four-digit value that divides to a plausible kcal count), so
+`kcal` is scaled and `kcalRaw` keeps the wire value;
 
 Gadgetbridge stores the raw number without scaling.
 

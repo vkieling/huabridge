@@ -1701,7 +1701,7 @@ export type PlaylistInfo = {
 	tracks: number,
 };
 
-/**  Liveness reply kept from Phase 0a, so an old bundle can prove the IPC path still works. */
+/**  Liveness reply kept from the first desktop skeleton, so an old bundle can prove the IPC path still works. */
 export type Pong = {
 	/**  Always `true` when the command ran. */
 	ok: boolean,

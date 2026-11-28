@@ -128,8 +128,8 @@ fn assert_credential_events(name: &str, case: &Value) {
                 let credential = AuthToken::new(decode_hex(
                     event["credentialHex"].as_str().expect("credential"),
                 ));
-                // The event records the mode the coordinator registered the credential with, which
-                // for legacy/lite is the selected mode rather than the fixture input's.
+                // The event records the mode the pairing code registered the credential with,
+                // which for legacy/lite is the selected mode rather than the fixture input's.
                 let mode = event["authenticationMode"].as_object().map(|value| {
                     serde_json::from_value(Value::Object(value.clone()))
                         .expect("authentication mode")

@@ -1,4 +1,4 @@
-//! Local replay of the user's own captures and raw files. Lane R.
+//! Local replay of the user's own captures and raw files.
 //!
 //! `--sim-files <dir>` points the simulator at one run written by `fetch`
 //! (`docs/data/samples.md`: `<run>/meta.json` plus `<run>/raw/*.bin`) and serves the raw files

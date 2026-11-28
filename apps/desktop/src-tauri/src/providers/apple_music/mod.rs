@@ -75,7 +75,7 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// cannot read. Whether the public page still carries the schema.org or web-player data for this
 /// agent cannot be checked offline (the test lane never contacts Apple); a live failure is visible
 /// as an "Apple Music's page could not be read" error rather than a partial import.
-const PAGE_USER_AGENT: &str = "HuaweiFitCLI/0.1 (+https://github.com/example/huawei-fit-cli)";
+const PAGE_USER_AGENT: &str = "HuaBridge/0.1 (+https://github.com/example/huabridge)";
 
 /// An Apple Music-source failure. Messages are safe to show and to store in a queue row.
 #[derive(Debug, thiserror::Error)]
@@ -932,7 +932,7 @@ mod tests {
     #[test]
     fn the_page_request_names_this_app_instead_of_spoofing_safari() {
         assert!(
-            PAGE_USER_AGENT.starts_with("HuaweiFitCLI/"),
+            PAGE_USER_AGENT.starts_with("HuaBridge/"),
             "{PAGE_USER_AGENT}"
         );
         assert!(!PAGE_USER_AGENT.contains("Mozilla"), "{PAGE_USER_AGENT}");

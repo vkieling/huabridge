@@ -862,7 +862,7 @@ fn error_7f_case(case: &Case) -> Result<(), String> {
         return Ok(());
     }
 
-    // The last two cases belong to `HuaweiWorkoutReader.count` (lane C2). Assert the documented
+    // The last two cases belong to `HuaweiWorkoutReader.count`. Assert the documented
     // `0x7f` contract they depend on: a count container, or the wide-window code as "no workouts".
     let responses = case
         .json_in("responses")

@@ -656,8 +656,8 @@ fn push_redacted(output: &mut String, token: &str) {
 /// The report as a JSON object.
 ///
 /// Built explicitly instead of deriving `Serialize`: `serde` is not a direct dependency of this
-/// crate (AGENTS.md keeps dependency changes with the coordinator), and an explicit mapping is one
-/// more place that cannot copy an unlisted helper or product field.
+/// crate (dependency changes are agreed in the issue or pull request), and an explicit mapping is
+/// one more place that cannot copy an unlisted helper or product field.
 #[must_use]
 pub fn to_json(report: &VerificationReport) -> Map<String, Value> {
     let model = json!({

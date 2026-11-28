@@ -1,4 +1,4 @@
-//! Activity-area responder. Lane S2a.
+//! Activity-area responder.
 //!
 //! Port of `HuaweiActivityReader` (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`);
 //! spec: `devices/huawei/packets/FitnessData.java` (`FitnessTotals`, `MessageCount`,

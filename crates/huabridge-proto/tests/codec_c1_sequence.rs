@@ -1,4 +1,4 @@
-//! Fixture tests for the `sequence_data` parser (`fixtures/files/sequence-data.json`). Lane C1.
+//! Fixture tests for the `sequence_data` parser (`fixtures/files/sequence-data.json`).
 
 use huabridge_proto::Tlv;
 use huabridge_proto::parsers::sequence::{

@@ -72,7 +72,8 @@ use providers::{
 use state::AppState;
 use sync::{SyncObserver, TraceEmitter, demo_store_is_empty, seed_demo, start_sync as run_sync};
 
-/// Liveness reply kept from Phase 0a, so an old bundle can prove the IPC path still works.
+/// Liveness reply kept from the first desktop skeleton, so an old bundle can prove the IPC path
+/// still works.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Pong {

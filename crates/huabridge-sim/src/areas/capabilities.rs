@@ -1,4 +1,4 @@
-//! Capability-discovery responder. Lane S2a.
+//! Capability-discovery responder.
 //!
 //! Port of `HuaweiCapabilityDiscovery` request/response shapes
 //! (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityDiscovery.swift`); spec:

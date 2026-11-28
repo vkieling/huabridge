@@ -1,4 +1,4 @@
-//! Fixture and property tests for the workout codec (lane C2).
+//! Fixture and property tests for the workout codec.
 //!
 //! The vectors come from `fixtures/data/workouts.json`, exported from the frozen Swift reference
 //! (`macos/Tests/HuaweiFitCLITests/FixtureExport/DataFixtures.swift`).

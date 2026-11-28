@@ -1,4 +1,4 @@
-//! HiChain Lite authentication (device support types `0x01`–`0x03`). Lane B2.
+//! HiChain Lite authentication (device support types `0x01`–`0x03`).
 //!
 //! Port of the HiChain Lite branch of `HuaweiAuthenticationCoordinator.authenticate`
 //! (`macos/Sources/HuaweiWatchCore/HuaweiPairingCoordinator.swift`) and of

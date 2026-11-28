@@ -1,9 +1,9 @@
 # Porting map
 
 Where every Swift file in `macos/Sources` and every Swift test peer lands in the Rust workspace,
-and which Gadgetbridge Java files are its spec. Production paths are relative to `macos/Sources/`; test paths are written in full;
-the Gadgetbridge root is
-`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/` in `~/code/Gadgetbridge`.
+and which Gadgetbridge Java files are its spec. Production paths are relative to `macos/Sources/`;
+test paths are written in full. Gadgetbridge paths are relative to the root of a Gadgetbridge
+checkout, `app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`.
 
 The rule from `AGENTS.md` still holds: Swift won only where `docs/fit4-connection-flow.md` or
 `docs/data/fit4-observed.md` documents real-watch behaviour; otherwise Gadgetbridge is the spec.

@@ -1,4 +1,4 @@
-//! Fixture and property tests for the watchface codec (`27/01`, `27/02`, `27/06`). Lane C4.
+//! Fixture and property tests for the watchface codec (`27/01`, `27/02`, `27/06`).
 
 use std::collections::BTreeMap;
 

@@ -1,8 +1,8 @@
 //! Synthetic Fit 4 dataset. S2a.
 //!
 //! [`SimDataset::generate`] builds a deterministic 30-day history for the virtual watch and keeps
-//! the ground truth next to the wire layouts, so responder tests (and lane K) can compare parsed
-//! output against the values the simulator meant to send.
+//! the ground truth next to the wire layouts, so responder tests can compare parsed output
+//! against the values the simulator meant to send.
 //!
 //! Sources:
 //!
@@ -13,7 +13,8 @@
 //! - capability table: `devices/huawei/packets/DeviceConfig.java` (`knownSupportedServices`,
 //!   `commandsPerService`), duplicated here because the simulator must not use `huabridge_proto::codec`.
 //!
-//! Lane S2b encodes the `sequence_data` file and the GPS/PDR tracks from the truth stored here.
+//! The file generator encodes the `sequence_data` file and the GPS/PDR tracks from the truth
+//! stored here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -201,7 +202,7 @@ pub struct SimDataset {
     pub activity: ActivityTruth,
     /// Basic sleep records and periods (`07/0C`, `07/0D`).
     pub sleep: SleepTruth,
-    /// TruSleep dictionary records for the stale `sequence_data` file (lane S2b encodes them).
+    /// TruSleep dictionary records for the stale `sequence_data` file.
     pub tru_sleep: TruSleepTruth,
     /// Workout summaries and per-workout series (`17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`).
     pub workouts: WorkoutsTruth,
@@ -517,7 +518,7 @@ impl SleepPeriodTruth {
     }
 }
 
-/// Stale TruSleep dictionary content (`sequence_data`, dictionary 700013), encoded by lane S2b.
+/// Stale TruSleep dictionary content (`sequence_data`, dictionary 700013).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TruSleepTruth {
     /// Dictionary id carried by `2C/01` tag `0C` and `2C/04` tag `04`.
@@ -546,7 +547,7 @@ pub struct TruSleepRecordTruth {
 pub struct TruSleepSummaryValue {
     /// Dictionary id (for example 700013245 `sleepScore`).
     pub dict_id: u32,
-    /// Typed value; lane S2b maps the variant to the summary value type.
+    /// Typed value; the responder maps the variant to the summary value type.
     pub value: TruSleepValue,
 }
 
@@ -634,12 +635,12 @@ pub struct WorkoutTruth {
     pub spo2_pages: Vec<Vec<Spo2PointTruth>>,
     /// Section pages (`17/16` numbers, in order).
     pub sections_pages: Vec<Vec<WorkoutSectionTruth>>,
-    /// GPS track; lane S2b writes `<number>_gps.bin`. Empty when the watch has no file.
+    /// GPS track; the responder writes `<number>_gps.bin`. Empty when the watch has no file.
     pub gps_track: Vec<GeoPointTruth>,
-    /// PDR track; lane S2b writes `<number>_pdr.bin`. Empty when the watch has no file.
+    /// PDR track; the responder writes `<number>_pdr.bin`. Empty when the watch has no file.
     pub pdr_track: Vec<PdrPointTruth>,
-    /// The observed Fit 4 answered `2C/01` for one old PDR file without a file id; lane S2b uses
-    /// this flag to play that quirk (`docs/data/fit4-observed.md`, quirk 7).
+    /// The observed Fit 4 answered `2C/01` for one old PDR file without a file id; this flag makes
+    /// the responder play that quirk (`docs/data/fit4-observed.md`, quirk 7).
     pub pdr_file_missing: bool,
 }
 
@@ -740,7 +741,7 @@ pub struct WorkoutSectionTruth {
     pub interval_type: u8,
 }
 
-/// One GPS point. Lane S2b encodes absolute coordinates as `<number>_gps.bin` deltas.
+/// One GPS point. The file generator encodes absolute coordinates as `<number>_gps.bin` deltas.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeoPointTruth {
     /// Point second.

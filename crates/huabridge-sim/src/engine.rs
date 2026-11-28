@@ -1,9 +1,9 @@
-//! Request/response engine wiring auth peers and area responders. Lane S3.
+//! Request/response engine wiring auth peers and area responders.
 //!
 //! One [`SimWatch`] is one virtual watch on one byte link. It decodes frames at the
 //! negotiated slice size, runs the HiChain classic peer for the handshake commands, then opens the
 //! transaction envelope with the peer's session key and dispatches each decrypted request to the
-//! area responders (lane S2a/S2b). Replies are sealed when the request was sealed, and the
+//! area responders. Replies are sealed when the request was sealed, and the
 //! documented unsolicited pushes travel in the same batch as the reply they follow
 //! (`docs/fit4-connection-flow.md`, "Unsolicited pushes arrive in the same read batch").
 //!
@@ -157,7 +157,7 @@ pub enum UploadResumeMode {
     Refuse,
 }
 
-/// Models the main-device hypothesis of lane MD (2026-11-23).
+/// Models the main-device hypothesis tested on 2026-11-23.
 ///
 /// Gadgetbridge declares the host the watch's main device after capability discovery
 /// (`SendReverseCapabilitiesRequest` `01/3f` when expanded bit 182 is set,
@@ -622,7 +622,7 @@ pub struct SimConfig {
     pub stored_token: [u8; 32],
     /// Link reply the watch reports from `01/01`, including the negotiated slice size.
     pub link_parameters: crate::auth::LinkParametersReply,
-    /// Raw files from one local `fetch` run to serve instead of the generated ones (lane R).
+    /// Raw files from one local `fetch` run to serve instead of the generated ones.
     ///
     /// When set, the run's `since`/`until` window also replaces [`SimConfig::now`] so the
     /// generated areas are dated like the replayed capture.
@@ -882,7 +882,7 @@ impl SimConfig {
         self
     }
 
-    /// Serves one local run's raw files instead of the generated ones (lane R).
+    /// Serves one local run's raw files instead of the generated ones.
     #[must_use]
     pub fn with_replay(mut self, replay: Arc<ReplayStore>) -> Self {
         self.replay = Some(replay);

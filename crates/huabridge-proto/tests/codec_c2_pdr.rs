@@ -1,4 +1,4 @@
-//! Fixture and property tests for the PDR track parser (lane C2).
+//! Fixture and property tests for the PDR track parser.
 //!
 //! The vectors come from `fixtures/files/pdr.json`, exported from the frozen Swift reference
 //! (`macos/Tests/HuaweiFitCLITests/FixtureExport/FileFixtures.swift`).

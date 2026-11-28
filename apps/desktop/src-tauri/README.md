@@ -6,7 +6,8 @@ temporary SQLite database and credential file, so every screen works without Blu
 ## Build and test (offline)
 
 ```sh
-export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+# If rustup is not on PATH (e.g. Homebrew's rustup):
+# export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 cargo build -p huabridge-desktop
 cargo test -p huabridge-desktop
 (cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm run test)

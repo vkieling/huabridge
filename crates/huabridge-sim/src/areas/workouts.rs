@@ -1,4 +1,4 @@
-//! Workouts-area responder. Lane S2a.
+//! Workouts-area responder.
 //!
 //! Port of `HuaweiWorkoutReader` (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`);
 //! spec: `devices/huawei/packets/Workout.java` (`WorkoutCount`, `WorkoutTotals`, `WorkoutData`,

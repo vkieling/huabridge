@@ -1,4 +1,4 @@
-//! Fixture tests for the activity codec (`fixtures/data/activity.json`). Lane C1.
+//! Fixture tests for the activity codec (`fixtures/data/activity.json`).
 
 use huabridge_proto::codec::activity::{
     StepSample, decode_step_sample, parse_sleep_count, parse_step_count, parse_step_record,

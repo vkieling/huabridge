@@ -1,7 +1,7 @@
 /**
  * The data contract every screen is written against.
  *
- * Lane W adds a Tauri-backed implementation (`tauri.ts`) and selects it in `index.ts`; the screens
+ * A Tauri-backed implementation (`tauri.ts`) is selected in `index.ts`; the screens
  * import `dataSource` from `./index` and the types from `./types`, never a concrete module. The
  * interface here is the seam: it names only what the screens need, in display units.
  */

@@ -12,8 +12,8 @@
 //! ```
 //!
 //! The record codec, the fingerprint and every pending/persistent rule live here rather than in
-//! `huabridge-store`, so the session can run without a database (coordinator decision; the store
-//! implements only the byte-level [`CredentialStore`]).
+//! `huabridge-store`, so the session can run without a database (a deliberate layering choice; the
+//! store implements only the byte-level [`CredentialStore`]).
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -137,7 +137,7 @@ pub enum CredentialError {
     /// The store could not read or write its backing file.
     #[error("credential store failure: {0}")]
     Storage(String),
-    /// Declared for a later lane and intentionally empty today.
+    /// Reserved for stores that cannot implement an operation yet.
     #[error("not implemented yet: {0}")]
     Unimplemented(&'static str),
 }

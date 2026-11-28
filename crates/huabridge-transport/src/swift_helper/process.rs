@@ -1,6 +1,6 @@
 //! Helper child process, stdin/stdout plumbing and event routing.
 //!
-//! The Swift `huabridge-bt-helper` (lane E) owns IOBluetooth; this module owns its lifetime and the
+//! The Swift `huabridge-bt-helper` owns IOBluetooth; this module owns its lifetime and the
 //! NDJSON client side of `docs/helper-protocol.md`. One [`SwiftHelper`] is one child process and
 //! one open channel at a time. [`SwiftHelperTransport`] is the byte link used by the session
 //! layer, [`SwiftHelperDiscovery`] the device/SDP view used by the CLI and the desktop app.
@@ -115,8 +115,8 @@ impl OpenOptions {
 /// Resolves the helper path: `HUABRIDGE_BT_HELPER`, then beside the current executable, then
 /// `Contents/MacOS/` of the enclosing `.app` bundle.
 ///
-/// Mirrors the path rules in the lane brief; the helper itself is built by
-/// `macos/scripts/build-helper.sh` (lane E) and bundled by lanes P and W.
+/// The helper itself is built by `macos/scripts/build-helper.sh` and bundled by the CLI and
+/// desktop packaging scripts.
 pub fn resolve_helper_path() -> Result<PathBuf, TransportError> {
     let override_path = huabridge_config::env::var(HELPER_ENV, HELPER_ENV_LEGACY);
     let current_exe = std::env::current_exe().map_err(|error| {

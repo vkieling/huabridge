@@ -8,7 +8,7 @@
 //! runs the loop the Swift reader runs: totals first (best effort), then the record count, then
 //! one indexed `07/0B` request per record, capped by `max_records`.
 //!
-//! Long reads resume across connections (lane RR): [`read_resuming`] keeps the completed totals and
+//! Long reads resume across connections: [`read_resuming`] keeps the completed totals and
 //! records in an [`ActivityResume`] and continues at the first record that was not read. The watch
 //! indexes `07/0B` inside the window of the last `07/0A` on the same connection, so every
 //! connection re-sends the count.

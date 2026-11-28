@@ -1,4 +1,4 @@
-//! Named scenarios and their scripted deviations. Lane S3.
+//! Named scenarios and their scripted deviations.
 //!
 //! A scenario changes the watch's behaviour without changing any request/response shape, so the
 //! client code under test follows the same path whether the virtual watch is healthy or faulty.

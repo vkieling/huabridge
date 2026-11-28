@@ -1,4 +1,4 @@
-//! Lane S2b: the P2P dictionary responder against `fixtures/data/p2p.json`.
+//! The P2P dictionary responder against `fixtures/data/p2p.json`.
 //!
 //! The fixture's scripted peer (`P2PScript` in `DataFixtures.swift`) is replayed through the
 //! test-only port of `HuaweiP2PReader.read` in `s2b_common`, which proves the reader semantics

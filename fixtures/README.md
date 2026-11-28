@@ -1,6 +1,6 @@
 # Synthetic fixtures
 
-Byte-level test vectors. Every Rust lane loads the same committed files through the `test-fixtures`
+Byte-level test vectors. Every Rust crate loads the same committed files through the `test-fixtures`
 crate (`crates/test-fixtures`), so a port is checked against the behaviour of the code that was
 verified on the real Watch Fit 4.
 
@@ -11,7 +11,7 @@ documented test PINs (`123456`, `246810`). No watch data, real nonce, token or k
 ## Provenance (frozen)
 
 - The fixtures were exported from the Swift reference implementation, which was removed in commit
-  `e8412f6` (lane SR, "Retire the Swift CLI and keep only the Bluetooth helper").
+  `e8412f6` ("Retire the Swift CLI and keep only the Bluetooth helper").
 - `git show e8412f6^:macos/Tests/HuaweiFitCLITests/FixtureExport/<File>.swift` recovers the Swift
   exporter, and `git show e8412f6^:macos/Sources/...` any Swift source it used.
 - The fixtures are **not regenerated**. Nothing in the repository produces `fixtures/*` from Swift
@@ -20,7 +20,7 @@ documented test PINs (`123456`, `246810`). No watch data, real nonce, token or k
   (`fixtures/sim`), with any sample data redacted per `AGENTS.md`.
 
 Do not edit a fixture by hand. If Rust disagrees with a fixture, the Rust code is wrong unless the
-Swift and Java sources (recoverable from git history and `~/code/Gadgetbridge`) show the fixture
+Swift and Java sources (recoverable from git history and a Gadgetbridge checkout) show the fixture
 itself is wrong; report that instead of editing it.
 
 ## Format

@@ -1,6 +1,6 @@
 //! Music upload codec: `28/02`–`28/08` and the `25/09` metadata exchange.
 //!
-//! Spec: `~/code/Gadgetbridge/app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`
+//! Spec: `app/src/main/java/nodomain/freeyourgadget/gadgetbridge/` in a Gadgetbridge checkout,
 //! `service/devices/huawei/requests/{SendFileUploadInfo,SendFileUploadHash,SendFileUploadAck,`
 //! `SendFileUploadChunk,SendFileUploadComplete,SendUploadMusicFileInfoResponse}.java`,
 //! `service/devices/huawei/{HuaweiSupportProvider,AsynchronousResponse}.java` and

@@ -36,7 +36,8 @@ timing summary; use end-to-end wall clock only.
 ### Preflight and build
 
 ```sh
-export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+# If rustup is not on PATH (e.g. Homebrew's rustup):
+# export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 git rev-parse --short HEAD
 git merge-base --is-ancestor 38f1f91 HEAD && echo "timing build: yes"
 scripts/check.sh
@@ -329,7 +330,8 @@ Notes:
 
 ### Cleanup handoff
 
-The coordinator owns cleanup. Decide with the user whether to delete the watch track; live
+The person running the check owns cleanup. Decide with the device owner whether to delete the
+watch track; live
 `music delete` is **NOT YET VERIFIED** and is another approved write. Delete the local row if the
 sample should not stay. Keep the consent flag unless asked. Do not unpair, reset, switch accounts
 or change Bluetooth permissions. If phone Bluetooth was disabled for timing, re-enable it and ask

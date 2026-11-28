@@ -17,7 +17,7 @@ pub enum ProtoError {
     /// CRC16 mismatch between the received and the calculated checksum.
     #[error("Huawei packet CRC mismatch (received 0x{expected:04x}, calculated 0x{actual:04x})")]
     Checksum { expected: u16, actual: u16 },
-    /// The function is declared for a later lane and intentionally empty today.
+    /// The function is declared for a later feature and intentionally empty today.
     #[error("not implemented yet: {0}")]
     Unimplemented(&'static str),
 }
