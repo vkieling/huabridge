@@ -48,7 +48,7 @@ pub const GENERATED_BY: &str = "huabridge-sim-helper export";
 pub struct ExportedFile {
     /// File name inside the output directory, for example `activity.json`.
     pub name: String,
-    /// Pretty-printed JSON content, newline-terminated.
+    /// Compact JSON content, newline-terminated.
     pub json: String,
     /// Number of cases in the file, including the dataset case.
     pub cases: usize,
@@ -245,7 +245,9 @@ fn file_for_area(config: &SimConfig, area: Area) -> Result<ExportedFile, ExportE
         "cases": cases,
     });
     let name = format!("{}{EXPORT_SUFFIX}", area.name());
-    let mut text = serde_json::to_string_pretty(&document).map_err(|source| ExportError::Json {
+    // Compact output keeps the committed clone small; `activity.json` alone is megabytes of hex.
+    // Loaders parse JSON structurally, and the drift test compares these exact bytes.
+    let mut text = serde_json::to_string(&document).map_err(|source| ExportError::Json {
         file: name.clone(),
         source,
     })?;

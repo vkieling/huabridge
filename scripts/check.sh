@@ -27,6 +27,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 step "cargo test --workspace"
 cargo test --workspace
 
+step "TypeScript bindings are up to date"
+cargo run --quiet -p huabridge-desktop --example export-bindings
+if ! git diff --exit-code -- apps/desktop/ui/src/bindings.ts; then
+    printf 'apps/desktop/ui/src/bindings.ts is stale; commit the regenerated file\n' >&2
+    exit 1
+fi
+
 if [ -f macos/Package.swift ]; then
     step "swift test (macos/, Bluetooth helper)"
     ( cd macos && swift test )
