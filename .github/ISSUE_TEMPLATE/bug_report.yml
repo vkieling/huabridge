@@ -1,0 +1,109 @@
+name: Bug report
+description: Report a defect in the CLI, desktop app, protocol code or Bluetooth helper.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste credentials, Bluetooth addresses, Huawei account IDs, health values,
+        `HUABRIDGE_TRACE` traces, PacketLogger captures, `.bin` files or `samples/` output.**
+        Use `AA:BB:CC:DD:EE:FF` and fake IDs in examples.
+
+        A bug report is not a security report. Suspected credential, account-ID or health-data
+        exposure belongs in a private advisory: see `SECURITY.md`.
+
+  - type: input
+    id: version
+    attributes:
+      label: HuaBridge version or commit
+      description: Output of `huabridge-fit --version` or the commit you built.
+      placeholder: "0.1.0 (commit abc1234)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Watch model
+      options:
+        - HUAWEI WATCH FIT 4
+        - Huawei Watch Fit 4 Pro
+        - Huawei Watch Fit 3
+        - Huawei Watch Fit 5
+        - Huawei Watch Fit 5 Pro
+        - Honor MagicWatch 2
+        - Other (name it below)
+        - No watch involved (simulator, UI or docs)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Support tier shown for that model
+      options:
+        - verified
+        - experimental
+        - unverified
+        - unknown
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: "macOS 15.2 / Ubuntu 24.04"
+    validations:
+      required: true
+
+  - type: textarea
+    id: report
+    attributes:
+      label: "`huabridge-fit diagnose --report` output"
+      description: |
+        Run `huabridge-fit diagnose --report` and paste the report. It is designed to be shared;
+        confirm yourself that no address, account ID or health value slipped in. If the problem
+        happens only with `--sim`, say so instead and include the scenario name.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command or screen, the observed result and the error message.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use the simulator (`--sim`) where possible. Do not include real identifiers.
+      placeholder: |
+        1. cargo run -p huabridge-fit -- fetch activity --sim default --json
+        2. ...
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I removed credentials, addresses, account IDs, health values, traces and samples from this report.
+          required: true
+        - label: I did not attach a PacketLogger capture, a `.bin` file or a `samples/` directory.
+          required: true
+        - label: This is not a security vulnerability (those go through private reporting in `SECURITY.md`).
+          required: true

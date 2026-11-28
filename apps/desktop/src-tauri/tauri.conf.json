@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright (C) 2026 Vitor Kieling",
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",

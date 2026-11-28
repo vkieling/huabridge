@@ -1,0 +1,15 @@
+# Default owner for everything in the repository.
+* @vkielin
+
+# Security-sensitive paths: credentials, account handling, authentication and the Bluetooth helper.
+/crates/huabridge-proto/src/auth/        @vkielin
+/crates/huabridge-proto/src/crypto/      @vkielin
+/crates/huabridge-proto/src/policy.rs    @vkielin
+/crates/huabridge-session/src/credentials.rs @vkielin
+/crates/huabridge-store/src/             @vkielin
+/apps/desktop/src-tauri/src/pair.rs      @vkielin
+/macos/Sources/                          @vkielin
+/SECURITY.md                             @vkielin
+/NOTICE.md                               @vkielin
+/THIRD_PARTY_NOTICES.md                  @vkielin
+/LICENSES/                               @vkielin
