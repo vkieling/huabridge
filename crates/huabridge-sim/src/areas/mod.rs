@@ -1,5 +1,5 @@
-//! Simulator area responders. Lane S2a (capabilities, device, activity, sleep, workouts) and
-//! lane S2b (files, P2P, other).
+//! Simulator area responders: capabilities, device, activity, sleep and workouts, plus files,
+//! P2P and the remaining areas.
 //!
 //! Every responder is an independent implementation of the watch side: payloads are encoded from
 //! the layouts in `docs/data/`, never with `huabridge_proto::codec`. The only shared primitives are

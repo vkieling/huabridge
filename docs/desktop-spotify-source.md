@@ -426,13 +426,13 @@ Demo mode (`HUABRIDGE_DESKTOP_DEMO=1`, or `?mock=...` in the browser) never star
   lines and records its argument vector. It is a test fixture; it is never shipped or invoked by the
   app.
 
-## Lane ownership
+## Code map
 
-| Lane | Files | Work |
-|---|---|---|
-| **B** | `providers/spotify/{mod,types,url,tools,spotdl,demo}.rs`; commands in `src-tauri/src/lib.rs`; `error.rs` variants; `providers/store.rs` Spotify notice file; library `source` variant; `data/{types,source,tauri,mock,keys}.ts`; `screens/music/{SpotifySource.tsx,spotify/**}`, `sources.tsx`, `tab-state.ts`; this doc; bindings | contract, resolver, download hand-off, UI, tests |
+| Files | Work |
+|---|---|
+| `providers/spotify/{mod,types,url,tools,spotdl,demo}.rs`; commands in `src-tauri/src/lib.rs`; `error.rs` variants; `providers/store.rs` Spotify notice file; library `source` variant; `data/{types,source,tauri,mock,keys}.ts`; `screens/music/{SpotifySource.tsx,spotify/**}`, `sources.tsx`, `tab-state.ts`; bindings | contract, resolver, download hand-off, UI, tests |
 
-Shared, coordinator-owned: `lib.rs` command bodies, `types.rs` and every command signature. The
+The command bodies in `lib.rs`, `types.rs` and every command signature are shared surface. The
 YouTube runner gained only two additive entry points (`probe_video`,
 `download_track_with_metadata`) and a `TrackMetadata` type; `download_track` is unchanged.
 `YoutubeSourceKind` gained the `Spotify` library-origin variant.

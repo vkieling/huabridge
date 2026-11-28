@@ -1,13 +1,13 @@
-//! Fixture export from the simulator. Lane S3.
+//! Fixture export from the simulator.
 //!
-//! `huabridge-sim-helper export --out <dir>` writes one Phase 0b-style suite per area
+//! `huabridge-sim-helper export --out <dir>` writes one fixture suite per area
 //! (`fixtures/sim/<area>.json`). Each suite carries the dataset ground truth as its first case and
 //! then, for every documented request of that area, the **decrypted** request payload and the
 //! decrypted response payloads the virtual watch produced.
 //!
 //! The traffic runs through the same [`SimWatch`] the CLI and the helper use, including the
-//! transaction envelope, so lane K can replay a request and compare the plaintext reply against
-//! the client parser without a watch. The handshake itself is not exported: the S1 fixtures under
+//! transaction envelope, so a test can replay a request and compare the plaintext reply against
+//! the client parser without a watch. The handshake itself is not exported: the auth fixtures under
 //! `fixtures/auth/` already record it byte for byte.
 //!
 //! Output is deterministic for a fixed seed and clock: the watch's randomness comes from

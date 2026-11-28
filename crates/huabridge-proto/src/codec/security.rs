@@ -1,4 +1,4 @@
-//! Security negotiation and encrypted-envelope codecs. Lane A.
+//! Security negotiation and encrypted-envelope codecs.
 //!
 //! Port of `HuaweiSecurityNegotiation` and `HuaweiAuthenticationPathSelector`
 //! (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`) and of the DeviceStatus part of

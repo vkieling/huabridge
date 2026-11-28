@@ -4,7 +4,8 @@ This repository holds one implementation of the Huawei watch protocol with sever
 a Rust workspace (`crates/`, `apps/`), the macOS Bluetooth Classic helper (`macos/`) and the
 shared documentation and fixtures. The watch is reached over Bluetooth Classic RFCOMM (Bluetooth
 Low Energy later); nothing in this document requires a watch to build or test. The original Swift
-CLI was removed in commit `e8412f6`; `docs/porting-map.md` keeps its map as history.
+CLI was removed in commit `e8412f6`; [`history/porting-map.md`](history/porting-map.md) keeps its
+map as history.
 
 ## Layout
 
@@ -28,7 +29,7 @@ apps/
   desktop/ui/              React + TypeScript + Vite + Tailwind
 macos/                     macOS Bluetooth helper: HuaweiWatchMacBT (IOBluetooth transport) and
                            HuaweiBTHelper (NDJSON process)
-fixtures/                  synthetic test vectors (Phase 0b)
+fixtures/                  synthetic test vectors
 docs/                      protocol and data documentation
 scripts/check.sh           every offline gate in one command
 ```
@@ -89,8 +90,8 @@ Why the split:
 
 ## Protocol contracts
 
-These types and signatures are owned by the coordinator. Lanes implement behaviour behind them
-and ask for changes instead of editing them.
+These types and signatures are shared contracts: behaviour is implemented behind them, and a
+change to one is a deliberate cross-crate change rather than an implementation detail.
 
 ### Messages, frames, TLV and CRC (`huabridge-proto`)
 
@@ -308,8 +309,8 @@ and a packet is sealed whenever `ParamsProvider.areTransactionsCrypted()` is set
 packets listed as `isEncrypted = false` bypass it. That is a per-**packet** decision, not a
 per-model one: `01/07` and `01/08` are ordinary encrypted requests, and the `isEncrypted = false`
 at `DeviceConfig.java:472`/`:717` belongs to their `Response` classes, not to their requests.
-`transactions_encrypted` (the coordinator's `isTransactionCrypted()`) only switches the whole layer
-off for a model such as the MagicWatch 2.
+`transactions_encrypted` (Gadgetbridge's per-model coordinator `isTransactionCrypted()`) only
+switches the whole layer off for a model such as the MagicWatch 2.
 
 The session follows the same split. Pre-auth handshake packets are written on the framing
 `Channel`, which has no envelope; everything after authentication goes through `EncryptedChannel`
@@ -509,45 +510,14 @@ pub struct SimContext {
 pub enum SimModel { WatchFit4, Fit3, Fit4Pro, Fit5, Fit5Pro, MagicWatch2 }
 pub enum Scenario { Default, FirstBind, ResumeBind, BadProof, PhoneBusy, DropMidFile,
                     SlowLink, UnknownModel }
-pub struct SimDataset;   // filled by S2a
+pub struct SimDataset;   // synthetic ground truth
 ```
 
 `Responder::handle` returns `None` when the request is not its own. `SessionKey` is a redacted,
 zeroing newtype. The simulator is independent of the client's auth and codec modules.
 
-## Lane ownership
-
-Phases and lanes run in the waves listed in the plan. After Phase 0a merges, the files below
-belong to the named lane; shared files are owned by the coordinator.
-
-| Lane | Owns |
-|---|---|
-| HuaBridge rename | `crates/huabridge-config/**`, the environment names and the one-time config/data migration |
-| Phase 0a | the move to `macos/`, root `Cargo.toml`, `rust-toolchain.toml`, `clippy.toml`, every crate skeleton and `lib.rs`/`mod.rs`, contract types, `crc.rs`, `tlv.rs`, `frame.rs`, `message.rs`, `policy.rs`, `trace.rs`, `docs/architecture.md`, `docs/porting-map.md`, `docs/helper-protocol.md`, `scripts/check.sh`, CI, desktop and UI skeletons |
-| Phase 0b | `fixtures/**`, `crates/test-fixtures/src/lib.rs` |
-| A | `crates/huabridge-proto/src/codec/{encoding,link,security,capabilities,device,account}.rs` |
-| B1 | `crates/huabridge-proto/src/crypto/**` |
-| B2 | `crates/huabridge-proto/src/auth/**` |
-| C1 | `crates/huabridge-proto/src/codec/{activity,sleep}.rs`, `src/parsers/{sequence,stress}.rs` |
-| C2 | `crates/huabridge-proto/src/codec/workout.rs`, `src/parsers/{gps,pdr,ecg}.rs` |
-| C3 | `crates/huabridge-proto/src/codec/{file_transfer,p2p}.rs` |
-| C4 | `crates/huabridge-proto/src/codec/{alarms,watchface,apps,music,contacts}.rs` |
-| D | `crates/huabridge-devices/src/registry.rs` |
-| E | `macos/Sources/HuaweiBTHelper/**` |
-| F | `crates/huabridge-transport/src/{memory,mock,swift_helper}` |
-| G | `crates/huabridge-store/src/{schema,records,credential_file,export}.rs` |
-| H | `apps/desktop/ui/**` (shell) |
-| S1 | `crates/huabridge-sim/src/auth/**` |
-| S2a | `crates/huabridge-sim/src/dataset.rs`, `src/areas/{capabilities,device,activity,sleep,workouts}.rs` |
-| S2b | `crates/huabridge-sim/src/areas/{files,p2p,other}.rs`, `src/generate/**` |
-| S3 | `crates/huabridge-sim/src/{scenario,engine,transport,export}.rs`, `src/bin/huabridge-sim-helper.rs` |
-| R | `crates/huabridge-sim/src/replay.rs` |
-| K | Swift/sim conformance fixes reported as contract requests |
-| Session-1 | `crates/huabridge-session/src/{account,channel,connect,capabilities}.rs` |
-| Session-2 | `crates/huabridge-session/src/{fetch,areas/mod}.rs`, `crates/huabridge-proto` reader fixes via request |
-| P | `apps/cli/src/main.rs` |
-| W | `apps/desktop/src-tauri/**`, `apps/desktop/ui/**` (wiring) |
-| Live | `docs/live/**`, coordinator-run on the real watch |
+The historical phase and lane ownership table is in
+[`history/lane-ownership.md`](history/lane-ownership.md).
 
 ## Tests
 

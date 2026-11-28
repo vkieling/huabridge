@@ -25,8 +25,7 @@ pub mod transport;
 
 /// Scripted deviation the simulator can play.
 ///
-/// The named scenarios come from the plan's simulator lanes: each one changes the peer's
-/// behaviour without changing the request/response shapes.
+/// Each scenario changes the peer's behaviour without changing the request/response shapes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scenario {
     /// A healthy, already-bound Fit 4.
@@ -50,7 +49,7 @@ pub enum Scenario {
     UnknownModel,
 }
 
-/// Synthetic dataset (lane S2a, `dataset.rs`).
+/// Synthetic dataset (`dataset.rs`).
 pub use dataset::SimDataset;
 /// Watch model the simulator plays.
 pub use model::SimModel;
@@ -157,7 +156,7 @@ pub enum SimError {
     /// A client proof did not verify.
     #[error("invalid client proof")]
     InvalidProof,
-    /// The responder is declared for a later lane and is intentionally empty.
+    /// The responder is declared for a later area and is intentionally empty.
     #[error("not implemented yet: {0}")]
     Unimplemented(&'static str),
 }

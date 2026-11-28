@@ -1,4 +1,4 @@
-//! Lane S2a: device responder against `fixtures/codec/device-info.json`.
+//! Device responder against `fixtures/codec/device-info.json`.
 //!
 //! The device fixture is a set of canned responses for `HuaweiDeviceReader`, so this suite first
 //! decodes those with a test-only decoder written from `docs/data/device.md` and checks the

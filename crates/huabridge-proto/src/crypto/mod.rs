@@ -1,4 +1,4 @@
-//! Cryptography used by authentication and the transaction envelope. Lane B1.
+//! Cryptography used by authentication and the transaction envelope.
 
 pub mod digest;
 pub mod envelope;

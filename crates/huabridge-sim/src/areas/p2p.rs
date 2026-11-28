@@ -1,4 +1,4 @@
-//! P2P data-dictionary responder. Lane S2b.
+//! P2P data-dictionary responder.
 //!
 //! Port of `HuaweiP2PReader` (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`); spec:
 //! `service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`,

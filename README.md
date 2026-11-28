@@ -2,201 +2,223 @@
 
 HuaBridge — an unofficial desktop and CLI companion for Huawei watches.
 
-Cross-platform desktop and command-line access to Huawei watches. The protocol is implemented
-in Rust (`crates/`, `apps/`); `macos/` holds the macOS Bluetooth Classic helper. The Watch Fit 4
-is the only verified model. The Watch Fit 3, Fit 4 Pro, Fit 5 and Fit 5 Pro are **experimental**:
-Gadgetbridge ships their coordinators as experimental and they differ from the Fit 4 only in
-presentation, so they borrow its observed behaviour and ask for an explicit acknowledgement
-before any watch write. The original Swift CLI was removed once Rust reached parity; its sources
-are recoverable from git history (`git show e8412f6^:macos/...`).
+> HuaBridge is an unofficial project. It is not affiliated with, endorsed by, sponsored by or
+> supported by Huawei, Honor, Google/YouTube, Spotify, Apple, Pocket Casts, Freeyourgadget or the
+> Gadgetbridge project. Product names and trademarks belong to their respective owners and are used
+> only to identify the devices and services involved.
 
-## Layout
+HuaBridge reads activity, sleep, workouts, alarms, watch faces and music metadata from a Huawei or
+Honor watch over Bluetooth, stores the results locally, and can send a few explicit writes back
+(music upload/delete and watch-face activation/deletion). The protocol is implemented in Rust in
+this workspace; the macOS Bluetooth Classic helper lives in `macos/`. The Watch Fit 4 is the first
+and only model verified on real hardware; a few related Fit models are experimental, and the rest
+of the registry is read-only and untested.
 
-| Path | Contents |
+The protocol knowledge comes from [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge),
+plus the Fit 4 behaviour recorded in [`docs/fit4-connection-flow.md`](docs/fit4-connection-flow.md)
+and [`docs/data/fit4-observed.md`](docs/data/fit4-observed.md). See [`NOTICE.md`](NOTICE.md) for the
+upstream attribution.
+
+## Platform support
+
+| Platform | What works |
 |---|---|
-| `crates/huabridge-config` | environment-name compatibility and the one-time config/data migration |
-| `crates/huabridge-proto` | sans-IO protocol: CRC, TLV, frames, command policy, trace, crypto, auth, codecs, parsers |
-| `crates/huabridge-devices` | model registry (transport, auth hint, quirks) |
-| `crates/huabridge-transport` | `Transport`/`Discovery` traits, memory/mock links, macOS Swift-helper client |
-| `crates/huabridge-session` | async connect → auth → capabilities → readers, credential lifecycle |
-| `crates/huabridge-store` | SQLite store, Swift-compatible credential file, JSON export |
-| `crates/huabridge-sim` | virtual Fit 4 for offline development |
-| `crates/test-fixtures` | loader for `fixtures/*.json` |
-| `apps/cli` | `huabridge-fit` |
-| `apps/desktop` | Tauri 2 shell and React UI |
-| `macos/` | macOS Bluetooth helper: `HuaweiWatchMacBT` byte transport and the `HuaweiBTHelper` NDJSON process |
-| `docs/` | protocol, data, architecture and porting documentation |
+| **macOS 13 or later** | Desktop app and CLI, including live watch access through the macOS Bluetooth Classic helper. Apple Silicon and Intel. |
+| **Linux** | The Rust workspace and `huabridge-fit` build and run against the simulator (`--sim`). Live Bluetooth is not implemented yet; `crates/huabridge-transport/src/bluer.rs` is a placeholder. |
+| **Windows** | The Rust workspace and `huabridge-fit` are expected to build and run against the simulator. There is no Bluetooth transport and this platform is not in CI. |
 
-`docs/architecture.md` has the crate graph, the contract types and the lane ownership table.
-`docs/porting-map.md` maps every Swift file to its Rust module and Gadgetbridge source.
+The desktop app is macOS-only today. The simulator is a full virtual watch, so the CLI and the
+desktop demo mode work without Bluetooth on every supported build host.
 
-## Build and test
+## Supported watches
 
-Rust comes from Homebrew's rustup, which is not on the default PATH:
+Support comes from the registry in `crates/huabridge-devices`. Writes are gated by tier: the
+verified model writes normally, experimental models need an explicit acknowledgement, and every
+other row is refused for writes while pairing and reads remain available.
 
-```sh
-export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-cargo test --workspace
-cargo build -p huabridge-desktop
-```
+| Tier | Models | What it means |
+|---|---|---|
+| **Verified** | HUAWEI WATCH FIT 4 (`watch-fit-4`) | Real-watch traces cover the transport, authentication, capability gates and quirks. Writes allowed. |
+| **Experimental** | Huawei Watch Fit 3, Watch Fit 4 Pro, Watch Fit 5, Watch Fit 5 Pro | Gadgetbridge ships these as experimental and their coordinators differ from the Fit 4 only in presentation, so they inherit its behaviour. No trace of their own. Writes need `--experimental-ok` (CLI) or the one-time warning in the desktop app. |
+| **Unverified** | Everything else in the registry, including the Honor MagicWatch 2 and the GT/Band families | No source states the model's protocol behaviour. Pairing and read-only reads stay available; every write is refused. |
 
-`scripts/check.sh` runs every offline gate: `cargo fmt --check`, clippy with `-D warnings`, all
-Rust tests, `swift test` in `macos/`, and the UI install/build/lint. It never connects to a watch.
+The registry also resolves a watch by its advertised Bluetooth name and shows the connected model in
+the desktop shell. Details, model ids and the promotion runbook are in
+[`docs/devices/README.md`](docs/devices/README.md) and
+[`docs/devices/verification.md`](docs/devices/verification.md).
 
-## Migrating from the pre-HuaBridge name
+## Safety
 
-The project used to be called `HuaweiFitCLI`; the rename is automatic and non-destructive.
+HuaBridge talks to a real, personal device that is also paired with a phone and Huawei Health.
 
-- `~/.config/huawei-fit` is **copied** to `~/.config/huabridge` the first time a front end reads
-  its configuration (`credentials.json`, `account.json`, `startup.json`, `providers/*`).
-- The desktop data tree (`~/Library/Application Support/huawei-fit` on macOS,
-  `~/.local/share/huawei-fit` on Linux: `store.sqlite3`, raw files, cache, downloads and the music
-  library) is copied to `huabridge` the first time the store opens.
-- The old directories stay in place; nothing is moved or deleted, so an older build still works.
-  A new directory is never overwritten. Delete the old tree yourself once you no longer need it.
-- The `HUABRIDGE_*` environment variables replace the old `HUAWEI_*` / `HUAWEI_FIT_*` names. The
-  new name wins when both are set; the old name still works and logs one deprecation line.
+- Sync the watch with Huawei Health first and confirm recent records are visible there. Back up
+  anything you care about.
+- **Accept** the on-watch pairing confirmation when it appears. **Decline** any reset, restore or
+  phone-transfer prompt.
+- If the watch asks for a transfer or reset, or the RFCOMM link is rejected, stop. Never "fix" a
+  failed attempt by resetting or unpairing the watch.
+- Only one live attempt per change: read the trace, fix the code offline, then try again. Automatic
+  retries are out of scope.
+- Reads (`diagnose`, `services`, `probe`, `fetch`) never change the watch's trust state. Writes
+  (`pair`, `music upload`, `music delete`, `watchfaces activate`, `watchfaces delete`) are explicit
+  user commands and are gated by the support tier.
+- Re-enable phone Bluetooth after a live run and confirm Huawei Health still reconnects.
 
-The Swift Bluetooth helper builds and tests on its own:
+The full contributor rules, including the live-watch and privacy rules, are in
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-```sh
-cd macos
-swift test
-```
+## Install and build from source
 
-## Bluetooth helper
+Requirements:
 
-`macos/` contains only the macOS Bluetooth Classic helper: `HuaweiWatchMacBT` (IOBluetooth device
-lookup, scan, SDP and RFCOMM byte transport) and the `HuaweiBTHelper` NDJSON process that the Rust
-CLI spawns. It contains no Huawei protocol code. `macos/scripts/build-helper.sh` builds and prints
-the release binary; `scripts/build-cli-app.sh` bundles it next to the Rust CLI.
+- **Rust** through [rustup](https://rustup.rs), using the stable toolchain pinned by
+  `rust-toolchain.toml`. If rustup is not on your PATH (e.g. Homebrew's rustup at
+  `/opt/homebrew/opt/rustup/bin`), add that directory to `PATH`.
+- **Node.js 22** (see `.nvmrc`) and npm, for the desktop UI.
+- **Xcode / Swift** on macOS, for the Bluetooth helper and the desktop bundle.
+- **ShellCheck** and **actionlint** only if you run the full gate.
 
-## Safety notes
-
-- Sync the watch with Huawei Health first and verify recent records are present there.
-- Do not unpair the watch or choose a phone-transfer/factory-reset option for this PoC.
-- `probe` opens an RFCOMM channel and transmits one link-parameters query. It never calls a
-  pairing API, but macOS or the watch may still present a system Bluetooth pairing prompt as a
-  side effect of the connection attempt. Cancel unexpected pairing, account-transfer, or reset
-  prompts.
-- If RFCOMM is rejected or the watch requests a transfer/reset, stop; do not retry by resetting
-  the watch.
-- The `services` command performs SDP discovery, which itself opens a baseband connection, but
-  does not open the Huawei RFCOMM data channel or send application protocol bytes.
-- `--capture` writes raw response bytes to a new file only; it refuses to overwrite. Treat the
-  capture as private protocol data.
-- The Huawei user ID is read from `HUABRIDGE_USER_ID`: the environment first, otherwise the nearest
-  `.env` from the current directory upward, and finally the desktop app's
-  `~/.config/huabridge/account.json`. The desktop app prefers that file, then the environment,
-  then `.env`, so a Finder launch works and App settings wins. `.env` is git-ignored;
-  `account status` shows only a masked ID.
-- `pair` changes the watch's trust state. It requires `--confirm-same-account-pair`, retries once
-  only when the watch has rejected the stored credential (after backing the old record up to a
-  `0600` sibling), and stores the watch credential in a `0600` file only after the watch's HiChain
-  proofs verify. Accept an on-watch pairing confirmation; decline any reset or restore prompt.
-- Re-enable phone Bluetooth after testing and verify Huawei Health reconnects.
-
-## Commands
-
-`apps/cli` is the Rust `huabridge-fit`, with the retired Swift CLI's commands, options, output shapes
-and safety prompts plus an offline `--sim` switch. Build the macOS app wrapper (Rust CLI + Swift
-Bluetooth helper, ad-hoc signed, with the Bluetooth usage description) with:
+Build the macOS CLI wrapper (Rust CLI plus the Swift helper, ad-hoc signed, with the Bluetooth usage
+description macOS requires):
 
 ```sh
 scripts/build-cli-app.sh
 target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
 ```
 
-The same binary runs straight from Cargo. The read commands never write to the watch; `pair`,
-`music upload`, `music delete` and `watchfaces activate|delete` are the writes and each is an
-explicit user command (`watchfaces delete` additionally requires `--confirm`). Live commands must
-run from the app wrapper because the bundle carries the Bluetooth usage description macOS requires:
+Build the desktop app:
 
 ```sh
-cargo run -p huabridge-fit -- doctor
+scripts/relaunch-desktop.sh --build-only
+```
+
+The desktop app is also available through Cargo and the UI's own scripts:
+
+```sh
+cargo build -p huabridge-desktop
+(cd apps/desktop/ui && npm ci && npm run build && npm run lint && npm test)
+```
+
+`scripts/check.sh` runs every offline gate: formatting, clippy with `-D warnings`, all Rust tests,
+`swift test` in `macos/`, and the UI install/build/lint/test. It never connects to a watch.
+
+Try the whole CLI without a watch:
+
+```sh
+cargo run -p huabridge-fit -- fetch all --sim default --json
+cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
+```
+
+## Desktop app
+
+The Tauri 2 shell and React UI read a local SQLite store through the same session code as the CLI.
+Screens:
+
+| Screen | What it shows |
+|---|---|
+| Today | Daily totals, the seven-day chart and the day's sleep/workouts; `#/?date=YYYY-MM-DD` opens a past day. |
+| Trends | Week, month and year views per metric. |
+| Sleep | Sleep periods and nights, including the TruSleep document when present. |
+| Workouts | Workout summaries, detail, samples, splits and the optional route map. |
+| Device | Connection state, battery, firmware and the live-watch controls. |
+| Watchfaces | Installed faces, with activate and delete. |
+| Watch settings / App settings | Watch preferences and the app's own settings, including demo mode, maps, the Huawei account and startup behaviour. |
+| Diagnostics | The redacted verification report and the helper state. |
+| Connect | The pairing/account gate and the preflight confirmation. |
+
+The music screen has tabs for the watch's stored tracks, local files, Pocket Casts, YouTube & Music,
+Spotify, Apple Music and the transfer queue. Music sources are opt-in and use tools you install:
+
+- **YouTube & Music** needs `yt-dlp` and `ffmpeg`;
+- **Spotify** needs `spotdl` (which uses `yt-dlp` and `ffmpeg` for the download);
+- **Apple Music** reads a public page and matches tracks on YouTube with `yt-dlp`/`ffmpeg`;
+- **Pocket Casts** uses the user's account against its community-documented web API.
+
+HuaBridge never bundles, downloads or auto-installs these tools; it runs your copies and reports a
+missing or unusable tool in the panel.
+
+### What goes over the network
+
+Health data never leaves the machine. The watch is reached over local Bluetooth only. The desktop
+app's outbound requests are limited to the features you opt into:
+
+- the public provider link, playlist metadata, search terms and media IDs you ask it to resolve are
+  sent to YouTube/YouTube Music, Spotify, Apple Music or Pocket Casts respectively, and a download
+  fetches the media from the provider or publisher it names;
+- optional workout-map tiles go to the configured tile server (OpenStreetMap by default) only after
+  you turn tiles on, and only for the visible map area and zoom level — the GPS track itself is
+  never uploaded;
+- nothing else. There is no telemetry, account sync or background service.
+
+Music downloads land in the app's own data directory. Provider requests can see your IP address and
+what you asked for; the provider's own privacy terms apply.
+
+### Credentials and local data
+
+The Huawei account ID, watch credentials and the remembered watch live in `~/.config/huabridge/`:
+`credentials.json`, `account.json` and `startup.json` are mode 0600 in a 0700 directory. The desktop
+data tree (SQLite store, raw files, downloads and the music library) lives under the platform data
+directory. Nothing is uploaded.
+
+### Connect at launch
+
+The app remembers the last live watch that completed a pairing or an authenticated read. At launch
+it can make **one** authenticated check (`Intent::Fetch(Device)`) of that watch: it submits the
+account, discovers capabilities and closes the link. It never pairs, reads an area or keeps a
+socket. Connect at launch is **opt-in for newly remembered watches**; turn it on in App settings if
+you want the check. A manual recovery button can always run one check, and a failed check leaves the
+saved pairing, the last sync and every cached screen in place. See
+[`docs/desktop-startup-reconnect.md`](docs/desktop-startup-reconnect.md).
+
+### Music sources and provider terms
+
+The music features are opt-in, use tools you supply, and are not a download service. Depending on
+where you live and on the provider's terms, downloading or converting a stream may be prohibited or
+may require a subscription; check the provider's terms and your local law before using those tabs.
+HuaBridge bundles no audio, bypasses no DRM and does not support subscription-protected playback:
+Apple Music subscription audio is out of scope, and YouTube/Spotify downloads only work when the
+public source is already accessible to your tools. The providers' own terms also apply to the
+metadata the desktop sends.
+
+## Command line
+
+`apps/cli` builds the `huabridge-fit` binary. Live commands must run from the app wrapper because
+the bundle carries the Bluetooth usage description macOS requires:
+
+```sh
+target/HuaBridge.app/Contents/MacOS/huabridge-fit doctor
+```
+
+The same binary runs from Cargo for simulator work:
+
+```sh
 cargo run -p huabridge-fit -- account status
 cargo run -p huabridge-fit -- devices
 cargo run -p huabridge-fit -- scan --timeout 15
 cargo run -p huabridge-fit -- services --device AA:BB:CC:DD:EE:FF
 cargo run -p huabridge-fit -- probe --device AA:BB:CC:DD:EE:FF --timeout 12
 cargo run -p huabridge-fit -- diagnose --device AA:BB:CC:DD:EE:FF
-cargo run -p huabridge-fit -- pair --device AA:BB:CC:DD:EE:FF --timeout 35 --confirm-same-account-pair
+cargo run -p huabridge-fit -- pair --device AA:BB:CC:DD:EE:FF --confirm-same-account-pair
 cargo run -p huabridge-fit -- fetch capabilities --device AA:BB:CC:DD:EE:FF --json
 cargo run -p huabridge-fit -- fetch activity --device AA:BB:CC:DD:EE:FF --since 7d
 cargo run -p huabridge-fit -- fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
-cargo run -p huabridge-fit -- watchfaces activate <file-name-or-display-name> --device AA:BB:CC:DD:EE:FF
-cargo run -p huabridge-fit -- watchfaces delete <file-name-or-display-name> --confirm --device AA:BB:CC:DD:EE:FF
 ```
 
-`--sim <scenario>` replaces the watch with the in-process simulator (`docs/sim.md`), so the whole
-CLI can be exercised without Bluetooth:
+`pair` and the writes are explicit changes. `music upload <file> --confirm-upload` sends one audio
+file; `music delete --track-id <id> --yes` removes one; `watchfaces activate|delete <name>` changes
+the active face (`delete` also needs `--confirm`). On an experimental model each write needs
+`--experimental-ok`. The read commands never write to the watch.
 
-```sh
-cargo run -p huabridge-fit -- pair --sim first-bind --confirm-same-account-pair
-cargo run -p huabridge-fit -- fetch all --sim default --json
-cargo run -p huabridge-fit -- fetch files --sim default --sim-files samples/<run>
-```
+`--sim <scenario>` replaces the watch with the in-process simulator, so the whole CLI works without
+Bluetooth. Scenarios are `default`, `first-bind`, `resume-bind`, `forgotten-step1`, `bad-proof`,
+`phone-busy`, `drop-mid-file`, `slow-link` and `unknown-model`; `--sim-model` plays `watch-fit-4`
+(the default), `fit3`, `fit4pro`, `fit5`, `fit5pro` or `magicwatch2`. See
+[`docs/sim.md`](docs/sim.md).
 
-Scenarios: `default`, `first-bind`, `resume-bind`, `forgotten-step1`, `bad-proof`, `phone-busy`,
-`drop-mid-file`, `slow-link`, `unknown-model`. `--sim-model magicwatch2` plays the plaintext Honor
-MagicWatch 2; `--sim-model fit3`, `fit4pro`, `fit5` or `fit5pro` plays an experimental Fit family
-variant that reuses the Fit 4 protocol under that model's identity. The default is the Watch Fit 4.
-`--sim-files` replays one run's `raw/` files. Every
-simulated connection starts a fresh virtual watch, so `pair --sim first-bind` exercises the bind path
-but the token it issues belongs to that instance; to exercise `fetch --sim` across runs point
-`HUABRIDGE_CREDENTIALS_FILE` at a credential file (the integration tests seed one with the
-simulator's documented `authToken`).
-
-`credentials status` prints the credential-file path and slot names. The file store is the only
-credential source; the Swift-only Keychain import (`credentials migrate`) was removed with the
-Swift CLI.
-
-Set `HUABRIDGE_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names
-only). `fetch` authenticates with the stored credential, never binds, and submits the account
-(`1a/05`) on every connection as Gadgetbridge does; each area gets its own connection and a short
-pause. Its exit status is non-zero when
-every requested area failed; when only some failed it exits 0 and prints `N of M areas failed` on
-stderr, so a script can still tell a full failure from a partial one.
-
-`music upload <file> --confirm-upload` is the one writing command: it sends one audio file to the
-watch's music storage (`28/02`–`28/08` plus `25/09`; [`docs/data/music-upload.md`](docs/data/music-upload.md)).
-It reads the `25/04` capabilities first and refuses a file the watch would not accept, then prints
-each step with the bytes sent and the KB/s rate. Without `--confirm-upload` it refuses; with
-`--sim` the file goes to the simulator instead of a watch:
-
-```sh
-cargo run -p huabridge-fit -- music upload track.mp3 --title "Track" --artist "Artist" \
-  --confirm-upload --device AA:BB:CC:DD:EE:FF
-```
-
-`watchfaces activate <name|filename>` and `watchfaces delete <name|filename> --confirm` read the
-installed list, apply the host rules (no factory delete, no delete of the active face, no
-activating the active face, no unknown name), send exactly one `27/03` and read the list again;
-nothing is retried. Installing a `.hwt` is not available. The wire layout, host rules and the
-live runbook are in [`docs/data/watchfaces.md`](docs/data/watchfaces.md).
-
-## Models and support
-
-`crates/huabridge-devices` resolves a watch by its advertised Bluetooth name. The Watch Fit 4
-(`watch-fit-4`) is `verified`: it has real-watch traces and every write is allowed. The four
-HarmonyOS Watch Fit models below are `experimental`: they use the Fit 4's quirks with
-`quirksSource = inherited from watch-fit-4`, keep the transaction envelope and negotiate auth at
-runtime, and do not copy the Fit 4's measured upload rate or connection budget.
-
-| Model | id | Support |
-|---|---|---|
-| HUAWEI WATCH FIT 4 | `watch-fit-4` | verified |
-| Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | experimental |
-| Huawei Watch Fit 3 | `huawei-watch-fit-3` | experimental |
-| Huawei Watch Fit 5 | `huawei-watch-fit-5` | experimental |
-| Huawei Watch Fit 5 Pro | `huawei-watch-fit-5-pro` | experimental |
-
-Every other registry row stays `unverified` and read-only. Watch writes (`music upload`,
-`music delete`, `watchfaces activate|delete`) on an experimental model need
-`--experimental-ok`; without it the CLI prints the warning and sends nothing. The desktop shows
-the same warning in its confirmation dialog. Details and the promotion runbook are in
-[`docs/devices/README.md`](docs/devices/README.md) and
-[`docs/devices/verification.md`](docs/devices/verification.md).
+Set `HUABRIDGE_TRACE=1` for a redacted wire trace on stderr (tags, lengths and JSON key names only).
+`fetch` authenticates with the stored credential, never binds, submits the account on every
+connection as Gadgetbridge does, and gives each area its own connection and a short pause. It exits
+non-zero when every requested area failed, and prints `N of M areas failed` when only some did.
 
 ## Reading data
 
@@ -216,26 +238,62 @@ the same warning in its confirmation dialog. Details and the promotion runbook a
 | `p2p` | skin temperature, HRV, emotion, sleep apnea (capability-gated) |
 | `all` | every area above |
 
-Each run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files).
-`samples/` is git-ignored: it contains personal health data and device identifiers. Use
-`--since`/`--until` (`YYYY-MM-DD`, ISO 8601 or `7d`), `--max-records`, `--no-workout-samples`
-and `--ecg-samples` to bound a fetch. The terminal summary shows counts only; `--json` prints
-full values.
+Each run writes `samples/<timestamp>/` (`meta.json`, one JSON per area, `raw/` files). `samples/` is
+git-ignored because it contains personal health data and device identifiers. Use
+`--since`/`--until` (`YYYY-MM-DD`, ISO 8601 or `7d`), `--max-records`, `--no-workout-samples` and
+`--ecg-samples` to bound a fetch. The terminal summary shows counts only; `--json` prints full
+values. The byte layouts and capability gates are in [`docs/data/`](docs/data/README.md).
 
-Full protocol notes are in [`docs/data/`](docs/data/README.md).
+## Migrating from the pre-HuaBridge name
 
-## What success means
+The project used to be called `HuaweiFitCLI`; the rename is automatic and non-destructive.
 
-A successful `pair` means the watch completed HiChain authentication with this Mac, encrypted
-capability discovery worked, and the account command was sent. The account reply is reported as
-`receivedButUnclassified` (Gadgetbridge does not interpret it either) or
-`sentNoReplyBeforeTimeout`. It does not establish health-data sync or that Huawei Health on the
-phone still reconnects.
+- `~/.config/huawei-fit` is **copied** to `~/.config/huabridge` the first time a front end reads
+  its configuration (`credentials.json`, `account.json`, `startup.json`, `providers/*`).
+- The desktop data tree (`~/Library/Application Support/huawei-fit` on macOS,
+  `~/.local/share/huawei-fit` on Linux: `store.sqlite3`, raw files, cache, downloads and the music
+  library) is copied to `huabridge` the first time the store opens.
+- The old directories stay in place; nothing is moved or deleted, so an older build still works.
+  A new directory is never overwritten. Delete the old tree yourself once you no longer need it.
+- The `HUABRIDGE_*` environment variables replace the old `HUAWEI_*` / `HUAWEI_FIT_*` names. The
+  new name wins when both are set; the old name still works and logs one deprecation line.
 
-## Protocol source and license
+## Project layout
 
-The protocol behavior is based on Gadgetbridge's Huawei device support, notably `HuaweiPacket`,
-`HuaweiTLV`, `HuaweiCrypto`, `DeviceConfig`, `GetLinkParamsRequest`, `GetAuthRequest`, and
-`SendExtendedAccountRequest`. Gadgetbridge is Copyright (C) its respective contributors and is
-licensed under AGPL-3.0-or-later. This project is provided under the same license; see `LICENSE`
-and `NOTICE.md`.
+| Path | Contents |
+|---|---|
+| `crates/huabridge-config` | environment-name compatibility and the one-time config/data migration |
+| `crates/huabridge-proto` | sans-IO protocol: CRC, TLV, frames, command policy, trace, crypto, auth, codecs, parsers |
+| `crates/huabridge-devices` | model registry (transport, auth hint, quirks) |
+| `crates/huabridge-transport` | `Transport`/`Discovery` traits, memory/mock links, macOS Swift-helper client |
+| `crates/huabridge-session` | async connect → auth → capabilities → readers, credential lifecycle |
+| `crates/huabridge-store` | SQLite store, credential file, JSON export |
+| `crates/huabridge-sim` | virtual watches for offline development |
+| `crates/test-fixtures` | loader for `fixtures/*.json` |
+| `apps/cli` | `huabridge-fit` |
+| `apps/desktop` | Tauri 2 shell and React UI |
+| `macos/` | macOS Bluetooth helper: `HuaweiWatchMacBT` byte transport and the `HuaweiBTHelper` NDJSON process |
+| `docs/` | protocol, data, device and desktop documentation |
+
+`docs/architecture.md` has the crate graph, the contract types and the code rules.
+
+## Documentation and community
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — the offline gate, host tools and the live-watch and privacy rules.
+- [`SECURITY.md`](SECURITY.md) — private vulnerability reporting and what never belongs in a report.
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — the community rules.
+- [`docs/README.md`](docs/README.md) — the full documentation index.
+- [`docs/history/README.md`](docs/history/README.md) — how the Rust port was organised and the
+  removed Swift CLI.
+
+The Swift CLI was removed in commit `e8412f6`; its sources stay in git history, and the port is
+described in [`docs/history/`](docs/history/README.md).
+
+## License
+
+HuaBridge is free software under the **GNU Affero General Public License, version 3 or later**
+(AGPL-3.0-or-later). See [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md). Third-party components
+and their licenses are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+This software is provided "as is", without warranty of any kind. It talks to a real watch and can
+change its state; use it at your own risk.

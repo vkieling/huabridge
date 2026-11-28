@@ -1,4 +1,4 @@
-//! Authentication-path selection and shared authentication types. Lane B2.
+//! Authentication-path selection and shared authentication types.
 //!
 //! Port of `HuaweiAuthenticationPathSelector`, `HuaweiAuthenticationPath` and
 //! `HuaweiStoredAuthenticationMode`
@@ -74,8 +74,8 @@ impl From<SecurityError> for PathError {
             SecurityError::UnsupportedNegotiatedType(value) => {
                 Self::UnsupportedNegotiatedType(value)
             }
-            // `select_authentication_path` has no other failure branch, but the enum is lane A's.
-            // Keep the conversion total without inventing a new Swift error.
+            // `select_authentication_path` has no other failure branch, but its error enum is
+            // shared. Keep the conversion total without inventing a new Swift error.
             _ => Self::UnsupportedNegotiatedType(-1),
         }
     }
@@ -98,8 +98,8 @@ impl From<AuthenticationPath> for AuthPath {
 /// `HuaweiBRSupport`/`HuaweiSupportProvider`. Support type `0x00` is always legacy; `0x01`–`0x04`
 /// need a negotiated type and route `0x0186a0`, `0x01 ^ 0x04` and `0x02 ^ 0x04` to classic HiChain.
 ///
-/// The rule itself lives in [`crate::codec::security::select_authentication_path`] (lane A); this
-/// wrapper gives the auth modules a lane-local path type and error.
+/// The rule itself lives in [`crate::codec::security::select_authentication_path`]; this wrapper
+/// gives the auth modules their own path type and error.
 ///
 /// # Errors
 ///

@@ -1,4 +1,4 @@
-//! Fixture and property tests for the app codec (`2A/03`, `2A/06`). Lane C4.
+//! Fixture and property tests for the app codec (`2A/03`, `2A/06`).
 
 use std::collections::BTreeMap;
 

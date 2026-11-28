@@ -1,4 +1,4 @@
-//! App parameters and installed apps (`2A/06`, `2A/03`). Lane C4.
+//! App parameters and installed apps (`2A/06`, `2A/03`).
 //!
 //! Read-only port of `HuaweiAppReader` (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`);
 //! spec: `devices/huawei/packets/App.java` (`AppInfoParams`, `AppNames`) and

@@ -1,4 +1,4 @@
-//! Fixture and property tests for the music codec (`25/04`, `25/05`, `25/06`). Lane C4.
+//! Fixture and property tests for the music codec (`25/04`, `25/05`, `25/06`).
 
 use std::collections::BTreeMap;
 
