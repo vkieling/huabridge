@@ -2513,6 +2513,8 @@ export type WorkoutSummary = {
 	durationSeconds: number,
 	/**  Distance in metres. */
 	distanceMeters: number,
+	/**  Elevation gain from tag `0b`, when the summary carried it. */
+	elevationGainMeters: number | null,
 	/**  Kilocalories. */
 	kcal: number,
 	/**  Average heart rate from the samples. */

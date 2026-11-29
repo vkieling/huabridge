@@ -544,6 +544,16 @@ function buildWorkouts(): BuiltWorkout[] {
             return { lat, lon, t: sample.t };
           })
       : [];
+    const altitudes = samples
+      .map((sample) => sample.altitudeMeters)
+      .filter((value): value is number => value !== null);
+    let gain = 0;
+    let loss = 0;
+    for (let altitudeIndex = 1; altitudeIndex < altitudes.length; altitudeIndex += 1) {
+      const delta = altitudes[altitudeIndex] - altitudes[altitudeIndex - 1];
+      if (delta > 0) gain += delta;
+      else loss -= delta;
+    }
     const summary: WorkoutSummary = {
       id,
       number: 1_840 - index,
@@ -552,6 +562,7 @@ function buildWorkouts(): BuiltWorkout[] {
       start,
       durationSeconds,
       distanceMeters,
+      elevationGainMeters: hasRoute && altitudes.length > 1 ? Math.round(gain) : null,
       kcal,
       avgHeartRate: avg,
       maxHeartRate: max,
@@ -565,16 +576,6 @@ function buildWorkouts(): BuiltWorkout[] {
       anaerobicTe: roundFor(between(0, 2.4), 1),
       hasRoute,
     };
-    const altitudes = samples
-      .map((sample) => sample.altitudeMeters)
-      .filter((value): value is number => value !== null);
-    let gain = 0;
-    let loss = 0;
-    for (let altitudeIndex = 1; altitudeIndex < altitudes.length; altitudeIndex += 1) {
-      const delta = altitudes[altitudeIndex] - altitudes[altitudeIndex - 1];
-      if (delta > 0) gain += delta;
-      else loss -= delta;
-    }
     const detail: WorkoutDetail = {
       ...summary,
       splits,
@@ -860,6 +861,7 @@ function workoutFallback(date: IsoDate): WorkoutSummary {
     start: isoAt(date, 8),
     durationSeconds: 0,
     distanceMeters: 0,
+    elevationGainMeters: null,
     kcal: 0,
     avgHeartRate: null,
     maxHeartRate: null,

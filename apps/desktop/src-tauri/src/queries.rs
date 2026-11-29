@@ -1030,6 +1030,7 @@ fn summary_from(
         start: time::local_iso(start),
         duration_seconds: duration,
         distance_meters: distance,
+        elevation_gain_meters: summary.elevation_gain_meters,
         kcal: summary.calories.unwrap_or_default(),
         avg_heart_rate: average_heart_rate(samples),
         max_heart_rate: summary.max_heart_rate,
@@ -1271,6 +1272,7 @@ fn empty_workout() -> WorkoutDetailPayload {
             start: time::now_iso(),
             duration_seconds: 0,
             distance_meters: 0,
+            elevation_gain_meters: None,
             kcal: 0,
             avg_heart_rate: None,
             max_heart_rate: None,
@@ -3923,5 +3925,23 @@ mod tests {
                 .expect("list survives malformed workouts")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_summary_elevation_gain_reaches_the_workout_row() {
+        let recorded = summary_from(
+            &RawWorkoutSummary {
+                number: Some(7),
+                start: Some(1_700_000_000),
+                elevation_gain_meters: Some(123.4),
+                ..RawWorkoutSummary::default()
+            },
+            &[],
+            false,
+        );
+        assert_eq!(recorded.elevation_gain_meters, Some(123.4));
+
+        let missing = summary_from(&RawWorkoutSummary::default(), &[], false);
+        assert_eq!(missing.elevation_gain_meters, None);
     }
 }
