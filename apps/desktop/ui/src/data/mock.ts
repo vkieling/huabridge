@@ -599,6 +599,11 @@ function buildWorkouts(): BuiltWorkout[] {
           : null,
       vo2MaxBaseline: null,
       hrMaxBaseline: null,
+      export: {
+        gpx: hasRoute && route.length > 0,
+        tcx: true,
+        tcxReason: null,
+      },
       notes:
         plan.kind === "poolSwim"
           ? ["Pool length and stroke counts are part of the workout summary."]
@@ -2964,7 +2969,7 @@ export const mockSource: DataSource = {
     failIfAsked("The workout");
     const found = WORKOUTS.find((workout) => workout.summary.id === id);
     if (!found) {
-      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, notes: [] };
+      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, export: { gpx: false, tcx: false, tcxReason: "no workout with that id is stored" }, notes: [] };
     }
     return found.detail;
   },

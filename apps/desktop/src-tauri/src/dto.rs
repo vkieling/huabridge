@@ -740,6 +740,19 @@ pub struct ExportFile {
     pub byte_count: u64,
 }
 
+/// Whether one workout can be exported without inventing a measurement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutExportAvailability {
+    /// At least one stored point and every point usable as a GPX track point.
+    pub gpx: bool,
+    /// Every mandatory TCX measurement is recorded and representable.
+    pub tcx: bool,
+    /// The first missing or unusable TCX measurement, when `tcx` is false.
+    #[specta(optional)]
+    pub tcx_reason: Option<String>,
+}
+
 /* ------------------------------------------------------------------ workouts */
 
 /// The activity kind the screens colour and filter by.
@@ -921,6 +934,8 @@ pub struct WorkoutDetailPayload {
     /// Highest heart rate in the last 30 days.
     #[specta(type = Option<specta_typescript::Number>)]
     pub hr_max_baseline: Option<i64>,
+    /// Which local export formats can truthfully represent this workout.
+    pub export: WorkoutExportAvailability,
     /// Honest limits of the read.
     pub notes: Vec<String>,
 }

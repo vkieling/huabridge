@@ -361,6 +361,11 @@ export const tauriSource: DataSource = {
       elevation: payload.elevation,
       vo2MaxBaseline: payload.vo2MaxBaseline,
       hrMaxBaseline: payload.hrMaxBaseline,
+      export: {
+        gpx: payload.export.gpx,
+        tcx: payload.export.tcx,
+        tcxReason: payload.export.tcxReason ?? null,
+      },
       notes: payload.notes,
     };
   },

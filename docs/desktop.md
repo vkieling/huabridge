@@ -484,14 +484,27 @@ writes nothing.
 The command chooses the destination; the webview never sends a filesystem path. Files land in
 `<store data directory>/exports` (the directory is 0700 and each file 0600 on Unix), and the success
 panel names the exact path and offers **Reveal in Finder**. This is the app-local save path because
-the desktop bundle has no file-dialog plugin; opening an arbitrary path is deliberately not exposed.
+the declared stack has no native save panel: `tauri` core, `tauri-specta` and the existing webview do
+not expose a file picker, and neither `tauri-plugin-dialog` nor `tauri-plugin-fs`/`rfd` is a declared
+dependency or permission. Adding one would be a dependency and capability change, so it was not
+done; an IPC command that accepted a caller-supplied destination would broaden the privileged path
+surface. The private folder plus Reveal is the documented deviation until a reviewed dialog plugin
+is approved.
 
-- **GPX** is offered only when the stored route has at least one usable GPS point. It carries the
-  position, optional altitude and time; the pause byte is not a GPX concept.
-- **TCX** also handles an indoor workout. It writes the summary start and duration, the watch's
-  sections as laps, heart-rate and cadence samples, and the GPS position when one exists. A field the
-  watch did not record is omitted instead of written as zero; TCX's required `Intensity` and
-  `TriggerMethod` use their neutral values.
+- **GPX** is offered only when every stored route point is usable: at least one point, a finite
+  latitude/longitude in range and, when present, a finite altitude. It carries the position, optional
+  altitude and time; the pause byte is not a GPX concept.
+- **TCX** also handles an indoor workout. Garmin's [TCX 2.0
+  schema](https://www8.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd) requires
+  `TotalTimeSeconds`, `DistanceMeters`, `Calories`, `Intensity` and `TriggerMethod` in every lap, and
+  none of them has a null lexical value. TCX is therefore offered only when the watch recorded a
+  start, a positive duration, a non-negative distance and a calorie count in the schema's
+  `unsignedShort` range. A missing distance or calorie count disables TCX with the reason in the
+  dialog instead of writing a fake zero; a recorded zero (`Some(0)`) is a measurement and stays `0`.
+  The activity carries one whole-workout lap because the watch does not record calories per section.
+  Heart-rate, cadence, altitude and the GPS position are emitted only when recorded. `Intensity` and
+  `TriggerMethod` use the schema's neutral values; `AverageHeartRateBpm`/`MaximumHeartRateBpm` are
+  omitted when no usable sample exists. The full output validates against the Garmin XSD.
 - **Daily CSV** is one row per local day for the exact inclusive `from`/`to` window the Trends chart
   requested, from the same `daily_metrics` query. The header names every unit (`caloriesKcal`,
   `distanceMeters`, `heartRateBpm`, `spo2Percent`, …). A missing measurement is an empty cell; a

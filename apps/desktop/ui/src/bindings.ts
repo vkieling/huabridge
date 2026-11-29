@@ -2475,6 +2475,8 @@ export type WorkoutDetailPayload = {
 	vo2MaxBaseline: number | null,
 	/**  Highest heart rate in the last 30 days. */
 	hrMaxBaseline: number | null,
+	/**  Which local export formats can truthfully represent this workout. */
+	export: WorkoutExportAvailability,
 	/**  Honest limits of the read. */
 	notes: string[],
 };
@@ -2489,6 +2491,16 @@ export type WorkoutElevation = {
 	minMeters: number,
 	/**  Highest altitude. */
 	maxMeters: number,
+};
+
+/**  Whether one workout can be exported without inventing a measurement. */
+export type WorkoutExportAvailability = {
+	/**  At least one stored point and every point usable as a GPX track point. */
+	gpx: boolean,
+	/**  Every mandatory TCX measurement is recorded and representable. */
+	tcx: boolean,
+	/**  The first missing or unusable TCX measurement, when `tcx` is false. */
+	tcxReason?: string | null,
 };
 
 /**  The activity kind the screens colour and filter by. */

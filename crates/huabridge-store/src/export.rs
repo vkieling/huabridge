@@ -5,11 +5,14 @@
 //! `http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2`; CSV is one row per day or one
 //! file per metric so a spreadsheet can chart it without parsing JSON.
 //!
-//! The writers emit a field only when the watch recorded it. TCX requires a start time to give its
-//! `Activity` and `Lap` elements an identity, so a workout without a start (or a timestamp from
-//! which the start can be recovered) is refused instead of dated to the Unix epoch. Distance,
-//! calories, heart rate, altitude, cadence and the GPS position stay absent when unknown.
+//! The writers emit a field only when the watch recorded it. Garmin's TCX 2.0 schema makes
+//! `TotalTimeSeconds`, `DistanceMeters`, `Calories`, `Intensity` and `TriggerMethod` mandatory in
+//! every lap, and gives its numeric fields no null lexical value. A workout without a recorded
+//! distance or calorie count therefore cannot become a truthful TCX lap; [`tcx_preflight`] reports
+//! that before a file is written instead of filling a fake zero. Heart rate, altitude, cadence and
+//! the GPS position stay absent when unknown.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,9 +41,14 @@ pub enum ExportError {
     /// There is no GPS point to put in a GPX track.
     #[error("workout {0} has no usable GPS track")]
     NoGps(i64),
-    /// A TCX activity needs a start time and a positive duration.
-    #[error("workout {0} has no start time or duration TCX can represent")]
-    IncompleteWorkout(i64),
+    /// A workout cannot be represented as a truthful, schema-valid TCX activity.
+    #[error("workout {number} cannot be written as TCX: {issue}")]
+    TcxUnavailable {
+        /// Workout number.
+        number: i64,
+        /// The missing or unusable measurement.
+        issue: TcxIssue,
+    },
     /// A store read failed.
     #[error("store failure: {0}")]
     Store(String),
@@ -53,6 +61,47 @@ pub enum ExportError {
         #[source]
         source: io::Error,
     },
+}
+
+/// Why a workout cannot become a schema-valid TCX activity without inventing a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TcxIssue {
+    /// No summary start, track timestamp or sample timestamp gives the activity an `Id`.
+    MissingStart,
+    /// No summary duration, end time or track span gives the lap a positive time.
+    MissingDuration,
+    /// The watch did not record a distance; TCX has no null value for `DistanceMeters`.
+    MissingDistance,
+    /// The watch did not record calories; TCX has no null value for `Calories`.
+    MissingCalories,
+    /// A recorded distance is negative and cannot be a truthful `DistanceMeters`.
+    InvalidDistance,
+    /// A recorded calorie count is outside the schema's `unsignedShort` range.
+    InvalidCalories,
+    /// A GPS point cannot be a valid TCX position.
+    InvalidPosition,
+}
+
+impl TcxIssue {
+    /// A short sentence for the desktop dialog.
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            TcxIssue::MissingStart => "the workout has no start time TCX can use",
+            TcxIssue::MissingDuration => "the workout has no positive duration",
+            TcxIssue::MissingDistance => "the workout has no recorded distance",
+            TcxIssue::MissingCalories => "the workout has no recorded calorie count",
+            TcxIssue::InvalidDistance => "the recorded distance is not a valid TCX distance",
+            TcxIssue::InvalidCalories => "the recorded calorie count is outside TCX's range",
+            TcxIssue::InvalidPosition => "the stored route has a point TCX cannot place",
+        }
+    }
+}
+
+impl fmt::Display for TcxIssue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.reason())
+    }
 }
 
 impl From<RecordError> for ExportError {
@@ -119,6 +168,22 @@ pub fn workout_gpx(workout: &WorkoutSummary, points: &[GpsPoint]) -> Result<Stri
     Ok(xml)
 }
 
+/// True when every stored point can be written as a GPX track point.
+///
+/// GPX has no null position, so one unusable latitude, longitude or altitude makes the whole
+/// track unavailable rather than silently dropping or inventing that point.
+#[must_use]
+pub fn gpx_available(points: &[GpsPoint]) -> bool {
+    !points.is_empty()
+        && points.iter().all(|point| {
+            point.latitude.is_finite()
+                && point.latitude.abs() <= 90.0
+                && point.longitude.is_finite()
+                && point.longitude.abs() <= 180.0
+                && point.altitude.is_none_or(f64::is_finite)
+        })
+}
+
 /// Exports one stored workout's GPS track as GPX.
 ///
 /// # Errors
@@ -139,18 +204,66 @@ pub fn workout_gpx_from_store(
     workout_gpx(&detail.summary, &detail.gps)
 }
 
-/// Renders one workout as TCX 2.0.
+/// The fields every TCX lap needs and the track points a writer can place.
 ///
-/// The activity carries the workout summary, the sections the watch reported as laps, and a track
-/// built from the GPS points and the `17/0A` samples. Each value is emitted only when it was
-/// recorded: an indoor workout has heart-rate and time trackpoints but no position, a workout
-/// without samples has only its GPS points, and a missing altitude, cadence, calorie count or
-/// heart rate is left out rather than written as a zero. `Intensity` and `TriggerMethod` are the
-/// neutral TCX values; they describe the format, not a measurement.
+/// The fields stay private: a caller only asks [`tcx_preflight`] whether the workout can be
+/// written, and [`workout_tcx`] consumes the same result.
+pub struct TcxPreflight<'a> {
+    start: i64,
+    duration: i64,
+    distance: i64,
+    calories: i64,
+    points: Vec<TcxPoint<'a>>,
+}
+
+/// Checks whether a workout can become a schema-valid TCX activity without inventing a value.
+///
+/// Garmin's schema requires a start (`Activity/Id` and `Lap/@StartTime`), a positive
+/// `TotalTimeSeconds`, `DistanceMeters`, `Calories`, `Intensity` and `TriggerMethod`. The watch
+/// records the first four only when it has them; a missing distance or calorie count is a gap, not
+/// a zero, so it makes TCX unavailable.
 ///
 /// # Errors
 ///
-/// [`ExportError::IncompleteWorkout`] without a start and a positive duration,
+/// [`TcxIssue`] naming the first missing or unusable mandatory measurement.
+pub fn tcx_preflight<'a>(
+    workout: &WorkoutSummary,
+    samples: &'a [WorkoutSample],
+    sections: &[Section],
+    gps: &'a [GpsPoint],
+) -> Result<TcxPreflight<'a>, TcxIssue> {
+    let start = tcx_start(workout, samples, gps).ok_or(TcxIssue::MissingStart)?;
+    let duration =
+        tcx_duration(workout, samples, gps, sections, start).ok_or(TcxIssue::MissingDuration)?;
+    let distance = workout.distance_meters.ok_or(TcxIssue::MissingDistance)?;
+    if distance < 0 {
+        return Err(TcxIssue::InvalidDistance);
+    }
+    let calories = workout.calories.ok_or(TcxIssue::MissingCalories)?;
+    if !(0..=i64::from(u16::MAX)).contains(&calories) {
+        return Err(TcxIssue::InvalidCalories);
+    }
+    let points = tcx_points(samples, gps).map_err(|_| TcxIssue::InvalidPosition)?;
+    Ok(TcxPreflight {
+        start,
+        duration,
+        distance,
+        calories,
+        points,
+    })
+}
+
+/// Renders one workout as TCX 2.0.
+///
+/// The activity has one lap with the workout's own recorded totals. The watch's sections are not
+/// turned into laps: TCX requires a calorie count per lap, and the watch records calories only for
+/// the whole session, so splitting them would invent a per-section number. The lap's track is built
+/// from the GPS points and `17/0A` samples; heart rate, altitude, cadence and position are emitted
+/// only when recorded. `Intensity` and `TriggerMethod` are the schema's neutral values.
+///
+/// # Errors
+///
+/// [`ExportError::TcxUnavailable`] when a mandatory measurement is missing or unusable,
 /// [`ExportError::InvalidTimestamp`] for a time outside the representable range, and
 /// [`ExportError::InvalidCoordinate`] for a GPS point a TCX consumer cannot place.
 pub fn workout_tcx(
@@ -160,11 +273,8 @@ pub fn workout_tcx(
     gps: &[GpsPoint],
 ) -> Result<String, ExportError> {
     let number = workout.number.unwrap_or_default();
-    let start = tcx_start(workout, samples, gps).ok_or(ExportError::IncompleteWorkout(number))?;
-    let duration = tcx_duration(workout, samples, gps, sections, start)
-        .ok_or(ExportError::IncompleteWorkout(number))?;
-    let laps = tcx_laps(workout, samples, sections, start, duration);
-    let points = tcx_points(samples, gps)?;
+    let preflight = tcx_preflight(workout, samples, sections, gps)
+        .map_err(|issue| ExportError::TcxUnavailable { number, issue })?;
 
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -180,56 +290,47 @@ pub fn workout_tcx(
         "    <Activity Sport=\"{}\">\n",
         tcx_sport(workout)
     ));
-    xml.push_str(&format!("      <Id>{}</Id>\n", gpx_time(start)?));
-    for (index, lap) in laps.iter().enumerate() {
-        xml.push_str(&format!(
-            "      <Lap StartTime=\"{}\">\n",
-            gpx_time(lap.start)?
-        ));
-        xml.push_str(&format!(
-            "        <TotalTimeSeconds>{}</TotalTimeSeconds>\n",
-            lap.seconds
-        ));
-        if let Some(distance) = lap.distance {
-            xml.push_str(&format!(
-                "        <DistanceMeters>{distance}</DistanceMeters>\n"
-            ));
-        }
-        if let Some(calories) = lap.calories {
-            xml.push_str(&format!("        <Calories>{calories}</Calories>\n"));
-        }
-        if let Some(average) = lap.average_heart_rate {
-            xml.push_str("        <AverageHeartRateBpm>\n");
-            xml.push_str(&format!("          <Value>{average}</Value>\n"));
-            xml.push_str("        </AverageHeartRateBpm>\n");
-        }
-        if let Some(maximum) = lap.maximum_heart_rate {
-            xml.push_str("        <MaximumHeartRateBpm>\n");
-            xml.push_str(&format!("          <Value>{maximum}</Value>\n"));
-            xml.push_str("        </MaximumHeartRateBpm>\n");
-        }
-        xml.push_str("        <Intensity>Active</Intensity>\n");
-        xml.push_str("        <TriggerMethod>Manual</TriggerMethod>\n");
-        let is_last = index + 1 == laps.len();
-        let lap_points: Vec<&TcxPoint> = points
-            .iter()
-            .filter(|point| {
-                if is_last {
-                    point.t >= lap.start
-                } else {
-                    lap.contains(point.t)
-                }
-            })
-            .collect();
-        if !lap_points.is_empty() {
-            xml.push_str("        <Track>\n");
-            for point in lap_points {
-                write_tcx_point(&mut xml, point)?;
-            }
-            xml.push_str("        </Track>\n");
-        }
-        xml.push_str("      </Lap>\n");
+    xml.push_str(&format!("      <Id>{}</Id>\n", gpx_time(preflight.start)?));
+    xml.push_str(&format!(
+        "      <Lap StartTime=\"{}\">\n",
+        gpx_time(preflight.start)?
+    ));
+    xml.push_str(&format!(
+        "        <TotalTimeSeconds>{}</TotalTimeSeconds>\n",
+        preflight.duration
+    ));
+    xml.push_str(&format!(
+        "        <DistanceMeters>{}</DistanceMeters>\n",
+        preflight.distance
+    ));
+    xml.push_str(&format!(
+        "        <Calories>{}</Calories>\n",
+        preflight.calories
+    ));
+    let end = preflight.start.saturating_add(preflight.duration);
+    if let Some(average) = average_heart_rate(samples, preflight.start, end) {
+        xml.push_str("        <AverageHeartRateBpm>\n");
+        xml.push_str(&format!("          <Value>{average}</Value>\n"));
+        xml.push_str("        </AverageHeartRateBpm>\n");
     }
+    if let Some(maximum) = max_heart_rate(samples, preflight.start, end).or(workout
+        .max_heart_rate
+        .filter(|value| (1..=255).contains(value)))
+    {
+        xml.push_str("        <MaximumHeartRateBpm>\n");
+        xml.push_str(&format!("          <Value>{maximum}</Value>\n"));
+        xml.push_str("        </MaximumHeartRateBpm>\n");
+    }
+    xml.push_str("        <Intensity>Active</Intensity>\n");
+    xml.push_str("        <TriggerMethod>Manual</TriggerMethod>\n");
+    if !preflight.points.is_empty() {
+        xml.push_str("        <Track>\n");
+        for point in &preflight.points {
+            write_tcx_point(&mut xml, point)?;
+        }
+        xml.push_str("        </Track>\n");
+    }
+    xml.push_str("      </Lap>\n");
     xml.push_str("    </Activity>\n");
     xml.push_str("  </Activities>\n");
     xml.push_str("</TrainingCenterDatabase>\n");
@@ -394,23 +495,6 @@ struct TcxPoint<'a> {
     sample: Option<&'a WorkoutSample>,
 }
 
-/// One TCX lap and the absolute start time it covers.
-struct TcxLap {
-    start: i64,
-    seconds: i64,
-    distance: Option<i64>,
-    calories: Option<i64>,
-    average_heart_rate: Option<i64>,
-    maximum_heart_rate: Option<i64>,
-}
-
-impl TcxLap {
-    /// True when `t` belongs to this lap before its nominal end.
-    fn contains(&self, t: i64) -> bool {
-        t >= self.start && t < self.start + self.seconds.max(1)
-    }
-}
-
 /// The workout start, from the summary or, failing that, the first track or sample timestamp.
 fn tcx_start(workout: &WorkoutSummary, samples: &[WorkoutSample], gps: &[GpsPoint]) -> Option<i64> {
     workout.start.or_else(|| {
@@ -458,62 +542,6 @@ fn tcx_duration(
         })
 }
 
-/// One lap for a workout without sections; one lap per section plus a remainder when the sections
-/// cover less than the recorded duration.
-fn tcx_laps(
-    workout: &WorkoutSummary,
-    samples: &[WorkoutSample],
-    sections: &[Section],
-    start: i64,
-    duration: i64,
-) -> Vec<TcxLap> {
-    let section_times: Option<Vec<i64>> = sections
-        .iter()
-        .map(|section| section.time.filter(|seconds| *seconds > 0))
-        .collect();
-    let Some(times) = section_times.filter(|times| !times.is_empty()) else {
-        return vec![TcxLap {
-            start,
-            seconds: duration,
-            distance: workout.distance_meters,
-            calories: workout.calories,
-            average_heart_rate: average_heart_rate(samples, start, start + duration),
-            maximum_heart_rate: max_heart_rate(samples, start, start + duration)
-                .or(workout.max_heart_rate),
-        }];
-    };
-
-    let mut laps = Vec::with_capacity(times.len() + 1);
-    let mut offset = 0;
-    for (section, seconds) in sections.iter().zip(times) {
-        let lap_start = start.saturating_add(offset);
-        let lap_end = lap_start.saturating_add(seconds);
-        laps.push(TcxLap {
-            start: lap_start,
-            seconds,
-            distance: section.distance,
-            calories: None,
-            average_heart_rate: section
-                .heart_rate
-                .or_else(|| average_heart_rate(samples, lap_start, lap_end)),
-            maximum_heart_rate: max_heart_rate(samples, lap_start, lap_end),
-        });
-        offset = offset.saturating_add(seconds);
-    }
-    if duration > offset {
-        let lap_start = start.saturating_add(offset);
-        laps.push(TcxLap {
-            start: lap_start,
-            seconds: duration - offset,
-            distance: None,
-            calories: None,
-            average_heart_rate: average_heart_rate(samples, lap_start, start + duration),
-            maximum_heart_rate: max_heart_rate(samples, lap_start, start + duration),
-        });
-    }
-    laps
-}
-
 /// A weighted mean of the positive heart-rate samples in `[from, to)`.
 fn average_heart_rate(samples: &[WorkoutSample], from: i64, to: i64) -> Option<i64> {
     let mut total = 0i64;
@@ -522,7 +550,7 @@ fn average_heart_rate(samples: &[WorkoutSample], from: i64, to: i64) -> Option<i
         if sample.t < from || sample.t >= to {
             continue;
         }
-        if let Some(heart_rate) = sample.heart_rate.filter(|value| *value > 0) {
+        if let Some(heart_rate) = sample.heart_rate.filter(|value| (1..=255).contains(value)) {
             total = total.saturating_add(heart_rate);
             count += 1;
         }
@@ -536,7 +564,7 @@ fn max_heart_rate(samples: &[WorkoutSample], from: i64, to: i64) -> Option<i64> 
         .iter()
         .filter(|sample| sample.t >= from && sample.t < to)
         .filter_map(|sample| sample.heart_rate)
-        .filter(|value| *value > 0)
+        .filter(|value| (1..=255).contains(value))
         .max()
 }
 
@@ -568,7 +596,13 @@ fn tcx_points<'a>(
     for point in &points {
         if let Some(gps) = point.gps {
             validate_coordinate("latitude", gps.latitude, 90.0)?;
-            validate_coordinate("longitude", gps.longitude, 180.0)?;
+            // TCX's DegreesLongitude_t is -180 <= value < 180, unlike GPX's inclusive range.
+            if !gps.longitude.is_finite() || !(-180.0..180.0).contains(&gps.longitude) {
+                return Err(ExportError::InvalidCoordinate(format!(
+                    "longitude {}",
+                    gps.longitude
+                )));
+            }
             if let Some(altitude) = gps.altitude
                 && !altitude.is_finite()
             {
@@ -613,7 +647,7 @@ fn write_tcx_point(xml: &mut String, point: &TcxPoint<'_>) -> Result<(), ExportE
     if let Some(heart_rate) = point
         .sample
         .and_then(|sample| sample.heart_rate)
-        .filter(|value| *value > 0)
+        .filter(|value| (1..=255).contains(value))
     {
         xml.push_str("            <HeartRateBpm>\n");
         xml.push_str(&format!("              <Value>{heart_rate}</Value>\n"));
@@ -814,6 +848,7 @@ mod tests {
             number: Some(42),
             start: Some(1_763_684_200),
             duration_seconds: Some(120),
+            distance_meters: Some(0),
             calories: Some(80),
             max_heart_rate: Some(150),
             type_name: Some("indoorRun".to_owned()),
@@ -842,7 +877,9 @@ mod tests {
     #[test]
     fn tcx_with_gps_keeps_position_altitude_and_heart_rate_together() {
         let workout = WorkoutSummary {
+            duration_seconds: Some(120),
             distance_meters: Some(5_000),
+            calories: Some(300),
             ..summary()
         };
         let mut route = points();
@@ -862,20 +899,20 @@ mod tests {
     }
 
     #[test]
-    fn tcx_for_an_indoor_workout_omits_position_and_distance() {
+    fn tcx_for_an_indoor_workout_writes_a_recorded_zero_distance() {
         let xml = workout_tcx(&indoor_summary(), &samples(), &[], &[]).expect("indoor tcx");
         assert!(xml.contains("<Activity Sport=\"Running\">"));
         assert!(xml.contains("<TotalTimeSeconds>120</TotalTimeSeconds>"));
+        assert!(xml.contains("<DistanceMeters>0</DistanceMeters>"));
         assert!(xml.contains("<Calories>80</Calories>"));
         assert!(xml.contains("<Cadence>170</Cadence>"));
         assert!(!xml.contains("<Position>"));
         assert!(!xml.contains("<AltitudeMeters>"));
-        assert!(!xml.contains("<DistanceMeters>"));
         assert_well_formed(&xml).expect("well formed");
     }
 
     #[test]
-    fn tcx_sections_become_laps_and_a_missing_heart_rate_stays_out() {
+    fn tcx_sections_do_not_become_laps_without_per_lap_calories() {
         let sections = vec![
             Section {
                 number: Some(1),
@@ -903,26 +940,80 @@ mod tests {
                 ..WorkoutSample::default()
             },
         ];
-        let mut workout = indoor_summary();
-        workout.duration_seconds = Some(120);
-        let xml = workout_tcx(&workout, &samples, &sections, &[]).expect("lap tcx");
-        assert_eq!(xml.matches("<Lap StartTime=").count(), 2);
-        assert!(xml.contains("<Lap StartTime=\"2025-11-21T00:17:40Z\">"));
-        assert!(xml.contains("<Value>140</Value>"));
+        let xml = workout_tcx(&indoor_summary(), &samples, &sections, &[]).expect("single lap");
+        assert_eq!(xml.matches("<Lap StartTime=").count(), 1);
+        assert!(!xml.contains("<Lap StartTime=\"2025-11-21T00:17:40Z\">"));
+        assert!(xml.contains("<AverageHeartRateBpm>"));
+        assert!(xml.contains("<Value>135</Value>"));
         assert!(xml.contains("<Value>150</Value>"));
         assert_well_formed(&xml).expect("well formed");
     }
 
     #[test]
-    fn tcx_needs_a_start_time_and_gpx_needs_a_track() {
-        use crate::records::DeviceRecord;
+    fn tcx_refuses_a_missing_required_measurement_instead_of_writing_zero() {
+        let mut no_distance = indoor_summary();
+        no_distance.distance_meters = None;
+        assert!(matches!(
+            workout_tcx(&no_distance, &[], &[], &[]),
+            Err(ExportError::TcxUnavailable {
+                issue: TcxIssue::MissingDistance,
+                ..
+            })
+        ));
+
+        let mut no_calories = indoor_summary();
+        no_calories.calories = None;
+        assert!(matches!(
+            workout_tcx(&no_calories, &[], &[], &[]),
+            Err(ExportError::TcxUnavailable {
+                issue: TcxIssue::MissingCalories,
+                ..
+            })
+        ));
 
         let mut no_start = indoor_summary();
         no_start.start = None;
         assert!(matches!(
             workout_tcx(&no_start, &[], &[], &[]),
-            Err(ExportError::IncompleteWorkout(42))
+            Err(ExportError::TcxUnavailable {
+                issue: TcxIssue::MissingStart,
+                ..
+            })
         ));
+        assert_eq!(
+            TcxIssue::MissingDistance.reason(),
+            "the workout has no recorded distance"
+        );
+    }
+
+    #[test]
+    fn gpx_availability_rejects_one_unusable_point() {
+        assert!(gpx_available(&points()));
+        assert!(!gpx_available(&[]));
+        let mut bad = points();
+        bad[1].altitude = Some(f64::NAN);
+        assert!(!gpx_available(&bad));
+        let mut bad = points();
+        bad[1].longitude = 181.0;
+        assert!(!gpx_available(&bad));
+    }
+
+    #[test]
+    fn tcx_rejects_a_position_outside_its_stricter_longitude_range() {
+        let mut route = points();
+        route[1].longitude = 180.0;
+        assert!(matches!(
+            workout_tcx(&indoor_summary(), &samples(), &[], &route),
+            Err(ExportError::TcxUnavailable {
+                issue: TcxIssue::InvalidPosition,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn tcx_from_the_store_uses_recorded_values_and_gpx_needs_a_track() {
+        use crate::records::DeviceRecord;
 
         let directory = tempfile::tempdir().expect("temp dir");
         let database =
@@ -933,6 +1024,8 @@ mod tests {
         let mut workout = summary();
         workout.number = Some(9);
         workout.duration_seconds = Some(60);
+        workout.distance_meters = Some(1_200);
+        workout.calories = Some(75);
         database
             .upsert_workout("AA:BB:CC:DD:EE:FF", &workout)
             .expect("workout");
@@ -941,7 +1034,9 @@ mod tests {
             Err(ExportError::NoGps(9))
         ));
         let tcx = workout_tcx_from_store(&database, "AA:BB:CC:DD:EE:FF", 9).expect("stored tcx");
-        assert!(tcx.contains("<TotalTimeSeconds>"));
+        assert!(tcx.contains("<TotalTimeSeconds>60</TotalTimeSeconds>"));
+        assert!(tcx.contains("<DistanceMeters>1200</DistanceMeters>"));
+        assert!(tcx.contains("<Calories>75</Calories>"));
         assert_well_formed(&tcx).expect("well formed");
     }
 

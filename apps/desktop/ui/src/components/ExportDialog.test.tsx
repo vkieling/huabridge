@@ -43,6 +43,8 @@ function renderDialog({
   onReveal = vi.fn(async () => {}),
   onOpenChange = vi.fn<(open: boolean) => void>(),
   gpsDisabled = true,
+  tcxDisabled = false,
+  tcxReason = "TCX cannot be written: the workout has no recorded distance.",
 } = {}) {
   cleanup();
   container = document.createElement("div");
@@ -64,7 +66,13 @@ function renderDialog({
             disabled: gpsDisabled,
             disabledReason: "No usable GPS track.",
           },
-          { value: "tcx", label: "TCX", description: "Training activity" },
+          {
+            value: "tcx",
+            label: "TCX",
+            description: "Training activity",
+            disabled: tcxDisabled,
+            disabledReason: tcxReason,
+          },
         ]}
         privacy="This file contains personal health data and is written with owner-only permissions."
         onSave={onSave}
@@ -122,6 +130,15 @@ describe("ExportDialog", () => {
       "The file could not be written",
     );
     expect(button("Try again")).toBeTruthy();
+  });
+
+  it("disables Save and names the missing TCX measurement when no format is truthful", () => {
+    renderDialog({ tcxDisabled: true });
+
+    expect(button("Save").disabled).toBe(true);
+    expect(document.body.textContent).toContain(
+      "TCX cannot be written: the workout has no recorded distance.",
+    );
   });
 
   it("reveals the export folder after a successful save", async () => {

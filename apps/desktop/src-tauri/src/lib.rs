@@ -812,9 +812,9 @@ fn export_error(error: ExportError) -> CommandError {
         ExportError::NoGps(_) => CommandError::Export(
             "This workout has no usable GPS track, so GPX was not written.".to_owned(),
         ),
-        ExportError::IncompleteWorkout(_) => CommandError::Export(
-            "This workout has no start time or duration that TCX can represent.".to_owned(),
-        ),
+        ExportError::TcxUnavailable { issue, .. } => {
+            CommandError::Export(format!("TCX was not written because {}.", issue.reason()))
+        }
         ExportError::InvalidCoordinate(_) => CommandError::Export(
             "The stored route has a point the file format cannot place.".to_owned(),
         ),

@@ -86,13 +86,7 @@ export default function WorkoutDetail() {
   }
 
   const hasSamples = detail.samples.some((sample) => sample.heartRate !== null);
-  const hasUsableGps = detail.route.some(
-    (point) =>
-      Number.isFinite(point.lat) &&
-      Number.isFinite(point.lon) &&
-      Math.abs(point.lat) <= 90 &&
-      Math.abs(point.lon) <= 180,
-  );
+  const hasUsableGps = detail.export.gpx;
 
   return (
     <>
@@ -304,19 +298,23 @@ export default function WorkoutDetail() {
             {detail.kindLabel} · {formatDay(isoDateOf(detail.start))} · {formatDuration(detail.durationSeconds)}
           </>
         }
-        note="The saved file contains only what the watch recorded; absent laps, heart rate, altitude or route stay absent."
+        note="The saved file contains only what the watch recorded; absent heart rate, altitude or route stay absent. TCX needs a recorded distance and calorie count, so a missing one disables it instead of writing a fake zero."
         options={[
           {
             value: "gpx",
             label: "GPX · GPS track",
             description: "Position, altitude and time for map services.",
             disabled: !hasUsableGps,
-            disabledReason: "This session has no usable GPS track. Choose TCX for an indoor workout.",
+            disabledReason: "This session has no usable GPS track.",
           },
           {
             value: "tcx",
             label: "TCX · training activity",
-            description: "Time, laps, heart rate and the route where each was recorded. Works indoors.",
+            description: "Time, heart rate and the route where each was recorded. Works indoors.",
+            disabled: !detail.export.tcx,
+            disabledReason: detail.export.tcxReason
+              ? `TCX cannot be written: ${detail.export.tcxReason}.`
+              : "TCX cannot represent this session's mandatory fields.",
           },
         ]}
         privacy={

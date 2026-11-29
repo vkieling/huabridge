@@ -47,6 +47,7 @@ const DETAIL: WorkoutDetail = {
   elevation: null,
   vo2MaxBaseline: null,
   hrMaxBaseline: null,
+  export: { gpx: true, tcx: true, tcxReason: null },
   notes: [],
 };
 

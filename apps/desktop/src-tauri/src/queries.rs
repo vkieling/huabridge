@@ -23,9 +23,11 @@ use huabridge_proto::codec::contacts::ContactCapacity;
 use huabridge_proto::codec::music::MusicRead;
 use huabridge_proto::codec::watchface::WatchfacesRead;
 use huabridge_proto::codec::workout::{
-    WorkoutSample as RawWorkoutSample, WorkoutSummary as RawWorkoutSummary,
+    Section, WorkoutSample as RawWorkoutSample, WorkoutSummary as RawWorkoutSummary,
 };
+use huabridge_proto::parsers::gps::GpsPoint;
 use huabridge_proto::policy::Area;
+use huabridge_store::export::{gpx_available, tcx_preflight};
 use huabridge_store::records::{Metric, SleepNight as StoreSleepNight, TruSleepNight};
 use huabridge_store::schema::Database;
 
@@ -1154,6 +1156,14 @@ pub fn workout_detail(
             .as_ref()
             .is_some_and(|detail| !detail.gps.is_empty() || !detail.pdr.is_empty())
         || doc.is_some_and(|doc| doc.has_trajectory_file);
+    let export = workout_export_availability(
+        &summary_raw,
+        &samples,
+        &stored_sections,
+        stored
+            .as_ref()
+            .map_or(&[][..], |detail| detail.gps.as_slice()),
+    );
     let summary = summary_from(&summary_raw, &samples, has_trajectory_file);
     let start = summary_raw.start.unwrap_or_default();
     let samples: Vec<WorkoutSample> = samples
@@ -1229,8 +1239,24 @@ pub fn workout_detail(
         elevation,
         vo2_max_baseline: vo2_baseline,
         hr_max_baseline: hr_baseline,
+        export,
         notes,
     })
+}
+
+/// Which export formats can represent the stored workout without inventing a measurement.
+fn workout_export_availability(
+    summary: &RawWorkoutSummary,
+    samples: &[RawWorkoutSample],
+    sections: &[Section],
+    gps: &[GpsPoint],
+) -> WorkoutExportAvailability {
+    let tcx_reason = tcx_preflight(summary, samples, sections, gps).err();
+    WorkoutExportAvailability {
+        gpx: gpx_available(gps),
+        tcx: tcx_reason.is_none(),
+        tcx_reason: tcx_reason.map(|issue| issue.reason().to_owned()),
+    }
 }
 
 fn section_label(index: usize) -> String {
@@ -1289,6 +1315,11 @@ fn empty_workout() -> WorkoutDetailPayload {
         elevation: None,
         vo2_max_baseline: None,
         hr_max_baseline: None,
+        export: WorkoutExportAvailability {
+            gpx: false,
+            tcx: false,
+            tcx_reason: Some("no workout with that id is stored".to_owned()),
+        },
         notes: vec!["No workout with that id is stored.".to_owned()],
     }
 }
@@ -3922,6 +3953,53 @@ mod tests {
             workouts_durable(&database, &cache, DEVICE)
                 .expect("list survives malformed workouts")
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn export_availability_keeps_a_recorded_zero_and_flags_a_missing_measurement() {
+        use huabridge_store::records::DeviceRecord;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let database = Database::open(directory.path().join("store.sqlite3")).expect("database");
+        let cache = AreaCache::new(directory.path(), DEVICE);
+        database
+            .upsert_device(&DeviceRecord::new(DEVICE))
+            .expect("device");
+        database
+            .upsert_workout(
+                DEVICE,
+                &RawWorkoutSummary {
+                    number: Some(7),
+                    start: Some(1_763_684_200),
+                    duration_seconds: Some(120),
+                    distance_meters: Some(0),
+                    calories: Some(80),
+                    ..RawWorkoutSummary::default()
+                },
+            )
+            .expect("workout");
+        let detail = workout_detail(&database, &cache, DEVICE, "7").expect("detail");
+        assert!(detail.export.tcx);
+        assert_eq!(detail.export.tcx_reason, None);
+
+        database
+            .upsert_workout(
+                DEVICE,
+                &RawWorkoutSummary {
+                    number: Some(8),
+                    start: Some(1_763_684_200),
+                    duration_seconds: Some(120),
+                    calories: Some(80),
+                    ..RawWorkoutSummary::default()
+                },
+            )
+            .expect("workout without distance");
+        let missing = workout_detail(&database, &cache, DEVICE, "8").expect("detail");
+        assert!(!missing.export.tcx);
+        assert_eq!(
+            missing.export.tcx_reason.as_deref(),
+            Some("the workout has no recorded distance")
         );
     }
 }
