@@ -6,7 +6,7 @@
  * watch's local time whatever the machine's time zone is.
  */
 
-import type { IsoInstant } from "./types";
+import type { AlarmInfo, IsoDate, IsoInstant } from "./types";
 
 const intFormatter = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
 const oneDecimal = new Intl.NumberFormat("en-GB", {
@@ -227,4 +227,84 @@ export function shortCommand(value: string | null): string {
 /** `MEDIAN`, `24`, `08:30` — a stable label for an ISO instant's calendar day. */
 export function formatAlarmTime(hour: number, minute: number): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+/**
+ * The weekdays an alarm repeats on: `once`, `weekdays`, `weekends`, `every day`, `Mon, Wed`.
+ *
+ * Day numbers are the wire mapping, 1 = Monday … 7 = Sunday. An unknown number is ignored rather
+ * than guessed.
+ */
+export function formatRepeatDays(days: number[]): string {
+  if (days.length === 0) return "once";
+  if (days.join() === "1,2,3,4,5") return "weekdays";
+  if (days.join() === "6,7") return "weekends";
+  if (days.join() === "1,2,3,4,5,6,7") return "every day";
+  return days
+    .filter((day) => day >= 1 && day <= 7)
+    .map((day) => WEEKDAYS_SHORT[day % 7])
+    .join(", ");
+}
+
+/** The next occurrence the repeat days actually describe. */
+export interface NextAlarm {
+  hour: number;
+  minute: number;
+  /** The calendar day, or `null` when the alarm has no repeat days and the watch reports no date. */
+  date: IsoDate | null;
+  /** Enabled one-shot alarms whose date the watch does not report. */
+  undatedSingles: number;
+}
+
+/**
+ * The next alarm the watch's reported repeat masks allow.
+ *
+ * A repeating alarm's next occurrence is computed from `now` (the app's clock) and its weekday
+ * mask, so it is truthful for the current week. An alarm with no repeat days has no date in the
+ * watch's data; its time is returned with `date: null` and `undatedSingles` counts it, instead of
+ * guessing "tomorrow".
+ */
+export function nextAlarm(alarms: AlarmInfo[], now: IsoInstant): NextAlarm | null {
+  const today = isoDateOf(now);
+  const currentMinutes = isoMinutes(now);
+  let best: { date: IsoDate; minutes: number } | null = null;
+  let undatedSingles = 0;
+
+  for (const alarm of alarms) {
+    if (!alarm.enabled) continue;
+    const minutes = alarm.hour * 60 + alarm.minute;
+    if (alarm.repeatDays.length === 0) {
+      undatedSingles += 1;
+      continue;
+    }
+    for (let offset = 0; offset <= 7; offset += 1) {
+      const date = addDays(today, offset);
+      const weekday = ((weekdayIndex(date) + 6) % 7) + 1;
+      if (!alarm.repeatDays.includes(weekday)) continue;
+      if (offset === 0 && minutes <= currentMinutes) continue;
+      if (best === null || date < best.date || (date === best.date && minutes < best.minutes)) {
+        best = { date, minutes };
+      }
+      break;
+    }
+  }
+
+  if (best !== null) {
+    return {
+      hour: Math.floor(best.minutes / 60),
+      minute: best.minutes % 60,
+      date: best.date,
+      undatedSingles,
+    };
+  }
+  const single = alarms.find((alarm) => alarm.enabled && alarm.repeatDays.length === 0);
+  if (single !== undefined) {
+    return {
+      hour: single.hour,
+      minute: single.minute,
+      date: null,
+      undatedSingles,
+    };
+  }
+  return null;
 }

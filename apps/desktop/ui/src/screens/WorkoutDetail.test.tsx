@@ -24,6 +24,7 @@ const DETAIL: WorkoutDetail = {
   start: "2026-11-20T08:00:00+01:00",
   durationSeconds: 1_800,
   distanceMeters: 5_000,
+  elevationGainMeters: null,
   kcal: 320,
   avgHeartRate: 148,
   maxHeartRate: 166,
@@ -51,14 +52,14 @@ const DETAIL: WorkoutDetail = {
   notes: [],
 };
 
-function render(detail: WorkoutDetail): string {
+function render(detail: WorkoutDetail, entry = `/workouts/${detail.id}`): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.workout(detail.id), detail);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/workouts/${detail.id}`]}>
+      <MemoryRouter initialEntries={[entry]}>
         <Routes>
           <Route path="/workouts/:id" element={<WorkoutDetailScreen />} />
         </Routes>
@@ -99,6 +100,18 @@ describe("WorkoutDetail colour cues", () => {
     for (const zone of [1, 2, 3, 4, 5]) {
       expect(markup).toContain(`background:var(--hr-zone-${zone})`);
     }
+  });
+});
+
+describe("WorkoutDetail navigation", () => {
+  it("returns to the list with its filter, sort and range", () => {
+    const entry =
+      "/workouts/w-test?range=custom&from=2026-10-01&to=2026-10-31&kind=running&sort=distance";
+    const markup = render(DETAIL, entry);
+
+    expect(markup).toContain(
+      'href="/workouts?range=custom&amp;from=2026-10-01&amp;to=2026-10-31&amp;kind=running&amp;sort=distance"',
+    );
   });
 });
 

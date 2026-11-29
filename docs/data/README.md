@@ -68,7 +68,7 @@ Options:
 | `activity` | `07` | service `0x07` | [activity.md](activity.md) |
 | `sleep` | `07` | service `0x07` | [sleep.md](sleep.md) |
 | `workouts` | `17` | service `0x17`, `17/15` | [workouts.md](workouts.md) |
-| `alarms` | `08` | `08/03`, `08/04` | [other.md](other.md) |
+| `alarms` | `08` | reads `08/03`, `08/04`; event write `08/01` | [other.md](other.md) |
 | `watchfaces` | `27` | `27/01`, `27/02` | [watchfaces.md](watchfaces.md) |
 | `apps` | `2A` | `2A/06`, `2A/03` | [other.md](other.md) |
 | `music` | `25` | `25/04`, `25/05` | [other.md](other.md) |

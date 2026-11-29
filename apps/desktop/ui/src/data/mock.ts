@@ -25,6 +25,9 @@ import type {
   AboutInfo,
   AccountStatus,
   AlarmInfo,
+  AlarmManageResult,
+  AlarmSettings,
+  AlarmUpdateRequest,
   AppleMusicDownloadRequest,
   AppleMusicDownloadResult,
   AppleMusicResolveResult,
@@ -77,6 +80,7 @@ import type {
   SyncRun,
   TraceEvent,
   WatchSettingGroup,
+  WatchSettingRow,
   WatchfaceManageRequest,
   WatchfaceManageResult,
   HrZone,
@@ -544,6 +548,16 @@ function buildWorkouts(): BuiltWorkout[] {
             return { lat, lon, t: sample.t };
           })
       : [];
+    const altitudes = samples
+      .map((sample) => sample.altitudeMeters)
+      .filter((value): value is number => value !== null);
+    let gain = 0;
+    let loss = 0;
+    for (let altitudeIndex = 1; altitudeIndex < altitudes.length; altitudeIndex += 1) {
+      const delta = altitudes[altitudeIndex] - altitudes[altitudeIndex - 1];
+      if (delta > 0) gain += delta;
+      else loss -= delta;
+    }
     const summary: WorkoutSummary = {
       id,
       number: 1_840 - index,
@@ -552,6 +566,7 @@ function buildWorkouts(): BuiltWorkout[] {
       start,
       durationSeconds,
       distanceMeters,
+      elevationGainMeters: hasRoute && altitudes.length > 1 ? Math.round(gain) : null,
       kcal,
       avgHeartRate: avg,
       maxHeartRate: max,
@@ -565,16 +580,6 @@ function buildWorkouts(): BuiltWorkout[] {
       anaerobicTe: roundFor(between(0, 2.4), 1),
       hasRoute,
     };
-    const altitudes = samples
-      .map((sample) => sample.altitudeMeters)
-      .filter((value): value is number => value !== null);
-    let gain = 0;
-    let loss = 0;
-    for (let altitudeIndex = 1; altitudeIndex < altitudes.length; altitudeIndex += 1) {
-      const delta = altitudes[altitudeIndex] - altitudes[altitudeIndex - 1];
-      if (delta > 0) gain += delta;
-      else loss -= delta;
-    }
     const detail: WorkoutDetail = {
       ...summary,
       splits,
@@ -865,6 +870,7 @@ function workoutFallback(date: IsoDate): WorkoutSummary {
     start: isoAt(date, 8),
     durationSeconds: 0,
     distanceMeters: 0,
+    elevationGainMeters: null,
     kcal: 0,
     avgHeartRate: null,
     maxHeartRate: null,
@@ -882,21 +888,42 @@ function workoutFallback(date: IsoDate): WorkoutSummary {
 /* ------------------------------------------------------------------- device */
 
 const ALARMS: AlarmInfo[] = [
-  { index: 0, enabled: true, hour: 6, minute: 45, repeatDays: [], name: "Weekdays" },
-  { index: 1, enabled: false, hour: 8, minute: 10, repeatDays: [], name: "Weekend" },
+  { index: 0, enabled: true, hour: 6, minute: 45, repeatDays: [1, 2, 3, 4, 5], name: "Weekdays" },
+  { index: 1, enabled: false, hour: 8, minute: 10, repeatDays: [6, 7], name: "Weekend" },
 ];
+
+function mockRepeatLabel(days: number[]): string {
+  if (days.length === 0) return "once";
+  if (days.join() === "1,2,3,4,5") return "weekdays";
+  if (days.join() === "6,7") return "weekends";
+  if (days.join() === "1,2,3,4,5,6,7") return "every day";
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  return days.map((day) => names[day - 1] ?? "").filter(Boolean).join(", ");
+}
+
+function mockAlarmRows(): WatchSettingRow[] {
+  if (ALARMS.length === 0) return [{ label: "Event alarms", value: "None stored" }];
+  return ALARMS.map((alarm) => ({
+    label: alarm.name || `Alarm ${alarm.index + 1}`,
+    value: `${alarm.enabled ? "On" : "Off"}, ${String(alarm.hour).padStart(2, "0")}:${String(alarm.minute).padStart(2, "0")}, ${mockRepeatLabel(alarm.repeatDays)}`,
+  }));
+}
+
+function mockAlarmSettings(alarm: AlarmInfo): AlarmSettings {
+  return {
+    enabled: alarm.enabled,
+    hour: alarm.hour,
+    minute: alarm.minute,
+    repeatDays: [...alarm.repeatDays],
+  };
+}
 
 const WATCH_SETTINGS: WatchSettingGroup[] = [
   {
     id: "alarms",
     title: "Alarms",
     description: "Read from the alarms stored on the watch.",
-    rows: [
-      { label: "Alarm 1", value: "06:45, on" },
-      { label: "Alarm 2", value: "08:10, off" },
-      { label: "Repeat days", value: "Not set on either alarm" },
-      { label: "Smart alarm", value: "Not available on this watch" },
-    ],
+    rows: mockAlarmRows(),
   },
   {
     id: "display",
@@ -3104,6 +3131,53 @@ export const mockSource: DataSource = {
       acknowledged: true,
       activeAfter: DEVICE.watchfaces.find((face) => face.active)?.fileName ?? null,
       faces: DEVICE.watchfaces.map((face) => ({ ...face })),
+      elapsedMs: 420,
+    };
+  },
+
+  async updateAlarm(request: AlarmUpdateRequest): Promise<AlarmManageResult> {
+    await latency();
+    failIfAsked("The alarm change");
+    if (!demoEnabled) {
+      throw new MockDataError(
+        "Live alarm editing is disabled until the Watch Fit 4 write path has been verified on real hardware. Nothing was changed. Demo mode still edits the simulator.",
+      );
+    }
+    const model = demoConnection().model;
+    if (model?.id !== "watch-fit-4" || (model.support ?? (model.verified ? "verified" : "unverified")) !== "verified") {
+      throw new MockDataError(
+        "Alarm editing is limited to the verified Watch Fit 4 in this version; this watch is not changed.",
+      );
+    }
+    const alarm = ALARMS.find((entry) => entry.index === request.index);
+    if (alarm === undefined) {
+      throw new MockDataError(
+        "That alarm is no longer in the watch's list. Nothing was sent; read the alarms again and repeat the edit.",
+      );
+    }
+    const current = mockAlarmSettings(alarm);
+    const same = (left: AlarmSettings, right: AlarmSettings) =>
+      left.enabled === right.enabled &&
+      left.hour === right.hour &&
+      left.minute === right.minute &&
+      left.repeatDays.join() === right.repeatDays.join();
+    if (!same(current, request.expected)) {
+      throw new MockDataError(
+        "The alarm changed on the watch since it was read. Nothing was sent; read the alarms again and repeat the edit.",
+      );
+    }
+    if (same(current, request.updated)) {
+      throw new MockDataError("The alarm already has those settings. Nothing was sent.");
+    }
+    alarm.enabled = request.updated.enabled;
+    alarm.hour = request.updated.hour;
+    alarm.minute = request.updated.minute;
+    alarm.repeatDays = [...request.updated.repeatDays];
+    const group = WATCH_SETTINGS.find((entry) => entry.id === "alarms");
+    if (group !== undefined) group.rows = mockAlarmRows();
+    return {
+      alarm: { ...alarm, repeatDays: [...alarm.repeatDays] },
+      alarms: ALARMS.map((entry) => ({ ...entry, repeatDays: [...entry.repeatDays] })),
       elapsedMs: 420,
     };
   },

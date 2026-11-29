@@ -1032,6 +1032,7 @@ fn summary_from(
         start: time::local_iso(start),
         duration_seconds: duration,
         distance_meters: distance,
+        elevation_gain_meters: summary.elevation_gain_meters,
         kcal: summary.calories.unwrap_or_default(),
         avg_heart_rate: average_heart_rate(samples),
         max_heart_rate: summary.max_heart_rate,
@@ -1297,6 +1298,7 @@ fn empty_workout() -> WorkoutDetailPayload {
             start: time::now_iso(),
             duration_seconds: 0,
             distance_meters: 0,
+            elevation_gain_meters: None,
             kcal: 0,
             avg_heart_rate: None,
             max_heart_rate: None,
@@ -1632,7 +1634,7 @@ fn contacts(cache: &AreaCache) -> CommandResult<ContactsInfo> {
     })
 }
 
-fn alarms(cache: &AreaCache) -> CommandResult<Vec<AlarmInfo>> {
+pub(crate) fn alarms(cache: &AreaCache) -> CommandResult<Vec<AlarmInfo>> {
     let Some(value) = cached(cache, "alarms")? else {
         return Ok(Vec::new());
     };
@@ -1640,12 +1642,19 @@ fn alarms(cache: &AreaCache) -> CommandResult<Vec<AlarmInfo>> {
         area: "alarms".to_owned(),
         detail: error.to_string(),
     })?;
-    Ok(read
-        .event_alarms
+    Ok(alarm_infos(&read))
+}
+
+/// Maps a decoded alarm document to the rows the Settings screen shows.
+#[must_use]
+pub(crate) fn alarm_infos(read: &AlarmsRead) -> Vec<AlarmInfo> {
+    read.event_alarms
+        .as_deref()
         .unwrap_or_default()
-        .into_iter()
+        .iter()
+        .cloned()
         .filter_map(alarm_row)
-        .collect())
+        .collect()
 }
 
 fn alarm_row(alarm: EventAlarm) -> Option<AlarmInfo> {
@@ -1659,12 +1668,36 @@ fn alarm_row(alarm: EventAlarm) -> Option<AlarmInfo> {
     })
 }
 
-/// Alarm repeat mask: bit 0 is Monday, per `docs/data/other.md`.
+/// Alarm repeat mask: bit 0 is Monday, per `docs/data/other.md` and
+/// `huabridge_proto::codec::alarms::repeat_day_numbers`.
 fn repeat_days(mask: u64) -> Vec<u32> {
-    (0..7)
-        .filter(|day| mask & (1 << day) != 0)
-        .map(|day| day + 1)
+    huabridge_proto::codec::alarms::repeat_day_numbers(mask)
+        .into_iter()
+        .map(u32::from)
         .collect()
+}
+
+/// The repeat days in the Settings row and next-alarm copy.
+fn repeat_label(days: &[u32]) -> String {
+    match days {
+        [] => "once".to_owned(),
+        [1, 2, 3, 4, 5] => "weekdays".to_owned(),
+        [6, 7] => "weekends".to_owned(),
+        [1, 2, 3, 4, 5, 6, 7] => "every day".to_owned(),
+        _ => {
+            const NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+            days.iter()
+                .filter_map(|day| {
+                    usize::try_from(*day)
+                        .ok()
+                        .and_then(|day| day.checked_sub(1))
+                        .and_then(|day| NAMES.get(day))
+                })
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    }
 }
 
 fn settings_groups(
@@ -1701,6 +1734,35 @@ fn settings_groups(
                 ),
                 device("Alarms", format!("{} stored", alarms.len())),
             ],
+        },
+        WatchSettingGroup {
+            id: "alarms".to_owned(),
+            title: "Alarms".to_owned(),
+            description:
+                "Event alarms read from the watch. The repeat mask is shown as the days it sets."
+                    .to_owned(),
+            rows: if alarms.is_empty() {
+                vec![device("Event alarms", "None stored".to_owned())]
+            } else {
+                alarms
+                    .iter()
+                    .map(|alarm| WatchSettingRow {
+                        label: if alarm.name.is_empty() {
+                            format!("Alarm {}", alarm.index + 1)
+                        } else {
+                            alarm.name.clone()
+                        },
+                        value: format!(
+                            "{}, {:02}:{:02}, {}",
+                            if alarm.enabled { "On" } else { "Off" },
+                            alarm.hour,
+                            alarm.minute,
+                            repeat_label(&alarm.repeat_days)
+                        ),
+                        hint: None,
+                    })
+                    .collect()
+            },
         },
         WatchSettingGroup {
             id: "display".to_owned(),
@@ -4001,5 +4063,23 @@ mod tests {
             missing.export.tcx_reason.as_deref(),
             Some("the workout has no recorded distance")
         );
+    }
+
+    #[test]
+    fn a_summary_elevation_gain_reaches_the_workout_row() {
+        let recorded = summary_from(
+            &RawWorkoutSummary {
+                number: Some(7),
+                start: Some(1_700_000_000),
+                elevation_gain_meters: Some(123.4),
+                ..RawWorkoutSummary::default()
+            },
+            &[],
+            false,
+        );
+        assert_eq!(recorded.elevation_gain_meters, Some(123.4));
+
+        let missing = summary_from(&RawWorkoutSummary::default(), &[], false);
+        assert_eq!(missing.elevation_gain_meters, None);
     }
 }

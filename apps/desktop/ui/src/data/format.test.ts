@@ -1,6 +1,79 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes } from "./format";
+import {
+  formatAlarmTime,
+  formatBytes,
+  formatRepeatDays,
+  nextAlarm,
+} from "./format";
+import type { AlarmInfo } from "./types";
+
+function alarm(
+  index: number,
+  enabled: boolean,
+  hour: number,
+  minute: number,
+  repeatDays: number[],
+): AlarmInfo {
+  return { index, enabled, hour, minute, repeatDays, name: `Alarm ${index + 1}` };
+}
+
+describe("alarm display", () => {
+  it("names the weekday mask from Monday bit zero", () => {
+    expect(formatRepeatDays([])).toBe("once");
+    expect(formatRepeatDays([1, 2, 3, 4, 5])).toBe("weekdays");
+    expect(formatRepeatDays([6, 7])).toBe("weekends");
+    expect(formatRepeatDays([1, 2, 3, 4, 5, 6, 7])).toBe("every day");
+    expect(formatRepeatDays([2, 4])).toBe("Tue, Thu");
+    expect(formatRepeatDays([0, 8])).toBe("");
+    expect(formatAlarmTime(7, 5)).toBe("07:05");
+  });
+
+  it("computes the next repeating occurrence from the weekday mask", () => {
+    // 2026-11-29 is a Sunday.
+    const now = "2026-11-29T06:00:00+01:00";
+    expect(nextAlarm([alarm(0, true, 6, 45, [1, 2, 3, 4, 5])], now)).toEqual({
+      hour: 6,
+      minute: 45,
+      date: "2026-11-30",
+      undatedSingles: 0,
+    });
+    expect(nextAlarm([alarm(0, true, 8, 0, [7])], now)).toEqual({
+      hour: 8,
+      minute: 0,
+      date: "2026-11-29",
+      undatedSingles: 0,
+    });
+  });
+
+  it("uses the same day when the time is still ahead and skips a passed time", () => {
+    const monday = "2026-11-30T06:00:00+01:00";
+    expect(nextAlarm([alarm(0, true, 6, 45, [1])], monday)?.date).toBe("2026-11-30");
+    const later = "2026-11-30T07:00:00+01:00";
+    expect(nextAlarm([alarm(0, true, 6, 45, [1])], later)?.date).toBe("2026-12-07");
+  });
+
+  it("never invents a date for a one-shot alarm", () => {
+    const now = "2026-11-29T06:00:00+01:00";
+    expect(nextAlarm([alarm(0, true, 6, 45, [])], now)).toEqual({
+      hour: 6,
+      minute: 45,
+      date: null,
+      undatedSingles: 1,
+    });
+    expect(nextAlarm([alarm(0, false, 6, 45, [])], now)).toBeNull();
+  });
+
+  it("keeps repeating and one-shot alarms distinguishable in the result", () => {
+    const now = "2026-11-29T06:00:00+01:00";
+    const next = nextAlarm(
+      [alarm(0, true, 6, 45, [1, 2, 3, 4, 5]), alarm(1, true, 9, 0, [])],
+      now,
+    );
+    expect(next?.date).toBe("2026-11-30");
+    expect(next?.undatedSingles).toBe(1);
+  });
+});
 
 describe("formatBytes", () => {
   it("uses binary units and the examples from the Music screens", () => {

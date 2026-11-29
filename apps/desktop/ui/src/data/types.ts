@@ -399,6 +399,8 @@ export interface WorkoutSummary {
   start: IsoInstant;
   durationSeconds: number;
   distanceMeters: number;
+  /** Summary elevation gain from `17/08`; null when the watch did not report one. */
+  elevationGainMeters: number | null;
   kcal: number;
   avgHeartRate: number | null;
   maxHeartRate: number | null;
@@ -630,6 +632,32 @@ export interface AlarmInfo {
   /** Weekday numbers, 1 = Monday. Empty means once. */
   repeatDays: number[];
   name: string;
+}
+
+/** The editable part of one event alarm. The name is not editable. */
+export interface AlarmSettings {
+  enabled: boolean;
+  hour: number;
+  minute: number;
+  /** Weekday numbers, 1 = Monday … 7 = Sunday. Empty means once. */
+  repeatDays: number[];
+}
+
+/** One confirmed alarm update, with the watch's readback list. */
+export interface AlarmManageResult {
+  alarm: AlarmInfo;
+  alarms: AlarmInfo[];
+  elapsedMs: number;
+}
+
+/** The screen's confirmation payload for one alarm update. */
+export interface AlarmUpdateRequest {
+  index: number;
+  /** The state shown when the dialog opened. A different fresh state is a stale edit. */
+  expected: AlarmSettings;
+  updated: AlarmSettings;
+  /** Required for a real watch; the simulator does not need it. */
+  confirmed: boolean;
 }
 
 export interface WatchSettingRow {

@@ -2272,11 +2272,81 @@ select.input {
   width: 1%;
 }
 
+.workout-table th.col-pick,
+.workout-table td.col-pick {
+  width: 1%;
+  text-align: right;
+}
+
 /* The totals line follows the table's cell padding, not the panel's: the range starts under Date
    and the sums end under the last numeric column. */
 .workout-table + .table-foot {
   padding-left: 12px;
   padding-right: 12px;
+}
+
+/* A card is a wrapper around its compare control and the link, so the checkbox never nests inside
+   the anchor. */
+.workout-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workout-card-pick {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.workout-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workout-card-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.workout-range-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 220px));
+  gap: var(--gap);
+}
+
+.weekly-table th.col-week,
+.weekly-table td.col-week {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.weekly-table th.num,
+.weekly-table td.num {
+  width: 1%;
+}
+
+.compare-sessions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  margin-bottom: 14px;
+}
+
+.compare-session {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.compare-table th[scope="row"] {
+  text-align: left;
+  font-weight: 500;
 }
 
 .table tr.failed td {
@@ -3890,6 +3960,11 @@ select.input {
   .workout-table + .table-foot {
     padding-left: 10px;
     padding-right: 10px;
+  }
+
+  .workout-range-fields,
+  .compare-sessions {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .table th {

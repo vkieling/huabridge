@@ -1,9 +1,9 @@
 # Alarms, watchfaces, apps, music, contacts, DataSync config
 
-Read requests from services `08`, `27`, `2A`, `25` and `03`. No settings are written. The writes in
-this page are the music delete (`25/08`) and the watchface activate/delete (`27/03`), each a
-separate write intent ([`Music operations`](#music-operations--2508),
-[`Watchfaces`](#watchfaces--27)).
+Read requests from services `08`, `27`, `2A`, `25` and `03`. The writes in this page are the
+event-alarm list update (`08/01`), the music delete (`25/08`) and the watchface
+activate/delete (`27/03`), each a separate write intent ([`Alarms`](#alarms--08),
+[`Music operations`](#music-operations--2508), [`Watchfaces`](#watchfaces--27)).
 
 ## Alarms — `08`
 
@@ -19,6 +19,82 @@ Event alarms (`08/03`, request empty `01`):
 Smart alarm (`08/04`, request empty `01`): `81 { 82 { 04 enabled, 05 time, 06 repeat,
 07 aheadMinutes } }`. The reference client allows both requests to fail without aborting its init; the
 CLI reports the failure per sub-read.
+
+### Weekday mapping
+
+The repeat mask is the reference client's repetition mask unchanged, not a Huawei-specific
+encoding: Gadgetbridge's `GetEventAlarmList` passes `EventAlarm.repeat` straight into
+`Alarm.getRepetition()`, and `AlarmsRequest.addEventAlarm` passes `Alarm.getRepetition()` straight
+back into `Alarms.EventAlarm(..., repeat, ...)`. That mask is `Alarm.ALARM_MON = 1`,
+`ALARM_TUE = 2`, `ALARM_WED = 4`, `ALARM_THU = 8`, `ALARM_FRI = 16`, `ALARM_SAT = 32`,
+`ALARM_SUN = 64`. Therefore **bit 0 is Monday and bit 6 is Sunday**; `0` means once, `0x1f`
+(`31`) is Monday–Friday and `0x7f` (`127`) is every day. Bit 7 is unused and this build refuses a
+mask that sets it. The event-alarm fixture's `repeat = 31` on a 07:30 "Wake" alarm is consistent
+with a weekday alarm, not with a Sunday-first mask.
+
+### Event-alarm write — `08/01`
+
+`08/01` **replaces the whole event-alarm list**; it is not a per-slot patch. The reference client's
+`Alarms.EventAlarmsRequest` re-encodes every `EventAlarm` it holds and sends:
+
+```
+81 {
+  82 { 03 index, 04 enabled, 05 time, 06 repeat, 07 name }
+  82 { … } …
+}
+```
+
+An empty list is serialised as `82 { 03 = 1 }` to disable every alarm. There is no documented
+partial update and no documented create-at-index command; a new alarm is simply another item in the
+replaced list.
+
+**Host rules in this build.** The wire layout and whole-list semantics are evidenced by the
+reference client source above; the Fit 4's `08/01` reply and list effect have **not** been exercised
+live yet, so the write is capability-gated and marked unverified below.
+
+- **Gate.** Service `0x08`, the `08/03` read and the `08/01` write must each be advertised. Command
+  `0x01` must come from the raw command set: `supports_command(0x08, 0x01)` alone means "service
+  0x08 exists", not "the write is advertised". Only `DeviceProfile::watch_fit_4()` with
+  `Support::Verified` may build the write; experimental Fit rows and unknown models are refused
+  before a read.
+- **Live availability.** The desktop backend refuses **every live edit** while
+  `huabridge_session::areas::alarms::LIVE_ALARM_EDIT_VERIFIED` is `false` (it is deliberately false).
+  The simulator/demo path remains available and the protocol code stays ready for the one deliberate
+  hardware-verification run. There is no environment variable or settings switch that bypasses this;
+  enabling live editing is a code change after the verification below.
+- **Target identity.** Exactly one existing index from a fresh `08/03` read. The caller passes the
+  state it displayed, plus the non-empty name it observed when the watch reported one. A different
+  fresh time, enabled flag, repeat mask or name is a stale conflict and **nothing is sent**. A
+  missing index is refused. The build never creates or deletes an alarm and never renames one.
+  Limit: when the watch reports no name, a replaced slot with the same index and schedule cannot be
+  distinguished from the original; the UI and docs must say that rather than claim identity.
+- **Preservation and duplicate indices.** Every item is addressed by index; the build refuses a list
+  with a missing index, a duplicate index, or duplicate `03`–`07` fields inside one item before it
+  sends anything. Every other `82` item is copied from the fresh read and re-encoded with its
+  original fields, including tags this build does not understand. Only the target's `04`, `05` and
+  `06` values change; a missing tag is inserted. Siblings keep their known fields and their unknown
+  fields. Wire order is allowed to change because the list is index-addressed.
+- **Confirmation, full readback.** The UI must confirm the change. After one `08/01`, the session
+  re-reads `08/03` on the same connection and compares the **whole list**: every pre-write index must
+  still exist with no new index; every sibling's enabled flag, time, repeat mask, name and unknown
+  fields must match; the target's time, enabled flag and repeat mask must match the request; and the
+  target's preserved name and unknown fields must match the pre-write item. Known defaults are
+  normalized (`04` absent = false, `06` absent = once, empty/absent name equivalent) and field order
+  is ignored, but unknown-field values are compared exactly. Only that match is reported as applied;
+  the fresh list is the cache document.
+- **Unconfirmed.** A timeout, a failed readback, a missing/changed/added sibling, or a target whose
+  preserved name or unknown fields changed is reported as sent but unconfirmed, with instructions to
+  re-read. There is no automatic retry. A non-success `0x7f` is a refusal and also stops without a
+  retry.
+- **Smart alarm.** `08/02` (set smart alarm) and `08/04` are never sent by the alarm intent. The
+  Fit 4 does not advertise `08/04`, and the smart alarm is outside this edit path.
+
+**Unresolved live verification.** What the Fit 4 answers to `08/01`, whether it accepts the
+reference client's item layout unchanged, how it normalizes known fields, and whether it keeps
+unknown fields are still unknown. That is why live editing is hard-disabled. The verification run
+must first flip nothing: use the simulator until the hardware run reads a non-empty event-alarm list,
+changes one alarm, confirms the full-list readback and the on-watch Alarm app, and records the raw
+`08/01` reply. Only then should `LIVE_ALARM_EDIT_VERIFIED` be changed, in its own deliberate commit.
 
 ## Watchfaces — `27`
 

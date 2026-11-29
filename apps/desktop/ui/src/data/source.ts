@@ -10,6 +10,8 @@ import type { DayMetric } from "./derive";
 import type {
   AboutInfo,
   AccountStatus,
+  AlarmManageResult,
+  AlarmUpdateRequest,
   AppleMusicDownloadRequest,
   AppleMusicDownloadResult,
   AppleMusicResolveProgress,
@@ -184,6 +186,15 @@ export interface DataSource {
    * shows inline.
    */
   manageWatchface(request: WatchfaceManageRequest): Promise<WatchfaceManageResult>;
+  /**
+   * Changes one existing event alarm (`08/01`): time, enabled flag and repeat days only.
+   *
+   * A real watch needs `request.confirmed`; the simulator does not. The backend reads the list
+   * fresh, refuses a target that changed since `expected`, writes the full list with every other
+   * alarm preserved, and reads it back before resolving. A timeout or a readback that disagrees
+   * rejects as unconfirmed and is never retried. The caller refetches `deviceInfo()` afterwards.
+   */
+  updateAlarm(request: AlarmUpdateRequest): Promise<AlarmManageResult>;
 
   /* music providers (Pocket Casts) */
   /** Account state and the one-time network consent. Never a token. */
