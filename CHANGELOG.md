@@ -30,6 +30,13 @@ explicit acknowledgement before any write.
   GPS/PDR) and the P2P dictionary (skin temperature, HRV, emotion, sleep apnea).
 - A Tauri 2 desktop app with a React UI: today/trends/day detail, sleep and workouts with route
   maps, device and sync screens, diagnostics, watchface management, and music transfer.
+- Durable per-source read status for basic sleep, detailed sleep and stress, kept apart from sync
+  coverage: not synced, successfully empty for the window, old-only records, unsupported by the
+  watch, unrecognized file format, and failed reads stay distinct, and Diagnostics shows each
+  source's last successful read. Stale and partial payloads never advance the source's covered
+  window; stress completeness is carried as complete, incomplete or unknown from the actual
+  download length and a credible declared size, and old-sync files aggregate the same evidence
+  conservatively.
 - Desktop music sources: local files, Apple Music links, public Spotify playlists through the
   user's own `spotdl`, and YouTube/YouTube Music through the user's own `yt-dlp` and `ffmpeg`.
 - A macOS Bluetooth Classic helper (`HuaBridgeMacBT` and the `HuaBridgeBTHelper` NDJSON process),

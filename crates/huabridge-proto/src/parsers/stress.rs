@@ -72,6 +72,29 @@ pub struct StressEntry {
     pub features: [f64; 12],
 }
 
+/// Whether the downloaded bytes prove a complete version-3 record series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StressCompleteness {
+    /// The actual length and a credible declared size agree on whole 66-byte entries.
+    Complete,
+    /// A trailing fragment or a declared size that disagrees with the download.
+    Incomplete,
+    /// The header carries no usable declared size, so completeness cannot be proven.
+    Unknown,
+}
+
+impl StressCompleteness {
+    /// The JSON spelling used by the session's stress document.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Incomplete => "incomplete",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// The parsed contents of a version-3 file.
 ///
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +103,8 @@ pub struct StressFile {
     pub header: StressHeader,
     /// Every entry with a non-zero start and end, in file order.
     pub entries: Vec<StressEntry>,
+    /// Whether the actual download proved a complete record series.
+    pub completeness: StressCompleteness,
 }
 
 /// The result of parsing `rrisqi_data.bin`.
@@ -130,6 +155,35 @@ impl StressParse {
     pub fn is_unsupported_version(&self) -> bool {
         matches!(self, Self::UnsupportedVersion { .. })
     }
+
+    /// Whether the actual downloaded bytes prove a complete record series.
+    #[must_use]
+    pub const fn completeness(&self) -> StressCompleteness {
+        match self {
+            Self::Parsed(file) => file.completeness,
+            Self::UnsupportedVersion { .. } | Self::TooShort => StressCompleteness::Unknown,
+        }
+    }
+}
+
+/// Judge a version-3 download from its actual length and a credible declared length.
+///
+/// A trailing fragment is always incomplete, even when the header says the file is aligned. A
+/// declared size of `0` is not proof of anything (the reference fixture carries it), so an
+/// otherwise aligned file stays `Unknown` until the format establishes that a real size is present.
+fn completeness(actual_length: usize, declared_length: u64) -> StressCompleteness {
+    let body_length = actual_length.saturating_sub(HEADER_LENGTH);
+    if !body_length.is_multiple_of(ENTRY_LENGTH) {
+        return StressCompleteness::Incomplete;
+    }
+    if declared_length == 0 {
+        return StressCompleteness::Unknown;
+    }
+    if declared_length == actual_length as u64 {
+        StressCompleteness::Complete
+    } else {
+        StressCompleteness::Incomplete
+    }
 }
 
 /// Parses a `rrisqi_data.bin` file.
@@ -154,7 +208,11 @@ pub fn parse(data: &[u8]) -> StressParse {
         }
         offset += ENTRY_LENGTH;
     }
-    StressParse::Parsed(StressFile { header, entries })
+    StressParse::Parsed(StressFile {
+        header,
+        entries,
+        completeness: completeness(data.len(), header.file_size),
+    })
 }
 
 /// Reads the three header fields, or `None` when the file is shorter than the header.
@@ -282,5 +340,61 @@ mod tests {
         assert!(parsed.is_unsupported_version());
         assert_eq!(parsed.header().map(|header| header.version), Some(0x0e00));
         assert!(parsed.entries().is_empty());
+        assert_eq!(parsed.completeness(), StressCompleteness::Unknown);
+    }
+
+    /// A synthetic version-3 download with real entry bodies.
+    fn file(declared: u64, entries: usize, trailing: usize) -> Vec<u8> {
+        let mut file = vec![0u8; HEADER_LENGTH + entries * ENTRY_LENGTH + trailing];
+        file[0..8].copy_from_slice(&declared.to_be_bytes());
+        file[12..14].copy_from_slice(&SUPPORTED_VERSION.to_be_bytes());
+        for index in 0..entries {
+            let offset = HEADER_LENGTH + index * ENTRY_LENGTH;
+            file[offset..offset + 4].copy_from_slice(&1_u32.to_be_bytes());
+            file[offset + 4..offset + 8].copy_from_slice(&2_u32.to_be_bytes());
+        }
+        file
+    }
+
+    #[test]
+    fn a_complete_download_is_complete_only_when_the_lengths_agree() {
+        let complete = file(HEADER_LENGTH as u64 + ENTRY_LENGTH as u64, 1, 0);
+        assert_eq!(
+            parse(&complete).completeness(),
+            StressCompleteness::Complete
+        );
+    }
+
+    #[test]
+    fn an_aligned_declared_size_cannot_hide_a_truncated_actual_download() {
+        // The header advertises two entries but only one entry arrived. Both lengths are aligned,
+        // so the actual/declared comparison is the only evidence of the missing entry.
+        let truncated = file(HEADER_LENGTH as u64 + 2 * ENTRY_LENGTH as u64, 1, 0);
+        assert_eq!(
+            parse(&truncated).completeness(),
+            StressCompleteness::Incomplete
+        );
+        assert_eq!(parse(&truncated).entries().len(), 1);
+    }
+
+    #[test]
+    fn a_declared_size_that_expects_a_missing_whole_entry_is_incomplete() {
+        let missing = file(HEADER_LENGTH as u64 + ENTRY_LENGTH as u64, 0, 0);
+        assert_eq!(
+            parse(&missing).completeness(),
+            StressCompleteness::Incomplete
+        );
+    }
+
+    #[test]
+    fn a_zero_header_size_never_proves_completeness_and_a_fragment_is_incomplete() {
+        let aligned = file(0, 1, 0);
+        assert_eq!(parse(&aligned).completeness(), StressCompleteness::Unknown);
+
+        let fragment = file(0, 1, 10);
+        assert_eq!(
+            parse(&fragment).completeness(),
+            StressCompleteness::Incomplete
+        );
     }
 }

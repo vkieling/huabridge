@@ -1228,6 +1228,44 @@ export interface AreaSyncStatus {
   lastOkAt: IsoInstant | null;
 }
 
+/* ---------------------------------------------------------- data sources */
+
+/**
+ * What the latest read of one data source produced.
+ *
+ * `empty` is a successful answer with no records for the window; it is not a zero and does not say
+ * anything about records outside the window.
+ */
+export type SourceState =
+  | "ok"
+  | "empty"
+  | "stale"
+  | "unsupported"
+  | "unrecognized"
+  | "failed"
+  | "notSynced";
+
+/**
+ * One durable data-source status.
+ *
+ * `source` names the stream (`sleep-basic`, `files-sleep`, `stress`); the latest attempt and the
+ * last successful read are separate so a failed attempt does not hide an earlier read.
+ */
+export interface SourceStatus {
+  source: string;
+  label: string;
+  state: SourceState;
+  detail: string | null;
+  origin: string | null;
+  windowSince: IsoInstant | null;
+  windowUntil: IsoInstant | null;
+  attemptedAt: IsoInstant | null;
+  lastSuccessAt: IsoInstant | null;
+  lastSuccessOrigin: string | null;
+  lastSuccessWindowSince: IsoInstant | null;
+  lastSuccessWindowUntil: IsoInstant | null;
+}
+
 /* ------------------------------------------------------------------- trace */
 
 export type TraceDirection = "out" | "in" | "event";

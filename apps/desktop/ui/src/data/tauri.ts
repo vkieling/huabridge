@@ -52,6 +52,7 @@ import type {
   RangeKey,
   SleepConsistency,
   SleepNight,
+  SourceStatus,
   SpotifyDownloadRequest,
   SpotifyDownloadResult,
   SpotifyResolveProgress,
@@ -282,6 +283,10 @@ export const tauriSource: DataSource = {
       area: row.area as AreaId,
       outcome: toSyncOutcome(row.outcome),
     }));
+  },
+
+  async sourceStatus(): Promise<SourceStatus[]> {
+    return call(commands.sourceStatus());
   },
 
   async daySummary(date: IsoDate): Promise<DaySummary> {

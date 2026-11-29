@@ -12,7 +12,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { AppActionsContext } from "../app-context";
-import type { AreaSyncStatus, SleepNight } from "../data/types";
+import type { AreaSyncStatus, SleepNight, SourceStatus } from "../data/types";
 import { keys } from "../lib/keys";
 import { resetSyncSelectionForTests, setSyncSelection } from "../lib/sync-selection";
 import Sleep from "./Sleep";
@@ -50,12 +50,49 @@ function night(date: string): SleepNight {
   };
 }
 
-function render(status: AreaSyncStatus, nights: SleepNight[], busy = false): string {
+function source(
+  id: string,
+  label: string,
+  state: SourceStatus["state"],
+  origin: string | null = null,
+): SourceStatus {
+  return {
+    source: id,
+    label,
+    state,
+    detail: null,
+    origin,
+    windowSince: "2026-10-23T16:32:04+01:00",
+    windowUntil: "2026-11-22T16:32:04+01:00",
+    attemptedAt: "2026-11-22T16:32:04+01:00",
+    lastSuccessAt: state === "ok" || state === "empty" ? "2026-11-22T16:32:04+01:00" : null,
+    lastSuccessOrigin: state === "ok" || state === "empty" ? origin : null,
+    lastSuccessWindowSince: state === "ok" || state === "empty" ? "2026-10-23T16:32:04+01:00" : null,
+    lastSuccessWindowUntil: state === "ok" || state === "empty" ? "2026-11-22T16:32:04+01:00" : null,
+  };
+}
+
+function render(
+  status: AreaSyncStatus,
+  nights: SleepNight[],
+  busy = false,
+  sources: SourceStatus[] = [
+    source("sleep-basic", "Basic sleep", nights.length > 0 ? "ok" : "notSynced", "07/0D"),
+    source(
+      "files-sleep",
+      "Detailed sleep",
+      status.outcome === "ok" ? "ok" : "notSynced",
+      "TruSleep dictionary",
+    ),
+    source("stress", "Stress", "ok", "rrisqi_data.bin"),
+  ],
+): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(keys.nights(30), nights);
   client.setQueryData(keys.syncStatus, [status]);
+  client.setQueryData(keys.sourceStatus, sources);
   // The screen selects the latest night, so seed that detail too; the tiles live there.
   if (nights[0]) client.setQueryData(keys.night(nights[0].date), nights[0]);
   return renderToStaticMarkup(
@@ -133,6 +170,53 @@ describe("Sleep empty state", () => {
 
     expect(markup).toContain("No nights recorded");
     expect(markup).not.toContain("No sleep records yet");
+  });
+
+  it("shows both source states and calls a successful empty window empty, not failed", () => {
+    const markup = render(filesStatus("ok"), [], false, [
+      source("sleep-basic", "Basic sleep", "empty", "07/0D"),
+      source("files-sleep", "Detailed sleep", "empty", "TruSleep dictionary"),
+      source("stress", "Stress", "ok", "rrisqi_data.bin"),
+    ]);
+
+    expect(markup).toContain("Basic sleep");
+    expect(markup).toContain("Detailed sleep");
+    expect(markup).toContain(">No data</span>");
+    expect(markup).toContain("Read ");
+    expect(markup).toContain("No sleep in this window");
+    expect(markup).toContain("That is not a zero-length night");
+  });
+
+  it("separates an unsupported detailed-sleep source from a failed or unreadable one", () => {
+    const unsupported = render(filesStatus("skipped"), [], false, [
+      source("sleep-basic", "Basic sleep", "ok", "07/0D"),
+      source("files-sleep", "Detailed sleep", "unsupported"),
+    ]);
+    expect(unsupported).toContain("Detailed sleep is not supported");
+    expect(unsupported).toContain(">Not supported</span>");
+
+    const failed = render(filesStatus("error"), [], false, [
+      source("sleep-basic", "Basic sleep", "ok", "07/0D"),
+      source("files-sleep", "Detailed sleep", "failed"),
+    ]);
+    expect(failed).toContain("The detailed sleep read failed");
+    expect(failed).toContain(">Failed</span>");
+
+    const unrecognized = render(filesStatus("ok"), [], false, [
+      source("sleep-basic", "Basic sleep", "ok", "07/0D"),
+      source("files-sleep", "Detailed sleep", "unrecognized"),
+    ]);
+    expect(unrecognized).toContain("Detailed sleep format not recognized");
+    expect(unrecognized).toContain(">Format not recognized</span>");
+    expect(unrecognized).toContain("Open Diagnostics");
+
+    const stale = render(filesStatus("ok"), [], false, [
+      source("sleep-basic", "Basic sleep", "ok", "07/0D"),
+      source("files-sleep", "Detailed sleep", "stale", "TruSleep dictionary"),
+    ]);
+    expect(stale).toContain("Only older sleep records");
+    expect(stale).toContain(">Old data</span>");
+    expect(stale).toContain("Nothing from this");
   });
 
   it("shows the date of a months-old latest night", () => {

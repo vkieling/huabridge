@@ -72,6 +72,8 @@ export const keys = {
   appleMusicResolve: ["apple-music", "resolve"] as const,
   syncLog: (limit: number) => ["sync-log", limit] as const,
   syncStatus: ["sync-status"] as const,
+  /** Durable read status of basic sleep, detailed sleep and stress. */
+  sourceStatus: ["source-status"] as const,
   trace: ["trace"] as const,
   /** The running bundle's identity; it cannot change while the window is open. */
   about: ["about"] as const,

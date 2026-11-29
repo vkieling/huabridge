@@ -44,9 +44,9 @@ use dto::{
     AccountStatus, AlarmManageResult, AlarmSettings, AreaSyncStatus, CapabilityReport,
     ConnectionSnapshot, DayDetail, DayMetric, DaySummary, DemoStatus, DeviceInfo, DeviceSummary,
     MusicDeleteResult, MusicLibrary, MusicUploadProgress, MusicUploadResult, PairOutcome,
-    PairProgress, PairingStatus, ProviderDownloadProgress, SleepNight, StartupStatus, SyncProgress,
-    SyncRequest, SyncRun, SyncTrigger, TraceEvent, WatchfaceInfo, WatchfaceManageResult,
-    WatchfaceOperation, WorkoutDetailPayload, WorkoutSummary,
+    PairProgress, PairingStatus, ProviderDownloadProgress, SleepNight, SourceStatus, StartupStatus,
+    SyncProgress, SyncRequest, SyncRun, SyncTrigger, TraceEvent, WatchfaceInfo,
+    WatchfaceManageResult, WatchfaceOperation, WorkoutDetailPayload, WorkoutSummary,
 };
 use error::{CommandError, CommandResult};
 use opener::{OpenerUpload, WatchOpener};
@@ -541,6 +541,18 @@ fn sync_log(state: State<'_, Arc<AppState>>, limit: u32) -> CommandResult<Vec<Sy
 fn sync_status(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<AreaSyncStatus>> {
     let (address, _) = state.current_device();
     state.with_database(|database| queries::area_sync_status(database, &address))
+}
+
+/// The durable read status of the basic-sleep, detailed-sleep and stress sources.
+///
+/// # Errors
+///
+/// [`CommandError::Store`] when the store cannot be opened.
+#[tauri::command]
+#[specta::specta]
+fn source_status(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<SourceStatus>> {
+    let (address, _) = state.current_device();
+    state.with_database(|database| queries::source_statuses(database, &address))
 }
 
 /* ------------------------------------------------------------------- health */
@@ -2581,6 +2593,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             cancel_sync,
             sync_log,
             sync_status,
+            source_status,
             day_summary,
             day_detail,
             daily_metrics,

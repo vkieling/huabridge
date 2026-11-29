@@ -26,7 +26,10 @@ use huabridge_proto::codec::workout::{
     WorkoutSample as RawWorkoutSample, WorkoutSummary as RawWorkoutSummary,
 };
 use huabridge_proto::policy::Area;
-use huabridge_store::records::{Metric, SleepNight as StoreSleepNight, TruSleepNight};
+use huabridge_store::records::{
+    Metric, SOURCE_FILES_SLEEP, SOURCE_SLEEP_BASIC, SOURCE_STRESS, SleepNight as StoreSleepNight,
+    SourceState as StoreSourceState, TruSleepNight,
+};
 use huabridge_store::schema::Database;
 
 use crate::cache::AreaCache;
@@ -1996,6 +1999,72 @@ pub fn area_sync_status(database: &Database, device: &str) -> CommandResult<Vec<
     Ok(rows)
 }
 
+/// The durable read status of the sleep and stress sources, in screen order.
+///
+/// A source with no row is `notSynced` and keeps null timestamps; the three rows are always
+/// returned, so the screens do not have to invent a missing state. Status never changes what a
+/// sync may skip: that is `source_coverage`, read by `sync::incremental_plan`.
+///
+/// # Errors
+///
+/// A store error.
+pub fn source_statuses(database: &Database, device: &str) -> CommandResult<Vec<SourceStatus>> {
+    const SOURCES: [(&str, &str); 3] = [
+        (SOURCE_SLEEP_BASIC, "Basic sleep"),
+        (SOURCE_FILES_SLEEP, "Detailed sleep"),
+        (SOURCE_STRESS, "Stress"),
+    ];
+    let mut rows = Vec::with_capacity(SOURCES.len());
+    for (source, label) in SOURCES {
+        let stored = database.source_status(device, source)?;
+        let state = stored
+            .as_ref()
+            .map_or(SourceState::NotSynced, |status| match status.state {
+                StoreSourceState::Ok => SourceState::Ok,
+                StoreSourceState::Empty => SourceState::Empty,
+                StoreSourceState::Stale => SourceState::Stale,
+                StoreSourceState::Unsupported => SourceState::Unsupported,
+                StoreSourceState::Unrecognized => SourceState::Unrecognized,
+                StoreSourceState::Failed => SourceState::Failed,
+                StoreSourceState::NotSynced => SourceState::NotSynced,
+            });
+        rows.push(SourceStatus {
+            source: source.to_owned(),
+            label: label.to_owned(),
+            state,
+            detail: stored.as_ref().and_then(|status| status.detail.clone()),
+            origin: stored.as_ref().and_then(|status| status.origin.clone()),
+            window_since: stored
+                .as_ref()
+                .and_then(|status| status.window_since)
+                .map(time::local_iso),
+            window_until: stored
+                .as_ref()
+                .and_then(|status| status.window_until)
+                .map(time::local_iso),
+            attempted_at: stored
+                .as_ref()
+                .map(|status| time::local_iso(status.attempted_at)),
+            last_success_at: stored
+                .as_ref()
+                .and_then(|status| status.last_success_at)
+                .map(time::local_iso),
+            last_success_origin: stored
+                .as_ref()
+                .and_then(|status| status.last_success_origin.clone()),
+            last_success_window_since: stored
+                .as_ref()
+                .and_then(|status| status.last_success_window_since)
+                .map(time::local_iso),
+            last_success_window_until: stored
+                .as_ref()
+                .and_then(|status| status.last_success_window_until)
+                .map(time::local_iso),
+        });
+    }
+    Ok(rows)
+}
+
 /// Where a display name came from.
 ///
 /// The shell only ever renders [`DisplayName::text`]; the source exists so callers can tell a real
@@ -2568,6 +2637,73 @@ mod tests {
             .expect("workouts row");
         assert_eq!(workouts.outcome, None, "the area never finished a run");
         assert_eq!(workouts.last_ok_at, None);
+    }
+
+    #[test]
+    fn source_status_rows_are_three_and_a_missing_row_is_not_synced() {
+        let (_directory, database) = database_with_daytime_states();
+        let rows = source_statuses(&database, DEVICE).expect("statuses");
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.source.as_str())
+                .collect::<Vec<_>>(),
+            vec!["sleep-basic", "files-sleep", "stress"]
+        );
+        assert!(rows.iter().all(|row| row.state == SourceState::NotSynced
+            && row.attempted_at.is_none()
+            && row.last_success_at.is_none()));
+
+        database
+            .record_source_status(
+                DEVICE,
+                SOURCE_FILES_SLEEP,
+                &huabridge_store::records::SourceStatusUpdate {
+                    state: StoreSourceState::Unrecognized,
+                    detail: Some("only version 3 is parsed".to_owned()),
+                    origin: None,
+                    window_since: Some(1_700_000_000),
+                    window_until: Some(1_700_100_000),
+                    attempted_at: 1_700_200_000,
+                },
+            )
+            .expect("status");
+        let rows = source_statuses(&database, DEVICE).expect("statuses");
+        let sleep = rows
+            .iter()
+            .find(|row| row.source == "files-sleep")
+            .expect("sleep row");
+        assert_eq!(sleep.state, SourceState::Unrecognized);
+        assert_eq!(sleep.detail.as_deref(), Some("only version 3 is parsed"));
+        assert!(sleep.attempted_at.is_some());
+        assert!(sleep.last_success_at.is_none());
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.source == "stress")
+                .map(|row| row.state),
+            Some(SourceState::NotSynced)
+        );
+
+        database
+            .record_source_status(
+                DEVICE,
+                SOURCE_FILES_SLEEP,
+                &huabridge_store::records::SourceStatusUpdate {
+                    state: StoreSourceState::Stale,
+                    detail: Some("only older records".to_owned()),
+                    origin: Some("TruSleep dictionary".to_owned()),
+                    window_since: Some(1_700_000_000),
+                    window_until: Some(1_700_100_000),
+                    attempted_at: 1_700_200_100,
+                },
+            )
+            .expect("stale status");
+        let rows = source_statuses(&database, DEVICE).expect("statuses");
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.source == "files-sleep")
+                .map(|row| row.state),
+            Some(SourceState::Stale)
+        );
     }
 
     #[test]

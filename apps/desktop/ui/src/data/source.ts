@@ -47,6 +47,7 @@ import type {
   RangeKey,
   SleepConsistency,
   SleepNight,
+  SourceStatus,
   SpotifyDownloadRequest,
   SpotifyDownloadResult,
   SpotifyResolveProgress,
@@ -119,6 +120,13 @@ export interface DataSource {
   syncLog(limit: number): Promise<SyncRun[]>;
   /** The last finished run of every area, from the store (not just the recent log). */
   syncStatus(): Promise<AreaSyncStatus[]>;
+  /**
+   * The durable read status of basic sleep, detailed sleep and stress.
+   *
+   * This is separate from `syncStatus`: one Files run can leave detailed sleep stored while its
+   * stress sub-read failed, and a later failure must not erase an earlier successful read.
+   */
+  sourceStatus(): Promise<SourceStatus[]>;
 
   /* health */
   daySummary(date: IsoDate): Promise<DaySummary>;

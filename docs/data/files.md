@@ -85,7 +85,15 @@ window should return it again. Check Huawei Health after the first `fetch files`
 - `sequence_data` → see [sleep.md](sleep.md).
 - `rrisqi_data.bin` (big-endian): u64 file size, u16 bitmap, u16 version at offset 12. Version 3
   only: skip to offset 48, then 66-byte entries `[start u32][end u32][algorithm u32][score u8]
-  [level u8][cFlag][type][accFlag][ppgFlag][12 × float32]`.
+  [level u8][cFlag][type][accFlag][ppgFlag][12 × float32]`. Any other version is reported as
+  `version` plus `note`, keeps the raw file, and is not a parsed stress source; the desktop shows
+  it as an unrecognized file format. The Fit 4's version 3584 has no documented layout, so no
+  decoder is inferred. A version-3 series is complete only when the actual downloaded length is
+  whole 66-byte entries and a credible nonzero `fileSize` agrees with it. A trailing fragment, a
+  declared size that disagrees with the download (including a missing whole entry), or a `fileSize`
+  of `0` leaves the series incomplete or unknown, and neither earns stress coverage. Old-sync files
+  are merged the same way: readable entries are kept, but an invalid file makes the merge
+  incomplete and an unsupported version makes it unrecognized.
 - `ecg_analysis_data.bin` (big-endian): header (version must be 0, then package name), records
   `[start u32][end u32][dataLen u32][appVersion 32B][arrhythmiaType u32][avgHR u16][u16]
   [userSymptoms u32]` + `dataLen / 4` float32 samples. Samples are omitted from JSON unless

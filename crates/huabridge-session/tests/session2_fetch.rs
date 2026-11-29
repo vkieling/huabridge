@@ -786,6 +786,10 @@ async fn fetch_all_returns_every_area_from_the_dataset() {
     );
     assert_eq!(files["stress"]["note"], "only version 3 is parsed");
     assert_eq!(
+        files["stress"]["completeness"], "unknown",
+        "an unsupported version has no proven record series"
+    );
+    assert_eq!(
         files["ecg"]["skipped"],
         "expanded capability 106 (ECG) is not set"
     );

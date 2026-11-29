@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
+use huabridge_proto::parsers::stress::StressCompleteness;
 use huabridge_proto::policy::Area;
 use huabridge_session::areas::files::RawFile;
 use huabridge_session::fetch::{
@@ -20,7 +21,10 @@ use huabridge_session::fetch::{
     FetchReport, FetchWindow, SYNC_TIMING_TARGET, SyncTiming, fetch_areas_with_checkpoint,
     sync_timing_enabled,
 };
-use huabridge_store::records::SyncOutcome;
+use huabridge_store::records::{
+    SOURCE_ACTIVITY, SOURCE_FILES_SLEEP, SOURCE_SLEEP_BASIC, SOURCE_STRESS, SOURCE_TRAJECTORIES,
+    SourceState, SourceStatusUpdate, SyncOutcome,
+};
 use huabridge_store::schema::Database;
 use huabridge_transport::Discovery as _;
 
@@ -398,6 +402,14 @@ pub async fn start_sync(
                         options.window_for(area),
                         finished.timestamp(),
                     );
+                    let _ = record_area_source_status(
+                        &guard,
+                        &address,
+                        area,
+                        outcome,
+                        options.window_for(area),
+                        finished.timestamp(),
+                    );
                 }
             }
         }
@@ -693,17 +705,6 @@ const ACTIVITY_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(3);
 /// night in progress, so a record read near midnight is not frozen in its partial form.
 const SLEEP_WINDOW_OVERLAP: chrono::Duration = chrono::Duration::hours(36);
 
-/// Durable coverage source for the per-minute activity stream.
-const SOURCE_ACTIVITY: &str = "activity";
-/// Durable coverage source for the basic sleep stream (`07/0D`).
-const SOURCE_SLEEP_BASIC: &str = "sleep-basic";
-/// Durable coverage source for the Files sleep document (dictionary or legacy fallback).
-const SOURCE_FILES_SLEEP: &str = "files-sleep";
-/// Durable coverage source for the Files stress documents.
-const SOURCE_STRESS: &str = "stress";
-/// Durable coverage source for the Files workout-trajectory listing.
-const SOURCE_TRAJECTORIES: &str = "trajectories";
-
 /// The per-area starts and workout skip sets one desktop sync uses.
 #[derive(Debug, Default)]
 struct IncrementalPlan {
@@ -882,9 +883,14 @@ fn covered_trajectory_start(
 ///
 /// Only an `Ok` area document counts. Within Files, each sub-read counts only when it parsed or was
 /// skipped by a capability gate; an `error` sub-read (a failed transfer or parse) must not advance
-/// coverage, so a later run reads that source again. This is what keeps a partial failure from
-/// hiding old data.
-fn covered_sources(area: Area, outcome: &AreaOutcome<serde_json::Value>) -> Vec<&'static str> {
+/// coverage, so a later run reads that source again. A parsed payload whose records all fall
+/// outside the requested window is not proof of that window either: the raw bytes are kept, but the
+/// source's coverage does not move.
+fn covered_sources(
+    area: Area,
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+) -> Vec<&'static str> {
     let AreaOutcome::Ok(value) = outcome else {
         return Vec::new();
     };
@@ -892,7 +898,7 @@ fn covered_sources(area: Area, outcome: &AreaOutcome<serde_json::Value>) -> Vec<
         // A capped report stored the first `max_records` items only; its window is not covered.
         Area::Activity if untruncated_records(value) => vec![SOURCE_ACTIVITY],
         Area::Sleep if untruncated_records(value) => vec![SOURCE_SLEEP_BASIC],
-        Area::Files => files_covered_sources(value),
+        Area::Files => files_covered_sources(value, window),
         _ => Vec::new(),
     }
 }
@@ -908,28 +914,95 @@ fn untruncated_records(value: &serde_json::Value) -> bool {
             == Some(false)
 }
 
+/// What a parsed record list says about the requested window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowEvidence {
+    /// The watch answered with no records at all: a proven-empty window.
+    Empty,
+    /// At least one record overlaps the requested window.
+    InWindow,
+    /// Records exist, but every one with bounds ends before or starts after the window.
+    Stale,
+    /// The records carried no usable bounds, so the window cannot be proven.
+    Unknown,
+}
+
+/// Judge a parsed record list against the requested window.
+fn window_evidence(records: &[serde_json::Value], window: &FetchWindow) -> WindowEvidence {
+    if records.is_empty() {
+        return WindowEvidence::Empty;
+    }
+    let since = window.since.timestamp();
+    let until = window.until.timestamp();
+    let mut saw_bounds = false;
+    for record in records {
+        let Some(start) = record.get("start").and_then(serde_json::Value::as_i64) else {
+            continue;
+        };
+        let Some(end) = record.get("end").and_then(serde_json::Value::as_i64) else {
+            continue;
+        };
+        saw_bounds = true;
+        if end > since && start < until {
+            return WindowEvidence::InWindow;
+        }
+    }
+    if saw_bounds {
+        WindowEvidence::Stale
+    } else {
+        WindowEvidence::Unknown
+    }
+}
+
+/// Read the parser's completeness metadata from a Files stress document.
+///
+/// The parser owns the actual-length comparison; this only maps its explicit string into the enum.
+/// A document without the key (an older cache) is `Unknown`, never assumed complete.
+fn stress_completeness(document: &serde_json::Value) -> StressCompleteness {
+    match document
+        .get("completeness")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("complete") => StressCompleteness::Complete,
+        Some("incomplete") => StressCompleteness::Incomplete,
+        _ => StressCompleteness::Unknown,
+    }
+}
+
 /// The Files sources a parsed document covers.
 ///
 /// Only a consumed payload counts. A capability skip is not coverage: it would mask a later
 /// supported first backfill, and there is no durable proof that the current capability map still
 /// matches the one that skipped the read. The legacy sleep file is also not coverage: its periods
 /// are cached but not in the durable store, so it cannot prove the dictionary source's history.
-fn files_covered_sources(value: &serde_json::Value) -> Vec<&'static str> {
+/// A stale-only payload and a partial stress series are not coverage of the requested window.
+fn files_covered_sources(value: &serde_json::Value, window: &FetchWindow) -> Vec<&'static str> {
     let mut sources = Vec::new();
-    if value
+    if let Some(sleeps) = value
         .get("sleep")
         .and_then(|sleep| sleep.get("sleeps"))
-        .is_some_and(serde_json::Value::is_array)
+        .and_then(serde_json::Value::as_array)
+        && !matches!(
+            window_evidence(sleeps, window),
+            WindowEvidence::Stale | WindowEvidence::Unknown
+        )
     {
         sources.push(SOURCE_FILES_SLEEP);
     }
     // Only parsed version-3 entries are consumed and stored. An unsupported version carries a
-    // `note` and the raw bytes are kept, but no entries reach `stress_intervals`; that is not
-    // proof of a covered stress window.
-    if value
-        .get("stress")
-        .and_then(|stress| stress.get("entries"))
-        .is_some_and(serde_json::Value::is_array)
+    // `note`, and a partial series keeps a trailing fragment; neither is proof of a covered stress
+    // window.
+    if let Some(stress) = value.get("stress")
+        && let Some(entries) = stress.get("entries").and_then(serde_json::Value::as_array)
+        && stress
+            .get("unrecognized")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+        && stress_completeness(stress) == StressCompleteness::Complete
+        && !matches!(
+            window_evidence(entries, window),
+            WindowEvidence::Stale | WindowEvidence::Unknown
+        )
     {
         sources.push(SOURCE_STRESS);
     }
@@ -954,7 +1027,7 @@ fn record_area_coverage(
     window: &FetchWindow,
     updated_at: i64,
 ) -> CommandResult<()> {
-    for source in covered_sources(area, outcome) {
+    for source in covered_sources(area, outcome, window) {
         database.record_coverage(
             address,
             source,
@@ -964,6 +1037,459 @@ fn record_area_coverage(
         )?;
     }
     Ok(())
+}
+
+/// Records the durable read status of the sleep and stress sources in one area outcome.
+///
+/// This is deliberately separate from [`record_area_coverage`]: coverage says what the next sync may
+/// skip, while this says what the last attempt produced. An `Ok` area can still have a failed or
+/// unreadable sub-source, and a failed area must keep an earlier success. Call it only after the
+/// area reached the store.
+fn record_area_source_status(
+    database: &Database,
+    address: &str,
+    area: Area,
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> CommandResult<()> {
+    for (source, update) in source_status_updates(area, outcome, window, attempted_at) {
+        database.record_source_status(address, source, &update)?;
+    }
+    Ok(())
+}
+
+/// The status updates one area outcome proves.
+///
+/// Basic sleep has one source; Files has the detailed-sleep and stress sources. Every other area
+/// leaves both absent, so a run that excludes Files does not overwrite its last status.
+fn source_status_updates(
+    area: Area,
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> Vec<(&'static str, SourceStatusUpdate)> {
+    match area {
+        Area::Sleep => vec![(
+            SOURCE_SLEEP_BASIC,
+            basic_sleep_status(outcome, window, attempted_at),
+        )],
+        Area::Files => vec![
+            (
+                SOURCE_FILES_SLEEP,
+                files_sleep_status(outcome, window, attempted_at),
+            ),
+            (
+                SOURCE_STRESS,
+                files_stress_status(outcome, window, attempted_at),
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// The status of the basic `07/0D` sleep source.
+fn basic_sleep_status(
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> SourceStatusUpdate {
+    match outcome {
+        AreaOutcome::Ok(value) => {
+            if value
+                .get("recordsTruncated")
+                .and_then(serde_json::Value::as_bool)
+                != Some(false)
+            {
+                return status_update(
+                    SourceState::Failed,
+                    Some("The sleep read was truncated or incomplete."),
+                    None,
+                    window,
+                    attempted_at,
+                );
+            }
+            match basic_sleep_has_periods(value) {
+                Some(true) => {
+                    status_update(SourceState::Ok, None, Some("07/0D"), window, attempted_at)
+                }
+                Some(false) => status_update(
+                    SourceState::Empty,
+                    Some("No sleep periods in this window."),
+                    Some("07/0D"),
+                    window,
+                    attempted_at,
+                ),
+                None => status_update(
+                    SourceState::Failed,
+                    Some("The sleep read returned no period list."),
+                    None,
+                    window,
+                    attempted_at,
+                ),
+            }
+        }
+        AreaOutcome::Skipped(reason)
+            if reason == huabridge_session::fetch::UNREACHABLE_AREA_SKIP =>
+        {
+            status_update(
+                SourceState::NotSynced,
+                Some(reason),
+                None,
+                window,
+                attempted_at,
+            )
+        }
+        AreaOutcome::Skipped(reason) => status_update(
+            SourceState::Unsupported,
+            Some(reason),
+            None,
+            window,
+            attempted_at,
+        ),
+        AreaOutcome::Error(message) => status_update(
+            SourceState::Failed,
+            Some(message),
+            None,
+            window,
+            attempted_at,
+        ),
+    }
+}
+
+/// True when the basic sleep document holds at least one period with a documented sleep code.
+///
+/// `isSleep` is written by the session for every period; the `typeCode` fallback keeps an older
+/// document readable without inventing a value for codes the Fit 4 uses for daytime watch states.
+fn basic_sleep_has_periods(value: &serde_json::Value) -> Option<bool> {
+    if let Some(periods) = value.get("periods").and_then(serde_json::Value::as_array) {
+        return Some(periods.iter().any(is_sleep_period));
+    }
+    let records = value.get("records").and_then(serde_json::Value::as_array)?;
+    Some(records.iter().any(|record| {
+        record
+            .get("periods")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|periods| periods.iter().any(is_sleep_period))
+    }))
+}
+
+/// True for a period the session marked as sleep, or one carrying a documented sleep type code.
+fn is_sleep_period(period: &serde_json::Value) -> bool {
+    period
+        .get("isSleep")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or_else(|| {
+            matches!(
+                period.get("typeCode").and_then(serde_json::Value::as_i64),
+                Some(0x06 | 0x07)
+            )
+        })
+}
+
+/// The status of the Files detailed-sleep source (dictionary or legacy fallback).
+fn files_sleep_status(
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> SourceStatusUpdate {
+    let AreaOutcome::Ok(value) = outcome else {
+        return files_common_status(outcome, window, attempted_at);
+    };
+    let sleep = value.get("sleep");
+    let legacy = value.get("sleepLegacy");
+
+    if let Some(document) = sleep {
+        if let Some(sleeps) = document.get("sleeps").and_then(serde_json::Value::as_array) {
+            return parsed_records_status(
+                sleeps,
+                "TruSleep dictionary",
+                "No detailed sleep records in this window.",
+                "The watch returned only detailed sleep records older than this window.",
+                window,
+                attempted_at,
+            );
+        }
+        if let Some(periods) = document
+            .get("periods")
+            .and_then(serde_json::Value::as_array)
+        {
+            return parsed_records_status(
+                periods,
+                "sleep_state.bin",
+                "No legacy sleep periods in this window.",
+                "The watch returned only legacy sleep periods older than this window.",
+                window,
+                attempted_at,
+            );
+        }
+    }
+
+    if let Some(document) = legacy {
+        if let Some(periods) = document
+            .get("periods")
+            .and_then(serde_json::Value::as_array)
+        {
+            return parsed_records_status(
+                periods,
+                "sleep_state.bin",
+                "No legacy sleep periods in this window.",
+                "The watch returned only legacy sleep periods older than this window.",
+                window,
+                attempted_at,
+            );
+        }
+        if let Some(error) = document.get("error").and_then(serde_json::Value::as_str) {
+            return status_update(SourceState::Failed, Some(error), None, window, attempted_at);
+        }
+    }
+
+    if let Some(error) = sleep
+        .and_then(|document| document.get("error"))
+        .and_then(serde_json::Value::as_str)
+    {
+        let state = if error.starts_with("Malformed Huawei data:") {
+            SourceState::Unrecognized
+        } else {
+            SourceState::Failed
+        };
+        return status_update(state, Some(error), None, window, attempted_at);
+    }
+    if let Some(skipped) = sleep
+        .and_then(|document| document.get("skipped"))
+        .and_then(serde_json::Value::as_str)
+    {
+        return status_update(
+            SourceState::Unsupported,
+            Some(skipped),
+            None,
+            window,
+            attempted_at,
+        );
+    }
+    if let Some(skipped) = legacy
+        .and_then(|document| document.get("skipped"))
+        .and_then(serde_json::Value::as_str)
+    {
+        return status_update(
+            SourceState::Unsupported,
+            Some(skipped),
+            None,
+            window,
+            attempted_at,
+        );
+    }
+    status_update(
+        SourceState::Failed,
+        Some("The files read returned no detailed sleep document."),
+        None,
+        window,
+        attempted_at,
+    )
+}
+
+/// The status of the Files stress source.
+fn files_stress_status(
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> SourceStatusUpdate {
+    let AreaOutcome::Ok(value) = outcome else {
+        return files_common_status(outcome, window, attempted_at);
+    };
+    let Some(document) = value.get("stress") else {
+        return status_update(
+            SourceState::Failed,
+            Some("The files read returned no stress document."),
+            None,
+            window,
+            attempted_at,
+        );
+    };
+    if let Some(entries) = document
+        .get("entries")
+        .and_then(serde_json::Value::as_array)
+    {
+        if document
+            .get("unrecognized")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            return status_update(
+                SourceState::Unrecognized,
+                Some("Some stress files use a format the app does not decode."),
+                None,
+                window,
+                attempted_at,
+            );
+        }
+        match stress_completeness(document) {
+            StressCompleteness::Complete => {}
+            StressCompleteness::Incomplete => {
+                return status_update(
+                    SourceState::Failed,
+                    Some("The stress file ended before its last record; the series is incomplete."),
+                    None,
+                    window,
+                    attempted_at,
+                );
+            }
+            StressCompleteness::Unknown => {
+                return status_update(
+                    SourceState::Failed,
+                    Some("The stress file did not report enough to prove it is complete."),
+                    None,
+                    window,
+                    attempted_at,
+                );
+            }
+        }
+        let origin = if document.get("version").is_some() {
+            "rrisqi_data.bin"
+        } else {
+            "RRI files"
+        };
+        return parsed_records_status(
+            entries,
+            origin,
+            "No stress intervals in this window.",
+            "The watch returned only stress intervals older than this window.",
+            window,
+            attempted_at,
+        );
+    }
+    if document.get("version").is_some()
+        && let Some(note) = document.get("note").and_then(serde_json::Value::as_str)
+    {
+        return status_update(
+            SourceState::Unrecognized,
+            Some(note),
+            None,
+            window,
+            attempted_at,
+        );
+    }
+    if let Some(error) = document.get("error").and_then(serde_json::Value::as_str) {
+        return status_update(SourceState::Failed, Some(error), None, window, attempted_at);
+    }
+    if let Some(skipped) = document.get("skipped").and_then(serde_json::Value::as_str) {
+        return status_update(
+            SourceState::Unsupported,
+            Some(skipped),
+            None,
+            window,
+            attempted_at,
+        );
+    }
+    status_update(
+        SourceState::Failed,
+        Some("The files read returned no stress document."),
+        None,
+        window,
+        attempted_at,
+    )
+}
+
+/// The status an unread files area proves for both of its sources.
+fn files_common_status(
+    outcome: &AreaOutcome<serde_json::Value>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> SourceStatusUpdate {
+    match outcome {
+        AreaOutcome::Skipped(reason)
+            if reason == huabridge_session::fetch::UNREACHABLE_AREA_SKIP =>
+        {
+            status_update(
+                SourceState::NotSynced,
+                Some(reason),
+                None,
+                window,
+                attempted_at,
+            )
+        }
+        AreaOutcome::Skipped(reason) => status_update(
+            SourceState::Unsupported,
+            Some(reason),
+            None,
+            window,
+            attempted_at,
+        ),
+        AreaOutcome::Error(message) => status_update(
+            SourceState::Failed,
+            Some(message),
+            None,
+            window,
+            attempted_at,
+        ),
+        // The caller already parsed a Files document.
+        AreaOutcome::Ok(_) => status_update(
+            SourceState::Failed,
+            Some("The files read returned no document."),
+            None,
+            window,
+            attempted_at,
+        ),
+    }
+}
+
+/// A parsed source judged against the requested window.
+///
+/// An empty list is a successful empty window; any overlapping record is a success; records that
+/// exist only outside the window are `Stale`; records without usable bounds cannot prove the
+/// window and are `Failed`.
+fn parsed_records_status(
+    records: &[serde_json::Value],
+    origin: &str,
+    empty_detail: &str,
+    stale_detail: &str,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> SourceStatusUpdate {
+    match window_evidence(records, window) {
+        WindowEvidence::Empty => status_update(
+            SourceState::Empty,
+            Some(empty_detail),
+            Some(origin),
+            window,
+            attempted_at,
+        ),
+        WindowEvidence::InWindow => {
+            status_update(SourceState::Ok, None, Some(origin), window, attempted_at)
+        }
+        WindowEvidence::Stale => status_update(
+            SourceState::Stale,
+            Some(stale_detail),
+            Some(origin),
+            window,
+            attempted_at,
+        ),
+        WindowEvidence::Unknown => status_update(
+            SourceState::Failed,
+            Some("The records carried no usable window bounds."),
+            None,
+            window,
+            attempted_at,
+        ),
+    }
+}
+
+/// One status update with the window and attempt time already attached.
+fn status_update(
+    state: SourceState,
+    detail: Option<&str>,
+    origin: Option<&str>,
+    window: &FetchWindow,
+    attempted_at: i64,
+) -> SourceStatusUpdate {
+    SourceStatusUpdate {
+        state,
+        detail: detail.map(str::to_owned),
+        origin: origin.map(str::to_owned),
+        window_since: Some(window.since.timestamp()),
+        window_until: Some(window.until.timestamp()),
+        attempted_at,
+    }
 }
 
 /// Persists each finished area as soon as the fetch loop reports it.
@@ -1068,6 +1594,14 @@ impl AreaCheckpoint for StoreCheckpoint {
             // Only after the area document/rows are in the store: coverage is the proof a later
             // run may narrow against, so a failed write must not create it.
             record_area_coverage(
+                &guard,
+                &self.address,
+                area,
+                outcome,
+                self.options.window_for(area),
+                captured_at,
+            )?;
+            record_area_source_status(
                 &guard,
                 &self.address,
                 area,
@@ -2133,12 +2667,7 @@ mod tests {
         {
             let database = state.database().expect("demo database");
             let guard = lock(&database);
-            for source in [
-                SOURCE_ACTIVITY,
-                SOURCE_SLEEP_BASIC,
-                SOURCE_FILES_SLEEP,
-                SOURCE_TRAJECTORIES,
-            ] {
+            for source in [SOURCE_ACTIVITY, SOURCE_SLEEP_BASIC, SOURCE_TRAJECTORIES] {
                 assert!(
                     guard
                         .coverage(huabridge_sim::transport::SIM_ADDRESS, source)
@@ -2147,15 +2676,17 @@ mod tests {
                     "the first sync must record {source} coverage"
                 );
             }
-            // The simulator's stress file is an unsupported version: its bytes are stored but no
-            // entries are consumed, so it must not claim stress coverage.
-            assert!(
-                guard
-                    .coverage(huabridge_sim::transport::SIM_ADDRESS, SOURCE_STRESS)
-                    .expect("coverage")
-                    .is_none(),
-                "an unsupported stress version is not durable coverage"
-            );
+            // The simulator's dictionary contains only stale nights and its stress file is an
+            // unsupported version. Both are stored, but neither proves this window.
+            for source in [SOURCE_FILES_SLEEP, SOURCE_STRESS] {
+                assert!(
+                    guard
+                        .coverage(huabridge_sim::transport::SIM_ADDRESS, source)
+                        .expect("coverage")
+                        .is_none(),
+                    "stale or unsupported {source} data is not durable coverage"
+                );
+            }
         }
 
         let history: Vec<(&str, i64)> = [
@@ -2579,32 +3110,38 @@ mod tests {
             serde_json::json!({ "records": [], "recordsTruncated": true }),
         ] {
             let outcome = AreaOutcome::Ok(value);
-            assert!(covered_sources(Area::Activity, &outcome).is_empty());
-            assert!(covered_sources(Area::Sleep, &outcome).is_empty());
+            assert!(covered_sources(Area::Activity, &outcome, &window).is_empty());
+            assert!(covered_sources(Area::Sleep, &outcome, &window).is_empty());
         }
         let complete = AreaOutcome::Ok(serde_json::json!({
             "records": [],
             "recordsTruncated": false
         }));
         assert_eq!(
-            covered_sources(Area::Activity, &complete),
+            covered_sources(Area::Activity, &complete, &window),
             vec![SOURCE_ACTIVITY]
         );
         assert_eq!(
-            covered_sources(Area::Sleep, &complete),
+            covered_sources(Area::Sleep, &complete, &window),
             vec![SOURCE_SLEEP_BASIC]
         );
     }
 
     #[test]
     fn a_partial_or_failed_read_does_not_cover_the_failed_source() {
+        let window = FetchWindow::new(
+            chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("since"),
+            chrono::DateTime::from_timestamp(1_700_100_000, 0).expect("until"),
+            2_000,
+        )
+        .expect("window");
         let partial = serde_json::json!({
             "sleep": { "source": "sequence_data", "sleeps": [] },
             "stress": { "error": "2C/01 failed" },
             "workoutFiles": []
         });
         assert_eq!(
-            covered_sources(Area::Files, &AreaOutcome::Ok(partial)),
+            covered_sources(Area::Files, &AreaOutcome::Ok(partial), &window),
             vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
             "a failed stress sub-read must not advance stress coverage"
         );
@@ -2615,7 +3152,7 @@ mod tests {
             "workoutFiles": []
         });
         assert_eq!(
-            covered_sources(Area::Files, &AreaOutcome::Ok(gated)),
+            covered_sources(Area::Files, &AreaOutcome::Ok(gated), &window),
             vec![SOURCE_TRAJECTORIES],
             "a capability skip is not coverage: a later supported read must backfill"
         );
@@ -2627,7 +3164,7 @@ mod tests {
             "workoutFiles": []
         });
         assert_eq!(
-            covered_sources(Area::Files, &AreaOutcome::Ok(legacy)),
+            covered_sources(Area::Files, &AreaOutcome::Ok(legacy), &window),
             vec![SOURCE_TRAJECTORIES],
             "the legacy sleep file and an unsupported stress version are not durable coverage"
         );
@@ -2638,17 +3175,451 @@ mod tests {
             "workoutFiles": {}
         });
         assert!(
-            covered_sources(Area::Files, &AreaOutcome::Ok(empty)).is_empty(),
+            covered_sources(Area::Files, &AreaOutcome::Ok(empty), &window).is_empty(),
             "an empty object is not proof that a source was read"
+        );
+
+        // A parsed payload whose records all fall outside the requested window is not coverage of
+        // that window. This is the Fit 4's stale TruSleep dictionary shape.
+        let stale = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [
+                { "start": 1_600_000_000, "end": 1_600_028_800 }
+            ] },
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
+                { "start": 1_600_000_000, "end": 1_600_003_600 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(stale), &window),
+            vec![SOURCE_TRAJECTORIES],
+            "stale sleep and stress records must not cover the requested window"
+        );
+
+        // The same records covering the window are coverage. Empty lists are a proven-empty window.
+        let current = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [
+                { "start": 1_700_010_000, "end": 1_700_030_000 }
+            ] },
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(current), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_STRESS, SOURCE_TRAJECTORIES]
+        );
+
+        // A partial stress series is stored raw but not proof of a complete stress window; the
+        // in-window sleep document in the same area still covers its own source.
+        let incomplete = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [
+                { "start": 1_700_010_000, "end": 1_700_030_000 }
+            ] },
+            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(incomplete), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "a partially parsed stress series must not advance stress coverage"
+        );
+
+        // Unknown completeness (a zero declared size) is not proof either, even when the actual
+        // length happens to be aligned.
+        let unknown = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "completeness": "unknown", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(unknown), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "unknown stress completeness must not advance stress coverage"
+        );
+
+        // Legacy evidence is conservative too: readable entries do not hide one invalid file or
+        // one unsupported file.
+        let legacy_incomplete = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(legacy_incomplete), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "a legacy merge with an invalid file must not advance stress coverage"
+        );
+        let legacy_unrecognized = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "complete", "unrecognized": true, "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(legacy_unrecognized), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "a legacy merge with an unsupported file must not advance stress coverage"
         );
 
         assert!(
             covered_sources(
                 Area::Sleep,
-                &AreaOutcome::Error("the watch closed the connection".to_owned())
+                &AreaOutcome::Error("the watch closed the connection".to_owned()),
+                &window,
             )
             .is_empty(),
             "a failed area never advances coverage"
+        );
+        assert!(
+            covered_sources(
+                Area::Files,
+                &AreaOutcome::Error("the connection was cut during the stress file".to_owned()),
+                &window,
+            )
+            .is_empty(),
+            "an interrupted Files area never advances either source"
+        );
+    }
+
+    #[test]
+    fn stale_or_partial_files_documents_do_not_record_coverage() {
+        let database = Database::open_in_memory().expect("database");
+        let window = FetchWindow::new(
+            chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("since"),
+            chrono::DateTime::from_timestamp(1_700_100_000, 0).expect("until"),
+            2_000,
+        )
+        .expect("window");
+        let stale = AreaOutcome::Ok(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [
+                { "start": 1_600_000_000, "end": 1_600_028_800 }
+            ] },
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
+                { "start": 1_600_000_000, "end": 1_600_003_600 }
+            ] },
+            "workoutFiles": []
+        }));
+        record_area_coverage(&database, DEVICE, Area::Files, &stale, &window, 1)
+            .expect("stale coverage");
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_FILES_SLEEP)
+                .expect("sleep")
+                .is_none(),
+            "a stale dictionary must not cover the requested window"
+        );
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_STRESS)
+                .expect("stress")
+                .is_none(),
+            "stale stress intervals must not cover the requested window"
+        );
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_TRAJECTORIES)
+                .expect("trajectories")
+                .is_some(),
+            "the same document still proves the workout listing it carried"
+        );
+
+        let partial = AreaOutcome::Ok(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        record_area_coverage(&database, DEVICE, Area::Files, &partial, &window, 2)
+            .expect("partial coverage");
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_FILES_SLEEP)
+                .expect("sleep")
+                .is_some(),
+            "the empty dictionary is still a proven-empty sleep window"
+        );
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_STRESS)
+                .expect("stress")
+                .is_none(),
+            "a partial stress series must not cover the requested window"
+        );
+
+        let unknown = AreaOutcome::Ok(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "completeness": "unknown", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        record_area_coverage(&database, DEVICE, Area::Files, &unknown, &window, 3)
+            .expect("unknown coverage");
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_STRESS)
+                .expect("stress")
+                .is_none(),
+            "unknown stress completeness must not cover the requested window"
+        );
+    }
+
+    #[test]
+    fn basic_sleep_status_separates_empty_success_from_unsupported_and_failed_reads() {
+        let window = FetchWindow::new(
+            chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("since"),
+            chrono::DateTime::from_timestamp(1_700_100_000, 0).expect("until"),
+            2_000,
+        )
+        .expect("window");
+        let update = |value: serde_json::Value| {
+            basic_sleep_status(&AreaOutcome::Ok(value), &window, 1_700_200_000)
+        };
+
+        let no_periods = update(serde_json::json!({
+            "records": [],
+            "periods": [],
+            "recordsTruncated": false
+        }));
+        assert_eq!(no_periods.state, SourceState::Empty);
+        assert!(no_periods.state.is_success());
+        assert_eq!(no_periods.origin.as_deref(), Some("07/0D"));
+        assert_eq!(no_periods.window_since, Some(1_700_000_000));
+
+        // The Fit 4's daytime codes are not sleep; a successful read of them is still empty.
+        let daytime = update(serde_json::json!({
+            "records": [],
+            "periods": [{ "typeCode": 1, "isSleep": false }],
+            "recordsTruncated": false
+        }));
+        assert_eq!(daytime.state, SourceState::Empty);
+
+        let sleep = update(serde_json::json!({
+            "records": [],
+            "periods": [{ "typeCode": 6, "isSleep": true }],
+            "recordsTruncated": false
+        }));
+        assert_eq!(sleep.state, SourceState::Ok);
+        assert_eq!(sleep.origin.as_deref(), Some("07/0D"));
+
+        let truncated = update(serde_json::json!({
+            "records": [],
+            "periods": [],
+            "recordsTruncated": true
+        }));
+        assert_eq!(truncated.state, SourceState::Failed);
+        assert!(!truncated.state.is_success());
+
+        let unreachable = basic_sleep_status(
+            &AreaOutcome::Skipped(huabridge_session::fetch::UNREACHABLE_AREA_SKIP.to_owned()),
+            &window,
+            1,
+        );
+        assert_eq!(unreachable.state, SourceState::NotSynced);
+        let unsupported = basic_sleep_status(
+            &AreaOutcome::Skipped("This watch does not advertise service 0x07.".to_owned()),
+            &window,
+            1,
+        );
+        assert_eq!(unsupported.state, SourceState::Unsupported);
+        let failed = basic_sleep_status(
+            &AreaOutcome::Error("the watch closed the connection".to_owned()),
+            &window,
+            1,
+        );
+        assert_eq!(failed.state, SourceState::Failed);
+    }
+
+    #[test]
+    fn files_source_status_keeps_empty_unrecognized_and_failed_apart() {
+        let window = FetchWindow::new(
+            chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("since"),
+            chrono::DateTime::from_timestamp(1_700_100_000, 0).expect("until"),
+            2_000,
+        )
+        .expect("window");
+        let files = |value: serde_json::Value| {
+            source_status_updates(Area::Files, &AreaOutcome::Ok(value), &window, 1_700_200_000)
+        };
+
+        // A parsed dictionary with no records and a recognised-but-empty stress entry list are
+        // successful reads, not failures and not zero values.
+        let empty = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 48, "bitmap": 0, "completeness": "complete", "entries": [] },
+            "workoutFiles": []
+        }));
+        assert_eq!(empty[0].0, SOURCE_FILES_SLEEP);
+        assert_eq!(empty[0].1.state, SourceState::Empty);
+        assert_eq!(empty[0].1.origin.as_deref(), Some("TruSleep dictionary"));
+        assert_eq!(empty[1].0, SOURCE_STRESS);
+        assert_eq!(empty[1].1.state, SourceState::Empty);
+        assert_eq!(empty[1].1.origin.as_deref(), Some("rrisqi_data.bin"));
+
+        // Records that overlap the requested window are the only nonempty success.
+        let in_window = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [
+                { "start": 1_700_010_000, "end": 1_700_030_000 }
+            ] },
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(in_window[0].1.state, SourceState::Ok);
+        assert_eq!(in_window[1].1.state, SourceState::Ok);
+
+        // The Fit 4 dictionary can hold only older nights. That is not a read of this window and
+        // must stay distinct from an empty answer.
+        let stale = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [
+                { "start": 1_600_000_000, "end": 1_600_028_800 }
+            ] },
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
+                { "start": 1_600_000_000, "end": 1_600_003_600 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(stale[0].1.state, SourceState::Stale);
+        assert!(!stale[0].1.state.is_success());
+        assert_eq!(
+            stale[0].1.detail.as_deref(),
+            Some("The watch returned only detailed sleep records older than this window.")
+        );
+        assert_eq!(stale[1].1.state, SourceState::Stale);
+        assert!(!stale[1].1.state.is_success());
+
+        // The reference fixture's `fileSize: 0` means the header did not carry a usable size.
+        // It is unknown, not complete; the entries stay in the store but the source earns no
+        // successful status or coverage from it.
+        let fixture_shape = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "completeness": "unknown", "entries": [
+                { "start": 1_600_000_000, "end": 1_600_003_600 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(fixture_shape[1].1.state, SourceState::Failed);
+        assert!(
+            fixture_shape[1]
+                .1
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("prove it is complete"))
+        );
+
+        // A version-3 file whose header announces a trailing fragment is a partial series, even
+        // when one complete entry parsed. It must not be reported as a complete stress read.
+        let partial_stress = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(partial_stress[1].1.state, SourceState::Failed);
+        assert!(!partial_stress[1].1.state.is_success());
+
+        // The Fit 4's version 3584 is a file-format gap, not an empty stress window.
+        let unrecognized = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3584, "fileSize": 48, "bitmap": 0, "note": "only version 3 is parsed" },
+            "workoutFiles": []
+        }));
+        assert_eq!(unrecognized[1].1.state, SourceState::Unrecognized);
+        assert!(!unrecognized[1].1.state.is_success());
+        assert_eq!(
+            unrecognized[1].1.detail.as_deref(),
+            Some("only version 3 is parsed")
+        );
+
+        // An explicit NoData dictionary answer followed by a successful but empty legacy read is a
+        // proven-empty window, named by the legacy origin.
+        let legacy = files(serde_json::json!({
+            "sleep": { "error": "The watch reported an empty file." },
+            "sleepLegacy": { "source": "sleep_state.bin", "periods": [], "files": ["sleep_state.bin"] },
+            "stress": { "completeness": "complete", "entries": [] },
+            "workoutFiles": []
+        }));
+        assert_eq!(legacy[0].1.state, SourceState::Empty);
+        assert_eq!(legacy[0].1.origin.as_deref(), Some("sleep_state.bin"));
+        assert_eq!(legacy[1].1.origin.as_deref(), Some("RRI files"));
+
+        // A legacy merge with readable entries but a truncated/invalid file is not complete, and
+        // one unsupported file keeps the source unrecognized despite the readable entries.
+        let legacy_incomplete = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(legacy_incomplete[1].1.state, SourceState::Failed);
+        assert!(!legacy_incomplete[1].1.state.is_success());
+        let legacy_unrecognized = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "complete", "unrecognized": true, "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(legacy_unrecognized[1].1.state, SourceState::Unrecognized);
+        assert!(!legacy_unrecognized[1].1.state.is_success());
+
+        // A dictionary rejection followed by an unreadable legacy fallback is a failure, not empty:
+        // the primary source said no data, but the fallback could not complete the answer.
+        let failed_legacy = files(serde_json::json!({
+            "sleep": { "error": "The watch rejected 2C/01 (0x00023281)." },
+            "sleepLegacy": { "error": "0A/05 packet number mismatch" },
+            "stress": { "error": "2C/01 failed" },
+            "workoutFiles": []
+        }));
+        assert_eq!(failed_legacy[0].1.state, SourceState::Failed);
+        assert_eq!(failed_legacy[1].1.state, SourceState::Failed);
+
+        // A malformed sequence document is a format gap; a capability skip is unsupported.
+        let malformed = files(serde_json::json!({
+            "sleep": { "error": "Malformed Huawei data: sequence file is shorter than its header" },
+            "stress": { "skipped": "20/09 auto stress is not advertised" },
+            "workoutFiles": []
+        }));
+        assert_eq!(malformed[0].1.state, SourceState::Unrecognized);
+        assert_eq!(malformed[1].1.state, SourceState::Unsupported);
+
+        // The whole Files area was not read: both sources are not synced, not failures.
+        let skipped = source_status_updates(
+            Area::Files,
+            &AreaOutcome::Skipped(huabridge_session::fetch::UNREACHABLE_AREA_SKIP.to_owned()),
+            &window,
+            1,
+        );
+        assert!(
+            skipped
+                .iter()
+                .all(|(_, update)| update.state == SourceState::NotSynced)
+        );
+
+        // A later failed area never claims success for either source.
+        let interrupted = source_status_updates(
+            Area::Files,
+            &AreaOutcome::Error("the connection was cut during the stress file".to_owned()),
+            &window,
+            1,
+        );
+        assert!(
+            interrupted.iter().all(
+                |(_, update)| update.state == SourceState::Failed && !update.state.is_success()
+            )
         );
     }
 

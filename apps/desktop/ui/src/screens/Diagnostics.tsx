@@ -11,9 +11,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
-import { formatInt, isoClock, shortCommand } from "../data/format";
-import type { TraceDirection, TraceEvent } from "../data/types";
+import { formatDate, formatInt, formatRelative, isoClock, isoDateOf, shortCommand } from "../data/format";
+import type { SourceStatus, TraceDirection, TraceEvent } from "../data/types";
 import { keys } from "../lib/keys";
+import { sourceStateLabel, sourceStateTone, sourceStatusReason } from "../lib/source-status";
 import { traceTone } from "../lib/trace-level";
 import {
   EmptyState,
@@ -42,6 +43,8 @@ const DIRECTION_LABEL: Record<TraceDirection, string> = {
 
 export default function Diagnostics() {
   const initial = useQuery({ queryKey: keys.trace, queryFn: () => dataSource.traceEvents(0) });
+  const sources = useQuery({ queryKey: keys.sourceStatus, queryFn: () => dataSource.sourceStatus() });
+  const now = dataSource.now();
   const [live, setLive] = useState<TraceEvent[]>([]);
   const [direction, setDirection] = useState<DirectionFilter>("all");
   const [area, setArea] = useState<string>("all");
@@ -109,6 +112,28 @@ export default function Diagnostics() {
           </div>
         }
       />
+
+      <Panel
+        title="Data sources"
+        note="What each sleep and stress source last returned, and when it last succeeded."
+        className="section"
+      >
+        {sources.isPending ? (
+          <LoadingRows rows={3} label="Loading source status" />
+        ) : sources.isError ? (
+          <ErrorBlock
+            title="The source status could not be read"
+            message={errorMessage(sources.error)}
+            onRetry={() => void sources.refetch()}
+          />
+        ) : (
+          <div className="list" aria-label="Data source status">
+            {sources.data.map((status) => (
+              <SourceRow key={status.source} status={status} now={now} />
+            ))}
+          </div>
+        )}
+      </Panel>
 
       <div className="trace-toolbar">
         <Segmented label="Direction" value={direction} options={DIRECTION_OPTIONS} onChange={setDirection} />
@@ -192,6 +217,40 @@ export default function Diagnostics() {
         )}
       </Panel>
     </>
+  );
+}
+
+function SourceRow({ status, now }: { status: SourceStatus; now: string }) {
+  const lastSuccess = status.lastSuccessAt;
+  const successLine = lastSuccess
+    ? `${formatDate(isoDateOf(lastSuccess))} ${isoClock(lastSuccess)} (${formatRelative(lastSuccess, now)})`
+    : "never";
+  // The origin and window belong to the successful read, not to a later stale or failed attempt.
+  const origin = lastSuccess ? status.lastSuccessOrigin : null;
+  const windowSince = lastSuccess ? status.lastSuccessWindowSince : null;
+  const windowUntil = lastSuccess ? status.lastSuccessWindowUntil : null;
+  const window =
+    windowSince && windowUntil
+      ? `${formatDate(isoDateOf(windowSince))} – ${formatDate(isoDateOf(windowUntil))}`
+      : null;
+  const explanation = status.detail ?? sourceStatusReason(status, now);
+  return (
+    <div className="list-row">
+      <div className="grow">
+        <div className="list-title">
+          {status.label} <span className="small muted">· {status.source}</span>
+        </div>
+        <div className="list-sub">
+          Last successful read: {successLine}
+          {origin ? ` · ${origin}` : ""}
+          {window ? ` · window ${window}` : ""}
+        </div>
+        <div className="list-sub">{explanation}</div>
+      </div>
+      <Pill tone={sourceStateTone(status.state)} title={sourceStatusReason(status, now)}>
+        {sourceStateLabel(status.state)}
+      </Pill>
+    </div>
   );
 }
 

@@ -1520,6 +1520,63 @@ pub struct AreaSyncStatus {
     pub last_ok_at: Option<String>,
 }
 
+/// What the latest read of one data source produced.
+///
+/// `Empty` is a successful answer with no records for the window; it is not a zero value and does
+/// not say the watch recorded no activity outside that window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SourceState {
+    /// Records were parsed and stored.
+    Ok,
+    /// The watch answered successfully and had no records in the window.
+    Empty,
+    /// The payload held records, but none of them covered the requested window.
+    Stale,
+    /// The watch does not advertise this source.
+    Unsupported,
+    /// The file or document format is not one this app decodes.
+    Unrecognized,
+    /// The transfer or parse failed, or the read was interrupted.
+    Failed,
+    /// The source was not attempted in the latest run.
+    NotSynced,
+}
+
+/// One durable data-source status for the Sleep, stress and Diagnostics screens.
+///
+/// The source key matches the coverage key (`sleep-basic`, `files-sleep`, `stress`). The latest
+/// attempt and the last successful read are separate fields, so a dead link or failed transfer does
+/// not erase the earlier proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceStatus {
+    /// Stable source key (`sleep-basic`, `files-sleep`, `stress`).
+    pub source: String,
+    /// Display label.
+    pub label: String,
+    /// Outcome of the latest attempt.
+    pub state: SourceState,
+    /// Redacted reason or explanation for the latest attempt.
+    pub detail: Option<String>,
+    /// Payload origin of the latest attempt (`07/0D`, `TruSleep dictionary`, …).
+    pub origin: Option<String>,
+    /// Start of the window the latest attempt requested, ISO 8601.
+    pub window_since: Option<String>,
+    /// End of that window, ISO 8601.
+    pub window_until: Option<String>,
+    /// When the latest attempt finished, ISO 8601.
+    pub attempted_at: Option<String>,
+    /// When a read last proved the source, ISO 8601.
+    pub last_success_at: Option<String>,
+    /// Origin of that successful read.
+    pub last_success_origin: Option<String>,
+    /// Start of the successful read's window, ISO 8601.
+    pub last_success_window_since: Option<String>,
+    /// End of the successful read's window, ISO 8601.
+    pub last_success_window_until: Option<String>,
+}
+
 /* --------------------------------------------------------------------- trace */
 
 /// Direction of one trace line.

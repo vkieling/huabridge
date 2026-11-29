@@ -24,8 +24,10 @@ import {
 } from "../data/format";
 import type { SleepNight } from "../data/types";
 import { keys } from "../lib/keys";
+import { findSourceStatus } from "../lib/source-status";
 import { selectionIncludes, useSyncSelection } from "../lib/sync-selection";
 import { Hypnogram } from "../components/charts/Hypnogram";
+import { SourceStatusChip } from "../components/SourceStatus";
 import {
   EmptyState,
   ErrorBlock,
@@ -43,20 +45,35 @@ export default function Sleep() {
   const { openSync, syncBusy, uploadBusy } = useAppActions();
   const nights = useQuery({ queryKey: keys.nights(30), queryFn: () => dataSource.sleepNights(30) });
   const syncStatus = useQuery({ queryKey: keys.syncStatus, queryFn: () => dataSource.syncStatus() });
+  const sources = useQuery({ queryKey: keys.sourceStatus, queryFn: () => dataSource.sourceStatus() });
   const filesStatus = syncStatus.data?.find((row) => row.area === "files");
+  const basicStatus = findSourceStatus(sources.data, "sleep-basic");
+  const detailedStatus = findSourceStatus(sources.data, "files-sleep");
   // A skipped files area means the watch has no files capability; only a missing or never-successful
   // read is worth prompting a sync for. A "not read" skip (dead link, cancelled run) is not the
   // capability gate, and `lastOkAt` keeps a later failed run from hiding the nights an earlier
-  // successful files read stored.
-  const filesUnsupported = filesStatus?.outcome === "skipped" && filesStatus.notRead !== true;
-  const filesNeverSynced =
-    syncStatus.isSuccess &&
-    (filesStatus === undefined || (!filesUnsupported && filesStatus.lastOkAt === null));
+  // successful files read stored. Once the per-source status is known it is the better evidence:
+  // `notSynced` keeps an earlier success visible, while a capability skip and a failed read are
+  // different states.
+  const filesUnsupported =
+    detailedStatus?.state === "unsupported" ||
+    (detailedStatus === undefined &&
+      filesStatus?.outcome === "skipped" &&
+      filesStatus.notRead !== true);
+  const filesNeverSynced = detailedStatus
+    ? detailedStatus.state === "notSynced" && detailedStatus.lastSuccessAt === null
+    : syncStatus.isSuccess &&
+      (filesStatus === undefined || (!filesUnsupported && filesStatus.lastOkAt === null));
+  const detailedUnrecognized = detailedStatus?.state === "unrecognized";
+  const detailedFailed = detailedStatus?.state === "failed";
+  const detailedStale = detailedStatus?.state === "stale";
+  const detailedEmpty = detailedStatus?.state === "empty";
   // Excluded on purpose is not the same as never reached: the prompt below must not imply that the
   // ordinary Sync now would read files when the saved selection leaves it out.
   const [syncSelection] = useSyncSelection();
   const filesIncluded = selectionIncludes(syncSelection, "files");
-  const today = isoDateOf(dataSource.now());
+  const now = dataSource.now();
+  const today = isoDateOf(now);
   const latest = nights.data?.[0]?.date;
   const latestNight = nights.data?.[0];
   const selected = params.date ?? latest;
@@ -79,6 +96,15 @@ export default function Sleep() {
   return (
     <>
       <PageHeader title="Sleep" subtitle={subtitle} />
+
+      <div
+        className="inline small"
+        aria-label="Sleep data sources"
+        style={{ gap: 16, marginBottom: 12 }}
+      >
+        <SourceStatusChip status={basicStatus} now={now} />
+        <SourceStatusChip status={detailedStatus} now={now} />
+      </div>
 
       <div className={`row cols-1-3 sleep-layout${params.date ? " showing-night" : ""}`}>
         <Panel
@@ -129,6 +155,69 @@ export default function Sleep() {
                 {filesIncluded
                   ? "The watch’s detailed nights, including score and stages, come from its files area (the TruSleep dictionary). Sync files to read them."
                   : "Your saved sync selection leaves out the files area, so the detailed nights from the TruSleep dictionary have never been read on this Mac. Sync files reads them once, or add Files in the top bar’s Sync now."}
+              </EmptyState>
+            ) : filesUnsupported ? (
+              <EmptyState title="Detailed sleep is not supported">
+                This watch does not advertise its detailed sleep file. Basic sleep records can still
+                appear when the watch has them.
+              </EmptyState>
+            ) : detailedUnrecognized ? (
+              <EmptyState
+                title="Detailed sleep format not recognized"
+                action={
+                  <Link className="btn btn-sm" to="/diagnostics">
+                    Open Diagnostics
+                  </Link>
+                }
+              >
+                The watch’s detailed sleep file uses a format this app does not decode. No night is
+                invented from it.
+              </EmptyState>
+            ) : detailedFailed ? (
+              <EmptyState
+                title="The detailed sleep read failed"
+                action={
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openSync(["sleep", "files"])}
+                    disabled={syncBusy || uploadBusy}
+                  >
+                    Sync sleep
+                  </button>
+                }
+              >
+                The last read of the watch’s sleep files did not finish. Diagnostics names the
+                source and its last successful read.
+              </EmptyState>
+            ) : detailedStale ? (
+              <EmptyState
+                title="Only older sleep records"
+                action={
+                  <Link className="btn btn-sm" to="/diagnostics">
+                    Open Diagnostics
+                  </Link>
+                }
+              >
+                The watch returned detailed sleep for an older window only. Nothing from this
+                window is shown as a night.
+              </EmptyState>
+            ) : detailedEmpty ? (
+              <EmptyState
+                title="No sleep in this window"
+                action={
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openSync(["sleep", "files"])}
+                    disabled={syncBusy || uploadBusy}
+                  >
+                    Sync sleep
+                  </button>
+                }
+              >
+                The watch answered both sleep sources and reported no sleep periods for this window.
+                That is not a zero-length night.
               </EmptyState>
             ) : (
               <EmptyState
