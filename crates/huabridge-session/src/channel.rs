@@ -14,8 +14,8 @@
 //! - [`huabridge_proto::policy::IGNORABLE_UNSOLICITED`] is always skipped, per-request
 //!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
 //! - [`Channel::try_request`] and [`EncryptedChannel::try_request`] are the variant that keeps
-//!   the link up on failure: the account submission and the write-identity read use it so a step
-//!   timeout costs the step, not the connection.
+//!   the link up on failure: the account submission uses it so a step timeout costs the step, not
+//!   the connection.
 //! - Every watch-initiated `37/01` DataSync config request is decoded and traced (package names,
 //!   config ids, actions and data lengths only) without a reply
 //!   (`docs/data/fit4-observed.md` quirk 13).
@@ -507,8 +507,8 @@ impl Channel {
     }
     /// Sends one request and waits for its reply, without closing the channel on failure.
     ///
-    /// The account submission and the write-identity read use a short step budget and continue
-    /// after a timeout instead of dropping the link. A transport or frame error is returned as-is;
+    /// The account submission uses a short step budget and continues after a timeout instead of
+    /// dropping the link. A transport or frame error is returned as-is;
     /// the next command then fails on its own if the link is really gone.
     ///
     /// # Errors
@@ -1073,8 +1073,8 @@ impl EncryptedChannel {
 
     /// Sends one request and returns the decrypted reply, without closing the channel on failure.
     ///
-    /// The variant the account submission and write-identity read use, so a step that times out
-    /// leaves the connection usable.
+    /// The variant the account submission uses, so a step that times out leaves the connection
+    /// usable.
     ///
     /// # Errors
     ///

@@ -547,7 +547,6 @@ impl Backend {
                 SessionIntent::UploadMusic,
                 &SystemClock,
             ))
-            .with_identity_check(true)
             .with_device_address(&self.address)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
@@ -603,7 +602,6 @@ impl Backend {
                 SessionIntent::MusicManage,
                 &SystemClock,
             ))
-            .with_identity_check(true)
             .with_device_address(&self.address)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
@@ -659,7 +657,6 @@ impl Backend {
                 SessionIntent::WatchfaceManage,
                 &SystemClock,
             ))
-            .with_identity_check(true)
             .with_device_address(&self.address)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))

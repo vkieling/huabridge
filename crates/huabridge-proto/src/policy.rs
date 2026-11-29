@@ -270,28 +270,6 @@ const ACCOUNT: &[PolicyRow] = &[
     row(0x1a, 0x05, WATCH, "docs/fit4-connection-flow.md step 8"),
 ];
 
-/// The `01/07` product-information read a write connection makes before it changes the watch.
-///
-/// The reply's tag `0a` is the device-reported product model, which the front ends compare with the
-/// profile selected from the Bluetooth name (`docs/devices/verification.md`, "Write identity").
-/// Only the write intents carry the row: a read already gets `01/07` from
-/// [`Area::Device`](crate::policy::Area::Device), and a name-selected read path does not need the
-/// extra round trip.
-const IDENTITY: &[PolicyRow] = &[
-    row(
-        0x01,
-        0x07,
-        HOST,
-        "docs/data/device.md product info (write identity check)",
-    ),
-    row(
-        0x01,
-        0x07,
-        WATCH,
-        "docs/data/device.md product info reply (write identity check)",
-    ),
-];
-
 /// Pushes that are always skippable, in either intent.
 /// Source: `docs/fit4-connection-flow.md` "Unsolicited pushes".
 const PUSHES: &[PolicyRow] = &[
@@ -777,7 +755,6 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
             push(ACCOUNT);
-            push(IDENTITY);
             push(UPLOAD_MUSIC);
             push(PUSHES);
         }
@@ -785,7 +762,6 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
             push(ACCOUNT);
-            push(IDENTITY);
             push(MUSIC_MANAGE);
             push(PUSHES);
         }
@@ -793,7 +769,6 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(AUTH_RECONNECT);
             push(CAPABILITIES);
             push(ACCOUNT);
-            push(IDENTITY);
             push(WATCHFACE_MANAGE);
             push(PUSHES);
         }
