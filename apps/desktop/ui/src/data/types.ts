@@ -387,6 +387,8 @@ export interface WorkoutSummary {
   start: IsoInstant;
   durationSeconds: number;
   distanceMeters: number;
+  /** Summary elevation gain from `17/08`; null when the watch did not report one. */
+  elevationGainMeters: number | null;
   kcal: number;
   avgHeartRate: number | null;
   maxHeartRate: number | null;

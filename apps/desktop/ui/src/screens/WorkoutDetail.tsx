@@ -8,7 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
 import {
@@ -43,7 +43,10 @@ const ZONE_FILLS = [1, 2, 3, 4, 5].map((zone) => hrZoneColor(zone));
 
 export default function WorkoutDetail() {
   const params = useParams();
+  const location = useLocation();
   const id = params.id ?? "";
+  // The list keeps its filter, sort and range in the query string, so the way back restores them.
+  const listHref = `/workouts${location.search}`;
   const [prefs, setPrefs] = usePrefs();
   const workout = useQuery({ queryKey: keys.workout(id), queryFn: () => dataSource.workout(id) });
 
@@ -64,7 +67,7 @@ export default function WorkoutDetail() {
         <PageHeader title="Workout" subtitle="The session could not be read." />
         <ErrorBlock message={errorMessage(workout.error)} onRetry={() => void workout.refetch()} />
         <div style={{ marginTop: 16 }}>
-          <PanelLink to="/workouts">← All workouts</PanelLink>
+          <PanelLink to={listHref}>← All workouts</PanelLink>
         </div>
       </>
     );
@@ -74,9 +77,10 @@ export default function WorkoutDetail() {
   if (detail.number === 0) {
     return (
       <>
-        <PageHeader title="Workout" subtitle="This session is not in the last 30 days." />
-        <EmptyState title="This workout is not in the store" action={<Link className="btn btn-sm" to="/workouts">Back to the list</Link>}>
-          The watch has no workout with that reference in the last 30 days.
+        <PageHeader title="Workout" subtitle="This session is not in the local store." />
+        <EmptyState title="This workout is not in the store" action={<Link className="btn btn-sm" to={listHref}>Back to the list</Link>}>
+          The local store has no workout with that reference. A session appears here once the
+          Workouts area has stored it; older stored sessions stay reachable with All stored.
         </EmptyState>
       </>
     );
@@ -87,7 +91,7 @@ export default function WorkoutDetail() {
   return (
     <>
       <div className="small" style={{ marginBottom: 10 }}>
-        <Link className="link" to="/workouts">
+        <Link className="link" to={listHref}>
           ← All workouts
         </Link>
       </div>

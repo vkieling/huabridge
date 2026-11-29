@@ -28,7 +28,12 @@ function status(area: AreaSyncStatus["area"], outcome: AreaSyncStatus["outcome"]
   };
 }
 
-function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], busy = false): string {
+function render(
+  statuses: AreaSyncStatus[],
+  workouts: WorkoutSummary[] = [],
+  busy = false,
+  entry = "/workouts",
+): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -36,7 +41,7 @@ function render(statuses: AreaSyncStatus[], workouts: WorkoutSummary[] = [], bus
   client.setQueryData(keys.syncStatus, statuses);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={["/workouts"]}>
+      <MemoryRouter initialEntries={[entry]}>
         <AppActionsContext.Provider value={{ openSync: () => {}, syncBusy: busy, uploadBusy: false, manageBusy: false }}>
           <Workouts />
         </AppActionsContext.Provider>
@@ -71,7 +76,7 @@ describe("Workouts empty state", () => {
     const markup = render([status("workouts", "ok")]);
 
     expect(markup).toContain("No workouts in the window");
-    expect(markup).toContain("The watch returned no workouts for the last 30 days.");
+    expect(markup).toContain("The watch returned no workouts for the selected date range.");
     expect(markup).not.toContain("Workouts have not been synced yet");
   });
 
@@ -123,6 +128,7 @@ function workout(
     start,
     durationSeconds: 2_100,
     distanceMeters: 5_200,
+    elevationGainMeters: 180,
     kcal: 320,
     avgHeartRate: 142,
     maxHeartRate: 171,
@@ -221,7 +227,11 @@ describe("Workouts sport symbols", () => {
     for (const sport of ["run", "walk", "cycle", "strength", "other"]) {
       expect(markup, sport).toContain(`style="background:var(--sport-${sport})"`);
     }
-    expect(markup.split('class="segmented-dot"').length - 1).toBe(5);
+    const filter = markup.slice(
+      markup.indexOf('aria-label="Workout type"'),
+      markup.indexOf('id="workout-sort"'),
+    );
+    expect(filter.split('class="segmented-dot"').length - 1).toBe(5);
   });
 
   it("uses the neutral symbol for an unknown kind without hiding its label", () => {
@@ -232,5 +242,151 @@ describe("Workouts sport symbols", () => {
 
     expect(markup).toContain("Unknown");
     expect(markup.split('data-sport="generic"').length - 1).toBe(2);
+  });
+});
+
+describe("Workouts local date range", () => {
+  const old = workout("old-yoga", "unknown", "2026-09-01T08:00:00+02:00", {
+    durationSeconds: 2_400,
+    distanceMeters: 0,
+    elevationGainMeters: null,
+  });
+  const recent = workout("recent-run", "unknown", "2026-11-20T08:00:00+01:00", {
+    durationSeconds: 2_400,
+    distanceMeters: 0,
+    elevationGainMeters: null,
+  });
+
+  it("keeps the default window to the last 30 days", () => {
+    const markup = render([status("workouts", "ok")], [recent, old]);
+
+    expect(markup).toContain('href="/workouts/recent-run"');
+    expect(markup).not.toContain('href="/workouts/old-yoga"');
+    expect(markup).toContain("Last 30 days");
+  });
+
+  it("reaches older stored sessions with All stored", () => {
+    const markup = render([status("workouts", "ok")], [recent, old], false, "/workouts?range=all");
+
+    expect(markup).toContain('href="/workouts/recent-run?range=all"');
+    expect(markup).toContain('href="/workouts/old-yoga?range=all"');
+    expect(markup).toContain("All stored history");
+  });
+
+  it("distinguishes an empty date range from an empty filter and offers all stored history", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [recent],
+      false,
+      "/workouts?range=custom&from=2026-08-01&to=2026-08-31",
+    );
+
+    expect(markup).toContain("No workouts in this date range");
+    expect(markup).toContain("Show all stored workouts");
+    expect(markup).not.toContain("No sessions of that kind");
+  });
+
+  it("applies a custom local-date range and keeps the detail query on its links", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [recent, old],
+      false,
+      "/workouts?range=custom&from=2026-08-25&to=2026-09-05&kind=other&sort=longest",
+    );
+
+    expect(markup).toContain('href="/workouts/old-yoga?range=custom&amp;from=2026-08-25&amp;to=2026-09-05&amp;kind=other&amp;sort=longest"');
+    expect(markup).not.toContain('href="/workouts/recent-run?range=custom');
+    expect(markup).toContain("25 Aug 2026 – 5 Sep 2026");
+  });
+});
+
+describe("Workouts weekly summaries", () => {
+  it("shows per-sport totals, a prior period and a clipped current week", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [
+        workout("run-current", "running", "2026-11-20T08:00:00+01:00", {
+          durationSeconds: 1_800,
+          distanceMeters: 5_000,
+          elevationGainMeters: 120,
+        }),
+        workout("run-prior", "running", "2026-11-12T08:00:00+01:00", {
+          durationSeconds: 2_400,
+          distanceMeters: 6_000,
+          elevationGainMeters: 200,
+        }),
+        workout("ride-current", "cycling", "2026-11-21T10:00:00+01:00", {
+          durationSeconds: 3_600,
+          distanceMeters: 20_000,
+          elevationGainMeters: null,
+        }),
+      ],
+      false,
+      "/workouts?range=custom&from=2026-11-18&to=2026-11-22",
+    );
+
+    expect(markup).toContain("Weekly by sport");
+    expect(markup).toContain("Recorded time");
+    expect(markup).toContain("not moving time");
+    expect(markup).toContain("This week");
+    expect(markup).toContain("partial");
+    expect(markup).toContain("prior 1");
+    expect(markup).toContain("prior 40 m");
+    expect(markup).toContain("+120 m");
+    expect(markup).toContain("prior +200 m");
+    expect(markup).toContain("20.00 km");
+  });
+
+  it("does not print a prior zero when the prior window predates stored history", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [
+        workout("only", "running", "2026-11-20T08:00:00+01:00", {
+          durationSeconds: 1_800,
+          distanceMeters: 5_000,
+          elevationGainMeters: 120,
+        }),
+      ],
+      false,
+      "/workouts?range=custom&from=2026-11-18&to=2026-11-22",
+    );
+
+    expect(markup).toContain("prior —");
+    expect(markup).toContain("no stored history for that sport");
+    expect(markup).not.toContain("prior 0");
+  });
+});
+
+describe("Workouts personal bests", () => {
+  it("shows summary records only and never a fastest-distance claim", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [
+        workout("long-run", "running", "2026-10-01T08:00:00+02:00", {
+          durationSeconds: 4_200,
+          distanceMeters: 12_000,
+          elevationGainMeters: 160,
+        }),
+        workout("long-ride", "cycling", "2026-10-02T10:00:00+02:00", {
+          durationSeconds: 5_400,
+          distanceMeters: 42_000,
+          elevationGainMeters: 480,
+        }),
+      ],
+    );
+
+    expect(markup).toContain("Personal bests");
+    expect(markup).toContain("Longest run");
+    expect(markup).toContain("Longest ride");
+    expect(markup).toContain("Biggest climb");
+    expect(markup).toContain("12.00 km");
+    expect(markup).toContain("42.00 km");
+    expect(markup).toContain("1 h 10 m");
+    expect(markup).toContain("1 h 30 m");
+    expect(markup).toContain("+480 m");
+    expect(markup).toContain("including indoor sessions");
+    expect(markup).not.toContain("Fastest 5K");
+    expect(markup).not.toContain("fastest 10K");
+    expect(markup).not.toContain("Recovery score");
   });
 });

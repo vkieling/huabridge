@@ -774,6 +774,8 @@ pub struct WorkoutSummary {
     /// Distance in metres.
     #[specta(type = specta_typescript::Number)]
     pub distance_meters: i64,
+    /// Elevation gain from tag `0b`, when the summary carried it.
+    pub elevation_gain_meters: Option<f64>,
     /// Kilocalories.
     #[specta(type = specta_typescript::Number)]
     pub kcal: i64,
