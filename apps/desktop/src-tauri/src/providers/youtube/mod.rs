@@ -6,7 +6,7 @@
 //! queue.
 //! It is desktop-only: the CLI has no YouTube command.
 //!
-//! The full design is `docs/desktop-youtube-source.md`. The invariants every change keeps:
+//! The full design is `docs/desktop-music.md`. The invariants every change keeps:
 //!
 //! - **No bundling, no auto-install.** A missing tool is reported in the panel with the Homebrew
 //!   command; nothing is downloaded from the network to fix it.

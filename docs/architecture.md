@@ -4,8 +4,7 @@ This repository holds one implementation of the Huawei watch protocol with sever
 a Rust workspace (`crates/`, `apps/`), the macOS Bluetooth Classic helper (`macos/`) and the
 shared documentation and fixtures. The watch is reached over Bluetooth Classic RFCOMM (Bluetooth
 Low Energy later); nothing in this document requires a watch to build or test. The original Swift
-CLI was removed in commit `e8412f6`; [`history/porting-map.md`](history/porting-map.md) keeps its
-map as history.
+CLI was removed in commit `e8412f6`; its sources stay in git history.
 
 ## Layout
 
@@ -534,9 +533,6 @@ pub struct SimDataset;   // synthetic ground truth
 
 `Responder::handle` returns `None` when the request is not its own. `SessionKey` is a redacted,
 zeroing newtype. The simulator is independent of the client's auth and codec modules.
-
-The historical phase and lane ownership table is in
-[`history/lane-ownership.md`](history/lane-ownership.md).
 
 ## Tests
 

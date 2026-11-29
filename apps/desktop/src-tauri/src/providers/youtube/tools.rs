@@ -5,7 +5,7 @@
 //! reports what it found. A missing tool becomes a [`ToolInfo`] with an install hint; no command
 //! tries to run with a partial tool set.
 //!
-//! Discovery rules (see `docs/desktop-youtube-source.md`):
+//! Discovery rules (see `docs/desktop-music.md`):
 //!
 //! - `/opt/homebrew/bin` (Apple Silicon), `/usr/local/bin` (Intel) and then `PATH`, first match wins;
 //! - a candidate must be an executable file, not a directory or a broken symlink;

@@ -75,7 +75,7 @@ Tauri's native `DragDropEvent` carries file paths only and swallows browser URL 
 macOS. The file picker (`<input type="file">`) is unaffected. The Music drop handler is link-only:
 dragged audio files are refused by design, so the picker remains the only audio-file route and
 drops outside Music are silently ignored. See
-[`docs/desktop-drag-drop.md`](../../../docs/desktop-drag-drop.md) for the evidence, the link-only
+[`docs/desktop.md`](../../../docs/desktop.md#link-drag-and-drop) for the evidence, the link-only
 data contract and the manual packaged-app smoke test.
 
 ## Real watch

@@ -88,8 +88,8 @@ placeholders such as `AA:BB:CC:DD:EE:FF`, `FF:FF:FF:xx:xx:xx` and obviously fake
 ## Code layout and contracts
 
 `docs/architecture.md` has the crate graph and contract types; read it before adding a module or
-dependency. The old Swift sources are mapped in `docs/history/`. Readers belong in
-`huabridge-proto` (parsing) and
+dependency. The removed Swift sources and the port's history are in `docs/history/README.md`.
+Readers belong in `huabridge-proto` (parsing) and
 `huabridge-session` (orchestration) so the CLI, desktop app and simulator share them.
 `huabridge-sim` must never depend on `huabridge_proto::{auth, codec}`: the simulator is an
 independent implementation of the watch side.

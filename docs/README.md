@@ -19,7 +19,6 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | [`helper-protocol.md`](helper-protocol.md) | The NDJSON protocol spoken by the macOS Bluetooth helper and by `huabridge-sim-helper`. |
 | [`sim.md`](sim.md) | The virtual watch: scenarios, dataset, replay files and what it deliberately does not implement. |
 | [`debugging.md`](debugging.md) | Diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and how each failure stage presents. |
-| [`sync-timing.md`](sync-timing.md) | The opt-in timing for health sync, the benchmark recipe, the payload split and the desktop's per-area checkpoints. |
 
 ## Data areas
 
@@ -50,27 +49,12 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 
 | Document | What it covers |
 |---|---|
-| [`desktop-music-sources.md`](desktop-music-sources.md) | How the Music screen is split, how a provider connector plugs in, and the watch limits every source must respect. |
-| [`desktop-youtube-source.md`](desktop-youtube-source.md) | The YouTube & Music source: reading playlists with the user's `yt-dlp`, MP3 conversion, the local library and transfers. |
-| [`desktop-spotify-source.md`](desktop-spotify-source.md) | The Spotify source: public-playlist metadata through the user's `spotdl`, then the shared YouTube download runner. |
-| [`desktop-apple-music-source.md`](desktop-apple-music-source.md) | The Apple Music source: public playlist/album parsing and matching every track on YouTube. |
-| [`desktop-drag-drop.md`](desktop-drag-drop.md) | Dropping a public provider link onto the Music screen, and why dragged files are refused. |
-| [`desktop-sync-selection.md`](desktop-sync-selection.md) | What the top bar's sync selection means, how it is stored and which choices are deliberate. |
-| [`desktop-startup-reconnect.md`](desktop-startup-reconnect.md) | The remembered live watch, what is stored, and the single startup reconnect check. |
-| [`desktop-map-tiles.md`](desktop-map-tiles.md) | When the workout route map may contact a tile server, the provider promise, and the offline limits. |
-| [`desktop-colour.md`](desktop-colour.md) | The colour system: neutrals for structure, colour only for meaning, and where the values live. |
-
-## Live verification
-
-| Document | What it covers |
-|---|---|
-| [`music-verification.md`](music-verification.md) | The checks kept out of the offline gate: helper-boundary upload timing and the Spotify/Apple Music smokes. |
+| [`desktop-music.md`](desktop-music.md) | The Music screen and transfer queue: source registry, Pocket Casts, YouTube & Music, Spotify, Apple Music, watch limits, and the live verification procedure. |
+| [`desktop.md`](desktop.md) | Cross-screen desktop behaviour: colour, link drag and drop, route map tiles, startup restore, sync selection and incremental sync. |
 
 ## History
 
 | Document | What it covers |
 |---|---|
-| [`history/lane-ownership.md`](history/lane-ownership.md) | The original lane split of the Rust port; historical only. |
-| [`history/porting-map.md`](history/porting-map.md) | Where every old Swift file and test landed in Rust, and the Gadgetbridge Java files that specify it. |
-| [`history/data-reader-plan.md`](history/data-reader-plan.md) | The executed plan for turning the pairing CLI into a data reader. |
+| [`history/README.md`](history/README.md) | How the project was ported to Rust, the lanes and the removed Swift CLI. |
 | [`history/investigation-2026-11.md`](history/investigation-2026-11.md) | Chronological record of how SDP and pairing were debugged, and why each guard or workaround exists. |

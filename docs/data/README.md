@@ -8,8 +8,7 @@ writes are the protocol acknowledgements the watch requires (see [files.md](file
 
 The implementation lives in `crates/huabridge-proto/src/codec` and
 `crates/huabridge-session/src/areas`. The table keeps the retired Swift readers those ports came
-from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sources/...`); see
-[`../history/porting-map.md`](../history/porting-map.md) for the full mapping.
+from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sources/...`).
 
 | File | Protocol | Purpose |
 |---|---|---|
@@ -116,12 +115,12 @@ one feeds. The menu's checkboxes are saved immediately as the default on this Ma
   the full window and is retried). A first sync, a migrated store, a wider `since_days`, a
   failed/partial read or a source with no coverage keeps the full window; the chevron menu's
   **Full resync** does so explicitly for recovery. The CLI keeps its fixed window. See
-  [../sync-timing.md](../sync-timing.md), "Phase 3: incremental windows".
+  [`../desktop.md`](../desktop.md), "Incremental sync".
 - The desktop does not download the ECG or PDR payloads because no screen or query consumes them;
-  the CLI keeps both. See [../sync-timing.md](../sync-timing.md), "Phase-2 payload split".
+  the CLI keeps both. See [`../desktop.md`](../desktop.md), "Incremental sync".
 
 `SyncDialog` counts only the areas the run requested, because the Rust app builds its per-area
-report from the request. See [../desktop-sync-selection.md](../desktop-sync-selection.md) for the
+report from the request. See [`../desktop.md`](../desktop.md), "Sync selection" for the
 model, the UX decisions and the tests.
 
 ## What Gadgetbridge covers, and what is missing
@@ -147,6 +146,5 @@ separate `Intent::MusicManage` write over `25/08`; its layout and the live open 
 
 Health values, the serial number, the device name and raw files are personal. `samples/` is in
 `.gitignore`; do not commit it or paste its contents into issues. The terminal summary prints
-counts only; `--json` prints full values. [../sync-timing.md](../sync-timing.md) records the
-opt-in sync timing, the sanitized simulator benchmark and the proposed phase-2 Files payload
-split; it never includes health values, addresses or file names.
+counts only; `--json` prints full values. [`../desktop.md`](../desktop.md), "Incremental sync"
+records the opt-in sync timing and never includes health values, addresses or file names.

@@ -18,16 +18,16 @@
 //!
 //! [`youtube`] is the second source. It runs the user's own `yt-dlp` and `ffmpeg`, keeps its audio
 //! in an app-local library, and never opens a watch connection: a library track goes through the
-//! same upload body as a hand-picked file. Its design is `docs/desktop-youtube-source.md`.
+//! same upload body as a hand-picked file. Its design is `docs/desktop-music.md`.
 //!
 //! [`spotify`] is a resolver, not a downloader. It runs the user's own `spotdl` to read a public
 //! Spotify link and find a YouTube match, then hands each match to the YouTube runner. The audio is
-//! always YouTube's; its design is `docs/desktop-spotify-source.md`.
+//! always YouTube's; its design is `docs/desktop-music.md`.
 //!
 //! [`apple_music`] reads a public Apple Music playlist or album page and searches YouTube with the
 //! user's own `yt-dlp` for each track, then hands the chosen match to the same runner. Apple Music
 //! supplies metadata only; DRM-protected subscription audio is out of scope. Its design is
-//! `docs/desktop-apple-music-source.md`.
+//! `docs/desktop-music.md`.
 
 pub mod apple_music;
 pub mod demo;

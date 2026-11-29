@@ -6,7 +6,7 @@
 //! `yt-dlp`, stores the file in the same app-local library, and the ordinary Transfers upload sends
 //! it to the watch.
 //!
-//! The full design is `docs/desktop-spotify-source.md`. The invariants every change keeps:
+//! The full design is `docs/desktop-music.md`. The invariants every change keeps:
 //!
 //! - **No bundling, no auto-install.** A missing `spotdl`, `yt-dlp` or `ffmpeg` is reported in the
 //!   panel with an install hint; nothing is downloaded to fix it.
