@@ -1613,6 +1613,95 @@ fn music_upload_sends_a_track_to_the_virtual_watch() {
 }
 
 #[test]
+fn music_upload_completes_with_pushes_around_the_capability_read() {
+    let home = TempHome::new("music-pushes");
+    home.seed_credential();
+    let file = home.path().join("glass_harbour.mp3");
+    let bytes: Vec<u8> = (0..4_096_u32).map(|index| (index % 251) as u8).collect();
+    std::fs::write(&file, &bytes).expect("fixture");
+    let path = file.to_str().expect("path");
+
+    let plain = command(&home)
+        .args([
+            "music",
+            "upload",
+            path,
+            "--title",
+            "Glass Harbour",
+            "--artist",
+            "Neon Ferry",
+            "--confirm-upload",
+            "--sim",
+            "default",
+            "--json",
+        ])
+        .output()
+        .expect("run music upload");
+    assert!(plain.status.success(), "{plain:?}");
+
+    // The live 2026-11-29 shape: an unrelated `34/01` and a DataSync `37/02` arrive while the
+    // pre-upload `25/04`/`25/05` reads run on the upload connection.
+    let pushed = command(&home)
+        .env("HUABRIDGE_TRACE", "1")
+        .args([
+            "music",
+            "upload",
+            path,
+            "--title",
+            "Glass Harbour",
+            "--artist",
+            "Neon Ferry",
+            "--confirm-upload",
+            "--sim",
+            "default",
+            "--sim-push",
+            "34/01",
+            "--sim-push",
+            "37/02",
+            "--json",
+        ])
+        .output()
+        .expect("run music upload with injected pushes");
+    assert!(pushed.status.success(), "{pushed:?}");
+
+    let plain_value = stdout_json(&plain);
+    let pushed_value = stdout_json(&pushed);
+    for field in [
+        "artist",
+        "bytesSent",
+        "connections",
+        "fileId",
+        "fileName",
+        "metadataSent",
+        "restarted",
+        "songIndex",
+        "title",
+        "watchFileName",
+    ] {
+        assert_eq!(
+            pushed_value[field], plain_value[field],
+            "the pushes must not change {field}"
+        );
+    }
+    assert_eq!(pushed_value["bytesSent"], 4_096);
+    assert_eq!(pushed_value["connections"], 1);
+
+    // The pushes really travelled sealed to the host and were skipped, not answered.
+    let stderr = String::from_utf8_lossy(&pushed.stderr);
+    for push in [
+        "direction=recv service=52 command=1",
+        "direction=recv service=55 command=2",
+    ] {
+        assert!(
+            stderr.contains(push),
+            "the injected push was not traced: {push}\n{stderr}"
+        );
+    }
+    assert!(!stderr.contains(ACCOUNT), "{stderr}");
+    assert!(!stderr.contains(ADDRESS), "{stderr}");
+}
+
+#[test]
 fn music_upload_does_not_warn_about_a_large_file() {
     let home = TempHome::new("music-large");
     home.seed_credential();
@@ -1733,7 +1822,8 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
         "req_bytes_max=",
         "writes=",
         "metadata_ms=",
-        "metadata_wait_ms=",
+        "metadata_wait_budget_ms=",
+        "metadata_waited_ms=",
     ] {
         assert!(summary.contains(field), "missing {field}: {summary}");
     }

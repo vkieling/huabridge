@@ -951,15 +951,16 @@ Read `data_ms` and `rate_kib_s` first. Batching should move time from `chunk_sen
 batched (eight frames on the Fit 4) and one per message in the baseline. The window arms are only
 meaningful when `helper_samples == rust_ok`; a window of 2–4 that raises `rust_failed`, cuts the
 upload, or leaves `data_ms` unchanged is a failed experiment, so keep the default at 1. `metadata_ms`
-must stay below `metadata_wait_ms`, and an early `25/09` prints `metadata_ms=before` with a zero wait.
+must stay below `metadata_wait_budget_ms`; `metadata_waited_ms` is the time actually spent waiting
+(zero when an early `25/09` answered during the transfer, about the budget on a timeout).
 A difference under about 10 %, or a single repetition, is inconclusive.
 
 Sanitized row per arm (raw logs stay local): `utc_date commit arm order fixture_bytes
 fixture_sha256_12 data_ms rate_kib_s rounds frames bytes writes chunk_send_total_ms gap_total_ms
 final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max connections outcome metadata_ms
-metadata_wait_ms metadata_sent json_elapsed_ms helper_samples helper_command_total_ms
-helper_fragment_total_ms helper_fragments rust_ok rust_ok_await_total_ms`. Keep addresses, account
-ids, titles, file names and raw logs out of the report.
+metadata_wait_budget_ms metadata_waited_ms metadata_sent json_elapsed_ms helper_samples
+helper_command_total_ms helper_fragment_total_ms helper_fragments rust_ok rust_ok_await_total_ms`. Keep
+addresses, account ids, titles, file names and raw logs out of the report.
 
 ### Helper-boundary timing A/B
 
@@ -999,7 +1000,7 @@ event-driven arm first; reverse the order for an approved second pair.
 `summary` keeps only the allowlisted fields, rebuilt in a fixed order: upload `conn outcome data_ms
 rounds frames bytes rate_kib_s chunk_send_total_ms chunk_send_max_ms gap_total_ms gap_max_ms gaps
 final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max writes metadata_ms
-metadata_wait_ms`; write `helper_samples
+metadata_wait_budget_ms metadata_waited_ms`; write `helper_samples
 helper_command_total_ms helper_command_max_ms helper_fragment_total_ms helper_fragments rust_writes
 rust_ok rust_failed rust_ok_await_total_ms rust_ok_await_max_ms`. Unknown fields are counted on stderr
 only. `scripts/music-verify.sh selftest` proves the parser. Expect one upload line per arm and one

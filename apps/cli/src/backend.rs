@@ -28,7 +28,7 @@ use huabridge_session::connect::{
 use huabridge_session::fetch::SessionOpener;
 use huabridge_sim::Scenario;
 use huabridge_sim::SimModel;
-use huabridge_sim::engine::SimConfig;
+use huabridge_sim::engine::{InjectedPush, SimConfig};
 use huabridge_sim::replay::ReplayStore;
 use huabridge_sim::transport::{SIM_ADDRESS, SimDiscovery, SimTransport, SimWatchHandle};
 use huabridge_store::credential_file::FileCredentialStore;
@@ -81,6 +81,8 @@ enum Kind {
         model: SimModel,
         scenario: Scenario,
         replay: Option<Arc<ReplayStore>>,
+        /// `--sim-push` values injected into the music read reply batches.
+        pushes: Vec<(u8, u8)>,
     },
     /// The macOS Swift helper (`huabridge-bt-helper`).
     Live,
@@ -133,6 +135,7 @@ impl Backend {
         address: String,
         timeout: Duration,
         switches: ConnectSwitches,
+        pushes: Vec<(u8, u8)>,
     ) -> Result<Self, CliError> {
         let config = SimConfig::for_scenario(scenario).with_model(model);
         let device_name = config.device_name().to_owned();
@@ -152,6 +155,7 @@ impl Backend {
                 model,
                 scenario,
                 replay,
+                pushes,
             },
             address,
             device_name,
@@ -441,6 +445,7 @@ impl Backend {
                     model,
                     scenario,
                     replay,
+                    pushes,
                 } => {
                     // A rejected stored pairing means the watch forgot this Mac: model that as the
                     // unbound `first-bind` scenario on the retry.
@@ -453,6 +458,7 @@ impl Backend {
                         model: *model,
                         scenario,
                         replay: replay.clone(),
+                        pushes: pushes.clone(),
                     }
                 }
                 Kind::Live => Kind::Live,
@@ -501,9 +507,10 @@ impl Backend {
                 model,
                 scenario,
                 replay,
+                pushes,
             } => {
                 let (transport, _watch) =
-                    SimTransport::start(sim_config(*model, *scenario, replay.as_ref()))
+                    SimTransport::start(sim_config(*model, *scenario, replay.as_ref(), pushes))
                         .map_err(|error| CliError::failure(error.to_string()))?;
                 Ok(Link {
                     transport: huabridge_transport::boxed(transport),
@@ -560,8 +567,9 @@ impl Backend {
                 model,
                 scenario,
                 replay,
+                pushes,
             } => {
-                let config = sim_config(*model, *scenario, replay.as_ref())
+                let config = sim_config(*model, *scenario, replay.as_ref(), pushes)
                     .with_intent(huabridge_proto::policy::Intent::UploadMusic);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
@@ -615,8 +623,9 @@ impl Backend {
                 model,
                 scenario,
                 replay,
+                pushes,
             } => {
-                let config = sim_config(*model, *scenario, replay.as_ref())
+                let config = sim_config(*model, *scenario, replay.as_ref(), pushes)
                     .with_intent(huabridge_proto::policy::Intent::MusicManage);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
@@ -670,8 +679,9 @@ impl Backend {
                 model,
                 scenario,
                 replay,
+                pushes,
             } => {
-                let config = sim_config(*model, *scenario, replay.as_ref())
+                let config = sim_config(*model, *scenario, replay.as_ref(), pushes)
                     .with_intent(huabridge_proto::policy::Intent::WatchfaceManage);
                 let (transport, _watch) = SimTransport::start(config)?;
                 let session =
@@ -702,11 +712,13 @@ impl Backend {
                 model,
                 scenario,
                 replay,
+                pushes,
             } => Ok(CliOpener::Sim(SimOpener {
                 profile,
                 model: *model,
                 scenario: *scenario,
                 replay: replay.clone(),
+                pushes: pushes.clone(),
                 store: self.store.clone(),
                 account,
                 timeout: self.timeout,
@@ -764,9 +776,10 @@ async fn open_pair_link(
             model,
             scenario,
             replay,
+            pushes,
         } => {
             let (transport, _watch) =
-                SimTransport::start(sim_config(model, scenario, replay.as_ref()))?;
+                SimTransport::start(sim_config(model, scenario, replay.as_ref(), &pushes))?;
             Ok(huabridge_transport::boxed(transport))
         }
         Kind::Live => {
@@ -879,6 +892,8 @@ pub struct SimOpener {
     model: SimModel,
     scenario: Scenario,
     replay: Option<Arc<ReplayStore>>,
+    /// `--sim-push` values injected into the music read reply batches.
+    pushes: Vec<(u8, u8)>,
     store: FileCredentialStore,
     account: Account,
     timeout: Duration,
@@ -891,7 +906,12 @@ impl SessionOpener for SimOpener {
         &mut self,
         area: huabridge_proto::policy::Area,
     ) -> Result<AuthenticatedSession, ConnectError> {
-        let config = sim_config(self.model, self.scenario, self.replay.as_ref());
+        let config = sim_config(
+            self.model,
+            self.scenario,
+            self.replay.as_ref(),
+            &self.pushes,
+        );
         let (transport, watch) = SimTransport::start(config).map_err(ConnectError::Transport)?;
         self.handles.push(watch);
         connect_with(
@@ -974,13 +994,41 @@ fn credential_store() -> Result<FileCredentialStore, CliError> {
     })
 }
 
+/// Service of the music capability read (`25/04`) and its track pages (`25/05`).
+const MUSIC_SERVICE: u8 = 0x25;
+/// `25/04` info command.
+const MUSIC_INFO_COMMAND: u8 = 0x04;
+/// `25/05` track-page command.
+const MUSIC_LIST_COMMAND: u8 = 0x05;
+
 /// The simulator configuration for one scenario and optional replay directory.
-fn sim_config(model: SimModel, scenario: Scenario, replay: Option<&Arc<ReplayStore>>) -> SimConfig {
+fn sim_config(
+    model: SimModel,
+    scenario: Scenario,
+    replay: Option<&Arc<ReplayStore>>,
+    pushes: &[(u8, u8)],
+) -> SimConfig {
     let config = SimConfig::for_scenario(scenario).with_model(model);
-    match replay {
+    let config = match replay {
         Some(replay) => config.with_replay(Arc::clone(replay)),
         None => config,
+    };
+    if pushes.is_empty() {
+        return config;
     }
+    // `--sim-push` models arbitrary watch pushes around the pre-upload music read, the 2026-11-29
+    // live shape (`34/01`, then DataSync events). The same push follows both the capability and the
+    // track-page reply, so every read path is exercised.
+    let injected = pushes
+        .iter()
+        .flat_map(|&(service, command)| {
+            [
+                InjectedPush::new((MUSIC_SERVICE, MUSIC_INFO_COMMAND), (service, command)),
+                InjectedPush::new((MUSIC_SERVICE, MUSIC_LIST_COMMAND), (service, command)),
+            ]
+        })
+        .collect();
+    config.with_injected_pushes(injected)
 }
 
 /// Simulator discovery for one scenario.

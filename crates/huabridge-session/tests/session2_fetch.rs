@@ -22,14 +22,15 @@ use serde_json::Value;
 use huabridge_devices::DeviceProfile;
 use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
 use huabridge_proto::codec::encoding::WatchError;
+use huabridge_proto::codec::music as codec_music;
 use huabridge_proto::crypto::primitives::AuthToken;
 use huabridge_proto::frame::{FrameDecoder, encode as encode_frames};
 use huabridge_proto::message::Message;
 use huabridge_proto::policy::{Area, Intent};
 use huabridge_proto::tlv::{Tlv, TlvField};
 use huabridge_session::account::Account;
-use huabridge_session::areas::{AreaError, music};
-use huabridge_session::channel::ChannelError;
+use huabridge_session::areas::{AreaError, device, music};
+use huabridge_session::channel::{ChannelError, EncryptedRequest};
 use huabridge_session::clock::Clock;
 use huabridge_session::connect::{
     AuthenticatedSession, ConnectError, ConnectOptions, SessionIntent, connect_with,
@@ -52,7 +53,7 @@ use huabridge_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
     TRU_SLEEP_RECORD_COUNT,
 };
-use huabridge_sim::engine::SimConfig;
+use huabridge_sim::engine::{InjectedPush, SimConfig};
 use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huabridge_sim::{Scenario, SimDataset as ReexportedDataset};
 use huabridge_transport::{Transport, TransportError};
@@ -2301,6 +2302,27 @@ fn music_config() -> SimConfig {
         .with_music_library(paged_library())
 }
 
+/// The two live pushes: `34/01` around the capability read and a DataSync `37/02` event.
+fn music_read_pushes() -> Vec<InjectedPush> {
+    [(0x34, 0x01), (0x37, 0x02)]
+        .into_iter()
+        .flat_map(|push| {
+            [
+                InjectedPush::new((0x25, 0x04), push),
+                InjectedPush::new((0x25, 0x05), push),
+            ]
+        })
+        .collect()
+}
+
+/// The music library with both pushes interleaved in every capability and page reply batch.
+fn music_config_with_read_pushes(intent: Intent) -> SimConfig {
+    SimConfig::default()
+        .with_intent(intent)
+        .with_music_library(paged_library())
+        .with_injected_pushes(music_read_pushes())
+}
+
 async fn connect_music<T: Transport + 'static>(
     transport: T,
 ) -> Result<AuthenticatedSession, ConnectError> {
@@ -2310,6 +2332,22 @@ async fn connect_music<T: Transport + 'static>(
         &store_with_verified(),
         &account(),
         ConnectOptions::new(SessionIntent::Fetch(Area::Music), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_millis(500)),
+    )
+    .await
+}
+
+/// The upload connection's intent, where only `.ignore_unsolicited()` skips an unrelated push.
+async fn connect_music_upload<T: Transport + 'static>(
+    transport: T,
+) -> Result<AuthenticatedSession, ConnectError> {
+    connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        ConnectOptions::new(SessionIntent::UploadMusic, clock())
             .with_device_address(SIM_ADDRESS)
             .with_timeout(Duration::from_millis(500)),
     )
@@ -2562,6 +2600,116 @@ async fn music_pages_are_requested_and_returned_in_order() {
     assert_eq!(pages, 2, "both pages were requested over the wire");
     assert!(watch.violations().is_empty());
     session.close().await;
+}
+
+#[tokio::test]
+async fn music_reads_skip_unrelated_34_01_and_37_02_pushes() {
+    let (mut baseline_session, _) = open_music(music_config()).await;
+    let baseline = music::read(&mut baseline_session)
+        .await
+        .expect("baseline music read");
+    baseline_session.close().await;
+    assert_eq!(baseline.tracks.len(), PAGED_TRACKS.len());
+
+    // The ordinary music read (a fetch connection) still returns the same library when both live
+    // pushes follow every capability and track-page reply.
+    let (mut read_session, read_watch) =
+        open_music(music_config_with_read_pushes(Intent::Fetch(Area::Music))).await;
+    let read = music::read(&mut read_session)
+        .await
+        .expect("music read with pushes");
+    assert_eq!(read.tracks, baseline.tracks);
+    assert_eq!(read.playlists, baseline.playlists);
+    assert_eq!(read.frame_count, baseline.frame_count);
+    // 25/04 once and 25/05 twice (two announced pages), two pushes each.
+    assert_eq!(read_watch.injected_pushes_sent(), 6);
+    assert!(read_watch.violations().is_empty());
+    read_session.close().await;
+
+    // The pre-upload view runs on an upload connection, which is not read-only: only the request's
+    // own `.ignore_unsolicited()` can skip these pushes there.
+    let (transport, upload_watch) =
+        SimTransport::start(music_config_with_read_pushes(Intent::UploadMusic))
+            .expect("start the virtual watch");
+    let mut upload_session = connect_music_upload(transport)
+        .await
+        .expect("authenticate the upload connection");
+    let upload_view = music::read_upload_view(&mut upload_session)
+        .await
+        .expect("upload view with pushes");
+    assert_eq!(upload_view.tracks, baseline.tracks);
+    assert_eq!(upload_view.frame_count, baseline.frame_count);
+    assert!(upload_view.playlists.is_empty());
+    assert_eq!(upload_watch.injected_pushes_sent(), 6);
+    assert!(upload_watch.violations().is_empty());
+    upload_session.close().await;
+}
+
+#[tokio::test]
+async fn a_datasync_event_during_a_device_fetch_is_skipped_and_never_answered() {
+    let config = SimConfig::default()
+        .with_intent(Intent::Fetch(Area::Device))
+        .with_injected_pushes(vec![
+            InjectedPush::new((0x01, 0x07), (0x37, 0x02)),
+            InjectedPush::new((0x01, 0x08), (0x37, 0x02)),
+        ]);
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+    let mut session = connect_with(
+        transport,
+        &DeviceProfile::watch_fit_4(),
+        &store_with_verified(),
+        &account(),
+        ConnectOptions::new(SessionIntent::Fetch(Area::Device), clock())
+            .with_device_address(SIM_ADDRESS)
+            .with_timeout(Duration::from_millis(500)),
+    )
+    .await
+    .expect("authenticate");
+
+    let read = device::read(&mut session).await.expect("device read");
+    assert!(read.product_information.is_some());
+    assert!(read.battery.is_some());
+    assert!(
+        watch.injected_pushes_sent() >= 2,
+        "both 37/02 pushes reached the wire"
+    );
+    let served = watch.served_commands();
+    assert!(
+        !served.iter().any(|(service, _)| *service == 0x37),
+        "the host must never answer a DataSync push: {served:?}"
+    );
+    assert!(watch.violations().is_empty());
+    session.close().await;
+}
+
+/// Negative control: the same push on a strict request still stops the session safely.
+#[tokio::test]
+async fn a_strict_music_request_still_stops_on_an_unexpected_34_01() {
+    let config = SimConfig::default()
+        .with_intent(Intent::UploadMusic)
+        .with_injected_pushes(vec![InjectedPush::new((0x25, 0x04), (0x34, 0x01))]);
+    let (transport, watch) = SimTransport::start(config).expect("start the virtual watch");
+    let mut session = connect_music_upload(transport)
+        .await
+        .expect("authenticate the upload connection");
+
+    let request = codec_music::info_request();
+    let error = session
+        .request(EncryptedRequest::new(
+            request.service,
+            request.command,
+            &request.payload,
+        ))
+        .await
+        .expect_err("a strict 25/04 must not skip 34/01");
+    assert_eq!(
+        error,
+        ChannelError::UnexpectedMessage {
+            service: 0x34,
+            command: 0x01,
+        }
+    );
+    assert_eq!(watch.injected_pushes_sent(), 1);
 }
 
 #[tokio::test]

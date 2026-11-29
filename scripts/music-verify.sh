@@ -123,7 +123,7 @@ summary_log() {
             if (key == "metadata_ms") {
                 return value == "before" || value == "absent" || is_num(value)
             }
-            if (key == "metadata_wait_ms") {
+            if (key == "metadata_wait_budget_ms" || key == "metadata_waited_ms") {
                 return value == "absent" || is_num(value)
             }
             if (key == "unit_size" || key == "req_bytes_min" || key == "req_bytes_max") {
@@ -141,7 +141,7 @@ summary_log() {
             printf "run %s: %s\n", run, message > "/dev/stderr"
         }
         BEGIN {
-            upload_n = split("conn outcome data_ms rounds frames bytes rate_kib_s chunk_send_total_ms chunk_send_max_ms gap_total_ms gap_max_ms gaps final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max writes metadata_ms metadata_wait_ms", upload_keys, " ")
+            upload_n = split("conn outcome data_ms rounds frames bytes rate_kib_s chunk_send_total_ms chunk_send_max_ms gap_total_ms gap_max_ms gaps final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max writes metadata_ms metadata_wait_budget_ms metadata_waited_ms", upload_keys, " ")
             write_n = split("helper_samples helper_command_total_ms helper_command_max_ms helper_fragment_total_ms helper_fragments rust_writes rust_ok rust_failed rust_ok_await_total_ms rust_ok_await_max_ms", write_keys, " ")
         }
         {
@@ -308,7 +308,7 @@ selftest() {
     fake_token="FAKE_TOKEN_DO_NOT_USE"
     fake_account="FAKE_ACCOUNT_DO_NOT_USE"
 
-    upload_fields="conn=1 outcome=complete data_ms=1.0 rounds=1 frames=1 bytes=1 rate_kib_s=1.0 chunk_send_total_ms=1.0 chunk_send_max_ms=1.0 gap_total_ms=0.0 gap_max_ms=0.0 gaps=0 final_wait_ms=0.0 local_residual_ms=0.0 unit_size=1 req_bytes_min=1 req_bytes_max=1 writes=1 metadata_ms=before metadata_wait_ms=0.0"
+    upload_fields="conn=1 outcome=complete data_ms=1.0 rounds=1 frames=1 bytes=1 rate_kib_s=1.0 chunk_send_total_ms=1.0 chunk_send_max_ms=1.0 gap_total_ms=0.0 gap_max_ms=0.0 gaps=0 final_wait_ms=0.0 local_residual_ms=0.0 unit_size=1 req_bytes_min=1 req_bytes_max=1 writes=1 metadata_ms=before metadata_wait_budget_ms=0.0 metadata_waited_ms=0.0"
     write_fields="helper_samples=1 helper_command_total_ms=1.0 helper_command_max_ms=1.0 helper_fragment_total_ms=1.0 helper_fragments=1 rust_writes=1 rust_ok=1 rust_failed=0 rust_ok_await_total_ms=1.0 rust_ok_await_max_ms=1.0"
 
     {

@@ -77,6 +77,13 @@ struct Cli {
     #[arg(long = "sim-files", global = true, value_name = "DIR")]
     sim_files: Option<PathBuf>,
 
+    /// Inject an unsolicited watch push (hex SERVICE/COMMAND) into the simulated music reads.
+    ///
+    /// Repeatable. Diagnostics only: it models `34/01` or a DataSync `37/02` arriving around the
+    /// pre-upload `25/04`/`25/05` reads and requires `--sim`.
+    #[arg(long = "sim-push", global = true, value_name = "SERVICE/COMMAND")]
+    sim_push: Vec<String>,
+
     /// Per-request deadline in seconds (greater than 0, at most 120).
     #[arg(long, global = true, value_name = "SECONDS")]
     timeout: Option<f64>,
@@ -269,6 +276,7 @@ struct RunOptions {
     sim: Option<Scenario>,
     sim_model: SimModel,
     replay: Option<std::sync::Arc<huabridge_sim::replay::ReplayStore>>,
+    sim_pushes: Vec<(u8, u8)>,
     timeout: Duration,
     switches: ConnectSwitches,
 }
@@ -293,6 +301,7 @@ impl RunOptions {
                 address,
                 timeout,
                 self.switches,
+                self.sim_pushes.clone(),
             );
         }
         if requires_device && device.is_none() {
@@ -524,6 +533,14 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         Some(directory) => Some(load_replay(directory)?),
         None => None,
     };
+    let sim_pushes = cli
+        .sim_push
+        .iter()
+        .map(|value| parse_sim_push(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !sim_pushes.is_empty() && sim.is_none() {
+        return Err(CliError::usage("--sim-push requires --sim or --sim-files"));
+    }
     let timeout = match cli.timeout {
         Some(seconds) if seconds > 0.0 && seconds <= 120.0 => Duration::from_secs_f64(seconds),
         Some(_) => {
@@ -542,9 +559,25 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         sim,
         sim_model,
         replay,
+        sim_pushes,
         timeout,
         switches,
     })
+}
+
+/// Parses one `--sim-push SERVICE/COMMAND` value: two hex bytes separated by `/`.
+fn parse_sim_push(value: &str) -> Result<(u8, u8), CliError> {
+    let Some((service, command)) = value.split_once('/') else {
+        return Err(CliError::usage(
+            "--sim-push needs SERVICE/COMMAND, for example 34/01 or 37/02",
+        ));
+    };
+    let parse = |part: &str| {
+        u8::from_str_radix(part.trim(), 16).map_err(|_| {
+            CliError::usage("--sim-push needs two hex bytes, for example 34/01 or 37/02")
+        })
+    };
+    Ok((parse(service)?, parse(command)?))
 }
 
 /// Install the requested diagnostic filters.
@@ -912,6 +945,33 @@ mod tests {
                 "a missing --device must not be the error: {error}"
             );
         }
+    }
+
+    #[test]
+    fn sim_push_takes_two_hex_bytes_and_requires_the_simulator() {
+        assert_eq!(parse_sim_push("34/01").expect("hex"), (0x34, 0x01));
+        assert_eq!(parse_sim_push("37/02").expect("hex"), (0x37, 0x02));
+        assert!(parse_sim_push("34").is_err());
+        assert!(parse_sim_push("34/").is_err());
+        assert!(parse_sim_push("zz/01").is_err());
+
+        let cli = parse(&["huabridge-fit", "doctor", "--sim-push", "34/01"]).expect("parses");
+        assert!(run_options(&cli).is_err(), "the switch needs --sim");
+
+        let cli = parse(&[
+            "huabridge-fit",
+            "doctor",
+            "--sim",
+            "--sim-push",
+            "34/01",
+            "--sim-push",
+            "37/02",
+        ])
+        .expect("parses");
+        assert_eq!(
+            run_options(&cli).expect("options").sim_pushes,
+            vec![(0x34, 0x01), (0x37, 0x02)]
+        );
     }
 
     #[test]

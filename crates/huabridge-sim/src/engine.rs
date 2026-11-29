@@ -92,6 +92,12 @@ pub const UPLOAD_PUSH_COMMAND: u8 = DATASYNC_CONFIG_COMMAND;
 /// details, so the client must ignore the bytes. One empty TLV field keeps it well formed.
 pub const UPLOAD_PUSH_PAYLOAD: [u8; 2] = [0x01, 0x00];
 
+/// Dummy body of an arbitrary injected push.
+///
+/// Like [`UPLOAD_PUSH_PAYLOAD`], one empty TLV field keeps the synthetic message well formed. The
+/// host must skip it without parsing; the live body was never captured.
+pub const INJECTED_PUSH_PAYLOAD: [u8; 2] = [0x01, 0x00];
+
 /// Where a virtual watch ends an upload connection.
 ///
 /// Mimics the Fit 4's live cut-off (2026-11-22): after this point the watch answers the host with a
@@ -376,6 +382,51 @@ pub struct UploadPushes {
     pub count: u32,
 }
 
+/// One arbitrary unsolicited watch push injected into a request's reply batch.
+///
+/// The live Fit 4 pushes messages the host never asked for: `34/01` arrived during the music
+/// capability read (2026-11-29), and DataSync events (`37/02`) arrive on ordinary connections.
+/// Each entry names the request whose batch carries the push and the pushed service/command, so a
+/// test can reproduce one exact live interleaving without a new fault variant. The default is no
+/// injected push, so every scenario and the fixture export stay byte-identical.
+///
+/// The push body is a synthetic, empty TLV field: the host must skip it without parsing, and the
+/// real bodies were never captured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InjectedPush {
+    /// Service of the host request whose reply batch carries the push.
+    pub request_service: u8,
+    /// Command of that request.
+    pub request_command: u8,
+    /// Service of the pushed watch message.
+    pub service: u8,
+    /// Command of the pushed watch message.
+    pub command: u8,
+    /// Copies injected into every matching reply batch.
+    pub count: u32,
+}
+
+impl InjectedPush {
+    /// One copy of `push` after every reply to `request`.
+    #[must_use]
+    pub const fn new(request: (u8, u8), push: (u8, u8)) -> Self {
+        Self {
+            request_service: request.0,
+            request_command: request.1,
+            service: push.0,
+            command: push.1,
+            count: 1,
+        }
+    }
+
+    /// Sets how many copies every matching reply batch carries.
+    #[must_use]
+    pub const fn with_count(mut self, count: u32) -> Self {
+        self.count = count;
+        self
+    }
+}
+
 /// Handshake commands the HiChain classic peer answers on service `0x01`.
 const AUTH_COMMANDS: [u8; 8] = [0x01, 0x0e, 0x0f, 0x13, 0x16, 0x28, 0x2c, 0x33];
 
@@ -432,6 +483,12 @@ pub struct SimConfig {
     pub replay: Option<Arc<ReplayStore>>,
     /// Unsolicited `37/01` pushes injected during a music upload; `None` sends none.
     pub upload_pushes: Option<UploadPushes>,
+    /// Arbitrary unsolicited pushes injected into named request reply batches.
+    ///
+    /// Each [`InjectedPush`] names the request (`25/04`/`25/05` for the music reads) and the
+    /// pushed service/command (`34/01`, `37/02`, …). Empty by default, so every fixture stays
+    /// byte-identical.
+    pub injected_pushes: Vec<InjectedPush>,
     /// Ends an upload connection the way the Fit 4 does; `None` serves the whole file.
     pub upload_cutoff: Option<UploadCutoff>,
     /// How a second `28/02` for a cut upload is answered; `None` behaves like a watch that
@@ -519,6 +576,7 @@ impl Default for SimConfig {
             link_parameters: crate::auth::LinkParametersReply::fit4(),
             replay: None,
             upload_pushes: None,
+            injected_pushes: Vec::new(),
             upload_cutoff: None,
             upload_resume: None,
             upload_round: None,
@@ -551,6 +609,7 @@ impl std::fmt::Debug for SimConfig {
             .field("link_parameters", &self.link_parameters)
             .field("replay", &self.replay)
             .field("upload_pushes", &self.upload_pushes)
+            .field("injected_pushes", &self.injected_pushes)
             .field("upload_cutoff", &self.upload_cutoff)
             .field("upload_resume", &self.upload_resume)
             .field("upload_round", &self.upload_round)
@@ -655,6 +714,16 @@ impl SimConfig {
     #[must_use]
     pub fn with_upload_push_flood(mut self, point: UploadPushPoint, count: u32) -> Self {
         self.upload_pushes = Some(UploadPushes { point, count });
+        self
+    }
+
+    /// Injects arbitrary unsolicited pushes into named request reply batches.
+    ///
+    /// Each [`InjectedPush`] names the host request whose batch carries the push and the pushed
+    /// service/command, so a test reproduces one live interleaving exactly. Empty by default.
+    #[must_use]
+    pub fn with_injected_pushes(mut self, pushes: Vec<InjectedPush>) -> Self {
+        self.injected_pushes = pushes;
         self
     }
 
@@ -861,6 +930,9 @@ pub struct SimWatch {
     /// DataSync pushes sent with the handshake replies, for the tests that arm
     /// [`SimConfig::auth_pushes`].
     auth_pushes_sent: u32,
+    /// Arbitrary unsolicited pushes sent with request replies, for
+    /// [`SimConfig::injected_pushes`].
+    injected_pushes_sent: u32,
 }
 
 impl std::fmt::Debug for SimWatch {
@@ -934,6 +1006,7 @@ impl SimWatch {
             account_pushes_sent: 0,
             sealed_on_plaintext_model: false,
             auth_pushes_sent: 0,
+            injected_pushes_sent: 0,
         }
     }
 
@@ -1048,6 +1121,14 @@ impl SimWatch {
     #[must_use]
     pub fn auth_pushes_sent(&self) -> u32 {
         self.auth_pushes_sent
+    }
+
+    /// Arbitrary unsolicited pushes this connection sent with request replies.
+    ///
+    /// Zero unless the test armed [`SimConfig::injected_pushes`].
+    #[must_use]
+    pub fn injected_pushes_sent(&self) -> u32 {
+        self.injected_pushes_sent
     }
 
     /// Post-authentication commands the engine answered, in arrival order.
@@ -1301,6 +1382,7 @@ impl SimWatch {
         };
         let close = self.apply_drop_mid_file(&message, &mut replies);
         self.inject_upload_pushes(&message, &mut replies);
+        self.inject_unsolicited(&message, &mut replies);
         self.context.commands_served = self.context.commands_served.saturating_add(1);
         self.served.push((message.service, message.command));
 
@@ -1474,7 +1556,8 @@ impl SimWatch {
         self.config.upload_cutoff.is_some() || self.config.session_limit.is_some()
     }
 
-    /// Adds the configured unsolicited `37/01` pushes to the batch answering `request`.    ///
+    /// Adds the configured unsolicited `37/01` pushes to the batch answering `request`.
+    ///
     /// The pushes are ordinary watch-to-host messages, so they travel sealed in the same batch as
     /// the reply they follow (or precede) and the client must skip them without a reply. Nothing is
     /// injected unless [`SimConfig::upload_pushes`] is set.
@@ -1523,6 +1606,31 @@ impl SimWatch {
             }
             _ => {}
         }
+    }
+
+    /// Appends the configured arbitrary pushes to the batch answering `request`.
+    ///
+    /// The message travels sealed in the same batch as the reply, exactly like the live watch's
+    /// unprompted pushes, and the host must skip it without answering. Nothing is injected unless
+    /// [`SimConfig::injected_pushes`] names this request.
+    fn inject_unsolicited(&mut self, request: &Message, replies: &mut Vec<Message>) {
+        let mut pushed = 0_u32;
+        for injection in &self.config.injected_pushes {
+            if injection.request_service != request.service
+                || injection.request_command != request.command
+            {
+                continue;
+            }
+            for _ in 0..injection.count {
+                replies.push(Message::new(
+                    injection.service,
+                    injection.command,
+                    INJECTED_PUSH_PAYLOAD.to_vec(),
+                ));
+                pushed = pushed.saturating_add(1);
+            }
+        }
+        self.injected_pushes_sent = self.injected_pushes_sent.saturating_add(pushed);
     }
 }
 
