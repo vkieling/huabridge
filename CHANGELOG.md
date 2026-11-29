@@ -48,6 +48,9 @@ explicit acknowledgement before any write.
   left in place.
 - The startup check of a remembered watch defaults on for the first remembered watch; a saved off
   setting is preserved.
+- Desktop route maps load OpenStreetMap tiles by default; an explicit off choice in App settings or
+  the route panel still keeps them off, and opening a route map contacts the configured tile host
+  with the visible map area.
 - `--no-submit-account` is the only connection diagnostics switch; the former environment
   switches and experiment flags are gone.
 - Documentation for the protocol, data layouts, the Fit 4 connection flow, debugging, the

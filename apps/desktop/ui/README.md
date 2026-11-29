@@ -65,11 +65,12 @@ URL state: `#/app-settings?account=change` opens it.
 
 ## Privacy and map tiles
 
-Fonts are bundled from `@fontsource`, and the route map uses an inline style with no tile source
-by default, so a workout opens without revealing where it happened. Tile requests are the app's
-only outbound network calls: they stay off until the user opts in on App settings (or accepts the
-warning on a route), and then only the visible map area and zoom level reach the configured
-provider. The watch, its readings and the GPS track are never uploaded.
+Fonts are bundled from `@fontsource`. The route map is on by default and uses OpenStreetMap, so
+opening a workout's map sends the visible map area and zoom level to the configured tile provider;
+the GPS track itself is never uploaded. App settings and the route panel can turn tiles off, and an
+explicit off choice is remembered even though the default is on. A person who turned tiles off sees
+a warning before tiles are loaded again. That tile request is the only outbound network call this UI
+makes; the watch and its readings never leave the app.
 
 ## Checks
 

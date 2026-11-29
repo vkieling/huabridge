@@ -1,7 +1,7 @@
 /**
- * The route panel on a workout. The default preference has tiles off, so the screen must offer the
- * opt-in and must not put a tile URL anywhere in the markup until the user confirms the warning.
- * Coordinates are synthetic and the map library is never imported by this test.
+ * The route panel on a workout. Tiles are on by default, so the screen must request the default
+ * OpenStreetMap provider without waiting for a confirmation; an explicit off choice brings back the
+ * opt-in warning. Coordinates are synthetic and the map library is never imported by this test.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -95,20 +95,19 @@ describe("WorkoutDetail colour cues", () => {
 });
 
 describe("WorkoutDetail route tiles", () => {
-  it("opens route-only and offers an explicit opt-in", () => {
+  it("opens with the default OpenStreetMap tiles and an off switch", () => {
     const markup = render(DETAIL);
 
-    expect(markup).toContain("No tiles loaded. The route is drawn on a plain ground.");
-    expect(markup).toContain("Show map tiles");
-    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain("Requesting map tiles from");
+    expect(markup).toContain("tile.openstreetmap.org");
+    expect(markup).toContain("Turn off map tiles");
     expect(markup).not.toContain("Nothing has been requested yet");
   });
 
-  it("puts no tile host in the markup before the user confirms", () => {
+  it("does not claim OpenStreetMap loaded before a tile texture is reported", () => {
     const markup = render(DETAIL);
 
-    expect(markup).not.toContain("tile.openstreetmap.org");
-    expect(markup).not.toContain("https://tile.");
+    expect(markup).toContain("tile.openstreetmap.org");
     expect(markup).not.toContain("© OpenStreetMap");
     expect(markup).not.toContain("<img");
   });
@@ -159,5 +158,13 @@ describe("WorkoutRoutePanel provider states", () => {
     expect(markup).toContain("Tiles are switched on, but the tile URL is not usable");
     expect(markup).toContain("Resetting turns tiles off until you opt in again.");
     expect(markup).toContain("Reset tile URL");
+  });
+
+  it("offers the opt-in warning only after a person turned tiles off", () => {
+    const markup = renderPanel({ mapTiles: false, mapTilesChosen: true, tileUrl: OSM_TILE_URL });
+
+    expect(markup).toContain("Map tiles are off. The route is drawn on a plain ground.");
+    expect(markup).toContain("Show map tiles");
+    expect(markup).not.toContain("Requesting map tiles");
   });
 });

@@ -4,8 +4,10 @@
  * Its confirmation, readiness and failure state is local and the screen keys this component by
  * workout, provider and tile preference, so navigating between workouts cannot carry a warning or
  * a failed tile layer into the next route. Any MapLibre failure swaps the canvas for the route
- * sketch; only Try again mounts another map, and only an explicit opt-in ever gives it a tile URL.
- * The panel says tiles are on only after a decoded raster tile is reported by the map.
+ * sketch; only Try again mounts another map. The saved preference decides whether a map gets a
+ * tile URL: tiles are on by default and only a person's off choice removes the URL, after which the
+ * panel asks before loading again. The panel says tiles are on only after a decoded raster tile is
+ * reported by the map.
  */
 
 import { lazy, Suspense, useReducer, type ReactNode } from "react";
@@ -61,7 +63,7 @@ export function WorkoutRoutePanel({
   } else if (tileProvider.kind === "invalid") {
     routeNote = prefs.mapTiles
       ? `Tiles are switched on, but the tile URL is not usable: ${tileProvider.reason} Resetting turns tiles off until you opt in again.`
-      : `No tiles loaded. The saved tile URL is not usable: ${tileProvider.reason} Reset it or choose a provider in Settings.`;
+      : `Tiles are off. The saved tile URL is not usable: ${tileProvider.reason} Reset it or choose a provider in Settings.`;
   } else if (prefs.mapTiles && state.tilesReady) {
     routeNote = (
       <>
@@ -77,7 +79,7 @@ export function WorkoutRoutePanel({
       </>
     );
   } else {
-    routeNote = "No tiles loaded. The route is drawn on a plain ground.";
+    routeNote = "Map tiles are off. The route is drawn on a plain ground.";
   }
 
   let actions: ReactNode;

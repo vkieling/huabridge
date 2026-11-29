@@ -1,7 +1,7 @@
 /**
  * Route map on MapLibre. No tile provider is contacted unless `tileUrl` is supplied: the default
- * style is a flat ground with the route drawn from the watch's GPS track, so a workout opens
- * without telling anyone where it happened. The route screen asks before it passes a URL here.
+ * style is a flat ground with the route drawn from the watch's GPS track. The route screen passes
+ * the saved tile preference, which is on (OpenStreetMap) unless the person turned it off.
  *
  * The screen, not this component, owns failure and readiness state: a loaded raster tile texture
  * is reported through `onTilesReady`, any map failure through `onFailure`, and only then does the
@@ -124,7 +124,7 @@ export function RouteMap({
     return () => observer.disconnect();
   }, []);
 
-  let legend = "Route · drawn from the track, no tiles loaded";
+  let legend = "Route · tiles off, drawn from the track";
   if (failure === "tiles") {
     legend = "Route · tiles did not load, drawn from the track";
   } else if (failure === "canvas") {

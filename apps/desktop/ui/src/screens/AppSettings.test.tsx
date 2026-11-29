@@ -1,5 +1,5 @@
 /**
- * App settings: theme, data source and the map tile opt-in without a watch.
+ * App settings: theme, data source and the map tile switch without a watch.
  *
  * The component is rendered to static markup. The screen deliberately has no device query, so a
  * missing or failed watch read must not affect it; that is asserted on the query client as well as
@@ -110,29 +110,29 @@ describe("App settings data source", () => {
 });
 
 describe("App settings map tiles", () => {
-  it("keeps tiles off by default and ties the one privacy description to the switch", () => {
+  it("keeps tiles on by default and ties the privacy description to the switch", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain('id="maps"');
     expect(markup).toContain("Route map tiles");
-    expect(markup).toContain("Off by default.");
+    expect(markup).toContain("On by default.");
     expect(markup).toContain("The GPS track itself stays on this machine.");
     expect(markup).toContain("tile.openstreetmap.org");
-    expect(markup).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Load map tiles"/);
+    expect(markup).toMatch(/role="switch"[^>]*aria-checked="true"[^>]*aria-label="Load map tiles"/);
     expect(markup).toMatch(/aria-label="Load map tiles"[^>]*aria-describedby="map-tiles-note"/);
     expect(markup).not.toContain("Turning tiles on shares where you were.");
     expect(markup).not.toContain("No network requests");
     expect(markup).not.toContain("Nothing calls the network");
   });
 
-  it("lets the provider be configured while tiles stay off", () => {
+  it("lets the provider be configured independently of the switch", () => {
     const { markup } = render(LIVE);
     const tileInput = markup.match(/<input id="tile-url"[^>]*\/>/)?.[0] ?? "";
 
     expect(tileInput).toContain('value="https://tile.openstreetmap.org/{z}/{x}/{y}.png"');
     expect(tileInput).not.toContain("disabled");
     expect(markup).toContain("The provider is saved here even while tiles are off");
-    expect(markup).toContain("no requests are made until you enable tiles");
+    expect(markup).toContain("requests go to this host whenever tiles are on");
   });
 });
 
