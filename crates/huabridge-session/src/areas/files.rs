@@ -41,7 +41,7 @@ use huabridge_proto::parsers::ecg::{self, EcgFile};
 use huabridge_proto::parsers::gps::{self, GpsTrack};
 use huabridge_proto::parsers::pdr::{self, PdrTrack};
 use huabridge_proto::parsers::sequence::{self, SleepStage, SleepSummary};
-use huabridge_proto::parsers::stress::{self, StressEntry, StressParse};
+use huabridge_proto::parsers::stress::{self, StressCompleteness, StressEntry, StressParse};
 
 use super::{AreaError, ConnectionBudget, ReaderOptions, epoch_seconds, iso};
 use crate::areas::device::setting_related;
@@ -397,9 +397,71 @@ pub enum StressResult {
     Parsed(StressParse),
     /// Old sync: `["entries": …]`.
     Legacy {
-        /// Entries merged from every old-sync file.
+        /// Entries merged from every old-sync file that decoded.
         entries: Vec<StressEntry>,
+        /// The conservative decode/completeness evidence across every file.
+        completeness: StressCompleteness,
+        /// At least one file used a format this parser does not decode.
+        unrecognized: bool,
     },
+}
+
+/// Conservative evidence gathered from the old-sync RRI files.
+///
+/// A complete transport proves the bytes arrived, not that every file decoded. Readable entries
+/// from every valid file are kept; one truncated, incomplete or unknown file keeps the source from
+/// claiming a complete window, and one unsupported version keeps it `unrecognized`.
+#[derive(Debug, Clone, PartialEq)]
+struct LegacyStressEvidence {
+    entries: Vec<StressEntry>,
+    completeness: StressCompleteness,
+    unrecognized: bool,
+}
+
+impl Default for LegacyStressEvidence {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            completeness: StressCompleteness::Complete,
+            unrecognized: false,
+        }
+    }
+}
+
+impl LegacyStressEvidence {
+    /// Add one old-sync file's decode evidence.
+    fn add(&mut self, data: &[u8]) {
+        match stress::parse(data) {
+            StressParse::Parsed(file) => {
+                self.entries.extend(file.entries);
+                self.completeness = merge_completeness(self.completeness, file.completeness);
+            }
+            StressParse::UnsupportedVersion { .. } => {
+                self.unrecognized = true;
+                self.completeness =
+                    merge_completeness(self.completeness, StressCompleteness::Unknown);
+            }
+            StressParse::TooShort => {
+                self.completeness =
+                    merge_completeness(self.completeness, StressCompleteness::Incomplete);
+            }
+        }
+    }
+}
+
+/// Keep the weakest completeness evidence across files.
+fn merge_completeness(left: StressCompleteness, right: StressCompleteness) -> StressCompleteness {
+    match (left, right) {
+        (StressCompleteness::Incomplete, _) | (_, StressCompleteness::Incomplete) => {
+            StressCompleteness::Incomplete
+        }
+        (StressCompleteness::Unknown, _) | (_, StressCompleteness::Unknown) => {
+            StressCompleteness::Unknown
+        }
+        (StressCompleteness::Complete, StressCompleteness::Complete) => {
+            StressCompleteness::Complete
+        }
+    }
 }
 
 impl Serialize for StressResult {
@@ -415,13 +477,18 @@ impl Serialize for StressResult {
                 }
                 value.serialize(serializer)
             }
-            Self::Legacy { entries } => {
+            Self::Legacy {
+                entries,
+                completeness,
+                unrecognized,
+            } => {
                 use serde::ser::SerializeStruct;
-                // Old-sync files are transferred completely before they are parsed, so the merged
-                // entry list is complete by construction.
-                let mut state = serializer.serialize_struct("LegacyStress", 2)?;
+                let mut state = serializer.serialize_struct("LegacyStress", 3)?;
                 state.serialize_field("entries", entries)?;
-                state.serialize_field("completeness", "complete")?;
+                state.serialize_field("completeness", completeness.as_str())?;
+                if *unrecognized {
+                    state.serialize_field("unrecognized", &true)?;
+                }
                 state.end()
             }
         }
@@ -1069,15 +1136,19 @@ async fn read_stress_legacy(
         Err(error) if error.is_transport() => return Err(error),
         Err(error) => return Ok(SubRead::error(error.to_string())),
     };
-    let mut entries = Vec::new();
+    let mut evidence = LegacyStressEvidence::default();
     for (name, data) in files {
         raw.push(RawFile {
             name,
             data: data.clone(),
         });
-        entries.extend_from_slice(stress::parse(&data).entries());
+        evidence.add(&data);
     }
-    Ok(SubRead::Parsed(StressResult::Legacy { entries }))
+    Ok(SubRead::Parsed(StressResult::Legacy {
+        entries: evidence.entries,
+        completeness: evidence.completeness,
+        unrecognized: evidence.unrecognized,
+    }))
 }
 
 /// `ecg_analysis_data.bin`, only when expanded bit 106 is set.
@@ -1565,6 +1636,86 @@ mod tests {
         let value = serde_json::to_value(StressResult::Parsed(stress::parse(&complete)))
             .expect("complete stress document serializes");
         assert_eq!(value["completeness"], "complete");
+    }
+
+    fn stress_bytes(version: u16, declared: u64, entries: usize, trailing: usize) -> Vec<u8> {
+        let mut bytes =
+            vec![0u8; stress::HEADER_LENGTH + entries * stress::ENTRY_LENGTH + trailing];
+        bytes[0..8].copy_from_slice(&declared.to_be_bytes());
+        bytes[12..14].copy_from_slice(&version.to_be_bytes());
+        for index in 0..entries {
+            let offset = stress::HEADER_LENGTH + index * stress::ENTRY_LENGTH;
+            bytes[offset..offset + 4].copy_from_slice(&1_u32.to_be_bytes());
+            bytes[offset + 4..offset + 8].copy_from_slice(&2_u32.to_be_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn legacy_stress_keeps_readable_entries_and_aggregates_decode_evidence() {
+        let complete_len = stress::HEADER_LENGTH + stress::ENTRY_LENGTH;
+        let complete = stress_bytes(stress::SUPPORTED_VERSION, complete_len as u64, 1, 0);
+        let incomplete = stress_bytes(
+            stress::SUPPORTED_VERSION,
+            (stress::HEADER_LENGTH + 2 * stress::ENTRY_LENGTH) as u64,
+            1,
+            0,
+        );
+        let unsupported = stress_bytes(3584, stress::HEADER_LENGTH as u64, 0, 0);
+        let short = vec![0u8; 10];
+
+        let mut evidence = LegacyStressEvidence::default();
+        evidence.add(&complete);
+        evidence.add(&incomplete);
+        evidence.add(&short);
+        assert_eq!(evidence.entries.len(), 2, "readable entries are preserved");
+        assert_eq!(evidence.completeness, StressCompleteness::Incomplete);
+        assert!(!evidence.unrecognized);
+
+        // One unsupported file stays unrecognized; the entries from the other files survive.
+        evidence.add(&unsupported);
+        assert!(evidence.unrecognized);
+        assert_eq!(evidence.entries.len(), 2);
+        assert_eq!(evidence.completeness, StressCompleteness::Incomplete);
+
+        let mut unsupported_only = LegacyStressEvidence::default();
+        unsupported_only.add(&unsupported);
+        assert!(unsupported_only.unrecognized);
+        assert_eq!(
+            unsupported_only.completeness,
+            StressCompleteness::Unknown,
+            "an unsupported file cannot prove completeness"
+        );
+
+        let value = serde_json::to_value(StressResult::Legacy {
+            entries: evidence.entries,
+            completeness: evidence.completeness,
+            unrecognized: evidence.unrecognized,
+        })
+        .expect("legacy stress serializes");
+        assert_eq!(value["completeness"], "incomplete");
+        assert_eq!(value["unrecognized"], true);
+        assert_eq!(value["entries"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn legacy_stress_with_only_unknown_or_invalid_files_does_not_claim_complete() {
+        let zero_sized = stress_bytes(stress::SUPPORTED_VERSION, 0, 1, 0);
+        let short = vec![0u8; 10];
+        let mut evidence = LegacyStressEvidence::default();
+        evidence.add(&zero_sized);
+        evidence.add(&short);
+        assert_eq!(
+            evidence.entries.len(),
+            1,
+            "the aligned entry is still readable"
+        );
+        assert_eq!(evidence.completeness, StressCompleteness::Incomplete);
+        assert!(!evidence.unrecognized);
+
+        let mut unknown = LegacyStressEvidence::default();
+        unknown.add(&zero_sized);
+        assert_eq!(unknown.completeness, StressCompleteness::Unknown);
     }
 
     #[test]

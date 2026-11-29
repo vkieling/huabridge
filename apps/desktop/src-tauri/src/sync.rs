@@ -994,6 +994,10 @@ fn files_covered_sources(value: &serde_json::Value, window: &FetchWindow) -> Vec
     // window.
     if let Some(stress) = value.get("stress")
         && let Some(entries) = stress.get("entries").and_then(serde_json::Value::as_array)
+        && stress
+            .get("unrecognized")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
         && stress_completeness(stress) == StressCompleteness::Complete
         && !matches!(
             window_evidence(entries, window),
@@ -1306,6 +1310,19 @@ fn files_stress_status(
         .get("entries")
         .and_then(serde_json::Value::as_array)
     {
+        if document
+            .get("unrecognized")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            return status_update(
+                SourceState::Unrecognized,
+                Some("Some stress files use a format the app does not decode."),
+                None,
+                window,
+                attempted_at,
+            );
+        }
         match stress_completeness(document) {
             StressCompleteness::Complete => {}
             StressCompleteness::Incomplete => {
@@ -3226,6 +3243,33 @@ mod tests {
             "unknown stress completeness must not advance stress coverage"
         );
 
+        // Legacy evidence is conservative too: readable entries do not hide one invalid file or
+        // one unsupported file.
+        let legacy_incomplete = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(legacy_incomplete), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "a legacy merge with an invalid file must not advance stress coverage"
+        );
+        let legacy_unrecognized = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "complete", "unrecognized": true, "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(legacy_unrecognized), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "a legacy merge with an unsupported file must not advance stress coverage"
+        );
+
         assert!(
             covered_sources(
                 Area::Sleep,
@@ -3510,6 +3554,27 @@ mod tests {
         assert_eq!(legacy[0].1.state, SourceState::Empty);
         assert_eq!(legacy[0].1.origin.as_deref(), Some("sleep_state.bin"));
         assert_eq!(legacy[1].1.origin.as_deref(), Some("RRI files"));
+
+        // A legacy merge with readable entries but a truncated/invalid file is not complete, and
+        // one unsupported file keeps the source unrecognized despite the readable entries.
+        let legacy_incomplete = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "incomplete", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(legacy_incomplete[1].1.state, SourceState::Failed);
+        assert!(!legacy_incomplete[1].1.state.is_success());
+        let legacy_unrecognized = files(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "completeness": "complete", "unrecognized": true, "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        assert_eq!(legacy_unrecognized[1].1.state, SourceState::Unrecognized);
+        assert!(!legacy_unrecognized[1].1.state.is_success());
 
         // A dictionary rejection followed by an unreadable legacy fallback is a failure, not empty:
         // the primary source said no data, but the fallback could not complete the answer.

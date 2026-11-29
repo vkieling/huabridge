@@ -512,7 +512,9 @@ named by its origin. Stress is `unrecognized` for the Fit 4's version 3584 becau
 documented for that layout. A version-3 stress series is `failed` unless the actual downloaded
 length is whole 66-byte entries and a credible nonzero declared size agrees; trailing bytes, a
 declared size that disagrees with the download, or a zero declared size are incomplete or unknown
-and never earn stress coverage. The raw file stays in the store.
+and never earn stress coverage. The old-sync RRI files are merged with the same rule: readable
+entries stay, but one invalid/unknown file makes the merge incomplete and one unsupported file makes
+it unrecognized; either keeps stress coverage open. The raw files stay in the store.
 
 Sleep shows the basic and detailed states beside the night list and uses them for its empty state.
 Trends shows the stress state above or instead of the stress chart. Diagnostics lists all three

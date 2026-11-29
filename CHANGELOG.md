@@ -35,7 +35,8 @@ explicit acknowledgement before any write.
   watch, unrecognized file format, and failed reads stay distinct, and Diagnostics shows each
   source's last successful read. Stale and partial payloads never advance the source's covered
   window; stress completeness is carried as complete, incomplete or unknown from the actual
-  download length and a credible declared size.
+  download length and a credible declared size, and old-sync files aggregate the same evidence
+  conservatively.
 - Desktop music sources: local files, Apple Music links, public Spotify playlists through the
   user's own `spotdl`, and YouTube/YouTube Music through the user's own `yt-dlp` and `ffmpeg`.
 - A macOS Bluetooth Classic helper (`HuaBridgeMacBT` and the `HuaBridgeBTHelper` NDJSON process),
