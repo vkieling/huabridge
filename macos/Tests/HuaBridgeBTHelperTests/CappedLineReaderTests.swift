@@ -11,6 +11,23 @@ final class CappedLineReaderTests: XCTestCase {
         return (CappedLineReader(handle: pipe.fileHandleForReading, limit: limit), pipe)
     }
 
+    /// The host keeps stdin open between requests; a line must arrive without EOF or more data.
+    func testALineArrivesWhileThePipeStaysOpen() {
+        let pipe = Pipe()
+        let reader = CappedLineReader(handle: pipe.fileHandleForReading, limit: 64)
+        pipe.fileHandleForWriting.write(Data("{\"id\":1}\n".utf8))
+        let delivered = expectation(description: "line delivered")
+        var line: String?
+        Thread {
+            line = reader.nextLine()
+            delivered.fulfill()
+        }.start()
+        wait(for: [delivered], timeout: 2)
+        XCTAssertEqual(line, "{\"id\":1}")
+        try? pipe.fileHandleForWriting.close()
+        withExtendedLifetime(pipe) {}
+    }
+
     func testLinesComeBackInOrderAndEOFStopsTheReader() {
         let (reader, pipe) = makeReader("one\ntwo\nthree", limit: 64)
         XCTAssertEqual(reader.nextLine(), "one")

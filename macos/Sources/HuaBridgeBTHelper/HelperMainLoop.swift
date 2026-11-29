@@ -112,7 +112,9 @@ final class CappedLineReader {
                 discarding = true
             }
 
-            let chunk = try? handle.read(upToCount: Self.chunkSize)
+            // `FileHandle.read(upToCount:)` waits for the full count or EOF on a pipe, so one short
+            // request would sit unread until the client gave up. `read(2)` returns what is there.
+            let chunk = readAvailable()
             guard let chunk, !chunk.isEmpty else {
                 atEOF = true
                 continue
@@ -126,6 +128,19 @@ final class CappedLineReader {
             } else {
                 pending.append(chunk)
             }
+        }
+    }
+
+    /// Blocks until at least one byte is readable and returns up to `chunkSize` bytes; empty at
+    /// EOF, `nil` on a read error.
+    private func readAvailable() -> Data? {
+        var buffer = [UInt8](repeating: 0, count: Self.chunkSize)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(handle.fileDescriptor, raw.baseAddress, raw.count)
+            }
+            if count >= 0 { return Data(buffer[0..<count]) }
+            if errno != EINTR { return nil }
         }
     }
 }
