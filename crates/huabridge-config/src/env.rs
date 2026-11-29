@@ -103,12 +103,4 @@ mod tests {
             None
         );
     }
-
-    #[test]
-    fn the_deprecation_notice_is_recorded_once_per_name() {
-        warn_deprecated("HUAWEI_TEST_DEPRECATED", "HUABRIDGE_TEST_DEPRECATED");
-        warn_deprecated("HUAWEI_TEST_DEPRECATED", "HUABRIDGE_TEST_DEPRECATED");
-        // A second call is a no-op; the observable part is the set inside `warn_deprecated`.
-        // No subscriber is installed in tests, so nothing is printed.
-    }
 }

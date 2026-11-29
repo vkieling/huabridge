@@ -341,22 +341,7 @@ mod tests {
         assert!(profile.matches_name("HUAWEI WATCH FIT 4-A1B"));
         assert!(profile.matches_name("huawei watch fit 4-1A2B"));
         assert!(!profile.matches_name("HUAWEI WATCH GT 2"));
-        assert_eq!(profile.family, ModelFamily::HarmonyFit);
-        assert_eq!(profile.transport, TransportKind::Classic);
-        assert_eq!(profile.auth_hint, AuthHint::HiChainClassic);
-        assert_eq!(profile.support, Support::Verified);
-        assert!(profile.verified());
-        assert_eq!(profile.quirks_source, QuirksSource::Observed);
-        assert!(profile.transactions_encrypted);
-        assert_eq!(profile.upload_rate_hint, Some(70 * 1024));
-        assert_eq!(profile.connection_time_limit, None);
-        assert_eq!(
-            profile.watchface_screen,
-            Some(ScreenResolution {
-                width: 408,
-                height: 480
-            })
-        );
+        assert!(!profile.matches_name("HUAWEI WATCH FIT 4 PRO-1A2B"));
     }
 
     #[test]

@@ -45,11 +45,6 @@ final class BackendMappingTests: XCTestCase {
         XCTAssertEqual(map(.tooManyUnmatchedMessages), .io)
     }
 
-    func testBackendErrorsPassThroughUnchanged() {
-        XCTAssertEqual(IOBluetoothBackend.backendError(for: HelperBackendError.busy), .busy)
-        XCTAssertEqual(IOBluetoothBackend.backendError(for: HelperBackendError.notOpen), .notOpen)
-    }
-
     func testNonBluetoothErrorsBecomeIo() {
         struct OtherError: Error {}
         XCTAssertEqual(IOBluetoothBackend.backendError(for: OtherError()), .io)

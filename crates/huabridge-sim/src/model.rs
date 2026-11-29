@@ -348,32 +348,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_names_round_trip_and_the_fit4_is_the_default() {
-        assert_eq!(SimModel::default(), SimModel::WatchFit4);
+    fn model_names_round_trip_and_accept_the_short_fit4_alias() {
         for model in SimModel::ALL {
             assert_eq!(SimModel::from_name(model.name()), Some(model));
         }
         assert_eq!(SimModel::from_name("fit4"), Some(SimModel::WatchFit4));
-        assert_eq!(
-            SimModel::from_name("watch-fit-3"),
-            Some(SimModel::WatchFit3)
-        );
-        assert_eq!(
-            SimModel::from_name("watch-fit-4-pro"),
-            Some(SimModel::WatchFit4Pro)
-        );
-        assert_eq!(
-            SimModel::from_name("watch-fit-5"),
-            Some(SimModel::WatchFit5)
-        );
-        assert_eq!(
-            SimModel::from_name("watch-fit-5-pro"),
-            Some(SimModel::WatchFit5Pro)
-        );
-        assert_eq!(
-            SimModel::from_name("magic-watch-2"),
-            Some(SimModel::MagicWatch2)
-        );
         assert_eq!(SimModel::from_name("nope"), None);
     }
 

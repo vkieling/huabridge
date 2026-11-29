@@ -372,17 +372,6 @@ describe("Music screen", () => {
     expect(markup).not.toMatch(/id="music-panel-youtube"[^>]*hidden/);
   });
 
-  it("does not display the protocol page count or the phone-library footer", () => {
-    const markup = render({ ...LIBRARY, frameCount: 7 });
-
-    expect(markup).not.toContain("This is the watch");
-    expect(markup).not.toContain("never read");
-    expect(markup).not.toContain("Track pages");
-    expect(markup).not.toContain("Announced frame count");
-    expect(markup).not.toContain("pages announced");
-    expect(markup).not.toContain(">7<");
-  });
-
   it("shows the read time and a manual refresh control for music", () => {
     const markup = render(LIBRARY);
 

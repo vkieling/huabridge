@@ -822,32 +822,19 @@ mod tests {
     }
 
     #[test]
-    fn a_second_watch_keeps_an_explicit_off_setting() {
-        let mut record = record("AA:BB:CC:DD:EE:FF", "First watch");
-        record.check_on_open = false;
-        record.remember(
-            "11:22:33:44:55:66",
-            "Second watch",
-            "2026-11-25T11:00:00+01:00",
-        );
-        assert!(!record.check_on_open);
-        let watch = record.watch.expect("watch");
-        assert_eq!(watch.address, "11:22:33:44:55:66");
-    }
-
-    #[test]
-    fn a_second_watch_keeps_an_explicit_on_setting() {
-        let mut record = record("AA:BB:CC:DD:EE:FF", "First watch");
-        record.check_on_open = true;
-        record.remember(
-            "11:22:33:44:55:66",
-            "Second watch",
-            "2026-11-25T11:00:00+01:00",
-        );
-        assert!(
-            record.check_on_open,
-            "an explicit opt-in survives a watch change"
-        );
+    fn a_second_watch_keeps_an_explicit_check_on_open_setting() {
+        for explicit in [false, true] {
+            let mut record = record("AA:BB:CC:DD:EE:FF", "First watch");
+            record.check_on_open = explicit;
+            record.remember(
+                "11:22:33:44:55:66",
+                "Second watch",
+                "2026-11-25T11:00:00+01:00",
+            );
+            assert_eq!(record.check_on_open, explicit);
+            let watch = record.watch.expect("watch");
+            assert_eq!(watch.address, "11:22:33:44:55:66");
+        }
     }
 
     #[test]

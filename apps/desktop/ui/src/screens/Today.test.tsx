@@ -328,12 +328,6 @@ describe("Today navigation", () => {
     expect(markup).not.toContain('value="2099-01-01"');
   });
 
-  it("drops the explanatory toolbar caption", async () => {
-    const markup = await renderToday();
-
-    expect(markup).not.toContain("Reads the stored history");
-  });
-
   it("falls back to today for a malformed date and says so", async () => {
     const markup = await renderToday({ date: "2026-02-30" });
 

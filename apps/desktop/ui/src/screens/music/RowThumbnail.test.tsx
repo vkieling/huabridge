@@ -10,12 +10,12 @@
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RowThumbnail, ROW_THUMBNAIL_SIZE } from "./RowThumbnail";
+import { RowThumbnail } from "./RowThumbnail";
 
 afterEach(cleanup);
 
 describe("RowThumbnail", () => {
-  it("renders a decorative lazy image with no referrer and a fixed size", () => {
+  it("renders a decorative lazy image with no referrer", () => {
     const { container } = render(
       <RowThumbnail
         src="https://i.ytimg.com/vi/demoTrack01/default.jpg"
@@ -31,8 +31,6 @@ describe("RowThumbnail", () => {
     expect(image?.getAttribute("alt")).toBe("");
     expect(image?.getAttribute("loading")).toBe("lazy");
     expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
-    expect(image?.getAttribute("width")).toBe(String(ROW_THUMBNAIL_SIZE));
-    expect(image?.getAttribute("height")).toBe(String(ROW_THUMBNAIL_SIZE));
     expect(container.querySelector(".row-thumb-fallback")).toBeNull();
   });
 

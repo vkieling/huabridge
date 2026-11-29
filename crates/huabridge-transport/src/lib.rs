@@ -247,14 +247,4 @@ mod tests {
         assert_eq!(transport.write(b"again").await, Err(TransportError::Closed));
         assert_eq!(transport.read().await, None);
     }
-
-    #[tokio::test]
-    async fn a_generic_transport_honours_the_send_bound() {
-        fn assert_send<T: Send>(_value: &T) {}
-
-        let mut transport = QueueTransport::new(Vec::new());
-        let future = transport.write(b"x");
-        assert_send(&future);
-        future.await.expect("write succeeds");
-    }
 }

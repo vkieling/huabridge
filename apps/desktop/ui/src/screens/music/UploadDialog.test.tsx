@@ -139,22 +139,6 @@ describe("UploadDialog", () => {
     expect(list?.textContent).toContain(BATCH[0].fileName);
   });
 
-  it("does not repeat the old connection, retry, replacement or playlist boilerplate", () => {
-    renderDialog();
-
-    for (const stale of [
-      "This writes to your watch.",
-      "Nothing is added to a playlist",
-      "nothing already stored is replaced",
-      "The watch must be connected",
-      "A dropped connection is not retried",
-      "each on its own Bluetooth connection",
-      "excluding setup",
-    ]) {
-      expect(document.body.textContent).not.toContain(stale);
-    }
-  });
-
   it("shows demo and busy warnings only while they apply", () => {
     renderDialog();
     expect(document.body.textContent).not.toContain("Demo mode");

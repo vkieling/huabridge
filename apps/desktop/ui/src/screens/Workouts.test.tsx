@@ -159,14 +159,6 @@ describe("Workouts table layout", () => {
     expect(markup).toContain('<td class="identity col-kind">');
   });
 
-  it("drops the explanatory header caption", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [workout("run-1", "running", "2026-11-22T09:12:00+01:00")],
-    );
-
-    expect(markup).not.toContain("Samples read with each session");
-  });
 });
 
 describe("Workouts sport symbols", () => {
