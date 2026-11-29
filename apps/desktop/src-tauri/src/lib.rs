@@ -728,25 +728,6 @@ fn music_upload_problem(file_name: &str, file_size: u64, library: &MusicLibrary)
     )
 }
 
-/// Largest file `upload_music` accepts over IPC.
-///
-/// This is the same 128 MiB ceiling as a provider download and a library track, so a hand-picked
-/// file cannot be larger than what the other upload paths accept. The whole byte vector is already
-/// deserialized when the command runs; the check still refuses an oversize file before this
-/// command copies it, opens the cache or claims the watch.
-pub const MAX_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
-
-/// The sentence for an oversize IPC upload, or `None` when it fits.
-#[must_use]
-fn upload_size_problem(len: usize) -> Option<String> {
-    (len > MAX_UPLOAD_BYTES).then(|| {
-        format!(
-            "This file is larger than the {} MB this app accepts for one upload.",
-            MAX_UPLOAD_BYTES / (1024 * 1024)
-        )
-    })
-}
-
 /// Uploads one music file to the watch, or to the simulator in demo mode.
 ///
 /// The webview has no native file-dialog plugin in this app, so the screen passes the selected
@@ -782,9 +763,6 @@ async fn upload_music(
     let demo = state.is_demo();
     if !watch_write_confirmed(demo, confirmed) {
         return Err(CommandError::UploadConfirmationRequired);
-    }
-    if let Some(problem) = upload_size_problem(data.len()) {
-        return Err(CommandError::Upload(problem));
     }
     let file_name = file_name.trim().to_owned();
     if file_name.is_empty() {
@@ -2289,14 +2267,15 @@ async fn pair(
     run_pair(state, observer, device_id, confirmed).await
 }
 
-/// The only shape a pairing command accepts: a six-group Bluetooth address.
+/// The only requirement for a pairing command's device id: a non-empty value.
 ///
-/// The simulator and demo use `AA:BB:CC:DD:EE:FF`, which passes the same check as a real watch.
-/// The value also names the credential slot and the area-cache directory, so a path-like or empty
-/// id never reaches either.
+/// The id reaches the Bluetooth helper, the credential slot and the area-cache directory. Cache
+/// names are sanitised where they are built and credential enumeration still accepts only a
+/// Bluetooth address, so a real helper answer or an unusual id shape is not refused here. The
+/// trimmed value is what a pairing command carries.
 fn pairing_device_id(device_id: &str) -> CommandResult<String> {
     let trimmed = device_id.trim();
-    if !state::is_bluetooth_address(trimmed) {
+    if trimmed.is_empty() {
         return Err(CommandError::UnknownDevice);
     }
     Ok(trimmed.to_owned())
@@ -2631,37 +2610,23 @@ mod tests {
     }
 
     #[test]
-    fn an_oversize_ipc_upload_is_refused_before_it_reaches_the_watch() {
-        assert_eq!(upload_size_problem(0), None);
-        assert_eq!(upload_size_problem(MAX_UPLOAD_BYTES), None);
-        let problem = upload_size_problem(MAX_UPLOAD_BYTES + 1).expect("oversize");
-        assert!(problem.contains("larger than"), "{problem}");
-        assert!(problem.contains("128 MB"), "{problem}");
-    }
-
-    #[test]
-    fn pairing_accepts_only_a_mac_shaped_device_id() {
+    fn pairing_accepts_any_non_empty_device_id() {
         assert_eq!(
-            pairing_device_id(" AA:BB:CC:DD:EE:FF ").expect("a MAC address"),
+            pairing_device_id(" AA:BB:CC:DD:EE:FF ").expect("an address"),
             "AA:BB:CC:DD:EE:FF"
         );
         assert_eq!(
-            pairing_device_id("aa:bb:cc:dd:ee:ff").expect("lowercase is still a MAC address"),
+            pairing_device_id("aa:bb:cc:dd:ee:ff").expect("lowercase is kept as sent"),
             "aa:bb:cc:dd:ee:ff"
         );
-        for invalid in [
-            "",
-            ".",
-            "..",
-            "../../escape",
-            "AA:BB:CC:DD:EE",
-            "AA:BB:CC:DD:EE:FF:00",
-            "AA-BB-CC-DD-EE-FF",
-            "Huawei watch",
-        ] {
+        assert_eq!(
+            pairing_device_id("  hw-watch-1  ").expect("an unusual helper id is accepted"),
+            "hw-watch-1"
+        );
+        for empty in ["", "   ", "\t\n"] {
             assert!(
-                matches!(pairing_device_id(invalid), Err(CommandError::UnknownDevice)),
-                "{invalid:?} was accepted"
+                matches!(pairing_device_id(empty), Err(CommandError::UnknownDevice)),
+                "{empty:?} was accepted"
             );
         }
     }

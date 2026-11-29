@@ -122,9 +122,9 @@ export default function AppSettings() {
 }
 
 /**
- * The remembered watch and its one startup check. The setting is an explicit opt-in for a newly
- * remembered watch and keeps whatever value the user already saved; the check itself is read-only,
- * never pairs and never keeps a link open.
+ * The remembered watch and its one startup check. The setting defaults on for the first remembered
+ * watch and keeps whatever value the user already saved; the check itself is read-only, never pairs
+ * and never keeps a link open.
  */
 function StartupPanel() {
   const queryClient = useQueryClient();

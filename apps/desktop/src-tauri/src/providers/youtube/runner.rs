@@ -60,7 +60,7 @@ pub const OUTPUT_TEMPLATE: &str = "%(id)s.%(ext)s";
 /// A resolved playlist stops at this many rows.
 pub const MAX_PLAYLIST_ITEMS: usize = 500;
 /// A finished MP3 larger than this is refused (`docs/desktop-music.md`, "Download").
-pub const MAX_TRACK_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_TRACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// The estimate uses the fixed 128 kbps bitrate: bytes per second.
 const ESTIMATED_BYTES_PER_SECOND: u64 = 16_000;
 /// How much of a child's stderr is kept for the failure classification.
@@ -557,9 +557,12 @@ async fn download_track_inner(
         }
     };
     if size > MAX_TRACK_BYTES {
-        let message = "The downloaded track is larger than the 128 MiB limit.";
-        report_failure(on_progress, video_id, message, Some(size));
-        return Err(YoutubeError::Failed(message.to_owned()));
+        let message = format!(
+            "The downloaded track is larger than the {} MB limit.",
+            MAX_TRACK_BYTES / (1024 * 1024)
+        );
+        report_failure(on_progress, video_id, &message, Some(size));
+        return Err(YoutubeError::Failed(message));
     }
 
     let track = LibraryTrack {

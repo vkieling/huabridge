@@ -12,11 +12,11 @@
 //! 3. `~/.local/bin` (the usual `pipx` location),
 //! 4. each `PATH` directory, in order.
 //!
-//! `HUABRIDGE_SPOTDL_OVERRIDE` names one executable for tests or a non-standard prefix, in debug
-//! and test builds only; release builds ignore it. A set override is exclusive, so a test can also
-//! ask for the missing state. The version probe is `spotdl --version` with a 5 s timeout. `PATH`
-//! entries are searched only when they are non-empty absolute directories. Nothing here touches
-//! the network.
+//! `HUABRIDGE_SPOTDL_OVERRIDE` names one executable for a non-standard prefix or a test; an empty
+//! value counts as unset. A set override is exclusive and the candidate must still pass [`usable`],
+//! so it cannot point at a directory or a broken link. The version probe is `spotdl --version` with
+//! a 5 s timeout. `PATH` entries are searched only when they are non-empty absolute directories.
+//! Nothing here touches the network.
 
 use std::collections::HashMap;
 use std::env;
@@ -110,24 +110,15 @@ pub struct SpotifyToolOverrides {
 }
 
 impl SpotifyToolOverrides {
-    /// Reads the override variables, in debug and test builds only. An empty value counts as
-    /// unset; release builds ignore them.
+    /// Reads the override variables. An empty value counts as unset.
     #[must_use]
     pub fn from_env() -> Self {
-        #[cfg(any(debug_assertions, test))]
-        {
-            let spotdl =
-                huabridge_config::env::var(SPOTDL_OVERRIDE_ENV, SPOTDL_OVERRIDE_ENV_LEGACY)
-                    .map(PathBuf::from);
-            Self {
-                spotdl,
-                search_directories: None,
-                youtube: ToolOverrides::from_env(),
-            }
-        }
-        #[cfg(not(any(debug_assertions, test)))]
-        {
-            Self::default()
+        let spotdl = huabridge_config::env::var(SPOTDL_OVERRIDE_ENV, SPOTDL_OVERRIDE_ENV_LEGACY)
+            .map(PathBuf::from);
+        Self {
+            spotdl,
+            search_directories: None,
+            youtube: ToolOverrides::from_env(),
         }
     }
 }

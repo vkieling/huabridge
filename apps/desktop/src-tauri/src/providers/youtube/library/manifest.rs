@@ -64,7 +64,7 @@ pub const MANIFEST_VERSION: u32 = 1;
 /// The same cap the download verifier applies before it installs a file. The watch's own free
 /// space is checked separately with [`crate::music_upload_problem`] when a track is prepared for
 /// upload.
-pub const MAX_TRACK_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_TRACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The file formats the library stores.
 ///

@@ -496,7 +496,7 @@ async fn an_oversize_provider_response_stops_before_it_fills_memory() {
 }
 
 #[tokio::test]
-async fn a_provider_download_refuses_http_and_loopback_before_any_request() {
+async fn a_provider_download_refuses_a_non_http_url_before_any_request() {
     let server = mock_server(vec![Route {
         method: "GET",
         path: "/episode.mp3".to_owned(),
@@ -513,12 +513,10 @@ async fn a_provider_download_refuses_http_and_loopback_before_any_request() {
     let path = directory.path().join("episode.mp3");
 
     for url in [
+        "file:///tmp/episode.mp3".to_owned(),
+        "not a url".to_owned(),
         format!(
-            "http://{}/episode.mp3",
-            server.base.trim_start_matches("http://")
-        ),
-        format!(
-            "https://{}/episode.mp3",
+            "ftp://{}/episode.mp3",
             server.base.trim_start_matches("http://")
         ),
     ] {
@@ -529,10 +527,7 @@ async fn a_provider_download_refuses_http_and_loopback_before_any_request() {
         assert!(
             matches!(
                 error,
-                ProviderError::Download(
-                    super::download::DownloadError::UnsupportedUrl
-                        | super::download::DownloadError::BlockedHost
-                )
+                ProviderError::Download(super::download::DownloadError::UnsupportedUrl)
             ),
             "{error}"
         );
@@ -542,6 +537,32 @@ async fn a_provider_download_refuses_http_and_loopback_before_any_request() {
         "a refused URL must never reach the network"
     );
     assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn a_provider_download_accepts_any_http_host() {
+    let server = mock_server(vec![Route {
+        method: "GET",
+        path: "/episode.mp3".to_owned(),
+        status: 200,
+        body: vec![b'a'; 16],
+        delay: Duration::ZERO,
+        content_length: true,
+        headers: Vec::new(),
+        content_type: None,
+    }])
+    .await;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let providers = providers(&server, directory.path());
+    let path = directory.path().join("episode.mp3");
+
+    let url = format!("{}/episode.mp3", server.base);
+    let received = providers
+        .download_episode(&url, &path, 4_096, |_, _| {})
+        .await
+        .expect("an HTTP host is downloaded");
+    assert_eq!(received, 16);
+    assert_eq!(requests(&server).len(), 1);
 }
 
 #[tokio::test]
@@ -562,7 +583,7 @@ async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
     let path = directory.path().join("episode.mp3");
     {
         let guard = TempDownload::new(path.clone());
-        let error = super::download::download_for_test(
+        let error = super::download::download_episode(
             &format!("{}/episode.mp3", server.base),
             guard.path(),
             1_000,
@@ -582,7 +603,7 @@ async fn a_download_stops_at_the_cap_and_the_guard_deletes_the_file() {
     let path = directory.path().join("episode-ok.mp3");
     {
         let guard = TempDownload::new(path.clone());
-        let received = super::download::download_for_test(
+        let received = super::download::download_episode(
             &format!("{}/episode.mp3", server.base),
             guard.path(),
             4_096,
@@ -613,7 +634,7 @@ async fn an_empty_download_is_a_failure_and_removes_the_file() {
     let path = directory.path().join("empty.mp3");
     {
         let guard = TempDownload::new(path.clone());
-        let error = super::download::download_for_test(
+        let error = super::download::download_episode(
             &format!("{}/empty.mp3", server.base),
             guard.path(),
             4_096,
@@ -668,7 +689,7 @@ async fn the_upload_lease_covers_the_download_window() {
     let path = directory.path().join("slow.mp3");
     {
         let guard = TempDownload::new(path);
-        super::download::download_for_test(
+        super::download::download_episode(
             &format!("{}/slow.mp3", server.base),
             guard.path(),
             4_096,

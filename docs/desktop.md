@@ -246,7 +246,7 @@ holds:
 | `watch.address` | the remembered live address (local only, never printed) |
 | `watch.name` | the safe display name captured at success |
 | `watch.lastAuthenticatedAt` | when the watch last accepted this Mac's credential |
-| `checkOnOpen` | the user's setting; off by default for a newly remembered watch, a saved value is preserved |
+| `checkOnOpen` | the user's setting; on by default for the first remembered watch, a saved value is preserved |
 
 Only a successful `pair`, a successful authenticated read, an upload completion or a successful
 startup check writes the file; a failed attempt leaves the previous record. Demo mode never reads or
