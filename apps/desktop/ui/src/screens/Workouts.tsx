@@ -605,7 +605,7 @@ function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
                 <th scope="col" className="col-week">Week</th>
                 <th scope="col">Sport</th>
                 <th scope="col" className="num">Sessions</th>
-                <th scope="col" className="num">Active time</th>
+                <th scope="col" className="num">Recorded time</th>
                 <th scope="col" className="num">Distance</th>
                 <th scope="col" className="num">Elevation</th>
               </tr>
@@ -632,20 +632,24 @@ function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
                   </td>
                   <td className="num">
                     {formatInt(row.sessions)}
-                    <div className="sub">prior {formatInt(row.priorSessions)}</div>
+                    <div className="sub">{priorLabel(row, formatInt(row.priorSessions))}</div>
                   </td>
                   <td className="num">
-                    {formatDurationOrDash(row.activeSeconds)}
-                    <div className="sub">prior {formatDurationOrDash(row.priorActiveSeconds)}</div>
+                    {formatDurationOrDash(row.recordedSeconds)}
+                    <div className="sub">
+                      {priorLabel(row, formatDurationOrDash(row.priorRecordedSeconds))}
+                    </div>
                   </td>
                   <td className="num">
                     {formatDistanceOrDash(row.distanceMeters)}
-                    <div className="sub">prior {formatDistanceOrDash(row.priorDistanceMeters)}</div>
+                    <div className="sub">
+                      {priorLabel(row, formatDistanceOrDash(row.priorDistanceMeters))}
+                    </div>
                   </td>
                   <td className="num">
                     {formatElevationGain(row.elevationGainMeters)}
                     <div className="sub">
-                      prior {formatElevationGain(row.priorElevationGainMeters)}
+                      {priorLabel(row, formatElevationGain(row.priorElevationGainMeters))}
                     </div>
                   </td>
                 </tr>
@@ -655,12 +659,20 @@ function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
         </div>
       )}
       <p className="note-text">
+        Recorded time is the watch summary duration, not moving time, so pauses may be included.
         {rows.some((row) => row.partial)
-          ? "A partial week only compares the days that were actually in view, so a Monday-to-Wednesday view is set against the same three weekdays a week earlier."
-          : "Weeks are complete; a missing measure is shown as a dash, not as a zero."}
+          ? " A partial week only compares the days that were actually in view, so a Monday-to-Wednesday view is set against the same three weekdays a week earlier."
+          : " Weeks are complete; a missing measure is shown as a dash, not as a zero."}
+        {rows.some((row) => !row.priorKnown)
+          ? " A prior period with no stored history for that sport shows — rather than a measured zero."
+          : ""}
       </p>
     </Panel>
   );
+}
+
+function priorLabel(row: WeeklyTrainingRow, value: string): string {
+  return row.priorKnown ? `prior ${value}` : "prior —";
 }
 
 function formatDurationOrDash(seconds: number | null): string {
@@ -681,36 +693,36 @@ function PersonalBestsPanel({
   return (
     <Panel
       title="Personal bests"
-      note="From the stored workout summaries only: longest run, longest ride, and the biggest recorded climb."
+      note="From the stored workout summaries: the longest recorded run and ride distances, and the biggest recorded climb."
     >
       <div className="list">
         <PersonalBestRow
           label="Longest run"
           workout={bests.longestRun}
           detailHref={detailHref}
-          value={(workout) =>
-            workout.durationSeconds > 0 ? formatDuration(workout.durationSeconds) : "—"
-          }
+          value={(workout) => formatDistance(workout.distanceMeters)}
           sub={(workout) =>
             `${formatDate(isoDateOf(workout.start))} · ${
-              workout.distanceMeters > 0 ? formatDistance(workout.distanceMeters) : "no distance"
+              workout.durationSeconds > 0
+                ? formatDuration(workout.durationSeconds)
+                : "no recorded time"
             }`
           }
-          empty="No stored run has a duration."
+          empty="No stored run has a recorded distance."
         />
         <PersonalBestRow
           label="Longest ride"
           workout={bests.longestRide}
           detailHref={detailHref}
-          value={(workout) =>
-            workout.durationSeconds > 0 ? formatDuration(workout.durationSeconds) : "—"
-          }
+          value={(workout) => formatDistance(workout.distanceMeters)}
           sub={(workout) =>
             `${formatDate(isoDateOf(workout.start))} · ${
-              workout.distanceMeters > 0 ? formatDistance(workout.distanceMeters) : "no distance"
+              workout.durationSeconds > 0
+                ? formatDuration(workout.durationSeconds)
+                : "no recorded time"
             }`
           }
-          empty="No stored ride has a duration."
+          empty="No stored ride has a recorded distance."
         />
         <PersonalBestRow
           label="Biggest climb"
@@ -724,8 +736,9 @@ function PersonalBestsPanel({
         />
       </div>
       <p className="note-text">
-        These are summary records, not estimated race times or recovery scores. The watch records
-        elevation only for outdoor sessions that carried altitude samples.
+        Run and ride records use the recorded distance, including indoor sessions when the watch
+        stored one. These are summary records, not estimated race times or recovery scores. The
+        watch records elevation only for outdoor sessions that carried altitude samples.
       </p>
     </Panel>
   );

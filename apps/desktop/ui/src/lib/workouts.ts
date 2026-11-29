@@ -76,7 +76,8 @@ export interface ResolvedWorkoutRange {
 export interface SportPeriodSummary {
   sport: SportKey;
   sessions: number;
-  activeSeconds: number | null;
+  /** The watch summary's recorded workout time; it is not moving time and may include pauses. */
+  recordedSeconds: number | null;
   distanceMeters: number | null;
   elevationGainMeters: number | null;
 }
@@ -96,8 +97,10 @@ export interface WeeklyTrainingRow {
   sport: SportKey;
   sessions: number;
   priorSessions: number;
-  activeSeconds: number | null;
-  priorActiveSeconds: number | null;
+  /** False when stored history does not reach the prior window, so its zero is unknown. */
+  priorKnown: boolean;
+  recordedSeconds: number | null;
+  priorRecordedSeconds: number | null;
   distanceMeters: number | null;
   priorDistanceMeters: number | null;
   elevationGainMeters: number | null;
@@ -342,10 +345,63 @@ function emptyPeriod(sport: SportKey): SportPeriodSummary {
   return {
     sport,
     sessions: 0,
-    activeSeconds: null,
+    recordedSeconds: null,
     distanceMeters: null,
     elevationGainMeters: null,
   };
+}
+
+interface WorkoutIndex {
+  byDate: Map<IsoDate, WorkoutSummary[]>;
+  oldestStart: IsoDate | null;
+}
+
+/** Bucket every workout by its local start date once, so each week reads only its own days. */
+function buildWorkoutIndex(workouts: WorkoutSummary[]): WorkoutIndex {
+  const byDate = new Map<IsoDate, WorkoutSummary[]>();
+  let oldestStart: IsoDate | null = null;
+  for (const workout of workouts) {
+    const date = isoDateOf(workout.start);
+    if (!isIsoDate(date)) continue;
+    const rows = byDate.get(date);
+    if (rows) rows.push(workout);
+    else byDate.set(date, [workout]);
+    if (oldestStart === null || date < oldestStart) oldestStart = date;
+  }
+  return { byDate, oldestStart };
+}
+
+function addWorkout(totals: SportPeriodSummary, workout: WorkoutSummary): void {
+  totals.sessions += 1;
+  totals.recordedSeconds = addMeasure(
+    totals.recordedSeconds,
+    workout.durationSeconds > 0 ? workout.durationSeconds : null,
+  );
+  totals.distanceMeters = addMeasure(
+    totals.distanceMeters,
+    workout.distanceMeters > 0 ? workout.distanceMeters : null,
+  );
+  totals.elevationGainMeters = addMeasure(
+    totals.elevationGainMeters,
+    workout.elevationGainMeters ?? null,
+  );
+}
+
+function summarizeIndexed(
+  index: WorkoutIndex,
+  from: IsoDate,
+  to: IsoDate,
+): Map<SportKey, SportPeriodSummary> {
+  const bySport = new Map<SportKey, SportPeriodSummary>();
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    for (const workout of index.byDate.get(date) ?? []) {
+      const sport = sportForKind(workout.kind);
+      const totals = bySport.get(sport) ?? emptyPeriod(sport);
+      addWorkout(totals, workout);
+      bySport.set(sport, totals);
+    }
+  }
+  return bySport;
 }
 
 /** Totals per sport for the inclusive local-date window. */
@@ -354,27 +410,7 @@ export function summarizeSportPeriod(
   from: IsoDate,
   to: IsoDate,
 ): Map<SportKey, SportPeriodSummary> {
-  const bySport = new Map<SportKey, SportPeriodSummary>();
-  for (const workout of workouts) {
-    if (!inWorkoutRange(workout, from, to)) continue;
-    const sport = sportForKind(workout.kind);
-    const totals = bySport.get(sport) ?? emptyPeriod(sport);
-    totals.sessions += 1;
-    totals.activeSeconds = addMeasure(
-      totals.activeSeconds,
-      workout.durationSeconds > 0 ? workout.durationSeconds : null,
-    );
-    totals.distanceMeters = addMeasure(
-      totals.distanceMeters,
-      workout.distanceMeters > 0 ? workout.distanceMeters : null,
-    );
-    totals.elevationGainMeters = addMeasure(
-      totals.elevationGainMeters,
-      workout.elevationGainMeters ?? null,
-    );
-    bySport.set(sport, totals);
-  }
-  return bySport;
+  return summarizeIndexed(buildWorkoutIndex(workouts), from, to);
 }
 
 /**
@@ -391,6 +427,7 @@ export function weeklyTrainingSummaries(
   today: IsoDate,
 ): WeeklyTrainingRow[] {
   if (range.from > range.to || range.from > today) return [];
+  const index = buildWorkoutIndex(workouts);
   const rows: WeeklyTrainingRow[] = [];
   let weekStart = weekStartOf(range.from);
   while (weekStart <= range.to && weekStart <= today) {
@@ -400,14 +437,19 @@ export function weeklyTrainingSummaries(
     if (periodStart <= periodEnd) {
       const previousFrom = addDays(periodStart, -7);
       const previousTo = addDays(periodEnd, -7);
-      const current = summarizeSportPeriod(workouts, periodStart, periodEnd);
-      const previous = summarizeSportPeriod(workouts, previousFrom, previousTo);
+      const current = summarizeIndexed(index, periodStart, periodEnd);
+      const previous = summarizeIndexed(index, previousFrom, previousTo);
       const sports = new Set<SportKey>([...current.keys(), ...previous.keys()]);
       const ordered = SPORT_ORDER.filter((sport) => sports.has(sport));
       for (const sport of ordered) {
         const now = current.get(sport) ?? emptyPeriod(sport);
         const before = previous.get(sport) ?? emptyPeriod(sport);
         if (now.sessions === 0 && before.sessions === 0) continue;
+        // A zero is only known when stored history reaches the prior window's first day, or when
+        // that sport actually has a session there. Otherwise the empty row is unknown history.
+        const priorKnown =
+          index.oldestStart !== null &&
+          (before.sessions > 0 || previousFrom >= index.oldestStart);
         rows.push({
           weekStart,
           weekEnd,
@@ -420,8 +462,9 @@ export function weeklyTrainingSummaries(
           sport,
           sessions: now.sessions,
           priorSessions: before.sessions,
-          activeSeconds: now.activeSeconds,
-          priorActiveSeconds: before.activeSeconds,
+          priorKnown,
+          recordedSeconds: now.recordedSeconds,
+          priorRecordedSeconds: before.recordedSeconds,
           distanceMeters: now.distanceMeters,
           priorDistanceMeters: before.distanceMeters,
           elevationGainMeters: now.elevationGainMeters,
@@ -442,17 +485,28 @@ function earliest(...dates: IsoDate[]): IsoDate {
   return dates.reduce((first, next) => (next < first ? next : first));
 }
 
-function longestBy(
+/**
+ * Deterministic tie break for equal records: the newer session wins, then the smaller id.
+ *
+ * A watch resync can store the same workout number again; the id makes the result stable even when
+ * two sessions share a recorded start.
+ */
+function isPreferredTie(candidate: WorkoutSummary, best: WorkoutSummary): boolean {
+  if (candidate.start !== best.start) return candidate.start > best.start;
+  return candidate.id < best.id;
+}
+
+function distanceRecord(
   workouts: WorkoutSummary[],
   matches: (workout: WorkoutSummary) => boolean,
 ): WorkoutSummary | null {
   let best: WorkoutSummary | null = null;
   for (const workout of workouts) {
-    if (!matches(workout) || workout.durationSeconds <= 0) continue;
+    if (!matches(workout) || workout.distanceMeters <= 0) continue;
     if (
       best === null ||
-      workout.durationSeconds > best.durationSeconds ||
-      (workout.durationSeconds === best.durationSeconds && workout.start > best.start)
+      workout.distanceMeters > best.distanceMeters ||
+      (workout.distanceMeters === best.distanceMeters && isPreferredTie(workout, best))
     ) {
       best = workout;
     }
@@ -460,13 +514,13 @@ function longestBy(
   return best;
 }
 
-/** Summary-only records: longest run, longest ride, and the biggest recorded outdoor climb. */
+/**
+ * Summary-only records: the longest recorded run and ride distance, and the biggest recorded
+ * outdoor climb. Indoor runs and rides are included whenever the watch recorded their distance.
+ */
 export function personalBests(workouts: WorkoutSummary[]): PersonalBests {
-  const run = longestBy(
-    workouts,
-    (workout) => sportForKind(workout.kind) === "run" && workout.kind !== "indoorRun",
-  );
-  const ride = longestBy(workouts, (workout) => sportForKind(workout.kind) === "cycle");
+  const run = distanceRecord(workouts, (workout) => sportForKind(workout.kind) === "run");
+  const ride = distanceRecord(workouts, (workout) => sportForKind(workout.kind) === "cycle");
   let biggestClimb: WorkoutSummary | null = null;
   for (const workout of workouts) {
     if (!ELEVATION_KINDS.has(workout.kind)) continue;
@@ -475,7 +529,7 @@ export function personalBests(workouts: WorkoutSummary[]): PersonalBests {
     if (
       biggestClimb === null ||
       gain > (biggestClimb.elevationGainMeters ?? 0) ||
-      (gain === (biggestClimb.elevationGainMeters ?? 0) && workout.start > biggestClimb.start)
+      (gain === (biggestClimb.elevationGainMeters ?? 0) && isPreferredTie(workout, biggestClimb))
     ) {
       biggestClimb = workout;
     }

@@ -231,8 +231,9 @@ describe("weekly training summaries", () => {
       current: true,
       sessions: 1,
       priorSessions: 1,
-      activeSeconds: 1_800,
-      priorActiveSeconds: 2_400,
+      priorKnown: true,
+      recordedSeconds: 1_800,
+      priorRecordedSeconds: 2_400,
       distanceMeters: 5_000,
       priorDistanceMeters: 6_000,
       elevationGainMeters: 120,
@@ -250,7 +251,7 @@ describe("weekly training summaries", () => {
     const strength = rows.find((row) => row.sport === "strength");
     expect(strength).toMatchObject({
       sessions: 1,
-      activeSeconds: null,
+      recordedSeconds: null,
       distanceMeters: null,
       elevationGainMeters: null,
     });
@@ -262,6 +263,36 @@ describe("weekly training summaries", () => {
     expect(rows.find((row) => row.sport === "swim")).toMatchObject({
       sessions: 0,
       priorSessions: 1,
+      priorKnown: true,
+    });
+  });
+
+  it("marks a prior window before the first stored session as unknown rather than zero", () => {
+    const rows = weeklyTrainingSummaries(
+      [summary("only", "running", "2026-11-20T08:00:00+01:00")],
+      { from: "2026-11-18", to: "2026-11-22" },
+      "2026-11-22",
+    );
+    expect(rows.find((row) => row.sport === "run")).toMatchObject({
+      sessions: 1,
+      priorSessions: 0,
+      priorKnown: false,
+    });
+  });
+
+  it("keeps a zero prior count when stored history starts before the prior window", () => {
+    const rows = weeklyTrainingSummaries(
+      [
+        summary("old", "running", "2026-11-01T08:00:00+01:00"),
+        summary("current", "running", "2026-11-20T08:00:00+01:00"),
+      ],
+      { from: "2026-11-18", to: "2026-11-22" },
+      "2026-11-22",
+    );
+    expect(rows.find((row) => row.sport === "run")).toMatchObject({
+      sessions: 1,
+      priorSessions: 0,
+      priorKnown: true,
     });
   });
 
@@ -294,7 +325,7 @@ describe("weekly training summaries", () => {
     ).get("run");
     expect(totals).toMatchObject({
       sessions: 1,
-      activeSeconds: null,
+      recordedSeconds: null,
       distanceMeters: null,
       elevationGainMeters: 0,
     });
@@ -304,38 +335,68 @@ describe("weekly training summaries", () => {
 });
 
 describe("summary-based personal bests", () => {
-  it("picks the longest run and ride and the biggest outdoor climb", () => {
+  it("picks the longest recorded run and ride distance and the biggest outdoor climb", () => {
     const bests = personalBests([
       summary("short-run", "running", "2026-11-20T08:00:00+01:00", {
         durationSeconds: 1_800,
+        distanceMeters: 5_000,
         elevationGainMeters: 50,
       }),
       summary("long-run", "trailRun", "2026-11-10T08:00:00+01:00", {
         durationSeconds: 4_200,
+        distanceMeters: 12_000,
         elevationGainMeters: 300,
-      }),
-      summary("long-ride", "cycling", "2026-11-12T08:00:00+02:00", {
-        durationSeconds: 5_400,
-        elevationGainMeters: 480,
       }),
       summary("indoor", "indoorRun", "2026-11-13T08:00:00+01:00", {
         durationSeconds: 9_999,
+        distanceMeters: 15_000,
+        elevationGainMeters: null,
+      }),
+      summary("long-ride", "cycling", "2026-11-12T08:00:00+02:00", {
+        durationSeconds: 5_400,
+        distanceMeters: 42_000,
+        elevationGainMeters: 480,
+      }),
+      summary("indoor-ride", "indoorCycle", "2026-11-14T08:00:00+01:00", {
+        durationSeconds: 7_200,
+        distanceMeters: 30_000,
         elevationGainMeters: null,
       }),
     ]);
-    expect(bests.longestRun?.id).toBe("long-run");
+    expect(bests.longestRun?.id).toBe("indoor");
     expect(bests.longestRide?.id).toBe("long-ride");
     expect(bests.biggestClimb?.id).toBe("long-ride");
   });
 
-  it("leaves a record empty when the summary has no duration or elevation", () => {
+  it("uses a stable tie break for equal records", () => {
+    const bests = personalBests([
+      summary("older", "running", "2026-11-10T08:00:00+01:00", {
+        distanceMeters: 10_000,
+      }),
+      summary("newer", "running", "2026-11-20T08:00:00+01:00", {
+        distanceMeters: 10_000,
+      }),
+      summary("z-ride", "cycling", "2026-11-12T08:00:00+01:00", {
+        distanceMeters: 20_000,
+      }),
+      summary("a-ride", "cycling", "2026-11-12T08:00:00+01:00", {
+        distanceMeters: 20_000,
+      }),
+    ]);
+    expect(bests.longestRun?.id).toBe("newer");
+    expect(bests.longestRide?.id).toBe("a-ride");
+  });
+
+  it("leaves a record empty when the summary has no positive distance or elevation", () => {
     const bests = personalBests([
       summary("run", "running", "2026-11-20T08:00:00+01:00", {
-        durationSeconds: 0,
+        durationSeconds: 3_600,
+        distanceMeters: 0,
         elevationGainMeters: null,
       }),
       summary("ride", "cycling", "2026-11-21T08:00:00+01:00", {
-        durationSeconds: 0,
+        durationSeconds: 3_600,
+        distanceMeters: 0,
         elevationGainMeters: null,
       }),
     ]);
@@ -380,6 +441,36 @@ describe("same-sport workout comparison", () => {
     expect(rows.Splits.left).toBe("2 splits · fastest 5:00 /km");
     expect(rows.Splits.left).not.toContain("1 splits");
     expect(rows.Splits.right).toBe("—");
+  });
+
+  it("keeps the summary measures when neither session has a split series", () => {
+    const left = detail("1", "running", "2026-11-20T08:00:00+01:00", {
+      durationSeconds: 1_800,
+      distanceMeters: 5_000,
+      paceSecondsPerKm: 360,
+      avgHeartRate: 148,
+      maxHeartRate: 170,
+      elevationGainMeters: 120,
+      splits: [],
+    });
+    const right = detail("2", "running", "2026-11-21T08:00:00+01:00", {
+      durationSeconds: 2_400,
+      distanceMeters: 6_000,
+      paceSecondsPerKm: 400,
+      avgHeartRate: 140,
+      maxHeartRate: 165,
+      elevationGainMeters: 240,
+      splits: [],
+    });
+    const rows = Object.fromEntries(
+      compareWorkouts(left, right)?.rows.map((row) => [row.label, row]) ?? [],
+    );
+    expect(rows.Duration).toMatchObject({ left: "30 m", right: "40 m" });
+    expect(rows.Distance).toMatchObject({ left: "5.00 km", right: "6.00 km" });
+    expect(rows.Pace).toMatchObject({ left: "6:00 /km", right: "6:40 /km" });
+    expect(rows["Average heart rate"]).toMatchObject({ left: "148 bpm", right: "140 bpm" });
+    expect(rows["Elevation gain"]).toMatchObject({ left: "+120 m", right: "+240 m" });
+    expect(rows.Splits).toMatchObject({ left: "—", right: "—" });
   });
 
   it("shows speed for a ride and keeps every missing measure a dash", () => {

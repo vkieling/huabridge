@@ -326,6 +326,8 @@ describe("Workouts weekly summaries", () => {
     );
 
     expect(markup).toContain("Weekly by sport");
+    expect(markup).toContain("Recorded time");
+    expect(markup).toContain("not moving time");
     expect(markup).toContain("This week");
     expect(markup).toContain("partial");
     expect(markup).toContain("prior 1");
@@ -333,6 +335,25 @@ describe("Workouts weekly summaries", () => {
     expect(markup).toContain("+120 m");
     expect(markup).toContain("prior +200 m");
     expect(markup).toContain("20.00 km");
+  });
+
+  it("does not print a prior zero when the prior window predates stored history", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [
+        workout("only", "running", "2026-11-20T08:00:00+01:00", {
+          durationSeconds: 1_800,
+          distanceMeters: 5_000,
+          elevationGainMeters: 120,
+        }),
+      ],
+      false,
+      "/workouts?range=custom&from=2026-11-18&to=2026-11-22",
+    );
+
+    expect(markup).toContain("prior —");
+    expect(markup).toContain("no stored history for that sport");
+    expect(markup).not.toContain("prior 0");
   });
 });
 
@@ -358,9 +379,12 @@ describe("Workouts personal bests", () => {
     expect(markup).toContain("Longest run");
     expect(markup).toContain("Longest ride");
     expect(markup).toContain("Biggest climb");
+    expect(markup).toContain("12.00 km");
+    expect(markup).toContain("42.00 km");
     expect(markup).toContain("1 h 10 m");
     expect(markup).toContain("1 h 30 m");
     expect(markup).toContain("+480 m");
+    expect(markup).toContain("including indoor sessions");
     expect(markup).not.toContain("Fastest 5K");
     expect(markup).not.toContain("fastest 10K");
     expect(markup).not.toContain("Recovery score");

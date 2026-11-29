@@ -377,24 +377,32 @@ comparison never starts a sync. `lib/workouts.ts` owns the arithmetic and `Worko
   link carries them. `WorkoutDetail`'s back links use the incoming query, so returning restores the
   list rather than resetting it.
 - **Weeks.** `weeklyTrainingSummaries` groups by Monday-start local calendar weeks. Each row is one
-  week and sport with sessions, active time, distance and elevation gain, plus the same number of
-  days one week earlier. A week clipped by the range or by today is labelled partial; a prior-only
-  sport shows a real zero so a drop is visible. A missing measure stays a dash. Distances and
-  durations are summed only when the watch recorded a positive value.
-- **Personal bests.** `personalBests` reads stored summaries only: longest run (indoor runs
-  excluded), longest ride and the biggest recorded outdoor climb. It deliberately has no fastest
-  5K/10K, estimated load or recovery claim.
+  week and sport with sessions, recorded time, distance and elevation gain, plus the same number of
+  days one week earlier. Recorded time is the watch summary's workout duration, not moving time, so
+  pauses may be included. A week clipped by the range or by today is labelled partial; a prior-only
+  sport shows a real zero so a drop is visible when the prior window reaches stored history. If the
+  prior window starts before the oldest stored session and that sport has no session there, its
+  empty figures are unknown (`prior —`), not a measured zero. A missing measure stays a dash.
+  Distances and durations are summed only when the watch recorded a positive value. The workouts are
+  bucketed by local start date once per render so All stored does not rescan the whole list for
+  every week.
+- **Personal bests.** `personalBests` reads stored summaries only: longest recorded run and ride
+  distance, and the biggest recorded outdoor climb. Indoor runs and rides count when the watch
+  recorded a positive distance. Equal distances use the newer session, then the smaller id, as a
+  deterministic tie break. It deliberately has no fastest 5K/10K, estimated load or recovery claim.
 - **Comparison.** Picking a session limits the next pick to the same sport (`sameWorkoutSport`;
   broad running/walking/cycling/swimming variants group, while `other` needs the exact kind). Two
   selected sessions use the existing `workout(id)` detail read for duration, distance, pace or
-  speed, average/max heart rate, elevation gain and splits; a missing value is a dash.
+  speed, average/max heart rate, elevation gain and splits. Summary measures stay visible when the
+  split series is absent; only the split row says it was not recorded. A missing value is a dash.
 - **Elevation in the list.** The desktop `WorkoutSummary` DTO exposes `elevationGainMeters` from
   `17/08` tag `0b`, because the weekly rows and personal bests need it without opening every
   session's detail. The bindings are regenerated from the DTO.
 
-Tests: `lib/workouts.test.ts` (local-date windows, Monday weeks, prior periods, missing measures,
-personal bests, same-sport comparison, URL round trips), `screens/Workouts.test.tsx` (range and
-empty states, weekly rows, personal bests, link preservation), `screens/Workouts.compare.test.tsx`
+Tests: `lib/workouts.test.ts` (local-date windows, Monday weeks, known/unknown prior periods,
+missing measures, distance personal bests and their tie break, same-sport comparison with and
+without splits, URL round trips), `screens/Workouts.test.tsx` (range and empty states, weekly rows,
+recorded-time wording, personal bests, link preservation), `screens/Workouts.compare.test.tsx`
 (interactive same-sport selection and the detail table) and
 `screens/WorkoutDetail.test.tsx` (the back link keeps the list query).
 
