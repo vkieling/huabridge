@@ -606,9 +606,8 @@ impl AppState {
                 return CredentialFallback::Unreadable;
             }
         };
-        let expected = match resolve_desktop() {
-            Ok(resolved) => account_fingerprint(resolved.account.id()),
-            Err(_) => return CredentialFallback::AccountMismatch,
+        let Some(expected) = configured_account_fingerprint() else {
+            return CredentialFallback::AccountMismatch;
         };
         let mut matched = BTreeSet::new();
         let mut any_persistent = false;
@@ -1613,13 +1612,12 @@ impl AppState {
         if self.is_demo() {
             return false;
         }
-        let Ok(resolved) = resolve_desktop() else {
+        let Some(expected) = configured_account_fingerprint() else {
             return false;
         };
         let Some(store) = self.lock().live_credentials.clone() else {
             return false;
         };
-        let expected = account_fingerprint(resolved.account.id());
         [
             CredentialSlot::PersistentAuthCredential,
             CredentialSlot::PendingAuthCredential,
@@ -1887,6 +1885,27 @@ impl AppState {
         self.lock().demo_model
     }
 }
+
+/// The fingerprint of the configured Huawei account, or `None` when none is configured.
+///
+/// Unit tests never read the machine's account (app setting, `HUABRIDGE_USER_ID` or `.env`): they
+/// see [`TEST_ACCOUNT_ID`], so their result is the same on a developer Mac and on CI.
+fn configured_account_fingerprint() -> Option<String> {
+    #[cfg(test)]
+    {
+        Some(account_fingerprint(TEST_ACCOUNT_ID))
+    }
+    #[cfg(not(test))]
+    {
+        resolve_desktop()
+            .ok()
+            .map(|resolved| account_fingerprint(resolved.account.id()))
+    }
+}
+
+/// The account id unit tests treat as configured; obviously fake.
+#[cfg(test)]
+pub(crate) const TEST_ACCOUNT_ID: &str = "12345678901234567890";
 
 /// Resolves the Huawei account id for a live session with the desktop order: the app setting,
 /// then `HUABRIDGE_USER_ID`, then the nearest `.env`.

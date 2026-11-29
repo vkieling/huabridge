@@ -1194,15 +1194,10 @@ mod tests {
         assert!(second.startup_status().known_watch);
     }
 
-    /// The account id this machine would use, so the test credential's fingerprint matches it.
-    ///
-    /// A test that hard-codes another id turns a legitimate "different account" warning into a
-    /// flaky pairing state on a developer machine that has an account configured.
+    /// The account id the state treats as configured under test, so the test credential's
+    /// fingerprint matches it on every machine. Tests never read the machine's real account.
     fn test_account_id() -> String {
-        huabridge_session::account::resolve_desktop().map_or_else(
-            |_| "12345678901234567890".to_owned(),
-            |resolved| resolved.account.id().to_owned(),
-        )
+        crate::state::TEST_ACCOUNT_ID.to_owned()
     }
 
     /// Writes a verified credential into the test directory's file store.
