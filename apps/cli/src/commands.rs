@@ -689,18 +689,10 @@ pub async fn music_upload(
     // 4 (`docs/data/fit4-observed.md` quirk 8). A model whose profile documents a connection limit
     // gets it as the per-connection budget; the watch still decides when the upload ends.
     let options = UploadOptions::for_profile(&profile);
-    let mut first = backend
+    let first = backend
         .open_upload(&resolved.account, &profile)
         .await
         .map_err(|error| CliError::failure(error.to_string()))?;
-    if let Err(error) = require_connected_write_support(
-        &profile,
-        first.session.reported_product_model(),
-        args.experimental_ok,
-    ) {
-        first.session.close().await;
-        return Err(error);
-    }
     let mut sessions = BackendSessions {
         backend,
         account: resolved.account.clone(),
@@ -922,14 +914,6 @@ pub async fn music_delete(
                 CliError::failure(error.to_string())
             }
         })?;
-    if let Err(error) = require_connected_write_support(
-        &profile,
-        connected.session.reported_product_model(),
-        args.experimental_ok,
-    ) {
-        connected.session.close().await;
-        return Err(error);
-    }
     let outcome =
         huabridge_session::music_manage::delete_music(&mut connected.session, &request).await;
     connected.session.close().await;
@@ -1047,14 +1031,6 @@ pub async fn watchface_manage(
                 CliError::failure(error.to_string())
             }
         })?;
-    if let Err(error) = require_connected_write_support(
-        &profile,
-        connected.session.reported_product_model(),
-        args.experimental_ok,
-    ) {
-        connected.session.close().await;
-        return Err(error);
-    }
     let request = WatchfaceManageRequest {
         operation: args.operation,
         target: name.to_owned(),
@@ -1365,51 +1341,17 @@ pub fn account_status(json: bool) -> Result<(), CliError> {
 /// its own trace. An unverified model never writes. The desktop backend applies the same matrix
 /// (`AppState::require_write_support`).
 fn require_write_support(profile: &DeviceProfile, experimental_ok: bool) -> Result<(), CliError> {
-    gate_write_support(
-        profile.support,
-        &profile.display_name,
-        None,
-        experimental_ok,
-    )
-}
-
-/// Applies the tier matrix again with the product model the watch reported after connecting.
-///
-/// The Bluetooth name is only a hint. `huabridge_devices::registry::write_identity` keeps the selected tier only
-/// when the watch reports the same model, lowers it when the model differs, and blocks a verified
-/// name whose model could not be confirmed. This runs on the write session itself, before the
-/// first write command; a failure closes that session.
-fn require_connected_write_support(
-    profile: &DeviceProfile,
-    reported_product_model: Option<&str>,
-    experimental_ok: bool,
-) -> Result<(), CliError> {
-    let identity = huabridge_devices::registry::write_identity(profile, reported_product_model);
-    gate_write_support(
-        identity.support,
-        &identity.display_name,
-        identity.reason.as_deref(),
-        experimental_ok,
-    )
-}
-
-/// The shared tier matrix for the name-selected and device-reported identity.
-fn gate_write_support(
-    support: Support,
-    display_name: &str,
-    reason: Option<&str>,
-    experimental_ok: bool,
-) -> Result<(), CliError> {
-    match support {
+    match profile.support {
         Support::Verified => Ok(()),
         Support::Experimental if experimental_ok => Ok(()),
         Support::Experimental => Err(CliError::failure(format!(
-            "Experimental support: {display_name} hasn't been tested with this app; it uses a \
-             Fit 4 behaviour. Re-run with --experimental-ok to continue."
+            "Experimental support: {} hasn't been tested with this app; it uses a Fit 4 behaviour. \
+             Re-run with --experimental-ok to continue.",
+            profile.display_name
         ))),
-        Support::Unverified => Err(CliError::failure(reason.map(str::to_owned).unwrap_or_else(
-            || "This model isn't verified yet; changes to the watch are disabled.".to_owned(),
-        ))),
+        Support::Unverified => Err(CliError::failure(
+            "This model isn't verified yet; changes to the watch are disabled.",
+        )),
     }
 }
 
@@ -1781,31 +1723,5 @@ mod tests {
                 "flag={flag}"
             );
         }
-    }
-
-    #[test]
-    fn the_reported_model_can_only_lower_the_write_tier() {
-        let fit4 = DeviceProfile::watch_fit_4();
-        assert!(require_connected_write_support(&fit4, Some("SYA-B19"), false).is_ok());
-        assert!(require_connected_write_support(&fit4, Some("Watch Fit 4 SIM"), false).is_ok());
-
-        let error = require_connected_write_support(&fit4, Some("MagicWatch 2 SIM"), false)
-            .expect_err("a different reported model blocks the Fit 4 write");
-        assert!(error.to_string().contains("disabled"), "{error}");
-
-        let error = require_connected_write_support(&fit4, None, false)
-            .expect_err("an unconfirmed model blocks the Fit 4 write");
-        assert!(
-            error.to_string().contains("could not be confirmed"),
-            "{error}"
-        );
-
-        let error = require_connected_write_support(&fit4, Some("Watch Fit 3 SIM"), false)
-            .expect_err("a known experimental model needs its acknowledgement");
-        assert!(
-            error.to_string().contains("Experimental support"),
-            "{error}"
-        );
-        assert!(require_connected_write_support(&fit4, Some("Watch Fit 3 SIM"), true).is_ok());
     }
 }

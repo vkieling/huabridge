@@ -37,7 +37,6 @@ use huabridge_proto::auth::path::{
     AuthEvent, AuthPath, AuthenticationMode, PairingIntent, PathError, select,
 };
 use huabridge_proto::codec::account::{self, AccountCommandError};
-use huabridge_proto::codec::device as device_codec;
 use huabridge_proto::codec::link::{self as link_codec, LinkParameters};
 use huabridge_proto::codec::security::{self as security, SecurityError};
 use huabridge_proto::crypto::primitives::{AuthToken, SessionKey};
@@ -474,19 +473,12 @@ pub struct ConnectOptions<'a> {
     /// CLI as `--no-submit-account`. `pair` submits the account itself, so this never adds a second
     /// copy.
     pub submit_account: bool,
-    /// Read `01/07` after capability discovery and expose the device-reported product model.
-    ///
-    /// The write front ends set this so they can compare the model the watch reports with the one
-    /// selected from the Bluetooth name (`docs/devices/verification.md`, "Write identity"). Read
-    /// sessions leave it off; they already read `01/07` for `Area::Device`.
-    pub identity_check: bool,
 }
 
 /// Longest wait for one short, best-effort step.
 ///
-/// The account submission and the write-identity read get a 2000 ms reply budget and never close
-/// the link on a timeout, so a watch that ignores the step costs two seconds instead of the whole
-/// connection.
+/// The account submission gets a 2000 ms reply budget and never closes the link on a timeout, so a
+/// watch that ignores the step costs two seconds instead of the whole connection.
 pub const SHORT_STEP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Command spacing for a real watch: none.
@@ -523,7 +515,6 @@ impl<'a> ConnectOptions<'a> {
             progress: None,
             request_spacing: Duration::ZERO,
             submit_account: true,
-            identity_check: false,
         }
     }
 
@@ -532,14 +523,6 @@ impl<'a> ConnectOptions<'a> {
     #[must_use]
     pub fn with_submit_account(mut self, submit_account: bool) -> Self {
         self.submit_account = submit_account;
-        self
-    }
-
-    /// Reads `01/07` after capability discovery for the write identity check (see
-    /// [`Self::identity_check`]).
-    #[must_use]
-    pub fn with_identity_check(mut self, identity_check: bool) -> Self {
-        self.identity_check = identity_check;
         self
     }
 
@@ -613,7 +596,6 @@ struct Run<'a> {
     bond_policy: LegacyBondPolicy,
     request_spacing: Duration,
     submit_account: bool,
-    identity_check: bool,
 }
 
 /// Connects, authenticates and discovers capabilities.
@@ -818,7 +800,6 @@ pub async fn connect_with<T: Transport + 'static>(
         mut progress,
         request_spacing,
         submit_account,
-        identity_check,
     } = options;
     let request_id_start = request_id_start
         .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
@@ -834,7 +815,6 @@ pub async fn connect_with<T: Transport + 'static>(
         bond_policy: legacy_bond_policy,
         request_spacing,
         submit_account,
-        identity_check,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
         .await
@@ -1075,15 +1055,6 @@ async fn connect_inner<T: Transport + 'static>(
         ProgressEvent::Finished(ConnectStage::Capabilities),
     );
 
-    // A write connection asks the watch who it is before it changes anything. The Bluetooth name
-    // that selected the profile is a hint; `01/07` tag `0a` is device-reported identity. The front
-    // ends pass it to `huabridge_devices::write_identity` and may only keep or lower the tier.
-    let reported_product_model = if run.identity_check {
-        read_reported_product_model(&mut channel, deadline).await
-    } else {
-        None
-    };
-
     // 7. Account submission. `pair` uses the strict path that fails the run; every other
     // authenticated intent submits the same command best-effort and continues.
     let is_pair = matches!(run.intent, SessionIntent::Pair(_));
@@ -1117,52 +1088,7 @@ async fn connect_inner<T: Transport + 'static>(
         capabilities,
         channel,
         account_report,
-        reported_product_model,
     })
-}
-
-/// Reads `01/07` and returns tag `0a`, the product model the watch reports.
-///
-/// Only the write identity check calls this. A timeout, a protocol error or a `7f` watch error
-/// returns `None`: the connection continues, and [`huabridge_devices::write_identity`] then keeps a
-/// `Verified` profile from writing. Nothing here logs the value; the trace line carries only the
-/// step and whether a model was reported.
-async fn read_reported_product_model(
-    channel: &mut EncryptedChannel,
-    deadline: Instant,
-) -> Option<String> {
-    let payload = device_codec::product_information_request_payload();
-    let request = EncryptedRequest::new(
-        device_codec::SERVICE,
-        device_codec::PRODUCT_INFORMATION_COMMAND,
-        &payload,
-    )
-    .with_deadline(deadline)
-    .with_timeout(SHORT_STEP_TIMEOUT);
-    match channel.try_request(request).await {
-        Ok(reply) => match device_codec::parse_product_information(&reply.payload) {
-            Ok(information) => {
-                let model = information
-                    .product_model
-                    .filter(|model| !model.trim().is_empty());
-                tracing::debug!(
-                    step = %"01/07",
-                    ok = true,
-                    reported = model.is_some(),
-                    "write-identity"
-                );
-                model
-            }
-            Err(error) => {
-                tracing::debug!(step = %"01/07", ok = false, %error, "write-identity");
-                None
-            }
-        },
-        Err(error) => {
-            tracing::debug!(step = %"01/07", ok = false, %error, "write-identity");
-            None
-        }
-    }
 }
 
 /// Sends the `1a/05` account command on a non-pair connection.
@@ -1695,19 +1621,9 @@ pub struct AuthenticatedSession {
     capabilities: SessionCapabilities,
     channel: EncryptedChannel,
     account_report: Option<AccountSubmissionReport>,
-    reported_product_model: Option<String>,
 }
 
 impl AuthenticatedSession {
-    /// The product model the watch reported in `01/07` tag `0a`, when a write connection asked.
-    ///
-    /// `None` means the check was not requested, the read failed, or the watch reported no model.
-    /// The write front ends pass it to [`huabridge_devices::write_identity`] before changing anything.
-    #[must_use]
-    pub fn reported_product_model(&self) -> Option<&str> {
-        self.reported_product_model.as_deref()
-    }
-
     /// The model profile the session was opened for.
     #[must_use]
     pub fn profile(&self) -> &DeviceProfile {
@@ -2022,7 +1938,6 @@ mod stale_pairing_tests {
             &crate::clock::SystemClock,
         );
         assert!(options.submit_account);
-        assert!(!options.identity_check);
     }
 }
 

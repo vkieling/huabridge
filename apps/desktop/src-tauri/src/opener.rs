@@ -278,12 +278,6 @@ impl WatchOpener {
         let options = ConnectOptions::new(intent, &SystemClock)
             .with_device_address(&self.setup.device_address)
             .with_request_spacing(spacing)
-            .with_identity_check(matches!(
-                intent,
-                SessionIntent::UploadMusic
-                    | SessionIntent::MusicManage
-                    | SessionIntent::WatchfaceManage
-            ))
             .with_progress(&mut progress);
         let result = connect_with(
             transport,

@@ -57,8 +57,7 @@ explicit acknowledgement before any write.
 - Credentials are stored only in a `0600` file; account IDs, addresses, keys and health values are
   kept out of logs and are redacted in trace output.
 - Commands that change watch state are explicit, never retried automatically, and gated by the
-  policy module and support tier. The tier is checked against the model the watch reports, not
-  only its advertised Bluetooth name.
+  policy module and support tier.
 - The desktop app opens external links in the browser, caps
   remote responses and uploads, refuses downloads from local-network addresses, and ships
   without source maps.
