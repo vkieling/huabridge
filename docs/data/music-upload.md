@@ -156,8 +156,8 @@ gone; it does not prove that the window is exactly there. The exchange supports 
 The reference client's connection also stays open after the completion, so it answers a `25/09` that
 arrives after `28/07`. Our host closed at once, which is why the track has no metadata. The upload
 therefore keeps the connection open for `UPLOAD_METADATA_WAIT` (10 s) after its `28/07` ack, answers
-`25/09` whenever it comes (before or after the completion), skips pushes, answers `01/10` through
-the channel hook when the main-device experiment is on, and closes afterwards. If no `25/09`
+`25/09` whenever it comes (before or after the completion), skips pushes such as `01/10`, and
+closes afterwards. If no `25/09`
 arrives, the upload still finishes successfully with `metadata_sent: false`, and the CLI and the
 desktop say the watch did not ask for the title and artist.
 
@@ -215,7 +215,7 @@ count and leaves the rest as TODOs.
 This is for the maintainer's first run with the device owner present. It is not part of the offline
 gate.
 
-- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`), unless the DataSync reply experiment answers the `37/01` copies (`../fit4-connection-flow.md`, "DataSync config reply experiment").
+- Unsolicited pushes (`37/01` and others) are expected during the transfer and are skipped without a reply (`fit4-observed.md`).
 
 1. **Use a tiny MP3.** 4–6 seconds, mono, 48–64 kbps, so the file is roughly 24–48 KB. MP3 is bit 0
    of the format bitmap and is the most likely format to be advertised. Do not start with a
@@ -258,7 +258,7 @@ to fit.
 The cut below was real, but it was the watch's **account judgment**, not a firmware limit. With
 `1a/05` submitted after capability discovery (now the default on every connection,
 `--no-submit-account` turns it off), the same 880,266-byte file uploaded **completely in
-one 48.2 s connection at 17.8 KB/s**, and the trace showed `init-queue step=1a/05 ok=true`. The reference client
+one 48.2 s connection at 17.8 KB/s**, and the trace showed `account step=1a/05 ok=true`. The reference client
 sends that command on every connection (`HuaweiSupportProvider.initializeDynamicServices`); this
 host sent it only in `pair`, which is why the watch treated the upload connection as an unverified
 peer. `docs/fit4-observed.md` quirk 8 and
@@ -324,59 +324,7 @@ after the `28/04` ack and before the first chunk. It is diagnostic only, never a
 - the consult line prints `stall_ms`, and a second debug line `idling before the first chunk` prints
   `connection`, `offset` and `stall_ms`;
 - the 2026-11-23 run used `10000` and settled the question: the cut moved with the idle, so the
-  limit is time. The knob stays for future timing experiments (for example, measuring whether the
-  post-auth configure experiment below changes the deadline).
-
-### The post-auth configure experiment (`--experiment-configure`) — tested, not the cause
-
-The reference client sends `01/07` (product information), `01/05` (set time) and `01/08` (battery) right
-after authentication, before capability discovery
-(`HuaweiSupportProvider.initializeDeviceConfigure`); this host normally sends none of them. The user
-approved one experiment on 2026-11-23 to see whether that missing step was why the watch ended the
-session: with `--experiment-configure` the connection sends exactly those three in that
-order, `01/05` built from the Mac's UTC time and zone offset exactly as `DeviceConfig.TimeRequest`
-does. It is a **write to the watch's clock**, allowed only through
-`huabridge_proto::policy::Experiment::CONFIGURE`; with the switch off, `01/05` stays on the deny-list
-and no extra frame is sent.
-
-The live run on 2026-11-23 kept the cut at about 26 s, so the step was not the cause; the missing
-account submission was (above). The switch stays available and off. To replay it, run with
-`HUABRIDGE_TRACE=1` and read, right after the authentication lines:
-`configure step=01/07 ok=true`, `configure step=01/05 ok=true`, `configure step=01/08 ok=true`,
-then the upload's `28/02` and the usual rounds. See
-[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment".
-
-### The main-device declaration (`--experiment-main-device`) — tested, not the cause
-
-The second approved experiment (2026-11-23) sends the reference client's `01/3f` reverse capabilities and
-`01/3e` set-up device status with relationship `1` ("main device") after capability discovery and
-before `28/02`. It was another candidate for the cut: the Fit 4 advertises the two gates (expanded
-bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. The
-declaration and the follow-up exchange it triggers are allowed only through
-`huabridge_proto::policy::Experiment::MAIN_DEVICE`; with the switch off nothing extra is sent.
-
-The traced run (2026-11-23) answered `01/3f` but **never answered `01/3e`**: the declaration
-is fire-and-forget, and 60 ms later the watch started treating the Mac as its phone (`37/01`, a
-watch-initiated `01/10` phone-info request, `37/02`). That run was lost to the old step timeout, so
-`01/3e` is now sent without waiting and `01/10` is answered from inside the upload loop. The
-connection still ended at about 26 s, so the declaration was not the cause. Read
-`main-device step=01/3f ok=true`, `main-device step=01/3e sent (no reply expected)` and
-`phone-info answered tags=8` after the discovery lines, then `28/02`. See
-[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
-user-approved 2026-11-23)", and `docs/data/fit4-observed.md` quirk 11.
-
-### The DataSync config reply (`--experiment-datasync-reply`) — tested, not the cause
-
-The third approved experiment (2026-11-23) answers the watch's repeated `37/01` DataSync config
-request instead of skipping it. The Fit 4 sends the same 214-byte copy three times about 5 s apart
-and ended the connection about 11.5 s after the third (`fit4-observed.md` quirk 13). `=1` answers
-only the reference client's `featureManager` case; `=ack` also sends the generic success acknowledgement to
-an unknown package. The reply is allowed only through
-`huabridge_proto::policy::Experiment::DATASYNC_REPLY`. The live `=ack` run sent the copies again and
-still cut at about 26 s, so it was not the cause. Read
-`datasync config src=… dst=… config_id=… action=… data_len=… copy=…` for each copy and
-`datasync config answered src=… action=… mode=…` when one goes out; a `copy` that stops at 1 means
-the watch accepted it.
+  limit is time. The knob stays for future timing measurements.
 
 ### Observed on 2026-11-23 (resume build, same file, no account submission)
 
@@ -613,8 +561,8 @@ These are gaps in the sources, not guessed behaviour:
 - **The old cut was the missing account submission.** A 10 s idle inside a connection without
   `1a/05` cost 10 s of transfer, so it looked like a timer (`28/04` fields were ruled out); the
   fix is the submission every connection now sends (see "Cut-off and resume" and
-  `fit4-observed.md` quirk 8). The four experiments approved on 2026-11-23 were tested and none was
-  the cause.
+  `fit4-observed.md` quirk 8). Four diagnostic steps tested on 2026-11-23 were not the cause; those
+  switches are gone.
 - **No alternative host→watch bulk path exists in the sources.** Every the reference client upload uses
   `28` on the main RFCOMM socket: watchfaces, apps, background images and P2P map files, which
   announce over P2P `34` and then transfer with `28`. The dual channel `01/3C` cannot carry it

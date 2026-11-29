@@ -9,40 +9,24 @@ Implementation: `huabridge_proto::codec::device` and `huabridge_session::areas::
 | File-sync flags | `01/31` | yes | empty `01–06` | `02` bitmap: `0x02` new TruSleep, `0x04` new RRI, `0x08` new GPS; `03` smartwatch version |
 | Wear status | `01/3D` | yes | `01` | not decoded; TLV tags are reported |
 | Connect status | `01/35` | yes | `01 = 0x01` | not decoded; TLV tags are reported |
-| Set-up device status | `01/3E` | yes | `01` relationship byte (`1` = main device), `02` the watch's name (raw UTF-8), `03` = `00` | not captured; the main-device experiment only logs whether it was answered |
-| Reverse capabilities | `01/3F` | yes | `01` = `FD F7 33 FA 29 37` | not captured; the main-device experiment only logs whether it was answered |
-| Phone info | `01/10` | yes | watch-initiated: one empty TLV per requested tag; the host answers with one TLV per tag, in the request's order | the watch's request is `DeviceConfig.PhoneInfo.Response` syntax; an ack is one `7f` = `0x000186A0` |
+| Set-up device status | `01/3E` | yes | `01` relationship byte (`1` = main device), `02` the watch's name (raw UTF-8), `03` = `00` | not captured; never sent by this host |
+| Reverse capabilities | `01/3F` | yes | `01` = `FD F7 33 FA 29 37` | not captured; never sent by this host |
+| Phone info | `01/10` | yes | watch-initiated: one empty TLV per requested tag; an answer would carry one TLV per tag, in the request's order | the watch's request is `DeviceConfig.PhoneInfo.Response` syntax; an ack is one `7f` = `0x000186A0`; never answered by this host |
 | Set time | `01/05` | yes | `01` Unix seconds (int), `02` zone hour/minute bytes | `01` device time (int) |
-| Dual channel | `01/3C` | yes | empty `01 02`, plus empty `03 04` in the extend format | not captured; init-queue experiment only |
-| Activity type | `01/12` | yes | empty `01` | not decoded; init-queue experiment only |
-| DND/lift wrist type | `01/1D` | yes | empty `01` | `01` (short); read, never a write |
-| Default switch | `01/21` | yes | empty `01` | not decoded; init-queue experiment only |
+| Dual channel | `01/3C` | yes | empty `01 02`, plus empty `03 04` in the extend format | not captured; never sent by this host |
+| Activity type | `01/12` | yes | empty `01` | not decoded; never sent by this host |
+| DND/lift wrist type | `01/1D` | yes | empty `01` | `01` (short); never sent by this host |
+| Default switch | `01/21` | yes | empty `01` | not decoded; never sent by this host |
 | Accept agreements | `01/30` | yes | `81 { 82 { 03 statement, 04 = 01, 05 version, 06 timestamp } × 3 }` | not captured; the three statements are `software_update_service_statement`, `device_information_management`, `user_license_agreement`, version `20230508-20230508-0-0`, timestamp the millisecond value as decimal ASCII |
-| OTA changelog | `09/15` | no | `01` OTA version, `02` language | `03` result, `04` uri; init-queue experiment only, gated on expanded bit 52 and a known version. This host never reads an OTA version, so the step is always skipped |
+| OTA changelog | `09/15` | no | `01` OTA version, `02` language | `03` result, `04` uri; never sent by this host |
 
-`01/3C`, `01/12`, `01/1D`, `01/21`, `01/30` and `09/15` are init-queue steps, not part of the read
-path. They are reachable only through the user-approved init-queue experiment
-(`--experiment-init-queue`; [`../fit4-connection-flow.md`](../fit4-connection-flow.md),
-"Init queue experiment"). `01/30` is a **write** that records agreement consent on the
-watch; the others are reads or session steps. The turn-by-turn table, gates and the list of
-settings writes the experiment deliberately skips are in that section.
+`01/3C`, `01/12`, `01/1D`, `01/21`, `01/30`, `09/15`, `01/3E` and `01/3F` belong to the watch's
+own init chain, not the read path. This host never sends them: `01/30` records agreement consent
+(a **write**), the rest are session setup or reads this build does not need. None has an allow-list
+row, so the policy refuses them in every intent.
 
-`01/10` is a **watch-initiated** request that follows the main-device declaration; the host's
-answer is experiment-only. The reply forces fixed values: `02` manufacturer
-and `04` model are empty, `08` Android version is `"14"`, `11` app version is the int `1600103320`,
-`15` OS platform version is empty, `00` and `0f` are skipped, and every other tag (including `10`,
-`13`, `14`, `16`) is a single `0x00`. The ack form (`7f = 0x000186A0` alone) gets **no** reply.
-`huabridge_proto::codec::device::{parse_phone_info_request, phone_info_reply_payload}` implement both
-halves; `huabridge_session::channel` answers from inside a wait, so the reply works during connect, a
-`fetch` request and the music upload loop.
-
-`01/3E` and `01/3F` are **never** part of a normal read. They follow capability discovery when
-expanded bits 109 and 182 are set; here they are reachable only through the user-approved
-main-device experiment (`--experiment-main-device`;
-[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Main-device declaration (experiment,
-user-approved 2026-11-23)"). The payload builders are `huabridge_proto::codec::device::
-{reverse_capabilities_payload, set_up_device_status_payload}`; the relationship byte is `1`
-("mainDevice").
+`01/10` is a watch-initiated phone-info request that follows the main-device declaration. This
+host never declares itself, so it does not answer `01/10`; a read session skips the push.
 
 ProductInfo and Battery travel **encrypted** like every other packet once the profile has
 transactions encrypted; only their replies bypass the envelope. The Fit 4
@@ -53,11 +37,8 @@ whenever they carry the `7C` marker.
 The battery push `01/27` (same layout, watch-initiated) is not requested by `fetch`; the reply to
 `01/08` is used instead.
 
-`01/05` set time is **never** part of a normal read: it is a write to the watch's clock, it is on
-`huabridge_proto::policy::DENIED`, and only the user-approved post-auth configure experiment reaches it
-(`--experiment-configure`;
-[`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Post-auth configure experiment"). The
-encoding is `DeviceConfig.TimeRequest` over `HuaweiUtil.getTimeAndZoneId`; the zone name is not sent.
+`01/05` set time is a write to the watch's clock and is on `huabridge_proto::policy::DENIED`; this
+host never sends it.
 
 ## Output
 

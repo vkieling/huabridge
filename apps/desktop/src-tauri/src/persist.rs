@@ -141,7 +141,10 @@ struct FilesDoc {
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "the variants exist so serde can accept either shape"
+)]
 enum SubRead<T> {
     Parsed(T),
     Failure { error: String },
@@ -761,7 +764,11 @@ fn persist_activity(
                     steps: sample.steps,
                     kcal: sample.kcal_raw.map(Kcal::from_millicalories).or_else(|| {
                         sample.kcal.map(|value| {
-                            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                            #[expect(
+                                clippy::cast_possible_truncation,
+                                clippy::cast_sign_loss,
+                                reason = "the value is clamped to the u16 kilocalorie range first"
+                            )]
                             Kcal::from_millicalories(
                                 (value * 1000.0).clamp(0.0, f64::from(u16::MAX)) as u16,
                             )

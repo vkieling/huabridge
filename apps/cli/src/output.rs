@@ -1,11 +1,11 @@
-//! Output helpers: the Swift `emit` split, the failure text and the usage block.
+//! Output helpers: the emit split, the failure text and the usage block.
 //!
 //! Command output keeps the Swift key names
 //! (camelCase) so the two CLIs can be diffed; the summary never prints a value.
 
 use serde_json::{Map, Value};
 
-/// A command failed the way the Swift CLI's `CLIError` does.
+/// A command failed with the CLI error shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliError {
     /// The arguments are wrong; the usage block is printed after the message.
@@ -87,8 +87,8 @@ pub fn print_failure(error: &CliError, json: bool) {
 
 /// The usage block, adapted from `CLI.printUsage`.
 ///
-/// The Swift text is kept apart from the new `--sim` switch: the safety paragraphs for `probe`,
-/// `pair`, `diagnose` and `fetch` are the Swift ones, unchanged.
+/// The safety paragraphs for `probe`, `pair`, `diagnose` and `fetch` stay separate from the `--sim`
+/// switch and are shared by every front end.
 #[must_use]
 pub fn usage() -> String {
     String::from(

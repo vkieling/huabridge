@@ -61,7 +61,7 @@ How to read a failure:
 The watch treats a host that never submitted the account as an unverified peer and ends the session
 on a timer (`docs/data/fit4-observed.md` quirk 8). Every connection must send `1a/05` after
 capability discovery, as the reference client does. With `HUABRIDGE_TRACE=1` look for
-`init-queue step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
+`account step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
 
 - no `1a/05` line at all: `--no-submit-account` was passed, or the watch does not advertise both
   `1a/05` and `1a/06` (the step then logs `ok=false` with the codec's gate message). Release builds
@@ -160,8 +160,7 @@ huabridge-fit credentials status --device AA:BB:CC:DD:EE:FF
 ```
 
 It prints the path and slot names only. `HUABRIDGE_CREDENTIALS_FILE`
-overrides the location. The Swift-only Keychain import (`credentials migrate`) was removed with
-the Swift CLI; older Keychain records are no longer read.
+overrides the location. Older Keychain records are never read; the file is the only source.
 
 `The watch no longer accepts this computer's stored pairing …` is `StoredCredentialRejected`: the
 stored op-1 authToken is stale, usually because the watch was reset or re-paired with the phone, or

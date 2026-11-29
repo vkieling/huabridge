@@ -4,7 +4,6 @@
 //! the sans-IO protocol crate, the device registry and the transport traits, so the same code
 //! drives a real watch, the simulator and the tests.
 
-#![allow(unused_crate_dependencies)]
 pub mod account;
 pub mod capabilities;
 pub mod channel;

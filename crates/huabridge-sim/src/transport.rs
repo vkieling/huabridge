@@ -95,24 +95,6 @@ impl SimWatchHandle {
         self.lock().commands_served()
     }
 
-    /// The `01/3e` main-device declaration this connection received, when the host sent one.
-    #[must_use]
-    pub fn main_device_declaration(&self) -> Option<crate::engine::Declaration> {
-        self.lock().main_device_declaration().cloned()
-    }
-
-    /// The `01/10` phone-info answer this connection received, when the host sent one.
-    #[must_use]
-    pub fn phone_info_answer(&self) -> Option<crate::engine::PhoneInfoAnswer> {
-        self.lock().phone_info_answer().cloned()
-    }
-
-    /// The `37/01` DataSync config answers this connection received, in arrival order.
-    #[must_use]
-    pub fn datasync_answers(&self) -> Vec<crate::engine::DataSyncAnswer> {
-        self.lock().datasync_answers().to_vec()
-    }
-
     /// Post-authentication commands the watch answered, in arrival order.
     #[must_use]
     pub fn served_commands(&self) -> Vec<(u8, u8)> {

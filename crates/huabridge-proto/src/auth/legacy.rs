@@ -415,7 +415,10 @@ pub fn parse_bond_parameters(payload: &[u8]) -> Result<BondParameters, LegacyErr
 ///
 /// [`LegacyError::InvalidBondCredential`] when the credential or first key is not 16 bytes, a
 /// digest error from the address-key derivation, or a crypto error from encryption.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the exchange or payload mirrors the protocol fields"
+)]
 pub fn bond_request_payload(
     serial: &[u8],
     credential: &[u8],
@@ -535,7 +538,10 @@ impl<'a> LegacyFlow<'a> {
     /// [`LegacyError::MissingSecretKey`] for a reconnect without a credential,
     /// [`LegacyError::InvalidBondCredential`] for a wrong-length credential, and every
     /// [`LegacyExchange::new`] error.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the exchange or payload mirrors the protocol fields"
+    )]
     pub fn new(
         parameters: &LinkParameters,
         auth_algorithm: u8,

@@ -4,7 +4,6 @@
 //! and parsers, and the CRC, TLV, frame, command-policy and trace primitives. No Bluetooth or
 //! filesystem access lives here; every module is pure byte handling so it can be reused by the
 //! CLI, the desktop app and `huabridge-sim`.
-#![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
 
 pub mod auth;

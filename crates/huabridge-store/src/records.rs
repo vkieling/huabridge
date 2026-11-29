@@ -1,11 +1,10 @@
 //! Stored health records and query types.
 //!
 //! Every insert is an upsert keyed by the device address plus a natural watch key, so fetching
-//! the same window twice updates rows instead of duplicating them. The output types use the
-//! Swift CLI's camelCase keys so the desktop app, the CLI and exported files can be compared.
+//! the same window twice updates rows instead of duplicating them. The output types use camelCase
+//! keys so the desktop app, the CLI and exported files can be compared.
 //!
-//! The schema has no counterpart in the retired CLI, which wrote one JSON file per area. The field
-//! meanings come from `docs/data/` and the C1–C4 codecs.
+//! The field meanings come from `docs/data/` and the C1–C4 codecs.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -48,8 +47,7 @@ static RAW_WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Errors from stored records, queries and raw-file handling.
 ///
-/// There is no Swift counterpart; the Swift CLI's storage errors were `SampleStore.StorageError`
-/// and Foundation file errors.
+/// The errors a statement, a query or a raw-file operation can produce.
 #[derive(Debug, Error)]
 pub enum RecordError {
     /// A SQLite statement failed.

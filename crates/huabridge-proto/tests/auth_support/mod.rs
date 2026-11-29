@@ -6,7 +6,7 @@
 //! the fixture; classic HiChain's first step-one payload records the seed it produced, so its first
 //! byte identifies the offset.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "shared helpers are not used by every test binary")]
 
 use huabridge_proto::Tlv;
 use huabridge_proto::crypto::random::ScriptedRandom;

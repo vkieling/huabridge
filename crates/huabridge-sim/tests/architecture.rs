@@ -20,7 +20,12 @@
 //!   Cargo's job; this guard covers the module-level half. Passing it is evidence, not proof.
 //!
 //! Offline and dependency-free; `cargo test --workspace` runs it.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;

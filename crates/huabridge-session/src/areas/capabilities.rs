@@ -108,7 +108,7 @@ pub fn summarize(capabilities: &SessionCapabilities) -> CapabilitiesSummary {
     }
 }
 
-/// The gate one area depends on, from `HuaweiWatchDataFetcher.availability`.
+/// The capability gate one area depends on.
 ///
 /// `files` is always available because `0x2C` cannot be discovered through `01/02`; the sync
 /// settings decide old versus new sync at read time.
@@ -158,8 +158,8 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_keeps_the_swift_keys_and_gates() {
-        // HuaweiWatchDataFetcher.describe / availability.
+    fn the_summary_keeps_the_documented_keys_and_gates() {
+        // The summary mirrors the availability gates.
         let summary = summarize(&capabilities([0x01, 0x07], [ExpandedCapability::ECG]));
         assert_eq!(summary.expanded_capability_count, 1);
         assert_eq!(summary.expanded_capabilities.get("ecg"), Some(&true));

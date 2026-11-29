@@ -12,7 +12,6 @@
 //! Neither module reads, writes or migrates anything unless a front end asks for a path or a
 //! variable; tests use temporary homes only.
 
-#![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
 
 pub mod env;

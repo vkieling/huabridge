@@ -17,7 +17,6 @@ use serde_json::{Map, Value};
 
 use huabridge_devices::profile::DeviceProfile;
 use huabridge_devices::registry::Registry;
-use huabridge_proto::policy::DataSyncReply;
 use huabridge_session::LIVE_REQUEST_SPACING;
 use huabridge_session::account::Account;
 use huabridge_session::clock::SystemClock;
@@ -43,7 +42,7 @@ use crate::output::CliError;
 /// The Huawei RFCOMM service UUID (`BluetoothClient.huaweiServiceUUID`).
 pub const HUAWEI_SERVICE_UUID: &str = "82FF3820-8411-400C-B85A-55BDB32CF060";
 
-/// Default per-request deadline, the Swift `Options.timeout` default.
+/// Default per-request deadline.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// The address `diagnose` uses when only the controller state is wanted; obviously fake.
@@ -52,17 +51,9 @@ const CONTROLLER_PROBE_ADDRESS: &str = "00:00:00:00:00:00";
 /// Per-invocation connection switches.
 ///
 /// These are diagnostics only and come from explicit CLI flags. Nothing here reads the environment,
-/// so the desktop app and a packaged build cannot inherit an experiment from a shell profile.
+/// so the desktop app and a packaged build cannot change a switch from a shell profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectSwitches {
-    /// `--experiment-configure`.
-    pub experiment_configure: bool,
-    /// `--experiment-main-device`.
-    pub experiment_main_device: bool,
-    /// `--experiment-datasync-reply`.
-    pub experiment_datasync_reply: DataSyncReply,
-    /// `--experiment-init-queue`.
-    pub experiment_init_queue: bool,
     /// The per-connection `1a/05` submission; `--no-submit-account` leaves it off.
     pub submit_account: bool,
 }
@@ -70,24 +61,15 @@ pub struct ConnectSwitches {
 impl Default for ConnectSwitches {
     fn default() -> Self {
         Self {
-            experiment_configure: false,
-            experiment_main_device: false,
-            experiment_datasync_reply: DataSyncReply::Off,
-            experiment_init_queue: false,
             submit_account: true,
         }
     }
 }
 
 impl ConnectSwitches {
-    /// Applies every switch to one connection's options.
+    /// Applies the switch to one connection's options.
     fn apply<'a>(self, options: ConnectOptions<'a>) -> ConnectOptions<'a> {
-        options
-            .with_experiment_configure(self.experiment_configure)
-            .with_experiment_main_device(self.experiment_main_device)
-            .with_experiment_datasync_reply(self.experiment_datasync_reply)
-            .with_experiment_init_queue(self.experiment_init_queue)
-            .with_submit_account(self.submit_account)
+        options.with_submit_account(self.submit_account)
     }
 }
 
@@ -482,7 +464,6 @@ impl Backend {
             store: &self.store,
             account,
             address: &self.address,
-            device_name: &self.device_name,
             timeout,
             spacing,
             pause: if matches!(self.kind, Kind::Sim { .. }) {
@@ -568,7 +549,6 @@ impl Backend {
             ))
             .with_identity_check(true)
             .with_device_address(&self.address)
-            .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
             .with_request_spacing(if self.is_sim() {
@@ -625,7 +605,6 @@ impl Backend {
             ))
             .with_identity_check(true)
             .with_device_address(&self.address)
-            .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
             .with_request_spacing(if self.is_sim() {
@@ -682,7 +661,6 @@ impl Backend {
             ))
             .with_identity_check(true)
             .with_device_address(&self.address)
-            .with_watch_name(&self.device_name)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
             .with_request_spacing(if self.is_sim() {
@@ -734,7 +712,6 @@ impl Backend {
                 replay: replay.clone(),
                 store: self.store.clone(),
                 account,
-                device_name: self.device_name.clone(),
                 timeout: self.timeout,
                 switches: self.switches,
                 handles: Vec::new(),
@@ -744,7 +721,6 @@ impl Backend {
                 address: self.address.clone(),
                 store: self.store.clone(),
                 account,
-                device_name: self.device_name.clone(),
                 timeout: self.timeout,
                 switches: self.switches,
             })),
@@ -814,8 +790,6 @@ struct CliPairConnect<'a> {
     store: &'a FileCredentialStore,
     account: &'a Account,
     address: &'a str,
-    /// The watch name the main-device experiment's `01/3e` carries.
-    device_name: &'a str,
     timeout: Duration,
     spacing: Duration,
     pause: Duration,
@@ -835,7 +809,6 @@ impl PairConnect for CliPairConnect<'_> {
                 &SystemClock,
             ))
             .with_device_address(self.address)
-            .with_watch_name(self.device_name)
             .with_timeout(self.timeout)
             .with_overall_timeout(overall_timeout(self.timeout))
             .with_request_spacing(self.spacing)
@@ -911,8 +884,6 @@ pub struct SimOpener {
     replay: Option<Arc<ReplayStore>>,
     store: FileCredentialStore,
     account: Account,
-    /// The watch name the main-device experiment's `01/3e` carries.
-    device_name: String,
     timeout: Duration,
     switches: ConnectSwitches,
     handles: Vec<SimWatchHandle>,
@@ -937,7 +908,6 @@ impl SessionOpener for SimOpener {
                     &SystemClock,
                 ))
                 .with_device_address(SIM_ADDRESS)
-                .with_watch_name(&self.device_name)
                 .with_timeout(self.timeout)
                 .with_overall_timeout(overall_timeout(self.timeout)),
         )
@@ -951,8 +921,6 @@ pub struct LiveOpener {
     address: String,
     store: FileCredentialStore,
     account: Account,
-    /// The watch name the main-device experiment's `01/3e` carries.
-    device_name: String,
     timeout: Duration,
     switches: ConnectSwitches,
 }
@@ -982,7 +950,6 @@ impl SessionOpener for LiveOpener {
                     &SystemClock,
                 ))
                 .with_device_address(&self.address)
-                .with_watch_name(&self.device_name)
                 .with_timeout(self.timeout)
                 .with_overall_timeout(overall_timeout(self.timeout))
                 .with_request_spacing(LIVE_REQUEST_SPACING),
@@ -1024,7 +991,8 @@ fn sim_discovery(model: SimModel, scenario: Scenario) -> SimDiscovery {
     SimDiscovery::for_model(model, scenario)
 }
 
-/// The whole deadline the Swift CLI uses: `max(timeout, 20) + 60` seconds.
+/// Overall deadline for one intent: `max(timeout, 20) + 60` seconds, leaving room for the
+/// per-request steps.
 fn overall_timeout(timeout: Duration) -> Duration {
     Duration::from_secs(timeout.as_secs().max(20).saturating_add(60))
 }
@@ -1040,7 +1008,7 @@ pub fn load_replay(directory: &Path) -> Result<Arc<ReplayStore>, CliError> {
         .map_err(|error| CliError::failure(error.to_string()))
 }
 
-/// The helper's `diagnose` map with the Swift CLI's two added keys.
+/// The helper's `diagnose` map plus the CLI's two derived keys.
 async fn diagnose(
     discovery: &SwiftHelperDiscovery,
     address: &str,
@@ -1070,7 +1038,7 @@ pub fn address_digits(address: &str) -> String {
         .collect()
 }
 
-/// Canonical spelling: `-` becomes `:`, everything upper-case (Swift `normalizeAddress`).
+/// Canonical spelling: `-` becomes `:`, everything upper-case.
 #[must_use]
 pub fn normalize_address(address: &str) -> String {
     address.replace('-', ":").to_uppercase()
@@ -1113,7 +1081,7 @@ fn sim_diagnosis(scenario: Scenario) -> Map<String, Value> {
     map
 }
 
-/// Converts an aligned progress event to the Swift CLI's `… stage` line.
+/// Converts an aligned progress event to a `… stage` line.
 ///
 pub fn describe_progress(event: &ProgressEvent) -> Option<String> {
     match event {
@@ -1164,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overall_deadline_matches_the_swift_formula() {
+    fn the_overall_deadline_leaves_room_for_the_steps() {
         assert_eq!(
             overall_timeout(Duration::from_secs(5)),
             Duration::from_secs(80)

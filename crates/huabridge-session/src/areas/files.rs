@@ -544,7 +544,10 @@ pub async fn read(
 ///
 /// The same errors as [`read`]. A resumable error leaves the completed sub-reads, the workout list
 /// and the finished workout entries in `state`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reader carries the file, run and progress state"
+)]
 pub async fn read_resuming(
     session: &mut AuthenticatedSession,
     window: &FetchWindow,
@@ -579,7 +582,10 @@ pub async fn read_resuming(
 ///
 /// `skip_trajectories` lists workout numbers whose GPS/PDR files the caller already stored; the
 /// reader still lists them and simply does not transfer them again.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reader carries the file, run and progress state"
+)]
 pub(crate) async fn read_resuming_timed(
     session: &mut AuthenticatedSession,
     window: &FetchWindow,
@@ -1093,7 +1099,10 @@ async fn read_ecg(
 /// A failed file is reported in its
 /// `gpsError`/`pdrError` entry so the other suffix still downloads (Fit 4 quirk 7). Finished
 /// entries stay in `state`; a resumable error leaves the current entry at the file that failed.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reader carries the file, run and progress state"
+)]
 async fn read_workout_files(
     transfer: &mut Transfer<'_>,
     max_records: usize,

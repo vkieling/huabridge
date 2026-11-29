@@ -5,7 +5,12 @@
 //! alarms, no smart alarm, 19 watchfaces with names, 2 apps, no music (`frameCount = 0`, one empty
 //! playlist) and no contacts service.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 #[path = "s2b_common/mod.rs"]
 mod common;

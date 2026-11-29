@@ -6,7 +6,12 @@
 //! `0xCA`, then `cmd 3` code `0xCF` with no data for every class, and no skin temperature because
 //! bit 29 is not advertised.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 #[path = "s2b_common/mod.rs"]
 mod common;

@@ -31,27 +31,20 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   request with `0x7F = 0x000186AA`, like the real watch. The MagicWatch 2 never opens the
   envelope and answers every request in plaintext.
 - **Areas.** Capabilities (`01/02`, `01/03`, `01/37`), device (`01/07`, `01/08`, `01/31`, `01/35`,
-  `01/3D`, the experiment-only `01/05`, which is answered with the instant it was given, the
-  experiment-only `01/3E`/`01/3F`, answered with the generic OK result, and the watch-initiated
-  `01/10` request the main-device model sends), activity (`07/03`, `07/0A`,
-  `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`,
-  `17/07`, `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and
-  alarms, watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
-
-  The init-queue experiment's reads (`01/12`, `01/1D`, `01/21`, `01/30`, `02/02`, `02/05` and
-  `25/0D`) are answered minimally, as described under "Account and init-queue experiments".
+  `01/3D`, plus `01/05`, `01/3E`/`01/3F` and `01/10` answered for raw-frame tests), activity
+  (`07/03`, `07/0A`, `07/0B`), sleep (`07/0C`, `07/0D`), workouts (`17/15`, `17/07`, `17/08`,
+  `17/0A`, `17/0C`, `17/14`, `17/16`), files (`2C/*`, `0A/*`), P2P (`34/01`) and alarms,
+  watchfaces, apps, music and contacts. Payload layouts live in `docs/data/`.
 - **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
-  `huabridge_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
-  `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_init_queue`, all off
-  by default; the `1a/05` account submission needs no flag and is allowed for every authenticated
-  intent). A refused command is recorded in
+  `huabridge_proto::policy::is_allowed` for the configured intent (the `1a/05` account submission is
+  allowed for every authenticated intent). A refused command is recorded in
   `SimWatch::violations()` and closes the link, so
   tests in other crates can assert `violations()` stays empty on healthy paths. `SimWatch::served_commands()`
-  lists the post-authentication commands in arrival order, which is how the configure, main-device,
-  account and init-queue ordering tests run. `SimWatch::account_submitted()` reports whether this
-  connection received `1a/05`.
+  lists the post-authentication commands in arrival order, which is how the account and area
+  ordering tests run. `SimWatch::account_submitted()` reports whether this connection received
+  `1a/05`.
   By default the virtual watch accepts whatever any documented intent may send (`probe`, `pair` or
   any `fetch` area); `SimConfig::with_intent` narrows it to one intent, which is how the engine
   tests prove that one area's lease cannot send another area's commands.
@@ -103,8 +96,8 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
   the two.
 - **No Fit 4 quirks.** The account reply carries no `37/04` DataSync or `0f/04` Weather pushes
   (`SimWatch::account_pushes_sent()` is 0), and the device reads do not require the envelope. The
-  session limit, DataSync config request, main-device model and music/watchface behaviors are
-  never armed by the model; they remain opt-in `SimConfig` models for tests.
+  session limit and music/watchface behaviors are never armed by the model; they remain opt-in
+  `SimConfig` models for tests.
 - **Capabilities.** The map drops service `0x0f` (legacy watchface gate), `0x25` (music) and
   `0x27` (watchfaces), and advertises only expanded bit 107. Activity, heart rate, sleep and
   workouts stay advertised. `fetch music`, `fetch watchfaces` and `fetch contacts` therefore report
@@ -196,66 +189,7 @@ session key exists (`docs/data/fit4-observed.md` quirk 14). It is off by default
 
 Nothing here changes the fixture export while the option is off (`SimConfig::default()`).
 
-### Main-device model (`SimConfig::with_main_device`)
-
-`SimConfig::with_main_device(MainDeviceModel)` models the main-device experiment
-(`docs/fit4-connection-flow.md`, "Main-device declaration (experiment, user-approved 2026-11-23)").
-It is off by default because the exported dataset predates the live read that found bits 109/182;
-arming it changes the watch in three ways:
-
-- **Bits.** `MainDeviceModel::FIT4` adds expanded bits 109 and 182 to `01/37`, so a client may send
-  the two declarations. `without_multi_device()` / `without_reverse_capabilities()` drop one gate,
-  which is how a test proves each step is independent.
-- **Policy.** The watch accepts `01/3f`, `01/3e` and the host's `01/10` answer (and answers the two
-  declarations with `RESULT_OK`) only while the model is armed. Without it they are policy
-  violations like any other unlisted command.
-- **Phone info.** A `01/3e` with relationship `1` is followed in the same batch by `37/01`, a
-  watch-initiated `01/10` request listing `PHONE_INFO_TAGS` and `37/02`, like the live run of
-  2026-11-23. The host's `01/10` answer gets no reply, exactly like `GetPhoneInfoRequest`'s
-  `addToResponse = false`; `SimWatch::phone_info_answer()` reports the plaintext body it received.
-  `with_phone_info_ack()` sends the ack form instead (the host must stay silent) and
-  `without_phone_info()` sends nothing.
-- **Phone-info deadline.** After a tag request the watch tolerates `phone_info_grace` host messages
-  (default `1`: the command already in flight when the request arrived) and ends the connection
-  (`with_phone_info_grace(n)` changes the count) when none of them was the `01/10` answer. A
-  synchronous engine has no clock, so this counts messages instead of the live grace period.
-- **Session window.** `with_upload_window(bytes)` ends an upload connection after that many accepted
-  `28/06` bytes — the same plaintext `28/06` cut-off burst as `UploadCutoff::AfterBytes` — unless a
-  `01/3e` with relationship `1` arrived on that connection first. The synchronous engine has no
-  clock, so the live 26 s timer is modelled as a byte window; the tests keep it small.
-  `SimWatch::main_device_declaration()` reports the `01/3e` the connection received (relationship
-  and name), which is what the ordering and name tests assert.
-
-Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
-
-### DataSync config model (`SimConfig::with_datasync_config`)
-
-`SimConfig::with_datasync_config(DataSyncConfigModel)` models the watch's repeated `37/01` DataSync
-config request (`docs/data/fit4-observed.md` quirk 13). It is off by default; the exported fixtures
-keep describing the observed watch.
-
-- **Request.** A synthetic `37/01` `ConfigCommand` of exactly 214 bytes, the live request's size
-  class: packages `hw.example.datasync` → `hw.example.watch`, one `83`/`84` item with config id
-  `900000001`, action `2` and 157 bytes of synthetic data. The live body was never captured, so the
-  names, id and data are fake and are never logged.
-- **Three copies, then a cut.** `DataSyncConfigModel::points` gives the served-command count before
-  copies 1, 2 and 3 (the live copies are about 5 s apart and the engine has no clock) and `grace`
-  the number of further host commands accepted after the third unanswered copy before the watch
-  ends the connection. `DataSyncConfigModel::FIT4` is `points = [9, 13, 17]`, `grace = 1`; tests
-  usually pass `at([…], grace)` to place the copies inside the area they exercise.
-- **The answer stops it.** A host `37/01` from the approved reply experiment is recorded
-  (`SimWatch::datasync_answers()`, plaintext TLV bodies) and no copy follows; the engine never
-  answers the answer, like `SendDataSyncConfigCommand`'s `addToResponse = false`.
-- **Policy.** Only while the model is armed does the watch accept the host's `37/01` answer
-  (`huabridge_proto::policy::EXPERIMENT_DATASYNC_REPLY`); without the model it is a violation.
-- **Session window.** `with_upload_window(bytes)` ends an upload connection at that many accepted
-  `28/06` bytes unless a `37/01` answer arrived on the connection, the same plaintext cut-off burst
-  as `UploadCutoff::AfterBytes`. It is the DataSync equivalent of the main-device window and proves
-  the session survives only when the request is answered.
-
-Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
-
-### Account judgment and init queue (`SimConfig::with_session_limit`, `with_experiment_init_queue`)
+### Account judgment (`SimConfig::with_session_limit`)
 
 **`SimConfig::with_session_limit(commands)`** models the Fit 4's account judgment
 (`docs/data/fit4-observed.md` quirk 8). Without the `1a/05` account submission the live watch ended
@@ -272,15 +206,9 @@ no clock, so the live timer becomes a count of served post-authentication comman
   default scenario is also the fixture export and conformance path. Tests arm the model with
   `with_session_limit`.
 
-`with_experiment_init_queue(true)` accepts the init queue's reads and session steps. The virtual watch
-answers the new commands minimally and records them in `served_commands()`: `01/12`, `01/21` and
-`01/30` with the generic OK, `01/1D` with a two-byte tag `01`, `02/05` with the capabilities byte
-`0x00` (bit 1 clear), and `02/02` and `25/0D` with the generic OK. `with_main_device` arms the
-declaration bits those tests need.
-
 `without_answer(service, command)` makes the virtual watch ignore one command, so a client step
 times out while the link stays usable; it models the Fit 4 ignoring a request it does not
-implement and is how the init-queue step-timeout test proves the chain continues.
+implement.
 
 Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
@@ -362,7 +290,7 @@ suite has `schema: 1`, `suite: "sim.<area>"` and:
    lengths, point counts and first/last points;
 2. one case per request with the **decrypted** request payload (`input.payloadHex`), the
    service/command and the **decrypted** reply batch (`expected.services`, `expected.commands`,
-   `expected.payloadsHex`). The payloads are byte-identical to what the Swift readers and
+   `expected.payloadsHex`). The payloads are byte-identical to what the readers and
    the documented packets send, so the conformance suite compares requests as well as
    replies.
 

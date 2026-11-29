@@ -10,24 +10,15 @@
 //!   refused unless [`Channel::set_allows_repeated_requests`] was turned on, because the wire has
 //!   no request correlation of its own.
 //! - [`huabridge_proto::policy::is_allowed`] is checked before the first byte of every outgoing
-//!   command. A refused command never reaches the transport. [`Channel::set_experiment`] adds the
-//!   rows of the user-approved experiments on top of the allow-list (the post-auth configure step and
-//!   the main-device declaration, `docs/fit4-connection-flow.md`).
+//!   command. A refused command never reaches the transport.
 //! - [`huabridge_proto::policy::IGNORABLE_UNSOLICITED`] is always skipped, per-request
 //!   `ignore_unsolicited` skips other pushes, and any other unexpected message stops the session.
-//! - A main-device experiment session answers a watch-initiated `01/10` phone-info request from
-//!   inside a wait ([`Channel::answer_watch_request`]); the answer is never the reply the caller
-//!   awaits, and it works for [`Channel::request`] and [`Channel::read_message`] alike. The
-//!   init-queue experiment carries the same declaration, so it answers and skips the same
-//!   messages.
-//! - [`Channel::try_request`] and [`EncryptedChannel::try_request`] are the experiments' variant
-//!   of a request: a failure (a step timeout in particular) does not close the channel, because
-//!   the init chain moves on after a step timeout and keeps the link up.
+//! - [`Channel::try_request`] and [`EncryptedChannel::try_request`] are the variant that keeps
+//!   the link up on failure: the account submission and the write-identity read use it so a step
+//!   timeout costs the step, not the connection.
 //! - Every watch-initiated `37/01` DataSync config request is decoded and traced (package names,
-//!   config ids, actions and data lengths only). With the user-approved
-//!   [`policy::Experiment::DATASYNC_REPLY`] experiment the same hook answers it, for the
-//!   feature-manager package or with the generic success acknowledgement
-//!   (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
+//!   config ids, actions and data lengths only) without a reply
+//!   (`docs/data/fit4-observed.md` quirk 13).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -42,7 +33,7 @@ use huabridge_proto::crypto::envelope::{EnvelopeCipher, EnvelopeError, is_encryp
 use huabridge_proto::crypto::random::SecureRandom;
 use huabridge_proto::frame::{FrameDecoder, encode as encode_frames};
 use huabridge_proto::message::Message;
-use huabridge_proto::policy::{self, DataSyncReply, Direction, Intent};
+use huabridge_proto::policy::{self, Direction, Intent};
 use huabridge_proto::trace::{self, TraceEvent};
 use huabridge_transport::{DynTransport, Transport, TransportError, boxed};
 
@@ -264,8 +255,6 @@ pub struct Channel {
     slice_size: u16,
     timeout: Duration,
     policy_intent: Intent,
-    experiment: policy::Experiment,
-    datasync_reply: DataSyncReply,
     datasync_requests: Vec<DataSyncRequestCount>,
     envelope: Option<SharedEnvelope>,
     attempted: Vec<Vec<u8>>,
@@ -355,8 +344,6 @@ impl Channel {
             slice_size: DEFAULT_SLICE_SIZE,
             timeout,
             policy_intent: intent,
-            experiment: policy::Experiment::OFF,
-            datasync_reply: DataSyncReply::Off,
             datasync_requests: Vec::new(),
             envelope: None,
             attempted: Vec::new(),
@@ -385,37 +372,6 @@ impl Channel {
         self.transactions_encrypted
     }
 
-    /// Grants (or revokes) the rows of a user-approved experiment.
-    ///
-    /// [`policy::Experiment::OFF`] is the default and leaves the intent's allow-list and the
-    /// deny-list in charge. See `docs/fit4-connection-flow.md`, "Post-auth configure experiment"
-    /// and "Main-device declaration (experiment, user-approved 2026-11-23)".
-    pub fn set_experiment(&mut self, experiment: policy::Experiment) {
-        self.experiment = experiment;
-    }
-
-    /// The experiment this channel was opened with.
-    #[must_use]
-    pub fn experiment(&self) -> policy::Experiment {
-        self.experiment
-    }
-
-    /// Selects the reply the DataSync experiment sends to a watch `37/01`.
-    ///
-    /// [`DataSyncReply::Off`] is the default and keeps every copy an ignorable push. The mode is
-    /// set once per connection by [`crate::connect::connect_with`] from
-    /// `--experiment-datasync-reply`; it only has an effect together with
-    /// [`policy::Experiment::DATASYNC_REPLY`].
-    pub fn set_datasync_reply(&mut self, reply: DataSyncReply) {
-        self.datasync_reply = reply;
-    }
-
-    /// The DataSync reply mode this channel was opened with.
-    #[must_use]
-    pub const fn datasync_reply(&self) -> DataSyncReply {
-        self.datasync_reply
-    }
-
     /// Distinct `37/01` config requests seen on this connection and their copy counts.
     ///
     /// Used by tests to prove the trace counts retries of the identical request; the values are
@@ -428,10 +384,9 @@ impl Channel {
             .collect()
     }
 
-    /// Gives the channel the session cipher, so it can answer watch-initiated requests.
+    /// Gives the channel the session cipher, so it can decode watch-initiated pushes.
     ///
-    /// Called by [`EncryptedChannel::new`]; without it the hook in
-    /// [`Self::answer_watch_request`] stays inert.
+    /// Called by [`EncryptedChannel::new`]; without it [`Self::trace_datasync_config`] stays inert.
     fn set_envelope(&mut self, envelope: SharedEnvelope) {
         self.envelope = Some(envelope);
     }
@@ -552,11 +507,9 @@ impl Channel {
     }
     /// Sends one request and waits for its reply, without closing the channel on failure.
     ///
-    /// The user-approved experiments that mirror the init queue need a step that can time out and
-    /// let the connection continue: the chain moves on after its 2 s step timeout instead of
-    /// dropping the link. A transport
-    /// or frame error is returned as-is; the next command then fails on its own if the link is
-    /// really gone.
+    /// The account submission and the write-identity read use a short step budget and continue
+    /// after a timeout instead of dropping the link. A transport or frame error is returned as-is;
+    /// the next command then fails on its own if the link is really gone.
     ///
     /// # Errors
     ///
@@ -586,9 +539,9 @@ impl Channel {
 
     /// Reads the next decoded message, including watch-initiated pushes.
     ///
-    /// A deadline is a timeout, not a close,
-    /// so the caller can treat silence as the end of a burst. Watch-initiated requests the
-    /// session answers itself ([`Self::answer_watch_request`]) never surface here.
+    /// A deadline is a timeout, not a close, so the caller can treat silence as the end of a
+    /// burst. A DataSync config push is traced by [`Self::trace_datasync_config`] and still
+    /// surfaces here for the caller's own push handling.
     ///
     /// # Errors
     ///
@@ -597,9 +550,7 @@ impl Channel {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(message) = self.ready.pop_front() {
-                if self.answer_watch_request(&message, deadline).await? {
-                    continue;
-                }
+                self.trace_datasync_config(&message);
                 return Ok(message);
             }
             let messages = self.next_messages(deadline).await?;
@@ -617,186 +568,47 @@ impl Channel {
         self.transport.close().await;
     }
 
-    /// Answers a watch-initiated request the session must handle while it waits.
+    /// Decodes and traces a watch-initiated `37/01` DataSync config request.
     ///
-    /// Two watch-initiated requests have a reply:
-    ///
-    /// - `37/01` DataSync `ConfigCommand`. It is always decoded and, under `HUABRIDGE_TRACE=1`,
-    ///   traced (packages, ids, actions and data length only). With
-    ///   [`policy::Experiment::DATASYNC_REPLY`] the hook answers it — the feature answer
-    ///   for a `featureManager` action-2 request, or the generic acknowledgement in `ack` mode
-    ///   (`docs/fit4-connection-flow.md`, "DataSync config reply experiment").
-    /// - `01/10` `DeviceConfig.PhoneInfo`, answered when the watch starts treating the host as
-    ///   the phone after the main-device declaration. Only the approved
-    ///   [`policy::Experiment::MAIN_DEVICE`] session answers: with the switch off the message
-    ///   follows the old path (skipped in a read session, skipped by the upload loop, unexpected
-    ///   otherwise), exactly as before.
-    ///
-    /// An ack (`7f = 0x000186A0` alone) needs no reply. Any other `01/10` is answered with one TLV
-    /// per requested tag, sealed with the session cipher and written before the caller resumes
-    /// waiting: a reply to the watch is never the reply the caller awaits. The tag count is the
-    /// only thing logged.
-    async fn answer_watch_request(
-        &mut self,
-        message: &Message,
-        deadline: Instant,
-    ) -> Result<bool, ChannelError> {
-        if message.service == device_codec::DATASYNC_SERVICE
-            && message.command == device_codec::DATASYNC_CONFIG_COMMAND
+    /// The trace is read-only: one debug line per item with the masked packages, config id,
+    /// action, data length and copy count. The host never answers this push.
+    fn trace_datasync_config(&mut self, message: &Message) {
+        if message.service != device_codec::DATASYNC_SERVICE
+            || message.command != device_codec::DATASYNC_CONFIG_COMMAND
         {
-            return self.handle_datasync_config(message, deadline).await;
+            return;
         }
-        if !(self.experiment.contains(policy::Experiment::MAIN_DEVICE)
-            || self.experiment.contains(policy::Experiment::INIT_QUEUE))
-            || message.service != device_codec::SERVICE
-            || message.command != device_codec::PHONE_INFO_COMMAND
-        {
-            return Ok(false);
-        }
-        let Some(envelope) = self.envelope.as_ref() else {
-            return Ok(false);
-        };
-        let payload = if is_encrypted_envelope(&message.payload) {
-            match envelope.open(&message.payload) {
-                Ok(payload) => payload,
-                Err(error) => {
-                    // A push the session cipher cannot open is not a reply. The parse failure is
-                    // logged and the packet dropped without ending the connection, so the message
-                    // falls through to the ordinary push path instead of failing the stage.
-                    tracing::debug!(
-                        service = message.service,
-                        command = message.command,
-                        %error,
-                        "skipped an undecryptable push"
-                    );
-                    return Ok(false);
-                }
-            }
-        } else {
-            message.payload.clone()
-        };
-        let tags = match device_codec::parse_phone_info_request(&payload) {
-            Ok(device_codec::PhoneInfoRequest::Ack) => {
-                tracing::debug!("phone-info ack (no reply)");
-                return Ok(true);
-            }
-            Ok(device_codec::PhoneInfoRequest::Tags(tags)) => tags,
-            // Not the documented shape: leave it to the normal push handling.
-            Err(_) => return Ok(false),
-        };
-
-        self.check_allowed(device_codec::SERVICE, device_codec::PHONE_INFO_COMMAND)?;
-        let plaintext = device_codec::phone_info_reply_payload(&tags);
-        let sealed = if self.transactions_encrypted {
-            envelope.seal(&plaintext)?
-        } else {
-            plaintext
-        };
-        let reply = Message::new(
-            device_codec::SERVICE,
-            device_codec::PHONE_INFO_COMMAND,
-            sealed,
-        );
-        let frames = encode_frames(&reply, self.slice_size)?;
-        trace::emit(Direction::HostToWatch, &reply);
-        for frame in frames {
-            self.write_frame(&frame, deadline).await?;
-        }
-        tracing::debug!(tags = tags.len(), "phone-info answered");
-        Ok(true)
-    }
-
-    /// Decodes, traces and, in the approved experiment, answers a watch `37/01` config request.
-    ///
-    /// The only answering case is a
-    /// `featureManager` request with action `2`; every other package records state and sends
-    /// nothing, and an unregistered package gets no answer at all.
-    ///
-    /// The trace is read-only and runs with the experiment off: one debug line per item with the
-    /// masked packages, the config id, the action, the data length and the copy count. The data
-    /// bytes are never decoded into a printable value. The reply, when enabled, is sealed with the
-    /// session cipher and written before the caller resumes waiting; it never counts as the reply
-    /// the caller awaits.
-    async fn handle_datasync_config(
-        &mut self,
-        message: &Message,
-        deadline: Instant,
-    ) -> Result<bool, ChannelError> {
         let Some(envelope) = self.envelope.clone() else {
-            return Ok(false);
+            return;
         };
         let payload = if is_encrypted_envelope(&message.payload) {
             match envelope.open(&message.payload) {
                 Ok(payload) => payload,
                 Err(error) => {
-                    // Same rule as the phone-info hook: an undecryptable push is dropped and
-                    // logged, never fatal. This is the `37/01` the watch sends before the host has
-                    // a key the watch agrees with (2026-11-23).
+                    // An undecryptable push is dropped and logged, never fatal. This is the
+                    // `37/01` the watch sends before the host has a key the watch agrees with
+                    // (2026-11-23).
                     tracing::debug!(
                         service = message.service,
                         command = message.command,
                         %error,
                         "skipped an undecryptable push"
                     );
-                    return Ok(false);
+                    return;
                 }
             }
         } else {
             message.payload.clone()
         };
         let Ok(config) = device_codec::parse_datasync_config(&payload) else {
-            return Ok(false);
+            return;
         };
-
         let copy = self.count_datasync_request(&config);
         if trace::enabled() {
             for line in config.trace_lines(copy) {
                 tracing::debug!("{line}");
             }
         }
-        if self.datasync_reply.is_off()
-            || !self.experiment.contains(policy::Experiment::DATASYNC_REPLY)
-        {
-            // The mode alone grants nothing; the approved experiment row must be on too.
-            return Ok(false);
-        }
-        let feature = config.is_feature_request();
-        let reply_payload = if feature {
-            // The only answering case, byte for byte.
-            device_codec::datasync_feature_reply_payload()
-        } else if self.datasync_reply == DataSyncReply::Ack {
-            device_codec::datasync_config_ack_payload(&config)
-        } else {
-            // No answer is sent for a package without a handler.
-            return Ok(false);
-        };
-
-        self.check_allowed(
-            device_codec::DATASYNC_SERVICE,
-            device_codec::DATASYNC_CONFIG_COMMAND,
-        )?;
-        let sealed = if self.transactions_encrypted {
-            envelope.seal(&reply_payload)?
-        } else {
-            reply_payload
-        };
-        let reply = Message::new(
-            device_codec::DATASYNC_SERVICE,
-            device_codec::DATASYNC_CONFIG_COMMAND,
-            sealed,
-        );
-        let frames = encode_frames(&reply, self.slice_size)?;
-        trace::emit(Direction::HostToWatch, &reply);
-        for frame in frames {
-            self.write_frame(&frame, deadline).await?;
-        }
-        tracing::debug!(
-            src = %config.masked_source(),
-            action = config.first_action().map_or_else(|| "-".to_owned(), |action| action.to_string()),
-            mode = self.datasync_reply.name(),
-            "datasync config answered"
-        );
-        Ok(true)
     }
 
     /// Counts this copy of an identical request on the connection.
@@ -873,11 +685,9 @@ impl Channel {
                     continue;
                 }
                 if !expected {
-                    // A watch-initiated request this session answers itself never counts as the
-                    // awaited reply.
-                    if self.answer_watch_request(&message, deadline).await? {
-                        continue;
-                    }
+                    // A DataSync config push is traced before the ordinary push handling and
+                    // never counts as the awaited reply.
+                    self.trace_datasync_config(&message);
                     if self.deliver_push(&message)? {
                         continue;
                     }
@@ -938,23 +748,9 @@ impl Channel {
 
     /// True for the pushes this session skips without a reply.
     ///
-    /// The always-ignorable list is [`policy::IGNORABLE_UNSOLICITED`]. A main-device session also
-    /// skips the two messages the 2026-11-23 live run saw follow `01/3e`: a late `01/3e` reply
-    /// (the declaration is fire-and-forget) and the DataSync event push `37/02`, which is only
-    /// routed to the async handlers. The init-queue
-    /// experiment sends the same declaration, so it skips them too.
+    /// The list is [`policy::IGNORABLE_UNSOLICITED`].
     fn is_ignorable(&self, message: &Message) -> bool {
-        let declared = self.experiment.contains(policy::Experiment::MAIN_DEVICE)
-            || self.experiment.contains(policy::Experiment::INIT_QUEUE);
         policy::IGNORABLE_UNSOLICITED.contains(&[message.service, message.command])
-            || (declared
-                && matches!(
-                    (message.service, message.command),
-                    (
-                        device_codec::SERVICE,
-                        device_codec::SET_UP_DEVICE_STATUS_COMMAND
-                    ) | (0x37, 0x02)
-                ))
     }
 
     fn check_open(&self) -> Result<(), ChannelError> {
@@ -967,13 +763,7 @@ impl Channel {
 
     /// Refuses a command the intent may not send, before any byte is written.
     fn check_allowed(&self, service: u8, command: u8) -> Result<(), ChannelError> {
-        if policy::is_allowed_with(
-            self.policy_intent,
-            service,
-            command,
-            Direction::HostToWatch,
-            self.experiment,
-        ) {
+        if policy::is_allowed(self.policy_intent, service, command, Direction::HostToWatch) {
             return Ok(());
         }
         let reason = policy::deny_reason(service, command).map_or_else(
@@ -1283,8 +1073,8 @@ impl EncryptedChannel {
 
     /// Sends one request and returns the decrypted reply, without closing the channel on failure.
     ///
-    /// The variant used by the experiments that mirror the init queue, so a step that times out
-    /// leaves the connection usable (`docs/fit4-connection-flow.md`, "Init queue experiment").
+    /// The variant the account submission and write-identity read use, so a step that times out
+    /// leaves the connection usable.
     ///
     /// # Errors
     ///
@@ -1452,34 +1242,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_configure_experiment_lets_set_time_reach_the_transport() {
-        let (transport, mut watch) = MemoryLink::pair();
-        let mut channel = Channel::new(transport, Duration::from_secs(1), Intent::Probe);
-        assert_eq!(channel.experiment(), policy::Experiment::OFF);
-        channel.set_experiment(policy::Experiment::CONFIGURE);
-        assert_eq!(channel.experiment(), policy::Experiment::CONFIGURE);
-
-        let responder = async move {
-            let bytes = watch.read().await.expect("set-time reaches the wire");
-            let mut decoder = FrameDecoder::new();
-            let messages = decoder.push(&bytes).expect("frame");
-            assert_eq!((messages[0].service, messages[0].command), (0x01, 0x05));
-            let reply = Message::new(
-                0x01,
-                0x05,
-                Tlv::encode(&[TlvField::new(0x01, 1_700_000_000_i32.to_be_bytes())]),
-            );
-            for frame in encode_frames(&reply, 244).expect("encode") {
-                watch.write(&frame).await.expect("reply");
-            }
-        };
-        let (response, ()) =
-            tokio::join!(channel.request(Request::new(0x01, 0x05, &[])), responder);
-        assert_eq!(response.expect("reply").command, 0x05);
-    }
-
-    #[tokio::test]
-    async fn without_the_experiment_the_same_command_is_still_denied() {
+    async fn set_time_is_denied_for_every_connecting_intent() {
         for intent in [
             Intent::Probe,
             Intent::Pair,
@@ -1488,7 +1251,6 @@ mod tests {
         ] {
             let (transport, watch) = MemoryLink::pair();
             let mut channel = Channel::new(transport, Duration::from_secs(1), intent);
-            channel.set_experiment(policy::Experiment::OFF);
             let error = channel
                 .request(Request::new(0x01, 0x05, &[]))
                 .await
@@ -1502,7 +1264,7 @@ mod tests {
                         ..
                     }
                 ),
-                "intent {intent:?} allowed set-time with the experiment off"
+                "intent {intent:?} allowed set-time"
             );
             drop(watch);
         }
@@ -1781,8 +1543,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_step_that_times_out_keeps_the_channel_open_for_the_next_command() {
-        // The init chain moves on after a step timeout; the experiments' step request
-        // must not close the link the way an ordinary request does.
+        // A short diagnostic step moves on after a timeout; it must not close the link the way
+        // an ordinary request does.
         let (transport, mut watch) = MemoryLink::pair();
         let mut channel = Channel::new(transport, Duration::from_millis(50), Intent::Pair);
         let payload = link_request();
@@ -1891,81 +1653,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn the_main_device_hook_answers_phone_info_without_becoming_the_reply() {
-        use huabridge_proto::crypto::random::SeededRandom;
-
-        let (transport, mut watch) = MemoryLink::pair();
-        let mut wire = Channel::new(
-            transport,
-            Duration::from_secs(1),
-            Intent::Fetch(huabridge_proto::policy::Area::Device),
-        );
-        wire.set_experiment(policy::Experiment::MAIN_DEVICE);
-        wire.set_ignores_unhandled_pushes(true);
-        let key = vec![0x42_u8; 32];
-        let random = Arc::new(SeededRandom::from_u64(7));
-        let mut channel = EncryptedChannel::new(
-            wire,
-            key.clone(),
-            0x01,
-            0x04,
-            0,
-            Arc::clone(&random) as Arc<dyn SecureRandom>,
-            Duration::from_secs(1),
-        )
-        .expect("encrypted channel");
-
-        // The watch asks for phone info, then answers the host's own request in the same batch.
-        let responder = async move {
-            let _request = watch.read().await.expect("host request");
-            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("cipher");
-            let phone_info = Message::new(
-                0x01,
-                0x10,
-                Tlv::encode(&[
-                    TlvField::new(0x02, Vec::new()),
-                    TlvField::new(0x08, Vec::new()),
-                    TlvField::new(0x11, Vec::new()),
-                ]),
-            );
-            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
-            let mut bytes = Vec::new();
-            for message in [phone_info, reply] {
-                let sealed = cipher
-                    .seal(&message.payload, &SeededRandom::from_u64(11))
-                    .expect("seal");
-                let wire_message = Message::new(message.service, message.command, sealed);
-                for frame in encode_frames(&wire_message, 244).expect("encode") {
-                    bytes.extend_from_slice(&frame);
-                }
-            }
-            watch.write(&bytes).await.expect("batch");
-
-            // The host answered `01/10` with the fixed values before moving on.
-            let answer = watch.read().await.expect("phone-info answer");
-            let mut decoder = FrameDecoder::new();
-            let messages = decoder.push(&answer).expect("decode");
-            assert_eq!((messages[0].service, messages[0].command), (0x01, 0x10));
-            assert_eq!(
-                cipher.open(&messages[0].payload).expect("open"),
-                vec![
-                    0x02, 0x00, // manufacturer ""
-                    0x08, 0x02, 0x31, 0x34, // "14"
-                    0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98, // int 1600103320
-                ]
-            );
-        };
-        let (response, ()) = tokio::join!(
-            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
-            responder
-        );
-        assert_eq!(
-            response.expect("the awaited reply").payload,
-            vec![0x03, 0x01, 0xaa]
-        );
-    }
-
     /// The bytes a watch-side DataSync config request carries.
     fn config_request(
         source: &str,
@@ -1986,7 +1673,7 @@ mod tests {
         ])
     }
 
-    /// A sealed `37/01` plus bytes batch and the cipher that seals it.
+    /// A sealed DataSync batch and the cipher that seals it.
     fn sealed_batch(key: &[u8], messages: &[Message]) -> Vec<u8> {
         let mut cipher = EnvelopeCipher::new(key.to_vec(), 0x01, 0x04, 0).expect("cipher");
         let mut bytes = Vec::new();
@@ -2024,64 +1711,6 @@ mod tests {
         (channel, key)
     }
 
-    #[tokio::test]
-    async fn the_datasync_experiment_answers_every_config_copy() {
-        let (transport, mut watch) = MemoryLink::pair();
-        let (mut channel, key) = encrypted_device_channel(transport);
-        channel
-            .wire_mut()
-            .set_experiment(policy::Experiment::DATASYNC_REPLY);
-        channel.wire_mut().set_datasync_reply(DataSyncReply::Ack);
-
-        let responder = async move {
-            let _request = watch.read().await.expect("host request");
-            let request = Message::new(
-                0x37,
-                0x01,
-                config_request(
-                    "example.source",
-                    "example.sink",
-                    900_000_001,
-                    2,
-                    &[0xde, 0xad, 0xbe, 0xef],
-                ),
-            );
-            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
-            let batch = sealed_batch(&key, &[request.clone(), request.clone(), request, reply]);
-            watch.write(&batch).await.expect("batch");
-
-            // One answer per copy, sealed, before the awaited reply is delivered.
-            let cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("cipher");
-            for _ in 0..3 {
-                let answer = watch.read().await.expect("datasync answer");
-                let mut decoder = FrameDecoder::new();
-                let messages = decoder.push(&answer).expect("decode");
-                assert_eq!((messages[0].service, messages[0].command), (0x37, 0x01));
-                assert_eq!(
-                    cipher.open(&messages[0].payload).expect("open"),
-                    Tlv::encode(&[
-                        TlvField::new(0x01, b"example.sink".to_vec()),
-                        TlvField::new(0x02, b"example.source".to_vec()),
-                        TlvField::new(0x7f, 100_000_u32.to_be_bytes().to_vec()),
-                    ])
-                );
-            }
-        };
-        let (response, ()) = tokio::join!(
-            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
-            responder
-        );
-        assert_eq!(
-            response.expect("the awaited reply").payload,
-            vec![0x03, 0x01, 0xaa]
-        );
-        // The three copies were the same request, so the trace's copy count is 3.
-        assert_eq!(channel.wire().datasync_request_copies(), vec![3]);
-    }
-
-    /// A `37/01` the session cipher cannot open is a push, not a reply: it is logged and skipped,
-    /// and the awaited reply still arrives. This is the shape the watch sent during the 2026-11-23
-    /// `device` area, where the push was sealed for a key this host did not hold.
     #[tokio::test]
     async fn an_undecryptable_datasync_push_is_skipped_after_the_key_exists() {
         let (transport, mut watch) = MemoryLink::pair();
@@ -2126,68 +1755,11 @@ mod tests {
         assert_eq!(channel.wire().datasync_request_copies(), Vec::<u32>::new());
     }
 
-    /// The same rule for the `01/10` phone-info hook under the main-device experiment: an
-    /// undecryptable request is skipped instead of failing the stage.
+    /// A config push is decoded and counted for the trace, but the host never answers it.
     #[tokio::test]
-    async fn an_undecryptable_phone_info_is_skipped_after_the_key_exists() {
-        let (transport, mut watch) = MemoryLink::pair();
-        let mut wire = Channel::new(
-            transport,
-            Duration::from_secs(1),
-            Intent::Fetch(huabridge_proto::policy::Area::Device),
-        );
-        wire.set_experiment(policy::Experiment::MAIN_DEVICE);
-        wire.set_ignores_unhandled_pushes(true);
-        let key = vec![0x42_u8; 32];
-        let mut channel = EncryptedChannel::new(
-            wire,
-            key.clone(),
-            0x01,
-            0x04,
-            0,
-            Arc::new(SeededRandom::from_u64(7)),
-            Duration::from_secs(1),
-        )
-        .expect("encrypted channel");
-
-        let responder = async move {
-            let _ = watch.read().await.expect("host request");
-            let foreign = {
-                let mut cipher =
-                    EnvelopeCipher::new(vec![0x24_u8; 32], 0x01, 0x04, 0).expect("foreign cipher");
-                cipher
-                    .seal(&[0x08, 0x00], &SeededRandom::from_u64(3))
-                    .expect("seal foreign request")
-            };
-            let mut bytes = Vec::new();
-            for frame in encode_frames(&Message::new(0x01, 0x10, foreign), 244).expect("encode") {
-                bytes.extend_from_slice(&frame);
-            }
-            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("session cipher");
-            let sealed = cipher
-                .seal(&[0x03, 0x01, 0xaa], &SeededRandom::from_u64(11))
-                .expect("seal reply");
-            for frame in encode_frames(&Message::new(0x01, 0x07, sealed), 244).expect("encode") {
-                bytes.extend_from_slice(&frame);
-            }
-            watch.write(&bytes).await.expect("batch");
-        };
-        let (response, ()) = tokio::join!(
-            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
-            responder
-        );
-        assert_eq!(
-            response.expect("the awaited reply").payload,
-            vec![0x03, 0x01, 0xaa]
-        );
-    }
-
-    #[tokio::test]
-    async fn without_the_datasync_experiment_the_config_request_is_not_answered() {
+    async fn a_datasync_config_request_is_traced_but_not_answered() {
         let (transport, mut watch) = MemoryLink::pair();
         let (mut channel, key) = encrypted_device_channel(transport);
-        // The reply mode alone grants nothing: the experiment row must be on too.
-        channel.wire_mut().set_datasync_reply(DataSyncReply::Ack);
 
         let responder = async move {
             let _request = watch.read().await.expect("host request");
@@ -2205,7 +1777,7 @@ mod tests {
                 tokio::time::timeout(Duration::from_millis(50), watch.read())
                     .await
                     .is_err(),
-                "with the experiment off the host must not answer 37/01"
+                "the host must not answer 37/01"
             );
         };
         let (response, ()) = tokio::join!(
@@ -2218,143 +1790,6 @@ mod tests {
         );
         // Decoding and counting still happen: the trace is read-only.
         assert_eq!(channel.wire().datasync_request_copies(), vec![1]);
-    }
-
-    #[tokio::test]
-    async fn feature_manager_mode_answers_only_its_own_request() {
-        let (transport, mut watch) = MemoryLink::pair();
-        let (mut channel, key) = encrypted_device_channel(transport);
-        channel
-            .wire_mut()
-            .set_experiment(policy::Experiment::DATASYNC_REPLY);
-        channel
-            .wire_mut()
-            .set_datasync_reply(DataSyncReply::FeatureManager);
-
-        let responder = async move {
-            let _request = watch.read().await.expect("host request");
-            let foreign = Message::new(
-                0x37,
-                0x01,
-                config_request(
-                    "hw.watch.health.osa",
-                    "hw.unitedevice.configManager",
-                    900_300_007,
-                    2,
-                    &[],
-                ),
-            );
-            let feature = Message::new(
-                0x37,
-                0x01,
-                config_request("featureManager", "example.host", 900_100_007, 2, &[]),
-            );
-            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
-            watch
-                .write(&sealed_batch(&key, &[foreign, feature, reply]))
-                .await
-                .expect("batch");
-
-            // Only the featureManager request is answered, with its feature payload.
-            let answer = watch.read().await.expect("feature answer");
-            let mut decoder = FrameDecoder::new();
-            let messages = decoder.push(&answer).expect("decode");
-            assert_eq!(
-                huabridge_proto::codec::device::parse_datasync_config(
-                    &EnvelopeCipher::new(key, 0x01, 0x04, 0)
-                        .expect("cipher")
-                        .open(&messages[0].payload)
-                        .expect("open")
-                )
-                .expect("answer is a config command"),
-                huabridge_proto::codec::device::DataSyncConfig {
-                    source: "hw.unitedevice.configManager".to_owned(),
-                    destination: "featureManager".to_owned(),
-                    code: None,
-                    items: vec![huabridge_proto::codec::device::DataSyncConfigItem {
-                        config_id: Some(900_100_007),
-                        action: Some(2),
-                        data_len: 2,
-                        unknown: None,
-                    }],
-                }
-            );
-            assert!(
-                tokio::time::timeout(Duration::from_millis(50), watch.read())
-                    .await
-                    .is_err(),
-                "no answer is sent for a package without a handler"
-            );
-        };
-        let (response, ()) = tokio::join!(
-            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
-            responder
-        );
-        assert_eq!(
-            response.expect("the awaited reply").payload,
-            vec![0x03, 0x01, 0xaa]
-        );
-        assert_eq!(channel.wire().datasync_request_copies(), vec![1, 1]);
-    }
-
-    #[tokio::test]
-    async fn without_the_main_device_experiment_phone_info_is_not_answered() {
-        use huabridge_proto::crypto::random::SeededRandom;
-
-        let (transport, mut watch) = MemoryLink::pair();
-        let mut wire = Channel::new(
-            transport,
-            Duration::from_secs(1),
-            Intent::Fetch(huabridge_proto::policy::Area::Device),
-        );
-        wire.set_ignores_unhandled_pushes(true);
-        let key = vec![0x42_u8; 32];
-        let mut channel = EncryptedChannel::new(
-            wire,
-            key.clone(),
-            0x01,
-            0x04,
-            0,
-            Arc::new(SeededRandom::from_u64(7)),
-            Duration::from_secs(1),
-        )
-        .expect("encrypted channel");
-
-        let responder = async move {
-            let _request = watch.read().await.expect("host request");
-            let mut cipher = EnvelopeCipher::new(key, 0x01, 0x04, 0).expect("cipher");
-            let phone_info =
-                Message::new(0x01, 0x10, Tlv::encode(&[TlvField::new(0x08, Vec::new())]));
-            let reply = Message::new(0x01, 0x07, vec![0x03, 0x01, 0xaa]);
-            let mut bytes = Vec::new();
-            for message in [phone_info, reply] {
-                let sealed = cipher
-                    .seal(&message.payload, &SeededRandom::from_u64(11))
-                    .expect("seal");
-                for frame in
-                    encode_frames(&Message::new(message.service, message.command, sealed), 244)
-                        .expect("encode")
-                {
-                    bytes.extend_from_slice(&frame);
-                }
-            }
-            watch.write(&bytes).await.expect("batch");
-            // Nothing else arrives from the host: the request only waited for its own reply.
-            assert!(
-                tokio::time::timeout(Duration::from_millis(50), watch.read())
-                    .await
-                    .is_err(),
-                "with the switch off the host must not answer 01/10"
-            );
-        };
-        let (response, ()) = tokio::join!(
-            channel.request(EncryptedRequest::new(0x01, 0x07, &[])),
-            responder
-        );
-        assert_eq!(
-            response.expect("the awaited reply").payload,
-            vec![0x03, 0x01, 0xaa]
-        );
     }
 
     #[test]

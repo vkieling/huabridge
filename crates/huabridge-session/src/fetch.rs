@@ -11,7 +11,7 @@
 //! starting a file [`FILE_START_MARGIN`] before it ends. Progress is measured by the state's
 //! `completed()` count; a connection that makes no progress is retried once before the area fails.
 //!
-//! Safety rules carried over from the Swift CLI:
+//! Safety rules:
 //!
 //! - `fetch` never binds: every session must be opened with [`SessionIntent::Fetch`], and
 //!   [`run_area`] rejects a session whose [`SessionIntent`] is not the read-only intent for that
@@ -1016,7 +1016,10 @@ impl ResumeState {
 /// A resumable failure reconnects while the area's resume state grows. A connection that makes no
 /// progress is retried once; a second stall fails the area with the text the Swift fetcher used. At
 /// most [`MAX_CONNECTIONS_PER_AREA`] connections are opened per area.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner carries the connection, window and progress state"
+)]
 async fn run_area<O: SessionOpener>(
     opener: &mut O,
     area: Area,
@@ -1169,7 +1172,10 @@ fn area_deadline(options: &FetchOptions, area: Area) -> Option<tokio::time::Inst
 }
 
 /// Opens a session, verifies it is read-only and runs the area reader.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner carries the connection, window and progress state"
+)]
 async fn attempt_area<O: SessionOpener>(
     opener: &mut O,
     area: Area,
@@ -1252,7 +1258,10 @@ async fn attempt_area<O: SessionOpener>(
 ///
 /// `raw_files` collects the files area's completed transfers even when the read fails later, so a
 /// later sub-read error never loses bytes the CLI could have stored.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runner carries the connection, window and progress state"
+)]
 async fn read_area(
     session: &mut AuthenticatedSession,
     area: Area,

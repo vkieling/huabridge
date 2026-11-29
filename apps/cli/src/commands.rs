@@ -1,6 +1,6 @@
 //! Command bodies.
 //!
-//! Every command keeps the Swift output: the same JSON key names (camelCase), the same human
+//! Every command keeps the documented output: the same JSON key names (camelCase), the same human
 //! summary lines, and the same safety prompts. `fetch` and `pair` open sessions through
 //! [`huabridge_session`]; `probe` sends its one `01/01` request through [`huabridge_session::channel`].
 //! No command writes a time, settings, sync, reset or account-switch command — the policy refuses
@@ -525,7 +525,7 @@ pub async fn fetch(
     let window = FetchWindow::new(since, until, max_records)
         .map_err(|error| CliError::usage(error.to_string()))?;
 
-    // The Swift CLI refuses a read without a verified credential (`WatchConnectionError`).
+    // A read is refused without a verified credential, before any link is opened.
     let lifecycle = CredentialLifecycle::new(backend.store());
     match lifecycle.verified_credential(resolved.account.id(), Some(backend.address())) {
         Ok(Some(_)) => {}
@@ -1267,8 +1267,7 @@ fn file_stem(name: &str) -> String {
 
 /// `credentials status`.
 ///
-/// The Swift-only `migrate` action (Keychain
-/// import) was removed with the Swift CLI; the file store is the only credential source now.
+/// The file store is the only credential source; there is no Keychain import action.
 ///
 /// # Errors
 ///
@@ -1495,7 +1494,7 @@ fn meta(
     meta
 }
 
-/// The device list in the Swift `json` shape.
+/// The device list in the documented JSON shape.
 fn device_values(devices: &[huabridge_transport::DeviceRef]) -> Vec<Value> {
     devices
         .iter()
@@ -1568,8 +1567,7 @@ fn parse_date(value: Option<&str>, now: DateTime<Utc>) -> Result<Option<DateTime
 
 /// Writes probe bytes to a new file, refusing to overwrite.
 ///
-/// The Swift CLI writes with `.withoutOverwriting`; this keeps the same guarantee with an atomic
-/// create-new open.
+/// The file is created new atomically, so an existing capture is never overwritten.
 fn write_capture(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     use std::io::Write as _;
     let mut file = std::fs::OpenOptions::new()

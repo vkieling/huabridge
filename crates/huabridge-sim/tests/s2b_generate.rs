@@ -5,7 +5,12 @@
 //! Only then is it applied to the bytes [`huabridge_sim::generate::files`] produces, which must match
 //! the dataset the rest of the simulator serves.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 #[path = "s2b_common/mod.rs"]
 mod common;

@@ -288,7 +288,10 @@ impl UploadTiming {
     }
 
     /// The privacy-safe summary: durations, counts and sizes, never a name, id or payload.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the value is a size or duration shown as a rate"
+    )]
     fn summary(&self) -> String {
         let phase = self
             .started
@@ -619,7 +622,10 @@ impl TransferProgress {
         if seconds <= 0.0 {
             return 0.0;
         }
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the value is a size or duration shown as a rate"
+        )]
         let sent = self.sent as f64;
         sent / 1024.0 / seconds
     }
@@ -745,7 +751,10 @@ impl UploadCutStatus {
         if seconds <= 0.0 {
             return 0.0;
         }
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "the value is a size or duration shown as a rate"
+        )]
         let sent = self.sent as f64;
         sent / 1024.0 / seconds
     }
@@ -1174,7 +1183,10 @@ pub async fn upload_music<S: UploadSessions>(
 }
 
 /// Announces and runs one connection until the watch finishes or ends it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the upload carries the file, metadata and progress state"
+)]
 async fn attempt_connection(
     session: &mut AuthenticatedSession,
     options: &UploadOptions,
@@ -1628,7 +1640,10 @@ fn metadata_name_matches(announced: &str, watch_name: &str, quirks: Quirks) -> b
 /// request was answered. Nothing here fails the upload: the watch has already acknowledged the
 /// completed file, so a link that ends, a malformed request or a flood only means the title and
 /// artist were not sent, which the outcome reports as `metadata_sent: false`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the upload carries the file, metadata and progress state"
+)]
 async fn await_metadata(
     session: &mut AuthenticatedSession,
     run: &UploadRun,

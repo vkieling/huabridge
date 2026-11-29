@@ -10,8 +10,13 @@
 //! None of these decoders is imported by the simulator itself; they are written from
 //! `docs/data/*.md` and the Swift sources, never from the simulator's encoders.
 
-#![allow(dead_code)]
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(dead_code, reason = "shared helpers are not used by every test binary")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 use std::collections::BTreeMap;
 

@@ -297,7 +297,10 @@ pub async fn download_track(
 /// # Errors
 ///
 /// The same failures as [`download_track`].
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the download takes the track, its metadata and the run context"
+)]
 pub async fn download_track_with_metadata(
     tools: &YoutubeTools,
     video_id: &str,
@@ -352,7 +355,10 @@ pub async fn probe_video(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the download takes the track, its metadata and the run context"
+)]
 async fn download_track_inner(
     tools: &YoutubeTools,
     video_id: &str,

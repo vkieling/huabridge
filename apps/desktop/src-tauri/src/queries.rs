@@ -78,7 +78,10 @@ fn weighted(points: &[huabridge_store::records::MetricPoint]) -> Option<f64> {
 }
 
 fn rounded(value: f64) -> i64 {
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the rounded value is a count or timestamp"
+    )]
     let rounded = value.round() as i64;
     rounded
 }

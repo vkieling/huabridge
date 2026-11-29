@@ -5,7 +5,12 @@
 //! the authentication path, then replays every authentication-owned host message through the
 //! sans-IO flow and compares it with the transcript byte for byte.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 mod auth_support;
 

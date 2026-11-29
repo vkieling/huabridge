@@ -608,8 +608,8 @@ impl LegacyFileKind {
 ///
 /// # Errors
 ///
-/// [`FileTransferError::UnsupportedLegacyFileType`] for file types the Swift CLI does not request
-/// through old sync (GPS has a separate workout-id request that the CLI never uses).
+/// [`FileTransferError::UnsupportedLegacyFileType`] for file types old sync does not carry (GPS
+/// has a separate workout-id request that this client never uses).
 pub fn legacy_init_request(
     file_type: FileType,
     since: u32,
