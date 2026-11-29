@@ -105,8 +105,8 @@ describe("workout date windows", () => {
       invalid: false,
     });
     expect(
-      resolveWorkoutRange(parseWorkoutListQuery("range=12w"), [], "2026-11-22"),
-    ).toMatchObject({ from: "2026-08-31", to: "2026-11-22" });
+      resolveWorkoutRange(parseWorkoutListQuery("range=week"), [], "2026-11-19"),
+    ).toMatchObject({ from: "2026-11-16", to: "2026-11-19", label: "This week" });
     expect(
       resolveWorkoutRange(parseWorkoutListQuery("range=12m"), [], "2026-11-22"),
     ).toMatchObject({ from: "2025-11-23", to: "2026-11-22" });

@@ -66,6 +66,11 @@ import {
 } from "../components/ui";
 import { WorkoutKindIcon } from "../components/WorkoutKindIcon";
 
+const WORKOUT_TABS = [
+  { value: "sessions", label: "Sessions" },
+  { value: "bests", label: "Personal bests" },
+] as const;
+
 /** The kind each filter stands for, so its small mark carries that sport's hue. */
 const FILTER_KIND: Partial<Record<WorkoutKindFilter, WorkoutKind>> = {
   running: "running",
@@ -79,6 +84,7 @@ export default function Workouts() {
   const { openSync, syncBusy, uploadBusy, scope } = useAppActions();
   const scopeKey = scope ? dataScopeKey(scope) : undefined;
   const [search, setSearch] = useSearchParams();
+  const tab = search.get("tab") === "bests" ? "bests" : "sessions";
   const query = useMemo(() => parseWorkoutListQuery(search), [search]);
   const [selection, setSelection] = useState<string[]>([]);
   const navigate = useNavigate();
@@ -113,8 +119,8 @@ export default function Workouts() {
     return sortedWorkouts(rows, query.sort);
   }, [inRange, query.kind, query.sort]);
   const weekly = useMemo(
-    () => weeklyTrainingSummaries(all, range, today),
-    [all, range, today],
+    () => tab === "sessions" ? weeklyTrainingSummaries(all, range, today, query.kind) : [],
+    [all, range, today, query.kind, tab],
   );
   const bests = useMemo(() => personalBests(all), [all]);
   const selectedWorkouts = selection
@@ -122,8 +128,8 @@ export default function Workouts() {
     .filter((workout): workout is WorkoutSummary => workout !== undefined);
   const selectedSport = selectedWorkouts[0] ? sportForKind(selectedWorkouts[0].kind) : null;
 
-  const totalTime = inRange.reduce((total, workout) => total + workout.durationSeconds, 0);
-  const totalDistance = inRange.reduce((total, workout) => total + workout.distanceMeters, 0);
+  const totalTime = filtered.reduce((total, workout) => total + workout.durationSeconds, 0);
+  const totalDistance = filtered.reduce((total, workout) => total + workout.distanceMeters, 0);
   const filterOptions = WORKOUT_FILTER_OPTIONS.map((option) => {
     const kind = FILTER_KIND[option.value];
     return {
@@ -195,35 +201,18 @@ export default function Workouts() {
     return first ? !sameWorkoutSport(first, workout) : true;
   }
 
-  const detailHref = (id: string) => workoutDetailHref(id, workoutListSearch(query));
-  const rangeMeta = `${range.label} · ${inRange.length} ${
-    inRange.length === 1 ? "session" : "sessions"
+  const detailHref = (id: string) => {
+    const params = new URLSearchParams(workoutListSearch(query));
+    if (tab === "bests") params.set("tab", tab);
+    return workoutDetailHref(id, params.toString());
+  };
+  const rangeMeta = `${range.label} · ${filtered.length} ${
+    filtered.length === 1 ? "session" : "sessions"
   }`;
   const hasCustomDates = query.from !== "" && query.to !== "";
 
-  return (
+  const sessions = tab === "sessions" ? (
     <>
-      <PageHeader
-        title="Workouts"
-        subtitle={
-          inRange.length > 0
-            ? `${rangeMeta} · ${
-                totalTime > 0 ? formatDuration(totalTime) : "—"
-              } · ${totalDistance > 0 ? formatDistance(totalDistance) : "—"}. ${
-                inRange.filter((workout) => workout.hasRoute).length
-              } have a route.`
-            : "No sessions in the selected date range."
-        }
-        actions={
-          <Segmented
-            label="Workout date range"
-            value={query.range}
-            options={WORKOUT_RANGE_OPTIONS}
-            onChange={setRange}
-          />
-        }
-      />
-
       {query.range === "custom" ? (
         <div className="section" style={{ marginTop: 0 }}>
           <CustomRangeFields
@@ -478,7 +467,7 @@ export default function Workouts() {
             </div>
           </>
         )}
-        {inRange.length > 0 ? (
+        {filtered.length > 0 ? (
           <div className="table-foot">
             <span>
               {formatDay(range.from)} – {formatDay(range.to)}
@@ -504,10 +493,87 @@ export default function Workouts() {
       <div className="section">
         <WeeklyTrainingPanel rows={weekly} />
       </div>
+    </>
+  ) : null;
 
-      <div className="section">
-        <PersonalBestsPanel bests={bests} detailHref={detailHref} />
+  function setTab(next: (typeof WORKOUT_TABS)[number]["value"]) {
+    const params = new URLSearchParams(search);
+    if (next === "sessions") params.delete("tab");
+    else params.set("tab", next);
+    replaceSearch(params);
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Workouts"
+        subtitle={
+          tab === "bests" ? "Records across all stored workouts."
+          : filtered.length > 0
+            ? `${rangeMeta} · ${
+                totalTime > 0 ? formatDuration(totalTime) : "—"
+              } · ${totalDistance > 0 ? formatDistance(totalDistance) : "—"}. ${
+                filtered.filter((workout) => workout.hasRoute).length
+              } have a route.`
+            : `${range.label} · No matching sessions.`
+        }
+        actions={tab === "sessions" ? (
+          <Segmented
+            label="Workout date range"
+            value={query.range}
+            options={WORKOUT_RANGE_OPTIONS}
+            onChange={setRange}
+          />
+        ) : undefined}
+      />
+      <div className="tabs" role="tablist" aria-label="Workouts view">
+        {WORKOUT_TABS.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            className="tab"
+            id={`workouts-tab-${value}`}
+            aria-controls={`workouts-panel-${value}`}
+            aria-selected={tab === value}
+            tabIndex={tab === value ? 0 : -1}
+            onClick={() => setTab(value)}
+            onKeyDown={(event) => {
+              const next = event.key === "Home" ? "sessions"
+                : event.key === "End" ? "bests"
+                : event.key === "ArrowLeft" || event.key === "ArrowRight"
+                  ? (value === "sessions" ? "bests" : "sessions")
+                  : null;
+              if (next === null) return;
+              event.preventDefault();
+              setTab(next);
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                `#workouts-tab-${next}`,
+              )?.focus();
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
+      {WORKOUT_TABS.map(({ value }) => (
+        <div
+          key={value}
+          role="tabpanel"
+          className="workout-tab-panel"
+          id={`workouts-panel-${value}`}
+          aria-labelledby={`workouts-tab-${value}`}
+          hidden={tab !== value}
+          tabIndex={0}
+        >
+          {value === "sessions" ? sessions : tab === "bests" ? (
+            workouts.isPending ? <LoadingRows rows={3} label="Loading personal bests" /> :
+              workouts.isError ? (
+                <ErrorBlock message={errorMessage(workouts.error)} onRetry={() => void workouts.refetch()} />
+              ) : <PersonalBestsPanel bests={bests} detailHref={detailHref} />
+          ) : null}
+        </div>
+      ))}
     </>
   );
 }
@@ -698,6 +764,7 @@ function PersonalBestsPanel({
       <div className="list">
         <PersonalBestRow
           label="Longest run"
+          fallbackKind="running"
           workout={bests.longestRun}
           detailHref={detailHref}
           value={(workout) => formatDistance(workout.distanceMeters)}
@@ -712,6 +779,7 @@ function PersonalBestsPanel({
         />
         <PersonalBestRow
           label="Longest ride"
+          fallbackKind="cycling"
           workout={bests.longestRide}
           detailHref={detailHref}
           value={(workout) => formatDistance(workout.distanceMeters)}
@@ -726,6 +794,7 @@ function PersonalBestsPanel({
         />
         <PersonalBestRow
           label="Biggest climb"
+          fallbackKind="hiking"
           workout={bests.biggestClimb}
           detailHref={detailHref}
           value={(workout) => formatElevationGain(workout.elevationGainMeters)}
@@ -746,6 +815,7 @@ function PersonalBestsPanel({
 
 function PersonalBestRow({
   label,
+  fallbackKind,
   workout,
   detailHref,
   value,
@@ -753,17 +823,25 @@ function PersonalBestRow({
   empty,
 }: {
   label: string;
+  fallbackKind: WorkoutKind;
   workout: WorkoutSummary | null;
   detailHref: (id: string) => string;
   value: (workout: WorkoutSummary) => string;
   sub: (workout: WorkoutSummary) => string;
   empty: string;
 }) {
+  const kind = workout?.kind ?? fallbackKind;
+  const title = (
+    <span className="list-title workout-kind">
+      <WorkoutKindIcon kind={kind} color={sportColor(kind)} />
+      {label}
+    </span>
+  );
   if (!workout) {
     return (
       <div className="list-row">
         <span className="grow">
-          <span className="list-title">{label}</span>
+          {title}
           <div className="list-sub">{empty}</div>
         </span>
         <span className="num muted">—</span>
@@ -773,7 +851,7 @@ function PersonalBestRow({
   return (
     <Link className="list-row link-row" to={detailHref(workout.id)}>
       <span className="grow">
-        <span className="list-title">{label}</span>
+        {title}
         <div className="list-sub">{sub(workout)}</div>
       </span>
       <span className="num">{value(workout)}</span>

@@ -335,6 +335,19 @@ describe("Workouts weekly summaries", () => {
     expect(markup).toContain("+120 m");
     expect(markup).toContain("prior +200 m");
     expect(markup).toContain("20.00 km");
+    expect(markup).not.toContain("Longest run");
+
+    const running = render(
+      [status("workouts", "ok")],
+      [
+        workout("run", "running", "2026-11-20T08:00:00+01:00"),
+        workout("ride", "cycling", "2026-11-21T10:00:00+01:00", { distanceMeters: 20_000 }),
+      ],
+      false,
+      "/workouts?range=week&kind=running",
+    );
+    expect(running).toContain("Weekly by sport");
+    expect(running).not.toContain("20.00 km");
   });
 
   it("does not print a prior zero when the prior window predates stored history", () => {
@@ -373,12 +386,16 @@ describe("Workouts personal bests", () => {
           elevationGainMeters: 480,
         }),
       ],
+      false,
+      "/workouts?tab=bests",
     );
 
     expect(markup).toContain("Personal bests");
     expect(markup).toContain("Longest run");
     expect(markup).toContain("Longest ride");
     expect(markup).toContain("Biggest climb");
+    expect(markup).not.toContain("Weekly by sport");
+    expect(markup).toContain("/workouts/long-run?tab=bests");
     expect(markup).toContain("12.00 km");
     expect(markup).toContain("42.00 km");
     expect(markup).toContain("1 h 10 m");

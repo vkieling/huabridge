@@ -21,7 +21,7 @@ import { sportColor, sportForKind, type SportKey } from "./palette";
 
 export type WorkoutKindFilter = "all" | "running" | "walking" | "cycling" | "strength" | "other";
 export type WorkoutSort = "newest" | "longest" | "distance" | "vo2";
-export type WorkoutRangePreset = "30d" | "12w" | "12m" | "all" | "custom";
+export type WorkoutRangePreset = "week" | "30d" | "12m" | "all" | "custom";
 
 export const DEFAULT_WORKOUT_RANGE: WorkoutRangePreset = "30d";
 export const DEFAULT_WORKOUT_KIND: WorkoutKindFilter = "all";
@@ -44,8 +44,8 @@ export const WORKOUT_SORT_OPTIONS: { value: WorkoutSort; label: string }[] = [
 ];
 
 export const WORKOUT_RANGE_OPTIONS: { value: WorkoutRangePreset; label: string }[] = [
+  { value: "week", label: "This week" },
   { value: "30d", label: "30 days" },
-  { value: "12w", label: "12 weeks" },
   { value: "12m", label: "12 months" },
   { value: "all", label: "All stored" },
   { value: "custom", label: "Custom" },
@@ -151,7 +151,7 @@ export function isIsoDate(value: string): boolean {
 function isRangePreset(value: string | null): value is WorkoutRangePreset {
   return (
     value === "30d" ||
-    value === "12w" ||
+    value === "week" ||
     value === "12m" ||
     value === "all" ||
     value === "custom"
@@ -240,8 +240,8 @@ export function resolveWorkoutRange(
       invalid: false,
     };
   }
-  if (query.range === "12w") {
-    return { ...lastDays(today, 84), preset: "12w", label: "Last 12 weeks", invalid: false };
+  if (query.range === "week") {
+    return { from: weekStartOf(today), to: today, preset: "week", label: "This week", invalid: false };
   }
   if (query.range === "12m") {
     return { ...lastDays(today, 365), preset: "12m", label: "Last 12 months", invalid: false };
@@ -357,16 +357,17 @@ interface WorkoutIndex {
 }
 
 /** Bucket every workout by its local start date once, so each week reads only its own days. */
-function buildWorkoutIndex(workouts: WorkoutSummary[]): WorkoutIndex {
+function buildWorkoutIndex(workouts: WorkoutSummary[], kind: WorkoutKindFilter): WorkoutIndex {
   const byDate = new Map<IsoDate, WorkoutSummary[]>();
   let oldestStart: IsoDate | null = null;
   for (const workout of workouts) {
     const date = isoDateOf(workout.start);
     if (!isIsoDate(date)) continue;
+    if (oldestStart === null || date < oldestStart) oldestStart = date;
+    if (!matchesWorkoutKind(workout, kind)) continue;
     const rows = byDate.get(date);
     if (rows) rows.push(workout);
     else byDate.set(date, [workout]);
-    if (oldestStart === null || date < oldestStart) oldestStart = date;
   }
   return { byDate, oldestStart };
 }
@@ -410,7 +411,7 @@ export function summarizeSportPeriod(
   from: IsoDate,
   to: IsoDate,
 ): Map<SportKey, SportPeriodSummary> {
-  return summarizeIndexed(buildWorkoutIndex(workouts), from, to);
+  return summarizeIndexed(buildWorkoutIndex(workouts, "all"), from, to);
 }
 
 /**
@@ -425,9 +426,10 @@ export function weeklyTrainingSummaries(
   workouts: WorkoutSummary[],
   range: Pick<ResolvedWorkoutRange, "from" | "to">,
   today: IsoDate,
+  kind: WorkoutKindFilter = "all",
 ): WeeklyTrainingRow[] {
   if (range.from > range.to || range.from > today) return [];
-  const index = buildWorkoutIndex(workouts);
+  const index = buildWorkoutIndex(workouts, kind);
   const rows: WeeklyTrainingRow[] = [];
   let weekStart = weekStartOf(range.from);
   while (weekStart <= range.to && weekStart <= today) {

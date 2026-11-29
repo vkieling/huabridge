@@ -1697,7 +1697,8 @@ a.kpi:hover {
 }
 
 /* One gap below the tab bar for every panel, whether or not the status line is above it. */
-.music-tab-panel {
+.music-tab-panel,
+.workout-tab-panel {
   padding-top: var(--space-section);
 }
 
