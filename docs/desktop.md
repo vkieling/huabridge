@@ -472,3 +472,43 @@ commands, deadlines, pauses and cancellation are unchanged (`sync_timing_does_no
 The ignored simulator benchmarks (`sync_timing_benchmark`,
 `sync_timing_desktop_benchmark` in `crates/huabridge-session/tests/session2_fetch.rs`) check
 accounting offline and prove no Bluetooth throughput.
+
+## Data source status
+
+`source_status` (migration 8) answers a different question from `source_coverage`. Coverage says
+which window the next sync may skip; status says what the last attempt of one source produced and
+when that source last succeeded. It is written only after the area reached the store, so a rejected
+write, an interrupted transfer or an unreadable file cannot claim a recent successful read.
+
+| Source | Key | Where it comes from |
+|---|---|---|
+| Basic sleep | `sleep-basic` | the `sleep` area, `07/0C` → `07/0D` |
+| Detailed sleep | `files-sleep` | the `files` area, the TruSleep dictionary or the legacy `sleep_state.bin` fallback |
+| Stress | `stress` | the `files` area, `rrisqi_data.bin` or the old RRI files |
+
+A missing row is `notSynced`. The other states are deliberately distinct:
+
+| State | Meaning |
+|---|---|
+| `ok` | records were parsed and stored |
+| `empty` | the watch answered successfully and had no records for the window |
+| `unsupported` | the watch does not advertise the service, command, expanded bit or file |
+| `unrecognized` | the file or document format is not one this app decodes |
+| `failed` | the transfer, parse or read was interrupted, or the report was truncated |
+| `notSynced` | the source was not attempted in the latest run (a dead link, a cancelled run or an excluded area) |
+
+`empty` never becomes `0`, `0 min` or "no activity". It says the watch answered for that window and
+had no records in it. A failed or unreadable read keeps the previous `lastSuccessAt` and its origin,
+so the screens can show "last read failed; the last successful read was …" without pretending the
+new attempt stored anything.
+
+Basic sleep uses only codes `0x06` and `0x07`; a successful read of the Fit 4's daytime codes is
+`empty`, not a zero-hour night. Detailed sleep is `ok` or `empty` only from a parsed sleep document;
+a legacy fallback is named by its origin. Stress is `unrecognized` for the Fit 4's version 3584
+because no decoder is documented for that layout; the raw file stays in the store and the source is
+not coverage.
+
+Sleep shows the basic and detailed states beside the night list and uses them for its empty state.
+Trends shows the stress state above or instead of the stress chart. Diagnostics lists all three
+sources with their last successful read, origin and requested window. The states are display and
+diagnostic evidence only: `incremental_plan` and **Full resync** keep their coverage-only behaviour.

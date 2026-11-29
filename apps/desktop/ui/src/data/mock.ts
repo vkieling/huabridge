@@ -65,6 +65,7 @@ import type {
   RangeKey,
   SleepNight,
   SleepStageRun,
+  SourceStatus,
   SpotifyDownloadRequest,
   SpotifyDownloadResult,
   SpotifyResolveResult,
@@ -2778,6 +2779,37 @@ export const mockSource: DataSource = {
         lastOkAt: null,
       };
     });
+  },
+
+  async sourceStatus(): Promise<SourceStatus[]> {
+    await latency();
+    failIfAsked("The source status");
+    const latest = SYNC_LOG[0];
+    const empty = emptyIfAsked();
+    const row = (
+      source: string,
+      label: string,
+      state: SourceStatus["state"],
+      origin: string | null,
+    ): SourceStatus => ({
+      source,
+      label,
+      state: empty ? "notSynced" : state,
+      detail: null,
+      origin: empty ? null : origin,
+      windowSince: empty ? null : "2026-10-23T16:32:04+01:00",
+      windowUntil: empty ? null : latest.finishedAt,
+      attemptedAt: empty ? null : latest.finishedAt,
+      lastSuccessAt: empty ? null : latest.finishedAt,
+      lastSuccessOrigin: empty ? null : origin,
+      lastSuccessWindowSince: empty ? null : "2026-10-23T16:32:04+01:00",
+      lastSuccessWindowUntil: empty ? null : latest.finishedAt,
+    });
+    return [
+      row("sleep-basic", "Basic sleep", "ok", "07/0D"),
+      row("files-sleep", "Detailed sleep", "ok", "TruSleep dictionary"),
+      row("stress", "Stress", "ok", "rrisqi_data.bin"),
+    ];
   },
 
   async daySummary(date) {

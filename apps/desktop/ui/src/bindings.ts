@@ -142,6 +142,14 @@ export const commands = {
 	 */
 	syncStatus: (options?: InvokeOptions) => __TAURI_INVOKE<AreaSyncStatus[]>("sync_status", undefined, options),
 	/**
+	 *  The durable read status of the basic-sleep, detailed-sleep and stress sources.
+	 *
+	 *  # Errors
+	 *
+	 *  [`CommandError::Store`] when the store cannot be opened.
+	 */
+	sourceStatus: (options?: InvokeOptions) => __TAURI_INVOKE<SourceStatus[]>("source_status", undefined, options),
+	/**
 	 *  One day's headline numbers.
 	 *
 	 *  # Errors
@@ -1951,6 +1959,60 @@ export type SleepStageRun = {
 	code: number,
 	/**  `Light`, `Deep` or `Stage <code>`. */
 	label: string,
+};
+
+/**
+ *  What the latest read of one data source produced.
+ *
+ *  `Empty` is a successful answer with no records for the window; it is not a zero value and does
+ *  not say the watch recorded no activity outside that window.
+ */
+export type SourceState =
+/**  Records were parsed and stored. */
+"ok" |
+/**  The watch answered successfully and had no records in the window. */
+"empty" |
+/**  The watch does not advertise this source. */
+"unsupported" |
+/**  The file or document format is not one this app decodes. */
+"unrecognized" |
+/**  The transfer or parse failed, or the read was interrupted. */
+"failed" |
+/**  The source was not attempted in the latest run. */
+"notSynced";
+
+/**
+ *  One durable data-source status for the Sleep, stress and Diagnostics screens.
+ *
+ *  The source key matches the coverage key (`sleep-basic`, `files-sleep`, `stress`). The latest
+ *  attempt and the last successful read are separate fields, so a dead link or failed transfer does
+ *  not erase the earlier proof.
+ */
+export type SourceStatus = {
+	/**  Stable source key (`sleep-basic`, `files-sleep`, `stress`). */
+	source: string,
+	/**  Display label. */
+	label: string,
+	/**  Outcome of the latest attempt. */
+	state: SourceState,
+	/**  Redacted reason or explanation for the latest attempt. */
+	detail: string | null,
+	/**  Payload origin of the latest attempt (`07/0D`, `TruSleep dictionary`, …). */
+	origin: string | null,
+	/**  Start of the window the latest attempt requested, ISO 8601. */
+	windowSince: string | null,
+	/**  End of that window, ISO 8601. */
+	windowUntil: string | null,
+	/**  When the latest attempt finished, ISO 8601. */
+	attemptedAt: string | null,
+	/**  When a read last proved the source, ISO 8601. */
+	lastSuccessAt: string | null,
+	/**  Origin of that successful read. */
+	lastSuccessOrigin: string | null,
+	/**  Start of the successful read's window, ISO 8601. */
+	lastSuccessWindowSince: string | null,
+	/**  End of the successful read's window, ISO 8601. */
+	lastSuccessWindowUntil: string | null,
 };
 
 /**  A min/avg blood-oxygen range. */

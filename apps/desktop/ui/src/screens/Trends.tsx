@@ -23,11 +23,13 @@ import {
   isoDateOf,
 } from "../data/format";
 import { aggregateMetric, METRIC_CONFIG, type DayMetric } from "../data/derive";
-import type { MetricId, MetricSeries, RangeKey } from "../data/types";
+import type { MetricId, MetricSeries, RangeKey, SourceStatus } from "../data/types";
 import { dataScopeKey } from "../lib/data-scope";
 import { metricArea } from "../lib/palette";
 import { keys } from "../lib/keys";
+import { findSourceStatus } from "../lib/source-status";
 import { areaStyle } from "../components/areas";
+import { SourceStatusChip } from "../components/SourceStatus";
 import { BarChart, type BarDatum } from "../components/charts/BarChart";
 import { LineChart, type LineDatum } from "../components/charts/LineChart";
 import { SleepWindowChart } from "../components/charts/SleepWindowChart";
@@ -138,7 +140,8 @@ export default function Trends() {
 
   // `dataSource.now` is the Tauri source's `localNow` (the clock `metricSeries` already used) and
   // the mock's fixed today, so the window and the demo rows agree.
-  const today = isoDateOf(dataSource.now());
+  const now = dataSource.now();
+  const today = isoDateOf(now);
   // The rail always needs the 30-day rows; the chart reuses them for week and month. A year view
   // adds the one wider read it needs, so a direct year visit is two store reads rather than nine.
   const month = useQuery(trendDailyQuery(rangeFrom(today, "month"), today, dataSource, scopeKey));
@@ -166,6 +169,14 @@ export default function Trends() {
     queryKey: keys.consistency(14),
     queryFn: () => dataSource.sleepConsistency(14),
   });
+
+  // Only the stress chart uses the durable source status; every other measure reads its own data.
+  const sources = useQuery({
+    queryKey: keys.sourceStatus,
+    queryFn: () => dataSource.sourceStatus(),
+    enabled: metric === "stress",
+  });
+  const stressStatus = metric === "stress" ? findSourceStatus(sources.data, "stress") : undefined;
 
   const config = METRIC_CONFIG[metric];
   const rangeLabel = RANGE_LABEL[range];
@@ -238,7 +249,7 @@ export default function Trends() {
               <div className="skeleton" style={{ height: 240 }} />
             </div>
           ) : series ? (
-            <SeriesBlock series={series} />
+            <SeriesBlock series={series} sourceStatus={stressStatus} now={now} />
           ) : chartDays.isError ? (
             <ErrorBlock message={errorMessage(chartDays.error)} onRetry={() => void chartDays.refetch()} />
           ) : null}
@@ -305,14 +316,67 @@ export default function Trends() {
   );
 }
 
-function SeriesBlock({ series }: { series: MetricSeries }) {
+function StressEmptyState({ status }: { status?: SourceStatus }) {
+  switch (status?.state) {
+    case "unrecognized":
+      return (
+        <EmptyState title="Not available from this watch">
+          This watch reports a stress file version the app does not parse, so no stress score is
+          shown.
+        </EmptyState>
+      );
+    case "unsupported":
+      return (
+        <EmptyState title="Stress is not supported">
+          This watch does not advertise its automatic stress file. No stress score is shown.
+        </EmptyState>
+      );
+    case "empty":
+      return (
+        <EmptyState title="No stress in this window">
+          The watch answered and reported no stress intervals for this window. That is not a zero
+          stress score.
+        </EmptyState>
+      );
+    case "failed":
+      return (
+        <EmptyState title="The stress read failed">
+          The last stress file read did not finish. Diagnostics names its last successful read.
+        </EmptyState>
+      );
+    case "notSynced":
+      return (
+        <EmptyState title="Stress has not been read yet">
+          Sync the watch to read its stress file.
+        </EmptyState>
+      );
+    case "ok":
+    case undefined:
+      return (
+        <EmptyState title="No readings in this range">
+          Nothing has come back for stress in this window. Sync the watch, then look again.
+        </EmptyState>
+      );
+  }
+}
+
+function SeriesBlock({
+  series,
+  sourceStatus,
+  now,
+}: {
+  series: MetricSeries;
+  sourceStatus?: SourceStatus;
+  now: string;
+}) {
   const present = series.points.filter((point) => point.value !== null);
   if (present.length === 0) {
     if (series.metric === "stress") {
       return (
-        <EmptyState title="Not available from this watch">
-          This watch reports a stress file version the app does not parse, so no stress score is shown.
-        </EmptyState>
+        <div className="stack-sm">
+          <SourceStatusChip status={sourceStatus} now={now} />
+          <StressEmptyState status={sourceStatus} />
+        </div>
       );
     }
     return (
@@ -334,6 +398,7 @@ function SeriesBlock({ series }: { series: MetricSeries }) {
 
   return (
     <div className="stack-sm">
+      {series.metric === "stress" ? <SourceStatusChip status={sourceStatus} now={now} /> : null}
       <div className="stat-row">
         <Stat
           label={isBar ? "Daily average" : "Average"}

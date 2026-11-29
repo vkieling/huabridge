@@ -8,7 +8,7 @@
 
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
@@ -227,6 +227,70 @@ describe("Trends daily reads", () => {
     );
   });
 
+  it("names the stress source state instead of assuming an unparsed file", async () => {
+    const client = newClient();
+    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    const rows = Array.from({ length: 30 }, (_, index) =>
+      dailyRow(addDays(MOCK_TODAY, index - 29), 1_000),
+    ).map((row) => ({ ...row, stressAvg: null }));
+    client.setQueryData(monthKey, rows);
+    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
+    client.setQueryData(keys.sourceStatus, [
+      {
+        source: "stress",
+        label: "Stress",
+        state: "unrecognized",
+        detail: "only version 3 is parsed",
+        origin: null,
+        windowSince: "2026-10-23T16:32:04+01:00",
+        windowUntil: "2026-11-22T16:32:04+01:00",
+        attemptedAt: "2026-11-22T16:32:04+01:00",
+        lastSuccessAt: null,
+        lastSuccessOrigin: null,
+        lastSuccessWindowSince: null,
+        lastSuccessWindowUntil: null,
+      },
+    ]);
+
+    const markup = render(client, "month", "stress");
+
+    expect(markup).toContain("Not available from this watch");
+    expect(markup).toContain("Format not recognized");
+    expect(markup).toContain("does not parse");
+  });
+
+  it("calls a successful empty stress window empty, not a zero score", async () => {
+    const client = newClient();
+    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    const rows = Array.from({ length: 30 }, (_, index) =>
+      dailyRow(addDays(MOCK_TODAY, index - 29), 1_000),
+    ).map((row) => ({ ...row, stressAvg: null }));
+    client.setQueryData(monthKey, rows);
+    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
+    client.setQueryData(keys.sourceStatus, [
+      {
+        source: "stress",
+        label: "Stress",
+        state: "empty",
+        detail: "No stress intervals in this window.",
+        origin: "rrisqi_data.bin",
+        windowSince: "2026-11-20T16:32:04+01:00",
+        windowUntil: "2026-11-22T16:32:04+01:00",
+        attemptedAt: "2026-11-22T16:32:04+01:00",
+        lastSuccessAt: "2026-11-22T16:32:04+01:00",
+        lastSuccessOrigin: "rrisqi_data.bin",
+        lastSuccessWindowSince: "2026-11-20T16:32:04+01:00",
+        lastSuccessWindowUntil: "2026-11-22T16:32:04+01:00",
+      },
+    ]);
+
+    const markup = render(client, "month", "stress");
+
+    expect(markup).toContain("No stress in this window");
+    expect(markup).toContain("That is not a zero stress score");
+    expect(markup).toContain(">No data</span>");
+  });
+
   it("keeps a failed month read to the month panels and still draws a year chart", async () => {
     const client = newClient();
     const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
@@ -246,11 +310,18 @@ describe("Trends daily reads", () => {
   });
 });
 
-function render(client: QueryClient, range: "week" | "month" | "year" = "month"): string {
+function render(
+  client: QueryClient,
+  range: "week" | "month" | "year" = "month",
+  metric?: string,
+): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[`/trends?range=${range}`]}>
-        <Trends />
+      <MemoryRouter initialEntries={[metric ? `/trends/${metric}?range=${range}` : `/trends?range=${range}`]}>
+        <Routes>
+          <Route path="/trends" element={<Trends />} />
+          <Route path="/trends/:metric" element={<Trends />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
