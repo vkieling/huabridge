@@ -392,19 +392,19 @@ comparison never starts a sync. `lib/workouts.ts` owns the arithmetic and `Worko
 - **Navigation.** `kind`, `sort`, `range`, `at`, `from` and `to` stay in the query string and every
   detail link carries them. `WorkoutDetail`'s back links use the incoming query, so returning
   restores the list, including the stepped period, rather than resetting it.
-- **Sport summary.** `sportTrainingSummaries` renders above the sessions table, scoped to the
-  selected window and the kind filter. Buckets follow the preset: a week is one row per sport, a
-  month groups by clipped Monday-start weeks, a year groups by month and All stored groups by year.
-  A custom range up to twelve weeks groups by week and anything wider by month. Each row carries
-  sessions, recorded time, distance and elevation gain, plus the same span one bucket earlier
-  (clamped for short months). Recorded time is the watch summary's workout duration, not moving
-  time, so pauses may be included. A bucket clipped by the range or by today is labelled partial; a
-  prior-only sport shows a real zero so a drop is visible when the prior window reaches stored
-  history. If the prior window starts before the oldest stored session and that sport has no session
-  there, its empty figures are unknown (`prior —`), not a measured zero. A missing measure stays a
-  dash. Distances and durations are summed only when the watch recorded a positive value. The
-  workouts are bucketed by local start date once per render so All stored does not rescan the whole
-  list for every bucket.
+- **Overview.** `sportPeriodOverview` renders an Overview panel above the sessions table: one row
+  per sport over the whole selected period, scoped to the kind filter, with sessions, recorded
+  time, distance and elevation gain. Only sports with a session in the period or its prior window
+  are listed, so a sport that dropped to zero stays visible, and the panel has an empty state when
+  neither window holds a session. When more than one sport is listed, a total row sums them. Each
+  row carries the same figures for the previous equal period: one week, month or year earlier for a
+  preset (the same span, so a month clipped at today compares with the matching days of the
+  previous month), and the equally long span immediately before a custom range. All stored history
+  has no prior period. Recorded time is the watch summary's workout duration, not moving time, so
+  pauses may be included. A missing measure stays a dash; distances and durations are summed only
+  when the watch recorded a positive value, while a recorded zero elevation gain stays `0 m`. If
+  the prior window starts before the oldest stored session and that sport has no session there, its
+  empty figures are unknown (`prior —`), not a measured zero.
 - **Personal bests.** `personalBests` reads stored summaries only: longest recorded run and ride
   distance, and the biggest recorded outdoor climb. Indoor runs and rides count when the watch
   recorded a positive distance. Equal distances use the newer session, then the smaller id, as a
@@ -415,17 +415,17 @@ comparison never starts a sync. `lib/workouts.ts` owns the arithmetic and `Worko
   speed, average/max heart rate, elevation gain and splits. Summary measures stay visible when the
   split series is absent; only the split row says it was not recorded. A missing value is a dash.
 - **Elevation in the list.** The desktop `WorkoutSummary` DTO exposes `elevationGainMeters` from
-  `17/08` tag `0b`, because the sport summary and personal bests need it without opening every
+  `17/08` tag `0b`, because the sport overview and personal bests need it without opening every
   session's detail. The bindings are regenerated from the DTO.
 
 Tests: `lib/workouts.test.ts` (calendar periods and their month/year/leap edges, future cap, legacy
-range aliases, `at` round trips, bucket choice per preset, Monday weeks, known/unknown prior
-periods, missing measures, distance personal bests and their tie break, same-sport comparison with
-and without splits), `screens/Workouts.test.tsx` (default week, stepped period links, empty states,
-the summary above the table, bucket labels, sport filtering, recorded-time wording, personal bests
-without range controls, link preservation), `screens/Workouts.compare.test.tsx` (interactive
-same-sport selection and the detail table) and `screens/WorkoutDetail.test.tsx` (the back link keeps
-the list query).
+range aliases, `at` round trips, Monday weeks, per-sport totals over the selected period and the
+prior one, prior-only and unknown prior periods, missing measures, distance personal bests and their
+tie break, same-sport comparison with and without splits), `screens/Workouts.test.tsx` (default
+week, stepped period links, empty states, the overview above the table, one row per sport, the total
+row, sport filtering, recorded-time wording, personal bests without range controls, link
+preservation), `screens/Workouts.compare.test.tsx` (interactive same-sport selection and the detail
+table) and `screens/WorkoutDetail.test.tsx` (the back link keeps the list query).
 
 ## Incremental sync
 

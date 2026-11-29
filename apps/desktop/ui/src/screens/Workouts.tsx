@@ -1,6 +1,6 @@
 /**
- * Workouts: the local session history with date presets, a kind filter, a sort, weekly training
- * totals by sport, summary-based personal bests and a same-sport comparison.
+ * Workouts: the local session history with date presets, a kind filter, a sort, a per-sport
+ * overview of the selected period, summary-based personal bests and a same-sport comparison.
  *
  * The filter, sort and range live in the URL, so opening a session and coming back restores the
  * same view, and "All stored" reaches sessions older than the default window. Nothing here opens a
@@ -47,14 +47,14 @@ import {
   sortedWorkouts,
   sportKeyColor,
   sportLabel,
-  sportTrainingSummaries,
+  sportPeriodOverview,
   workoutDetailHref,
   workoutListSearch,
-  type SummaryBucket,
+  type SportOverview,
+  type SportOverviewTotals,
   type WorkoutKindFilter,
   type WorkoutRangePreset,
   type WorkoutSort,
-  type SportTrainingRow,
 } from "../lib/workouts";
 import { IconArrowLeft, IconArrowRight } from "../components/icons";
 import {
@@ -120,11 +120,11 @@ export default function Workouts() {
     const rows = inRange.filter((workout) => matchesWorkoutKind(workout, query.kind));
     return sortedWorkouts(rows, query.sort);
   }, [inRange, query.kind, query.sort]);
-  const training = useMemo(
+  const overview = useMemo(
     () =>
       tab === "sessions" && all.length > 0
-        ? sportTrainingSummaries(all, range, today, query.kind)
-        : [],
+        ? sportPeriodOverview(all, range, today, query.kind)
+        : null,
     [all, range, today, query.kind, tab],
   );
   const bests = useMemo(() => personalBests(all), [all]);
@@ -272,9 +272,11 @@ export default function Workouts() {
         </div>
       </div>
 
-      <div className="section">
-        <SportTrainingPanel rows={training} bucket={range.bucket} />
-      </div>
+      {overview ? (
+        <div className="section">
+          <SportOverviewPanel overview={overview} label={range.label} preset={range.preset} />
+        </div>
+      ) : null}
 
       <Panel
         className="section"
@@ -696,30 +698,29 @@ function CustomRangeFields({
   );
 }
 
-/** The summary above the sessions table, grouped by the selected range's calendar bucket. */
-function SportTrainingPanel({ rows, bucket }: { rows: SportTrainingRow[]; bucket: SummaryBucket }) {
-  const unit = bucket === "week" ? "week" : bucket === "month" ? "month" : "year";
-  const unitLabel = unit === "week" ? "Week" : unit === "month" ? "Month" : "Year";
-  const unitPlural = unit === "week" ? "weeks" : unit === "month" ? "months" : "years";
-  const note =
-    bucket === "week"
-      ? "Monday–Sunday weeks, clipped to the selected range. Each prior figure covers the same days one week earlier; a clipped week is marked partial."
-      : bucket === "month"
-        ? "Calendar months. Each prior figure covers the same days one month earlier; a clipped month is marked partial."
-        : "Calendar years. Each prior figure covers the same days one year earlier; a clipped year is marked partial.";
+/** The one-row-per-sport overview above the sessions table, scoped to the selected period. */
+function SportOverviewPanel({
+  overview,
+  label,
+  preset,
+}: {
+  overview: SportOverview;
+  label: string;
+  preset: WorkoutRangePreset;
+}) {
+  const priorNote = priorNoteOf(overview, preset);
   return (
-    <Panel title="By sport" note={note}>
-      {rows.length === 0 ? (
-        <EmptyState title="No training in this range">
-          The selected dates have no stored session and no comparable session one {unit} earlier.
+    <Panel title="Overview" note={`${label} · one row per sport.`}>
+      {overview.rows.length === 0 ? (
+        <EmptyState title="No sessions in this range">
+          The selected dates and the prior period hold no stored session for this filter.
         </EmptyState>
       ) : (
-        <div className="table-wrap training-table" style={{ maxHeight: 420, overflowY: "auto" }}>
+        <div className="table-wrap overview-table">
           <table className="table">
-            <caption className="sr-only">Training totals by sport</caption>
+            <caption className="sr-only">Training totals by sport for the selected period</caption>
             <thead>
               <tr>
-                <th scope="col" className="col-week">{unitLabel}</th>
                 <th scope="col">Sport</th>
                 <th scope="col" className="num">Sessions</th>
                 <th scope="col" className="num">Recorded time</th>
@@ -728,15 +729,8 @@ function SportTrainingPanel({ rows, bucket }: { rows: SportTrainingRow[]; bucket
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
-                <tr key={`${row.bucketStart}:${row.sport}`}>
-                  <td className="col-week">
-                    <span className="list-title">{row.label}</span>
-                    <div className="list-sub">
-                      {row.current ? `This ${unit}` : unitLabel}
-                      {row.partial ? " · partial" : ""}
-                    </div>
-                  </td>
+              {overview.rows.map((row) => (
+                <tr key={row.sport}>
                   <td>
                     <span className="workout-kind">
                       <span
@@ -747,40 +741,25 @@ function SportTrainingPanel({ rows, bucket }: { rows: SportTrainingRow[]; bucket
                       {sportLabel(row.sport)}
                     </span>
                   </td>
-                  <td className="num">
-                    {formatInt(row.sessions)}
-                    <div className="sub">{priorLabel(row, formatInt(row.priorSessions))}</div>
-                  </td>
-                  <td className="num">
-                    {formatDurationOrDash(row.recordedSeconds)}
-                    <div className="sub">
-                      {priorLabel(row, formatDurationOrDash(row.priorRecordedSeconds))}
-                    </div>
-                  </td>
-                  <td className="num">
-                    {formatDistanceOrDash(row.distanceMeters)}
-                    <div className="sub">
-                      {priorLabel(row, formatDistanceOrDash(row.priorDistanceMeters))}
-                    </div>
-                  </td>
-                  <td className="num">
-                    {formatElevationGain(row.elevationGainMeters)}
-                    <div className="sub">
-                      {priorLabel(row, formatElevationGain(row.priorElevationGainMeters))}
-                    </div>
-                  </td>
+                  <OverviewMeasureCells row={row} />
                 </tr>
               ))}
+              {overview.total ? (
+                <tr className="total">
+                  <td>
+                    <span className="list-title">Total</span>
+                  </td>
+                  <OverviewMeasureCells row={overview.total} />
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>
       )}
       <p className="note-text">
-        Recorded time is the watch summary duration, not moving time, so pauses may be included.
-        {rows.some((row) => row.partial)
-          ? ` A partial ${unit} only compares the days that were in view, against the same span one ${unit} earlier.`
-          : ` ${unitPlural[0].toUpperCase()}${unitPlural.slice(1)} are complete; a missing measure is shown as a dash, not as a zero.`}
-        {rows.some((row) => !row.priorKnown)
+        Recorded time is the watch summary duration, not moving time, so pauses may be included.{" "}
+        {priorNote} A missing measure is shown as a dash, not as a zero.
+        {overview.prior && overview.rows.some((row) => !row.priorKnown)
           ? " A prior period with no stored history for that sport shows — rather than a measured zero."
           : ""}
       </p>
@@ -788,8 +767,47 @@ function SportTrainingPanel({ rows, bucket }: { rows: SportTrainingRow[]; bucket
   );
 }
 
-function priorLabel(row: SportTrainingRow, value: string): string {
-  return row.priorKnown ? `prior ${value}` : "prior —";
+/** Explains what the prior figures compare against, or why there are none. */
+function priorNoteOf(overview: SportOverview, preset: WorkoutRangePreset): string {
+  if (!overview.prior) {
+    return preset === "all" ? "All stored history has no prior period to compare." : "";
+  }
+  if (preset === "week" || preset === "month" || preset === "year") {
+    return `Each prior figure covers the same span one ${preset} earlier.`;
+  }
+  const { from, to } = overview.prior;
+  return `Each prior figure covers the same-length span before the range (${formatDate(
+    from,
+  )} – ${formatDate(to)}).`;
+}
+
+/** The four totals cells, shared by a sport row and the total row. */
+function OverviewMeasureCells({ row }: { row: SportOverviewTotals }) {
+  const prior = (value: string) => priorLabel(row.priorKnown, value);
+  return (
+    <>
+      <td className="num">
+        {formatInt(row.sessions)}
+        <div className="sub">{prior(formatInt(row.priorSessions))}</div>
+      </td>
+      <td className="num">
+        {formatDurationOrDash(row.recordedSeconds)}
+        <div className="sub">{prior(formatDurationOrDash(row.priorRecordedSeconds))}</div>
+      </td>
+      <td className="num">
+        {formatDistanceOrDash(row.distanceMeters)}
+        <div className="sub">{prior(formatDistanceOrDash(row.priorDistanceMeters))}</div>
+      </td>
+      <td className="num">
+        {formatElevationGain(row.elevationGainMeters)}
+        <div className="sub">{prior(formatElevationGain(row.priorElevationGainMeters))}</div>
+      </td>
+    </>
+  );
+}
+
+function priorLabel(priorKnown: boolean, value: string): string {
+  return priorKnown ? `prior ${value}` : "prior —";
 }
 
 function formatDurationOrDash(seconds: number | null): string {

@@ -17,8 +17,7 @@ import {
   resolveWorkoutRange,
   sameWorkoutSport,
   sortedWorkouts,
-  sportTrainingSummaries,
-  summarizeSportPeriod,
+  sportPeriodOverview,
   weekStartOf,
   workoutDetailHref,
   workoutListSearch,
@@ -105,7 +104,6 @@ describe("workout date windows", () => {
       from: "2026-11-16",
       to: "2026-11-22",
       label: "16–22 Nov 2026",
-      bucket: "week",
       periodStart: "",
       current: true,
       previousAt: "2026-11-09",
@@ -126,7 +124,6 @@ describe("workout date windows", () => {
       from: "2026-11-01",
       to: "2026-11-22",
       label: "November 2026",
-      bucket: "week",
       periodStart: "",
       current: true,
       previousAt: "2026-10-01",
@@ -177,7 +174,6 @@ describe("workout date windows", () => {
       from: "2026-01-01",
       to: "2026-11-22",
       label: "2026",
-      bucket: "month",
       periodStart: "",
       current: true,
       previousAt: "2025-01-01",
@@ -187,7 +183,6 @@ describe("workout date windows", () => {
       from: "2024-01-01",
       to: "2024-12-31",
       label: "2024",
-      bucket: "month",
       previousAt: "2023-01-01",
       nextAt: "2025-01-01",
     });
@@ -208,19 +203,8 @@ describe("workout date windows", () => {
       from: "2025-01-15",
       to: "2026-11-22",
       label: "All stored history",
-      bucket: "year",
       periodStart: "",
       nextAt: "",
-    });
-  });
-
-  it("picks a weekly or monthly summary bucket for a custom range", () => {
-    expect(resolve("range=custom&from=2026-01-01&to=2026-03-25", "2026-11-22")).toMatchObject({
-      bucket: "week",
-      periodStart: "",
-    });
-    expect(resolve("range=custom&from=2026-01-01&to=2026-03-26", "2026-11-22")).toMatchObject({
-      bucket: "month",
     });
   });
 
@@ -232,7 +216,7 @@ describe("workout date windows", () => {
       invalid: true,
       periodStart: "",
     });
-    expect(resolve("range=custom", "2026-11-22")).toMatchObject({ invalid: true, bucket: "week" });
+    expect(resolve("range=custom", "2026-11-22")).toMatchObject({ invalid: true });
   });
 
   it("uses the local date part of an offset instant, not the UTC date", () => {
@@ -310,209 +294,172 @@ describe("workout list query", () => {
   });
 });
 
-describe("training summaries", () => {
-  const WEEK = { from: "2026-11-18", to: "2026-11-22", bucket: "week" } as const;
+describe("sport overview", () => {
+  const WEEK = { preset: "week", from: "2026-11-16", to: "2026-11-22" } as const;
 
-  it("groups sports, keeps missing measures empty and compares the same days one week earlier", () => {
-    const workouts = [
-      summary("run-current", "running", "2026-11-20T08:00:00+01:00", {
+  function weekWorkouts(): WorkoutSummary[] {
+    return [
+      summary("run-1", "running", "2026-11-17T08:00:00+01:00", {
         durationSeconds: 1_800,
         distanceMeters: 5_000,
         elevationGainMeters: 120,
       }),
-      summary("run-prior", "trailRun", "2026-11-12T08:00:00+01:00", {
+      summary("run-2", "trailRun", "2026-11-21T08:00:00+01:00", {
+        durationSeconds: 1_200,
+        distanceMeters: 3_000,
+        elevationGainMeters: 30,
+      }),
+      summary("run-prior", "running", "2026-11-12T08:00:00+01:00", {
         durationSeconds: 2_400,
         distanceMeters: 6_000,
         elevationGainMeters: 200,
       }),
-      summary("ride", "cycling", "2026-11-21T10:00:00+01:00", {
+      summary("ride", "cycling", "2026-11-20T10:00:00+01:00", {
         durationSeconds: 3_600,
         distanceMeters: 20_000,
         elevationGainMeters: null,
       }),
-      summary("strength", "strengthTraining", "2026-11-19T18:00:00+01:00", {
+      summary("strength", "strengthTraining", "2026-11-18T18:00:00+01:00", {
         durationSeconds: 0,
         distanceMeters: 0,
         elevationGainMeters: null,
       }),
+      // Stored history reaches before the prior window, so an empty prior week is a real zero.
+      summary("old-walk", "walking", "2026-11-01T08:00:00+01:00"),
     ];
+  }
 
-    const rows = sportTrainingSummaries(workouts, WEEK, "2026-11-22");
-    const run = rows.find((row) => row.sport === "run");
-    expect(run).toMatchObject({
-      bucket: "week",
-      bucketStart: "2026-11-16",
-      bucketEnd: "2026-11-22",
-      periodStart: "2026-11-18",
-      periodEnd: "2026-11-22",
-      previousFrom: "2026-11-11",
-      previousTo: "2026-11-15",
-      label: "16–22 Nov 2026",
-      partial: true,
-      current: true,
-      sessions: 1,
+  it("sums every session of a sport over the period and compares the previous period", () => {
+    const overview = sportPeriodOverview(weekWorkouts(), WEEK, "2026-11-22");
+
+    expect(overview.prior).toEqual({ from: "2026-11-09", to: "2026-11-15" });
+    // The old walk falls before both windows, so walking is not listed.
+    expect(overview.rows.map((row) => row.sport)).toEqual(["run", "cycle", "strength"]);
+    expect(overview.rows[0]).toMatchObject({
+      sessions: 2,
+      recordedSeconds: 3_000,
+      distanceMeters: 8_000,
+      elevationGainMeters: 150,
       priorSessions: 1,
       priorKnown: true,
-      recordedSeconds: 1_800,
       priorRecordedSeconds: 2_400,
-      distanceMeters: 5_000,
       priorDistanceMeters: 6_000,
-      elevationGainMeters: 120,
       priorElevationGainMeters: 200,
     });
-
-    const cycle = rows.find((row) => row.sport === "cycle");
-    expect(cycle).toMatchObject({
+    expect(overview.rows[1]).toMatchObject({
       sessions: 1,
-      priorSessions: 0,
+      recordedSeconds: 3_600,
+      distanceMeters: 20_000,
       elevationGainMeters: null,
-      priorElevationGainMeters: null,
+      priorSessions: 0,
+      priorKnown: true,
+      priorDistanceMeters: null,
     });
-
-    const strength = rows.find((row) => row.sport === "strength");
-    expect(strength).toMatchObject({
+    expect(overview.rows[2]).toMatchObject({
       sessions: 1,
       recordedSeconds: null,
       distanceMeters: null,
       elevationGainMeters: null,
     });
-    // Latest bucket first; the sport rail's order breaks a tie inside it.
-    expect(rows.map((row) => row.sport)).toEqual(["run", "cycle", "strength"]);
+    expect(overview.total).toMatchObject({
+      sessions: 4,
+      priorSessions: 1,
+      recordedSeconds: 6_600,
+      distanceMeters: 28_000,
+      elevationGainMeters: 150,
+      priorRecordedSeconds: 2_400,
+      priorDistanceMeters: 6_000,
+    });
   });
 
-  it("includes a prior-only sport so a drop to zero is visible", () => {
-    const prior = summary("prior", "poolSwim", "2026-11-12T07:00:00+01:00");
-    const rows = sportTrainingSummaries([prior], WEEK, "2026-11-22");
-    expect(rows.find((row) => row.sport === "swim")).toMatchObject({
+  it("keeps the sport filter on both the period and its prior window", () => {
+    const overview = sportPeriodOverview(weekWorkouts(), WEEK, "2026-11-22", "running");
+
+    expect(overview.rows.map((row) => row.sport)).toEqual(["run"]);
+    expect(overview.rows[0]).toMatchObject({ sessions: 2, priorSessions: 1 });
+    expect(overview.total).toBeNull();
+  });
+
+  it("includes a prior-only sport and keeps an out-of-history prior unknown", () => {
+    const overview = sportPeriodOverview(
+      [
+        summary("swim", "poolSwim", "2026-11-11T07:00:00+01:00"),
+        summary("run", "running", "2026-11-20T08:00:00+01:00"),
+      ],
+      WEEK,
+      "2026-11-22",
+    );
+
+    expect(overview.rows.map((row) => row.sport)).toEqual(["run", "swim"]);
+    expect(overview.rows[0]).toMatchObject({
+      sessions: 1,
+      priorSessions: 0,
+      priorKnown: false,
+      priorRecordedSeconds: null,
+    });
+    // A drop from a prior session stays visible as a real zero in this period.
+    expect(overview.rows[1]).toMatchObject({
       sessions: 0,
       priorSessions: 1,
       priorKnown: true,
     });
   });
 
-  it("marks a prior window before the first stored session as unknown rather than zero", () => {
-    const rows = sportTrainingSummaries(
-      [summary("only", "running", "2026-11-20T08:00:00+01:00")],
-      WEEK,
+  it("compares a custom range with the equally long span before it", () => {
+    const overview = sportPeriodOverview(
+      [
+        summary("in", "running", "2026-11-20T08:00:00+01:00"),
+        summary("before", "walking", "2026-11-16T08:00:00+01:00"),
+        summary("outside", "cycling", "2026-11-12T08:00:00+01:00"),
+      ],
+      { preset: "custom", from: "2026-11-18", to: "2026-11-22" },
       "2026-11-22",
     );
-    expect(rows.find((row) => row.sport === "run")).toMatchObject({
-      sessions: 1,
+
+    expect(overview.prior).toEqual({ from: "2026-11-13", to: "2026-11-17" });
+    expect(overview.rows.map((row) => row.sport)).toEqual(["run", "walk"]);
+    expect(overview.rows[1]).toMatchObject({ sessions: 0, priorSessions: 1 });
+  });
+
+  it("omits the prior for All stored history and keeps a missing measure null", () => {
+    const workouts = [
+      summary("old", "running", "2024-03-10T08:00:00+01:00", {
+        durationSeconds: 0,
+        distanceMeters: 0,
+        elevationGainMeters: 0,
+      }),
+      summary("new", "running", "2026-11-20T08:00:00+01:00", {
+        durationSeconds: 1_800,
+        distanceMeters: 5_000,
+        elevationGainMeters: 120,
+      }),
+    ];
+    const range = resolveWorkoutRange(parseWorkoutListQuery("range=all"), workouts, "2026-11-22");
+    const overview = sportPeriodOverview(workouts, range, "2026-11-22");
+
+    expect(overview.prior).toBeNull();
+    expect(overview.rows).toHaveLength(1);
+    expect(overview.rows[0]).toMatchObject({
+      sessions: 2,
+      recordedSeconds: 1_800,
+      distanceMeters: 5_000,
+      elevationGainMeters: 120,
       priorSessions: 0,
       priorKnown: false,
     });
-  });
+    expect(overview.total).toBeNull();
 
-  it("keeps a zero prior count when stored history starts before the prior window", () => {
-    const rows = sportTrainingSummaries(
-      [
-        summary("old", "running", "2026-11-01T08:00:00+01:00"),
-        summary("current", "running", "2026-11-20T08:00:00+01:00"),
-      ],
+    // A recorded zero gain is a measurement; a zero duration and distance were not recorded.
+    const zero = sportPeriodOverview(
+      [summary("zero", "running", "2026-11-20T08:00:00+01:00", {
+        durationSeconds: 0,
+        distanceMeters: 0,
+        elevationGainMeters: 0,
+      })],
       WEEK,
       "2026-11-22",
     );
-    expect(rows.find((row) => row.sport === "run")).toMatchObject({
-      sessions: 1,
-      priorSessions: 0,
-      priorKnown: true,
-    });
-  });
-
-  it("marks a full past week complete and clips only the last partial week", () => {
-    const rows = sportTrainingSummaries(
-      [
-        summary("old", "running", "2026-11-10T08:00:00+01:00"),
-        summary("new", "running", "2026-11-18T08:00:00+01:00"),
-      ],
-      { from: "2026-11-02", to: "2026-11-18", bucket: "week" },
-      "2026-11-18",
-    );
-    const past = rows.find((row) => row.bucketStart === "2026-11-09");
-    const current = rows.find((row) => row.bucketStart === "2026-11-16");
-    expect(past).toMatchObject({ partial: false, current: false });
-    expect(current).toMatchObject({ partial: true, current: true, periodEnd: "2026-11-18" });
-  });
-
-  it("buckets a month into weeks clipped to the month", () => {
-    const workouts = [summary("first", "running", "2026-11-01T08:00:00+01:00")];
-    const range = resolveWorkoutRange(parseWorkoutListQuery("range=month"), workouts, "2026-11-22");
-    const rows = sportTrainingSummaries(workouts, range, "2026-11-22");
-    const clipped = rows.find((row) => row.bucketStart === "2026-10-26");
-    expect(clipped).toMatchObject({
-      bucket: "week",
-      periodStart: "2026-11-01",
-      periodEnd: "2026-11-01",
-      label: "26 Oct 2026 – 1 Nov 2026",
-      partial: true,
-      sessions: 1,
-    });
-    // No bucket starts before the month's first Monday.
-    expect(rows.every((row) => row.bucketStart >= "2026-10-26")).toBe(true);
-  });
-
-  it("buckets a year into calendar months", () => {
-    const workouts = [
-      summary("jan", "running", "2026-01-10T08:00:00+01:00"),
-      summary("nov", "cycling", "2026-11-20T08:00:00+01:00"),
-    ];
-    const range = resolveWorkoutRange(parseWorkoutListQuery("range=year"), workouts, "2026-11-22");
-    const rows = sportTrainingSummaries(workouts, range, "2026-11-22");
-    const january = rows.find((row) => row.bucketStart === "2026-01-01");
-    expect(january).toMatchObject({
-      bucket: "month",
-      label: "January 2026",
-      partial: false,
-      current: false,
-      sessions: 1,
-    });
-    expect(rows.find((row) => row.bucketStart === "2026-11-01")).toMatchObject({
-      label: "November 2026",
-      current: true,
-      periodEnd: "2026-11-22",
-    });
-    // February is prior-only: its comparison window holds the January session, so the drop is visible.
-    expect(rows.map((row) => row.bucketStart)).toEqual([
-      "2026-11-01",
-      "2026-02-01",
-      "2026-01-01",
-    ]);
-  });
-
-  it("buckets all stored history by year down to the oldest session", () => {
-    const workouts = [
-      summary("old", "running", "2024-03-10T08:00:00+01:00"),
-      summary("new", "running", "2026-11-20T08:00:00+01:00"),
-    ];
-    const range = resolveWorkoutRange(parseWorkoutListQuery("range=all"), workouts, "2026-11-22");
-    const rows = sportTrainingSummaries(workouts, range, "2026-11-22");
-    expect(range).toMatchObject({ from: "2024-03-10", bucket: "year" });
-    const running = rows.filter((row) => row.sport === "run");
-    expect(running.map((row) => row.bucketStart)).toEqual([
-      "2026-01-01",
-      "2025-01-01",
-      "2024-01-01",
-    ]);
-    expect(running.find((row) => row.bucketStart === "2024-01-01")).toMatchObject({
-      label: "2024",
-      partial: true,
-      current: false,
-    });
-  });
-
-  it("sums only real measures and keeps a recorded zero gain", () => {
-    const totals = summarizeSportPeriod(
-      [
-        summary("a", "running", "2026-11-20T08:00:00+01:00", {
-          durationSeconds: 0,
-          distanceMeters: 0,
-          elevationGainMeters: 0,
-        }),
-      ],
-      "2026-11-18",
-      "2026-11-22",
-    ).get("run");
-    expect(totals).toMatchObject({
+    expect(zero.rows[0]).toMatchObject({
       sessions: 1,
       recordedSeconds: null,
       distanceMeters: null,
