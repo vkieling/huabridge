@@ -9,7 +9,7 @@
 #
 # NODE_MODULES_DIR defaults to apps/desktop/ui/node_modules in this worktree. From a worktree
 # without node_modules, pass the installed tree explicitly, for example:
-#   scripts/third-party-notices.sh /path/to/HuaweiFitCLI/apps/desktop/ui/node_modules
+#   scripts/third-party-notices.sh /path/to/HuaBridge/apps/desktop/ui/node_modules
 set -eu
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)

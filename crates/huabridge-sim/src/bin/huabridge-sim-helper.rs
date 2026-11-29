@@ -16,7 +16,10 @@
 //! `--now <epoch-seconds|RFC3339>`, `--sim-files <dir>`, `--help`.
 #![forbid(unsafe_code)]
 // The helper writes NDJSON to stdout by contract; the workspace denies the print lints.
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![expect(
+    clippy::print_stdout,
+    reason = "the helper writes its NDJSON protocol to stdout"
+)]
 
 use std::error::Error;
 use std::io::{self, BufRead, Write};

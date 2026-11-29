@@ -6,7 +6,7 @@
 //!
 //! Readers never decide what a failure means for the run: they return [`AreaError`], and
 //! [`crate::fetch`] turns an [`AreaError::Unsupported`] into a skipped area and any other error
-//! into a per-area `error` entry, exactly as `HuaweiWatchDataFetcher.fetch` does for one area.
+//! into a per-area `error` entry.
 
 pub mod activity;
 pub mod alarms;

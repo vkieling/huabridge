@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 //! End-to-end tests for every `huabridge-fit` command against the virtual Watch Fit 4.
 //!
@@ -7,8 +12,6 @@
 //! credential or sample can be read or written.
 
 mod support;
-
-use std::path::Path;
 
 use predicates::prelude::*;
 use serde_json::json;
@@ -1740,7 +1743,7 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
         !stderr.contains("huawei frame"),
         "timing-only must not print per-frame trace: {stderr}"
     );
-    assert!(!stderr.contains("init-queue"), "{stderr}");
+    assert!(!stderr.contains("account step"), "{stderr}");
     assert!(!stderr.contains("connect stage"), "{stderr}");
     // The simulator transport does not report helper write samples; no all-write line is expected.
     assert!(
@@ -1835,12 +1838,6 @@ fn the_trace_prints_without_identifiers() {
 /// Whole stdout as text, for privacy assertions.
 fn stdout_text(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-/// Reads a JSON file from a run directory.
-#[allow(dead_code)]
-fn run_json(root: &Path, name: &str) -> serde_json::Value {
-    read_json(&only_run(root).join(name))
 }
 
 #[test]

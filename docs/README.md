@@ -9,7 +9,7 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 | Document | What it covers |
 |---|---|
 | [`architecture.md`](architecture.md) | Crate graph, contract types and the global code rules. |
-| [`history/README.md`](history/README.md) | The port's phases and lanes, the removed Swift CLI, and the historical records below. |
+| [`history/README.md`](history/README.md) | The port's phases and lanes, and the historical records below. |
 
 ## Connection, protocol and simulator
 
@@ -56,5 +56,5 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 
 | Document | What it covers |
 |---|---|
-| [`history/README.md`](history/README.md) | How the project was ported to Rust, the lanes and the removed Swift CLI. |
+| [`history/README.md`](history/README.md) | How the project was ported to Rust, and the phase records. |
 | [`history/investigation-2026-11.md`](history/investigation-2026-11.md) | Chronological record of how SDP and pairing were debugged, and why each guard or workaround exists. |

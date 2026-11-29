@@ -4,7 +4,7 @@
 //! so the account resolver never walks up into the repository's `.env` and the credential file
 //! never touches `~/.config/huabridge`. The credential is seeded through the real
 //! `FileCredentialStore`, exactly as `pair` writes it.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "shared helpers are not used by every test binary")]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

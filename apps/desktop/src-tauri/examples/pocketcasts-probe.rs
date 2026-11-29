@@ -22,7 +22,7 @@
 //! Nothing is uploaded to the watch, and no watch connection is opened.
 
 // This example is a command-line report: printing the counts is the whole point.
-#![allow(clippy::print_stdout)]
+#![expect(clippy::print_stdout, reason = "the probe example prints its findings")]
 
 use huabridge_desktop_lib::providers::pocketcasts::{
     API_BASE, PODCAST_API_BASE, PocketCastsClient,

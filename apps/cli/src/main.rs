@@ -1,14 +1,17 @@
 //! `huabridge-fit` command-line interface.
 //!
-//! Commands, options, output shapes and safety prompts match the Swift reference;
+//! Commands, options, output shapes and safety prompts follow the documented CLI contract;
 //! `fetch`, `pair`, `probe`, `services` and `diagnose` talk to a watch only through
 //! `huabridge_session` and `huabridge_transport`, so the simulator and the macOS helper run the same
 //! code path.
 //!
 //! The CLI is the one place allowed to write to stdout/stderr; the workspace denies the lints.
-#![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the CLI is the one front end that writes command output to stdout/stderr"
+)]
 
 mod backend;
 mod commands;
@@ -77,25 +80,6 @@ struct Cli {
     /// Per-request deadline in seconds (greater than 0, at most 120).
     #[arg(long, global = true, value_name = "SECONDS")]
     timeout: Option<f64>,
-
-    /// Diagnostics only: send the post-auth `01/07`, `01/05` and `01/08` step.
-    ///
-    /// `01/05` sets the watch clock. The user approved this experiment for one live run on
-    /// 2026-11-23; it is never a normal setting and is never read from the environment.
-    #[arg(long = "experiment-configure", global = true)]
-    experiment_configure: bool,
-
-    /// Diagnostics only: declare this Mac the watch's main device (`01/3f`, `01/3e`).
-    #[arg(long = "experiment-main-device", global = true)]
-    experiment_main_device: bool,
-
-    /// Diagnostics only: answer a watch `37/01` DataSync config request (`1` or `ack`).
-    #[arg(long = "experiment-datasync-reply", global = true, value_name = "MODE")]
-    experiment_datasync_reply: Option<String>,
-
-    /// Diagnostics only: run the rest of the non-settings init queue.
-    #[arg(long = "experiment-init-queue", global = true)]
-    experiment_init_queue: bool,
 
     /// Diagnostics only: leave the `1a/05` account submission off this connection.
     #[arg(long = "no-submit-account", global = true)]
@@ -549,23 +533,7 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         }
         None => DEFAULT_TIMEOUT,
     };
-    let experiment_datasync_reply = match cli.experiment_datasync_reply.as_deref() {
-        None => huabridge_proto::policy::DataSyncReply::Off,
-        Some(value) => {
-            let reply = huabridge_proto::policy::DataSyncReply::from_flag_value(value);
-            if reply.is_off() {
-                return Err(CliError::usage(
-                    "--experiment-datasync-reply accepts only `1` or `ack`",
-                ));
-            }
-            reply
-        }
-    };
     let switches = ConnectSwitches {
-        experiment_configure: cli.experiment_configure,
-        experiment_main_device: cli.experiment_main_device,
-        experiment_datasync_reply,
-        experiment_init_queue: cli.experiment_init_queue,
         submit_account: !cli.no_submit_account,
     };
     Ok(RunOptions {
@@ -661,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn every_swift_command_is_declared() {
+    fn every_command_is_declared() {
         for arguments in [
             vec!["huabridge-fit", "doctor"],
             vec!["huabridge-fit", "devices"],
@@ -871,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_accepts_every_area_name_and_the_swift_switches() {
+    fn fetch_accepts_every_area_name_and_the_documented_switches() {
         for area in huabridge_proto::policy::Area::ALL {
             let cli = parse(&["huabridge-fit", "fetch", area.name()]).expect("area parses");
             assert!(matches!(cli.command, Command::Fetch { .. }));
@@ -897,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn max_records_is_bounded_like_the_swift_parser() {
+    fn max_records_is_bounded() {
         assert!(parse(&["huabridge-fit", "fetch", "activity", "--max-records", "0"]).is_err());
         assert!(
             parse(&[
@@ -947,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn timeout_is_validated_like_the_swift_parser() {
+    fn timeout_is_validated() {
         let cli = parse(&["huabridge-fit", "doctor", "--timeout", "0"]).expect("parses");
         assert!(run_options(&cli).is_err());
         let cli = parse(&["huabridge-fit", "doctor", "--timeout", "121"]).expect("parses");
@@ -957,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_connection_switches_are_explicit_and_per_invocation() {
+    fn the_account_submission_switch_is_explicit_and_per_invocation() {
         let cli = parse(&["huabridge-fit", "diagnose", "--device", "AA:BB:CC:DD:EE:FF"])
             .expect("plain diagnose parses");
         let options = run_options(&cli).expect("options");
@@ -969,34 +937,11 @@ mod tests {
             "diagnose",
             "--device",
             "AA:BB:CC:DD:EE:FF",
-            "--experiment-configure",
-            "--experiment-main-device",
-            "--experiment-datasync-reply",
-            "ack",
-            "--experiment-init-queue",
             "--no-submit-account",
         ])
-        .expect("the diagnostic switches parse");
+        .expect("the diagnostic switch parses");
         let options = run_options(&cli).expect("options");
-        assert!(options.switches.experiment_configure);
-        assert!(options.switches.experiment_main_device);
-        assert_eq!(
-            options.switches.experiment_datasync_reply,
-            huabridge_proto::policy::DataSyncReply::Ack
-        );
-        assert!(options.switches.experiment_init_queue);
         assert!(!options.switches.submit_account);
-
-        let cli = parse(&[
-            "huabridge-fit",
-            "diagnose",
-            "--device",
-            "AA:BB:CC:DD:EE:FF",
-            "--experiment-datasync-reply",
-            "nope",
-        ])
-        .expect("the value parses as a string");
-        assert!(run_options(&cli).is_err());
     }
 
     #[test]

@@ -7,7 +7,12 @@
 // Integration tests are test code even though they are not `#[cfg(test)]` modules, so the
 // workspace's unwrap/expect/panic denials (normally relaxed by `clippy.toml` inside test
 // modules) need the same relaxation here.
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

@@ -4,7 +4,6 @@
 //! quirks apply, and whether real hardware has verified it. `registry.rs` holds the table and
 //! `profile.rs` the shared types.
 
-#![allow(unused_crate_dependencies)]
 pub mod profile;
 pub mod quirks;
 pub mod registry;

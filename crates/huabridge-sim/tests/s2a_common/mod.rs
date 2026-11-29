@@ -4,8 +4,13 @@
 //! simulator's encoders. Every responder suite first proves its decoder against a Swift-generated
 //! fixture and only then applies it to the simulator's replies.
 
-#![allow(dead_code)]
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(dead_code, reason = "shared helpers are not used by every test binary")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 use std::sync::Arc;
 

@@ -1,5 +1,10 @@
-#![allow(dead_code)]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(dead_code, reason = "shared helpers are not used by every test binary")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 //! Test-only raw-frame client for the virtual watch.
 //!

@@ -3,7 +3,6 @@
 //! The simulator is an independent implementation of the watch side. Hard rule: it must not use
 //! `huabridge_proto::auth` or `huabridge_proto::codec`, so a shared bug cannot make a test pass twice.
 //! It may use `huabridge_proto::{crc, frame, tlv, message}` and the transport traits.
-#![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
 
 use chrono::{DateTime, Utc};

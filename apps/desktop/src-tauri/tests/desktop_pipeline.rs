@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 //! End-to-end command tests: the simulator, a throwaway store and the view-model queries.
 //!

@@ -66,7 +66,7 @@ impl Responder for DeviceResponder {
             0x31 => self.setting_related(),
             0x3d => wear_status(),
             0x35 => connect_status(),
-            // The init-queue reads and the agreement write. The real watch's replies are not
+            // The setup reads and the agreement write. The real watch's replies are not
             // decoded by this host either, so the virtual watch answers minimally:
             // a generic OK for the activity type, the default switch and the agreement, and the
             // two-byte DND/lift type the response parser reads.
@@ -76,8 +76,8 @@ impl Responder for DeviceResponder {
                 0x1d,
                 Tlv::encode(&[TlvField::new(0x01, [0x00, 0x00])]),
             ),
-            // The main-device experiment's two declarations: the live watch's reply was never
-            // captured, so the virtual watch answers the generic OK and the client only logs it.
+            // The two main-device declarations: the live watch's reply was never captured, so the
+            // virtual watch answers the generic OK.
             0x3e | 0x3f => error_reply(request, RESULT_OK),
             _ => return None,
         };

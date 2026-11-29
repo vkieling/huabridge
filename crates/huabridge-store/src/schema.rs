@@ -339,7 +339,7 @@ UPDATE workouts SET detail_complete = 0;
 
 /// Errors from opening or migrating the database.
 ///
-/// There is no Swift counterpart; the Swift CLI wrote JSON files instead.
+/// The errors opening or migrating the SQLite store can produce.
 #[derive(Debug, Error)]
 pub enum StoreError {
     /// A SQLite call failed.

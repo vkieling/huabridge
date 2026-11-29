@@ -283,11 +283,7 @@ The project used to be called `HuaweiFitCLI`; the rename is automatic and non-de
 - [`SECURITY.md`](SECURITY.md) — private vulnerability reporting and what never belongs in a report.
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — the community rules.
 - [`docs/README.md`](docs/README.md) — the full documentation index.
-- [`docs/history/README.md`](docs/history/README.md) — how the Rust port was organised and the
-  removed Swift CLI.
-
-The Swift CLI was removed in commit `e8412f6`; its sources stay in git history, and the port is
-described in [`docs/history/`](docs/history/README.md).
+- [`docs/history/README.md`](docs/history/README.md) — how the Rust port was organised.
 
 ## License
 

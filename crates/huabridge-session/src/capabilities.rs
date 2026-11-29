@@ -61,8 +61,8 @@ pub enum DiscoveryError {
 ///
 /// Every reply is required, the
 /// account service must be advertised, and the expanded query runs when the watch advertises it.
-/// `connect` uses [`discover_all`] instead, because the Swift CLI's `pair` path goes through
-/// `WatchConnection.open`; this entry point serves the desktop pairing flow and its tests.
+/// `connect` uses [`discover_all`] instead; this entry point serves the desktop pairing flow and
+/// its tests.
 ///
 /// # Errors
 ///

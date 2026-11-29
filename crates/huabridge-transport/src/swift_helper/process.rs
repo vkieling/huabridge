@@ -219,7 +219,10 @@ impl WriteTimingTotals {
 
     /// Milliseconds of a microsecond sum, for the one summary line.
     fn millis(micros: u64) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "microseconds are shown as a millisecond float"
+        )]
         {
             micros as f64 / 1_000.0
         }

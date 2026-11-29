@@ -5,7 +5,12 @@
 //! fixture's own expectations. Only a decoder proven that way is then applied to the simulator's
 //! replies, which are compared with the dataset ground truth.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 #[path = "s2a_common/mod.rs"]
 mod common;

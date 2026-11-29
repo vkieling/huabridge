@@ -16,6 +16,15 @@ cargo test -p huabridge-desktop
 The Rust tests create a demo workspace and run the whole `fetch` pipeline against `SimTransport`
 and a temp store. They never open Bluetooth, the real store or the credential file.
 
+## Tauri configurations
+
+`tauri.conf.json` is the base, shipped configuration: window, CSP, bundle metadata and the release
+identifier. `tauri.bundle.conf.json` overlays the bundle-only pieces, today the `externalBin`
+sidecar (`binaries/huabridge-bt-helper`), so a shipped `.app` is built from the base plus that
+overlay. `tauri.dev.conf.json` overlays ad-hoc local signing (`signingIdentity: "-"` with the
+hardened runtime off). `scripts/relaunch-desktop.sh` stages the helper and builds with both overlays
+in order, so a developer build is a self-signed `.app` with the sidecar inside.
+
 ## Demo mode
 
 The app starts live. `HUABRIDGE_DESKTOP_DEMO=1` starts the simulator instead; any other value, or the

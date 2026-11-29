@@ -1,6 +1,7 @@
 //! GPX and CSV export.
 //!
-//! The Swift CLI wrote JSON samples; this module adds the two interchange formats the desktop app offers.
+//! The CLI writes JSON samples; this module adds the two interchange formats the desktop app
+//! offers.
 //! GPX 1.1 follows the schema at `http://www.topografix.com/GPX/1/1`; CSV is one file per metric
 //! so a spreadsheet can chart it without parsing JSON.
 
@@ -17,7 +18,7 @@ use crate::schema::Database;
 
 /// Errors from GPX and CSV export.
 ///
-/// There is no Swift counterpart; the Swift CLI only wrote the pretty-printed JSON samples.
+/// The CLI only writes the pretty-printed JSON samples.
 #[derive(Debug, Error)]
 pub enum ExportError {
     /// A timestamp cannot be written as ISO 8601 / GPX time.

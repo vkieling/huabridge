@@ -76,29 +76,27 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    received `0` and first `28/05` offset `0` (2026-11-23), so a multi-connection upload restarted
    from zero.
    **The fix (2026-11-23, user-approved live run):** the documented flow sends `1a/05` on
-   **every** connection; this host sent it only in `pair`. With the then-experiment `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` (the account
-   submission is now the default; `--no-submit-account` turns it off) the 880,266-byte MP3
+   **every** connection; this host sent it only in `pair`. With the account submission enabled (now
+   the default; `--no-submit-account` turns it off for diagnostics) the 880,266-byte MP3
    uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**, and the trace showed
-   `init-queue step=1a/05 ok=true`. The cut
+   the `1a/05` step was answered. The cut
    is the watch's account judgment: without the submission it treats the host as an unverified
    peer and ends the session on a timer. Since 2026-11-23 every authenticated connection submits
    the account after capability discovery, and a live `fetch` no longer needs a host budget: it
    reads an area in one connection and keeps the reconnect-and-resume path only for a genuine link
    drop or a diagnostic budget.
-   The four hypotheses tested the same day and refuted as the cause are recorded here for the
-   record: the post-auth configure step (`--experiment-configure`), the main-device
-   declaration (`--experiment-main-device`, quirk 11), the `37/01` DataSync reply
-   (`--experiment-datasync-reply`, quirk 13) and the rest of the reference client's init queue
-   (`--experiment-init-queue`). The **account submission was the cause**: the dedicated
-   account experiment isolated it (the reference client's init queue also sends `1a/05`, so the init-queue
-   run was not independent of that step). See
+   Four other candidate steps were tested the same day and refuted as the cause: the post-auth
+   configure step, the main-device declaration (quirk 11), the `37/01` DataSync reply (quirk 13)
+   and the rest of the reference client's init queue. The **account submission was the cause**: a
+   dedicated run isolated it (the full init queue also sends `1a/05`, so that run was not
+   independent of the step). Those diagnostic switches are no longer in the build. See
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Account submission on every
    connection".
 9. **`37/01` pushes arrive unsolicited, three times.** During long sessions, a `fetch` area and a
    music upload both see `37/01` (DataSync `ConfigCommand`) mid-session: the watch sends it on its
    own, not as a reply to the host's request. The full pattern — three identical copies, then a cut
-   — is quirk 13. Its body was never captured; the host decodes and traces it (quirk 13). With the
-   reply experiment off, reads ignore it and the upload counts it as an ignorable push.
+   — is quirk 13. Its body was never captured; the host decodes and traces it (quirk 13). Reads
+   ignore it and the upload counts it as an ignorable push.
 10. **A refused first op-2 step after the phone reconnected (2026-11-23).** At 07:10 an upload
     authenticated normally. The user then switched the phone's Bluetooth back on, Huawei Health
     reconnected to the watch, and from 08:35 on every connection (upload, `pair`, `fetch
@@ -114,25 +112,24 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     coexistence question is unresolved (see `docs/fit4-connection-flow.md`, "Open points").
 
 11. **After the main-device declaration the watch treats this host as its phone (2026-11-23).**
-    One traced upload ran with `--experiment-main-device`. `01/3F` was answered with a
-    6-byte plaintext `7f` (`main-device step=01/3f ok=true code=None`). `01/3E` (relationship `1`,
+    One traced diagnostic upload sent the declaration. `01/3F` was answered with a
+    6-byte plaintext `7f`. `01/3E` (relationship `1`,
     the watch's own name) was sent at *t* and **never answered directly**: within 60 ms the watch
     sent `37/01` (107 B), then an encrypted `01/10` (59 B, a watch-initiated `DeviceConfig.PhoneInfo`
     request), then `37/01` (124 B) and `37/02` (110 B, a DataSync event). Waiting for a `01/3E` reply
-    was wrong: after the experiment's 5 s step timeout the channel closed the link itself
+    was wrong: after the 5 s step timeout the channel closed the link itself
     ("request failed; closing the channel service=1 command=62") and the upload failed with
     "transport is closed" — the watch never had a chance to cut us. The reference client never waits either
     (its init chain moves on after `initTimeout` = 2000 ms), so `01/3E` is fire-and-forget here and a
     late reply, if any, is skipped like a push. The `01/10` request must be answered
     (`AsynchronousResponse.handlePhoneInfo`); an ack-only `01/10` (`7f = 0x000186A0`) is not.
     **Resolved 2026-11-23 by quirk 8:** the declaration was never the cause of the 26 s cut; the
-    missing `1a/05` account submission was. The experiment stays available but off.
+    missing `1a/05` account submission was. This host never sends the declaration.
 
 12. **A DataSync event `37/02` follows the declaration.** The 110-byte `37/02` push arrived in the
     same burst as the phone-info request and is not a reply to anything. The reference client only routes it
-    to `HuaweiDataSyncManager.handleEventCommandResponse`; it needs no answer. With the experiment
-    on, a main-device session skips it (`huabridge_session::channel`, `is_ignorable`); the default
-    session is unchanged.
+    to `HuaweiDataSyncManager.handleEventCommandResponse`; it needs no answer. A session skips it as
+    an ordinary push (`huabridge_session::channel`, `is_ignorable`).
 
 13. **The watch sends the same 214-byte `37/01` three times and then cuts the session
     (2026-11-22/23).** Six live upload runs, times in seconds after the upload connection opened:
@@ -143,17 +140,15 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     | up3 (phone BT off) | 4.9, 9.7, 14.5 | 26.2 |
     | up4 | 4.9, 9.7, 14.8 | 26.1 |
     | up5 (10 s host stall) | 11.6, 11.6, 14.7 | 26.1 |
-    | up10 (configure experiment) | 4.6, 9.9, 14.8 | 26.3 |
-    | up12 (main-device experiment) | 4.6, 9.4, 14.3 | 26.0 |
+    | up10 (configure step diagnostics) | 4.6, 9.9, 14.8 | 26.3 |
+    | up12 (declaration diagnostics) | 4.6, 9.4, 14.3 | 26.0 |
 
     Exactly three copies, about 5 s apart, and never a fourth; the cut comes about 11.5 s after the
-    third. The series does not depend on either experiment (up10 and up12 differ elsewhere and still
-    send it), and `fetch` connections are cut at the same time while also ignoring it. A periodic
-    push would send a fourth copy before the cut, so the retries look like an unanswered request.
-    **Hypothesis:** `37/01` is a DataSync config query the watch retries twice and then times out on,
-    ending the session. The user approved a reply experiment on 2026-11-23
-    (`--experiment-datasync-reply`, see
-    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment").
+    third. The series does not depend on the other diagnostics (up10 and up12 differ elsewhere and
+    still send it), and `fetch` connections are cut at the same time while also ignoring it. A
+    periodic push would send a fourth copy before the cut, so the retries look like an unanswered
+    request. **Hypothesis:** `37/01` is a DataSync config query the watch retries twice and then
+    times out on, ending the session. A one-off reply diagnostic tested it on 2026-11-23.
 
     The body was never captured (the trace showed only the envelope tags), so the host now decodes
     it with `huabridge_proto::codec::device::parse_datasync_config`
@@ -163,20 +158,17 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     `datasync config src=<package> dst=<package> config_id=<n> action=<n> data_len=<n> copy=<n>`
 
     Package names, ids and actions are protocol identifiers; the data bytes are never decoded into
-    a printable value. The first live upload with the trace on shows which package the 214-byte
-    request names and whether the three copies are identical, which decides between the reference client's
-    `featureManager` answer and the generic acknowledgement (see the experiment section in
-    [`../fit4-connection-flow.md`](../fit4-connection-flow.md)).
+    a printable value. The trace names the source package and shows whether the three copies are
+    identical.
 
     **Result (2026-11-23): it is WeChat's config request, and answering it does not help.** The
     trace named the source package `com.tencent.wechatrtos` (the on-watch WeChat app) in all six
     copies of the six runs; the config id and action identify a WeChat config query, not
-    the reference client's `featureManager` exchange. One upload ran with
-    `--experiment-datasync-reply ack`, which answers every package with the DataSync
-    success acknowledgement: the watch sent the three copies again (`copy=1`, `2`, `3`) and the
-    connection still ended about 26 s after it opened. The unanswered request is therefore **not**
-    the cause of the cut; the experiment stays off, the pushes stay skipped, and the hypothesis is
-    recorded as refuted.
+    the reference client's `featureManager` exchange. One upload answered every package with the
+    DataSync success acknowledgement: the watch sent the three copies again (`copy=1`, `2`, `3`) and
+    the connection still ended about 26 s after it opened. The unanswered request is therefore
+    **not** the cause of the cut; the pushes stay skipped, the reply path was removed, and the
+    hypothesis is recorded as refuted.
 
 14. **Pushes arrive during authentication (2026-11-23).** On the `device` area connection the watch
     interleaved four `37/02` (107 B) and two `37/01` (139 and 366 B) pushes **between HiChain

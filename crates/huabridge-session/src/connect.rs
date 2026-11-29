@@ -6,7 +6,7 @@
 //! link parameters → device status → security negotiation → intent choice → B2 state machine →
 //! encrypted capability discovery → account submission.
 //!
-//! The intent is chosen from the credential state, as the Swift CLI does: a verified credential
+//! The intent is chosen from the credential state: a verified credential
 //! reconnects, a pending one resumes the bind, nothing stored starts a first bind — and a first
 //! bind runs only when the caller asked for `pair` and confirmed it. `fetch` never binds and never
 //! fetches a PIN.
@@ -37,20 +37,13 @@ use huabridge_proto::auth::path::{
     AuthEvent, AuthPath, AuthenticationMode, PairingIntent, PathError, select,
 };
 use huabridge_proto::codec::account::{self, AccountCommandError};
-use huabridge_proto::codec::alarms as alarms_codec;
-use huabridge_proto::codec::apps as apps_codec;
-use huabridge_proto::codec::capabilities::ExpandedCapability;
-use huabridge_proto::codec::contacts as contacts_codec;
 use huabridge_proto::codec::device as device_codec;
 use huabridge_proto::codec::link::{self as link_codec, LinkParameters};
-use huabridge_proto::codec::music as music_codec;
 use huabridge_proto::codec::security::{self as security, SecurityError};
-use huabridge_proto::codec::watchface as watchface_codec;
-use huabridge_proto::codec::workout as workout_codec;
 use huabridge_proto::crypto::primitives::{AuthToken, SessionKey};
 use huabridge_proto::crypto::random::{OsRandom, SecureRandom};
 use huabridge_proto::message::Message;
-use huabridge_proto::policy::{self, Area, DataSyncReply, Intent};
+use huabridge_proto::policy::{Area, Intent};
 use huabridge_proto::tlv::Tlv;
 use huabridge_transport::{DynTransport, Transport, TransportError};
 
@@ -63,7 +56,7 @@ use crate::credentials::{
     PromotionEvidence,
 };
 
-/// Default per-request deadline, matching the Swift CLI's `--timeout` default.
+/// Default per-request deadline.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default overall deadline: the per-request budget plus the 60 s on-watch confirmation window
 /// the watch's confirmation prompt allows.
@@ -71,9 +64,8 @@ pub const DEFAULT_OVERALL_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// What the caller asked the session to do.
 ///
-/// The Swift CLI models the same choice as two arguments: `allowBind` and the pairing consent flag.
-/// Here the confirmation is part of the intent, so a `Pair` that may not bind cannot be
-/// constructed by accident.
+/// The confirmation is part of the intent, so a `Pair` that may not bind cannot be constructed by
+/// accident.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionIntent {
     /// `pair`: bind when needed and submit the account id.
@@ -234,7 +226,7 @@ pub enum AccountResponse {
 }
 
 impl AccountResponse {
-    /// The Swift CLI's JSON value.
+    /// The JSON value the CLI and desktop emit.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -472,85 +464,37 @@ pub struct ConnectOptions<'a> {
     /// Minimum start-to-start spacing between commands; zero by default (simulator, tests).
     /// Live connections use [`LIVE_REQUEST_SPACING`].
     pub request_spacing: Duration,
-    /// The approved post-auth configure experiment.
-    ///
-    /// `true` is the experiment: right after authentication the connection sends the
-    /// `01/07`, `01/05` and `01/08` steps before the intent's first command, and the channel is granted
-    /// the matching policy rows (`docs/fit4-connection-flow.md`, "Post-auth configure
-    /// experiment"). Off by default. Diagnostics only; the CLI exposes it as
-    /// `--experiment-configure`, never as an environment variable.
-    pub experiment_configure: bool,
-    /// The approved main-device declaration experiment.
-    ///
-    /// `true` is the experiment: after capability discovery the connection sends the
-    /// `01/3f` reverse capabilities and then `01/3e` set-up device status with relationship `1`,
-    /// each only when the matching expanded bit was discovered, and the channel is granted the two
-    /// policy rows (`docs/fit4-connection-flow.md`, "Main-device declaration (experiment,
-    /// user-approved 2026-11-23)"). Independent of [`Self::experiment_configure`]. Off by default;
-    /// diagnostics only.
-    pub experiment_main_device: bool,
-    /// The approved DataSync config reply experiment.
-    ///
-    /// Anything but [`DataSyncReply::Off`] is the experiment: a watch-initiated `37/01` config
-    /// request is answered from the shared watch-request hook, for the feature-manager package
-    /// ([`DataSyncReply::FeatureManager`]) or with the generic success
-    /// acknowledgement for every package ([`DataSyncReply::Ack`]). The channel gets the matching
-    /// `Experiment::DATASYNC_REPLY` row (`docs/fit4-connection-flow.md`, "DataSync config reply
-    /// experiment"). Off by default; diagnostics only.
-    pub experiment_datasync_reply: DataSyncReply,
     /// Per-connection account submission (`1a/05`), on by default.
     ///
     /// After capability discovery and before the intent's first command, a non-`pair` connection
     /// sends the same `1a/05` the `pair` flow sends, gated on the same capabilities and capped at
-    /// [`INIT_QUEUE_STEP_TIMEOUT`]; a timeout or error is logged and the connection continues.
+    /// [`SHORT_STEP_TIMEOUT`]; a timeout or error is logged and the connection continues.
     /// Every connection sends it, and its absence was the Fit 4's ~26 s connection
     /// cut (`docs/data/fit4-observed.md` quirk 8). `false` is the diagnostic path exposed by the
     /// CLI as `--no-submit-account`. `pair` submits the account itself, so this never adds a second
     /// copy.
     pub submit_account: bool,
-    /// The approved init-queue experiment.
-    ///
-    /// `true` is the experiment: after capability discovery the connection runs the init queue in
-    /// order — `01/3c`, `1a/05`, `01/31`, `01/30`, `01/3f`/`01/3e`, `01/12`, `01/3d`, `01/35`,
-    /// `01/1d`, `02/05`, `02/02`, `27/01`,
-    /// `2a/06`, `01/21`, `25/04`, `25/0d`, `03/02`, `09/15`, `17/15`, `08/03`, `08/04` — each
-    /// gated by the watch's own capabilities and capped at [`INIT_QUEUE_STEP_TIMEOUT`]. Settings
-    /// writes stay out. The channel gets `Experiment::INIT_QUEUE`
-    /// (`docs/fit4-connection-flow.md`, "Init queue experiment"). Off by default;
-    /// diagnostics only.
-    pub experiment_init_queue: bool,
     /// Read `01/07` after capability discovery and expose the device-reported product model.
     ///
     /// The write front ends set this so they can compare the model the watch reports with the one
     /// selected from the Bluetooth name (`docs/devices/verification.md`, "Write identity"). Read
     /// sessions leave it off; they already read `01/07` for `Area::Device`.
     pub identity_check: bool,
-    /// The watch's advertised name, for the `01/3e` tag `02`.
-    ///
-    /// The name the scan reported, e.g. `HUAWEI WATCH FIT 4-E4E`. Callers pass the discovered
-    /// `DeviceRef.name`; `None` falls back to the profile's display name.
-    pub watch_name: Option<&'a str>,
 }
 
-/// The command `HuaweiState.supportsSmartAlarm` gates the `08/04` read on.
+/// Longest wait for one short, best-effort step.
 ///
-/// Not the request's own command id (`SMART_ALARM`, `0x04`): the gate is the `08/02` command,
-/// checked before `08/04` is sent.
-pub const SMART_ALARM_GATE: u8 = 0x02;
-
-/// Longest wait for one init-queue or account step.
-///
-/// Steps chain with a 2000 ms reply budget and move on when the reply does not come. The
-/// experiments keep exactly that budget and never close the link on a step timeout, so a step the
-/// watch ignores costs two seconds instead of the whole connection.
-pub const INIT_QUEUE_STEP_TIMEOUT: Duration = Duration::from_secs(2);
+/// The account submission and the write-identity read get a 2000 ms reply budget and never close
+/// the link on a timeout, so a watch that ignores the step costs two seconds instead of the whole
+/// connection.
+pub const SHORT_STEP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Command spacing for a real watch: none.
 ///
 /// Live test 2026-11-22 on the Fit 4: the watch refuses commands (`0x000186A4`) about 28–30 s
 /// after a connection starts, whatever the request rate (spacing 400 ms only lowered the number
-/// of commands that fit). The knob stays for experiments; the fix for long areas is to reconnect
-/// and resume, not to slow down.
+/// of commands that fit). The knob stays for slow-link diagnostics; the fix for long areas is to
+/// reconnect and resume, not to slow down.
 pub const LIVE_REQUEST_SPACING: Duration = Duration::ZERO;
 
 /// Time to let macOS tear down a failed RFCOMM channel before `pair` opens a new one.
@@ -561,8 +505,8 @@ pub const LIVE_REQUEST_SPACING: Duration = Duration::ZERO;
 pub const PAIR_RECOVERY_PAUSE: Duration = Duration::from_millis(1500);
 
 impl<'a> ConnectOptions<'a> {
-    /// The Swift CLI's defaults: 10 s requests, a 90 s overall budget, no device scope, OS
-    /// randomness and no progress sink.
+    /// The defaults: 10 s requests, a 90 s overall budget, no device scope, OS randomness and no
+    /// progress sink.
     #[must_use]
     pub fn new(intent: SessionIntent, clock: &'a dyn Clock) -> Self {
         Self {
@@ -578,37 +522,9 @@ impl<'a> ConnectOptions<'a> {
             legacy_bond_policy: LegacyBondPolicy::NotRequired,
             progress: None,
             request_spacing: Duration::ZERO,
-            experiment_configure: false,
-            experiment_main_device: false,
-            experiment_datasync_reply: DataSyncReply::Off,
             submit_account: true,
-            experiment_init_queue: false,
             identity_check: false,
-            watch_name: None,
         }
-    }
-
-    /// Turns the approved post-auth configure experiment on or off (see
-    /// [`Self::experiment_configure`]).
-    #[must_use]
-    pub fn with_experiment_configure(mut self, configure: bool) -> Self {
-        self.experiment_configure = configure;
-        self
-    }
-
-    /// Turns the approved main-device declaration experiment on or off (see
-    /// [`Self::experiment_main_device`]).
-    #[must_use]
-    pub fn with_experiment_main_device(mut self, main_device: bool) -> Self {
-        self.experiment_main_device = main_device;
-        self
-    }
-
-    /// Selects the approved DataSync config reply (see [`Self::experiment_datasync_reply`]).
-    #[must_use]
-    pub fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
-        self.experiment_datasync_reply = reply;
-        self
     }
 
     /// Sets the per-connection account submission (see [`Self::submit_account`]). `false` is the
@@ -619,25 +535,11 @@ impl<'a> ConnectOptions<'a> {
         self
     }
 
-    /// Turns the approved init queue on or off (see [`Self::experiment_init_queue`]).
-    #[must_use]
-    pub fn with_experiment_init_queue(mut self, enabled: bool) -> Self {
-        self.experiment_init_queue = enabled;
-        self
-    }
-
     /// Reads `01/07` after capability discovery for the write identity check (see
     /// [`Self::identity_check`]).
     #[must_use]
     pub fn with_identity_check(mut self, identity_check: bool) -> Self {
         self.identity_check = identity_check;
-        self
-    }
-
-    /// Sets the watch name the `01/3e` declaration carries (see [`Self::watch_name`]).
-    #[must_use]
-    pub fn with_watch_name(mut self, watch_name: &'a str) -> Self {
-        self.watch_name = Some(watch_name);
         self
     }
 
@@ -710,14 +612,8 @@ struct Run<'a> {
     request_id_start: u64,
     bond_policy: LegacyBondPolicy,
     request_spacing: Duration,
-    clock: &'a dyn Clock,
-    experiment_configure: bool,
-    experiment_main_device: bool,
-    experiment_datasync_reply: DataSyncReply,
     submit_account: bool,
-    experiment_init_queue: bool,
     identity_check: bool,
-    watch_name: Option<&'a str>,
 }
 
 /// Connects, authenticates and discovers capabilities.
@@ -921,13 +817,8 @@ pub async fn connect_with<T: Transport + 'static>(
         legacy_bond_policy,
         mut progress,
         request_spacing,
-        experiment_configure,
-        experiment_main_device,
-        experiment_datasync_reply,
         submit_account,
-        experiment_init_queue,
         identity_check,
-        watch_name,
     } = options;
     let request_id_start = request_id_start
         .unwrap_or_else(|| u64::try_from(clock.now().timestamp_millis()).unwrap_or(0));
@@ -942,14 +833,8 @@ pub async fn connect_with<T: Transport + 'static>(
         request_id_start,
         bond_policy: legacy_bond_policy,
         request_spacing,
-        clock,
-        experiment_configure,
-        experiment_main_device,
-        experiment_datasync_reply,
         submit_account,
-        experiment_init_queue,
         identity_check,
-        watch_name,
     };
     let result = connect_inner(transport, profile, store, account, run, &mut progress)
         .await
@@ -1019,46 +904,11 @@ async fn connect_inner<T: Transport + 'static>(
         SessionIntent::MusicManage | SessionIntent::WatchfaceManage
     ));
     channel.set_min_request_interval(run.request_spacing);
-    // The experiments are independent and may run together; the channel holds the flag set so
-    // each keeps its own rows (`huabridge_proto::policy::EXPERIMENT_CONFIGURE`,
-    // `EXPERIMENT_MAIN_DEVICE` and `EXPERIMENT_DATASYNC_REPLY`).
-    let experiments = policy::Experiment::OFF
-        .with(if run.experiment_configure {
-            policy::Experiment::CONFIGURE
-        } else {
-            policy::Experiment::OFF
-        })
-        .with(if run.experiment_main_device {
-            policy::Experiment::MAIN_DEVICE
-        } else {
-            policy::Experiment::OFF
-        })
-        .with(if run.experiment_datasync_reply.is_off() {
-            policy::Experiment::OFF
-        } else {
-            policy::Experiment::DATASYNC_REPLY
-        })
-        .with(if run.experiment_init_queue {
-            policy::Experiment::INIT_QUEUE
-        } else {
-            policy::Experiment::OFF
-        });
-    if !experiments.is_off() {
-        channel.set_experiment(experiments);
-        tracing::info!(
-            configure = run.experiment_configure,
-            main_device = run.experiment_main_device,
-            datasync_reply = run.experiment_datasync_reply.name(),
-            init_queue = run.experiment_init_queue,
-            "diagnostic experiment active on this connection"
-        );
-    }
     if !run.submit_account {
         tracing::info!(
             "diagnostic run: the 1a/05 account submission is disabled on this connection"
         );
     }
-    channel.set_datasync_reply(run.experiment_datasync_reply);
 
     // 1. Link parameters.
     emit(
@@ -1219,9 +1069,6 @@ async fn connect_inner<T: Transport + 'static>(
     // the envelope, several Honor and
     // older models send plaintext TLVs.
     channel.set_transactions_encrypted(profile.transactions_encrypted);
-    if run.experiment_configure {
-        run_configure_experiment(&mut channel, run.clock, deadline).await;
-    }
     let capabilities = capabilities::discover_all(&mut channel, profile).await?;
     emit(
         progress,
@@ -1237,41 +1084,9 @@ async fn connect_inner<T: Transport + 'static>(
         None
     };
 
-    // The main-device declaration comes after capability discovery and before the
-    // intent's first command. Approved experiment only; either reply failing leaves the session
-    // usable.
-    //
-    // The account submission goes first: `1a/05` precedes the declaration, and the account
-    // command is what makes the watch
-    // keep the connection alive (`docs/data/fit4-observed.md` quirk 8).
+    // 7. Account submission. `pair` uses the strict path that fails the run; every other
+    // authenticated intent submits the same command best-effort and continues.
     let is_pair = matches!(run.intent, SessionIntent::Pair(_));
-    let mut account_report = None;
-    if run.submit_account && !is_pair {
-        account_report = send_account_step(&mut channel, account, &capabilities, deadline).await;
-    }
-    let account_sent = account_report.is_some();
-    let watch_name = run.watch_name.unwrap_or(&profile.display_name);
-    let declaration_sent = if run.experiment_main_device {
-        run_main_device_experiment(&mut channel, &capabilities, watch_name, deadline).await;
-        true
-    } else {
-        false
-    };
-    if run.experiment_init_queue {
-        let init = InitQueueContext {
-            capabilities: &capabilities,
-            account,
-            watch_name,
-            protocol_version: parameters.protocol_version,
-            timestamp_millis: run.clock.now().timestamp_millis(),
-            account_sent,
-            declaration_sent,
-            pair_intent: is_pair,
-        };
-        run_init_queue_experiment(&mut channel, &init, deadline).await;
-    }
-
-    // 7. Account submission: `pair`'s own, after the init chain and never twice.
     let account_report = if is_pair {
         emit(
             progress,
@@ -1283,8 +1098,10 @@ async fn connect_inner<T: Transport + 'static>(
             ProgressEvent::Finished(ConnectStage::AccountSubmission),
         );
         Some(report)
+    } else if run.submit_account {
+        send_account_step(&mut channel, account, &capabilities, deadline).await
     } else {
-        account_report
+        None
     };
 
     Ok(AuthenticatedSession {
@@ -1321,7 +1138,7 @@ async fn read_reported_product_model(
         &payload,
     )
     .with_deadline(deadline)
-    .with_timeout(INIT_QUEUE_STEP_TIMEOUT);
+    .with_timeout(SHORT_STEP_TIMEOUT);
     match channel.try_request(request).await {
         Ok(reply) => match device_codec::parse_product_information(&reply.payload) {
             Ok(information) => {
@@ -1348,130 +1165,6 @@ async fn read_reported_product_model(
     }
 }
 
-/// How long the `01/3f` reverse-capabilities request may wait for its reply.
-///
-/// Only `01/3f` is a request. The Fit 4 answered it within the live run
-/// (2026-11-23), but a watch that ignores it must not eat the whole connection budget (the Fit 4's
-/// own limit is about 26 s). Five seconds covers a live reply with margin and leaves the upload its
-/// bytes.
-pub const MAIN_DEVICE_STEP_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Runs the main-device declaration once, for the approved experiment.
-///
-/// The two requests that follow capability discovery: `01/3f` (only when expanded bit 182 is set)
-/// and then `01/3e` (only when bit 109 is set), with relationship `1` ("mainDevice") and the
-/// watch's name. The user
-/// approved both commands on 2026-11-23 (`docs/fit4-connection-flow.md`, "Main-device
-/// declaration (experiment, user-approved 2026-11-23)").
-///
-/// Each step is gated by its own discovered bit, so a watch that advertises only one gets only
-/// that one. `01/3f` is a request and its reply is logged; `01/3e` is **fire-and-forget**:
-/// The init chain simply moves on after its 2 s step timeout when no reply comes, and the
-/// 2026-11-23 live run showed the watch never
-/// answers it directly — it starts sending phone-info requests instead. Waiting for a reply there
-/// made the channel close the link on its own timeout. Nothing on the wire is logged beyond the
-/// step name, whether it was answered and the `7f` code.
-async fn run_main_device_experiment(
-    channel: &mut EncryptedChannel,
-    capabilities: &SessionCapabilities,
-    watch_name: &str,
-    deadline: Instant,
-) {
-    // A silent watch must not consume the connection budget the intent needs.
-    let deadline = deadline.min(Instant::now() + MAIN_DEVICE_STEP_TIMEOUT);
-    if capabilities
-        .capabilities
-        .has_bit(ExpandedCapability::REVERSE_CAPABILITIES)
-    {
-        let payload = device_codec::reverse_capabilities_payload();
-        main_device_step(
-            channel,
-            "01/3f",
-            device_codec::REVERSE_CAPABILITIES_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        tracing::debug!(
-            step = %"01/3f",
-            skipped = %"expanded bit 182 is not set",
-            "main-device"
-        );
-    }
-
-    if capabilities
-        .capabilities
-        .has_bit(ExpandedCapability::MULTI_DEVICE)
-    {
-        // Fire-and-forget: the watch answers by acting as if this host were its phone, not with a
-        // `01/3e` reply. A late reply, if any, is skipped like a push. Sending cannot time out, so
-        // nothing here can close the channel.
-        match send_set_up_device_status(channel, watch_name).await {
-            Ok(()) => tracing::debug!("main-device step=01/3e sent (no reply expected)"),
-            Err(error) => {
-                tracing::debug!(step = %"01/3e", ok = false, %error, "main-device");
-            }
-        }
-    } else {
-        tracing::debug!(
-            step = %"01/3e",
-            skipped = %"expanded bit 109 is not set",
-            "main-device"
-        );
-    }
-}
-
-/// Sends the `01/3e` main-device declaration without waiting for a reply.
-///
-/// Relationship `1` ("mainDevice"), the watch's name, and a single `00`. Both approved
-/// experiments that queue it (the main-device declaration and the init chain) call this one
-/// function, so the
-/// wire bytes cannot drift between them.
-async fn send_set_up_device_status(
-    channel: &mut EncryptedChannel,
-    watch_name: &str,
-) -> Result<(), ChannelError> {
-    let payload = device_codec::set_up_device_status_payload(
-        device_codec::MAIN_DEVICE_RELATIONSHIP,
-        watch_name,
-    );
-    channel
-        .send(
-            device_codec::SERVICE,
-            device_codec::SET_UP_DEVICE_STATUS_COMMAND,
-            &payload,
-            true,
-        )
-        .await
-}
-
-/// Sends the `01/3f` request and logs only the step name and whether it was answered.
-///
-/// Same rule as [`configure_step`]: a watch error is a protocol status (`7f`), not key material,
-/// so it is logged by code, and a failed request never stops the connection. The event text is
-/// `main-device` plus the `step`/`ok`/`code` fields, so a trace line reads
-/// `main-device step=01/3f ok=true`.
-async fn main_device_step(
-    channel: &mut EncryptedChannel,
-    step: &'static str,
-    command: u8,
-    payload: &[u8],
-    deadline: Instant,
-) {
-    let request =
-        EncryptedRequest::new(device_codec::SERVICE, command, payload).with_deadline(deadline);
-    match channel.request(request).await {
-        Ok(reply) => {
-            let code = status_code(&reply.payload);
-            tracing::debug!(step = %step, ok = code.is_none(), code = ?code, "main-device");
-        }
-        Err(error) => {
-            tracing::debug!(step = %step, ok = false, %error, "main-device");
-        }
-    }
-}
-
 /// Sends the `1a/05` account command on a non-pair connection.
 ///
 /// The same payload the `pair` flow sends ([`account::request_payload`], gated on the watch
@@ -1491,544 +1184,27 @@ async fn send_account_step(
     let payload = match account::request_payload(account.id(), &capabilities.capabilities) {
         Ok(payload) => payload,
         Err(error) => {
-            tracing::debug!(step = %"1a/05", ok = false, %error, "init-queue");
+            tracing::debug!(step = %"1a/05", ok = false, %error, "account");
             return None;
         }
     };
     let request = EncryptedRequest::new(account::SERVICE, account::COMMAND, &payload)
         .ignore_unsolicited()
         .with_deadline(deadline)
-        .with_timeout(INIT_QUEUE_STEP_TIMEOUT);
+        .with_timeout(SHORT_STEP_TIMEOUT);
     match channel.try_request(request).await {
         Ok(reply) => {
             let code = status_code(&reply.payload);
-            tracing::debug!(step = %"1a/05", ok = code.is_none(), code = ?code, "init-queue");
+            tracing::debug!(step = %"1a/05", ok = code.is_none(), code = ?code, "account");
             Some(AccountSubmissionReport {
                 response: AccountResponse::ReceivedButUnclassified,
             })
         }
         Err(error) => {
-            tracing::debug!(step = %"1a/05", ok = false, %error, "init-queue");
+            tracing::debug!(step = %"1a/05", ok = false, %error, "account");
             matches!(error, ChannelError::Timeout).then_some(AccountSubmissionReport {
                 response: AccountResponse::SentNoReplyBeforeTimeout,
             })
-        }
-    }
-}
-
-/// Everything the init queue gates on, plus what this connection already sent.
-struct InitQueueContext<'a> {
-    /// The watch's advertised services, commands and expanded bits.
-    capabilities: &'a SessionCapabilities,
-    /// The account the `1a/05` step submits, when no other step already did.
-    account: &'a Account,
-    /// The watch name `01/3e` carries.
-    watch_name: &'a str,
-    /// Protocol version from `01/01`; the notification gates need version 2.
-    protocol_version: Option<u8>,
-    /// The run clock, for the `01/30` timestamp written as milliseconds.
-    timestamp_millis: i64,
-    /// True when this connection already sent `1a/05` before the init chain.
-    account_sent: bool,
-    /// True when the main-device experiment already sent `01/3f` and `01/3e`.
-    declaration_sent: bool,
-    /// True for `pair`, which submits the account itself after this chain.
-    pair_intent: bool,
-}
-
-impl InitQueueContext<'_> {
-    fn command(&self, service: u8, command: u8) -> bool {
-        self.capabilities
-            .capabilities
-            .supports_command(service, command)
-    }
-
-    fn bit(&self, bit: u16) -> bool {
-        self.capabilities.capabilities.has_bit(bit)
-    }
-
-    /// True when the protocol version is 2.
-    fn protocol_version_two(&self) -> bool {
-        self.protocol_version == Some(2)
-    }
-}
-
-/// Runs the dynamic init queue once, for the approved experiment.
-///
-/// The queue's documented order, with each step's own capability gate. Only the reads and the
-/// session/handshake steps are here; every settings write in the same queue stays unsent
-/// (`docs/fit4-connection-flow.md`, "Init queue experiment" lists them).
-///
-/// Every step waits at most [`INIT_QUEUE_STEP_TIMEOUT`] and a
-/// timeout never closes the channel: the chain moves on to the next step. `01/3e` is
-/// fire-and-forget, exactly as in the main-device experiment, because the watch never answers it.
-async fn run_init_queue_experiment(
-    channel: &mut EncryptedChannel,
-    context: &InitQueueContext<'_>,
-    deadline: Instant,
-) {
-    // 01/3C GetDualChannel: BR only (this host is BR only) and expanded bit 56.
-    if context.bit(ExpandedCapability::DUAL_SOCKET) {
-        let payload = device_codec::dual_channel_request_payload(
-            context.bit(ExpandedCapability::EXTEND_SOCKET),
-        );
-        init_queue_request(
-            channel,
-            "01/3c",
-            device_codec::SERVICE,
-            device_codec::DUAL_CHANNEL_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/3c", "expanded bit 56 is not set");
-    }
-
-    // 1A/05 SendExtendedAccountRequest.
-    if context.pair_intent {
-        init_queue_skip("1a/05", "pair submits the account after this chain");
-    } else if context.account_sent {
-        init_queue_skip(
-            "1a/05",
-            "the account submission before this chain already sent it",
-        );
-    } else if !context
-        .capabilities
-        .capabilities
-        .supports_same_account_pairing()
-    {
-        init_queue_skip("1a/05", "1a/05 and 1a/06 are not both advertised");
-    } else {
-        let _ = send_account_step(channel, context.account, context.capabilities, deadline).await;
-    }
-
-    // 01/31 GetSettingRelated.
-    if context.command(device_codec::SERVICE, device_codec::SETTING_RELATED_COMMAND) {
-        let payload = device_codec::setting_related_request_payload();
-        init_queue_request(
-            channel,
-            "01/31",
-            device_codec::SERVICE,
-            device_codec::SETTING_RELATED_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/31", "01/31 is not advertised");
-    }
-
-    // 01/30 AcceptAgreements: the one write in this chain, and the reason it needs approval.
-    if context.command(
-        device_codec::SERVICE,
-        device_codec::ACCEPT_AGREEMENT_COMMAND,
-    ) {
-        let payload = device_codec::accept_agreement_request_payload(context.timestamp_millis);
-        init_queue_request(
-            channel,
-            "01/30",
-            device_codec::SERVICE,
-            device_codec::ACCEPT_AGREEMENT_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/30", "01/30 is not advertised");
-    }
-
-    // 01/3F and 01/3E, the main-device declaration (shared code with the other experiment).
-    if context.declaration_sent {
-        init_queue_skip("01/3f", "the main-device experiment already sent it");
-        init_queue_skip("01/3e", "the main-device experiment already sent it");
-    } else {
-        if context.bit(ExpandedCapability::REVERSE_CAPABILITIES) {
-            let payload = device_codec::reverse_capabilities_payload();
-            init_queue_request(
-                channel,
-                "01/3f",
-                device_codec::SERVICE,
-                device_codec::REVERSE_CAPABILITIES_COMMAND,
-                &payload,
-                deadline,
-            )
-            .await;
-        } else {
-            init_queue_skip("01/3f", "expanded bit 182 is not set");
-        }
-        if context.bit(ExpandedCapability::MULTI_DEVICE) {
-            // Fire-and-forget, like the main-device experiment: the watch reacts by asking for
-            // phone information instead of answering `01/3e`.
-            match send_set_up_device_status(channel, context.watch_name).await {
-                Ok(()) => tracing::debug!("init-queue step=01/3e sent (no reply expected)"),
-                Err(error) => {
-                    tracing::debug!(step = %"01/3e", ok = false, %error, "init-queue");
-                }
-            }
-        } else {
-            init_queue_skip("01/3e", "expanded bit 109 is not set");
-        }
-    }
-
-    // 01/12 GetActivityType.
-    if context.command(device_codec::SERVICE, device_codec::ACTIVITY_TYPE_COMMAND) {
-        let payload = device_codec::activity_type_request_payload();
-        init_queue_request(
-            channel,
-            "01/12",
-            device_codec::SERVICE,
-            device_codec::ACTIVITY_TYPE_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/12", "01/12 is not advertised");
-    }
-
-    // 01/3D GetWearStatus.
-    if context.bit(ExpandedCapability::MULTI_DEVICE) {
-        let payload = device_codec::wear_status_request_payload();
-        init_queue_request(
-            channel,
-            "01/3d",
-            device_codec::SERVICE,
-            device_codec::WEAR_STATUS_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/3d", "expanded bit 109 is not set");
-    }
-
-    // 01/35 GetConnectStatus (`connected = 1`).
-    if context.command(device_codec::SERVICE, device_codec::CONNECT_STATUS_COMMAND) {
-        let payload = device_codec::connect_status_request_payload();
-        init_queue_request(
-            channel,
-            "01/35",
-            device_codec::SERVICE,
-            device_codec::CONNECT_STATUS_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/35", "01/35 is not advertised");
-    }
-
-    // 01/1D GetDndLiftWristType: a read of the watch's DND/lift type.
-    if context.command(
-        device_codec::SERVICE,
-        device_codec::DND_LIFT_WRIST_TYPE_COMMAND,
-    ) {
-        let payload = device_codec::dnd_lift_wrist_type_request_payload();
-        init_queue_request(
-            channel,
-            "01/1d",
-            device_codec::SERVICE,
-            device_codec::DND_LIFT_WRIST_TYPE_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/1d", "01/1d is not advertised");
-    }
-
-    // Notification capabilities and constraints. The constraints read needs `02/01` and protocol
-    // version 2. The capabilities read is gated on the byte the `02/05` reply itself stores and
-    // defaults to `0xFF`; bit 1 of `0xFF` is set, so the read is never queued on a first run; this
-    // host has no such store either.
-    init_queue_skip(
-        "02/05",
-        "no stored notification-capabilities byte (defaults to 0xFF)",
-    );
-    if context.protocol_version_two()
-        && context.command(
-            device_codec::NOTIFICATIONS_SERVICE,
-            device_codec::NOTIFICATION_ALERT_COMMAND,
-        )
-    {
-        let payload = device_codec::notification_constraints_request_payload();
-        init_queue_request(
-            channel,
-            "02/02",
-            device_codec::NOTIFICATIONS_SERVICE,
-            device_codec::NOTIFICATION_CONSTRAINTS_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip(
-            "02/02",
-            "02/01 is not advertised, or protocol version is not 2",
-        );
-    }
-
-    // 27/01 WatchfaceParams.
-    if context.command(watchface_codec::SERVICE, watchface_codec::PARAMETERS) {
-        let payload = watchface_codec::parameters_request().payload;
-        init_queue_request(
-            channel,
-            "27/01",
-            watchface_codec::SERVICE,
-            watchface_codec::PARAMETERS,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("27/01", "27/01 is not advertised");
-    }
-
-    // 2A/06 AppInfoParams.
-    if context.command(apps_codec::SERVICE, apps_codec::PARAMETERS) {
-        let payload = apps_codec::parameters_request().payload;
-        init_queue_request(
-            channel,
-            "2a/06",
-            apps_codec::SERVICE,
-            apps_codec::PARAMETERS,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("2a/06", "2a/06 is not advertised");
-    }
-
-    // 01/21 GetDefaultSwitch.
-    if context.command(device_codec::SERVICE, device_codec::DEFAULT_SWITCH_COMMAND) {
-        let payload = device_codec::default_switch_request_payload();
-        init_queue_request(
-            channel,
-            "01/21",
-            device_codec::SERVICE,
-            device_codec::DEFAULT_SWITCH_COMMAND,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("01/21", "01/21 is not advertised");
-    }
-
-    // 25/04 MusicInfoParams and 25/0D ExtendedMusicInfoParams: both gated on
-    // `supportsMusicUploading()` (`25/04`), which is also what makes 25/0d reachable.
-    let music = context.command(music_codec::SERVICE, music_codec::INFO);
-    if music {
-        let payload = music_codec::info_request().payload;
-        init_queue_request(
-            channel,
-            "25/04",
-            music_codec::SERVICE,
-            music_codec::INFO,
-            &payload,
-            deadline,
-        )
-        .await;
-        let payload = music_codec::extended_info_request().payload;
-        init_queue_request(
-            channel,
-            "25/0d",
-            music_codec::SERVICE,
-            music_codec::EXTENDED_INFO,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("25/04", "25/04 is not advertised");
-        init_queue_skip("25/0d", "25/04 is not advertised");
-    }
-
-    // 03/02 GetContactsCount: `supportsContacts()` gates on `03/01`.
-    if context.command(contacts_codec::SERVICE, 0x01) {
-        let payload = contacts_codec::request().payload;
-        init_queue_request(
-            channel,
-            "03/02",
-            contacts_codec::SERVICE,
-            contacts_codec::CAPACITY,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("03/02", "service 0x03 is not advertised");
-    }
-
-    // 09/15 GetOTAChangeLog: expanded bit 52 and a known OTA software version. This host never
-    // reads an OTA version, so the second half of the gate can never hold.
-    if context.bit(ExpandedCapability::OTA_CHANGELOG) {
-        init_queue_skip("09/15", "the watch's OTA software version was never read");
-    } else {
-        init_queue_skip("09/15", "expanded bit 52 is not set");
-    }
-
-    // 17/15 GetWorkoutCapability.
-    if context.command(workout_codec::SERVICE, workout_codec::COMMAND_CAPABILITY) {
-        let payload = workout_codec::supports_new_steps_request();
-        init_queue_request(
-            channel,
-            "17/15",
-            workout_codec::SERVICE,
-            workout_codec::COMMAND_CAPABILITY,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("17/15", "17/15 is not advertised");
-    }
-
-    // 08/03 GetEventAlarmList and 08/04 GetSmartAlarmList.
-    if context.command(alarms_codec::SERVICE, alarms_codec::EVENT_ALARMS) {
-        let payload = alarms_codec::event_alarms_request().payload;
-        init_queue_request(
-            channel,
-            "08/03",
-            alarms_codec::SERVICE,
-            alarms_codec::EVENT_ALARMS,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("08/03", "08/03 is not advertised");
-    }
-    if context.command(alarms_codec::SERVICE, alarms_codec::EVENT_ALARMS)
-        && context.command(alarms_codec::SERVICE, SMART_ALARM_GATE)
-    {
-        let payload = alarms_codec::smart_alarm_request().payload;
-        init_queue_request(
-            channel,
-            "08/04",
-            alarms_codec::SERVICE,
-            alarms_codec::SMART_ALARM,
-            &payload,
-            deadline,
-        )
-        .await;
-    } else {
-        init_queue_skip("08/04", "08/03 and 08/02 are not both advertised");
-    }
-}
-
-/// Sends one init-queue step and logs only its name, whether it was answered and the `7f` code.
-///
-/// Same rule as the configure and main-device steps: a watch error is a protocol status, not key
-/// material, and a failed step never stops the connection. The reply is not parsed: the experiment
-/// asks whether the step changes the session, not what the watch answered.
-///
-/// Every unsolicited push is skipped while the step waits. The account command and the agreement
-/// write make the watch start phone-side traffic (`37/04` DictData, `0f/04` Weather, `37/01`
-/// DataSync); a step must log and continue, not fail the session because the watch chose to talk.
-async fn init_queue_request(
-    channel: &mut EncryptedChannel,
-    step: &'static str,
-    service: u8,
-    command: u8,
-    payload: &[u8],
-    deadline: Instant,
-) {
-    let request = EncryptedRequest::new(service, command, payload)
-        .ignore_unsolicited()
-        .with_deadline(deadline)
-        .with_timeout(INIT_QUEUE_STEP_TIMEOUT);
-    match channel.try_request(request).await {
-        Ok(reply) => {
-            let code = status_code(&reply.payload);
-            tracing::debug!(step = %step, ok = code.is_none(), code = ?code, "init-queue");
-        }
-        Err(error) => {
-            tracing::debug!(step = %step, ok = false, %error, "init-queue");
-        }
-    }
-}
-
-/// Logs an init-queue step the capability gate would have skipped.
-fn init_queue_skip(step: &'static str, gate: &'static str) {
-    tracing::debug!(step = %step, skipped = %gate, "init-queue");
-}
-
-/// Runs the post-auth configure step once, for the approved experiment.
-///
-/// `01/07` (product information), `01/05` (set time) and `01/08` (battery), in that order, then
-/// the supported-services discovery the caller already runs. The reference flow re-sends `01/05`
-/// when the watch's reported time differs by even one second; this experiment sends it once, so
-/// the effect of the step
-/// stays one variable.
-///
-/// The time comes from the run's [`Clock`] and the machine's zone offset, encoded exactly as
-/// `DeviceConfig.TimeRequest` over `HuaweiUtil.getTimeAndZoneId`
-/// ([`huabridge_proto::codec::device::set_time_payload`]). Nothing on the wire is logged: one debug
-/// line per step carries the command and whether the watch answered.
-async fn run_configure_experiment(
-    channel: &mut EncryptedChannel,
-    clock: &dyn Clock,
-    deadline: Instant,
-) {
-    let product = device_codec::product_information_request_payload();
-    configure_step(
-        channel,
-        "01/07",
-        device_codec::PRODUCT_INFORMATION_COMMAND,
-        &product,
-        deadline,
-    )
-    .await;
-
-    let now = clock.now();
-    let zone_offset = chrono::TimeZone::offset_from_utc_datetime(&chrono::Local, &now.naive_utc())
-        .local_minus_utc();
-    let time = device_codec::set_time_payload(now.timestamp(), zone_offset);
-    configure_step(
-        channel,
-        "01/05",
-        device_codec::SET_TIME_COMMAND,
-        &time,
-        deadline,
-    )
-    .await;
-
-    let battery = device_codec::battery_request_payload();
-    configure_step(
-        channel,
-        "01/08",
-        device_codec::BATTERY_COMMAND,
-        &battery,
-        deadline,
-    )
-    .await;
-}
-
-/// Sends one configure command and logs only the step name and whether it was answered.
-///
-/// A watch error reply is a protocol status (`7f`), not key material, so it is logged by code. A
-/// failed request does not stop the connection: the experiment asks whether the *step* changes the
-/// session limit, and the caller's own stage reports any real failure. The event text is
-/// `configure` plus the fields, so a trace line reads `configure step=01/05 ok=true`.
-async fn configure_step(
-    channel: &mut EncryptedChannel,
-    step: &'static str,
-    command: u8,
-    payload: &[u8],
-    deadline: Instant,
-) {
-    let request =
-        EncryptedRequest::new(device_codec::SERVICE, command, payload).with_deadline(deadline);
-    match channel.request(request).await {
-        Ok(reply) => {
-            let code = status_code(&reply.payload);
-            tracing::debug!(step = %step, ok = code.is_none(), code = ?code, "configure");
-        }
-        Err(error) => {
-            tracing::debug!(step = %step, ok = false, %error, "configure");
         }
     }
 }
@@ -2471,7 +1647,7 @@ async fn submit_account(
             })
         }
         // Authentication already succeeded and the credential is stored; only the reply is
-        // missing, which the Swift CLI reports instead of failing the run.
+        // missing, which is reported instead of failing the run.
         Err(ChannelError::Timeout) => Ok(AccountSubmissionReport {
             response: AccountResponse::SentNoReplyBeforeTimeout,
         }),
@@ -2840,15 +2016,11 @@ mod stale_pairing_tests {
     }
 
     #[test]
-    fn the_connection_defaults_keep_every_experiment_off() {
+    fn the_connection_defaults_submit_the_account() {
         let options = ConnectOptions::new(
             SessionIntent::Fetch(Area::Capabilities),
             &crate::clock::SystemClock,
         );
-        assert!(!options.experiment_configure);
-        assert!(!options.experiment_main_device);
-        assert_eq!(options.experiment_datasync_reply, DataSyncReply::Off);
-        assert!(!options.experiment_init_queue);
         assert!(options.submit_account);
         assert!(!options.identity_check);
     }

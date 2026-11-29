@@ -9,7 +9,6 @@
 //! TypeScript bindings are regenerated from `collect_commands!`/`collect_events!` by a debug
 //! build.
 
-#![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
 
 pub mod cache;
@@ -766,7 +765,10 @@ fn upload_size_problem(len: usize) -> Option<String> {
 /// upload's own failure.
 #[tauri::command]
 #[specta::specta]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the command mirrors the upload request fields"
+)]
 async fn upload_music(
     state: State<'_, Arc<AppState>>,
     app: AppHandle,

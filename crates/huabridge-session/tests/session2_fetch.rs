@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 //! End-to-end `fetch` tests against the virtual Watch Fit 4.
 //!
@@ -20,7 +25,7 @@ use huabridge_proto::codec::encoding::WatchError;
 use huabridge_proto::crypto::primitives::AuthToken;
 use huabridge_proto::frame::{FrameDecoder, encode as encode_frames};
 use huabridge_proto::message::Message;
-use huabridge_proto::policy::{Area, DataSyncReply, Intent};
+use huabridge_proto::policy::{Area, Intent};
 use huabridge_proto::tlv::{Tlv, TlvField};
 use huabridge_session::account::Account;
 use huabridge_session::areas::{AreaError, music};
@@ -47,7 +52,7 @@ use huabridge_sim::dataset::{
     LONG_RUN_MAX_MET, SIM_BATTERY_PERCENT, SIM_PRODUCT_MODEL, SimDataset, TRU_SLEEP_DICT_ID,
     TRU_SLEEP_RECORD_COUNT,
 };
-use huabridge_sim::engine::{DataSyncConfigModel, MainDeviceModel, SimConfig};
+use huabridge_sim::engine::SimConfig;
 use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huabridge_sim::{Scenario, SimDataset as ReexportedDataset};
 use huabridge_transport::{Transport, TransportError};
@@ -398,12 +403,6 @@ struct SimOpener {
     limit: Option<(usize, LimitMode)>,
     timeout: Duration,
     drop_first_files_link: bool,
-    experiment_configure: bool,
-    experiment_main_device: bool,
-    main_device: Option<MainDeviceModel>,
-    experiment_datasync_reply: DataSyncReply,
-    datasync_config: Option<DataSyncConfigModel>,
-    experiment_init_queue: bool,
     /// The per-connection account submission (`1a/05`); on unless a test turns it off.
     submit_account: bool,
     /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
@@ -425,52 +424,10 @@ impl SimOpener {
             limit: None,
             timeout: Duration::from_secs(5),
             drop_first_files_link: false,
-            experiment_configure: false,
-            experiment_main_device: false,
-            main_device: None,
-            experiment_datasync_reply: DataSyncReply::Off,
-            datasync_config: None,
-            experiment_init_queue: false,
             submit_account: true,
             session_limit: None,
             unreachable: Vec::new(),
         }
-    }
-
-    /// Runs the approved post-auth configure experiment on every connection.
-    fn with_experiment_configure(mut self, configure: bool) -> Self {
-        self.experiment_configure = configure;
-        self
-    }
-
-    /// Runs the approved main-device declaration experiment on every connection.
-    fn with_experiment_main_device(mut self, main_device: bool) -> Self {
-        self.experiment_main_device = main_device;
-        self
-    }
-
-    /// Arms the simulator's main-device model: bits 109/182 and the `01/3f`/`01/3e` policy rows.
-    fn with_main_device(mut self, model: MainDeviceModel) -> Self {
-        self.main_device = Some(model);
-        self
-    }
-
-    /// Runs the approved DataSync config reply on every connection.
-    fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
-        self.experiment_datasync_reply = reply;
-        self
-    }
-
-    /// Arms the simulator's repeated `37/01` config request on every connection.
-    fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
-        self.datasync_config = Some(model);
-        self
-    }
-
-    /// Runs the approved init queue on every connection.
-    fn with_experiment_init_queue(mut self, enabled: bool) -> Self {
-        self.experiment_init_queue = enabled;
-        self
     }
 
     /// Turns the per-connection account submission on or off.
@@ -536,18 +493,7 @@ impl SessionOpener for SimOpener {
         } else {
             self.scenario
         };
-        let mut config = SimConfig::for_scenario(scenario)
-            .with_intent(Intent::Fetch(area))
-            .with_experiment_configure(self.experiment_configure);
-        if let Some(model) = self.main_device {
-            config = config.with_main_device(model);
-        }
-        if let Some(model) = self.datasync_config {
-            config = config.with_datasync_config(model);
-        }
-        if self.experiment_init_queue {
-            config = config.with_experiment_init_queue(true);
-        }
+        let mut config = SimConfig::for_scenario(scenario).with_intent(Intent::Fetch(area));
         if let Some(limit) = self.session_limit {
             config = config.with_session_limit(limit);
         }
@@ -569,10 +515,6 @@ impl SessionOpener for SimOpener {
             ConnectOptions::new(SessionIntent::Fetch(area), clock())
                 .with_device_address(SIM_ADDRESS)
                 .with_timeout(self.timeout)
-                .with_experiment_configure(self.experiment_configure)
-                .with_experiment_main_device(self.experiment_main_device)
-                .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                .with_experiment_init_queue(self.experiment_init_queue)
                 .with_submit_account(self.submit_account),
         )
         .await
@@ -1890,288 +1832,6 @@ async fn a_session_refusal_on_the_dictionary_init_stays_resumable() {
     assert_no_violations(&opener);
 }
 
-/// The approved main-device experiment on `fetch`: the two declarations follow capability
-/// discovery, precede the area's first command, and the area is still read.
-#[tokio::test]
-async fn the_main_device_declaration_runs_before_the_area_commands() {
-    let mut opener = SimOpener::new(Scenario::Default)
-        .with_main_device(MainDeviceModel::FIT4)
-        .with_experiment_main_device(true);
-    let report = fetch_areas(
-        &mut opener,
-        &[Area::Activity],
-        &options(window(30, 200)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-
-    assert!(
-        report.area(Area::Activity).is_some_and(AreaOutcome::is_ok),
-        "the area must still be read with the experiment on"
-    );
-    assert_no_violations(&opener);
-    for handle in &opener.handles {
-        let served = handle.served_commands();
-        let declaration = handle
-            .main_device_declaration()
-            .expect("the declaration reached the watch");
-        assert_eq!(declaration.relationship, 1);
-        let reverse = served
-            .iter()
-            .position(|command| *command == (0x01, 0x3f))
-            .unwrap_or_else(|| panic!("01/3f missing: {served:?}"));
-        let declare = served
-            .iter()
-            .position(|command| *command == (0x01, 0x3e))
-            .unwrap_or_else(|| panic!("01/3e missing: {served:?}"));
-        let area = served
-            .iter()
-            .position(|command| *command == (0x07, 0x03))
-            .expect("the activity read starts with 07/03");
-        assert!(
-            served[..reverse].contains(&(0x01, 0x37)),
-            "discovery first: {served:?}"
-        );
-        assert!(reverse < declare, "reverse capabilities come first");
-        assert!(declare < area, "the declaration precedes the area read");
-        // The watch asks for phone information right after the declaration; the host answers
-        // fixed values while the area request is outstanding.
-        let answer = handle
-            .phone_info_answer()
-            .expect("the phone-info request was answered");
-        assert_eq!(
-            answer.payload,
-            [
-                0x02, 0x00, 0x04, 0x00, 0x08, 0x02, 0x31, 0x34, 0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98,
-                0x15, 0x00, 0x16, 0x01, 0x00,
-            ]
-        );
-        assert!(served.contains(&(0x01, 0x10)));
-    }
-
-    // Switch off: the same watch receives neither declaration.
-    let mut plain = SimOpener::new(Scenario::Default).with_main_device(MainDeviceModel::FIT4);
-    let baseline = fetch_areas(
-        &mut plain,
-        &[Area::Activity],
-        &options(window(30, 200)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-    assert!(
-        baseline
-            .area(Area::Activity)
-            .is_some_and(AreaOutcome::is_ok)
-    );
-    assert_no_violations(&plain);
-    for handle in &plain.handles {
-        let served = handle.served_commands();
-        for step in [(0x01, 0x3f), (0x01, 0x3e)] {
-            assert!(
-                !served.contains(&step),
-                "switch off sent {step:?}: {served:?}"
-            );
-        }
-    }
-}
-
-/// The approved post-auth configure experiment, from `docs/fit4-connection-flow.md`.
-///
-/// `01/07`, `01/05` and `01/08` follow authentication in the reference flow, and this host
-/// normally sends none of them.
-/// With the switch on they must arrive first, in that order, before capability discovery, and the
-/// area must still be read.
-#[tokio::test]
-async fn the_configure_experiment_sends_three_commands_before_capability_discovery() {
-    let experiment = SimOpener::new(Scenario::Default).with_experiment_configure(true);
-    let mut experiment = experiment;
-    let report = fetch_areas(
-        &mut experiment,
-        &[Area::Activity],
-        &options(window(30, 200)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-
-    assert!(
-        report.area(Area::Activity).is_some_and(AreaOutcome::is_ok),
-        "the area must still be read with the experiment on"
-    );
-    assert_no_violations(&experiment);
-
-    for handle in &experiment.handles {
-        let served = handle.served_commands();
-        assert_eq!(
-            served.get(..3),
-            Some(&[(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)][..]),
-            "the configure step must come first, in documented order: {served:?}"
-        );
-        assert_eq!(
-            served.get(3).copied(),
-            Some((0x01, 0x02)),
-            "capability discovery follows the configure step: {served:?}"
-        );
-        assert!(
-            !served.contains(&(0x01, 0x05))
-                || served.iter().filter(|c| **c == (0x01, 0x05)).count() == 1,
-            "set-time is sent once per connection: {served:?}"
-        );
-    }
-
-    // The same area with the switch off sends none of the three.
-    let mut plain = SimOpener::new(Scenario::Default);
-    let baseline = fetch_areas(
-        &mut plain,
-        &[Area::Activity],
-        &options(window(30, 200)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-    assert!(
-        baseline
-            .area(Area::Activity)
-            .is_some_and(AreaOutcome::is_ok)
-    );
-    assert_no_violations(&plain);
-    for handle in &plain.handles {
-        let served = handle.served_commands();
-        assert_eq!(served.first().copied(), Some((0x01, 0x02)), "{served:?}");
-        for step in [(0x01, 0x05), (0x01, 0x07), (0x01, 0x08)] {
-            assert!(
-                !served.contains(&step),
-                "switch off sent {step:?}: {served:?}"
-            );
-        }
-    }
-}
-
-/// The watch's repeated `37/01` config request, answered, keeps a long read on one connection.
-///
-/// The virtual watch sends three copies at served-command 3, 4 and 5 and closes the connection
-/// one command after the third when none was answered (`docs/data/fit4-observed.md` quirk 13). The
-/// workouts area needs more commands than that, so with the reply experiment off the read fails and
-/// with it on the same read finishes on the first connection.
-#[tokio::test]
-async fn the_datasync_reply_keeps_a_long_fetch_on_one_connection() {
-    let opts = options(window(7, 2_000));
-
-    let mut plain = SimOpener::new(Scenario::Default);
-    let baseline = fetch_areas(
-        &mut plain,
-        &[Area::Workouts],
-        &opts,
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-    assert!(
-        baseline
-            .area(Area::Workouts)
-            .is_some_and(AreaOutcome::is_ok),
-        "the baseline read must finish"
-    );
-
-    let mut answered = SimOpener::new(Scenario::Default)
-        .with_datasync_config(DataSyncConfigModel::at([3, 4, 5], 1))
-        .with_experiment_datasync_reply(DataSyncReply::Ack);
-    let report = fetch_areas(
-        &mut answered,
-        &[Area::Workouts],
-        &opts,
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-
-    assert_eq!(
-        area_json(&report, Area::Workouts),
-        area_json(&baseline, Area::Workouts),
-        "the answered read must return the same data"
-    );
-    assert_eq!(
-        opened_for(&answered, Area::Workouts),
-        1,
-        "one connection must be enough"
-    );
-    let watch = answered.handles.first().expect("one watch");
-    assert!(
-        !watch.datasync_answers().is_empty(),
-        "the host answered the config request"
-    );
-    assert_no_violations(&answered);
-}
-
-/// The same watch without the experiment keeps cutting the read, which then needs many
-/// connections (fetch resumes at the next item; an upload cannot).
-#[tokio::test]
-async fn without_the_datasync_reply_a_long_fetch_needs_many_connections() {
-    let mut opener = SimOpener::new(Scenario::Default)
-        .with_datasync_config(DataSyncConfigModel::at([3, 4, 5], 1));
-    let report = fetch_areas(
-        &mut opener,
-        &[Area::Workouts],
-        &options(window(7, 2_000)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-
-    // The data still arrives, but only because every cut is resumed on a fresh connection.
-    let opened = opened_for(&opener, Area::Workouts);
-    assert!(
-        report.area(Area::Workouts).is_some_and(AreaOutcome::is_ok),
-        "the resumed read must still finish, got {:?}",
-        report.area(Area::Workouts)
-    );
-    assert!(
-        opened > 1,
-        "the unanswered copies must cut at least one connection, opened={opened}"
-    );
-    for handle in &opener.handles {
-        assert!(
-            handle.datasync_answers().is_empty(),
-            "the switch is off, so the host never answers"
-        );
-    }
-    assert!(
-        opener
-            .handles
-            .iter()
-            .any(huabridge_sim::transport::SimWatchHandle::is_closed),
-        "at least one connection was cut by the watch"
-    );
-}
-
-/// A fetch with both new switches on reads exactly the same data and completes.
-#[tokio::test]
-async fn a_fetch_with_the_init_queue_experiment_still_completes() {
-    let areas = [Area::Device, Area::Activity];
-    let mut plain = SimOpener::new(Scenario::Default);
-    let baseline = fetch_areas(
-        &mut plain,
-        &areas,
-        &options(window(7, 2_000)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-
-    let mut opener = SimOpener::new(Scenario::Default).with_experiment_init_queue(true);
-    let report = fetch_areas(
-        &mut opener,
-        &areas,
-        &options(window(7, 2_000)),
-        &mut huabridge_session::fetch::NullFetchProgress,
-    )
-    .await;
-
-    for area in areas {
-        assert_eq!(
-            area_json(&report, area),
-            area_json(&baseline, area),
-            "the {area:?} read is unchanged by the init queue"
-        );
-    }
-    assert_no_violations(&plain);
-    assert_no_violations(&opener);
-}
-
 /// Every fetch connection submits the account once, after capability discovery and before the
 /// area's first command.
 #[tokio::test]
@@ -3103,7 +2763,7 @@ async fn a_disabled_sync_timing_recorder_keeps_no_records() {
 /// The numbers are in-process simulator times, not Bluetooth throughput.
 #[tokio::test]
 #[ignore = "sanitized benchmark: prints timing lines for the simulator"]
-#[allow(clippy::print_stdout)]
+#[allow(clippy::print_stdout, reason = "the benchmark test prints its timing")]
 async fn sync_timing_benchmark() {
     let mut opener = SimOpener::new(Scenario::Default);
     let mut progress = Vec::new();
@@ -3157,7 +2817,7 @@ async fn sync_timing_benchmark() {
 /// store. Offline and in-process, like the other benchmark.
 #[tokio::test]
 #[ignore = "sanitized benchmark: prints the desktop first/second sync timing"]
-#[allow(clippy::print_stdout)]
+#[allow(clippy::print_stdout, reason = "the benchmark test prints its timing")]
 async fn sync_timing_desktop_benchmark() {
     // The desktop's standard selection: device carries the capability map, files runs last.
     let areas = [
@@ -3232,7 +2892,7 @@ async fn sync_timing_desktop_benchmark() {
     print_desktop_run("desktop-second", &second_timing);
 }
 
-#[allow(clippy::print_stdout)]
+#[allow(clippy::print_stdout, reason = "the benchmark test prints its timing")]
 fn print_desktop_run(mode: &str, timing: &SyncTiming) {
     for area in timing.areas() {
         println!("sync timing mode={mode} {}", area.summary());

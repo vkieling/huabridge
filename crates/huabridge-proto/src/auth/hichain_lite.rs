@@ -99,7 +99,10 @@ impl<'a> LiteFlow<'a> {
     /// [`LiteError::UnsupportedMode`] for a support type outside `0x01`–`0x03`,
     /// [`LegacyError::PendingCredentialExists`] for `resumeBind`, the credential and exchange
     /// errors from [`super::legacy::LegacyFlow::new`], and a random failure.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the exchange mirrors the handshake inputs"
+    )]
     pub fn new(
         parameters: &LinkParameters,
         auth_algorithm: u8,

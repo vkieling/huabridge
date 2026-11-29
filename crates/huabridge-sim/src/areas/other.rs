@@ -21,8 +21,7 @@ use super::{
 };
 use crate::dataset::SimDataset;
 use crate::engine::{
-    DataSyncConfigModel, MainDeviceModel, MusicMetadataTiming, MusicStoredName, UploadCutoff,
-    UploadResume, UploadResumeMode,
+    MusicMetadataTiming, MusicStoredName, UploadCutoff, UploadResume, UploadResumeMode,
 };
 use crate::{Responder, SimContext};
 
@@ -305,14 +304,6 @@ pub struct OtherResponder {
     metadata_timing: MusicMetadataTiming,
     /// What this watch calls the file it stored.
     stored_name: MusicStoredName,
-    /// Main-device model: an upload window that closes unless the declaration arrived.
-    main_device_window: Option<u32>,
-    /// Set once the host sent `01/3e` with relationship `1` on this connection.
-    main_device_declared: bool,
-    /// DataSync model: an upload window that closes unless the config request was answered.
-    datasync_window: Option<u32>,
-    /// Set once the host answered the watch's `37/01` on this connection.
-    datasync_answered: bool,
     /// What `25/04`, `25/05` and `25/06` report.
     music_library: MusicLibraryModel,
     /// What a successful `25/08` echoes back.
@@ -385,10 +376,6 @@ impl OtherResponder {
             resume: None,
             metadata_timing: MusicMetadataTiming::default(),
             stored_name: MusicStoredName::default(),
-            main_device_window: None,
-            main_device_declared: false,
-            datasync_window: None,
-            datasync_answered: false,
             music_library: MusicLibraryModel::default(),
             music_operation_echo: MusicOperationEcho::default(),
             music_page_fault: MusicPageFault::default(),
@@ -422,32 +409,6 @@ impl OtherResponder {
         self.metadata_timing = timing;
         self.stored_name = stored_name;
         self
-    }
-
-    /// Arms the main-device model's upload window (see
-    /// [`MainDeviceModel`](crate::engine::MainDeviceModel)).
-    #[must_use]
-    pub fn with_main_device(mut self, main_device: Option<MainDeviceModel>) -> Self {
-        self.main_device_window = main_device.and_then(|model| model.upload_window);
-        self
-    }
-
-    /// The host declared itself the watch's main device on this connection.
-    pub fn declare_main_device(&mut self) {
-        self.main_device_declared = true;
-    }
-
-    /// Arms the DataSync model's upload window (see
-    /// [`DataSyncConfigModel`](crate::engine::DataSyncConfigModel)).
-    #[must_use]
-    pub fn with_datasync_config(mut self, model: Option<DataSyncConfigModel>) -> Self {
-        self.datasync_window = model.and_then(|model| model.upload_window);
-        self
-    }
-
-    /// The host answered the watch's `37/01` on this connection.
-    pub fn answer_datasync_config(&mut self) {
-        self.datasync_answered = true;
     }
 
     /// Replaces what `25/04`, `25/05` and `25/06` report.
@@ -913,21 +874,6 @@ impl OtherResponder {
         if upload.bytes.len() < upload.declared_size as usize {
             let stored = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
             let this_connection = upload.bytes.len().saturating_sub(upload.connection_start);
-            // The main-device model: a watch that treats an undeclared host as temporary ends the
-            // connection at its window. The declaration must have arrived on this connection.
-            if self.main_device_window.is_some_and(|limit| {
-                !self.main_device_declared
-                    && u32::try_from(this_connection).unwrap_or(u32::MAX) >= limit
-            }) {
-                return self.cut_off();
-            }
-            // The DataSync model: the same window, disarmed by the host's `37/01` answer.
-            if self.datasync_window.is_some_and(|limit| {
-                !self.datasync_answered
-                    && u32::try_from(this_connection).unwrap_or(u32::MAX) >= limit
-            }) {
-                return self.cut_off();
-            }
             if matches!(
                 self.cutoff,
                 Some(UploadCutoff::AfterBytes(limit))

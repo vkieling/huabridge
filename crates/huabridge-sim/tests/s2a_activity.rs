@@ -4,7 +4,12 @@
 //! from `docs/data/activity.md` and validated against every fixture case before it is used on the
 //! simulator's own replies.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 #[path = "s2a_common/mod.rs"]
 mod common;

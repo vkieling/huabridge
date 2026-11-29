@@ -4,7 +4,6 @@
 //! Bluetooth devices. Implementations live in `memory`, `mock`, `swift_helper` (macOS) and
 //! `bluer` (Linux, later). The traits are transport-agnostic so the session layer and the
 //! simulator can be tested without Bluetooth.
-#![allow(unused_crate_dependencies)]
 #![forbid(unsafe_code)]
 
 use std::future::Future;

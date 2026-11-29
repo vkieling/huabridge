@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 //! End-to-end music upload against the virtual Watch Fit 4, one and several connections.
 //!
@@ -18,7 +23,6 @@ use chrono::{DateTime, Utc};
 use huabridge_devices::DeviceProfile;
 use huabridge_proto::auth::path::{AuthPath, AuthenticationMode};
 use huabridge_proto::crypto::primitives::AuthToken;
-use huabridge_proto::policy::DataSyncReply;
 use huabridge_proto::policy::Intent;
 use huabridge_session::account::Account;
 use huabridge_session::clock::Clock;
@@ -31,12 +35,12 @@ use huabridge_session::credentials::{
 };
 use huabridge_session::music_upload::{
     CutoffCode, MAX_SKIPPED_PUSHES, MAX_UPLOAD_CONNECTIONS, MusicUploadError, MusicUploadMetadata,
-    MusicUploadOutcome, UploadCutStatus, UploadOptions, UploadProgress, UploadSessions,
-    UploadStage, UploadStep, upload_music,
+    MusicUploadOutcome, UploadOptions, UploadProgress, UploadSessions, UploadStage, UploadStep,
+    upload_music,
 };
 use huabridge_sim::engine::{
-    DataSyncConfigModel, MainDeviceModel, MusicMetadataTiming, MusicStoredName, SimConfig,
-    UploadCarry, UploadCutoff, UploadPushPoint, UploadResume, UploadResumeMode,
+    MusicMetadataTiming, MusicStoredName, SimConfig, UploadCarry, UploadCutoff, UploadPushPoint,
+    UploadResume, UploadResumeMode,
 };
 use huabridge_sim::transport::{SIM_ADDRESS, SimTransport, SimWatchHandle};
 use huabridge_transport::{Transport, TransportError};
@@ -178,18 +182,6 @@ struct SimSessions {
     session: Option<AuthenticatedSession>,
     /// When set, the next watch connection is wrapped so its reads stop after a chunk batch.
     stall_after_a_chunk: bool,
-    /// Runs the approved post-auth configure experiment on every connection.
-    experiment_configure: bool,
-    /// Runs the approved main-device declaration experiment on every connection.
-    experiment_main_device: bool,
-    /// Arms the simulator's main-device model on every virtual watch.
-    main_device: Option<MainDeviceModel>,
-    /// Runs the approved DataSync config reply on every upload connection.
-    experiment_datasync_reply: DataSyncReply,
-    /// Arms the simulator's repeated `37/01` config request on every virtual watch.
-    datasync_config: Option<DataSyncConfigModel>,
-    /// Runs the approved init queue on every upload connection.
-    experiment_init_queue: bool,
     /// The per-connection account submission (`1a/05`); on unless a test turns it off.
     submit_account: bool,
     /// Ends a virtual watch connection after this many served commands unless `1a/05` arrived.
@@ -206,12 +198,6 @@ impl SimSessions {
             watches: Vec::new(),
             session: None,
             stall_after_a_chunk: false,
-            experiment_configure: false,
-            experiment_main_device: false,
-            main_device: None,
-            experiment_datasync_reply: DataSyncReply::Off,
-            datasync_config: None,
-            experiment_init_queue: false,
             submit_account: true,
             session_limit: None,
         }
@@ -220,43 +206,6 @@ impl SimSessions {
     /// Uses another model profile, e.g. one with the metadata-name quirk cleared.
     fn with_profile(mut self, profile: DeviceProfile) -> Self {
         self.profile = profile;
-        self
-    }
-
-    /// Runs the post-auth configure experiment on every upload connection.
-    fn with_experiment_configure(mut self, configure: bool) -> Self {
-        self.experiment_configure = configure;
-        self
-    }
-
-    /// Runs the main-device declaration experiment on every upload connection.
-    fn with_experiment_main_device(mut self, main_device: bool) -> Self {
-        self.experiment_main_device = main_device;
-        self
-    }
-
-    /// Arms the simulator's main-device model, so the watch advertises bits 109/182 and can end an
-    /// undeclared upload at the model's window.
-    fn with_main_device(mut self, model: MainDeviceModel) -> Self {
-        self.main_device = Some(model);
-        self
-    }
-
-    /// Runs the approved DataSync config reply on every upload connection.
-    fn with_experiment_datasync_reply(mut self, reply: DataSyncReply) -> Self {
-        self.experiment_datasync_reply = reply;
-        self
-    }
-
-    /// Arms the simulator's repeated `37/01` config request.
-    fn with_datasync_config(mut self, model: DataSyncConfigModel) -> Self {
-        self.datasync_config = Some(model);
-        self
-    }
-
-    /// Runs the approved init queue on every upload connection.
-    fn with_experiment_init_queue(mut self, enabled: bool) -> Self {
-        self.experiment_init_queue = enabled;
         self
     }
 
@@ -291,18 +240,6 @@ impl UploadSessions for SimSessions {
 
     async fn connect(&mut self) -> Result<(), ConnectError> {
         let mut config = self.config.clone();
-        if self.experiment_configure {
-            config = config.with_experiment_configure(true);
-        }
-        if let Some(model) = self.main_device {
-            config = config.with_main_device(model);
-        }
-        if let Some(model) = self.datasync_config {
-            config = config.with_datasync_config(model);
-        }
-        if self.experiment_init_queue {
-            config = config.with_experiment_init_queue(true);
-        }
         if let Some(limit) = self.session_limit {
             config = config.with_session_limit(limit);
         }
@@ -313,12 +250,7 @@ impl UploadSessions for SimSessions {
                 &self.profile,
                 &self.store,
                 &self.account,
-                upload_connect_options()
-                    .with_experiment_configure(self.experiment_configure)
-                    .with_experiment_main_device(self.experiment_main_device)
-                    .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                    .with_experiment_init_queue(self.experiment_init_queue)
-                    .with_submit_account(self.submit_account),
+                upload_connect_options().with_submit_account(self.submit_account),
             )
             .await?
         } else {
@@ -327,12 +259,7 @@ impl UploadSessions for SimSessions {
                 &self.profile,
                 &self.store,
                 &self.account,
-                upload_connect_options()
-                    .with_experiment_configure(self.experiment_configure)
-                    .with_experiment_main_device(self.experiment_main_device)
-                    .with_experiment_datasync_reply(self.experiment_datasync_reply)
-                    .with_experiment_init_queue(self.experiment_init_queue)
-                    .with_submit_account(self.submit_account),
+                upload_connect_options().with_submit_account(self.submit_account),
             )
             .await?
         };
@@ -727,17 +654,6 @@ async fn a_successful_single_connection_upload_uses_the_live_default() {
     assert!(!outcome.restarted);
     assert_eq!(events.last().map(|event| event.connection), Some(1));
     assert_eq!(uploaded.expect("stored track").bytes, file);
-}
-
-/// Builds the status the single-connection error carries, for text assertions.
-#[allow(dead_code)]
-fn cut_status() -> UploadCutStatus {
-    UploadCutStatus {
-        sent: 471_240,
-        total: 880_266,
-        elapsed: Duration::from_millis(26_100),
-        code: CutoffCode(Some(0x0001_86a4)),
-    }
 }
 
 #[tokio::test]
@@ -1187,213 +1103,6 @@ async fn the_upload_carry_keeps_the_partial_file_across_connections() {
     );
 }
 
-/// The approved main-device experiment on an upload connection.
-///
-/// The host declares itself the watch's main device after capability discovery
-/// (`01/3f` reverse capabilities, then `01/3e` set-up device status with relationship `1`), and
-/// the Fit 4 advertises both gates. The declaration must precede the upload's own `28/02` and the
-/// upload must still finish, byte for byte, on one connection.
-#[tokio::test]
-async fn the_main_device_declaration_precedes_the_upload_commands() {
-    let file = track();
-    let metadata = metadata();
-    let mut sessions = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_main_device(MainDeviceModel::FIT4)
-    .with_experiment_main_device(true);
-    sessions.connect().await.expect("first connection");
-    let mut events = Vec::new();
-    let outcome = upload_music(
-        &mut sessions,
-        &UploadOptions::new(),
-        &file,
-        &metadata,
-        &mut |progress| events.push(progress),
-    )
-    .await
-    .expect("the upload still finishes with the declaration");
-    assert_eq!(outcome.bytes_sent, file.len() as u64);
-    assert_eq!(outcome.connections, 1);
-    assert_eq!(
-        events.last().map(|event| event.stage),
-        Some(UploadStage::Complete)
-    );
-
-    let watch = sessions.last_watch();
-    assert!(
-        watch.violations().is_empty(),
-        "the declaration must not trip the policy: {:?}",
-        watch.violations()
-    );
-    assert_eq!(
-        watch
-            .main_device_declaration()
-            .map(|declaration| declaration.relationship),
-        Some(1)
-    );
-    assert_eq!(
-        stored_music(watch).await.map(|upload| upload.bytes),
-        Some(file.clone())
-    );
-
-    let served = watch.served_commands();
-    let reverse = served
-        .iter()
-        .position(|command| *command == (0x01, 0x3f))
-        .unwrap_or_else(|| panic!("01/3f missing: {served:?}"));
-    let declaration = served
-        .iter()
-        .position(|command| *command == (0x01, 0x3e))
-        .unwrap_or_else(|| panic!("01/3e missing: {served:?}"));
-    let file_info = served
-        .iter()
-        .position(|command| *command == (0x28, 0x02))
-        .expect("the upload announces the file");
-    assert!(reverse < declaration, "reverse capabilities come first");
-    assert!(declaration < file_info, "28/02 must follow the declaration");
-    assert!(
-        served[..reverse].contains(&(0x01, 0x37)),
-        "capability discovery must precede the declaration: {served:?}"
-    );
-}
-
-/// With the declaration and a virtual 26 s window, the file still fits one connection; without
-/// the declaration the same watch ends the connection at the window, like the Fit 4 does.
-#[tokio::test]
-async fn the_main_device_declaration_keeps_an_upload_inside_one_connection() {
-    let file = track();
-    let metadata = metadata();
-    let window = MainDeviceModel::FIT4.with_upload_window(4_096);
-
-    let mut declared = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_main_device(window)
-    .with_experiment_main_device(true);
-    declared.connect().await.expect("first connection");
-    let outcome = upload_music(
-        &mut declared,
-        &UploadOptions::new(),
-        &file,
-        &metadata,
-        &mut |_progress| {},
-    )
-    .await
-    .expect("the declared host completes the upload");
-    assert_eq!(outcome.connections, 1);
-    assert_eq!(outcome.bytes_sent, file.len() as u64);
-    assert_eq!(
-        declared
-            .last_watch()
-            .main_device_declaration()
-            .map(|d| d.relationship),
-        Some(1)
-    );
-    // The watch asked for phone information right after the declaration; the upload read path
-    // answered it while the file transfer was running.
-    assert_eq!(
-        declared
-            .last_watch()
-            .phone_info_answer()
-            .map(|answer| answer.payload),
-        Some(vec![
-            0x02, 0x00, 0x04, 0x00, 0x08, 0x02, 0x31, 0x34, 0x11, 0x04, 0x5f, 0x5f, 0xa3, 0x98,
-            0x15, 0x00, 0x16, 0x01, 0x00,
-        ])
-    );
-    assert!(
-        declared
-            .last_watch()
-            .served_commands()
-            .contains(&(0x01, 0x10))
-    );
-    assert!(declared.last_watch().violations().is_empty());
-
-    let mut undeclared = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_main_device(window);
-    undeclared.connect().await.expect("first connection");
-    let error = upload_music(
-        &mut undeclared,
-        &UploadOptions::new(),
-        &file,
-        &metadata,
-        &mut |_progress| {},
-    )
-    .await
-    .expect_err("the undeclared host is cut at the window");
-    match error {
-        MusicUploadError::Cut(status) => {
-            assert!(
-                status.sent >= 4_096 && status.sent < file.len() as u64,
-                "cut after the window, before the file finished: {status:?}"
-            );
-        }
-        other => panic!("expected the cut-off error, got {other:?}"),
-    }
-    assert!(undeclared.last_watch().main_device_declaration().is_none());
-    assert!(undeclared.last_watch().violations().is_empty());
-}
-
-/// The approved post-auth configure experiment runs on an upload connection too.
-///
-/// The upload connection authenticates like any other, so the experiment's `01/07`, `01/05` and
-/// `01/08` must come first and the upload must still complete, byte for byte.
-#[tokio::test]
-async fn the_configure_experiment_precedes_the_upload_commands() {
-    let file = track();
-    let metadata = metadata();
-    let mut sessions = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_experiment_configure(true);
-    sessions.connect().await.expect("first connection");
-    let mut events = Vec::new();
-    let outcome = upload_music(
-        &mut sessions,
-        &UploadOptions::new(),
-        &file,
-        &metadata,
-        &mut |progress| events.push(progress),
-    )
-    .await;
-    let outcome = outcome.expect("the upload still finishes with the experiment on");
-    assert_eq!(outcome.bytes_sent, file.len() as u64);
-    assert_eq!(outcome.connections, 1);
-    assert_eq!(
-        events.last().map(|event| event.stage),
-        Some(UploadStage::Complete)
-    );
-
-    let watch = sessions.last_watch();
-    assert!(
-        watch.violations().is_empty(),
-        "the experiment must not trip the policy: {:?}",
-        watch.violations()
-    );
-    assert_eq!(
-        stored_music(watch).await.map(|upload| upload.bytes),
-        Some(file.clone())
-    );
-
-    let served = watch.served_commands();
-    assert_eq!(
-        served.get(..3),
-        Some(&[(0x01, 0x07), (0x01, 0x05), (0x01, 0x08)][..]),
-        "the configure step must come first, in documented order: {served:?}"
-    );
-    let file_info = served
-        .iter()
-        .position(|command| *command == (0x28, 0x02))
-        .expect("the upload announces the file");
-    assert!(
-        file_info > 2,
-        "28/02 must follow the configure step: {served:?}"
-    );
-}
-
 /// A watch that forgot this Mac refuses the first op-2 step: the upload reports the stale
 /// pairing, exactly like a read, and stores nothing.
 #[tokio::test]
@@ -1416,148 +1125,6 @@ async fn an_upload_to_a_watch_that_forgot_the_pairing_is_a_stored_credential_rej
     );
     assert!(sessions.watches.is_empty(), "no session was stored");
     assert!(sessions.session.is_none());
-}
-
-/// A track large enough to pass the DataSync model's upload window.
-///
-/// The window is counted in accepted bytes; 80 KB is four times the 20 KB used below, so the
-/// upload must continue well past the point an unanswered request would have ended it.
-fn long_track() -> Vec<u8> {
-    (0..80_000_u32).map(|index| (index % 251) as u8).collect()
-}
-
-/// The DataSync model's window: the watch ends the upload at 20 KB unless the host answered the
-/// `37/01` config request. The copies go out early, during the upload announcement.
-fn datasync_model() -> DataSyncConfigModel {
-    DataSyncConfigModel::at([4, 6, 8], 1).with_upload_window(20_000)
-}
-
-/// The same window with the copies moved behind it, so a host that never answers meets the window
-/// first and the watch cuts the upload the documented way.
-fn datasync_late_model() -> DataSyncConfigModel {
-    DataSyncConfigModel::at([40, 42, 44], 1).with_upload_window(20_000)
-}
-
-/// With the approved reply the watch stops repeating `37/01` and the whole file fits one
-/// connection.
-#[tokio::test]
-async fn the_datasync_reply_keeps_a_large_upload_inside_one_connection() {
-    let file = long_track();
-    let metadata = metadata();
-    let mut sessions = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_datasync_config(datasync_model())
-    .with_experiment_datasync_reply(DataSyncReply::Ack);
-
-    sessions.connect().await.expect("first connection");
-    let mut events: Vec<UploadProgress> = Vec::new();
-    let outcome = upload_music(
-        &mut sessions,
-        &UploadOptions::new(),
-        &file,
-        &metadata,
-        &mut |progress| events.push(progress),
-    )
-    .await
-    .expect("the answered upload finishes");
-
-    assert_eq!(outcome.bytes_sent, file.len() as u64);
-    assert_eq!(outcome.connections, 1);
-    assert_eq!(sessions.watches.len(), 1);
-    assert_eq!(
-        events.last().map(|event| event.stage),
-        Some(UploadStage::Complete)
-    );
-    let watch = sessions.last_watch();
-    assert!(
-        !watch.datasync_answers().is_empty(),
-        "the host answered at least one copy"
-    );
-    assert!(
-        watch.violations().is_empty(),
-        "the reply must stay inside the policy: {:?}",
-        watch.violations()
-    );
-    assert_eq!(
-        stored_music(watch).await.map(|upload| upload.bytes),
-        Some(file)
-    );
-}
-
-/// The same watch without the experiment cuts the upload at its window: the reply is what keeps
-/// the session alive.
-#[tokio::test]
-async fn without_the_datasync_reply_the_window_cuts_the_upload() {
-    let file = long_track();
-    let metadata = metadata();
-    let sessions = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_datasync_config(datasync_late_model());
-
-    let (outcome, _, connections, uploaded) =
-        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
-    let error = outcome.expect_err("the unanswered upload is cut");
-    assert!(
-        matches!(error, MusicUploadError::Cut(_)),
-        "the watch's window is a cut, got {error:?}"
-    );
-    assert_eq!(connections, 1);
-    assert!(uploaded.is_none(), "no file was stored");
-}
-
-/// With the reply experiment off and no byte window, the watch's three copies stay unanswered and
-/// it ends the connection: the old skip-and-cut behaviour, unchanged.
-#[tokio::test]
-async fn with_the_datasync_switch_off_the_upload_is_cut_at_the_third_copy() {
-    let file = track();
-    let metadata = metadata();
-    let mut sessions = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_datasync_config(DataSyncConfigModel::at([4, 6, 8], 1));
-
-    sessions.connect().await.expect("first connection");
-    let mut events: Vec<UploadProgress> = Vec::new();
-    let outcome = upload_music(
-        &mut sessions,
-        &UploadOptions::new(),
-        &file,
-        &metadata,
-        &mut |progress| events.push(progress),
-    )
-    .await;
-    assert!(
-        outcome.is_err(),
-        "the watch ends the connection after the unanswered copies"
-    );
-    assert_eq!(sessions.watches.len(), 1);
-    // The copies were skipped as unsolicited pushes, never answered, and the watch cut the link.
-    let watch = sessions.last_watch();
-    assert!(watch.datasync_answers().is_empty());
-    assert!(watch.is_closed());
-    assert!(watch.uploaded_music().is_none(), "no file was stored");
-}
-
-/// An upload with both new switches on still transfers the whole file on one connection.
-#[tokio::test]
-async fn an_upload_with_the_init_queue_experiment_still_round_trips() {
-    let file = track();
-    let metadata = metadata();
-    let sessions = SimSessions::new(
-        SimConfig::for_scenario(huabridge_sim::Scenario::Default).with_intent(Intent::UploadMusic),
-    )
-    .with_experiment_init_queue(true);
-    let (outcome, _events, connections, uploaded) =
-        upload_with(sessions, &UploadOptions::new(), &file, &metadata).await;
-    let outcome = outcome.expect("the upload still finishes with the init queue on");
-
-    assert_eq!(outcome.bytes_sent, file.len() as u64);
-    assert_eq!(outcome.connections, 1);
-    assert_eq!(connections, 1);
-    let uploaded = uploaded.expect("the watch stored the track");
-    assert_eq!(uploaded.bytes, file);
 }
 
 /// The upload connection submits the account exactly once, after capability discovery.

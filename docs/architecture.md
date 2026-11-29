@@ -3,8 +3,7 @@
 This repository holds one implementation of the Huawei watch protocol with several front ends:
 a Rust workspace (`crates/`, `apps/`), the macOS Bluetooth Classic helper (`macos/`) and the
 shared documentation and fixtures. The watch is reached over Bluetooth Classic RFCOMM (Bluetooth
-Low Energy later); nothing in this document requires a watch to build or test. The original Swift
-CLI was removed in commit `e8412f6`; its sources stay in git history.
+Low Energy later); nothing in this document requires a watch to build or test.
 
 ## Layout
 
@@ -19,11 +18,11 @@ crates/
   huabridge-devices/       model registry: transport, auth hint, quirks
   huabridge-transport/     Transport/Discovery traits; memory link, mock, Swift helper client
   huabridge-session/       async orchestration: connect → auth → capabilities → readers
-  huabridge-store/         SQLite store, Swift-compatible credential file, JSON export
+  huabridge-store/         SQLite store, JSON credential file, JSON export
   huabridge-sim/           virtual Fit 4: auth peers, area responders, dataset, engine
   huabridge-test-fixtures/ dev-only loader for fixtures/*.json
 apps/
-  cli/                     `huabridge-fit` (Rust), parity with the Swift CLI plus `--sim`
+  cli/                     `huabridge-fit` command-line front end, plus `--sim`
   desktop/src-tauri/       Tauri 2 commands and events over session + store
   desktop/ui/              React + TypeScript + Vite + Tailwind
 macos/                     macOS Bluetooth helper: HuaBridgeMacBT (IOBluetooth transport) and
@@ -61,7 +60,7 @@ Why the split:
   switches instead of hardcoding a name.
 - `huabridge-proto` is pure byte handling so it can run on any thread, in any order, and be replayed
   from fixtures. It has no I/O, no clock and no Bluetooth. (`huabridge-config` reads the process
-  environment for the trace switch, as the Swift reference did.)
+  environment for the trace switch.)
 - `huabridge-transport` owns the only asynchronous boundary to hardware. `huabridge-session` never
   names a concrete transport.
 - `huabridge-store` depends on `huabridge-session` only for the record and outcome types; the reverse
@@ -80,12 +79,11 @@ Why the split:
   `huabridge_proto::trace`: tags, lengths and JSON key names only.
 - Types holding secrets implement `Debug` by hand with redacted output and zeroize where the
   dependency set provides `zeroize`.
-- Every ported function has a doc comment naming its Swift and Java sources.
-- JSON for the CLI and UI keeps the Swift key names (camelCase) so outputs can be diffed.
+- Every reader and codec doc comment names the protocol message or the document that describes it.
+- JSON for the CLI and UI keeps the camelCase key names the readers have always emitted, so outputs
+  can be diffed across versions.
 - `macos/` holds only the Bluetooth helper (`HuaBridgeMacBT`, `HuaBridgeBTHelper`) and its tests.
-  It contains no Huawei protocol code. The Swift CLI was removed once Rust parity was verified
-  against a real watch, in commit `e8412f6`; the sources stay recoverable with
-  `git show e8412f6^:macos/...`.
+  It contains no Huawei protocol code.
 
 ## Protocol contracts
 
@@ -137,19 +135,7 @@ pub enum Intent { Probe, Diagnose, Pair, Fetch(Area), UploadMusic, MusicManage, 
 pub enum Area { Capabilities, Device, Activity, Sleep, Workouts, Alarms, Watchfaces,
                 Apps, Music, Contacts, Files, P2p }
 pub enum Direction { HostToWatch, WatchToHost }
-pub struct Experiment(/* bit set */);
-impl Experiment {
-    pub const OFF: Self;
-    pub const CONFIGURE: Self;         // --experiment-configure
-    pub const MAIN_DEVICE: Self;       // --experiment-main-device
-    pub const DATASYNC_REPLY: Self;    // --experiment-datasync-reply
-    pub const GB_INIT: Self;           // --experiment-init-queue
-    pub const fn with(self, other: Self) -> Self;
-    pub const fn allows(self, service: u8, command: u8, direction: Direction) -> bool;
-}
 pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction) -> bool;
-pub fn is_allowed_with(intent: Intent, service: u8, command: u8, direction: Direction,
-                       experiment: Experiment) -> bool;
 pub fn is_allowed_watchface_operation(intent: Intent, operation: u8) -> bool;
 pub const WATCHFACE_OPERATIONS: [u8; 2];
 pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3];
@@ -157,7 +143,7 @@ pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3];
 
 The policy is an allow-list. Each row cites the document that justifies it. Watch-to-host rows
 cover the replies and the documented pushes; `IGNORABLE_UNSOLICITED` holds the pushes every
-session skips: `01/3d` and `37/04` (from the Swift session) and `37/01` (observed live on the Fit 4). Time, settings, sync, reset, account switch, OTA,
+session skips: `01/3d`, `37/04` and `37/01` (observed live on the Fit 4). Time, settings, sync, reset, account switch, OTA,
 watchface/app/`2C` file upload and live-measurement commands are on a deny-list with reasons and
 are refused for every intent. `UploadMusic` allows exactly the
 `28/02`–`28/08` music file transfer and the `25/09` metadata exchange
@@ -173,7 +159,7 @@ nothing because it never opens RFCOMM. Every outgoing command in the session and
 through `is_allowed` before it reaches the transport.
 
 Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`, `WatchfaceManage`)
-carries the `1a/05` account submission and its reply. It is not an experiment and not an account switch: the reference client sends it
+carries the `1a/05` account submission and its reply. It is not an account switch: the reference client sends it
 on every connection, and its absence was the Fit 4's ~26 s connection cut
 (`docs/data/fit4-observed.md` quirk 8). The CLI's diagnostics-only `--no-submit-account` flag turns
 the step off for one invocation without changing the policy; no environment variable can.
@@ -181,14 +167,7 @@ the step off for one invocation without changing the policy; no environment vari
 The three write intents (`UploadMusic`, `MusicManage`, `WatchfaceManage`) also carry an `01/07`
 product-information read and its reply. After connecting they compare the device-reported product
 model with the profile the Bluetooth name selected; see "Selection at the front ends". The read
-never changes a setting and is not an experiment.
-
-`Experiment` is the flag set of the four remaining approved exceptions, all off by default and
-combined with `with`: `CONFIGURE` adds `01/07`, `01/05` and `01/08` (`EXPERIMENT_CONFIGURE`) on top
-of any intent (`docs/fit4-connection-flow.md`); `MAIN_DEVICE` adds `01/3f`, `01/3e` and the
-phone-info exchange; `DATASYNC_REPLY` adds the `37/01` answer; `GB_INIT` adds the rest of
-The reference client's non-settings init queue. The deny-list reason for `01/05` still stands with
-`CONFIGURE` off.
+never changes a setting.
 
 ### Trace (`huabridge-proto::trace`)
 
@@ -325,9 +304,9 @@ and is sealed iff `transactions_encrypted`. `device::read_request` no longer exi
 | `01/02` supported services, `01/03` supported commands, `01/37` expanded capabilities | `true` (default) | Sealed iff `transactions_encrypted` |
 | `01/07` product information, `01/08` battery | `true` (default; only the replies set `false`) | Sealed iff `transactions_encrypted` |
 | `01/31` setting related, `01/3d` wear status, `01/35` connect status | `true` (default) | Sealed iff `transactions_encrypted` |
-| `01/05` set time (CONFIGURE experiment), `01/3e`/`01/3f` main-device declaration, `01/10` phone-info reply, `01/3c` dual channel, `01/30` accept agreements, `01/12` activity type, `01/1d` DND/lift type, `01/21` default switch, `02/05`/`02/02` notification reads, `25/0d` extended music parameters (GB-init experiment) | `true` (default; none of these classes sets `false`) | Sealed iff `transactions_encrypted` |
+| `01/05` set time, `01/3e`/`01/3f` main-device declaration, `01/10` phone-info reply, `01/3c` dual channel, `01/30` accept agreements, `01/12` activity type, `01/1d` DND/lift type, `01/21` default switch, `02/05`/`02/02` notification reads, `25/0d` extended music parameters (documented, never sent) | `true` (default; none of these classes sets `false`) | Not sent |
 | `1a/05` account submission | `true` (default) | Sealed iff `transactions_encrypted` |
-| `37/01` DataSync config answer (experiment) | `true` (default) | Sealed iff `transactions_encrypted` |
+| `37/01` DataSync config answer (documented, never sent) | `true` (default) | Not sent |
 | `07/03`, `07/0a`–`07/0d` activity and sleep | `true` (`FitnessData` sets `true` explicitly) | Sealed iff `transactions_encrypted` |
 | `17/07`, `17/08`, `17/0a`, `17/0c`, `17/14`, `17/15`, `17/16` workouts | `true` (default) | Sealed iff `transactions_encrypted` |
 | `08/03`, `08/04` alarms | `true` (default) | Sealed iff `transactions_encrypted` |
@@ -535,10 +514,10 @@ zeroing newtype. The simulator is independent of the client's auth and codec mod
 ## Tests
 
 - `swift test` in `macos/` runs the Bluetooth helper's suite offline.
-- `cargo test --workspace` runs the Rust unit tests, including the ported `ProtocolTests`
-  cases, the policy refusal tests and the simulator conformance checks
+- `cargo test --workspace` runs the Rust unit tests, including the protocol fixture cases, the
+  policy refusal tests and the simulator conformance checks
   (`crates/huabridge-proto/tests/sim_conformance.rs`).
 - `scripts/check.sh` runs both, plus formatting, clippy with `-D warnings`, and the UI build and
   lint. It never connects to a watch.
 - Fixtures in `fixtures/` are ground truth. A disagreement with a fixture means the code is
-  wrong unless the Swift and Java sources prove the fixture is.
+  wrong unless the protocol documents prove the fixture is.

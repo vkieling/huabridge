@@ -264,7 +264,7 @@ scripts/third-party-notices.sh
 If the worktree has no installed \`node_modules\`, point the generator at an installed tree:
 
 \`\`\`sh
-scripts/third-party-notices.sh /path/to/HuaweiFitCLI/apps/desktop/ui/node_modules
+scripts/third-party-notices.sh /path/to/HuaBridge/apps/desktop/ui/node_modules
 \`\`\`
 
 The generator runs \`cargo metadata --format-version 1 --locked\` and reads the local npm lockfile,

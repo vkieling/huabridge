@@ -223,17 +223,14 @@ goes unanswered (`fit4-observed.md` quirk 13). Layout:
   `28/02`. Every other callback (`sleep apnea`, `find device`, goals, ECG, emotion, …) records
   state and sends nothing.
 - The DataSync reply convention is the generic one: same service/command, `7f` set to the result
-  code (`DataSync.getError`). The host's generation of replies is the user-approved experiment in
-  [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "DataSync config reply experiment";
-  the codec is `huabridge_proto::codec::device::{parse_datasync_config,
-  datasync_feature_reply_payload, datasync_config_ack_payload}`.
+  code (`DataSync.getError`). This host never answers: it decodes the request with
+  `huabridge_proto::codec::device::parse_datasync_config` and leaves the push skipped.
 - The data bytes (`07`) are never decoded into a printable value. The trace line carries the
   package names (long hex runs masked as `<id>`), the config id, the action, the data length and a
   per-connection copy count:
   `datasync config src=… dst=… config_id=… action=… data_len=… copy=…`.
 - The Fit 4's repeated 214-byte request comes from **`com.tencent.wechatrtos`** (the wear-OS WeChat
-  app); the live trace named it with the experiment off. Answering it with the generic success
-  acknowledgement (`--experiment-datasync-reply ack`) did not stop the retries and did
-  not change the cut (`fit4-observed.md` quirk 13), so it is not its cause: the missing `1a/05`
-  account submission was (quirk 8). The reply experiment stays off.
+  app). A one-off diagnostic answer with the generic success acknowledgement did not stop the
+  retries and did not change the cut (`fit4-observed.md` quirk 13), so it is not its cause: the
+  missing `1a/05` account submission was (quirk 8). The reply path was removed.
 

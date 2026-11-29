@@ -10,7 +10,12 @@
 //! The suites are produced by `huabridge-sim-helper export` (`docs/sim.md`), not by Swift, so they
 //! load through the ordinary `huabridge-test-fixtures` loader.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 use std::collections::BTreeSet;
 use std::path::Path;

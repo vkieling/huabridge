@@ -21,7 +21,6 @@
 //! This crate is a dev-dependency only. It is not part of the shipped applications.
 
 #![forbid(unsafe_code)]
-#![allow(unused_crate_dependencies)]
 
 use std::fmt;
 use std::path::{Path, PathBuf};

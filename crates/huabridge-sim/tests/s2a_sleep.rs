@@ -2,7 +2,12 @@
 //!
 //! Only the basic `07/0C`/`07/0D` periods are covered here; TruSleep files belong to `files`.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code asserts with unwrap/expect/panic"
+)]
 
 #[path = "s2a_common/mod.rs"]
 mod common;
