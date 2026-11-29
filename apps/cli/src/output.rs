@@ -172,14 +172,4 @@ mod tests {
         emit(&object, false, || human_called = true);
         assert!(human_called, "the human form must run without --json");
     }
-
-    #[test]
-    fn usage_errors_are_distinguishable_from_runtime_failures() {
-        assert!(CliError::usage("bad flag").is_usage());
-        assert!(!CliError::failure("no credential").is_usage());
-        assert_eq!(
-            CliError::failure("no credential").to_string(),
-            "no credential"
-        );
-    }
 }

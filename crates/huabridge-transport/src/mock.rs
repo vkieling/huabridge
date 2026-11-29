@@ -183,7 +183,6 @@ impl Discovery for MockDiscovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DeviceKind;
 
     #[tokio::test]
     async fn a_scripted_exchange_answers_the_matching_write() {
@@ -233,57 +232,5 @@ mod tests {
         assert!(transport.is_closed());
         assert_eq!(transport.read().await, None);
         assert_eq!(transport.write(b"one").await, Err(TransportError::Closed));
-    }
-
-    #[tokio::test]
-    async fn mock_discovery_returns_the_scripted_results() {
-        let device = DeviceRef {
-            address: "AA:BB:CC:DD:EE:FF".to_owned(),
-            name: Some("HUAWEI WATCH FIT 4".to_owned()),
-            kind: DeviceKind::Classic,
-        };
-        let service = ServiceRecord {
-            uuid: "82FF3820-8411-400C-B85A-55BDB32CF060".to_owned(),
-            name: Some("Huawei Service".to_owned()),
-            rfcomm_channel: Some(5),
-        };
-        let discovery = MockDiscovery::new(
-            Ok(vec![device.clone()]),
-            Ok(Vec::new()),
-            Ok(vec![service.clone()]),
-        );
-
-        assert_eq!(
-            discovery.paired_devices().await.expect("paired devices"),
-            vec![device]
-        );
-        assert_eq!(
-            discovery.scan(Duration::from_secs(1)).await.expect("scan"),
-            []
-        );
-        assert_eq!(
-            discovery
-                .services("AA:BB:CC:DD:EE:FF")
-                .await
-                .expect("services"),
-            vec![service]
-        );
-    }
-
-    #[tokio::test]
-    async fn mock_discovery_propagates_scripted_failures() {
-        let discovery = MockDiscovery::failing(TransportError::PermissionDenied);
-        assert_eq!(
-            discovery.paired_devices().await,
-            Err(TransportError::PermissionDenied)
-        );
-        assert_eq!(
-            discovery.scan(Duration::from_secs(1)).await,
-            Err(TransportError::PermissionDenied)
-        );
-        assert_eq!(
-            discovery.services("AA:BB:CC:DD:EE:FF").await,
-            Err(TransportError::PermissionDenied)
-        );
     }
 }

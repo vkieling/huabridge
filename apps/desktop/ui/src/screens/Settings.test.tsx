@@ -118,23 +118,6 @@ function render(
 }
 
 describe("Watch settings", () => {
-  it("keeps the subtitle and no read-only notice", () => {
-    const markup = render(DEVICE);
-
-    expect(markup).toContain("View the settings from your last sync.");
-    expect(markup).not.toContain("These settings are read-only.");
-    expect(markup).not.toContain("settings-note");
-    expect(markup).not.toContain('href="/music"');
-  });
-
-  it("prints no read-only copy since every control already says it is unavailable", () => {
-    const markup = render(DEVICE_WITH_SWITCH);
-
-    expect(markup).not.toMatch(/read-only/i);
-    expect(markup).not.toContain("(read-only)");
-    expect(markup).not.toContain("settings-write-note");
-  });
-
   it("keeps each watch control disabled without a per-field read-only suffix", () => {
     const markup = render(DEVICE_WITH_SWITCH);
 

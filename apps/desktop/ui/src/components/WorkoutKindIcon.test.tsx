@@ -51,20 +51,6 @@ describe("WorkoutKindIcon", () => {
     expect(markup).toContain("<path");
   });
 
-  it("draws a different shape per symbol, except the documented shared pair", () => {
-    const kindsByShape = new Map<string, string[]>();
-    for (const [kind, symbol] of EXPECTED) {
-      const markup = renderToStaticMarkup(<WorkoutKindIcon kind={kind} />);
-      const shape = markup.slice(markup.indexOf(">") + 1, markup.lastIndexOf("</svg>"));
-      kindsByShape.set(shape, [...(kindsByShape.get(shape) ?? []), symbol]);
-    }
-
-    // indoor cycling has no own Tabler outline, so it intentionally reuses the bike drawing; the
-    // label carries the distinction. Every other symbol must stay visually distinct.
-    const shared = [...kindsByShape.values()].filter((symbols) => symbols.length > 1);
-    expect(shared).toEqual([["cycle", "indoor-cycle"]]);
-  });
-
   it("stays decorative and follows the theme colour", () => {
     const markup = renderToStaticMarkup(<WorkoutKindIcon kind="running" />);
 

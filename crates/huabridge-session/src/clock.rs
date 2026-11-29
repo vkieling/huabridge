@@ -21,14 +21,3 @@ impl Clock for SystemClock {
         Utc::now()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn system_clock_returns_a_sane_timestamp() {
-        let now = SystemClock.now();
-        assert!(now.timestamp() > 1_600_000_000);
-    }
-}

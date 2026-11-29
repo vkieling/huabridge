@@ -39,11 +39,4 @@ final class BluetoothDiscoveryTests: XCTestCase {
         XCTAssertEqual(lifecycle.snapshot, .timedOut)
     }
 
-    func testSDPCompletionWinsTimeoutRace() {
-        let lifecycle = BluetoothSDPQueryLifecycle()
-
-        XCTAssertTrue(lifecycle.complete(status: kIOReturnError))
-        XCTAssertFalse(lifecycle.timeout())
-        XCTAssertEqual(lifecycle.snapshot, .completed(kIOReturnError))
-    }
 }

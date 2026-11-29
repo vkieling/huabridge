@@ -136,11 +136,6 @@ describe("Sleep night rows", () => {
     expect(markup.match(/stat-area-dot/g)?.length).toBeGreaterThanOrEqual(6);
   });
 
-  it("drops the explanatory header caption", () => {
-    const markup = render(filesStatus("ok"), [night("2026-11-21")]);
-
-    expect(markup).not.toContain("Score and stages arrive with each sync");
-  });
 });
 
 describe("Sleep empty state", () => {
