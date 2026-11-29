@@ -1972,6 +1972,8 @@ export type SourceState =
 "ok" |
 /**  The watch answered successfully and had no records in the window. */
 "empty" |
+/**  The payload held records, but none of them covered the requested window. */
+"stale" |
 /**  The watch does not advertise this source. */
 "unsupported" |
 /**  The file or document format is not one this app decodes. */

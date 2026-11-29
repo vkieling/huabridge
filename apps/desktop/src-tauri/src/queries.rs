@@ -1960,6 +1960,7 @@ pub fn source_statuses(database: &Database, device: &str) -> CommandResult<Vec<S
             .map_or(SourceState::NotSynced, |status| match status.state {
                 StoreSourceState::Ok => SourceState::Ok,
                 StoreSourceState::Empty => SourceState::Empty,
+                StoreSourceState::Stale => SourceState::Stale,
                 StoreSourceState::Unsupported => SourceState::Unsupported,
                 StoreSourceState::Unrecognized => SourceState::Unrecognized,
                 StoreSourceState::Failed => SourceState::Failed,
@@ -2618,6 +2619,28 @@ mod tests {
                 .find(|row| row.source == "stress")
                 .map(|row| row.state),
             Some(SourceState::NotSynced)
+        );
+
+        database
+            .record_source_status(
+                DEVICE,
+                SOURCE_FILES_SLEEP,
+                &huabridge_store::records::SourceStatusUpdate {
+                    state: StoreSourceState::Stale,
+                    detail: Some("only older records".to_owned()),
+                    origin: Some("TruSleep dictionary".to_owned()),
+                    window_since: Some(1_700_000_000),
+                    window_until: Some(1_700_100_000),
+                    attempted_at: 1_700_200_100,
+                },
+            )
+            .expect("stale status");
+        let rows = source_statuses(&database, DEVICE).expect("statuses");
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.source == "files-sleep")
+                .map(|row| row.state),
+            Some(SourceState::Stale)
         );
     }
 

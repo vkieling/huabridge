@@ -338,6 +338,13 @@ function StressEmptyState({ status }: { status?: SourceStatus }) {
           stress score.
         </EmptyState>
       );
+    case "stale":
+      return (
+        <EmptyState title="Only older stress intervals">
+          The watch returned stress intervals for an older window only. Nothing from this window is
+          shown as a score.
+        </EmptyState>
+      );
     case "failed":
       return (
         <EmptyState title="The stress read failed">

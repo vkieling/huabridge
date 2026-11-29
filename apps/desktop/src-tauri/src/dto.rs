@@ -1500,6 +1500,8 @@ pub enum SourceState {
     Ok,
     /// The watch answered successfully and had no records in the window.
     Empty,
+    /// The payload held records, but none of them covered the requested window.
+    Stale,
     /// The watch does not advertise this source.
     Unsupported,
     /// The file or document format is not one this app decodes.

@@ -209,6 +209,14 @@ describe("Sleep empty state", () => {
     expect(unrecognized).toContain("Detailed sleep format not recognized");
     expect(unrecognized).toContain(">Format not recognized</span>");
     expect(unrecognized).toContain("Open Diagnostics");
+
+    const stale = render(filesStatus("ok"), [], false, [
+      source("sleep-basic", "Basic sleep", "ok", "07/0D"),
+      source("files-sleep", "Detailed sleep", "stale", "TruSleep dictionary"),
+    ]);
+    expect(stale).toContain("Only older sleep records");
+    expect(stale).toContain(">Old data</span>");
+    expect(stale).toContain("Nothing from this");
   });
 
   it("shows the date of a months-old latest night", () => {

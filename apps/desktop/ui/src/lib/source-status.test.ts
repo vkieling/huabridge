@@ -41,6 +41,7 @@ describe("source status display", () => {
     const states: SourceStatus["state"][] = [
       "ok",
       "empty",
+      "stale",
       "unsupported",
       "unrecognized",
       "failed",
@@ -49,6 +50,7 @@ describe("source status display", () => {
     expect(states.map(sourceStateLabel)).toEqual([
       "Read",
       "No data",
+      "Old data",
       "Not supported",
       "Format not recognized",
       "Failed",
@@ -57,6 +59,7 @@ describe("source status display", () => {
     expect(states.map(sourceStateTone)).toEqual([
       "positive",
       "neutral",
+      "warning",
       "neutral",
       "warning",
       "negative",
@@ -69,6 +72,15 @@ describe("source status display", () => {
     expect(sourceShortStatus(empty, NOW)).toBe("Read just now");
     expect(sourceStatusReason(empty, NOW)).toContain("had no records");
     expect(sourceStatusReason(empty, NOW)).not.toContain("zero");
+  });
+
+  it("names old-only records without calling them a read of this window", () => {
+    const stale = status("stale", {
+      detail: "The watch returned only detailed sleep records older than this window.",
+    });
+    expect(sourceShortStatus(stale, NOW)).toBe("Only older records");
+    expect(sourceStatusReason(stale, NOW)).toContain("older than");
+    expect(sourceStatusReason(stale, NOW)).not.toContain("Read successfully");
   });
 
   it("keeps the last success visible after a failed attempt", () => {

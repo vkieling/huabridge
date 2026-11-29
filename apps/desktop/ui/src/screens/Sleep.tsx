@@ -66,6 +66,7 @@ export default function Sleep() {
       (filesStatus === undefined || (!filesUnsupported && filesStatus.lastOkAt === null));
   const detailedUnrecognized = detailedStatus?.state === "unrecognized";
   const detailedFailed = detailedStatus?.state === "failed";
+  const detailedStale = detailedStatus?.state === "stale";
   const detailedEmpty = detailedStatus?.state === "empty";
   // Excluded on purpose is not the same as never reached: the prompt below must not imply that the
   // ordinary Sync now would read files when the saved selection leaves it out.
@@ -188,6 +189,18 @@ export default function Sleep() {
               >
                 The last read of the watch’s sleep files did not finish. Diagnostics names the
                 source and its last successful read.
+              </EmptyState>
+            ) : detailedStale ? (
+              <EmptyState
+                title="Only older sleep records"
+                action={
+                  <Link className="btn btn-sm" to="/diagnostics">
+                    Open Diagnostics
+                  </Link>
+                }
+              >
+                The watch returned detailed sleep for an older window only. Nothing from this
+                window is shown as a night.
               </EmptyState>
             ) : detailedEmpty ? (
               <EmptyState

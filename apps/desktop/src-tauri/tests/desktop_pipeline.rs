@@ -197,8 +197,8 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         routed.number
     );
 
-    // The sleep and stress sources carry their own durable status. The simulator's stress file is
-    // version 3584, so it is a format gap rather than an empty or zero-valued stress day.
+    // The sleep and stress sources carry their own durable status. The simulator's dictionary is
+    // stale and its stress file is version 3584, so neither is a successful read of this window.
     let sources = state
         .with_database(|database| queries::source_statuses(database, &address))
         .expect("source statuses");
@@ -212,9 +212,13 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
     assert_eq!(sources[1].source, "files-sleep");
     assert_eq!(
         sources[1].state,
-        huabridge_desktop_lib::dto::SourceState::Ok
+        huabridge_desktop_lib::dto::SourceState::Stale
     );
     assert_eq!(sources[1].origin.as_deref(), Some("TruSleep dictionary"));
+    assert!(
+        sources[1].last_success_at.is_none(),
+        "the simulator dictionary holds only older nights"
+    );
     assert_eq!(sources[2].source, "stress");
     assert_eq!(
         sources[2].state,
@@ -225,7 +229,6 @@ async fn demo_seed_fills_every_screen_from_the_simulator() {
         "an unrecognized file is not a successful stress read"
     );
     assert!(sources[0].last_success_at.is_some());
-    assert!(sources[1].last_success_at.is_some());
 
     // The run is in the log and the link is the demo one.
     let log = state.sync_log(&address, 5).expect("sync log");

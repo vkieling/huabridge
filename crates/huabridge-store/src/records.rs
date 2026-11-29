@@ -192,7 +192,8 @@ pub const SOURCE_TRAJECTORIES: &str = "trajectories";
 /// What the last read of one data source produced.
 ///
 /// This is a read outcome, not a data value: `Empty` means the watch answered successfully and had
-/// nothing for the window, while `Unsupported`, `Unrecognized` and `Failed` all mean no usable answer.
+/// nothing for the window, `Stale` means it held records but none covered that window, while
+/// `Unsupported`, `Unrecognized` and `Failed` all mean no usable answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SourceState {
@@ -200,6 +201,8 @@ pub enum SourceState {
     Ok,
     /// The watch answered successfully and had no records in the window.
     Empty,
+    /// The payload held records, but none of them covered the requested window.
+    Stale,
     /// The watch does not advertise this source.
     Unsupported,
     /// The file or document format is not one this app decodes.
@@ -217,6 +220,7 @@ impl SourceState {
         match self {
             Self::Ok => "ok",
             Self::Empty => "empty",
+            Self::Stale => "stale",
             Self::Unsupported => "unsupported",
             Self::Unrecognized => "unrecognized",
             Self::Failed => "failed",
@@ -230,6 +234,7 @@ impl SourceState {
         match value {
             "ok" => Some(Self::Ok),
             "empty" => Some(Self::Empty),
+            "stale" => Some(Self::Stale),
             "unsupported" => Some(Self::Unsupported),
             "unrecognized" => Some(Self::Unrecognized),
             "failed" => Some(Self::Failed),
@@ -3838,6 +3843,31 @@ mod tests {
             .expect("status")
             .expect("row");
         assert_eq!(stored.state, SourceState::Empty);
+        assert_eq!(stored.last_success_at, Some(6_100));
+        assert_eq!(stored.last_success_window_since, Some(5_000));
+        assert_eq!(stored.last_success_window_until, Some(6_000));
+
+        // A stale payload is not a successful read of the requested window and must keep the
+        // earlier proven window.
+        database
+            .record_source_status(
+                DEVICE,
+                SOURCE_STRESS,
+                &SourceStatusUpdate {
+                    state: SourceState::Stale,
+                    detail: Some("only older records".to_owned()),
+                    origin: Some("rrisqi_data.bin".to_owned()),
+                    window_since: Some(7_000),
+                    window_until: Some(8_000),
+                    attempted_at: 8_100,
+                },
+            )
+            .expect("stale");
+        let stored = database
+            .source_status(DEVICE, SOURCE_STRESS)
+            .expect("status")
+            .expect("row");
+        assert_eq!(stored.state, SourceState::Stale);
         assert_eq!(stored.last_success_at, Some(6_100));
         assert_eq!(stored.last_success_window_since, Some(5_000));
         assert_eq!(stored.last_success_window_until, Some(6_000));

@@ -225,9 +225,10 @@ function SourceRow({ status, now }: { status: SourceStatus; now: string }) {
   const successLine = lastSuccess
     ? `${formatDate(isoDateOf(lastSuccess))} ${isoClock(lastSuccess)} (${formatRelative(lastSuccess, now)})`
     : "never";
-  const origin = status.lastSuccessOrigin ?? status.origin;
-  const windowSince = status.lastSuccessWindowSince ?? status.windowSince;
-  const windowUntil = status.lastSuccessWindowUntil ?? status.windowUntil;
+  // The origin and window belong to the successful read, not to a later stale or failed attempt.
+  const origin = lastSuccess ? status.lastSuccessOrigin : null;
+  const windowSince = lastSuccess ? status.lastSuccessWindowSince : null;
+  const windowUntil = lastSuccess ? status.lastSuccessWindowUntil : null;
   const window =
     windowSince && windowUntil
       ? `${formatDate(isoDateOf(windowSince))} – ${formatDate(isoDateOf(windowUntil))}`

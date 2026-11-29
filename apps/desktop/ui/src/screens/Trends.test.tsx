@@ -291,6 +291,38 @@ describe("Trends daily reads", () => {
     expect(markup).toContain(">No data</span>");
   });
 
+  it("does not present old-only stress records as a score for this window", async () => {
+    const client = newClient();
+    const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);
+    const rows = Array.from({ length: 30 }, (_, index) =>
+      dailyRow(addDays(MOCK_TODAY, index - 29), 1_000),
+    ).map((row) => ({ ...row, stressAvg: null }));
+    client.setQueryData(monthKey, rows);
+    client.setQueryData(keys.consistency(14), await mockSource.sleepConsistency(14));
+    client.setQueryData(keys.sourceStatus, [
+      {
+        source: "stress",
+        label: "Stress",
+        state: "stale",
+        detail: "The watch returned only stress intervals older than this window.",
+        origin: "rrisqi_data.bin",
+        windowSince: "2026-11-20T16:32:04+01:00",
+        windowUntil: "2026-11-22T16:32:04+01:00",
+        attemptedAt: "2026-11-22T16:32:04+01:00",
+        lastSuccessAt: null,
+        lastSuccessOrigin: null,
+        lastSuccessWindowSince: null,
+        lastSuccessWindowUntil: null,
+      },
+    ]);
+
+    const markup = render(client, "month", "stress");
+
+    expect(markup).toContain("Only older stress intervals");
+    expect(markup).toContain(">Old data</span>");
+    expect(markup).not.toContain("No stress in this window");
+  });
+
   it("keeps a failed month read to the month panels and still draws a year chart", async () => {
     const client = newClient();
     const monthKey = keys.dailyMetrics(rangeFrom(MOCK_TODAY, "month"), MOCK_TODAY);

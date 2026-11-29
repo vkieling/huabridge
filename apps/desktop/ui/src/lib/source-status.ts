@@ -32,6 +32,8 @@ export function sourceStateTone(
       return "warning";
     case "failed":
       return "negative";
+    case "stale":
+      return "warning";
     case "empty":
     case "unsupported":
     case "notSynced":
@@ -46,6 +48,8 @@ export function sourceStateLabel(state: SourceStatus["state"]): string {
       return "Read";
     case "empty":
       return "No data";
+    case "stale":
+      return "Old data";
     case "unsupported":
       return "Not supported";
     case "unrecognized":
@@ -80,6 +84,8 @@ export function sourceShortStatus(status: SourceStatus, now: IsoInstant): string
       return status.lastSuccessAt
         ? `Read ${formatRelative(status.lastSuccessAt, now)}`
         : "Nothing in this window";
+    case "stale":
+      return "Only older records";
     case "unsupported":
       return "This watch does not advertise it";
     case "unrecognized":
@@ -102,6 +108,8 @@ export function sourceStatusReason(status: SourceStatus, now: IsoInstant): strin
         : "Read successfully.";
     case "empty":
       return `The watch answered and had no records${window ? ` for ${window}` : " in this window"}.`;
+    case "stale":
+      return `The watch returned only records older than${window ? ` ${window}` : " this window"}. Nothing here was read as a recent window.`;
     case "unsupported":
       return "This watch does not advertise this source.";
     case "unrecognized":

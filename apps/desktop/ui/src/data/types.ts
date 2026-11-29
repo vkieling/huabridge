@@ -1211,6 +1211,7 @@ export interface AreaSyncStatus {
 export type SourceState =
   | "ok"
   | "empty"
+  | "stale"
   | "unsupported"
   | "unrecognized"
   | "failed"

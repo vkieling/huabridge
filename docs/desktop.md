@@ -387,7 +387,7 @@ Otherwise the area keeps the full window. This is what preserves first and backf
 | First sync, fresh store, migrated store, wider `since_days` | full window (then covered) |
 | Last area read failed, was cancelled or rejected by the store | full window for that source |
 | Activity/basic sleep hit `max_records`, or a report is truncated/malformed | full window; the stored prefix is kept |
-| Files sub-read errored, was skipped by a capability gate, used the legacy sleep fallback, or was an unsupported stress version | that source, and therefore the shared Files window, stays full |
+| Files sub-read errored, was skipped by a capability gate, used the legacy sleep fallback, held only stale records outside the window, or was an unsupported/partial stress file | that source, and therefore the shared Files window, stays full |
 | Successful, untruncated read | narrows from the newest point minus the overlap (or from the covered end when empty) |
 
 Coverage is per source: basic sleep (`07/0D`), the Files sleep document (dictionary or legacy),
@@ -403,8 +403,8 @@ Per-area starts:
 |---|---|---|---|---|
 | `activity` | `MAX(activity_minutes.ts)` | 3 h | `activity` | `07/0A` carries `since`/`until`; narrow when coverage covers `base.since` and the newest minute and the report is not truncated. The current hour is still backfilling. |
 | `sleep` (`07/0D`) | `MAX(sleep_periods.end_ts)` | 36 h | `sleep-basic` | Narrow when coverage covers the window and the report is not truncated; a Files dictionary night never narrows this stream. A night spans midnight and is finalised in the morning. |
-| `files` — sleep | `MAX(truesleep_nights.end_ts)` | 36 h | `files-sleep` | Narrow only with coverage from a parsed dictionary (`sleeps`); legacy fallback and capability skips do not count. |
-| `files` — stress | `MAX(stress_intervals.end_ts)` | 36 h | `stress` | Narrow only with coverage from parsed `entries`; an error, skip or unsupported version does not advance it. |
+| `files` — sleep | `MAX(truesleep_nights.end_ts)` | 36 h | `files-sleep` | Narrow only with coverage from a parsed dictionary (`sleeps`) whose records cover the requested window; legacy fallback, capability skips and stale-only records do not count. |
+| `files` — stress | `MAX(stress_intervals.end_ts)` | 36 h | `stress` | Narrow only with coverage from parsed `entries` that cover the window and whose announced file has no trailing partial record; an error, skip, unsupported version or stale-only/partial series does not advance it. |
 | `files` — trajectories | oldest not-complete route | 36 h; old workout start when a route is missing | `trajectories` | Narrow only with coverage from a parsed `workoutFiles`; a missing route widens to that workout. |
 | `files` overall | earliest of the three | — | — | One `2C/01` window; an uncovered source keeps it full, so a missing route is never hidden. |
 | `workouts` — list | none (`17/07` is cheap) | — | — | Full run window, as before. |
@@ -492,21 +492,25 @@ A missing row is `notSynced`. The other states are deliberately distinct:
 |---|---|
 | `ok` | records were parsed and stored |
 | `empty` | the watch answered successfully and had no records for the window |
+| `stale` | records were parsed, but every one falls outside the requested window; the read is not proof of this window and does not update the last successful read |
 | `unsupported` | the watch does not advertise the service, command, expanded bit or file |
 | `unrecognized` | the file or document format is not one this app decodes |
 | `failed` | the transfer, parse or read was interrupted, or the report was truncated |
 | `notSynced` | the source was not attempted in the latest run (a dead link, a cancelled run or an excluded area) |
 
 `empty` never becomes `0`, `0 min` or "no activity". It says the watch answered for that window and
-had no records in it. A failed or unreadable read keeps the previous `lastSuccessAt` and its origin,
-so the screens can show "last read failed; the last successful read was …" without pretending the
-new attempt stored anything.
+had no records in it. `stale` is separate again: the Fit 4 dictionary can return old nights for a
+recent request, and that is not a read of the requested window. A failed, unreadable or stale read
+keeps the previous `lastSuccessAt` and its origin, so the screens can show "last read failed" or
+"only older records" with the last successful read beside it, without pretending the new attempt
+stored anything.
 
 Basic sleep uses only codes `0x06` and `0x07`; a successful read of the Fit 4's daytime codes is
-`empty`, not a zero-hour night. Detailed sleep is `ok` or `empty` only from a parsed sleep document;
-a legacy fallback is named by its origin. Stress is `unrecognized` for the Fit 4's version 3584
-because no decoder is documented for that layout; the raw file stays in the store and the source is
-not coverage.
+`empty`, not a zero-hour night. Detailed sleep is `ok` only when a parsed record overlaps the
+requested window; an empty list is `empty`, and old-only records are `stale`. A legacy fallback is
+named by its origin. Stress is `unrecognized` for the Fit 4's version 3584 because no decoder is
+documented for that layout; a version-3 file whose announced size leaves a trailing partial record
+is `failed`, not a complete series. The raw file stays in the store; neither state is coverage.
 
 Sleep shows the basic and detailed states beside the night list and uses them for its empty state.
 Trends shows the stress state above or instead of the stress chart. Diagnostics lists all three
