@@ -27,7 +27,7 @@ use common::{
 };
 
 /// Helper: decodes a canned response of a fixture case.
-fn canned(case: &test_fixtures::Case, key: &str) -> Vec<u8> {
+fn canned(case: &huabridge_test_fixtures::Case, key: &str) -> Vec<u8> {
     let responses = case.json_in("responses");
     let hex = responses
         .get(key)
@@ -576,7 +576,7 @@ fn expected_face(value: &serde_json::Value) -> Face {
 
 #[test]
 fn alarm_fixture_cases_decode() {
-    let suite = test_fixtures::load("data", "alarms");
+    let suite = huabridge_test_fixtures::load("data", "alarms");
     suite.assert_all(|case| match case.name.as_str() {
         "event-alarms" => {
             let alarms = decode_alarms(&canned(case, "8/3"));
@@ -616,7 +616,7 @@ fn alarm_fixture_cases_decode() {
 
 #[test]
 fn watchface_fixture_cases_decode() {
-    let suite = test_fixtures::load("data", "watchfaces");
+    let suite = huabridge_test_fixtures::load("data", "watchfaces");
     suite.assert_all(|case| match case.name.as_str() {
         "parameters" => {
             let parameters = decode_watchface_parameters(&canned(case, "39/1"));
@@ -699,7 +699,7 @@ fn watchface_fixture_cases_decode() {
 
 #[test]
 fn app_fixture_cases_decode() {
-    let suite = test_fixtures::load("data", "apps");
+    let suite = huabridge_test_fixtures::load("data", "apps");
     suite.assert_all(|case| match case.name.as_str() {
         "parameters" => {
             let parameters = decode_app_parameters(&canned(case, "42/6"));
@@ -767,7 +767,7 @@ fn app_fixture_cases_decode() {
 
 #[test]
 fn music_fixture_case_decodes() {
-    let suite = test_fixtures::load("data", "music");
+    let suite = huabridge_test_fixtures::load("data", "music");
     suite.assert_all(|case| {
         let capabilities = decode_music_capabilities(&canned(case, "37/4"));
         let tracks = decode_tracks(&canned(case, "37/5"));
@@ -860,7 +860,7 @@ fn music_fixture_case_decodes() {
 
 #[test]
 fn contacts_fixture_cases_decode() {
-    let suite = test_fixtures::load("data", "contacts");
+    let suite = huabridge_test_fixtures::load("data", "contacts");
     suite.assert_all(|case| match case.name.as_str() {
         "max-contact-capacity" => {
             let capacity = decode_contacts(&canned(case, "3/2")).expect("capacity");

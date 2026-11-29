@@ -146,7 +146,7 @@ pub enum DeviceKind {
 /// A device seen through discovery.
 ///
 /// Mirrors the fields the Swift CLI prints for `devices`/`scan`
-/// (`macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`).
+/// (`macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRef {
     /// Colons-separated address, normalised to upper case by the transport.
@@ -172,7 +172,7 @@ pub struct ServiceRecord {
 ///
 /// Corresponds to the `paired_devices`, `scan` and `services` requests in
 /// `docs/helper-protocol.md`; the macOS implementation wraps the Swift
-/// `HuaweiWatchMacBT` helper and the mock implementation serves the simulator and tests.
+/// `HuaBridgeMacBT` helper and the mock implementation serves the simulator and tests.
 pub trait Discovery: Send + Sync {
     /// Devices already paired with this machine.
     fn paired_devices(&self)

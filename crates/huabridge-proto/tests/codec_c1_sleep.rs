@@ -4,10 +4,10 @@ use huabridge_proto::Tlv;
 use huabridge_proto::codec::sleep::{
     assemble, parse_sleep_periods, parse_sleep_record, sleep_type_name,
 };
+use huabridge_test_fixtures as fixtures;
 use proptest::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
-use test_fixtures as fixtures;
 
 /// Serializes a model the way the CLI does before comparing it with the fixture.
 fn to_value<T: Serialize>(value: &T) -> Result<Value, String> {

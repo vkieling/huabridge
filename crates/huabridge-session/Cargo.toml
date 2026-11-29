@@ -26,4 +26,4 @@ huabridge-transport.workspace = true
 
 [dev-dependencies]
 huabridge-sim.workspace = true
-test-fixtures.workspace = true
+huabridge-test-fixtures.workspace = true

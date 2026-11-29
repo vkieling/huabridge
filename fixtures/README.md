@@ -1,8 +1,8 @@
 # Synthetic fixtures
 
-Byte-level test vectors. Every Rust crate loads the same committed files through the `test-fixtures`
-crate (`crates/test-fixtures`), so a port is checked against the behaviour of the code that was
-verified on the real Watch Fit 4.
+Byte-level test vectors. Every Rust crate loads the same committed files through the
+`huabridge-test-fixtures` crate (`crates/huabridge-test-fixtures`), so a port is checked against
+the behaviour of the code that was verified on the real Watch Fit 4.
 
 Everything here is synthetic. Inputs come from the Swift tests or from the layouts in `docs/data/`
 and use fake addresses (`AA:BB:CC:DD:EE:FF`, `FF:FF:FF:xx:xx:xx`), a fake account ID and the
@@ -51,7 +51,7 @@ path is history now (see "Provenance"), while the simulator suites name
 ## Loading
 
 ```rust
-let suite = test_fixtures::load("proto", "crc16");
+let suite = huabridge_test_fixtures::load("proto", "crc16");
 suite.assert_all(|case| {
     let bytes = case.hex_in("bytesHex");
     let expected = case.u64_out("crc16") as u16;

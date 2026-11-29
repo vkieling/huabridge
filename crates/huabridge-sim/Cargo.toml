@@ -35,4 +35,4 @@ huabridge-proto.workspace = true
 huabridge-transport.workspace = true
 
 [dev-dependencies]
-test-fixtures.workspace = true
+huabridge-test-fixtures.workspace = true

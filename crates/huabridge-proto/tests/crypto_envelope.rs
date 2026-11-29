@@ -7,8 +7,8 @@ use huabridge_proto::crypto::envelope::{
     EnvelopeError, decrypt_envelope, encrypt_envelope, is_encrypted_envelope,
 };
 use huabridge_proto::crypto::primitives::{self, CryptoError};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 fn error_kind(error: &EnvelopeError) -> &'static str {
     match error {
@@ -74,7 +74,7 @@ fn byte(case: &Case, key: &str) -> Result<u8, String> {
 
 #[test]
 fn envelope_fixture_cases_pass() {
-    let suite = test_fixtures::load("crypto", "envelope");
+    let suite = huabridge_test_fixtures::load("crypto", "envelope");
     suite.assert_all(|case| {
         let operation = case.str_in("operation");
         match operation {

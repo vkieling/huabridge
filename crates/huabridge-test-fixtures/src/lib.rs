@@ -6,7 +6,7 @@
 //! the Swift implementation that was verified on the real Watch Fit 4.
 //!
 //! ```ignore
-//! let suite = test_fixtures::load("proto", "crc16");
+//! let suite = huabridge_test_fixtures::load("proto", "crc16");
 //! suite.assert_all(|case| {
 //!     let bytes = case.hex_in("bytesHex");
 //!     let expected = case.u64_out("crc16") as u16;

@@ -15,8 +15,8 @@ use huabridge_proto::tlv::{Tlv, TlvField};
 use huabridge_sim::auth::LinkParametersReply;
 use huabridge_sim::auth::legacy::{LegacyConfig, LegacyPeer};
 use huabridge_sim::{AuthPeer, PeerState};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 struct Entry {
     from_client: bool,
@@ -131,7 +131,7 @@ fn peer_for(case: &Case) -> LegacyPeer {
 
 #[test]
 fn legacy_transcripts_replay_byte_for_byte() {
-    let suite = test_fixtures::load("auth", "legacy");
+    let suite = huabridge_test_fixtures::load("auth", "legacy");
     suite.assert_all(|case| {
         let mut peer = peer_for(case);
         replay(&mut peer, case)?;
@@ -156,7 +156,7 @@ fn legacy_transcripts_replay_byte_for_byte() {
 /// Authentication before `01/01` has no server nonce and must not guess one.
 #[test]
 fn auth_before_link_parameters_is_out_of_order() {
-    let suite = test_fixtures::load("auth", "legacy");
+    let suite = huabridge_test_fixtures::load("auth", "legacy");
     let case = &suite.cases[0];
     let entries = transcript(case);
     let mut peer = peer_for(case);
@@ -169,7 +169,7 @@ fn auth_before_link_parameters_is_out_of_order() {
 /// Bonding cannot start before the challenge/response completed.
 #[test]
 fn bond_before_authentication_is_out_of_order() {
-    let suite = test_fixtures::load("auth", "legacy");
+    let suite = huabridge_test_fixtures::load("auth", "legacy");
     let case = &suite.cases[0];
     let mut peer = peer_for(case);
     let entries = transcript(case);
@@ -206,7 +206,7 @@ fn bond_before_authentication_is_out_of_order() {
 /// A challenge made for another authentication version is malformed, not accepted.
 #[test]
 fn version_mismatch_is_malformed() {
-    let suite = test_fixtures::load("auth", "legacy");
+    let suite = huabridge_test_fixtures::load("auth", "legacy");
     let case = &suite.cases[0];
     let mut peer = peer_for(case);
     let entries = transcript(case);

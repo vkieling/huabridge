@@ -1,9 +1,9 @@
 //! Fixture tests for the `rrisqi_data.bin` stress parser (`fixtures/files/stress.json`).
 
 use huabridge_proto::parsers::stress::{StressParse, parse};
+use huabridge_test_fixtures as fixtures;
 use proptest::prelude::*;
 use serde_json::Value;
-use test_fixtures as fixtures;
 
 #[test]
 fn stress_fixture_cases_match_the_swift_parser() {

@@ -28,4 +28,4 @@ huabridge-session.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-test-fixtures.workspace = true
+huabridge-test-fixtures.workspace = true

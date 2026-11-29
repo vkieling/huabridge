@@ -9,8 +9,8 @@ use huabridge_proto::crypto::digest::{
 };
 use huabridge_proto::crypto::primitives::CryptoError;
 use huabridge_proto::tlv::{Tlv, TlvField};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 fn error_kind(error: &DigestError) -> &'static str {
     match error {
@@ -177,7 +177,7 @@ fn challenge_case(case: &Case) -> Result<(), String> {
 
 #[test]
 fn digest_fixture_cases_pass() {
-    let suite = test_fixtures::load("crypto", "digest");
+    let suite = huabridge_test_fixtures::load("crypto", "digest");
     suite.assert_all(|case| {
         if case.input.get("authMode").is_none() {
             let auth_version = u8::try_from(case.u64_in("authVersion"))
@@ -195,13 +195,13 @@ fn digest_fixture_cases_pass() {
 
 #[test]
 fn pbkdf2_hmac_fixture_cases_pass() {
-    let suite = test_fixtures::load("crypto", "pbkdf2-hmac");
+    let suite = huabridge_test_fixtures::load("crypto", "pbkdf2-hmac");
     suite.assert_all(challenge_case);
 }
 
 #[test]
 fn bond_key_fixture_cases_pass() {
-    let suite = test_fixtures::load("crypto", "bond-key");
+    let suite = huabridge_test_fixtures::load("crypto", "bond-key");
     suite.assert_all(|case| {
         let auth_version = u8::try_from(case.u64_in("authVersion"))
             .map_err(|_| format!("{}: authVersion is not a byte", case.name))?;

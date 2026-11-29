@@ -1,5 +1,5 @@
 import XCTest
-@testable import HuaweiBTHelper
+@testable import HuaBridgeBTHelper
 
 final class HelperEngineTests: XCTestCase {
     func testHelloIsEmittedBeforeAnyRequest() {

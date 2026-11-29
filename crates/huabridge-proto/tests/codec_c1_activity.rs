@@ -4,10 +4,10 @@ use huabridge_proto::codec::activity::{
     StepSample, decode_step_sample, parse_sleep_count, parse_step_count, parse_step_record,
     parse_totals,
 };
+use huabridge_test_fixtures as fixtures;
 use proptest::prelude::*;
 use serde::Serialize;
 use serde_json::{Value, json};
-use test_fixtures as fixtures;
 
 /// Serializes a model the way the CLI does before comparing it with the fixture.
 fn to_value<T: Serialize>(value: &T) -> Result<Value, String> {

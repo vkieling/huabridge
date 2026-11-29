@@ -13,8 +13,8 @@ use huabridge_proto::crypto::random::ScriptedRandom;
 use huabridge_sim::auth::LinkParametersReply;
 use huabridge_sim::auth::hichain_lite::{HiChainLiteConfig, HiChainLitePeer};
 use huabridge_sim::{AuthPeer, PeerState};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 /// One recorded direction of a transcript.
 struct Entry {
@@ -111,7 +111,7 @@ fn scripted_random(case: &Case) -> ScriptedRandom {
 
 #[test]
 fn lite_transcripts_replay_byte_for_byte() {
-    let suite = test_fixtures::load("auth", "hichain-lite");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-lite");
     suite.assert_all(|case| {
         let mut peer = HiChainLitePeer::new(config_for(case), scripted_random(case));
         replay(&mut peer, case)?;
@@ -139,7 +139,7 @@ fn lite_transcripts_replay_byte_for_byte() {
 /// The PIN reply must decrypt with the authentication-version-1 digest secret.
 #[test]
 fn pin_reply_uses_the_recorded_iv_and_secret() {
-    let suite = test_fixtures::load("auth", "hichain-lite");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-lite");
     let case = &suite.cases[0];
     let mut peer = HiChainLitePeer::new(config_for(case), scripted_random(case));
     let entries = transcript(case);
@@ -159,7 +159,7 @@ fn pin_reply_uses_the_recorded_iv_and_secret() {
 /// A wrong PIN makes the challenge fail.
 #[test]
 fn wrong_pin_is_rejected() {
-    let suite = test_fixtures::load("auth", "hichain-lite");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-lite");
     let case = &suite.cases[0];
     let mut config = config_for(case);
     config.pin = Pin::new(b"999999".to_vec());
@@ -202,7 +202,7 @@ fn wrong_pin_is_rejected() {
 /// Bonding before auth, and auth before link parameters, are out-of-order steps.
 #[test]
 fn out_of_order_steps_are_rejected() {
-    let suite = test_fixtures::load("auth", "hichain-lite");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-lite");
     let case = &suite.cases[0];
     let mut peer = HiChainLitePeer::new(config_for(case), scripted_random(case));
     let entries = transcript(case);

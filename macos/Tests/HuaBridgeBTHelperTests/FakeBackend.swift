@@ -1,5 +1,5 @@
 import XCTest
-@testable import HuaweiBTHelper
+@testable import HuaBridgeBTHelper
 
 /// Offline backend: records calls, returns scripted results, never touches IOBluetooth.
 final class FakeBackend: BluetoothBackend {

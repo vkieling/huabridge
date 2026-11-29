@@ -1,7 +1,7 @@
 //! Fixture tests for the lane-A codecs: link parameters, security negotiation, DeviceStatus,
 //! capability discovery, the account command, DeviceConfig reads and the `0x7f` result tag.
 //!
-//! Every case is loaded from `fixtures/codec/*.json` through the `test-fixtures` crate.
+//! Every case is loaded from `fixtures/codec/*.json` through the `huabridge-test-fixtures` crate.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,9 +9,9 @@ use huabridge_proto::FrameDecoder;
 use huabridge_proto::codec::{account, capabilities, device, encoding, link, security};
 use huabridge_proto::error::ProtoError;
 use huabridge_proto::tlv::Tlv;
+use huabridge_test_fixtures::{Case, load};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
-use test_fixtures::{Case, load};
 
 // ---------------------------------------------------------------------------------------------
 // Shared assertions.

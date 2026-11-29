@@ -107,7 +107,7 @@ enum HelperProtocol {
     static let version = 1
     static let platform = "macos"
 
-    /// `BluetoothClient.huaweiServiceUUID` (macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift).
+    /// `BluetoothClient.huaweiServiceUUID` (macos/Sources/HuaBridgeMacBT/BluetoothClient.swift).
     static let huaweiServiceUUID = "82FF3820-8411-400C-B85A-55BDB32CF060"
     static let huaweiServiceUUIDBytes: [UInt8] = [
         0x82, 0xff, 0x38, 0x20, 0x84, 0x11, 0x40, 0x0c,

@@ -5,9 +5,9 @@ use huabridge_proto::parsers::sequence::{
     SequenceError, SequenceHeader, SequenceRecord, parse_sequence, sleep_stages, sleep_summary,
 };
 use huabridge_proto::tlv::TlvField;
+use huabridge_test_fixtures as fixtures;
 use proptest::prelude::*;
 use serde_json::{Value, json};
-use test_fixtures as fixtures;
 
 /// Decodes one lowercase hex input field.
 fn hex_input(case: &fixtures::Case, key: &str) -> Result<Vec<u8>, String> {

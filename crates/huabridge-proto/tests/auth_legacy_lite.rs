@@ -16,8 +16,8 @@ use huabridge_proto::codec::link::{self, LinkParameters};
 use huabridge_proto::codec::security;
 use huabridge_proto::crypto::primitives::AuthToken;
 use huabridge_proto::crypto::random::ScriptedRandom;
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 use auth_support::WireMessage;
 
@@ -419,12 +419,12 @@ fn run_lite(case: &Case) -> Result<(), String> {
 
 #[test]
 fn legacy_fixture_cases_replay() {
-    test_fixtures::load("auth", "legacy").assert_all(run_legacy);
+    huabridge_test_fixtures::load("auth", "legacy").assert_all(run_legacy);
 }
 
 #[test]
 fn hichain_lite_fixture_cases_replay() {
-    test_fixtures::load("auth", "hichain-lite").assert_all(run_lite);
+    huabridge_test_fixtures::load("auth", "hichain-lite").assert_all(run_lite);
 }
 
 #[test]
@@ -486,7 +486,7 @@ fn lite_and_legacy_flows_require_stored_credentials() {
 
 #[test]
 fn legacy_rejects_a_bond_reply_before_the_challenge() {
-    let suite = test_fixtures::load("auth", "legacy");
+    let suite = huabridge_test_fixtures::load("auth", "legacy");
     let case = &suite.cases[0];
     let (_, watches) = client_and_watch(case);
     let parameters = link_reply(&watches).expect("link reply");
@@ -515,7 +515,7 @@ fn legacy_rejects_a_bond_reply_before_the_challenge() {
 
 #[test]
 fn lite_rejects_a_bond_reply_while_awaiting_the_pin() {
-    let suite = test_fixtures::load("auth", "hichain-lite");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-lite");
     let case = &suite.cases[0];
     let (_, watches) = client_and_watch(case);
     let (parameters, path) = lite_parameters_and_path(&watches).expect("path");

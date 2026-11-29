@@ -45,7 +45,7 @@ struct Battery {
 
 #[test]
 fn device_decoders_match_the_fixture_responses() {
-    let suite = test_fixtures::load("codec", "device-info");
+    let suite = huabridge_test_fixtures::load("codec", "device-info");
 
     suite.assert_all(|case| {
         let responses = case.json_in("responses");
