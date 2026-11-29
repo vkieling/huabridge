@@ -4,22 +4,9 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it has public releases.
 
-## [Unreleased]
+## [0.1.0] - Unreleased
 
-### Added
-
-- Initial open-source preparation: `NOTICE.md`, `THIRD_PARTY_NOTICES.md`, `LICENSES/`, community
-  and security documents, issue and pull-request templates, and Dependabot configuration.
-
-### Changed
-
-- Project and crate names move to HuaBridge (`huabridge-*` crates, `huabridge-fit` CLI,
-  `~/.config/huabridge`, `HUABRIDGE_*` environment variables, and the Swift `HuaBridgeBTHelper`
-  and `HuaBridgeMacBT` helper modules).
-
-## [0.1.0] - 2026-11-28
-
-The first tagged state of the repository. It is a research-grade release: the Watch Fit 4 is the
+The first public release, source only. It is a research-grade release: the Watch Fit 4 is the
 only verified model, all other registry rows stay read-only, and experimental models require an
 explicit acknowledgement before any write.
 
@@ -45,8 +32,23 @@ explicit acknowledgement before any write.
   maps, device and sync screens, diagnostics, watchface management, and music transfer.
 - Desktop music sources: local files, Apple Music links, public Spotify playlists through the
   user's own `spotdl`, and YouTube/YouTube Music through the user's own `yt-dlp` and `ffmpeg`.
-- A macOS Bluetooth Classic helper (`HuaweiWatchMacBT` and the `HuaweiBTHelper` NDJSON process),
+- A macOS Bluetooth Classic helper (`HuaBridgeMacBT` and the `HuaBridgeBTHelper` NDJSON process),
   bundled with the CLI and desktop app so macOS grants Bluetooth access.
+- An About screen and `huabridge-fit --version` with the licence, source location and
+  non-affiliation notice; `NOTICE.md`, `THIRD_PARTY_NOTICES.md` and `LICENSES/` ship in both
+  bundles.
+- Contributor, security and conduct documents, issue and pull-request templates, Dependabot,
+  CodeQL and `cargo-deny` checks.
+
+### Changed
+
+- The project is named HuaBridge (`huabridge-*` crates, the `huabridge-fit` CLI,
+  `~/.config/huabridge`, `HUABRIDGE_*` environment variables). Data and settings from the
+  pre-rename locations and variable names are copied over once on first run; the originals are
+  left in place.
+- The startup check of a remembered watch is opt-in for newly remembered watches.
+- `--no-submit-account` is the only connection diagnostics switch; the former environment
+  switches and experiment flags are gone.
 - Documentation for the protocol, data layouts, the Fit 4 connection flow, debugging, the
   simulator, the desktop app and the device-verification runbook.
 
@@ -55,7 +57,11 @@ explicit acknowledgement before any write.
 - Credentials are stored only in a `0600` file; account IDs, addresses, keys and health values are
   kept out of logs and are redacted in trace output.
 - Commands that change watch state are explicit, never retried automatically, and gated by the
-  policy module and support tier.
+  policy module and support tier. The tier is checked against the model the watch reports, not
+  only its advertised Bluetooth name.
+- The desktop app enforces a Content Security Policy, opens external links in the browser, caps
+  remote responses and uploads, refuses downloads from local-network addresses, and ships
+  without source maps.
 
-[Unreleased]: https://github.com/vkieling/huabridge/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/vkieling/huabridge/releases/tag/v0.1.0
 [0.1.0]: https://github.com/vkieling/huabridge/releases/tag/v0.1.0
