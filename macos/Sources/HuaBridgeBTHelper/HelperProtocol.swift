@@ -122,17 +122,9 @@ enum HelperProtocol {
     static let defaultWriteTimeout: TimeInterval = 12
     static let maximumTimeout: TimeInterval = 120
 
-    /// Largest decoded `write` payload the helper accepts.
-    ///
-    /// One `write` is one command frame; the Rust frame decoder's own ceiling is 1 MiB, so 2 MiB
-    /// leaves room for the envelope while keeping a hostile client from allocating without bound.
-    static let maximumWriteBytes = 2 * 1024 * 1024
-    /// Largest base64 string accepted for one `write`, including padding.
-    static let maximumWriteBase64Characters = (maximumWriteBytes / 3) * 4 + 4
     /// Largest stdin request line the helper buffers.
     ///
-    /// A base64 `write` at [`maximumWriteBytes`] is under 2.8 MB; 4 MiB leaves room for JSON keys
-    /// and still bounds the mailbox before the line is parsed.
+    /// 4 MiB bounds the mailbox before the line is parsed.
     static let maximumRequestLineBytes = 4 * 1024 * 1024
 
     static let requestNameKeys = ["request", "method", "cmd"]
@@ -246,14 +238,8 @@ enum HelperProtocol {
 
     private static func base64Data(_ dictionary: [String: Any]) throws -> Data {
         guard let value = dictionary["b64"] as? String else { throw HelperParseError("b64 is required") }
-        guard value.utf8.count <= maximumWriteBase64Characters else {
-            throw HelperParseError("b64 is larger than the 2 MiB write limit")
-        }
         guard let data = Data(base64Encoded: value, options: []) else {
             throw HelperParseError("b64 is not valid base64")
-        }
-        guard data.count <= maximumWriteBytes else {
-            throw HelperParseError("b64 is larger than the 2 MiB write limit")
         }
         return data
     }

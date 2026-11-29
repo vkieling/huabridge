@@ -185,11 +185,13 @@ final class HelperProtocolTests: XCTestCase {
         XCTAssertEqual(request(["id": 1, "request": "write", "b64": ""])?.kind, .write(Data()))
     }
 
-    func testAnOversizeWritePayloadIsRejectedBeforeDecoding() {
-        let oversize = String(
-            repeating: "A",
-            count: HelperProtocol.maximumWriteBase64Characters + 4
+    func testALargeWritePayloadIsAccepted() {
+        // The request-line cap bounds the mailbox; the protocol itself adds no payload cap.
+        let bytes = Data(repeating: 0x41, count: 3 * 1024 * 1024)
+        let payload = bytes.base64EncodedString()
+        XCTAssertEqual(
+            request(["id": 1, "request": "write", "b64": payload])?.kind,
+            .write(bytes)
         )
-        XCTAssertNotNil(invalid(["id": 1, "request": "write", "b64": oversize]))
     }
 }

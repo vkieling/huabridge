@@ -46,7 +46,8 @@ explicit acknowledgement before any write.
   `~/.config/huabridge`, `HUABRIDGE_*` environment variables). Data and settings from the
   pre-rename locations and variable names are copied over once on first run; the originals are
   left in place.
-- The startup check of a remembered watch is opt-in for newly remembered watches.
+- The startup check of a remembered watch defaults on for the first remembered watch; a saved off
+  setting is preserved.
 - `--no-submit-account` is the only connection diagnostics switch; the former environment
   switches and experiment flags are gone.
 - Documentation for the protocol, data layouts, the Fit 4 connection flow, debugging, the

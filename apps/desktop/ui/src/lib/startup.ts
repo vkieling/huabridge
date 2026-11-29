@@ -139,5 +139,5 @@ export function startupSettingHint(status: StartupStatus | null | undefined, dem
   if (!status.knownWatch) {
     return "Available after a watch has completed a pairing on this Mac.";
   }
-  return "One read-only authenticated check when HuaBridge opens. It is off by default for a newly remembered watch; turn it on here. It never pairs, reads an area, keeps the Bluetooth link open or retries. The saved identity and cached screens are restored first.";
+  return "One read-only authenticated check when HuaBridge opens. It is on by default for the first remembered watch; turn it off here. It never pairs, reads an area, keeps the Bluetooth link open or retries. The saved identity and cached screens are restored first.";
 }

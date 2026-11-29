@@ -191,7 +191,8 @@ endpoints and accepts their two field spellings. The module is `apps/desktop/src
 | `GET https://podcast-api.pocketcasts.com/podcast/full/<uuid>` (no token) | `podcast.title` and `podcast.episodes[]` in snake_case | `music-assistant/server` |
 
 Authenticated requests send `Authorization: Bearer <token>` and `Content-Type: application/json`.
-The publisher enclosure is `url`, a normal public HTTP(S) file; redirects are followed. Parsing is
+The publisher enclosure is `url`, a normal HTTP(S) file from any host; redirects are followed
+with reqwest's default policy. Parsing is
 tolerant: camelCase and snake_case keys are both accepted, an Up Next object is normalised to a list,
 missing size/duration/date becomes `None`, and an episode without a `uuid` is skipped rather than
 failing the listing. A show UUID is accepted only as a canonical UUID, so a title, slug or URL in that
@@ -283,7 +284,7 @@ the tab hides, so a stale or unreviewed batch is never sent.
 
 - The operation lease is claimed **before** the first publisher byte, so a sync cannot race the later
   Bluetooth upload.
-- The size cap is `min(watch free space, 128 MiB)`. `25/04` tag `02` is megabytes and is scaled to
+- The size cap is `min(watch free space, 2 GiB)`. `25/04` tag `02` is megabytes and is scaled to
   bytes. A listing size above the cap is refused before the request; a stream that crosses it is
   aborted mid-download.
 - The extension is checked against the cached `25/04` bitmap before the request (`music_upload_problem`
@@ -501,7 +502,7 @@ For each requested video id, in order:
 
    `%(id)s` is the only template field; `--embed-metadata` writes the title/channel tags the watch
    stores as title and artist.
-3. **Verify**: exit 0, `<cache>/<videoId>/<videoId>.mp3` exists, is non-empty and at most 128 MiB.
+3. **Verify**: exit 0, `<cache>/<videoId>/<videoId>.mp3` exists, is non-empty and at most 2 GiB.
 4. **Install**: `manifest::add_track` creates `music-library/files/` (0700), renames the MP3 to
    `music-library/files/<videoId>.mp3` (0600), validates it again, records the real size and inserts
    or replaces the row. The cache directory is deleted on every return path.
@@ -512,7 +513,8 @@ null), `converting` (null), `done` (1.0), `failed` (null). The callback fires at
 line and at least on every stage change; the batch result repeats each id's outcome.
 
 Test seams: `HUABRIDGE_YT_DLP_OVERRIDE` and `HUABRIDGE_FFMPEG_OVERRIDE` name one executable each
-(test-only, empty means unset) and are exclusive, so tests can request missing-tool states. Version
+(empty means unset) and are exclusive, so tests can request missing-tool states. The candidate must
+still be a regular executable file. Version
 probes are cached by path, argument and mtime; an old date-based `yt-dlp` version adds an "update it"
 hint but never blocks. Cancellation is a leader kill because the workspace forbids unsafe and has no
 `libc`; the spawn already carries the process group, so a future platform helper can kill the group
@@ -677,7 +679,7 @@ file is read with an 8 MiB cap and deleted on every path. The child runs in its 
 timeout or `spotify_cancel_resolve` kills the whole group (the system `kill`, never a shell) and
 waits. The resolve returns `SpotifyCancelled`; only one resolve runs at a time. stderr is reduced to a
 fixed sentence. The audio download is the **existing YouTube runner** with the same vector, timeouts,
-128 MiB cap and install; only title, artist and duration come from Spotify.
+2 GiB cap and install; only title, artist and duration come from Spotify.
 
 ### Resolve and download
 
@@ -786,8 +788,8 @@ A page with neither document or no tracks fails with *Apple Music did not list a
 page.* Two public pages (100 and 200 tracks) were checked during development: both documents carried
 every track, so there is no truncation notice today. The reader still compares `numTracks` with the
 parsed rows and sets `truncated`, showing *Apple Music lists only the first N tracks on its public
-page.* as a defensive path. An import is capped at 500 rows; a page reporting more is refused with
-*This Apple Music list is larger than one import allows.*
+page.* as a defensive path. An import keeps the first 500 rows: a page or a reported total above
+that is truncated and shows the same notice instead of being refused.
 
 ### Link validation and matching
 

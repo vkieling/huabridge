@@ -74,16 +74,19 @@ pub fn adopt_legacy_directory(legacy: &Path, current: &Path) -> io::Result<bool>
     if current.exists() {
         return Ok(false);
     }
-    match fs::symlink_metadata(legacy) {
+    // Follow a symlinked legacy root: the tree the user meant is the one it points at.
+    match fs::metadata(legacy) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Ok(false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     }
+    let root = fs::canonicalize(legacy)?;
 
     let staging = staging_path(current);
     let _ = fs::remove_dir_all(&staging);
-    let result = copy_tree(legacy, &staging);
+    let mut ancestors = vec![root.clone()];
+    let result = copy_tree(legacy, &staging, &root, &mut ancestors);
     if let Err(error) = result {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
@@ -115,26 +118,61 @@ fn staging_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.{}.{counter}.tmp", std::process::id()))
 }
 
-/// Copies one directory tree, tightening modes and skipping symlinks and special files.
+/// Copies one directory tree, tightening modes.
 ///
-/// The configuration and data trees hold plain files and directories only; skipping anything else
-/// keeps a link from escaping the copied tree.
-fn copy_tree(source: &Path, target: &Path) -> io::Result<()> {
+/// Symlinks are followed when they resolve inside `root`: a config file or directory kept behind
+/// a link is copied as its real content, so the new tree never depends on a link into a location
+/// that may disappear. A broken link, a link that resolves outside `root` and a link that loops
+/// back to a directory being copied are skipped with one path-free warning. Special files are
+/// skipped too, which keeps a device or socket out of the copied tree.
+fn copy_tree(
+    source: &Path,
+    target: &Path,
+    root: &Path,
+    ancestors: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     fs::create_dir_all(target)?;
     set_mode(target, 0o700);
     for entry in fs::read_dir(source)? {
         let entry = entry?;
-        let kind = entry.file_type()?;
         let from = entry.path();
         let to = target.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&from, &to)?;
-        } else if kind.is_file() {
+        let resolved = match fs::canonicalize(&from) {
+            Ok(resolved) if resolved.starts_with(root) => resolved,
+            _ => {
+                warn_skipped_entry();
+                continue;
+            }
+        };
+        let Ok(metadata) = fs::metadata(&resolved) else {
+            warn_skipped_entry();
+            continue;
+        };
+        if metadata.is_dir() {
+            if ancestors.contains(&resolved) {
+                warn_skipped_entry();
+                continue;
+            }
+            ancestors.push(resolved);
+            let outcome = copy_tree(&from, &to, root, ancestors);
+            ancestors.pop();
+            outcome?;
+        } else if metadata.is_file() {
             fs::copy(&from, &to)?;
             set_mode(&to, 0o600);
+        } else {
+            warn_skipped_entry();
         }
     }
     Ok(())
+}
+
+/// One warning for every entry the copy leaves out. It names no path, so no home directory or user
+/// name can reach a log.
+fn warn_skipped_entry() {
+    tracing::warn!(
+        "skipping a pre-HuaBridge entry that is a broken link, leaves the copied tree or is not a regular file"
+    );
 }
 
 /// Sets POSIX permissions where the platform has them; a failure is not fatal.
@@ -267,5 +305,100 @@ mod tests {
             adopt_data_directory(root.path()),
             root.path().join("huabridge")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_legacy_root_is_followed() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("temp dir");
+        let real = root.path().join("real-huawei-fit");
+        fs::create_dir_all(&real).expect("real tree");
+        seed(&real.join("credentials.json"), "{}");
+        let legacy = root.path().join("huawei-fit");
+        symlink(&real, &legacy).expect("root link");
+
+        let current = root.path().join("huabridge");
+        assert!(adopt_legacy_directory(&legacy, &current).expect("adopt"));
+        assert_eq!(
+            fs::read_to_string(current.join("credentials.json")).expect("copied file"),
+            "{}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_files_and_directories_inside_the_legacy_tree_are_copied() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("temp dir");
+        let legacy = root.path().join("huawei-fit");
+        fs::create_dir_all(legacy.join("real/sub")).expect("legacy dirs");
+        seed(&legacy.join("real/file.json"), "inside");
+        seed(&legacy.join("real/sub/nested.json"), "nested");
+        symlink(
+            legacy.join("real/file.json"),
+            legacy.join("linked-file.json"),
+        )
+        .expect("file link");
+        symlink(legacy.join("real"), legacy.join("linked-dir")).expect("directory link");
+
+        let current = root.path().join("huabridge");
+        assert!(adopt_legacy_directory(&legacy, &current).expect("adopt"));
+
+        assert_eq!(
+            fs::read_to_string(current.join("linked-file.json")).expect("copy of the link target"),
+            "inside"
+        );
+        assert!(
+            fs::symlink_metadata(current.join("linked-file.json"))
+                .expect("copied file")
+                .is_file(),
+            "the link is copied as its real file, not as a link"
+        );
+        assert_eq!(
+            fs::read_to_string(current.join("linked-dir/sub/nested.json"))
+                .expect("copy reachable through the linked directory"),
+            "nested"
+        );
+        assert!(
+            fs::symlink_metadata(current.join("linked-dir"))
+                .expect("copied directory")
+                .is_dir()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_link_or_a_link_outside_the_tree_is_skipped() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().expect("temp dir");
+        let legacy = root.path().join("huawei-fit");
+        fs::create_dir_all(&legacy).expect("legacy dir");
+        seed(&legacy.join("credentials.json"), "{}");
+
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        seed(&outside.join("secret.json"), "secret");
+        symlink(legacy.join("missing.json"), legacy.join("broken.json")).expect("broken link");
+        symlink(
+            outside.join("secret.json"),
+            legacy.join("outside-file.json"),
+        )
+        .expect("outside file link");
+        symlink(&outside, legacy.join("outside-dir")).expect("outside directory link");
+        symlink(&legacy, legacy.join("loop")).expect("loop link");
+
+        let current = root.path().join("huabridge");
+        assert!(adopt_legacy_directory(&legacy, &current).expect("adopt"));
+        assert_eq!(
+            fs::read_to_string(current.join("credentials.json")).expect("copied file"),
+            "{}"
+        );
+        for skipped in ["broken.json", "outside-file.json", "outside-dir", "loop"] {
+            assert!(
+                fs::symlink_metadata(current.join(skipped)).is_err(),
+                "{skipped} was copied"
+            );
+        }
     }
 }

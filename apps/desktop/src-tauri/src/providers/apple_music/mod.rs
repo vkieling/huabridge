@@ -67,15 +67,13 @@ const MATCH_BUDGET: Duration = Duration::from_secs(600);
 const PAGE_BYTES_CAP: usize = 16 * 1024 * 1024;
 /// The page request timeout.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
-/// The app's own user agent for a public Apple Music page.
+/// The browser user agent used for a public Apple Music page.
 ///
-/// This app does not impersonate Safari: an automated client is honest about what it is, and a
-/// browser string would misrepresent the request to Apple. Apple may answer a non-browser client
-/// with a different page, a sign-in wall or a challenge; the parser then reports a page this app
-/// cannot read. Whether the public page still carries the schema.org or web-player data for this
-/// agent cannot be checked offline (the test lane never contacts Apple); a live failure is visible
-/// as an "Apple Music's page could not be read" error rather than a partial import.
-const PAGE_USER_AGENT: &str = "HuaBridge/0.1 (+https://github.com/vkieling/huabridge)";
+/// Apple's public page answers a browser-shaped request with the schema.org and web-player data
+/// this reader needs; a bare client string can get a different page or a challenge. The request
+/// therefore identifies itself as Safari, the browser this Mac actually runs. The stored notice
+/// states that reading the page is still subject to Apple's terms.
+const PAGE_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
 
 /// An Apple Music-source failure. Messages are safe to show and to store in a queue row.
 #[derive(Debug, thiserror::Error)]
@@ -209,14 +207,16 @@ impl AppleMusic {
     async fn resolve_parsed(
         &self,
         reference: &url::AppleMusicRef,
-        parsed: ParsedCollection,
+        mut parsed: ParsedCollection,
         tools: &super::youtube::tools::YoutubeTools,
         on_progress: &mut (dyn FnMut(AppleMusicResolveProgress) + Send),
     ) -> Result<AppleMusicResolveResult, AppleMusicError> {
-        if parsed.tracks.len() > MAX_COLLECTION_ITEMS {
-            return Err(AppleMusicError::Failed(
-                "This Apple Music list is larger than one import allows.".to_owned(),
-            ));
+        // A page can list more rows than one import accepts. Like the YouTube and Spotify readers,
+        // keep the first `MAX_COLLECTION_ITEMS` and let the existing truncation notice say so rather
+        // than refusing a list the user can still import in part.
+        let capped = parsed.tracks.len() > MAX_COLLECTION_ITEMS;
+        if capped {
+            parsed.tracks.truncate(MAX_COLLECTION_ITEMS);
         }
         let total = u32::try_from(parsed.tracks.len()).unwrap_or(u32::MAX);
         on_progress(progress(
@@ -264,8 +264,9 @@ impl AppleMusic {
         }
 
         let reported_total = parsed.reported_total;
-        let truncated = reported_total
-            .is_some_and(|reported| reported > u32::try_from(items.len()).unwrap_or(u32::MAX));
+        let truncated = capped
+            || reported_total
+                .is_some_and(|reported| reported > u32::try_from(items.len()).unwrap_or(u32::MAX));
         Ok(AppleMusicResolveResult {
             kind: reference.kind,
             apple_music_id: reference.id.clone(),
@@ -930,16 +931,6 @@ mod tests {
     }
 
     #[test]
-    fn the_page_request_names_this_app_instead_of_spoofing_safari() {
-        assert!(
-            PAGE_USER_AGENT.starts_with("HuaBridge/"),
-            "{PAGE_USER_AGENT}"
-        );
-        assert!(!PAGE_USER_AGENT.contains("Mozilla"), "{PAGE_USER_AGENT}");
-        assert!(!PAGE_USER_AGENT.contains("Safari"), "{PAGE_USER_AGENT}");
-    }
-
-    #[test]
     fn the_page_body_stops_at_the_cap_before_it_grows_past_it() {
         let mut body = Vec::new();
         push_page_chunk(&mut body, &vec![b'a'; PAGE_BYTES_CAP]).expect("exactly the cap");
@@ -1142,5 +1133,31 @@ mod tests {
         assert!(result.truncated);
         assert_eq!(result.reported_total, Some(300));
         assert_eq!(result.items[0].apple_music_id, "am-1");
+    }
+
+    #[tokio::test]
+    async fn a_list_above_the_cap_is_truncated_instead_of_refused() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let apple = service(root.path(), true);
+        let tracks = (0..=MAX_COLLECTION_ITEMS)
+            .map(|_| ParsedTrack {
+                catalog_id: None,
+                title: "Example Session One".to_owned(),
+                artist: "Demo Artist".to_owned(),
+                duration_seconds: Some(214),
+            })
+            .collect();
+        let parsed = parser::ParsedCollection {
+            title: Some("Example".to_owned()),
+            reported_total: None,
+            tracks,
+        };
+        let result = apple
+            .resolve_parsed(&reference(), parsed, &stub_tools(), &mut |_| {})
+            .await
+            .expect("a list above the cap still resolves");
+        assert_eq!(result.items.len(), MAX_COLLECTION_ITEMS);
+        assert!(result.truncated, "the truncation notice must show");
+        assert_eq!(result.reported_total, None);
     }
 }

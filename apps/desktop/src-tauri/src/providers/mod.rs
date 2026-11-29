@@ -55,9 +55,9 @@ use store::{ProviderStore, ProviderStoreError};
 pub const POCKET_CASTS_ID: &str = "pocket-casts";
 /// Hard ceiling for one episode download. The watch's free space can make the effective cap lower.
 ///
-/// 128 MiB covers a long talk episode while keeping a single Bluetooth upload in the hours, not
-/// days, at the observed ~18 KB/s watch rate.
-pub const MAX_PROVIDER_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
+/// 2 GiB covers a long talk episode or a lossless file while still bounding an accidental
+/// infinite stream; the watch's own free space is checked before any upload.
+pub const MAX_PROVIDER_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// The directory under the app's data directory that holds in-flight downloads.
 pub const DOWNLOAD_DIRECTORY: &str = "provider-cache";
 /// How many playlist feed/state requests may be in flight at once.

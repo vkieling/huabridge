@@ -65,10 +65,10 @@ pub struct StartupRecord {
     /// Last watch that actually completed a pairing or authenticated a read.
     #[serde(default)]
     pub watch: Option<RememberedWatch>,
-    /// Whether to make the one startup check. Off by default for a newly remembered watch; the
-    /// user opts in from App settings.
+    /// Whether to make the one startup check. On by default for the first remembered watch; the
+    /// user can turn it off in App settings.
     ///
-    /// A record written before the opt-in default still has the field, so its `true` is preserved.
+    /// An existing record keeps whatever the user saved, and `false` stays off across restarts.
     /// A legacy file that omitted the field is read as `true` too: that was the old behaviour, and
     /// silently changing a saved setting is worse than keeping it.
     #[serde(default = "default_legacy_true")]
@@ -80,15 +80,16 @@ impl Default for StartupRecord {
         Self {
             version: STARTUP_VERSION,
             watch: None,
-            check_on_open: false,
+            check_on_open: true,
         }
     }
 }
 
 impl StartupRecord {
     /// Records a successful pairing/authentication, keeping the user's check setting once a watch
-    /// was already remembered.
+    /// was already remembered. The first remembered watch turns the check on.
     fn remember(&mut self, address: &str, name: &str, at: &str) {
+        let first_watch = self.watch.is_none();
         let previous_name = self
             .watch
             .as_ref()
@@ -102,6 +103,9 @@ impl StartupRecord {
             name.to_owned()
         };
         self.version = STARTUP_VERSION;
+        if first_watch {
+            self.check_on_open = true;
+        }
         self.watch = Some(RememberedWatch {
             address: address.trim().to_ascii_uppercase(),
             name,
@@ -724,12 +728,12 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_has_no_watch_and_defaults_the_check_off() {
+    fn a_missing_file_has_no_watch_and_defaults_the_check_on() {
         let directory = tempfile::tempdir().expect("temp dir");
         let store = StartupStore::at(directory.path().join("startup.json"));
         let loaded = store.load();
         assert!(loaded.watch.is_none());
-        assert!(!loaded.check_on_open);
+        assert!(loaded.check_on_open);
     }
 
     #[test]
@@ -755,7 +759,7 @@ mod tests {
         let watch = loaded.watch.expect("watch");
         assert_eq!(watch.address, "AA:BB:CC:DD:EE:FF");
         assert_eq!(watch.name, "Watch Fit 4");
-        assert!(!loaded.check_on_open, "a newly remembered watch is opt-in");
+        assert!(loaded.check_on_open, "a newly remembered watch defaults on");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -801,6 +805,20 @@ mod tests {
         let store = StartupStore::at(directory.path().join("startup.json"));
         fs::write(store.path(), "{not json").expect("write");
         assert!(store.load().watch.is_none());
+    }
+
+    #[test]
+    fn a_first_remembered_watch_turns_the_check_on() {
+        let mut record = StartupRecord {
+            check_on_open: false,
+            ..StartupRecord::default()
+        };
+        record.remember(
+            "AA:BB:CC:DD:EE:FF",
+            "Watch Fit 4",
+            "2026-11-25T10:00:00+01:00",
+        );
+        assert!(record.check_on_open);
     }
 
     #[test]
@@ -900,10 +918,10 @@ mod tests {
         assert!(status.known_watch);
         assert_eq!(status.phase, StartupPhase::Ready);
         assert!(
-            !status.check_on_open,
-            "the startup check is opt-in for a newly restored watch"
+            status.check_on_open,
+            "the startup check defaults on for the first remembered watch"
         );
-        assert!(!status.automatic_check);
+        assert!(status.automatic_check);
         assert!(!directory.path().join("startup.json").exists());
     }
 

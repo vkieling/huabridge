@@ -177,7 +177,7 @@ describe("App settings Huawei account", () => {
 });
 
 describe("App settings startup", () => {
-  it("shows the remembered watch and its opt-in check setting", () => {
+  it("shows the remembered watch and its default-on check setting", () => {
     const { markup } = render(LIVE);
 
     expect(markup).toContain("Startup");
@@ -189,13 +189,13 @@ describe("App settings startup", () => {
     expect(markup).toContain("never pairs");
   });
 
-  it("shows the opt-in check off for a newly remembered watch", () => {
+  it("shows a saved off setting after the user turns it off", () => {
     const { markup } = render(LIVE, ACCOUNT, { ...STARTUP, checkOnOpen: false });
 
     expect(markup).toMatch(
       /role="switch"[^>]*aria-checked="false"[^>]*aria-label="Check the saved watch when HuaBridge opens"/,
     );
-    expect(markup).toContain("off by default");
+    expect(markup).toContain("turn it off here");
   });
 
   it("disables the switch in demo mode and without a known watch", () => {

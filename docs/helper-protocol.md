@@ -19,9 +19,8 @@ simulator.
   session nobody waits for (see `docs/fit4-connection-flow.md`, "Helper lifetime").
 
 Limits: one request line may be at most 4 MiB. A longer line is discarded through its newline and
-answered with `bad_request`, so an endless stdin line cannot grow the helper's mailbox. One decoded
-`write` payload may be at most 2 MiB (base64 strings longer than the corresponding 4/3 expansion
-are refused before decoding); the frame decoder's own message ceiling is 1 MiB.
+answered with `bad_request`, so an endless stdin line cannot grow the helper's mailbox. The helper
+adds no separate cap on a decoded `write` payload; the frame decoder's own message ceiling is 1 MiB.
 
 The helper's owner thread blocks in a wakeable run loop; a stdin thread appends to a FIFO mailbox
 and signals a persistent run-loop source. There is no periodic idle poll and no fixed read window.

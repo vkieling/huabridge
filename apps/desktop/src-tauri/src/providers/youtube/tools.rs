@@ -13,11 +13,13 @@
 //! - an optional user-set path is a later feature; when it arrives it is tried first and is still
 //!   validated the same way.
 //!
-//! Two environment variables exist for tests and for a developer debugging a non-standard prefix,
-//! and only in debug or test builds: [`YT_DLP_OVERRIDE_ENV`] and [`FFMPEG_OVERRIDE_ENV`] name one
-//! executable each. A set override is `exclusive`: the normal directories are not searched, so a
-//! test can also ask for "missing". Release builds ignore both variables. The app's own tests use
-//! [`detect_with`] and never touch the process environment.
+//! Two environment variables name one executable each: [`YT_DLP_OVERRIDE_ENV`] and
+//! [`FFMPEG_OVERRIDE_ENV`]. They exist for tests, for a developer debugging a non-standard prefix
+//! and for a user whose tool lives elsewhere; an empty value counts as unset. A set override is
+//! `exclusive`: the normal directories are not searched, so a test can also ask for "missing". The
+//! candidate still has to pass [`usable`] (a regular executable file), so an override cannot point
+//! at a directory or a broken link. The app's own tests use [`detect_with`] and never touch the
+//! process environment.
 //!
 //! `PATH` entries are searched only when they are non-empty absolute directories: a relative entry
 //! such as `.` would let a file in the process working directory impersonate `yt-dlp`.
@@ -35,12 +37,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::types::{ToolInfo, YoutubeToolStatus};
 
-/// Test-only override for the `yt-dlp` executable. When set, it is the only candidate.
+/// Override for the `yt-dlp` executable. When set, it is the only candidate.
 pub const YT_DLP_OVERRIDE_ENV: &str = "HUABRIDGE_YT_DLP_OVERRIDE";
 
 /// Pre-rename override, still accepted with one deprecation line.
 pub const YT_DLP_OVERRIDE_ENV_LEGACY: &str = "HUAWEI_FIT_YT_DLP_OVERRIDE";
-/// Test-only override for the `ffmpeg` executable. When set, it is the only candidate.
+/// Override for the `ffmpeg` executable. When set, it is the only candidate.
 pub const FFMPEG_OVERRIDE_ENV: &str = "HUABRIDGE_FFMPEG_OVERRIDE";
 
 /// Pre-rename override, still accepted with one deprecation line.
@@ -127,27 +129,18 @@ pub struct ToolOverrides {
 }
 
 impl ToolOverrides {
-    /// Reads the two override variables, in debug and test builds only. An empty value counts as
-    /// unset.
+    /// Reads the two override variables. An empty value counts as unset.
     ///
-    /// Release builds return the defaults, so an attacker-controlled environment variable cannot
-    /// choose the executable the app runs.
+    /// The override names one executable; [`usable`] still decides whether it may run, so the
+    /// environment cannot substitute a directory, a broken link or a non-executable file.
     #[must_use]
     pub fn from_env() -> Self {
-        #[cfg(any(debug_assertions, test))]
-        {
-            let read = |name: &str, legacy: &str| {
-                huabridge_config::env::var(name, legacy).map(PathBuf::from)
-            };
-            Self {
-                yt_dlp: read(YT_DLP_OVERRIDE_ENV, YT_DLP_OVERRIDE_ENV_LEGACY),
-                ffmpeg: read(FFMPEG_OVERRIDE_ENV, FFMPEG_OVERRIDE_ENV_LEGACY),
-                search_directories: None,
-            }
-        }
-        #[cfg(not(any(debug_assertions, test)))]
-        {
-            Self::default()
+        let read =
+            |name: &str, legacy: &str| huabridge_config::env::var(name, legacy).map(PathBuf::from);
+        Self {
+            yt_dlp: read(YT_DLP_OVERRIDE_ENV, YT_DLP_OVERRIDE_ENV_LEGACY),
+            ffmpeg: read(FFMPEG_OVERRIDE_ENV, FFMPEG_OVERRIDE_ENV_LEGACY),
+            search_directories: None,
         }
     }
 }
