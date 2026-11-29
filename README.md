@@ -145,9 +145,9 @@ app's outbound requests are limited to the features you opt into:
 - the public provider link, playlist metadata, search terms and media IDs you ask it to resolve are
   sent to YouTube/YouTube Music, Spotify, Apple Music or Pocket Casts respectively, and a download
   fetches the media from the provider or publisher it names;
-- optional workout-map tiles go to the configured tile server (OpenStreetMap by default) only after
-  you turn tiles on, and only for the visible map area and zoom level — the GPS track itself is
-  never uploaded;
+- workout-map tiles are on by default and go to the configured tile server (OpenStreetMap by
+  default) when a route map opens, for the visible map area and zoom level — the GPS track itself is
+  never uploaded; turn tiles off in App settings to stop the request;
 - nothing else. There is no telemetry, account sync or background service.
 
 Music downloads land in the app's own data directory. Provider requests can see your IP address and

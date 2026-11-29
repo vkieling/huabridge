@@ -1,7 +1,7 @@
 /**
  * App settings: this machine's preferences, not the watch's.
  *
- * Theme, the live/demo data source and the route-map tile opt-in live here, so the screen works
+ * Theme, the live/demo data source and the route-map tile choice live here, so the screen works
  * without a connected watch and never asks the device command. The map section carries the id
  * `maps`, which is what the workout screens link to when they point at the tile preference.
  */
@@ -85,8 +85,9 @@ export default function AppSettings() {
               <div>
                 <div className="settings-field-label">Load map tiles</div>
                 <div className="settings-field-hint" id="map-tiles-note">
-                  Off by default. Enabling this sends the map areas you view to the tile provider,
-                  which reveals where you were. The GPS track itself stays on this machine.
+                  On by default. While tiles are on, opening a route map sends the map areas you
+                  view to the tile provider, which reveals where you were. The GPS track itself
+                  stays on this machine. Turn this off and the route is still drawn from the track.
                 </div>
               </div>
               <Switch
@@ -112,7 +113,8 @@ export default function AppSettings() {
             </div>
             <p className="settings-field-hint" id="tile-url-note">
               Placeholders <span className="mono">{"{z}/{x}/{y}"}</span> are filled by the map. The
-              provider is saved here even while tiles are off; no requests are made until you enable tiles.
+              provider is saved here even while tiles are off; requests go to this host whenever
+              tiles are on.
             </p>
           </div>
         </Panel>

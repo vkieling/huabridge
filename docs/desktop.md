@@ -142,14 +142,24 @@ Wayland drag sources are expected-only.
 
 The route is always drawn from the watch's GPS track, with or without tiles. With tiles off, MapLibre
 renders only an opaque ground colour and the route line, and makes no request. `fit-reader.prefs`
-stores `mapTiles` and `tileUrl`; `mapTiles` is `false` on a fresh install, and Settings and the route
-panel write the same value. The route panel's **Show map tiles** opens a warning naming the host and
-saying nothing has been requested; only **Load tiles** saves the preference and gives the map a URL.
-Either screen can turn tiles off. `tileUrl` defaults to
+stores `mapTiles`, `mapTilesChosen` and `tileUrl`. Tiles are on by default and use OpenStreetMap, so a
+route opens with its basemap: **opening a route map with tiles on sends the map areas you view to the
+tile provider**, which reveals where the route was; the GPS track itself is never uploaded. App
+settings and the route panel write the same value, either screen can turn tiles off, and that
+explicit off choice survives restarts. The route panel's **Show map tiles** (only shown after a
+person turned tiles off) opens a warning naming the host and saying nothing has been requested; only
+**Load tiles** switches them back on. `tileUrl` defaults to
 `https://tile.openstreetmap.org/{z}/{x}/{y}.png` and is editable so another provider can replace it
 without a build. A URL is used only if it parses, uses `https://` (plain `http://` only for loopback),
 contains `{z}`, `{x}` and `{y}`, and carries no credentials; an unusable stored URL falls back to
 route-only with **Reset tile URL** and a Settings link.
+
+Records written while the old default was off did not distinguish "never chosen" from "chosen off",
+and every unrelated preference change persisted `mapTiles: false`. The rename to
+`io.github.vkieling.huabridge` also moved WebKit's data store, so a pre-rename opt-in could not
+survive. `parsePrefs` therefore treats a record without `mapTilesChosen` as never chosen and starts
+it on; only a record with `mapTilesChosen: true` can keep tiles off. `lib/prefs.test.ts` pins both the
+migration and the explicit-off round trip.
 
 The map line is a cartography-tuned magenta-red, `--map-route` `#d1196a` light / `#df1470` dark, 3.5
 px over a roughly 5.5 px casing (`--map-route-casing` white / near-black). Start and finish dots use
@@ -164,13 +174,14 @@ sketch draws the same casing, line, dots and discs with the same tokens.
 
 With tiles on, MapLibre requests raster tiles for the visible viewport and zoom from the configured
 host; the request carries the tile path and the app's headers, including the identifying User-Agent.
-The GPS track is not posted anywhere, but the provider can infer the route's area from the tiles,
-which is why the warning precedes the first request. Tiles use only the webview's normal HTTP cache;
-the app does not prefetch, pre-seed or save areas offline. Readiness is a native MapLibre `data` event
-naming a raster tile in `state: "loaded"` with a GPU texture — not a saved preference, a queued
-request or the style's `load` event. Until then the panel says **loading tiles from &lt;host&gt;** (or
-**requesting map tiles from &lt;host&gt;**) and does not show OSM attribution or "tiles on". A new map
-instance resets readiness; a theme change keeps it.
+The GPS track is not posted anywhere, but the provider can infer the route's area from the tiles, so
+the panel names the host and says it sees the map area as soon as a route opens, and a person who
+turned tiles off sees the warning before their first new request. Tiles use only the webview's
+normal HTTP cache; the app does not prefetch, pre-seed or save areas offline. Readiness is a native
+MapLibre `data` event naming a raster tile in `state: "loaded"` with a GPU texture — not a saved
+preference, a queued request or the style's `load` event. Until then the panel says **loading tiles
+from &lt;host&gt;** (or **requesting map tiles from &lt;host&gt;**) and does not show OSM attribution
+or "tiles on". A new map instance resets readiness; a theme change keeps it.
 
 A single missing tile after the basemap is visible is tolerated as a hole. Three failures before any
 texture, or ten seconds without one, move the screen to the sketch fallback. These bounds are not
@@ -190,9 +201,13 @@ licence attribution; the service is donation-funded and best-effort with no SLA;
 prefetching, offline area downloads or automated pan/zoom; caching must honour HTTP headers (or at
 least seven days); send an identifiable, stable User-Agent naming the app, with no randomisation and a
 version bumped per release; be able to switch providers without an update (`tileUrl`). This app sets
-`userAgent: "HuaBridge/0.1.0"` in `tauri.conf.json`. Whether WKWebView forwards that exact header and
-what `Referer` it attaches from `tauri://localhost`, and whether its cache keeps tiles for seven days,
-can only be confirmed by inspecting a packaged build's traffic. Until then public OSM use is
+`userAgent: "HuaBridge/0.1.0"` in `tauri.conf.json`. An offline WKWebView probe loaded the built
+bundle from a custom `tauri://localhost` scheme against loopback HTTP and HTTPS tile servers: the
+module worker, raster source, CORS (with `Access-Control-Allow-Origin: *`), request origin
+`tauri://localhost` and texture readiness all worked, so the worker and tile chain are not why an
+old build's route map opened blank. Whether WKWebView forwards that exact User-Agent to OSM, what
+`Referer` it attaches, and whether its cache keeps tiles for seven days, can only be confirmed by
+inspecting a packaged build's traffic. Until then public OSM use is
 best-effort; if tiles are blocked, the panel removes the layer and stays route-only, and a user who
 needs reliable tiles should point `tileUrl` at a provider they control. Do not retry or prefetch
 around a block. The User-Agent has no contact URL; add one if the app is distributed beyond personal
@@ -223,16 +238,19 @@ frame and Expand but no map controls. Tile links on the workout screen and route
 `/app-settings#maps`.
 
 Tests: `lib/map-tiles.test.ts` (provider naming, attribution, custom hosts, URL rejection,
-User-Agent); `MapTiles.test.tsx` (warning text and links, custom host never labelled OSM);
+User-Agent); `lib/prefs.test.ts` (on by default, old-default migration, explicit off round trip, tile
+URL edits not becoming a tile choice); `MapTiles.test.tsx` (warning text and links, custom host never
+labelled OSM);
 `route-map-instance.test.ts` (mocked MapLibre: no source without a URL, a loaded texture as the only
 readiness signal, tolerance and fallback bounds, zero-sized frame, constructor failure, in-place theme
 change, layer order, markers, no automatic remount); `route-splits.test.ts` (interpolation, gaps,
 reversed routes, the 10 m finish rule, 21 splits); `derive.test.ts` (`endSeconds`);
-`RouteSketch.test.tsx`, `route-map-state.test.ts`, `RouteMapFrame.test.tsx` and the route-only screen
-checks. The UI harness has no WebGL, so no test mounts the real map; a development headless-Chrome run
-against a loopback tile server checked frame size, textures, legend, expand/close, focus and Escape,
-but is not part of the gate. No test contacts a tile service, opens a GUI or reads a watch/sample, and
-the packaged app's headers, CORS and OSM acceptance remain a manual check.
+`RouteSketch.test.tsx`, `route-map-state.test.ts`, `RouteMapFrame.test.tsx` and the default-on and
+explicit-off screen checks. The UI harness has no WebGL, so no test mounts the real map; a development
+headless-Chrome run against a loopback tile server checked frame size, textures, legend,
+expand/close, focus and Escape, and the WKWebView probe above checked the packaged-style origin, but
+neither is part of the gate. No test contacts a tile service, opens a GUI or reads a watch/sample, and
+the packaged app's exact User-Agent and OSM acceptance remain a manual check.
 
 ## Startup restore and the one check
 
