@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offline helpers for docs/music-verification.md.
+# Offline helpers for docs/desktop-music.md.
 #
 # `fixture` writes the synthetic, equal-payload MP3 pair the timing runs use. `summary` parses the
 # timing lines with an allowlist and strict value rules, so a report never copies an address,

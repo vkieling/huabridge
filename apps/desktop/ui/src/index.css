@@ -40,7 +40,7 @@
   --chart-1-40: #a8c9cf;
   --chart-1-20: #d3e5e8;
 
-  /* Colour vocabulary (docs/desktop-colour.md). Every base hue used as text or an icon keeps
+  /* Colour vocabulary (docs/desktop.md). Every base hue used as text or an icon keeps
      >= 4.5:1 on --surface; the `-soft` value is a tint for a badge, active row or checked chip.
      The app stays neutral; these are small cues, never fills for whole panels. */
   --area-activity: #17795b;

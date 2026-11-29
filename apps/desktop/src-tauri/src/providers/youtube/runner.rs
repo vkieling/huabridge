@@ -1,7 +1,7 @@
 //! Running `yt-dlp` for the YouTube source (lane **Y1**).
 //!
 //! Every invocation is a [`tokio::process::Command`] with an argument vector, never a shell string.
-//! The rules in `docs/desktop-youtube-source.md`:
+//! The rules in `docs/desktop-music.md`:
 //!
 //! - fixed working directory: the app's `youtube-cache` directory, which the runner creates;
 //! - fixed flags: `--ignore-config --no-exec --no-plugin-dirs`; no config file, no `--exec`, no
@@ -59,7 +59,7 @@ pub const PROGRESS_TEMPLATE: &str =
 pub const OUTPUT_TEMPLATE: &str = "%(id)s.%(ext)s";
 /// A resolved playlist stops at this many rows.
 pub const MAX_PLAYLIST_ITEMS: usize = 500;
-/// A finished MP3 larger than this is refused (`docs/desktop-youtube-source.md`, "Download").
+/// A finished MP3 larger than this is refused (`docs/desktop-music.md`, "Download").
 pub const MAX_TRACK_BYTES: u64 = 128 * 1024 * 1024;
 /// The estimate uses the fixed 128 kbps bitrate: bytes per second.
 const ESTIMATED_BYTES_PER_SECOND: u64 = 16_000;

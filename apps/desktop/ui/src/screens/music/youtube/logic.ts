@@ -41,7 +41,7 @@ export const UNSUPPORTED_PLAYLIST_URL =
 /** What the pasted link names, exactly as `url.rs` classifies it. */
 export type YoutubeLinkKind = "playlist" | "mix" | "video";
 
-/** The hosts `docs/desktop-youtube-source.md`, "URL validation", accepts. */
+/** The hosts `docs/desktop-music.md`, "URL validation", accepts. */
 const PLAYLIST_HOSTS = new Set([
   "youtube.com",
   "www.youtube.com",
