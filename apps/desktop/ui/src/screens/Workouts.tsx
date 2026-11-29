@@ -37,8 +37,8 @@ import {
   WORKOUT_SORT_OPTIONS,
   compareWorkouts,
   formatElevationGain,
-  formatWeekRange,
   inWorkoutRange,
+  isPeriodPreset,
   matchesWorkoutKind,
   parseWorkoutListQuery,
   personalBests,
@@ -47,14 +47,16 @@ import {
   sortedWorkouts,
   sportKeyColor,
   sportLabel,
-  weeklyTrainingSummaries,
+  sportTrainingSummaries,
   workoutDetailHref,
   workoutListSearch,
+  type SummaryBucket,
   type WorkoutKindFilter,
   type WorkoutRangePreset,
   type WorkoutSort,
-  type WeeklyTrainingRow,
+  type SportTrainingRow,
 } from "../lib/workouts";
+import { IconArrowLeft, IconArrowRight } from "../components/icons";
 import {
   EmptyState,
   ErrorBlock,
@@ -118,8 +120,11 @@ export default function Workouts() {
     const rows = inRange.filter((workout) => matchesWorkoutKind(workout, query.kind));
     return sortedWorkouts(rows, query.sort);
   }, [inRange, query.kind, query.sort]);
-  const weekly = useMemo(
-    () => tab === "sessions" ? weeklyTrainingSummaries(all, range, today, query.kind) : [],
+  const training = useMemo(
+    () =>
+      tab === "sessions" && all.length > 0
+        ? sportTrainingSummaries(all, range, today, query.kind)
+        : [],
     [all, range, today, query.kind, tab],
   );
   const bests = useMemo(() => personalBests(all), [all]);
@@ -160,6 +165,7 @@ export default function Workouts() {
 
   function setRange(next: WorkoutRangePreset) {
     const params = new URLSearchParams(search);
+    params.delete("at");
     params.delete("from");
     params.delete("to");
     if (next === DEFAULT_WORKOUT_RANGE) params.delete("range");
@@ -168,6 +174,19 @@ export default function Workouts() {
       params.set("from", range.from);
       params.set("to", range.to);
     }
+    replaceSearch(params);
+  }
+
+  /** Steps a week/month/year window, dropping `at` again once the current period is back. */
+  function stepPeriod(direction: 1 | -1) {
+    const target = direction < 0 ? range.previousAt : range.nextAt;
+    if (target === "") return;
+    const stepped = resolveWorkoutRange({ ...query, at: target }, all, today);
+    const params = new URLSearchParams(search);
+    if (query.range === DEFAULT_WORKOUT_RANGE) params.delete("range");
+    else params.set("range", query.range);
+    if (stepped.periodStart) params.set("at", stepped.periodStart);
+    else params.delete("at");
     replaceSearch(params);
   }
 
@@ -253,7 +272,12 @@ export default function Workouts() {
         </div>
       </div>
 
+      <div className="section">
+        <SportTrainingPanel rows={training} bucket={range.bucket} />
+      </div>
+
       <Panel
+        className="section"
         title="Sessions"
         note={
           selectedWorkouts.length > 0
@@ -489,10 +513,6 @@ export default function Workouts() {
           />
         </div>
       ) : null}
-
-      <div className="section">
-        <WeeklyTrainingPanel rows={weekly} />
-      </div>
     </>
   ) : null;
 
@@ -518,12 +538,36 @@ export default function Workouts() {
             : `${range.label} · No matching sessions.`
         }
         actions={tab === "sessions" ? (
-          <Segmented
-            label="Workout date range"
-            value={query.range}
-            options={WORKOUT_RANGE_OPTIONS}
-            onChange={setRange}
-          />
+          <div className="workout-range">
+            {isPeriodPreset(range.preset) ? (
+              <div className="period-stepper">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-label={`Previous ${range.preset}`}
+                  onClick={() => stepPeriod(-1)}
+                >
+                  <IconArrowLeft />
+                </button>
+                <span className="period-label">{range.label}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-label={`Next ${range.preset}`}
+                  disabled={range.nextAt === ""}
+                  onClick={() => stepPeriod(1)}
+                >
+                  <IconArrowRight />
+                </button>
+              </div>
+            ) : null}
+            <Segmented
+              label="Workout date range"
+              value={query.range}
+              options={WORKOUT_RANGE_OPTIONS}
+              onChange={setRange}
+            />
+          </div>
         ) : undefined}
       />
       <div className="tabs" role="tablist" aria-label="Workouts view">
@@ -644,31 +688,38 @@ function CustomRangeFields({
       </div>
       {invalid || !valid ? (
         <p className="note-text" role="alert">
-          Choose a start date on or before the end date. Until then the screen shows the last 30
-          days.
+          Choose a start date on or before the end date. Until then the screen shows the current
+          week.
         </p>
       ) : null}
     </Panel>
   );
 }
 
-function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
+/** The summary above the sessions table, grouped by the selected range's calendar bucket. */
+function SportTrainingPanel({ rows, bucket }: { rows: SportTrainingRow[]; bucket: SummaryBucket }) {
+  const unit = bucket === "week" ? "week" : bucket === "month" ? "month" : "year";
+  const unitLabel = unit === "week" ? "Week" : unit === "month" ? "Month" : "Year";
+  const unitPlural = unit === "week" ? "weeks" : unit === "month" ? "months" : "years";
+  const note =
+    bucket === "week"
+      ? "Monday–Sunday weeks, clipped to the selected range. Each prior figure covers the same days one week earlier; a clipped week is marked partial."
+      : bucket === "month"
+        ? "Calendar months. Each prior figure covers the same days one month earlier; a clipped month is marked partial."
+        : "Calendar years. Each prior figure covers the same days one year earlier; a clipped year is marked partial.";
   return (
-    <Panel
-      title="Weekly by sport"
-      note="Monday–Sunday weeks. Each prior figure covers the same number of days one week earlier; a clipped week is marked partial."
-    >
+    <Panel title="By sport" note={note}>
       {rows.length === 0 ? (
-        <EmptyState title="No training weeks in this range">
-          The selected dates have no stored session and no comparable session one week earlier.
+        <EmptyState title="No training in this range">
+          The selected dates have no stored session and no comparable session one {unit} earlier.
         </EmptyState>
       ) : (
-        <div className="table-wrap weekly-table" style={{ maxHeight: 420, overflowY: "auto" }}>
+        <div className="table-wrap training-table" style={{ maxHeight: 420, overflowY: "auto" }}>
           <table className="table">
-            <caption className="sr-only">Weekly training totals by sport</caption>
+            <caption className="sr-only">Training totals by sport</caption>
             <thead>
               <tr>
-                <th scope="col" className="col-week">Week</th>
+                <th scope="col" className="col-week">{unitLabel}</th>
                 <th scope="col">Sport</th>
                 <th scope="col" className="num">Sessions</th>
                 <th scope="col" className="num">Recorded time</th>
@@ -678,11 +729,11 @@ function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={`${row.weekStart}:${row.sport}`}>
+                <tr key={`${row.bucketStart}:${row.sport}`}>
                   <td className="col-week">
-                    <span className="list-title">{formatWeekRange(row.weekStart)}</span>
+                    <span className="list-title">{row.label}</span>
                     <div className="list-sub">
-                      {row.current ? "This week" : "Week"}
+                      {row.current ? `This ${unit}` : unitLabel}
                       {row.partial ? " · partial" : ""}
                     </div>
                   </td>
@@ -727,8 +778,8 @@ function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
       <p className="note-text">
         Recorded time is the watch summary duration, not moving time, so pauses may be included.
         {rows.some((row) => row.partial)
-          ? " A partial week only compares the days that were actually in view, so a Monday-to-Wednesday view is set against the same three weekdays a week earlier."
-          : " Weeks are complete; a missing measure is shown as a dash, not as a zero."}
+          ? ` A partial ${unit} only compares the days that were in view, against the same span one ${unit} earlier.`
+          : ` ${unitPlural[0].toUpperCase()}${unitPlural.slice(1)} are complete; a missing measure is shown as a dash, not as a zero.`}
         {rows.some((row) => !row.priorKnown)
           ? " A prior period with no stored history for that sport shows — rather than a measured zero."
           : ""}
@@ -737,7 +788,7 @@ function WeeklyTrainingPanel({ rows }: { rows: WeeklyTrainingRow[] }) {
   );
 }
 
-function priorLabel(row: WeeklyTrainingRow, value: string): string {
+function priorLabel(row: SportTrainingRow, value: string): string {
   return row.priorKnown ? `prior ${value}` : "prior —";
 }
 

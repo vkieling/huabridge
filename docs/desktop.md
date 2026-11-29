@@ -378,23 +378,33 @@ device area. Tests: `lib/sync-selection.test.ts`, `components/SyncMenu.test.tsx`
 The Workouts screen reads the real local store through `workouts()`; opening a filter, range or
 comparison never starts a sync. `lib/workouts.ts` owns the arithmetic and `Workouts.tsx` renders it.
 
-- **Range.** `range=30d|12w|12m|all|custom` is URL state (default `30d`), with `from`/`to` for
-  `custom`. All stored uses the oldest stored local start date, so sessions older than a watch's
-  current sync window stay reachable without a new read. A custom range whose dates are missing,
-  malformed or reversed falls back to the last 30 days with a visible notice.
-- **Navigation.** `kind`, `sort`, `range`, `from` and `to` stay in the query string and every detail
-  link carries them. `WorkoutDetail`'s back links use the incoming query, so returning restores the
-  list rather than resetting it.
-- **Weeks.** `weeklyTrainingSummaries` groups by Monday-start local calendar weeks. Each row is one
-  week and sport with sessions, recorded time, distance and elevation gain, plus the same number of
-  days one week earlier. Recorded time is the watch summary's workout duration, not moving time, so
-  pauses may be included. A week clipped by the range or by today is labelled partial; a prior-only
-  sport shows a real zero so a drop is visible when the prior window reaches stored history. If the
-  prior window starts before the oldest stored session and that sport has no session there, its
-  empty figures are unknown (`prior —`), not a measured zero. A missing measure stays a dash.
-  Distances and durations are summed only when the watch recorded a positive value. The workouts are
-  bucketed by local start date once per render so All stored does not rescan the whole list for
-  every week.
+- **Range.** `range=week|month|year|all|custom` is URL state (default `week`), with `from`/`to` for
+  `custom` and `at=YYYY-MM-DD` for a stepped past period. A preset change returns to the current
+  period. Old links keep working: `30d` resolves to this month, `12m` to this year and `12w` to this
+  week. All stored uses the oldest stored local start date, so sessions older than a watch's current
+  sync window stay reachable without a new read. A custom range whose dates are missing, malformed
+  or reversed falls back to the current week with a visible notice.
+- **Periods.** Week, month and year resolve to their calendar period, clipped at today for the
+  period in progress. The header shows `‹ label ›` beside the presets (`17–23 Nov 2026`,
+  `November 2026`, `2026`); weeks start on Monday, `at` is the period's first day and is omitted for
+  the current period, and Next is disabled because there is no future history. The previous/next
+  anchors are `at` values, so stepping is another URL round trip rather than component state.
+- **Navigation.** `kind`, `sort`, `range`, `at`, `from` and `to` stay in the query string and every
+  detail link carries them. `WorkoutDetail`'s back links use the incoming query, so returning
+  restores the list, including the stepped period, rather than resetting it.
+- **Sport summary.** `sportTrainingSummaries` renders above the sessions table, scoped to the
+  selected window and the kind filter. Buckets follow the preset: a week is one row per sport, a
+  month groups by clipped Monday-start weeks, a year groups by month and All stored groups by year.
+  A custom range up to twelve weeks groups by week and anything wider by month. Each row carries
+  sessions, recorded time, distance and elevation gain, plus the same span one bucket earlier
+  (clamped for short months). Recorded time is the watch summary's workout duration, not moving
+  time, so pauses may be included. A bucket clipped by the range or by today is labelled partial; a
+  prior-only sport shows a real zero so a drop is visible when the prior window reaches stored
+  history. If the prior window starts before the oldest stored session and that sport has no session
+  there, its empty figures are unknown (`prior —`), not a measured zero. A missing measure stays a
+  dash. Distances and durations are summed only when the watch recorded a positive value. The
+  workouts are bucketed by local start date once per render so All stored does not rescan the whole
+  list for every bucket.
 - **Personal bests.** `personalBests` reads stored summaries only: longest recorded run and ride
   distance, and the biggest recorded outdoor climb. Indoor runs and rides count when the watch
   recorded a positive distance. Equal distances use the newer session, then the smaller id, as a
@@ -405,15 +415,17 @@ comparison never starts a sync. `lib/workouts.ts` owns the arithmetic and `Worko
   speed, average/max heart rate, elevation gain and splits. Summary measures stay visible when the
   split series is absent; only the split row says it was not recorded. A missing value is a dash.
 - **Elevation in the list.** The desktop `WorkoutSummary` DTO exposes `elevationGainMeters` from
-  `17/08` tag `0b`, because the weekly rows and personal bests need it without opening every
+  `17/08` tag `0b`, because the sport summary and personal bests need it without opening every
   session's detail. The bindings are regenerated from the DTO.
 
-Tests: `lib/workouts.test.ts` (local-date windows, Monday weeks, known/unknown prior periods,
-missing measures, distance personal bests and their tie break, same-sport comparison with and
-without splits, URL round trips), `screens/Workouts.test.tsx` (range and empty states, weekly rows,
-recorded-time wording, personal bests, link preservation), `screens/Workouts.compare.test.tsx`
-(interactive same-sport selection and the detail table) and
-`screens/WorkoutDetail.test.tsx` (the back link keeps the list query).
+Tests: `lib/workouts.test.ts` (calendar periods and their month/year/leap edges, future cap, legacy
+range aliases, `at` round trips, bucket choice per preset, Monday weeks, known/unknown prior
+periods, missing measures, distance personal bests and their tie break, same-sport comparison with
+and without splits), `screens/Workouts.test.tsx` (default week, stepped period links, empty states,
+the summary above the table, bucket labels, sport filtering, recorded-time wording, personal bests
+without range controls, link preservation), `screens/Workouts.compare.test.tsx` (interactive
+same-sport selection and the detail table) and `screens/WorkoutDetail.test.tsx` (the back link keeps
+the list query).
 
 ## Incremental sync
 

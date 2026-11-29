@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   formatAlarmTime,
   formatBytes,
+  formatMonth,
+  formatMonthLong,
   formatRepeatDays,
   nextAlarm,
 } from "./format";
@@ -106,5 +108,13 @@ describe("formatBytes", () => {
   it("treats a negative or non-finite value as zero", () => {
     expect(formatBytes(-1)).toBe("0 B");
     expect(formatBytes(Number.NaN)).toBe("0 B");
+  });
+});
+
+describe("month labels", () => {
+  it("names a monthly key short and long, keeping its year", () => {
+    expect(formatMonth("2026-11")).toBe("Nov 2026");
+    expect(formatMonthLong("2026-11")).toBe("November 2026");
+    expect(formatMonthLong("2026-01")).toBe("January 2026");
   });
 });

@@ -2320,14 +2320,44 @@ select.input {
   gap: var(--gap);
 }
 
-.weekly-table th.col-week,
-.weekly-table td.col-week {
+/* The range presets and, for a calendar period, the two step buttons with its name between. */
+.workout-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.period-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.period-stepper .btn {
+  padding: 0 6px;
+}
+
+.period-label {
+  min-width: 12ch;
+  padding: 0 4px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-table th.col-week,
+.training-table td.col-week {
   width: 1%;
   white-space: nowrap;
 }
 
-.weekly-table th.num,
-.weekly-table td.num {
+.training-table th.num,
+.training-table td.num {
   width: 1%;
 }
 
@@ -4002,6 +4032,10 @@ select.input {
   .segmented {
     flex-wrap: wrap;
     max-width: 100%;
+  }
+
+  .workout-range {
+    justify-content: flex-start;
   }
 
   .rail {
