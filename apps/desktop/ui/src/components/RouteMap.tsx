@@ -7,7 +7,7 @@
  * is reported through `onTilesReady`, any map failure through `onFailure`, and only then does the
  * panel say the tiles are on. A retry mounts a fresh instance only when the person asks for one.
  * The frame stays mounted across a failure so an expanded map does not collapse under the user.
- * Provider policy, readiness and CSP notes: docs/desktop.md.
+ * Provider policy and readiness notes: docs/desktop.md.
  */
 
 import { useEffect, useMemo, useRef } from "react";

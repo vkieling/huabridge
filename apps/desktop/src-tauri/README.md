@@ -18,7 +18,7 @@ and a temp store. They never open Bluetooth, the real store or the credential fi
 
 ## Tauri configurations
 
-`tauri.conf.json` is the base, shipped configuration: window, CSP, bundle metadata and the release
+`tauri.conf.json` is the base, shipped configuration: window, bundle metadata and the release
 identifier. `tauri.bundle.conf.json` overlays the bundle-only pieces, today the `externalBin`
 sidecar (`binaries/huabridge-bt-helper`), so a shipped `.app` is built from the base plus that
 overlay. `tauri.dev.conf.json` overlays ad-hoc local signing (`signingIdentity: "-"` with the
@@ -52,25 +52,9 @@ HUABRIDGE_DESKTOP_DEMO=1 "target/release/bundle/macos/HuaBridge.app/Contents/Mac
 The app labels the simulator in the device list (`SIM Fit 4 (demo)`) and in the link detail
 (`Demo mode · in-process simulator`).
 
-## Content Security Policy and external links
+## External links
 
-`tauri.conf.json` sets a strict production CSP and a relaxed `devCsp` for Vite. The production
-policy allows scripts and styles only from the bundle (`style-src` still needs `'unsafe-inline'`
-for React's `style` attributes and MapLibre), fonts from the bundle, and images from the hosts the
-music rows actually use: `*.ytimg.com` (YouTube thumbnails, `providers/youtube/runner.rs`),
-`*.scdn.co` and `*.spotifycdn.com` (spotDL covers, `providers/spotify/spotdl.rs`) and
-`static.pocketcasts.com` (Pocket Casts artwork). `data:` and `blob:` cover the mock covers and
-MapLibre's worker textures.
-
-`connect-src` allows Tauri IPC, the two OpenStreetMap tile hosts and general `https:`. The general
-`https:` entry is the one deliberate trade-off: the tile URL is user-set in App settings, so a
-static policy cannot name every custom host. `lib/map-tiles.ts` still refuses anything that is not
-HTTPS (or loopback HTTP), any username/password and any URL missing `{z}/{x}/{y}`, and the app only
-lets MapLibre contact that one saved host. Without `https:` a custom tile server could never load.
-A future dynamic CSP would need a Rust-side window builder; the current static policy plus the URL
-validation is the documented boundary.
-
-The main window never navigates away from the bundle. `src/links.rs` installs a Tauri
+The webview has no Content Security Policy (`app.security.csp` is `null`). The main window never navigates away from the bundle. `src/links.rs` installs a Tauri
 `on_navigation` guard: app origins pass, other HTTPS links are handed to `/usr/bin/open`, and every
 other scheme is denied. The `open_external_url` command is the same validation for the UI's
 `ExternalLink` component, which is used for every external link instead of a bare `<a href>`.

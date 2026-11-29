@@ -59,7 +59,7 @@ explicit acknowledgement before any write.
 - Commands that change watch state are explicit, never retried automatically, and gated by the
   policy module and support tier. The tier is checked against the model the watch reports, not
   only its advertised Bluetooth name.
-- The desktop app enforces a Content Security Policy, opens external links in the browser, caps
+- The desktop app opens external links in the browser, caps
   remote responses and uploads, refuses downloads from local-network addresses, and ships
   without source maps.
 
