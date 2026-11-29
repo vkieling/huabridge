@@ -1,7 +1,7 @@
 /**
- * Workout-history helpers: the list's URL state, calendar-week summaries, summary-based personal
- * bests and a same-sport comparison. Everything here is pure so the Workouts screen keeps its
- * arithmetic in one tested place and never reads the watch.
+ * Workout-history helpers: the list's URL state, the per-sport period overview, summary-based
+ * personal bests and a same-sport comparison. Everything here is pure so the Workouts screen keeps
+ * its arithmetic in one tested place and never reads the watch.
  */
 
 import {
@@ -24,15 +24,12 @@ export type WorkoutKindFilter = "all" | "running" | "walking" | "cycling" | "str
 export type WorkoutSort = "newest" | "longest" | "distance" | "vo2";
 /** Calendar periods; `all` and `custom` are windows rather than a single period. */
 export type WorkoutRangePreset = "week" | "month" | "year" | "all" | "custom";
-/** The bucket a summary groups by: one row per bucket and sport. */
-export type SummaryBucket = "week" | "month" | "year";
+/** A calendar period length: the unit the range and its prior span follow. */
+type PeriodUnit = "week" | "month" | "year";
 
 export const DEFAULT_WORKOUT_RANGE: WorkoutRangePreset = "week";
 export const DEFAULT_WORKOUT_KIND: WorkoutKindFilter = "all";
 export const DEFAULT_WORKOUT_SORT: WorkoutSort = "newest";
-
-/** A custom range this long or shorter groups by week; anything wider groups by month. */
-const CUSTOM_WEEK_BUCKET_DAYS = 84;
 
 export const WORKOUT_FILTER_OPTIONS: { value: WorkoutKindFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -88,8 +85,6 @@ export interface ResolvedWorkoutRange {
   label: string;
   /** A custom range whose dates were missing, malformed or reversed. */
   invalid: boolean;
-  /** How the sport summary buckets this window. */
-  bucket: SummaryBucket;
   /** The period's first calendar day; empty for a current period, `all` or `custom`. */
   periodStart: IsoDate | "";
   /** Today falls in this calendar period. */
@@ -100,7 +95,7 @@ export interface ResolvedWorkoutRange {
 }
 
 /** One sport's totals over a date window. Null means no session recorded that measure. */
-export interface SportPeriodSummary {
+interface SportPeriodSummary {
   sport: SportKey;
   sessions: number;
   /** The watch summary's recorded workout time; it is not moving time and may include pauses. */
@@ -109,22 +104,8 @@ export interface SportPeriodSummary {
   elevationGainMeters: number | null;
 }
 
-/** One calendar bucket and sport, with the equivalent prior period beside it. */
-export interface SportTrainingRow {
-  bucket: SummaryBucket;
-  bucketStart: IsoDate;
-  bucketEnd: IsoDate;
-  periodStart: IsoDate;
-  periodEnd: IsoDate;
-  previousFrom: IsoDate;
-  previousTo: IsoDate;
-  /** The bucket's calendar name, e.g. `16–22 Nov 2026` or `November 2026`. */
-  label: string;
-  /** The bucket is clipped by the selected range or by today. */
-  partial: boolean;
-  /** Today falls inside this calendar bucket. */
-  current: boolean;
-  sport: SportKey;
+/** The measures a sport overview row and its total share. Null is a measure none recorded. */
+export interface SportOverviewTotals {
   sessions: number;
   priorSessions: number;
   /** False when stored history does not reach the prior window, so its zero is unknown. */
@@ -135,6 +116,20 @@ export interface SportTrainingRow {
   priorDistanceMeters: number | null;
   elevationGainMeters: number | null;
   priorElevationGainMeters: number | null;
+}
+
+/** One sport over the whole selected period, with the equivalent prior period beside it. */
+export interface SportOverviewRow extends SportOverviewTotals {
+  sport: SportKey;
+}
+
+/** The panel's data: a row per sport, a total when several are listed, and the prior window. */
+export interface SportOverview {
+  rows: SportOverviewRow[];
+  /** Present only when more than one sport is listed. */
+  total: SportOverviewTotals | null;
+  /** The compared window; null for All stored, which has no prior period. */
+  prior: { from: IsoDate; to: IsoDate } | null;
 }
 
 /** The three summary-based records the Workouts screen shows. */
@@ -265,8 +260,6 @@ export function resolveWorkoutRange(
         to: query.to,
         label: `${formatDate(query.from)} – ${formatDate(query.to)}`,
         invalid: false,
-        bucket:
-          daysBetween(query.from, query.to) + 1 <= CUSTOM_WEEK_BUCKET_DAYS ? "week" : "month",
         periodStart: "",
         current: query.to >= today,
         previousAt: "",
@@ -286,7 +279,6 @@ export function resolveWorkoutRange(
       to: today,
       label: "All stored history",
       invalid: false,
-      bucket: "year",
       periodStart: "",
       current: true,
       previousAt: "",
@@ -304,22 +296,21 @@ export function resolveWorkoutRange(
  * today so nothing past it is read or counted.
  */
 function periodRange(
-  preset: "week" | "month" | "year",
+  preset: PeriodUnit,
   today: IsoDate,
   at: IsoDate | "" = "",
 ): ResolvedWorkoutRange {
-  const currentStart = bucketStartOf(today, preset);
-  const requested = at !== "" && at <= today ? bucketStartOf(at, preset) : currentStart;
-  const periodEnd = bucketEndOf(requested, preset);
+  const currentStart = startOfPeriod(today, preset);
+  const requested = at !== "" && at <= today ? startOfPeriod(at, preset) : currentStart;
+  const periodEnd = endOfPeriod(requested, preset);
   const current = requested === currentStart;
-  const next = nextBucketStart(requested, preset);
+  const next = nextPeriodStart(requested, preset);
   return {
     preset,
     from: requested,
     to: periodEnd > today ? today : periodEnd,
     label: formatPeriodLabel(preset, requested),
     invalid: false,
-    bucket: preset === "year" ? "month" : "week",
     periodStart: current ? "" : requested,
     current,
     previousAt: shiftPeriod(requested, preset, -1),
@@ -341,24 +332,24 @@ function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-/** The first day of the week/month/year bucket that contains `date`. */
-function bucketStartOf(date: IsoDate, bucket: SummaryBucket): IsoDate {
-  if (bucket === "week") return weekStartOf(date);
-  if (bucket === "month") return `${date.slice(0, 7)}-01`;
+/** The first day of the week/month/year period that contains `date`. */
+function startOfPeriod(date: IsoDate, unit: PeriodUnit): IsoDate {
+  if (unit === "week") return weekStartOf(date);
+  if (unit === "month") return `${date.slice(0, 7)}-01`;
   return `${date.slice(0, 4)}-01-01`;
 }
 
-/** The last day of a bucket that starts on `start`. */
-function bucketEndOf(start: IsoDate, bucket: SummaryBucket): IsoDate {
-  if (bucket === "week") return addDays(start, 6);
-  if (bucket === "month") return addDays(nextBucketStart(start, bucket), -1);
+/** The last day of a period that starts on `start`. */
+function endOfPeriod(start: IsoDate, unit: PeriodUnit): IsoDate {
+  if (unit === "week") return addDays(start, 6);
+  if (unit === "month") return addDays(nextPeriodStart(start, unit), -1);
   return `${start.slice(0, 4)}-12-31`;
 }
 
-/** The first day of the bucket after the one that starts on `start`. */
-function nextBucketStart(start: IsoDate, bucket: SummaryBucket): IsoDate {
-  if (bucket === "week") return addDays(start, 7);
-  if (bucket === "month") {
+/** The first day of the period after the one that starts on `start`. */
+function nextPeriodStart(start: IsoDate, unit: PeriodUnit): IsoDate {
+  if (unit === "week") return addDays(start, 7);
+  if (unit === "month") {
     const { year, month } = dateParts(start);
     return month === 12 ? isoOf(year + 1, 1, 1) : isoOf(year, month + 1, 1);
   }
@@ -366,10 +357,10 @@ function nextBucketStart(start: IsoDate, bucket: SummaryBucket): IsoDate {
 }
 
 /** Moves a date one week/month/year earlier or later, clamping to the shorter month. */
-function shiftPeriod(date: IsoDate, bucket: SummaryBucket, direction: 1 | -1): IsoDate {
-  if (bucket === "week") return addDays(date, 7 * direction);
+function shiftPeriod(date: IsoDate, unit: PeriodUnit, direction: 1 | -1): IsoDate {
+  if (unit === "week") return addDays(date, 7 * direction);
   const { year, month, day } = dateParts(date);
-  if (bucket === "month") {
+  if (unit === "month") {
     const index = year * 12 + (month - 1) + direction;
     const targetYear = Math.floor(index / 12);
     const targetMonth = index - targetYear * 12 + 1;
@@ -380,12 +371,12 @@ function shiftPeriod(date: IsoDate, bucket: SummaryBucket, direction: 1 | -1): I
 }
 
 /**
- * The calendar name of a bucket: `17–23 Nov 2026`, `November 2026`, `2026`.
+ * The calendar name of a period: `17–23 Nov 2026`, `November 2026`, `2026`.
  *
  * A week inside one month compresses the repeated month, matching the date range the custom
  * fields already show; a week across two months spells both dates out.
  */
-export function formatPeriodLabel(unit: SummaryBucket, start: IsoDate): string {
+export function formatPeriodLabel(unit: PeriodUnit, start: IsoDate): string {
   if (unit === "year") return start.slice(0, 4);
   if (unit === "month") return formatMonthLong(start.slice(0, 7));
   const end = addDays(start, 6);
@@ -440,7 +431,7 @@ const SPORT_REPRESENTATIVE: Record<SportKey, WorkoutKind> = {
   other: "unknown",
 };
 
-/** The sport family's palette hue, for a weekly row's mark. */
+/** The sport family's palette hue, for a sport row's mark. */
 export function sportKeyColor(sport: SportKey): string {
   return sportColor(SPORT_REPRESENTATIVE[sport]);
 }
@@ -483,27 +474,6 @@ function emptyPeriod(sport: SportKey): SportPeriodSummary {
   };
 }
 
-interface WorkoutIndex {
-  byDate: Map<IsoDate, WorkoutSummary[]>;
-  oldestStart: IsoDate | null;
-}
-
-/** Bucket every workout by its local start date once, so each week reads only its own days. */
-function buildWorkoutIndex(workouts: WorkoutSummary[], kind: WorkoutKindFilter): WorkoutIndex {
-  const byDate = new Map<IsoDate, WorkoutSummary[]>();
-  let oldestStart: IsoDate | null = null;
-  for (const workout of workouts) {
-    const date = isoDateOf(workout.start);
-    if (!isIsoDate(date)) continue;
-    if (oldestStart === null || date < oldestStart) oldestStart = date;
-    if (!matchesWorkoutKind(workout, kind)) continue;
-    const rows = byDate.get(date);
-    if (rows) rows.push(workout);
-    else byDate.set(date, [workout]);
-  }
-  return { byDate, oldestStart };
-}
-
 function addWorkout(totals: SportPeriodSummary, workout: WorkoutSummary): void {
   totals.sessions += 1;
   totals.recordedSeconds = addMeasure(
@@ -520,108 +490,140 @@ function addWorkout(totals: SportPeriodSummary, workout: WorkoutSummary): void {
   );
 }
 
-function summarizeIndexed(
-  index: WorkoutIndex,
+/** Every sport's totals in the inclusive local-date window, honouring the kind filter. */
+function summarizeSports(
+  workouts: WorkoutSummary[],
   from: IsoDate,
   to: IsoDate,
+  kind: WorkoutKindFilter,
 ): Map<SportKey, SportPeriodSummary> {
   const bySport = new Map<SportKey, SportPeriodSummary>();
-  for (let date = from; date <= to; date = addDays(date, 1)) {
-    for (const workout of index.byDate.get(date) ?? []) {
-      const sport = sportForKind(workout.kind);
-      const totals = bySport.get(sport) ?? emptyPeriod(sport);
-      addWorkout(totals, workout);
-      bySport.set(sport, totals);
-    }
+  for (const workout of workouts) {
+    if (!matchesWorkoutKind(workout, kind)) continue;
+    const date = isoDateOf(workout.start);
+    if (date < from || date > to) continue;
+    const sport = sportForKind(workout.kind);
+    const totals = bySport.get(sport) ?? emptyPeriod(sport);
+    addWorkout(totals, workout);
+    bySport.set(sport, totals);
   }
   return bySport;
 }
 
-/** Totals per sport for the inclusive local-date window. */
-export function summarizeSportPeriod(
-  workouts: WorkoutSummary[],
-  from: IsoDate,
-  to: IsoDate,
-): Map<SportKey, SportPeriodSummary> {
-  return summarizeIndexed(buildWorkoutIndex(workouts, "all"), from, to);
+/** The oldest stored local start date, which says whether a prior window is real history. */
+function oldestWorkoutDate(workouts: WorkoutSummary[]): IsoDate | null {
+  let oldest: IsoDate | null = null;
+  for (const workout of workouts) {
+    const date = isoDateOf(workout.start);
+    if (!isIsoDate(date)) continue;
+    if (oldest === null || date < oldest) oldest = date;
+  }
+  return oldest;
 }
 
 /**
- * One row per bucket and sport in the range.
+ * The window a period is compared against.
  *
- * Weeks start on Monday in the workout's local date; months and years are the calendar buckets.
- * A bucket clipped by the selected range or by today is marked partial, and its comparison window
- * is the same span one bucket earlier (one week, month or year, clamped for short months). The
- * previous window may include stored sessions outside the selected range, because it is a
- * like-for-like comparison rather than another list filter.
+ * A week, month or year compares against the same span one unit earlier (so a month clipped at
+ * today compares against the matching days of the previous month); a custom range compares against
+ * the equally long span immediately before it. All stored history has no prior period.
  */
-export function sportTrainingSummaries(
-  workouts: WorkoutSummary[],
-  range: Pick<ResolvedWorkoutRange, "from" | "to" | "bucket">,
-  today: IsoDate,
-  kind: WorkoutKindFilter = "all",
-): SportTrainingRow[] {
-  if (range.from > range.to || range.from > today) return [];
-  const index = buildWorkoutIndex(workouts, kind);
-  const rows: SportTrainingRow[] = [];
-  let bucketStart = bucketStartOf(range.from, range.bucket);
-  while (bucketStart <= range.to) {
-    const bucketEnd = bucketEndOf(bucketStart, range.bucket);
-    const periodStart = bucketStart < range.from ? range.from : bucketStart;
-    const periodEnd = earliest(bucketEnd, range.to, today);
-    if (periodStart <= periodEnd) {
-      const previousFrom = shiftPeriod(periodStart, range.bucket, -1);
-      const previousTo = shiftPeriod(periodEnd, range.bucket, -1);
-      const current = summarizeIndexed(index, periodStart, periodEnd);
-      const previous = summarizeIndexed(index, previousFrom, previousTo);
-      const sports = new Set<SportKey>([...current.keys(), ...previous.keys()]);
-      const ordered = SPORT_ORDER.filter((sport) => sports.has(sport));
-      for (const sport of ordered) {
-        const now = current.get(sport) ?? emptyPeriod(sport);
-        const before = previous.get(sport) ?? emptyPeriod(sport);
-        if (now.sessions === 0 && before.sessions === 0) continue;
-        // A zero is only known when stored history reaches the prior window's first day, or when
-        // that sport actually has a session there. Otherwise the empty row is unknown history.
-        const priorKnown =
-          index.oldestStart !== null &&
-          (before.sessions > 0 || previousFrom >= index.oldestStart);
-        rows.push({
-          bucket: range.bucket,
-          bucketStart,
-          bucketEnd,
-          periodStart,
-          periodEnd,
-          previousFrom,
-          previousTo,
-          label: formatPeriodLabel(range.bucket, bucketStart),
-          partial: periodStart !== bucketStart || periodEnd !== bucketEnd,
-          current: today >= bucketStart && today <= bucketEnd,
-          sport,
-          sessions: now.sessions,
-          priorSessions: before.sessions,
-          priorKnown,
-          recordedSeconds: now.recordedSeconds,
-          priorRecordedSeconds: before.recordedSeconds,
-          distanceMeters: now.distanceMeters,
-          priorDistanceMeters: before.distanceMeters,
-          elevationGainMeters: now.elevationGainMeters,
-          priorElevationGainMeters: before.elevationGainMeters,
-        });
-      }
-    }
-    bucketStart = nextBucketStart(bucketStart, range.bucket);
+function priorWindow(
+  range: Pick<ResolvedWorkoutRange, "preset" | "from" | "to">,
+): { from: IsoDate; to: IsoDate } | null {
+  if (range.preset === "all") return null;
+  if (range.preset === "custom") {
+    const to = addDays(range.from, -1);
+    return { from: addDays(to, -daysBetween(range.from, range.to)), to };
   }
-  // Latest bucket first; within a bucket the sport rail's order decides.
-  return rows.sort((left, right) => {
-    if (left.bucketStart !== right.bucketStart) {
-      return right.bucketStart.localeCompare(left.bucketStart);
-    }
-    return SPORT_ORDER.indexOf(left.sport) - SPORT_ORDER.indexOf(right.sport);
-  });
+  return {
+    from: shiftPeriod(range.from, range.preset, -1),
+    to: shiftPeriod(range.to, range.preset, -1),
+  };
 }
 
-function earliest(...dates: IsoDate[]): IsoDate {
-  return dates.reduce((first, next) => (next < first ? next : first));
+/** The whole-period sum across every listed sport, shown when more than one is listed. */
+function overviewTotal(rows: SportOverviewRow[]): SportOverviewTotals | null {
+  if (rows.length < 2) return null;
+  // A total's prior is only a measured comparison when every listed sport has known history there.
+  const priorKnown = rows.every((row) => row.priorKnown);
+  return {
+    sessions: rows.reduce((sum, row) => sum + row.sessions, 0),
+    priorSessions: rows.reduce((sum, row) => sum + row.priorSessions, 0),
+    priorKnown,
+    recordedSeconds: rows.reduce<number | null>(
+      (sum, row) => addMeasure(sum, row.recordedSeconds),
+      null,
+    ),
+    priorRecordedSeconds: priorKnown
+      ? rows.reduce<number | null>((sum, row) => addMeasure(sum, row.priorRecordedSeconds), null)
+      : null,
+    distanceMeters: rows.reduce<number | null>(
+      (sum, row) => addMeasure(sum, row.distanceMeters),
+      null,
+    ),
+    priorDistanceMeters: priorKnown
+      ? rows.reduce<number | null>((sum, row) => addMeasure(sum, row.priorDistanceMeters), null)
+      : null,
+    elevationGainMeters: rows.reduce<number | null>(
+      (sum, row) => addMeasure(sum, row.elevationGainMeters),
+      null,
+    ),
+    priorElevationGainMeters: priorKnown
+      ? rows.reduce<number | null>(
+          (sum, row) => addMeasure(sum, row.priorElevationGainMeters),
+          null,
+        )
+      : null,
+  };
+}
+
+/**
+ * One row per sport over the whole selected period, with the equivalent prior period beside it.
+ *
+ * The window is the range at the top of the screen, clipped at today, and the kind filter narrows
+ * both windows. Only sports with a session in either window are listed, so a drop to zero stays
+ * visible. Prior figures follow `priorWindow`; a prior window that starts before the oldest stored
+ * session and holds no session for that sport is unknown history, not a measured zero.
+ */
+export function sportPeriodOverview(
+  workouts: WorkoutSummary[],
+  range: Pick<ResolvedWorkoutRange, "preset" | "from" | "to">,
+  today: IsoDate,
+  kind: WorkoutKindFilter = "all",
+): SportOverview {
+  const to = range.to > today ? today : range.to;
+  if (range.from > to) return { rows: [], total: null, prior: null };
+  const current = summarizeSports(workouts, range.from, to, kind);
+  const prior = priorWindow(range);
+  const previous = prior
+    ? summarizeSports(workouts, prior.from, prior.to, kind)
+    : new Map<SportKey, SportPeriodSummary>();
+  const oldest = oldestWorkoutDate(workouts);
+  const sports = new Set<SportKey>([...current.keys(), ...previous.keys()]);
+  const rows: SportOverviewRow[] = [];
+  for (const sport of SPORT_ORDER.filter((key) => sports.has(key))) {
+    const now = current.get(sport) ?? emptyPeriod(sport);
+    const before = previous.get(sport) ?? emptyPeriod(sport);
+    if (now.sessions === 0 && before.sessions === 0) continue;
+    // A zero is only known when stored history reaches the prior window's first day, or when that
+    // sport actually has a session there. Otherwise the empty row is unknown history.
+    const priorKnown =
+      prior !== null && oldest !== null && (before.sessions > 0 || prior.from >= oldest);
+    rows.push({
+      sport,
+      sessions: now.sessions,
+      priorSessions: before.sessions,
+      priorKnown,
+      recordedSeconds: now.recordedSeconds,
+      priorRecordedSeconds: before.recordedSeconds,
+      distanceMeters: now.distanceMeters,
+      priorDistanceMeters: before.distanceMeters,
+      elevationGainMeters: now.elevationGainMeters,
+      priorElevationGainMeters: before.elevationGainMeters,
+    });
+  }
+  return { rows, total: overviewTotal(rows), prior };
 }
 
 /**

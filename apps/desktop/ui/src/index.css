@@ -2350,15 +2350,21 @@ select.input {
   font-variant-numeric: tabular-nums;
 }
 
-.training-table th.col-week,
-.training-table td.col-week {
-  width: 1%;
-  white-space: nowrap;
+/* The overview leads with the sport and keeps each measure column at its content width. */
+.overview-table th:first-child,
+.overview-table td:first-child {
+  width: 100%;
 }
 
-.training-table th.num,
-.training-table td.num {
+.overview-table th.num,
+.overview-table td.num {
   width: 1%;
+}
+
+.overview-table tr.total td {
+  border-top: 1px solid var(--border);
+  color: var(--ink);
+  font-weight: 500;
 }
 
 .compare-sessions {

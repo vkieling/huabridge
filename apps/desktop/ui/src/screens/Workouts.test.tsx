@@ -314,109 +314,95 @@ describe("Workouts local date range", () => {
   });
 });
 
-describe("Workouts sport summary", () => {
+describe("Workouts overview", () => {
   const running = workout("run-1", "running", "2026-11-20T08:00:00+01:00", {
     durationSeconds: 1_800,
     distanceMeters: 5_000,
     elevationGainMeters: 120,
   });
-  const cycling = workout("ride-1", "cycling", "2026-11-21T10:00:00+01:00", {
+  const secondRun = workout("run-2", "trailRun", "2026-11-21T08:00:00+01:00", {
+    durationSeconds: 1_800,
+    distanceMeters: 5_000,
+    elevationGainMeters: 30,
+  });
+  const cycling = workout("ride-1", "cycling", "2026-11-19T10:00:00+01:00", {
     durationSeconds: 3_600,
     distanceMeters: 20_000,
     elevationGainMeters: null,
   });
-
-  it("sits above the sessions table and buckets to the selected preset", () => {
-    const week = render([status("workouts", "ok")], [running, cycling]);
-
-    expect(week.indexOf("By sport")).toBeGreaterThan(-1);
-    expect(week.indexOf("By sport")).toBeLessThan(week.indexOf(">Date</th>"));
-    expect(week).toMatch(/<th[^>]*>Week<\/th>/);
-    expect(week).toContain("16–22 Nov 2026");
-    expect(week).toContain("Recorded time");
-
-    const year = render([status("workouts", "ok")], [running, cycling], false, "/workouts?range=year");
-    expect(year).toMatch(/<th[^>]*>Month<\/th>/);
-    expect(year).toContain("November 2026");
-
-    const all = render([status("workouts", "ok")], [running, cycling], false, "/workouts?range=all");
-    expect(all).toMatch(/<th[^>]*>Year<\/th>/);
+  const priorRun = workout("run-prior", "running", "2026-11-12T08:00:00+01:00", {
+    durationSeconds: 2_400,
+    distanceMeters: 6_000,
+    elevationGainMeters: 200,
   });
 
-  it("keeps the sport filter and range ahead of the totals", () => {
-    const filtered = render(
-      [status("workouts", "ok")],
-      [running, cycling],
-      false,
-      "/workouts?range=week&kind=running",
-    );
-    expect(filtered).toContain("5.00 km");
-    expect(filtered).not.toContain("20.00 km");
+  /** Just the overview table, so a sport named again in the sessions list cannot answer for it. */
+  function overviewOf(markup: string): string {
+    const start = markup.indexOf(">Sport</th>");
+    const end = markup.indexOf("</table>", start);
+    expect(start).toBeGreaterThan(-1);
+    return markup.slice(start, end);
+  }
 
-    const empty = render(
+  it("sits above the sessions table with one aggregated row per sport", () => {
+    const markup = render([status("workouts", "ok")], [running, secondRun, cycling]);
+    const overview = overviewOf(markup);
+
+    expect(markup.indexOf(">Overview<")).toBeLessThan(markup.indexOf(">Date</th>"));
+    expect(overview.split(">Running<").length - 1).toBe(1);
+    expect(overview).toContain("+150 m");
+    expect(overview).toContain("10.00 km");
+    expect(overview).toContain("1 h");
+  });
+
+  it("follows the sport filter and compares every row with the prior period", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [running, cycling, priorRun],
+      false,
+      "/workouts?kind=running",
+    );
+    const overview = overviewOf(markup);
+
+    expect(overview).toContain(">Running<");
+    expect(overview).not.toContain(">Cycling<");
+    expect(overview).toContain("prior 1");
+    expect(overview).toContain("prior 40 m");
+    expect(overview).toContain("prior +200 m");
+  });
+
+  it("adds a total row only when several sports are listed", () => {
+    const both = overviewOf(render([status("workouts", "ok")], [running, cycling]));
+    expect(both).toContain(">Total<");
+    expect(both).toContain("25.00 km");
+
+    const single = overviewOf(render([status("workouts", "ok")], [running]));
+    expect(single).not.toContain(">Total<");
+  });
+
+  it("keeps the recorded-time note and omits the prior for All stored history", () => {
+    const markup = render(
+      [status("workouts", "ok")],
+      [running, priorRun],
+      false,
+      "/workouts?range=all",
+    );
+    const all = overviewOf(markup);
+    expect(markup).toContain("not moving time");
+    expect(all).not.toContain("prior 1");
+    expect(markup).toContain("no prior period");
+  });
+
+  it("shows an empty overview when the period has no sessions", () => {
+    const markup = render(
       [status("workouts", "ok")],
       [running],
       false,
       "/workouts?range=month&at=2026-09-01",
     );
-    expect(empty).toContain("No training in this range");
-    expect(empty).not.toContain("5.00 km");
-  });
 
-  it("shows per-sport totals, a prior period and a clipped current week", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [
-        workout("run-current", "running", "2026-11-20T08:00:00+01:00", {
-          durationSeconds: 1_800,
-          distanceMeters: 5_000,
-          elevationGainMeters: 120,
-        }),
-        workout("run-prior", "running", "2026-11-12T08:00:00+01:00", {
-          durationSeconds: 2_400,
-          distanceMeters: 6_000,
-          elevationGainMeters: 200,
-        }),
-        workout("ride-current", "cycling", "2026-11-21T10:00:00+01:00", {
-          durationSeconds: 3_600,
-          distanceMeters: 20_000,
-          elevationGainMeters: null,
-        }),
-      ],
-      false,
-      "/workouts?range=custom&from=2026-11-18&to=2026-11-22",
-    );
-
-    expect(markup).toContain("By sport");
-    expect(markup).toContain("Recorded time");
-    expect(markup).toContain("not moving time");
-    expect(markup).toContain("This week");
-    expect(markup).toContain("partial");
-    expect(markup).toContain("prior 1");
-    expect(markup).toContain("prior 40 m");
-    expect(markup).toContain("+120 m");
-    expect(markup).toContain("prior +200 m");
-    expect(markup).toContain("20.00 km");
-    expect(markup).not.toContain("Longest run");
-  });
-
-  it("does not print a prior zero when the prior window predates stored history", () => {
-    const markup = render(
-      [status("workouts", "ok")],
-      [
-        workout("only", "running", "2026-11-20T08:00:00+01:00", {
-          durationSeconds: 1_800,
-          distanceMeters: 5_000,
-          elevationGainMeters: 120,
-        }),
-      ],
-      false,
-      "/workouts?range=custom&from=2026-11-18&to=2026-11-22",
-    );
-
-    expect(markup).toContain("prior —");
-    expect(markup).toContain("no stored history for that sport");
-    expect(markup).not.toContain("prior 0");
+    expect(markup).toContain("No sessions in this range");
+    expect(markup).not.toContain(">Sport</th>");
   });
 });
 
@@ -444,7 +430,7 @@ describe("Workouts personal bests", () => {
     expect(markup).toContain("Longest run");
     expect(markup).toContain("Longest ride");
     expect(markup).toContain("Biggest climb");
-    expect(markup).not.toContain("By sport");
+    expect(markup).not.toContain("Overview");
     expect(markup).not.toContain('aria-label="Workout date range"');
     expect(markup).not.toContain('aria-label="Previous week"');
     expect(markup).toContain("/workouts/long-run?tab=bests");
