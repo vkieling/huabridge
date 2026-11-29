@@ -59,7 +59,7 @@ if [ "$build_only" -eq 1 ]; then
 fi
 
 if pgrep -x huabridge-desktop >/dev/null; then
-    osascript -e 'tell application id "io.github.vkielin.huabridge" to quit'
+    osascript -e 'tell application id "io.github.vkieling.huabridge" to quit'
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         if ! pgrep -x huabridge-desktop >/dev/null; then
             break

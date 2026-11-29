@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/vkielin/huabridge/security/advisories/new
+    url: https://github.com/vkieling/huabridge/security/advisories/new
     about: Report credential, account-ID, health-data or Bluetooth issues privately, never in a public issue.
   - name: Documentation and safety rules
-    url: https://github.com/vkielin/huabridge/blob/main/docs/README.md
+    url: https://github.com/vkieling/huabridge/blob/main/docs/README.md
     about: Read the protocol, data and live-watch documentation before filing a report.
   - name: Support tiers and device verification
-    url: https://github.com/vkielin/huabridge/blob/main/docs/devices/verification.md
+    url: https://github.com/vkieling/huabridge/blob/main/docs/devices/verification.md
     about: How a model moves from unverified to verified, and what a device report needs.

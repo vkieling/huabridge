@@ -38,13 +38,13 @@ use huabridge_sim::transport::SIM_ADDRESS;
         env!("CARGO_PKG_VERSION"),
         "\nLicense: AGPL-3.0-or-later",
         "\nUnofficial; not affiliated with Huawei, Honor, Google/YouTube, Spotify, Apple or Pocket Casts.",
-        "\nSource code: https://github.com/vkielin/huabridge"
+        "\nSource code: https://github.com/vkieling/huabridge"
     ),
     about = "An unofficial desktop and CLI companion for Huawei watches",
     long_about = "Read-only access to a Huawei watch, with a local store and an offline simulator.",
     after_help = "License: AGPL-3.0-or-later\n\
                   Unofficial; not affiliated with Huawei, Honor, Google/YouTube, Spotify, Apple or Pocket Casts.\n\
-                  Source code: https://github.com/vkielin/huabridge",
+                  Source code: https://github.com/vkieling/huabridge",
     disable_help_subcommand = true
 )]
 struct Cli {

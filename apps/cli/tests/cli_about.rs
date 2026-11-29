@@ -33,7 +33,7 @@ fn version_names_the_license_the_source_and_no_affiliation() {
         "{text}"
     );
     assert!(
-        text.contains("Source code: https://github.com/vkielin/huabridge"),
+        text.contains("Source code: https://github.com/vkieling/huabridge"),
         "{text}"
     );
 }
@@ -46,7 +46,7 @@ fn help_names_the_license_the_source_and_no_affiliation() {
     assert!(text.contains("License: AGPL-3.0-or-later"), "{text}");
     assert!(text.contains("not affiliated with Huawei"), "{text}");
     assert!(
-        text.contains("Source code: https://github.com/vkielin/huabridge"),
+        text.contains("Source code: https://github.com/vkieling/huabridge"),
         "{text}"
     );
 }

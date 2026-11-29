@@ -56,5 +56,5 @@ explicit acknowledgement before any write.
 - Commands that change watch state are explicit, never retried automatically, and gated by the
   policy module and support tier.
 
-[Unreleased]: https://github.com/vkielin/huabridge/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/vkielin/huabridge/releases/tag/v0.1.0
+[Unreleased]: https://github.com/vkieling/huabridge/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/vkieling/huabridge/releases/tag/v0.1.0

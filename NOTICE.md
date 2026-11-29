@@ -11,7 +11,7 @@ be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHA
 FITNESS FOR A PARTICULAR PURPOSE. The full license text is in [`LICENSE`](LICENSE); the same text
 is mirrored as [`LICENSES/AGPL-3.0-or-later.txt`](LICENSES/AGPL-3.0-or-later.txt).
 
-Source code and issue tracker: <https://github.com/vkielin/huabridge>
+Source code and issue tracker: <https://github.com/vkieling/huabridge>
 
 ## Derived from Gadgetbridge
 

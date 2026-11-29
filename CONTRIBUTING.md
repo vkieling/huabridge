@@ -11,7 +11,7 @@ reproducible offline.
 never connects to a watch, a provider or the network, apart from `npm ci` against the lockfile.
 
 ```sh
-git clone https://github.com/vkielin/huabridge
+git clone https://github.com/vkieling/huabridge
 cd huabridge
 scripts/check.sh
 ```

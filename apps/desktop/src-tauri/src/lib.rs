@@ -106,7 +106,7 @@ pub const ABOUT_TAGLINE: &str = "An unofficial desktop and CLI companion for Hua
 /// The project licence; `Cargo.toml` carries the same expression.
 pub const ABOUT_LICENSE: &str = "AGPL-3.0-or-later";
 /// Canonical source repository.
-pub const ABOUT_SOURCE_URL: &str = "https://github.com/vkielin/huabridge";
+pub const ABOUT_SOURCE_URL: &str = "https://github.com/vkieling/huabridge";
 /// The notice file shipped in the bundle's resource directory.
 pub const NOTICES_FILE: &str = "THIRD_PARTY_NOTICES.md";
 
@@ -2614,7 +2614,7 @@ mod tests {
     #[test]
     fn about_metadata_names_the_license_source_and_no_affiliation() {
         assert_eq!(ABOUT_LICENSE, "AGPL-3.0-or-later");
-        assert_eq!(ABOUT_SOURCE_URL, "https://github.com/vkielin/huabridge");
+        assert_eq!(ABOUT_SOURCE_URL, "https://github.com/vkieling/huabridge");
         assert_eq!(ABOUT_NAME, "HuaBridge");
         assert!(ABOUT_TAGLINE.contains("unofficial"));
     }

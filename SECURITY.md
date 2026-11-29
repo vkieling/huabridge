@@ -8,9 +8,9 @@ vulnerabilities privately rather than in a public issue.
 
 Use GitHub's private vulnerability reporting for this repository:
 
-<https://github.com/vkielin/huabridge/security/advisories/new>
+<https://github.com/vkieling/huabridge/security/advisories/new>
 
-If that form is unavailable, contact the maintainer ([@vkielin](https://github.com/vkielin))
+If that form is unavailable, contact the maintainer ([@vkieling](https://github.com/vkieling))
 through a private channel and ask for a secure way to send details.
 
 Include, where you can:

@@ -54,9 +54,9 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
 community leaders responsible for enforcement. Because this is a small project, reports go
 directly to the maintainer:
 
-- contact [@vkielin](https://github.com/vkielin) privately on GitHub, or
+- contact [@vkieling](https://github.com/vkieling) privately on GitHub, or
 - use the repository's private report form:
-  <https://github.com/vkielin/huabridge/security/advisories/new>
+  <https://github.com/vkieling/huabridge/security/advisories/new>
 
 All complaints will be reviewed and investigated promptly and fairly. Do not open a public issue
 or discussion to report a Code of Conduct problem.

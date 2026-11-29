@@ -23,7 +23,7 @@ export const NO_AFFILIATION =
   "Unofficial; not affiliated with Huawei, Honor, Google/YouTube, Spotify, Apple or Pocket Casts.";
 
 /** The addresses open in the system browser through the desktop navigation guard. */
-export const SOURCE_REPOSITORY = "https://github.com/vkielin/huabridge";
+export const SOURCE_REPOSITORY = "https://github.com/vkieling/huabridge";
 export const GADGETBRIDGE_REPOSITORY = "https://codeberg.org/Freeyourgadget/Gadgetbridge";
 
 export default function About() {

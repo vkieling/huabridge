@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>huabridge-fit</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.vkielin.huabridge.bthelper</string>
+	<string>io.github.vkieling.huabridge.bthelper</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
