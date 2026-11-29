@@ -29,6 +29,8 @@ import type {
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
+  ExportFile,
+  ExportFormat,
   IsoDate,
   IsoInstant,
   LibrarySummary,
@@ -329,6 +331,18 @@ export const tauriSource: DataSource = {
     return call(commands.workouts());
   },
 
+  async exportWorkout(id: string, format: ExportFormat): Promise<ExportFile> {
+    return call(commands.exportWorkout(id, format));
+  },
+
+  async exportDailyMetrics(from: IsoDate, to: IsoDate): Promise<ExportFile> {
+    return call(commands.exportDailyMetrics(from, to));
+  },
+
+  async revealExports(): Promise<void> {
+    await call(commands.revealExports());
+  },
+
   async workout(id: string): Promise<WorkoutDetail> {
     const payload = await call(commands.workout(id));
     const samples: WorkoutSample[] = payload.samples.map((sample) => ({
@@ -354,6 +368,11 @@ export const tauriSource: DataSource = {
       elevation: payload.elevation,
       vo2MaxBaseline: payload.vo2MaxBaseline,
       hrMaxBaseline: payload.hrMaxBaseline,
+      export: {
+        gpx: payload.export.gpx,
+        tcx: payload.export.tcx,
+        tcxReason: payload.export.tcxReason ?? null,
+      },
       notes: payload.notes,
     };
   },

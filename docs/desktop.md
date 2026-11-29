@@ -571,3 +571,43 @@ Sleep shows the basic and detailed states beside the night list and uses them fo
 Trends shows the stress state above or instead of the stress chart. Diagnostics lists all three
 sources with their last successful read, origin and requested window. The states are display and
 diagnostic evidence only: `incremental_plan` and **Full resync** keep their coverage-only behaviour.
+
+## Workout and daily export
+
+The workout screen exports one stored session as GPX 1.1 or TCX 2.0, and Trends exports its selected
+week, month or year as one daily CSV. Both commands read only the local store; they never connect to
+the watch or make a network request. The **Export** / **Export CSV** button opens a dialog with the
+format (for a workout), the range, the privacy note, **Save** and **Cancel**. Closing or cancelling
+writes nothing.
+
+The command chooses the destination; the webview never sends a filesystem path. Files land in
+`<store data directory>/exports` (the directory is 0700 and each file 0600 on Unix), and the success
+panel names the exact path and offers **Reveal in Finder**. This is the app-local save path because
+the declared stack has no native save panel: `tauri` core, `tauri-specta` and the existing webview do
+not expose a file picker, and neither `tauri-plugin-dialog` nor `tauri-plugin-fs`/`rfd` is a declared
+dependency or permission. Adding one would be a dependency and capability change, so it was not
+done; an IPC command that accepted a caller-supplied destination would broaden the privileged path
+surface. The private folder plus Reveal is the documented deviation until a reviewed dialog plugin
+is approved.
+
+- **GPX** is offered only when every stored route point is usable: at least one point, a finite
+  latitude/longitude in range and, when present, a finite altitude. It carries the position, optional
+  altitude and time; the pause byte is not a GPX concept.
+- **TCX** also handles an indoor workout. Garmin's [TCX 2.0
+  schema](https://www8.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd) requires
+  `TotalTimeSeconds`, `DistanceMeters`, `Calories`, `Intensity` and `TriggerMethod` in every lap, and
+  none of them has a null lexical value. TCX is therefore offered only when the watch recorded a
+  start, a positive duration, a non-negative distance and a calorie count in the schema's
+  `unsignedShort` range. A missing distance or calorie count disables TCX with the reason in the
+  dialog instead of writing a fake zero; a recorded zero (`Some(0)`) is a measurement and stays `0`.
+  The activity carries one whole-workout lap because the watch does not record calories per section.
+  Heart-rate, cadence, altitude and the GPS position are emitted only when recorded. `Intensity` and
+  `TriggerMethod` use the schema's neutral values; `AverageHeartRateBpm`/`MaximumHeartRateBpm` are
+  omitted when no usable sample exists. The full output validates against the Garmin XSD.
+- **Daily CSV** is one row per local day for the exact inclusive `from`/`to` window the Trends chart
+  requested, from the same `daily_metrics` query. The header names every unit (`caloriesKcal`,
+  `distanceMeters`, `heartRateBpm`, `spo2Percent`, …). A missing measurement is an empty cell; a
+  recorded zero stays `0`.
+
+All three files contain personal health data (a GPS export also contains the recorded route). They are
+never written to the trace, the log or an error message, and should be shared deliberately.

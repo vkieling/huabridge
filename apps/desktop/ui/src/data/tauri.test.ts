@@ -166,6 +166,7 @@ describe("tauriSource", () => {
       elevation: { gainMeters: 12, lossMeters: 4, minMeters: 10, maxMeters: 12 },
       vo2MaxBaseline: 50.1,
       hrMaxBaseline: 190,
+      export: { gpx: true, tcx: true, tcxReason: null },
       notes: ["Synthetic test note"],
     });
 

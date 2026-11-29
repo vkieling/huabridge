@@ -48,6 +48,7 @@ const DETAIL: WorkoutDetail = {
   elevation: null,
   vo2MaxBaseline: null,
   hrMaxBaseline: null,
+  export: { gpx: true, tcx: true, tcxReason: null },
   notes: [],
 };
 
@@ -66,6 +67,13 @@ function render(detail: WorkoutDetail, entry = `/workouts/${detail.id}`): string
     </QueryClientProvider>,
   );
 }
+
+describe("WorkoutDetail export action", () => {
+  it("offers the local export from a stored workout", () => {
+    const markup = render(DETAIL);
+    expect(markup).toContain(">Export</button>");
+  });
+});
 
 describe("WorkoutDetail colour cues", () => {
   it("puts an area cue before each summary label", () => {

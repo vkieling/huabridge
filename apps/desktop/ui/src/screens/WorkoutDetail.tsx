@@ -8,6 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { dataSource, errorMessage } from "../data";
@@ -22,10 +23,11 @@ import {
   isoClock,
   isoDateOf,
 } from "../data/format";
-import type { WorkoutDetail as WorkoutDetailModel, WorkoutSplit } from "../data/types";
+import type { ExportFormat, WorkoutDetail as WorkoutDetailModel, WorkoutSplit } from "../data/types";
 import { keys } from "../lib/keys";
 import { usePrefs } from "../lib/prefs";
 import { routePanelKey } from "../lib/route-map-state";
+import ExportDialog from "../components/ExportDialog";
 import { WorkoutRoutePanel } from "../components/WorkoutRoutePanel";
 import { TimeSeriesChart } from "../components/charts/TimeSeriesChart";
 import { areaStyle } from "../components/areas";
@@ -48,6 +50,7 @@ export default function WorkoutDetail() {
   // The list keeps its filter, sort and range in the query string, so the way back restores them.
   const listHref = `/workouts${location.search}`;
   const [prefs, setPrefs] = usePrefs();
+  const [exportOpen, setExportOpen] = useState(false);
   const workout = useQuery({ queryKey: keys.workout(id), queryFn: () => dataSource.workout(id) });
 
   if (workout.isPending) {
@@ -87,6 +90,7 @@ export default function WorkoutDetail() {
   }
 
   const hasSamples = detail.samples.some((sample) => sample.heartRate !== null);
+  const hasUsableGps = detail.export.gpx;
 
   return (
     <>
@@ -105,11 +109,16 @@ export default function WorkoutDetail() {
           </>
         }
         actions={
-          detail.hasRoute ? (
-            <Link className="btn" to="/app-settings#maps">
-              Map settings
-            </Link>
-          ) : undefined
+          <>
+            <button type="button" className="btn" onClick={() => setExportOpen(true)}>
+              Export
+            </button>
+            {detail.hasRoute ? (
+              <Link className="btn" to="/app-settings#maps">
+                Map settings
+              </Link>
+            ) : null}
+          </>
         }
       />
 
@@ -283,6 +292,46 @@ export default function WorkoutDetail() {
           </div>
         </Panel>
       </div>
+
+      <ExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        title="Export workout"
+        description={
+          <>
+            {detail.kindLabel} · {formatDay(isoDateOf(detail.start))} · {formatDuration(detail.durationSeconds)}
+          </>
+        }
+        note="The saved file contains only what the watch recorded; absent heart rate, altitude or route stay absent. TCX needs a recorded distance and calorie count, so a missing one disables it instead of writing a fake zero."
+        options={[
+          {
+            value: "gpx",
+            label: "GPX · GPS track",
+            description: "Position, altitude and time for map services.",
+            disabled: !hasUsableGps,
+            disabledReason: "This session has no usable GPS track.",
+          },
+          {
+            value: "tcx",
+            label: "TCX · training activity",
+            description: "Time, heart rate and the route where each was recorded. Works indoors.",
+            disabled: !detail.export.tcx,
+            disabledReason: detail.export.tcxReason
+              ? `TCX cannot be written: ${detail.export.tcxReason}.`
+              : "TCX cannot represent this session's mandatory fields.",
+          },
+        ]}
+        privacy={
+          <>
+            <strong>This file contains personal health data{hasUsableGps ? " and the recorded route" : ""}.</strong>{" "}
+            HuaBridge writes it with owner-only permissions inside its private exports folder; share it deliberately.
+          </>
+        }
+        onSave={(format) =>
+          dataSource.exportWorkout(detail.id, (format === "gpx" ? "gpx" : "tcx") as ExportFormat)
+        }
+        onReveal={() => dataSource.revealExports()}
+      />
     </>
   );
 }

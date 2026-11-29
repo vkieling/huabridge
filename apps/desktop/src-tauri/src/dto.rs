@@ -715,6 +715,44 @@ pub struct Spo2Range {
     pub avg: i64,
 }
 
+/* ------------------------------------------------------------------ exports */
+
+/// The file format a workout export writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportFormat {
+    /// GPX 1.1, for a workout with a usable GPS track.
+    Gpx,
+    /// TCX 2.0, for a GPS or indoor workout.
+    Tcx,
+}
+
+/// One file the export commands wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportFile {
+    /// Absolute path in HuaBridge's private exports folder.
+    pub path: String,
+    /// Base name the save dialog and the success message show.
+    pub file_name: String,
+    /// File size in bytes.
+    #[specta(type = specta_typescript::Number)]
+    pub byte_count: u64,
+}
+
+/// Whether one workout can be exported without inventing a measurement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutExportAvailability {
+    /// At least one stored point and every point usable as a GPX track point.
+    pub gpx: bool,
+    /// Every mandatory TCX measurement is recorded and representable.
+    pub tcx: bool,
+    /// The first missing or unusable TCX measurement, when `tcx` is false.
+    #[specta(optional)]
+    pub tcx_reason: Option<String>,
+}
+
 /* ------------------------------------------------------------------ workouts */
 
 /// The activity kind the screens colour and filter by.
@@ -898,6 +936,8 @@ pub struct WorkoutDetailPayload {
     /// Highest heart rate in the last 30 days.
     #[specta(type = Option<specta_typescript::Number>)]
     pub hr_max_baseline: Option<i64>,
+    /// Which local export formats can truthfully represent this workout.
+    pub export: WorkoutExportAvailability,
     /// Honest limits of the read.
     pub notes: Vec<String>,
 }

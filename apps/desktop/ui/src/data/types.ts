@@ -360,6 +360,18 @@ export interface SleepNight extends SleepNightSummary {
   notes: string[];
 }
 
+/* ----------------------------------------------------------------- exports */
+
+/** Workout interchange format. GPX needs a GPS track; TCX also handles an indoor session. */
+export type ExportFormat = "gpx" | "tcx";
+
+/** One file written to HuaBridge's private exports folder. */
+export interface ExportFile {
+  path: string;
+  fileName: string;
+  byteCount: number;
+}
+
 /* ---------------------------------------------------------------- workouts */
 
 export type WorkoutKind =
@@ -452,6 +464,15 @@ export interface WorkoutSection {
   avgHeartRate: number | null;
 }
 
+export interface WorkoutExportAvailability {
+  /** Every stored point is usable as a GPX track point. */
+  gpx: boolean;
+  /** Every mandatory TCX measurement is recorded and representable. */
+  tcx: boolean;
+  /** The first missing or unusable TCX measurement, when `tcx` is false. */
+  tcxReason: string | null;
+}
+
 export interface WorkoutDetail extends WorkoutSummary {
   splits: WorkoutSplit[];
   zones: HrZone[];
@@ -463,6 +484,8 @@ export interface WorkoutDetail extends WorkoutSummary {
   vo2MaxBaseline: number | null;
   /** Highest heart rate seen in the last 30 days; the zones' percentage reference. */
   hrMaxBaseline: number | null;
+  /** Which local formats can represent this workout without inventing a value. */
+  export: WorkoutExportAvailability;
   notes: string[];
 }
 

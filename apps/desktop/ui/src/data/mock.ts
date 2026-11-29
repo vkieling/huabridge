@@ -605,6 +605,11 @@ function buildWorkouts(): BuiltWorkout[] {
           : null,
       vo2MaxBaseline: null,
       hrMaxBaseline: null,
+      export: {
+        gpx: hasRoute && route.length > 0,
+        tcx: true,
+        tcxReason: null,
+      },
       notes:
         plan.kind === "poolSwim"
           ? ["Pool length and stroke counts are part of the workout summary."]
@@ -3023,9 +3028,31 @@ export const mockSource: DataSource = {
     failIfAsked("The workout");
     const found = WORKOUTS.find((workout) => workout.summary.id === id);
     if (!found) {
-      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, notes: [] };
+      return { ...workoutFallback(MOCK_TODAY), id, splits: [], zones: [], samples: [], route: [], sections: [], elevation: null, vo2MaxBaseline: null, hrMaxBaseline: null, export: { gpx: false, tcx: false, tcxReason: "no workout with that id is stored" }, notes: [] };
     }
     return found.detail;
+  },
+
+  async exportWorkout(id, format) {
+    await latency();
+    failIfAsked("The workout export");
+    const found = WORKOUTS.find((workout) => workout.summary.id === id);
+    const date = found?.summary.start.slice(0, 10) ?? MOCK_TODAY;
+    const kind = found?.summary.kind ?? "workout";
+    const number = found?.summary.number ?? 0;
+    const fileName = `${date}-${kind}-${number}.${format}`;
+    return { path: `/demo/exports/${fileName}`, fileName, byteCount: 4_096 };
+  },
+
+  async exportDailyMetrics(from, to) {
+    await latency();
+    failIfAsked("The daily export");
+    const fileName = `huabridge-daily-${from}-to-${to}.csv`;
+    return { path: `/demo/exports/${fileName}`, fileName, byteCount: 2_048 };
+  },
+
+  async revealExports() {
+    await latency();
   },
 
   async deviceInfo() {
