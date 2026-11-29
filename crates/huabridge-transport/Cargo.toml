@@ -4,6 +4,8 @@ description = "Transport and discovery traits, in-memory links and the macOS Swi
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+authors.workspace = true
 rust-version.workspace = true
 publish = false
 
