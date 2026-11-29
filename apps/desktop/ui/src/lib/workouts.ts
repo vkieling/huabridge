@@ -6,12 +6,13 @@
 
 import {
   addDays,
+  daysBetween,
   formatDate,
-  formatDay,
   formatDistance,
   formatDuration,
   formatFixed,
   formatInt,
+  formatMonthLong,
   formatPace,
   isoDateOf,
   weekdayIndex,
@@ -21,11 +22,17 @@ import { sportColor, sportForKind, type SportKey } from "./palette";
 
 export type WorkoutKindFilter = "all" | "running" | "walking" | "cycling" | "strength" | "other";
 export type WorkoutSort = "newest" | "longest" | "distance" | "vo2";
-export type WorkoutRangePreset = "week" | "30d" | "12m" | "all" | "custom";
+/** Calendar periods; `all` and `custom` are windows rather than a single period. */
+export type WorkoutRangePreset = "week" | "month" | "year" | "all" | "custom";
+/** The bucket a summary groups by: one row per bucket and sport. */
+export type SummaryBucket = "week" | "month" | "year";
 
-export const DEFAULT_WORKOUT_RANGE: WorkoutRangePreset = "30d";
+export const DEFAULT_WORKOUT_RANGE: WorkoutRangePreset = "week";
 export const DEFAULT_WORKOUT_KIND: WorkoutKindFilter = "all";
 export const DEFAULT_WORKOUT_SORT: WorkoutSort = "newest";
+
+/** A custom range this long or shorter groups by week; anything wider groups by month. */
+const CUSTOM_WEEK_BUCKET_DAYS = 84;
 
 export const WORKOUT_FILTER_OPTIONS: { value: WorkoutKindFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -44,12 +51,20 @@ export const WORKOUT_SORT_OPTIONS: { value: WorkoutSort; label: string }[] = [
 ];
 
 export const WORKOUT_RANGE_OPTIONS: { value: WorkoutRangePreset; label: string }[] = [
-  { value: "week", label: "This week" },
-  { value: "30d", label: "30 days" },
-  { value: "12m", label: "12 months" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "year", label: "Year" },
   { value: "all", label: "All stored" },
   { value: "custom", label: "Custom" },
 ];
+
+/** Old links keep working: a rolling 30 days is this month, 12 months is this year. */
+function rangeAlias(value: string | null): WorkoutRangePreset | null {
+  if (value === "30d") return "month";
+  if (value === "12m") return "year";
+  if (value === "12w") return "week";
+  return null;
+}
 
 /** The list's query-string state. A missing or unknown value falls back to the screen's default. */
 export interface WorkoutListQuery {
@@ -60,6 +75,8 @@ export interface WorkoutListQuery {
   from: IsoDate | "";
   /** Custom-range end, only kept when it is a real ISO calendar day. */
   to: IsoDate | "";
+  /** A steppable period's first day; empty is the current period, so the default URL stays clean. */
+  at: IsoDate | "";
 }
 
 /** A resolved local-date window, with the preset that produced it. */
@@ -67,9 +84,19 @@ export interface ResolvedWorkoutRange {
   preset: WorkoutRangePreset;
   from: IsoDate;
   to: IsoDate;
+  /** The period's calendar name: `17–23 Nov 2026`, `November 2026`, `2026`. */
   label: string;
   /** A custom range whose dates were missing, malformed or reversed. */
   invalid: boolean;
+  /** How the sport summary buckets this window. */
+  bucket: SummaryBucket;
+  /** The period's first calendar day; empty for a current period, `all` or `custom`. */
+  periodStart: IsoDate | "";
+  /** Today falls in this calendar period. */
+  current: boolean;
+  /** `at` anchors for the neighbouring periods, when a step exists. */
+  previousAt: IsoDate | "";
+  nextAt: IsoDate | "";
 }
 
 /** One sport's totals over a date window. Null means no session recorded that measure. */
@@ -82,17 +109,20 @@ export interface SportPeriodSummary {
   elevationGainMeters: number | null;
 }
 
-/** One calendar week and sport, with the equivalent prior period beside it. */
-export interface WeeklyTrainingRow {
-  weekStart: IsoDate;
-  weekEnd: IsoDate;
+/** One calendar bucket and sport, with the equivalent prior period beside it. */
+export interface SportTrainingRow {
+  bucket: SummaryBucket;
+  bucketStart: IsoDate;
+  bucketEnd: IsoDate;
   periodStart: IsoDate;
   periodEnd: IsoDate;
   previousFrom: IsoDate;
   previousTo: IsoDate;
-  /** The week is clipped by the selected range or by today. */
+  /** The bucket's calendar name, e.g. `16–22 Nov 2026` or `November 2026`. */
+  label: string;
+  /** The bucket is clipped by the selected range or by today. */
   partial: boolean;
-  /** Today falls inside this calendar week. */
+  /** Today falls inside this calendar bucket. */
   current: boolean;
   sport: SportKey;
   sessions: number;
@@ -150,12 +180,19 @@ export function isIsoDate(value: string): boolean {
 
 function isRangePreset(value: string | null): value is WorkoutRangePreset {
   return (
-    value === "30d" ||
     value === "week" ||
-    value === "12m" ||
+    value === "month" ||
+    value === "year" ||
     value === "all" ||
     value === "custom"
   );
+}
+
+/** True for the presets that select one calendar period and can step to a neighbour. */
+export function isPeriodPreset(
+  preset: WorkoutRangePreset,
+): preset is "week" | "month" | "year" {
+  return preset === "week" || preset === "month" || preset === "year";
 }
 
 function isKindFilter(value: string | null): value is WorkoutKindFilter {
@@ -176,17 +213,21 @@ function isSort(value: string | null): value is WorkoutSort {
 /** Reads the list's filters from a URL query string or a React Router search object. */
 export function parseWorkoutListQuery(search: string | URLSearchParams): WorkoutListQuery {
   const params = typeof search === "string" ? new URLSearchParams(search) : search;
-  const range = params.get("range");
+  const rawRange = params.get("range");
   const kind = params.get("kind");
   const sort = params.get("sort");
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
+  const at = params.get("at") ?? "";
   return {
-    range: isRangePreset(range) ? range : DEFAULT_WORKOUT_RANGE,
+    range: isRangePreset(rawRange)
+      ? rawRange
+      : (rangeAlias(rawRange) ?? DEFAULT_WORKOUT_RANGE),
     kind: isKindFilter(kind) ? kind : DEFAULT_WORKOUT_KIND,
     sort: isSort(sort) ? sort : DEFAULT_WORKOUT_SORT,
     from: isIsoDate(from) ? from : "",
     to: isIsoDate(to) ? to : "",
+    at: isIsoDate(at) ? at : "",
   };
 }
 
@@ -197,6 +238,8 @@ export function workoutListSearch(query: WorkoutListQuery): string {
   if (query.range === "custom") {
     if (query.from) params.set("from", query.from);
     if (query.to) params.set("to", query.to);
+  } else if (isPeriodPreset(query.range) && query.at) {
+    params.set("at", query.at);
   }
   if (query.kind !== DEFAULT_WORKOUT_KIND) params.set("kind", query.kind);
   if (query.sort !== DEFAULT_WORKOUT_SORT) params.set("sort", query.sort);
@@ -222,10 +265,15 @@ export function resolveWorkoutRange(
         to: query.to,
         label: `${formatDate(query.from)} – ${formatDate(query.to)}`,
         invalid: false,
+        bucket:
+          daysBetween(query.from, query.to) + 1 <= CUSTOM_WEEK_BUCKET_DAYS ? "week" : "month",
+        periodStart: "",
+        current: query.to >= today,
+        previousAt: "",
+        nextAt: "",
       };
     }
-    const fallback = lastDays(today, 30);
-    return { ...fallback, preset: "custom", label: "Last 30 days", invalid: true };
+    return { ...periodRange("week", today), preset: "custom", invalid: true };
   }
   if (query.range === "all") {
     const dates = workouts
@@ -238,19 +286,113 @@ export function resolveWorkoutRange(
       to: today,
       label: "All stored history",
       invalid: false,
+      bucket: "year",
+      periodStart: "",
+      current: true,
+      previousAt: "",
+      nextAt: "",
     };
   }
-  if (query.range === "week") {
-    return { from: weekStartOf(today), to: today, preset: "week", label: "This week", invalid: false };
-  }
-  if (query.range === "12m") {
-    return { ...lastDays(today, 365), preset: "12m", label: "Last 12 months", invalid: false };
-  }
-  return { ...lastDays(today, 30), preset: "30d", label: "Last 30 days", invalid: false };
+  return periodRange(query.range, today, query.at);
 }
 
-function lastDays(today: IsoDate, days: number): Pick<ResolvedWorkoutRange, "from" | "to"> {
-  return { from: addDays(today, -(days - 1)), to: today };
+/**
+ * One calendar week, month or year, clipped to today.
+ *
+ * `at` anchors a past period; a missing, malformed or future anchor is the current period. The
+ * period is always its full calendar span in the label (`17–23 Nov 2026`), while `to` stops at
+ * today so nothing past it is read or counted.
+ */
+function periodRange(
+  preset: "week" | "month" | "year",
+  today: IsoDate,
+  at: IsoDate | "" = "",
+): ResolvedWorkoutRange {
+  const currentStart = bucketStartOf(today, preset);
+  const requested = at !== "" && at <= today ? bucketStartOf(at, preset) : currentStart;
+  const periodEnd = bucketEndOf(requested, preset);
+  const current = requested === currentStart;
+  const next = nextBucketStart(requested, preset);
+  return {
+    preset,
+    from: requested,
+    to: periodEnd > today ? today : periodEnd,
+    label: formatPeriodLabel(preset, requested),
+    invalid: false,
+    bucket: preset === "year" ? "month" : "week",
+    periodStart: current ? "" : requested,
+    current,
+    previousAt: shiftPeriod(requested, preset, -1),
+    nextAt: next <= today ? next : "",
+  };
+}
+
+function isoOf(year: number, month: number, day: number): IsoDate {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${String(year).padStart(4, "0")}-${pad(month)}-${pad(day)}`;
+}
+
+function dateParts(date: IsoDate): { year: number; month: number; day: number } {
+  const [year, month, day] = date.split("-").map(Number);
+  return { year, month, day };
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** The first day of the week/month/year bucket that contains `date`. */
+function bucketStartOf(date: IsoDate, bucket: SummaryBucket): IsoDate {
+  if (bucket === "week") return weekStartOf(date);
+  if (bucket === "month") return `${date.slice(0, 7)}-01`;
+  return `${date.slice(0, 4)}-01-01`;
+}
+
+/** The last day of a bucket that starts on `start`. */
+function bucketEndOf(start: IsoDate, bucket: SummaryBucket): IsoDate {
+  if (bucket === "week") return addDays(start, 6);
+  if (bucket === "month") return addDays(nextBucketStart(start, bucket), -1);
+  return `${start.slice(0, 4)}-12-31`;
+}
+
+/** The first day of the bucket after the one that starts on `start`. */
+function nextBucketStart(start: IsoDate, bucket: SummaryBucket): IsoDate {
+  if (bucket === "week") return addDays(start, 7);
+  if (bucket === "month") {
+    const { year, month } = dateParts(start);
+    return month === 12 ? isoOf(year + 1, 1, 1) : isoOf(year, month + 1, 1);
+  }
+  return isoOf(dateParts(start).year + 1, 1, 1);
+}
+
+/** Moves a date one week/month/year earlier or later, clamping to the shorter month. */
+function shiftPeriod(date: IsoDate, bucket: SummaryBucket, direction: 1 | -1): IsoDate {
+  if (bucket === "week") return addDays(date, 7 * direction);
+  const { year, month, day } = dateParts(date);
+  if (bucket === "month") {
+    const index = year * 12 + (month - 1) + direction;
+    const targetYear = Math.floor(index / 12);
+    const targetMonth = index - targetYear * 12 + 1;
+    return isoOf(targetYear, targetMonth, Math.min(day, daysInMonth(targetYear, targetMonth)));
+  }
+  const targetYear = year + direction;
+  return isoOf(targetYear, month, Math.min(day, daysInMonth(targetYear, month)));
+}
+
+/**
+ * The calendar name of a bucket: `17–23 Nov 2026`, `November 2026`, `2026`.
+ *
+ * A week inside one month compresses the repeated month, matching the date range the custom
+ * fields already show; a week across two months spells both dates out.
+ */
+export function formatPeriodLabel(unit: SummaryBucket, start: IsoDate): string {
+  if (unit === "year") return start.slice(0, 4);
+  if (unit === "month") return formatMonthLong(start.slice(0, 7));
+  const end = addDays(start, 6);
+  if (start.slice(0, 7) === end.slice(0, 7)) {
+    return `${dateParts(start).day}–${formatDate(end)}`;
+  }
+  return `${formatDate(start)} – ${formatDate(end)}`;
 }
 
 /** True when a workout's local start date falls inside the inclusive window. */
@@ -318,16 +460,6 @@ export function sameWorkoutSport(left: WorkoutSummary, right: WorkoutSummary): b
 /** Monday of the local calendar week containing `date`. */
 export function weekStartOf(date: IsoDate): IsoDate {
   return addDays(date, -((weekdayIndex(date) + 6) % 7));
-}
-
-/** The Sunday that closes the week starting at `weekStart`. */
-export function weekEndOf(weekStart: IsoDate): IsoDate {
-  return addDays(weekStart, 6);
-}
-
-/** `Mon 16 Nov – Sun 22 Nov`. */
-export function formatWeekRange(weekStart: IsoDate): string {
-  return `${formatDay(weekStart)} – ${formatDay(weekEndOf(weekStart))}`;
 }
 
 /** Signed metres for a recorded gain, or a dash when the watch did not report one. */
@@ -415,30 +547,31 @@ export function summarizeSportPeriod(
 }
 
 /**
- * One row per week and sport in the range.
+ * One row per bucket and sport in the range.
  *
- * Weeks start on Monday in the workout's local date. A week clipped by the selected range or by
- * today is marked partial, and its comparison window is the same number of days one week earlier
- * (not the whole previous calendar week). The previous window may include stored sessions outside
- * the selected range, because it is a like-for-like comparison rather than another list filter.
+ * Weeks start on Monday in the workout's local date; months and years are the calendar buckets.
+ * A bucket clipped by the selected range or by today is marked partial, and its comparison window
+ * is the same span one bucket earlier (one week, month or year, clamped for short months). The
+ * previous window may include stored sessions outside the selected range, because it is a
+ * like-for-like comparison rather than another list filter.
  */
-export function weeklyTrainingSummaries(
+export function sportTrainingSummaries(
   workouts: WorkoutSummary[],
-  range: Pick<ResolvedWorkoutRange, "from" | "to">,
+  range: Pick<ResolvedWorkoutRange, "from" | "to" | "bucket">,
   today: IsoDate,
   kind: WorkoutKindFilter = "all",
-): WeeklyTrainingRow[] {
+): SportTrainingRow[] {
   if (range.from > range.to || range.from > today) return [];
   const index = buildWorkoutIndex(workouts, kind);
-  const rows: WeeklyTrainingRow[] = [];
-  let weekStart = weekStartOf(range.from);
-  while (weekStart <= range.to && weekStart <= today) {
-    const weekEnd = weekEndOf(weekStart);
-    const periodStart = weekStart < range.from ? range.from : weekStart;
-    const periodEnd = earliest(weekEnd, range.to, today);
+  const rows: SportTrainingRow[] = [];
+  let bucketStart = bucketStartOf(range.from, range.bucket);
+  while (bucketStart <= range.to) {
+    const bucketEnd = bucketEndOf(bucketStart, range.bucket);
+    const periodStart = bucketStart < range.from ? range.from : bucketStart;
+    const periodEnd = earliest(bucketEnd, range.to, today);
     if (periodStart <= periodEnd) {
-      const previousFrom = addDays(periodStart, -7);
-      const previousTo = addDays(periodEnd, -7);
+      const previousFrom = shiftPeriod(periodStart, range.bucket, -1);
+      const previousTo = shiftPeriod(periodEnd, range.bucket, -1);
       const current = summarizeIndexed(index, periodStart, periodEnd);
       const previous = summarizeIndexed(index, previousFrom, previousTo);
       const sports = new Set<SportKey>([...current.keys(), ...previous.keys()]);
@@ -453,14 +586,16 @@ export function weeklyTrainingSummaries(
           index.oldestStart !== null &&
           (before.sessions > 0 || previousFrom >= index.oldestStart);
         rows.push({
-          weekStart,
-          weekEnd,
+          bucket: range.bucket,
+          bucketStart,
+          bucketEnd,
           periodStart,
           periodEnd,
           previousFrom,
           previousTo,
-          partial: periodStart !== weekStart || periodEnd !== weekEnd,
-          current: today >= weekStart && today <= weekEnd,
+          label: formatPeriodLabel(range.bucket, bucketStart),
+          partial: periodStart !== bucketStart || periodEnd !== bucketEnd,
+          current: today >= bucketStart && today <= bucketEnd,
           sport,
           sessions: now.sessions,
           priorSessions: before.sessions,
@@ -474,11 +609,13 @@ export function weeklyTrainingSummaries(
         });
       }
     }
-    weekStart = addDays(weekStart, 7);
+    bucketStart = nextBucketStart(bucketStart, range.bucket);
   }
-  // Latest week first; within a week the sport rail's order decides.
+  // Latest bucket first; within a bucket the sport rail's order decides.
   return rows.sort((left, right) => {
-    if (left.weekStart !== right.weekStart) return right.weekStart.localeCompare(left.weekStart);
+    if (left.bucketStart !== right.bucketStart) {
+      return right.bucketStart.localeCompare(left.bucketStart);
+    }
     return SPORT_ORDER.indexOf(left.sport) - SPORT_ORDER.indexOf(right.sport);
   });
 }

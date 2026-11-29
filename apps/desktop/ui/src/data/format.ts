@@ -202,6 +202,12 @@ export function formatMonth(key: string): string {
   return `${MONTHS_SHORT[month - 1]} ${year}`;
 }
 
+/** `November 2026` for a monthly key, for a period label that has the width for it. */
+export function formatMonthLong(key: string): string {
+  const [year, month] = key.split("-").map(Number);
+  return `${MONTHS_LONG[month - 1]} ${year}`;
+}
+
 export function monthKey(date: string): string {
   return date.slice(0, 7);
 }
