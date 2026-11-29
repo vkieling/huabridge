@@ -265,7 +265,7 @@ fn auth_fixtures_record_the_same_credential_writes() {
         "hichain-lite",
         "legacy",
     ] {
-        let loaded = test_fixtures::load("auth", suite);
+        let loaded = huabridge_test_fixtures::load("auth", suite);
         for case in &loaded.cases {
             let value = serde_json::json!({
                 "input": case.input.clone(),
@@ -284,7 +284,7 @@ fn auth_fixtures_record_the_same_credential_writes() {
 /// The record fields of `FileHuaweiCredentialStore`'s three-slot case.
 #[test]
 fn file_store_records_decode_to_the_recorded_fields() {
-    let suite = test_fixtures::load("credentials", "file-store");
+    let suite = huabridge_test_fixtures::load("credentials", "file-store");
     let case = suite
         .cases
         .iter()

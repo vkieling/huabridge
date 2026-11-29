@@ -23,5 +23,5 @@ base64.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-test-fixtures.workspace = true
+huabridge-test-fixtures.workspace = true
 tempfile.workspace = true

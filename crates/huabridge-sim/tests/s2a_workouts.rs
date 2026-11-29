@@ -67,7 +67,7 @@ struct SamplePage {
 
 #[test]
 fn workout_decoders_match_the_fixture_cases() {
-    let suite = test_fixtures::load("data", "workouts");
+    let suite = huabridge_test_fixtures::load("data", "workouts");
     suite.assert_all(|case| match case.name.as_str() {
         "summary-computes-vo2max-from-max-met"
         | "summary-activity-type-table"
@@ -821,7 +821,7 @@ fn compare_sample_maps(
     Ok(())
 }
 
-fn canned(case: &test_fixtures::Case, key: &str) -> Vec<u8> {
+fn canned(case: &huabridge_test_fixtures::Case, key: &str) -> Vec<u8> {
     let value = case
         .json_in("responses")
         .get(key)

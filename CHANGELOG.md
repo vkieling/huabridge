@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 
 - Project and crate names move to HuaBridge (`huabridge-*` crates, `huabridge-fit` CLI,
-  `~/.config/huabridge`, `HUABRIDGE_*` environment variables).
+  `~/.config/huabridge`, `HUABRIDGE_*` environment variables, and the Swift `HuaBridgeBTHelper`
+  and `HuaBridgeMacBT` helper modules).
 
 ## [0.1.0] - 2026-11-28
 

@@ -8,12 +8,12 @@ let package = Package(
     name: "HuaBridgeBTHelper",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "huabridge-bt-helper", targets: ["HuaweiBTHelper"]),
+        .executable(name: "huabridge-bt-helper", targets: ["HuaBridgeBTHelper"]),
     ],
     targets: [
         /// macOS IOBluetooth RFCOMM byte transport.
         .target(
-            name: "HuaweiWatchMacBT",
+            name: "HuaBridgeMacBT",
             linkerSettings: [
                 .linkedFramework("IOBluetooth"),
                 .linkedFramework("CoreBluetooth"),
@@ -21,20 +21,20 @@ let package = Package(
         ),
         /// NDJSON Bluetooth Classic helper process (`docs/helper-protocol.md`).
         .executableTarget(
-            name: "HuaweiBTHelper",
-            dependencies: ["HuaweiWatchMacBT"],
+            name: "HuaBridgeBTHelper",
+            dependencies: ["HuaBridgeMacBT"],
             linkerSettings: [
                 .linkedFramework("IOBluetooth"),
                 .linkedFramework("CoreBluetooth"),
             ]
         ),
         .testTarget(
-            name: "HuaweiBTHelperTests",
-            dependencies: ["HuaweiBTHelper"]
+            name: "HuaBridgeBTHelperTests",
+            dependencies: ["HuaBridgeBTHelper"]
         ),
         .testTarget(
-            name: "HuaweiWatchMacBTTests",
-            dependencies: ["HuaweiWatchMacBT"]
+            name: "HuaBridgeMacBTTests",
+            dependencies: ["HuaBridgeMacBT"]
         ),
     ]
 )

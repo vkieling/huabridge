@@ -1816,13 +1816,13 @@ dependencies = [
  "hkdf",
  "hmac",
  "huabridge-config",
+ "huabridge-test-fixtures",
  "pbkdf2",
  "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "subtle",
- "test-fixtures",
  "thiserror 2.0.21",
  "tracing",
  "zeroize",
@@ -1837,10 +1837,10 @@ dependencies = [
  "huabridge-devices",
  "huabridge-proto",
  "huabridge-sim",
+ "huabridge-test-fixtures",
  "huabridge-transport",
  "serde",
  "serde_json",
- "test-fixtures",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1857,13 +1857,13 @@ dependencies = [
  "hex",
  "hmac",
  "huabridge-proto",
+ "huabridge-test-fixtures",
  "huabridge-transport",
  "rand",
  "rand_chacha",
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "test-fixtures",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1879,14 +1879,23 @@ dependencies = [
  "huabridge-config",
  "huabridge-proto",
  "huabridge-session",
+ "huabridge-test-fixtures",
  "rusqlite",
  "rusqlite_migration",
  "serde",
  "serde_json",
  "tempfile",
- "test-fixtures",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "huabridge-test-fixtures"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1895,10 +1904,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "huabridge-config",
+ "huabridge-test-fixtures",
  "serde",
  "serde_json",
  "tempfile",
- "test-fixtures",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4428,15 +4437,6 @@ name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
-
-[[package]]
-name = "test-fixtures"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "thiserror"

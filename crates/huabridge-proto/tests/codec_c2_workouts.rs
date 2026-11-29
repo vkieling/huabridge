@@ -61,7 +61,7 @@ fn object_keys(value: &Value) -> Vec<String> {
 
 #[test]
 fn workout_fixtures_match_the_swift_reference() {
-    let suite = test_fixtures::load("data", "workouts");
+    let suite = huabridge_test_fixtures::load("data", "workouts");
     assert!(!suite.cases.is_empty());
     suite.assert_all(|case| {
         if let Some(hex) = case

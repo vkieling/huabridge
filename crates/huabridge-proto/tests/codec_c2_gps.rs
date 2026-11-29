@@ -41,7 +41,7 @@ fn json_matches(actual: &Value, expected: &Value) -> bool {
 
 #[test]
 fn gps_fixtures_match_the_swift_reference() {
-    let suite = test_fixtures::load("files", "gps");
+    let suite = huabridge_test_fixtures::load("files", "gps");
     assert!(!suite.cases.is_empty());
     suite.assert_all(|case| {
         let track = parse(&case.hex_in("fileHex"));

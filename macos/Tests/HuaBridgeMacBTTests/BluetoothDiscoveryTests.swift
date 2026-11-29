@@ -1,6 +1,6 @@
 import IOBluetooth
 import XCTest
-@testable import HuaweiWatchMacBT
+@testable import HuaBridgeMacBT
 
 // The Bluetooth-helper-side tests. They used to live in `HuaweiFitCLITests/BluetoothDiscoveryTests.swift`;
 // the SDP lifecycle and delegate cases moved here when the Swift CLI was retired. The cases that

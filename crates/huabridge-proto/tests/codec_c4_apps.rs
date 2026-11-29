@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use huabridge_proto::Message;
 use huabridge_proto::codec::apps::{self, AppsError};
+use huabridge_test_fixtures::{Case, Suite};
 use proptest::prelude::*;
 use serde_json::Value;
-use test_fixtures::{Case, Suite};
 
 /// `Suite::assert_all` reports one string per failing case.
 type Failure = String;

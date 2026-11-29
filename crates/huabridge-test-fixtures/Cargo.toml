@@ -1,5 +1,5 @@
 [package]
-name = "test-fixtures"
+name = "huabridge-test-fixtures"
 description = "Loader for the synthetic fixtures/*.json vectors"
 version.workspace = true
 edition.workspace = true

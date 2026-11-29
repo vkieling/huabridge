@@ -328,13 +328,13 @@ dispatches every message immediately (`service/btbr/BtBRQueue.java:74-130`), so 
 watch-initiated request even while idle. This host's path is equivalent:
 
 - macOS delivers every RFCOMM chunk to `rfcommChannelData`
-  (`macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`), which copies the borrowed buffer and
+  (`macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`), which copies the borrowed buffer and
   hands it straight to the helper. During `open` the same callback buffers at most 256 chunks /
   2 MiB; those bytes are released after the successful `open` result, and a failed open discards
   them. The socket is always drained.
 - `huabridge-bt-helper` has no pump or fixed read window. Its owner thread blocks in a wakeable run
   loop; the receive callback emits each chunk as a `data` NDJSON event immediately
-  (`macos/Sources/HuaweiBTHelper/HelperEngine.swift`). The 50 ms read loop and 20 ms idle poll are
+  (`macos/Sources/HuaBridgeBTHelper/HelperEngine.swift`). The 50 ms read loop and 20 ms idle poll are
   gone.
 - `huabridge-transport`'s `read_events` task decodes those events continuously and forwards them to an
   unbounded channel; `SwiftHelperTransport::read` only awaits that queue

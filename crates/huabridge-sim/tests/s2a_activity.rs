@@ -41,7 +41,7 @@ struct Record {
 
 #[test]
 fn activity_decoders_match_the_fixture_cases() {
-    let suite = test_fixtures::load("data", "activity");
+    let suite = huabridge_test_fixtures::load("data", "activity");
     suite.assert_all(|case| match case.name.as_str() {
         name if name.starts_with("step-sample-") => {
             let sample = decode_sample(&case.hex_in("dataHex"));
@@ -375,7 +375,7 @@ fn sample_from_truth(truth: &ActivitySampleTruth) -> Sample {
     }
 }
 
-fn canned(case: &test_fixtures::Case, key: &str) -> Vec<u8> {
+fn canned(case: &huabridge_test_fixtures::Case, key: &str) -> Vec<u8> {
     let value = case
         .json_in("responses")
         .get(key)

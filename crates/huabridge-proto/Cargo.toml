@@ -33,5 +33,5 @@ getrandom.workspace = true
 chrono.workspace = true
 
 [dev-dependencies]
-test-fixtures.workspace = true
+huabridge-test-fixtures.workspace = true
 proptest.workspace = true

@@ -21,13 +21,13 @@ crates/
   huabridge-session/       async orchestration: connect → auth → capabilities → readers
   huabridge-store/         SQLite store, Swift-compatible credential file, JSON export
   huabridge-sim/           virtual Fit 4: auth peers, area responders, dataset, engine
-  test-fixtures/           dev-only loader for fixtures/*.json
+  huabridge-test-fixtures/ dev-only loader for fixtures/*.json
 apps/
   cli/                     `huabridge-fit` (Rust), parity with the Swift CLI plus `--sim`
   desktop/src-tauri/       Tauri 2 commands and events over session + store
   desktop/ui/              React + TypeScript + Vite + Tailwind
-macos/                     macOS Bluetooth helper: HuaweiWatchMacBT (IOBluetooth transport) and
-                           HuaweiBTHelper (NDJSON process)
+macos/                     macOS Bluetooth helper: HuaBridgeMacBT (IOBluetooth transport) and
+                           HuaBridgeBTHelper (NDJSON process)
 fixtures/                  synthetic test vectors
 docs/                      protocol and data documentation
 scripts/check.sh           every offline gate in one command
@@ -46,7 +46,7 @@ huabridge-proto
 ├── huabridge-session ── huabridge-proto, huabridge-devices, huabridge-transport
 ├── huabridge-store   ── huabridge-proto, huabridge-session
 ├── huabridge-sim     ── huabridge-proto, huabridge-transport
-└── test-fixtures  (dev-dependency of every crate with fixture tests)
+└── huabridge-test-fixtures  (dev-dependency of every crate with fixture tests)
 
 apps/cli                ── every crate above
 apps/desktop/src-tauri  ── proto, devices, transport, session, store
@@ -82,7 +82,7 @@ Why the split:
   dependency set provides `zeroize`.
 - Every ported function has a doc comment naming its Swift and Java sources.
 - JSON for the CLI and UI keeps the Swift key names (camelCase) so outputs can be diffed.
-- `macos/` holds only the Bluetooth helper (`HuaweiWatchMacBT`, `HuaweiBTHelper`) and its tests.
+- `macos/` holds only the Bluetooth helper (`HuaBridgeMacBT`, `HuaBridgeBTHelper`) and its tests.
   It contains no Huawei protocol code. The Swift CLI was removed once Rust parity was verified
   against a real watch, in commit `e8412f6`; the sources stay recoverable with
   `git show e8412f6^:macos/...`.
@@ -436,7 +436,7 @@ end necessarily connects with when the name cannot be resolved.
 ## Supporting other models
 
 - **Transport.** The registry has both Classic (`HuaweiBR`/`HonorBR`) and LE families, but the
-  macOS helper (`macos/HuaweiWatchMacBT`) only opens RFCOMM through IOBluetooth. The LE rows
+  macOS helper (`macos/HuaBridgeMacBT`) only opens RFCOMM through IOBluetooth. The LE rows
   resolve by name and transport kind, yet there is no CoreBluetooth LE transport, so a live LE
   watch cannot connect until one is added.
 - **Simulator.** `huabridge-sim` models six watches. `SimModel::WatchFit4` (the default) keeps the

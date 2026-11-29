@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import HuaweiBTHelper
+@testable import HuaBridgeBTHelper
 
 final class CappedLineReaderTests: XCTestCase {
     /// The pipe must outlive the reader: `Pipe` closes its handles on deinit.

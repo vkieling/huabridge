@@ -1,12 +1,12 @@
 import CoreBluetooth
 import Foundation
-import HuaweiWatchMacBT
+import HuaBridgeMacBT
 import IOBluetooth
 
 /// IOBluetooth implementation of `BluetoothBackend`.
 ///
 /// Port of the transport and discovery calls in
-/// `macos/Sources/HuaweiWatchMacBT/BluetoothClient.swift`. Receive, write and close events come
+/// `macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`. Receive, write and close events come
 /// from the session's IOBluetooth callbacks; this backend owns no polling. No Huawei protocol
 /// knowledge lives here: it moves bytes and connection state only.
 ///

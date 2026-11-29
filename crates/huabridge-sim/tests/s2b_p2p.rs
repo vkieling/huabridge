@@ -186,7 +186,7 @@ fn data_frame(sequence: u16, class: u32, start_ms: u64) -> Message {
 }
 
 /// Expands the `expandedIds` fixture input.
-fn expanded_ids(case: &test_fixtures::Case) -> Vec<u16> {
+fn expanded_ids(case: &huabridge_test_fixtures::Case) -> Vec<u16> {
     case.json_in("expandedIds")
         .as_array()
         .expect("expandedIds is an array")
@@ -197,7 +197,7 @@ fn expanded_ids(case: &test_fixtures::Case) -> Vec<u16> {
 
 #[test]
 fn p2p_frame_decoder_matches_the_fixture() {
-    let suite = test_fixtures::load("data", "p2p");
+    let suite = huabridge_test_fixtures::load("data", "p2p");
     suite.assert_all(|case| match case.name.as_str() {
         "packet-parse" => {
             let packet = parse_p2p(&case.hex_in("payloadHex")).expect("frame parses");
@@ -235,7 +235,7 @@ fn p2p_frame_decoder_matches_the_fixture() {
 
 #[test]
 fn fixture_reader_cases_replay() {
-    let suite = test_fixtures::load("data", "p2p");
+    let suite = huabridge_test_fixtures::load("data", "p2p");
     suite.assert_all(|case| match case.name.as_str() {
         "read-temperature-and-hrv" => {
             let mut script = P2pScript::new(SecondPage::EmptyData);
@@ -268,7 +268,10 @@ fn fixture_reader_cases_replay() {
 }
 
 /// Compares a [`common::P2pRead`] with the fixture's `expected.output`.
-fn compare_reader_output(case: &test_fixtures::Case, read: &common::P2pRead) -> Result<(), String> {
+fn compare_reader_output(
+    case: &huabridge_test_fixtures::Case,
+    read: &common::P2pRead,
+) -> Result<(), String> {
     let expected = case.json_out("output");
     check(
         read.available == json_bool(expected, &["available"]),

@@ -22,8 +22,8 @@ use huabridge_sim::auth::hichain_classic::{
 };
 use huabridge_sim::auth::{SERVICE, WEAR_STATUS, WEAR_STATUS_PAYLOAD};
 use huabridge_sim::{AuthPeer, PeerState};
+use huabridge_test_fixtures::Case;
 use serde_json::Value;
-use test_fixtures::Case;
 
 /// One recorded direction of a transcript.
 struct Entry {
@@ -132,7 +132,7 @@ fn pin_of(case: &Case) -> Vec<u8> {
 
 #[test]
 fn first_bind_transcript_replays_byte_for_byte() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     suite.assert_all(|case| {
         let random = ScriptedRandom::new([vec![0x73; 32], vec![0x39; 12]]);
         let config = HiChainClassicConfig {
@@ -166,7 +166,7 @@ fn first_bind_transcript_replays_byte_for_byte() {
 
 #[test]
 fn resume_bind_transcript_replays_byte_for_byte() {
-    let suite = test_fixtures::load("auth", "hichain-classic-resume-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-resume-bind");
     suite.assert_all(|case| {
         let random = ScriptedRandom::new([vec![0x73; 32], vec![0x39; 12]]);
         let config = HiChainClassicConfig {
@@ -186,7 +186,7 @@ fn resume_bind_transcript_replays_byte_for_byte() {
 
 #[test]
 fn reconnect_transcript_replays_byte_for_byte() {
-    let suite = test_fixtures::load("auth", "hichain-classic-reconnect");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-reconnect");
     suite.assert_all(|case| {
         let stored: [u8; 32] = case.hex_in("storedCredentialHex").try_into().unwrap();
         let config = HiChainClassicConfig {
@@ -207,7 +207,7 @@ fn reconnect_transcript_replays_byte_for_byte() {
 
 #[test]
 fn bad_proof_transcript_replays_and_never_binds() {
-    let suite = test_fixtures::load("auth", "hichain-classic-bad-proof");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-bad-proof");
     suite.assert_all(|case| {
         let config = HiChainClassicConfig {
             pin: Some(Pin::new(pin_of(case))),
@@ -229,7 +229,7 @@ fn bad_proof_transcript_replays_and_never_binds() {
 /// A client proof made with the wrong PIN must fail at step 2.
 #[test]
 fn wrong_pin_is_rejected() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     let case = &suite.cases[0];
     let random = ScriptedRandom::new([vec![0x73; 32], vec![0x39; 12]]);
     let config = HiChainClassicConfig {
@@ -249,7 +249,7 @@ fn wrong_pin_is_rejected() {
 /// A tampered client token must fail at step 2.
 #[test]
 fn wrong_token_is_rejected() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     let case = &suite.cases[0];
     let random = ScriptedRandom::new([vec![0x73; 32], vec![0x39; 12]]);
     let config = HiChainClassicConfig {
@@ -294,7 +294,7 @@ fn wrong_token_is_rejected() {
 /// Out-of-order steps must surface as `SimError`, never silently succeed.
 #[test]
 fn out_of_order_steps_are_rejected() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     let case = &suite.cases[0];
     let entries = transcript(case);
     let random = ScriptedRandom::new([vec![0x73; 32], vec![0x39; 12]]);
@@ -336,7 +336,7 @@ fn out_of_order_steps_are_rejected() {
 /// isolated differences are asserted explicitly.
 #[test]
 fn fit4_zeroes_the_op2_result_id_and_pushes_wear_status() {
-    let suite = test_fixtures::load("auth", "hichain-classic-reconnect");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-reconnect");
     let case = &suite.cases[0];
     let entries = transcript(case);
     let client_messages: Vec<&Message> = entries
@@ -423,7 +423,7 @@ fn security_negotiation_reports_bind_state() {
 /// needs no PIN. This is the `resumeBind` scenario from `docs/fit4-connection-flow.md`.
 #[test]
 fn pending_only_peer_resumes_with_the_stored_token() {
-    let suite = test_fixtures::load("auth", "hichain-classic-resume-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-resume-bind");
     let case = &suite.cases[0];
     let entries = transcript(case);
     // The second half of the resume transcript is the op-2 exchange.
@@ -459,7 +459,7 @@ fn pending_only_peer_resumes_with_the_stored_token() {
 /// Op 2 cannot start on a watch that never ran op 1 and has no stored token.
 #[test]
 fn op2_without_a_token_is_out_of_order() {
-    let suite = test_fixtures::load("auth", "hichain-classic-first-bind");
+    let suite = huabridge_test_fixtures::load("auth", "hichain-classic-first-bind");
     let case = &suite.cases[0];
     let entries = transcript(case);
     let op2 = entries
