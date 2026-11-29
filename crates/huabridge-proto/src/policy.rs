@@ -2,7 +2,7 @@
 //!
 //! The tables are allow-lists built from the real-watch flow in
 //! `docs/fit4-connection-flow.md`, the per-area byte layouts in `docs/data/*.md`, the Swift
-//! mocks' forbidden-command lists (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`)
+//! mocks' forbidden-command lists
 //! and the documented request shapes. Anything not listed is refused, so time, settings,
 //! sync, reset, account switch, OTA, uploads and live measurements can never be sent by
 //! accident. Every row cites its source.
@@ -32,7 +32,7 @@ pub enum Direction {
 }
 
 /// Data area a `Fetch` intent reads. Mirrors `HuaweiDataArea` in
-/// `macos/Sources/HuaweiWatchData/HuaweiWatchData.swift`.
+/// The data areas the front ends can fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Area {
     /// `01/02`, `01/03`, `01/37` capability discovery.
@@ -171,12 +171,7 @@ const AUTH_RECONNECT: &[PolicyRow] = &[
     row(0x01, 0x16, HOST, "docs/fit4-connection-flow.md step 2"),
     row(0x01, 0x33, HOST, "docs/fit4-connection-flow.md step 3"),
     row(0x01, 0x28, HOST, "docs/fit4-connection-flow.md step 6"),
-    row(
-        0x01,
-        0x13,
-        HOST,
-        "macos/HuaweiWatchCore/HuaweiAuthentication.swift legacy auth",
-    ),
+    row(0x01, 0x13, HOST, "docs/fit4-connection-flow.md legacy auth"),
     row(
         0x01,
         0x01,
@@ -205,7 +200,7 @@ const AUTH_RECONNECT: &[PolicyRow] = &[
         0x01,
         0x13,
         WATCH,
-        "macos/HuaweiWatchCore/HuaweiAuthentication.swift legacy reply",
+        "docs/fit4-connection-flow.md legacy reply",
     ),
 ];
 

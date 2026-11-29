@@ -2,10 +2,9 @@
 //!
 //! Two kinds of helper live here:
 //!
-//! - the drivers that speak the *client* side of `2C`/`0A` and the P2P dictionary, ported from
-//!   `HuaweiFileDownloader.swift`, `HuaweiFileReader.swift` and `HuaweiP2PReader.swift` so the
-//!   responder tests can drive the simulator exactly like the CLI does (and so the fixture
-//!   scripts can be replayed against the same drivers);
+//! - the drivers that speak the *client* side of `2C`/`0A` and the P2P dictionary, written from
+//!   the documented layouts so the responder tests can drive the simulator exactly like the CLI
+//!   does (and so the fixture scripts can be replayed against the same drivers);
 //! - small TLV/JSON helpers.
 //!
 //! None of these decoders is imported by the simulator itself; they are written from

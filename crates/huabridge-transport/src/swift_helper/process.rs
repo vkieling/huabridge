@@ -958,8 +958,7 @@ pub struct SwiftHelperDiscovery {
 }
 
 impl SwiftHelperDiscovery {
-    /// Radio-free diagnostics for `address`: exactly the fields `BluetoothClient.diagnose`
-    /// reports (`macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`).
+    /// Radio-free diagnostics for `address`: exactly the fields the helper's `diagnose` reports.
     ///
     /// The helper only reads state macOS already holds, so this never opens RFCOMM or scans.
     pub async fn diagnose(

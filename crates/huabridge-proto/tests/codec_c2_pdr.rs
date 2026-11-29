@@ -1,7 +1,7 @@
 //! Fixture and property tests for the PDR track parser.
 //!
 //! The vectors come from `fixtures/files/pdr.json`, exported from the frozen Swift reference
-//! (`macos/Tests/HuaweiFitCLITests/FixtureExport/FileFixtures.swift`).
+//!.
 
 use huabridge_proto::parsers::pdr::parse;
 use proptest::prelude::*;

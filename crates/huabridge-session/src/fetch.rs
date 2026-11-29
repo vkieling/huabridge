@@ -102,8 +102,8 @@ const MAX_CONNECTIONS_PER_AREA: usize = 40;
 /// Pause between two area connections.
 ///
 /// The real watch needs a moment to accept a new link and refuses commands after a long session
-/// (`0x000186A4`). 1.5 s is what the Swift CLI waited between areas against the real Fit 4
-/// (`CommandLine.swift`); keep it until a live trace shows a shorter pause is safe. Tests pass
+/// (`0x000186A4`). 1.5 s is what the live Fit 4 runs waited between areas; keep it until a trace
+/// shows a shorter pause is safe. Tests pass
 /// [`Duration::ZERO`].
 pub const DEFAULT_PAUSE_BETWEEN_AREAS: Duration = Duration::from_millis(1500);
 

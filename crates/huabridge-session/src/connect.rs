@@ -130,7 +130,7 @@ impl SessionIntent {
     }
 }
 
-/// A successful stage, named like `HuaweiPairingStage` (`HuaweiPairingCoordinator.swift`).
+/// A successful stage, named after the pairing stage it completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConnectStage {
     /// `01/01` link parameters.

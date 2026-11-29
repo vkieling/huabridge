@@ -222,7 +222,7 @@ impl StepSample {
 /// Calories in kcal derived from the wire's millicalories.
 ///
 /// `HuaweiActivityReader.decodeStepSample` stores `Double(value) / 1_000`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), matching `docs/data/activity.md`
+///, matching `docs/data/activity.md`
 /// and the Fit 4 observation that a brisk-walking minute carries a four-digit millicalorie value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kcal(f64);

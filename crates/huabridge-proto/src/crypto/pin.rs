@@ -17,9 +17,8 @@ const PIN_IV_TAG: u8 = 0x02;
 
 /// The PIN exchange failed.
 ///
-/// The `MalformedPacket` message renders exactly like
-/// `HuaweiAuthenticationExchangeError.malformedPacket` in `HuaweiAuthenticationExchanges.swift`, so
-/// the auth layer can forward it unchanged and the crypto pin fixture matches verbatim.
+/// The `MalformedPacket` wording is the one the auth layer forwards, so the crypto pin fixture
+/// matches verbatim.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PinError {
     /// The payload was not the expected one-ciphertext/one-IV TLV, or decryption failed.

@@ -1,7 +1,7 @@
 //! Fixture and property tests for the ECG file parser.
 //!
 //! The vectors come from `fixtures/files/ecg.json`, exported from the frozen Swift reference
-//! (`macos/Tests/HuaweiFitCLITests/FixtureExport/FileFixtures.swift`). The `includeSamples` input
+//!. The `includeSamples` input
 //! is the CLI's `--ecg-samples` switch.
 
 use huabridge_proto::parsers::ecg::{parse, parse_with_limit};

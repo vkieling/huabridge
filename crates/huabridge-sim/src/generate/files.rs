@@ -1,9 +1,7 @@
 //! Raw file generator for the simulator's file transfers.
 //!
 //! Byte layouts come from `docs/data/files.md` (stress, ECG, GPS, PDR) and `docs/data/sleep.md`
-//! (TruSleep container); parser behaviour from `HuaweiFileParsers`
-//! (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); values from the [`SimDataset`]
-//! ground truth.
+//! (TruSleep container); values come from the [`SimDataset`] ground truth.
 //!
 //! Every generator is deterministic: the same dataset produces byte-identical files. The Fit 4
 //! quirks are part of the content:

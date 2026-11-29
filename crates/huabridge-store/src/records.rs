@@ -4,8 +4,8 @@
 //! the same window twice updates rows instead of duplicating them. The output types use the
 //! Swift CLI's camelCase keys so the desktop app, the CLI and exported files can be compared.
 //!
-//! There is no Swift counterpart for the SQLite schema: the Swift CLI wrote one JSON file per
-//! area (`SampleStore.swift`). The field meanings come from `docs/data/` and the C1–C4 codecs.
+//! The schema has no counterpart in the retired CLI, which wrote one JSON file per area. The field
+//! meanings come from `docs/data/` and the C1–C4 codecs.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -77,8 +77,8 @@ pub enum RecordError {
 
 /// One watch in the local database.
 ///
-/// Assembled from `device-info` (`HuaweiWatchData/HuaweiDeviceReader.swift`) and the capability
-/// document; `docs/data/device.md` names the fields.
+/// Assembled from the `device-info` read and the capability document; `docs/data/device.md` names
+/// the fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceRecord {

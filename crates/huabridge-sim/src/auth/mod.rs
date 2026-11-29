@@ -1,9 +1,6 @@
 //! Simulator authentication peers.
 //!
-//! Watch-side ports of the synthetic peers in the frozen Swift reference:
-//! `MockClassicHiChainPeer` (`macos/Tests/HuaweiFitCLITests/HiChainClassicTests.swift`),
-//! `MockHuaweiHiChainLitePeer` (`macos/Tests/HuaweiFitCLITests/AuthenticationCoordinatorTests.swift`)
-//! and `MockHuaweiWatch` (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`).
+//! Watch-side implementations of the synthetic peers: classic HiChain, HiChain Lite and legacy.
 //!
 //! The peers are deliberately independent of the client state machines in
 //! `huabridge_proto::auth`: this crate only uses `huabridge_proto::{tlv, message, frame, crc, crypto}`,

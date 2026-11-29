@@ -27,8 +27,7 @@ use common::{
     json_bool, json_path, json_text, json_u64, request, text, tlv,
 };
 
-/// Canned watch the file-transfer fixture was generated from (`DownloadScript` in
-/// `macos/Tests/HuaweiFitCLITests/FixtureExport/DataFixtures.swift`).
+/// Canned watch the file-transfer fixture was generated from.
 struct DownloadScript {
     init: Vec<u8>,
     info: Vec<u8>,

@@ -292,8 +292,8 @@ pub struct FilesRead {
     pub sleep: SubRead<LegacyOrDictionarySleep>,
     /// `sleepLegacy`: the legacy file read when the dictionary was empty.
     ///
-    /// The Swift reader adds this next to the dictionary's "empty file" error instead of replacing
-    /// it (`HuaweiFileReader.swift`), so recent nights are still reachable.
+    /// It sits next to the dictionary's "empty file" error instead of replacing it, so recent
+    /// nights are still reachable.
     #[serde(rename = "sleepLegacy", skip_serializing_if = "Option::is_none")]
     pub sleep_legacy: Option<SubRead<LegacySleep>>,
     /// Stress (`rrisqi_data.bin`, new or old sync).

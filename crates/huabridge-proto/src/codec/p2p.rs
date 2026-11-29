@@ -512,7 +512,7 @@ pub struct ValueOutput {
 
 /// JSON-shaped result of a P2P read.
 ///
-/// Keys match `HuaweiP2PReader.read`'s dictionary (`HuaweiP2PReader.swift`).
+/// Keys match the documented dictionary JSON.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct P2pOutput {

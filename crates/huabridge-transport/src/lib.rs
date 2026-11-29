@@ -142,8 +142,7 @@ pub enum DeviceKind {
 
 /// A device seen through discovery.
 ///
-/// Mirrors the fields the Swift CLI prints for `devices`/`scan`
-/// (`macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`).
+/// The fields `devices`/`scan` print.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRef {
     /// Colons-separated address, normalised to upper case by the transport.

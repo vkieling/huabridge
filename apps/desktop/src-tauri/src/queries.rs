@@ -7,10 +7,8 @@
 //! Sources for the arithmetic:
 //!
 //! - `apps/desktop/ui/src/data/derive.ts` for the daily/hourly shape the screens expect;
-//! - `macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift` and `HuaweiWorkoutReader.swift`
-//!   for the units and the "dictionary wins over basic sleep" rule;
-//! - `docs/data/sleep.md` and `docs/data/workouts.md` for the stage codes, the VO₂max formula and
-//!   the workout kinds.
+//! - `docs/data/sleep.md` and `docs/data/workouts.md` for the units, the "dictionary wins over
+//!   basic sleep" rule, the stage codes, the VO₂max formula and the workout kinds.
 
 use std::collections::BTreeMap;
 

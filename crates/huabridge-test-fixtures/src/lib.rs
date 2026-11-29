@@ -1,7 +1,7 @@
 //! Loader for the synthetic vectors in `fixtures/*.json`.
 //!
 //! The exporter lives in the frozen Swift reference
-//! (`macos/Tests/HuaweiFitCLITests/FixtureExport/`) and writes `fixtures/<group>/<suite>.json`.
+//! and writes `fixtures/<group>/<suite>.json`.
 //! Every Rust crate loads the same committed files, so a port is checked against the behaviour of
 //! the Swift implementation that was verified on the real Watch Fit 4.
 //!

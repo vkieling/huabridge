@@ -1,7 +1,7 @@
 //! Fixture and property tests for the workout codec.
 //!
 //! The vectors come from `fixtures/data/workouts.json`, exported from the frozen Swift reference
-//! (`macos/Tests/HuaweiFitCLITests/FixtureExport/DataFixtures.swift`).
+//!.
 
 use huabridge_proto::codec::workout::{
     CountReply, NumberListReply, SectionsReply, WINDOW_TOO_WIDE, count_request, decode_samples,

@@ -1,8 +1,7 @@
 //! Fixture tests for `fixtures/crypto/digest.json` and `fixtures/crypto/pbkdf2-hmac.json`.
 //!
-//! The digest secrets come from `HuaweiTransactionCrypto.digestSecret`; the challenge vectors are
-//! the cryptographic half of `HuaweiLegacyAuthentication.makeExchange` as exported by
-//! `FixtureExport/CryptoFixtures.swift` (the auth-flow assembly lives in `auth`).
+//! The digest secrets are the documented interoperability constants; the challenge vectors cover
+//! the cryptographic half of the legacy exchange (the auth-flow assembly lives in `auth`).
 
 use huabridge_proto::crypto::digest::{
     self, DigestError, DigestMaterial, derive_bond_encryption_key,

@@ -2,7 +2,7 @@
 //!
 //! The legacy path is used by support type `0x00`. The watch proves the client challenge with a
 //! double HMAC over the digest secret, then accepts the bond request encrypted with the
-//! address-derived bond key (`HuaweiAuthenticationExchanges.bondRequestPayload`, auth mode `0`).
+//! address-derived bond key (auth mode `0`).
 
 use huabridge_proto::Message;
 use huabridge_proto::crypto::digest;
@@ -157,7 +157,7 @@ impl LegacyPeer {
     ///
     /// Spec: `HuaweiAuthenticationExchanges.bondRequestPayload`, which encrypts mode-0
     /// credentials with `HuaweiTransactionCrypto.deriveBondEncryptionKey`
-    /// (`macos/Sources/HuaweiWatchCore/`).
+    ///.
     fn handle_bond(&mut self, request: &Message) -> Result<Vec<Message>, SimError> {
         if !self.bond_parameters_received || self.state == PeerState::Rejected {
             return Err(SimError::CommandOutOfOrder);

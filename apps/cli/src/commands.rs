@@ -1,4 +1,4 @@
-//! Command bodies: the port of `CLI.run` (`macos/Sources/HuaweiFitCLI/CommandLine.swift`).
+//! Command bodies.
 //!
 //! Every command keeps the Swift output: the same JSON key names (camelCase), the same human
 //! summary lines, and the same safety prompts. `fetch` and `pair` open sessions through

@@ -1,7 +1,7 @@
 //! The P2P dictionary responder against `fixtures/data/p2p.json`.
 //!
-//! The fixture's scripted peer (`P2PScript` in `DataFixtures.swift`) is replayed through the
-//! test-only port of `HuaweiP2PReader.read` in `s2b_common`, which proves the reader semantics
+//! The fixture's scripted peer is replayed through the test-only P2P reader in `s2b_common`,
+//! which proves the reader semantics
 //! used to judge the simulator. The simulator itself must reproduce the observed Fit 4: ping
 //! `0xCA`, then `cmd 3` code `0xCF` with no data for every class, and no skin temperature because
 //! bit 29 is not advertised.

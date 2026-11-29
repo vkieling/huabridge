@@ -5,9 +5,7 @@
 //! and the simulator both speak the same `Transport`/`Discovery` traits, so every command body is
 //! written once.
 //!
-//! The live paths are the Rust port of `WatchConnection.open` / `BluetoothClient`
-//! (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`,
-//! `macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`) behind `huabridge_transport`'s helper
+//! The live paths open the watch through `huabridge_transport`'s helper
 //! client. The `--sim` paths use `huabridge_sim` (`docs/sim.md`).
 
 use std::future::Future;

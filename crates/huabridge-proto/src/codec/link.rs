@@ -1,6 +1,6 @@
 //! Link parameters, device status and capability discovery codecs.
 //!
-//! The `01/01` exchange was ported first from `HuaweiProtocol.swift` because every path needs it
+//! The `01/01` exchange came first because every path needs it
 //! and `ProtocolTests` covers it; the rest of the link codecs live in this file too.
 
 use serde::Serialize;

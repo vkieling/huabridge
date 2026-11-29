@@ -1,7 +1,7 @@
 //! Mock transport and discovery driven by scripted exchanges.
 //!
 //! Discovery is scripted the same way so `BluetoothDiscoveryTests` has an offline peer
-//! (`macos/Tests/HuaweiFitCLITests/BluetoothDiscoveryTests.swift`).
+//!.
 //!
 //! Mismatch errors report byte counts only, never payload bytes.
 
