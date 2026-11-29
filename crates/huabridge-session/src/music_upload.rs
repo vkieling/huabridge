@@ -217,8 +217,10 @@ struct UploadTiming {
     last_chunk_done: Option<Instant>,
     /// Last-frame-to-`28/07` tail, only when the completion arrived.
     final_wait: Option<Duration>,
-    /// Effective post-completion metadata wait this connection used.
-    metadata_wait: Option<Duration>,
+    /// Effective post-completion metadata wait budget this connection armed.
+    metadata_wait_budget: Option<Duration>,
+    /// Time actually spent waiting for the post-completion `25/09`.
+    metadata_waited: Option<Duration>,
     /// True when the watch asked for its metadata before the `28/07`.
     metadata_before_completion: bool,
     /// `28/07` receipt to the `25/09` request, when it came after the completion.
@@ -249,7 +251,8 @@ impl UploadTiming {
             gap_count: 0,
             last_chunk_done: None,
             final_wait: None,
-            metadata_wait: None,
+            metadata_wait_budget: None,
+            metadata_waited: None,
             metadata_before_completion: false,
             metadata_after_completion: None,
             logged: false,
@@ -340,10 +343,17 @@ impl UploadTiming {
         }
     }
 
-    /// Records the effective post-completion wait, including zero when it is skipped.
-    fn metadata_wait(&mut self, wait: Duration) {
+    /// Records the effective post-completion wait budget, including zero when it is skipped.
+    fn metadata_wait_budget(&mut self, wait: Duration) {
         if self.enabled {
-            self.metadata_wait = Some(wait);
+            self.metadata_wait_budget = Some(wait);
+        }
+    }
+
+    /// Records how long the post-completion wait actually took: zero when it was skipped.
+    fn metadata_waited(&mut self, waited: Duration) {
+        if self.enabled {
+            self.metadata_waited = Some(waited);
         }
     }
 
@@ -430,16 +440,20 @@ impl UploadTiming {
         } else {
             "absent".to_owned()
         };
-        let metadata_wait = self.metadata_wait.map_or_else(
+        let metadata_wait_budget = self.metadata_wait_budget.map_or_else(
             || "absent".to_owned(),
             |wait| format!("{:.1}", wait.as_secs_f64() * 1_000.0),
+        );
+        let metadata_waited = self.metadata_waited.map_or_else(
+            || "absent".to_owned(),
+            |waited| format!("{:.1}", waited.as_secs_f64() * 1_000.0),
         );
         format!(
             "upload timing conn={} outcome={} data_ms={:.1} rounds={} frames={} bytes={} \
              rate_kib_s={:.1} chunk_send_total_ms={:.1} chunk_send_max_ms={:.1} \
              gap_total_ms={:.1} gap_max_ms={:.1} gaps={} final_wait_ms={} \
              local_residual_ms={:.1} unit_size={} req_bytes_min={} req_bytes_max={} \
-             writes={} metadata_ms={} metadata_wait_ms={}",
+             writes={} metadata_ms={} metadata_wait_budget_ms={} metadata_waited_ms={}",
             self.connection,
             self.outcome.unwrap_or("stopped"),
             seconds * 1_000.0,
@@ -459,7 +473,8 @@ impl UploadTiming {
             request_max,
             self.writes,
             metadata_field,
-            metadata_wait,
+            metadata_wait_budget,
+            metadata_waited,
         )
     }
 }
@@ -1699,8 +1714,10 @@ async fn attempt_connection(
                 }
                 // A `25/09` already answered during the transfer leaves nothing to wait for; the
                 // connection can close as soon as the completion is acknowledged.
-                let wait = metadata_wait_after_completion(song_index.is_some(), metadata_wait);
-                timing.metadata_wait(wait);
+                let wait_budget =
+                    metadata_wait_after_completion(song_index.is_some(), metadata_wait);
+                timing.metadata_wait_budget(wait_budget);
+                let mut waited = Duration::ZERO;
                 if song_index.is_some() {
                     tracing::debug!(
                         connection = run.connection,
@@ -1708,8 +1725,9 @@ async fn attempt_connection(
                     );
                 } else {
                     state.step = UploadStep::Metadata;
-                    let wait = wait.min(deadline.saturating_duration_since(Instant::now()));
+                    let wait = wait_budget.min(deadline.saturating_duration_since(Instant::now()));
                     if !wait.is_zero() {
+                        let wait_started = Instant::now();
                         let seen_at = await_metadata(
                             session,
                             run,
@@ -1722,6 +1740,7 @@ async fn attempt_connection(
                             progress,
                         )
                         .await;
+                        waited = wait_started.elapsed();
                         if let Some(at) = seen_at {
                             timing.metadata_request(at);
                         }
@@ -1733,6 +1752,7 @@ async fn attempt_connection(
                         );
                     }
                 }
+                timing.metadata_waited(waited);
                 // Log after the metadata exchange so the new field is populated; the Drop
                 // fallback still covers every failure path once.
                 timing.log();
@@ -2502,7 +2522,9 @@ mod tests {
         assert!(summary.contains("req_bytes_max=7480"), "{summary}");
         assert!(summary.contains("writes=17"), "{summary}");
         assert!(
-            summary.contains("metadata_ms=absent metadata_wait_ms=absent"),
+            summary.contains(
+                "metadata_ms=absent metadata_wait_budget_ms=absent metadata_waited_ms=absent"
+            ),
             "{summary}"
         );
         // Privacy: the summary has only durations, counts and sizes.
@@ -2510,8 +2532,8 @@ mod tests {
         assert!(!summary.contains("AA:BB"));
     }
 
-    /// The new field distinguishes a `25/09` after the completion from one answered during the
-    /// transfer, and records the wait that was actually armed.
+    /// The new fields distinguish a `25/09` after the completion from one answered during the
+    /// transfer, and record the wait budget that was armed and the wait actually taken.
     #[test]
     fn the_upload_timing_summary_reports_the_metadata_latency_and_the_wait() {
         let base = Instant::now();
@@ -2521,29 +2543,42 @@ mod tests {
         after.observe_request(Some(base), 7_480, Some(935));
         after.record_batch(ms(10), base + ms(10), 8, 7_480);
         after.complete(base + ms(20));
-        after.metadata_wait(ms(3_000));
+        after.metadata_wait_budget(ms(3_000));
+        after.metadata_waited(ms(120));
         after.metadata_request(base + ms(140));
         let summary = after.summary();
         assert!(summary.contains("frames=8"), "{summary}");
         assert!(summary.contains("writes=1"), "{summary}");
         assert!(summary.contains("metadata_ms=120.0"), "{summary}");
-        assert!(summary.contains("metadata_wait_ms=3000.0"), "{summary}");
+        assert!(
+            summary.contains("metadata_wait_budget_ms=3000.0"),
+            "{summary}"
+        );
+        assert!(summary.contains("metadata_waited_ms=120.0"), "{summary}");
 
         let mut before = UploadTiming::new(1, true);
         before.observe_request(Some(base), 7_480, Some(935));
         before.complete(base + ms(20));
         before.metadata_before_completion();
-        before.metadata_wait(Duration::ZERO);
+        before.metadata_wait_budget(Duration::ZERO);
+        before.metadata_waited(Duration::ZERO);
         let summary = before.summary();
         assert!(summary.contains("metadata_ms=before"), "{summary}");
-        assert!(summary.contains("metadata_wait_ms=0.0"), "{summary}");
+        assert!(
+            summary.contains("metadata_wait_budget_ms=0.0 metadata_waited_ms=0.0"),
+            "{summary}"
+        );
 
         let mut absent = UploadTiming::new(1, true);
         absent.complete(base);
-        absent.metadata_wait(ms(3_000));
+        absent.metadata_wait_budget(ms(3_000));
+        absent.metadata_waited(ms(3_000));
         let summary = absent.summary();
         assert!(summary.contains("metadata_ms=absent"), "{summary}");
-        assert!(summary.contains("metadata_wait_ms=3000.0"), "{summary}");
+        assert!(
+            summary.contains("metadata_wait_budget_ms=3000.0 metadata_waited_ms=3000.0"),
+            "{summary}"
+        );
     }
 
     #[test]

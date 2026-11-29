@@ -169,6 +169,14 @@ In-process tests can also inject unsolicited `37/01` pushes into a music upload 
 between chunks, before `25/09`, while the host waits) or `with_upload_push_flood` (more than the
 skip limit). Both are off by default, so exported fixtures are unchanged.
 
+`SimConfig::with_injected_pushes` injects arbitrary unsolicited watch messages into a named request's
+reply batch. Each `InjectedPush` names the request (`25/04`/`25/05` for the music reads) and the
+pushed `service`/`command` (`34/01`, DataSync `37/02`, …), one copy by default; the pushes travel
+sealed with the reply and the host must skip them without answering. `SimWatch::injected_pushes_sent()`
+reports how many reached the wire. The CLI exposes the same fault for the pre-upload reads with the
+repeatable, simulator-only `--sim-push SERVICE/COMMAND` flag (hex, for example
+`--sim-push 34/01 --sim-push 37/02`). Both are off by default.
+
 `SimConfig::with_upload_round(UploadRound::FIT_4)` makes the virtual watch ask for the live Fit 4's
 shape: 935-byte `28/06` sub-packets and 7,480-byte `28/05` rounds (eight sub-packets). It replies
 with the next `28/05` only once the whole requested range is stored, which is what makes a round

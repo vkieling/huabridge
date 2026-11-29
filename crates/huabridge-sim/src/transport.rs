@@ -119,6 +119,12 @@ impl SimWatchHandle {
         self.lock().auth_pushes_sent()
     }
 
+    /// Arbitrary unsolicited pushes this connection sent with request replies.
+    #[must_use]
+    pub fn injected_pushes_sent(&self) -> u32 {
+        self.lock().injected_pushes_sent()
+    }
+
     /// Commands the policy refused; expected to stay empty.
     #[must_use]
     pub fn violations(&self) -> Vec<Violation> {
