@@ -2394,13 +2394,7 @@ export type WatchfaceManageResult = {
 	elapsedMs: number,
 };
 
-/**
- *  The two `27/03` operations the Watchfaces screen may send.
- *
- *  Port of `Watchface.WatchfaceOperation.operationActive`/`operationDelete`
- *  (`devices/huawei/packets/Watchface.java`); the user-confirmed `WatchfaceManage` policy intent
- *  is the only path that reaches it.
- */
+/**  The two `27/03` operations the Watchfaces screen may send. */
 export type WatchfaceOperation =
 /**  Make the face the watch shows. */
 "activate" |

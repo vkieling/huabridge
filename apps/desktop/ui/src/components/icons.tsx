@@ -256,7 +256,7 @@ export function IconArrowRight(props: IconProps) {
   );
 }
 
-/** The product mark: the Fit 4's tall rounded display inside its case, drawn as two strokes. */
+/** The product mark: a tall rounded display inside its case, drawn as two strokes. */
 export function BrandMark() {
   return (
     <svg width="30" height="30" viewBox="0 0 30 30" fill="none" aria-hidden focusable="false">
