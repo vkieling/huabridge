@@ -3109,6 +3109,11 @@ export const mockSource: DataSource = {
   async updateAlarm(request: AlarmUpdateRequest): Promise<AlarmManageResult> {
     await latency();
     failIfAsked("The alarm change");
+    if (!demoEnabled) {
+      throw new MockDataError(
+        "Live alarm editing is disabled until the Watch Fit 4 write path has been verified on real hardware. Nothing was changed. Demo mode still edits the simulator.",
+      );
+    }
     const model = demoConnection().model;
     if (model?.id !== "watch-fit-4" || (model.support ?? (model.verified ? "verified" : "unverified")) !== "verified") {
       throw new MockDataError(

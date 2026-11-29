@@ -38,9 +38,9 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
 - **Event alarms.** `08/03` reports the configured list (empty on the observed Fit 4) and `08/01`
   replaces the whole list, keeping each item's fields exactly as received. `SimConfig::with_event_alarms`
   seeds siblings and unknown tags; `with_alarm_write` models success, an applied write with no reply,
-  a success reply that keeps the old list, and a refusal. `with_alarm_write_advertised(false)` proves
-  the client's `08/01` capability gate fails closed. These are opt-in and never change the exported
-  fixtures.
+  a success reply that keeps the old list, a readback that drops or changes a sibling, a reordered
+  list, and a refusal. `with_alarm_write_advertised(false)` proves the client's `08/01` capability
+  gate fails closed. These are opt-in and never change the exported fixtures.
 - **Pushes.** `01/3D` WearStatus in the op-2 result batch; `37/04` DataSync and `0f/04` Weather in
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with

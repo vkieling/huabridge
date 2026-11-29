@@ -55,30 +55,46 @@ live yet, so the write is capability-gated and marked unverified below.
 - **Gate.** Service `0x08`, the `08/03` read and the `08/01` write must each be advertised. Command
   `0x01` must come from the raw command set: `supports_command(0x08, 0x01)` alone means "service
   0x08 exists", not "the write is advertised". Only `DeviceProfile::watch_fit_4()` with
-  `Support::Verified` may write in this first version; experimental Fit rows and unknown models are
-  refused before a read.
-- **Target.** Exactly one existing index from a fresh `08/03` read. The caller passes the state it
-  displayed; a different fresh state is a stale conflict and **nothing is sent**. A missing index is
-  refused. The build never creates or deletes an alarm and never renames one.
-- **Preservation.** Every other `82` item is copied from the fresh read and re-encoded with its
-  original ordered fields, including tags this build does not understand. Only the target's `04`,
-  `05` and `06` values change; a missing tag is inserted, a duplicated edited tag is refused. The
-  full list therefore preserves siblings byte for byte.
-- **Confirmation and readback.** The UI must confirm the change. After one `08/01`, the session
-  re-reads `08/03` on the same connection. Only a target whose readback matches the requested
-  enabled flag, time and repeat mask is reported as applied; the fresh list is the cache document.
-- **Unconfirmed.** A timeout, a failed readback or a differing readback is reported as sent but
-  unconfirmed, with instructions to re-read. There is no automatic retry. A non-success `0x7f` is a
-  refusal and also stops without a retry.
+  `Support::Verified` may build the write; experimental Fit rows and unknown models are refused
+  before a read.
+- **Live availability.** The desktop backend refuses **every live edit** while
+  `huabridge_session::areas::alarms::LIVE_ALARM_EDIT_VERIFIED` is `false` (it is deliberately false).
+  The simulator/demo path remains available and the protocol code stays ready for the one deliberate
+  hardware-verification run. There is no environment variable or settings switch that bypasses this;
+  enabling live editing is a code change after the verification below.
+- **Target identity.** Exactly one existing index from a fresh `08/03` read. The caller passes the
+  state it displayed, plus the non-empty name it observed when the watch reported one. A different
+  fresh time, enabled flag, repeat mask or name is a stale conflict and **nothing is sent**. A
+  missing index is refused. The build never creates or deletes an alarm and never renames one.
+  Limit: when the watch reports no name, a replaced slot with the same index and schedule cannot be
+  distinguished from the original; the UI and docs must say that rather than claim identity.
+- **Preservation and duplicate indices.** Every item is addressed by index; the build refuses a list
+  with a missing index, a duplicate index, or duplicate `03`–`07` fields inside one item before it
+  sends anything. Every other `82` item is copied from the fresh read and re-encoded with its
+  original fields, including tags this build does not understand. Only the target's `04`, `05` and
+  `06` values change; a missing tag is inserted. Siblings keep their known fields and their unknown
+  fields. Wire order is allowed to change because the list is index-addressed.
+- **Confirmation, full readback.** The UI must confirm the change. After one `08/01`, the session
+  re-reads `08/03` on the same connection and compares the **whole list**: every pre-write index must
+  still exist with no new index; every sibling's enabled flag, time, repeat mask, name and unknown
+  fields must match; the target's time, enabled flag and repeat mask must match the request; and the
+  target's preserved name and unknown fields must match the pre-write item. Known defaults are
+  normalized (`04` absent = false, `06` absent = once, empty/absent name equivalent) and field order
+  is ignored, but unknown-field values are compared exactly. Only that match is reported as applied;
+  the fresh list is the cache document.
+- **Unconfirmed.** A timeout, a failed readback, a missing/changed/added sibling, or a target whose
+  preserved name or unknown fields changed is reported as sent but unconfirmed, with instructions to
+  re-read. There is no automatic retry. A non-success `0x7f` is a refusal and also stops without a
+  retry.
 - **Smart alarm.** `08/02` (set smart alarm) and `08/04` are never sent by the alarm intent. The
   Fit 4 does not advertise `08/04`, and the smart alarm is outside this edit path.
 
 **Unresolved live verification.** What the Fit 4 answers to `08/01`, whether it accepts the
-reference client's item layout unchanged, and whether it keeps alarm order and unknown fields are
-still unknown. The next run should read a non-empty event-alarm list, change one alarm, and confirm
-the readback and the on-watch Alarm app. Until then, the session's own readback is the only evidence
-the UI reports, and the code must fail closed (capability/model gate plus stale check) rather than
-claim the write is proven.
+reference client's item layout unchanged, how it normalizes known fields, and whether it keeps
+unknown fields are still unknown. That is why live editing is hard-disabled. The verification run
+must first flip nothing: use the simulator until the hardware run reads a non-empty event-alarm list,
+changes one alarm, confirms the full-list readback and the on-watch Alarm app, and records the raw
+`08/01` reply. Only then should `LIVE_ALARM_EDIT_VERIFIED` be changed, in its own deliberate commit.
 
 ## Watchfaces — `27`
 

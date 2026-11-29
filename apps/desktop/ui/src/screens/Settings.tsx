@@ -33,13 +33,18 @@ export default function Settings() {
     queryKey: keys.connection,
     queryFn: () => dataSource.connection(),
   });
+  const demo = useQuery({ queryKey: keys.demo, queryFn: () => dataSource.demoStatus() });
   const [editing, setEditing] = useState<AlarmInfo | null>(null);
 
   const model = connection.data?.model ?? null;
-  const canEditAlarms = model?.id === "watch-fit-4" && modelSupport(model) === "verified";
-  const alarmNotice = canEditAlarms
-    ? null
-    : "Alarm editing is available on the verified Watch Fit 4 only in this version.";
+  const demoOn = demo.data?.enabled === true;
+  const canEditAlarms =
+    demoOn && model?.id === "watch-fit-4" && modelSupport(model) === "verified";
+  const alarmNotice = !demoOn
+    ? "Live alarm editing is disabled until the Watch Fit 4 write path has been verified on real hardware. Demo mode still edits the simulator."
+    : canEditAlarms
+      ? null
+      : "Alarm editing is available on the verified Watch Fit 4 in demo mode only.";
 
   return (
     <>

@@ -141,7 +141,8 @@ fn clock() -> &'static FixedClock {
 /// Two alarms: the target and a sibling with an unknown tag the client must carry through.
 fn alarms() -> Vec<EventAlarmModel> {
     vec![
-        EventAlarmModel::new(0, true, 6, 45, 0x1f, "Weekdays"),
+        EventAlarmModel::new(0, true, 6, 45, 0x1f, "Weekdays")
+            .with_extra(0x09, b"target-block".to_vec()),
         EventAlarmModel::new(1, false, 8, 10, 0, "Weekend")
             .with_extra(0x09, b"vendor-block".to_vec()),
     ]
@@ -182,6 +183,7 @@ fn request() -> AlarmUpdateRequest {
             minute: 45,
             repeat: 0x1f,
         },
+        expected_name: Some("Weekdays".to_owned()),
         update: AlarmState {
             enabled: true,
             hour: 7,
@@ -222,6 +224,13 @@ async fn update_changes_one_alarm_and_preserves_the_sibling_and_unknown_fields()
         alarms()[1],
         "the sibling item must be byte-for-byte unchanged"
     );
+    assert!(
+        after[0]
+            .fields
+            .iter()
+            .any(|field| field.tag == 0x09 && field.value == b"target-block"),
+        "the changed item's unknown field must be preserved"
+    );
     assert_eq!(
         command_count(&watch, 0x03),
         2,
@@ -245,6 +254,40 @@ async fn stale_expected_state_sends_nothing() {
     assert!(error.to_string().contains("Nothing was sent"));
     assert_eq!(command_count(&watch, 0x01), 0, "no 08/01 on stale state");
     assert_eq!(watch.event_alarms(), alarms());
+}
+
+#[tokio::test]
+async fn a_different_name_at_the_target_is_stale() {
+    let (mut session, watch) = open_with(config()).await;
+    let mut stale = request();
+    stale.expected_name = Some("A different alarm".to_owned());
+    let error = update_event_alarm(&mut session, &stale)
+        .await
+        .expect_err("a replaced slot with another name must be stale");
+    session.close().await;
+
+    assert!(matches!(error, AlarmUpdateError::Stale(_)));
+    assert!(error.to_string().contains("name differs"));
+    assert_eq!(command_count(&watch, 0x01), 0);
+    assert_eq!(watch.event_alarms(), alarms());
+}
+
+#[tokio::test]
+async fn a_duplicate_sibling_index_is_refused_before_the_write() {
+    let duplicated = vec![
+        alarms()[0].clone(),
+        alarms()[1].clone(),
+        alarms()[1].clone(),
+    ];
+    let (mut session, watch) = open_with(config().with_event_alarms(duplicated)).await;
+    let error = update_event_alarm(&mut session, &request())
+        .await
+        .expect_err("a duplicate sibling index is unsafe");
+    session.close().await;
+
+    assert!(matches!(error, AlarmUpdateError::DuplicateIndex(1)));
+    assert_eq!(command_count(&watch, 0x01), 0);
+    assert_eq!(command_count(&watch, 0x03), 1);
 }
 
 #[tokio::test]
@@ -303,6 +346,60 @@ async fn a_readback_mismatch_is_unconfirmed() {
     assert_eq!(command_count(&watch, 0x01), 1, "one attempt, no retry");
     assert_eq!(command_count(&watch, 0x03), 2, "the readback ran");
     assert_eq!(watch.event_alarms(), alarms());
+}
+
+#[tokio::test]
+async fn a_readback_that_removes_a_sibling_is_unconfirmed() {
+    let (mut session, watch) =
+        open_with(config().with_alarm_write(AlarmWriteModel::SuccessSiblingRemoved)).await;
+    let error = update_event_alarm(&mut session, &request())
+        .await
+        .expect_err("the target matches but a sibling disappeared");
+    session.close().await;
+
+    assert!(matches!(error, AlarmUpdateError::Unconfirmed { .. }));
+    assert!(error.to_string().contains("missing from the readback"));
+    assert_eq!(command_count(&watch, 0x01), 1);
+    assert_eq!(command_count(&watch, 0x03), 2);
+    assert_eq!(watch.event_alarms().len(), 1);
+}
+
+#[tokio::test]
+async fn a_readback_that_changes_a_sibling_is_unconfirmed() {
+    let (mut session, watch) =
+        open_with(config().with_alarm_write(AlarmWriteModel::SuccessSiblingChanged)).await;
+    let error = update_event_alarm(&mut session, &request())
+        .await
+        .expect_err("the target matches but a sibling changed");
+    session.close().await;
+
+    assert!(matches!(error, AlarmUpdateError::Unconfirmed { .. }));
+    assert!(
+        error
+            .to_string()
+            .contains("alarm 1's preserved fields changed")
+    );
+    assert_eq!(command_count(&watch, 0x01), 1);
+    assert_eq!(command_count(&watch, 0x03), 2);
+}
+
+#[tokio::test]
+async fn readback_order_is_normalized_by_index() {
+    let (mut session, watch) =
+        open_with(config().with_alarm_write(AlarmWriteModel::SuccessReordered)).await;
+    let outcome = update_event_alarm(&mut session, &request())
+        .await
+        .expect("the same items in another order are still the same alarms");
+    session.close().await;
+
+    assert_eq!(outcome.alarm.index, Some(0));
+    assert_eq!(outcome.alarms.len(), 2);
+    let after = watch.event_alarms();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0].index(), Some(1), "the simulator reversed the list");
+    assert_eq!(after[1].index(), Some(0));
+    assert_eq!(command_count(&watch, 0x01), 1);
+    assert_eq!(command_count(&watch, 0x03), 2);
 }
 
 #[tokio::test]

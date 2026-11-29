@@ -644,6 +644,15 @@ pub enum AlarmWriteModel {
     TimeoutApplied,
     /// Answer `7f = 100000` but keep the old list, so the readback disagrees.
     SuccessNotApplied,
+    /// Answer `7f = 100000` after dropping the last sibling, so the target matches but a sibling is
+    /// missing.
+    SuccessSiblingRemoved,
+    /// Answer `7f = 100000` after adding an unknown field to the last sibling, so the target
+    /// matches but a sibling changed.
+    SuccessSiblingChanged,
+    /// Answer `7f = 100000` after reversing the list, so index-addressed items are unchanged but
+    /// wire order is not.
+    SuccessReordered,
     /// Answer a non-success `7f` and keep the old list.
     Refused,
 }
@@ -651,13 +660,17 @@ pub enum AlarmWriteModel {
 impl AlarmWriteModel {
     /// Whether this model applies the list.
     const fn applies(self) -> bool {
-        matches!(self, Self::Success | Self::TimeoutApplied)
+        !matches!(self, Self::SuccessNotApplied | Self::Refused)
     }
 
     /// The reply this model sends, if any.
     fn reply(self, request: &Message) -> Option<Message> {
         match self {
-            Self::Success | Self::SuccessNotApplied => Some(error_reply(request, RESULT_OK)),
+            Self::Success
+            | Self::SuccessNotApplied
+            | Self::SuccessSiblingRemoved
+            | Self::SuccessSiblingChanged
+            | Self::SuccessReordered => Some(error_reply(request, RESULT_OK)),
             Self::Refused => Some(error_reply(request, RESULT_NO_DATA)),
             Self::TimeoutApplied => None,
         }
@@ -1159,6 +1172,24 @@ impl OtherResponder {
             });
         }
         if self.alarm_write.applies() {
+            match self.alarm_write {
+                AlarmWriteModel::SuccessSiblingRemoved => {
+                    if alarms.len() > 1 {
+                        alarms.pop();
+                    }
+                }
+                AlarmWriteModel::SuccessSiblingChanged => {
+                    if alarms.len() > 1
+                        && let Some(sibling) = alarms.last_mut()
+                    {
+                        sibling
+                            .fields
+                            .push(TlvField::new(0x09, b"simulator-changed".to_vec()));
+                    }
+                }
+                AlarmWriteModel::SuccessReordered => alarms.reverse(),
+                _ => {}
+            }
             self.event_alarms = alarms;
         }
         self.alarm_write

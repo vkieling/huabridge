@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { DeviceInfo } from "../data/types";
+import type { ConnectionSnapshot, DemoStatus, DeviceInfo } from "../data/types";
 import { keys } from "../lib/keys";
 import Settings from "./Settings";
 
@@ -67,11 +67,47 @@ const DEVICE_WITH_SWITCH: DeviceInfo = {
   ],
 };
 
-function render(device?: DeviceInfo): string {
+const CONNECTION: ConnectionSnapshot = {
+  phase: "connected",
+  deviceId: "dev-fit4-01",
+  deviceName: "Watch Fit 4",
+  since: "2026-11-22T16:30:00+01:00",
+  detail: "Bluetooth link",
+  batteryPercent: 93,
+  charging: false,
+  pairing: "paired",
+  lastSync: null,
+  model: {
+    id: "watch-fit-4",
+    displayName: "HUAWEI WATCH FIT 4",
+    verified: true,
+    support: "verified",
+    family: "harmonyFit",
+    quirksInheritedFrom: null,
+    transactionsEncrypted: true,
+    uploadRateBytesPerSecond: 70 * 1024,
+    connectionTimeLimitSeconds: null,
+    watchfaceScreen: null,
+  },
+};
+
+const DEMO: DemoStatus = {
+  enabled: true,
+  label: "Simulator · demo data",
+  directory: "/tmp/huabridge-demo",
+  model: "watch-fit-4",
+};
+
+function render(
+  device?: DeviceInfo,
+  options: { demo?: DemoStatus; connection?: ConnectionSnapshot } = {},
+): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   if (device) client.setQueryData(keys.device, device);
+  if (options.demo) client.setQueryData(keys.demo, options.demo);
+  if (options.connection) client.setQueryData(keys.connection, options.connection);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -116,6 +152,26 @@ describe("Watch settings", () => {
     expect(markup).toContain("Next alarm");
     expect(markup).toContain("06:45");
     expect(markup).toContain("Mon 23 Nov");
+  });
+
+  it("says live alarm editing is pending hardware verification and keeps Edit disabled", () => {
+    const markup = render(DEVICE_WITH_SWITCH, {
+      connection: CONNECTION,
+      demo: { ...DEMO, enabled: false, label: "Live watch", directory: "", model: undefined },
+    });
+
+    expect(markup).toContain(
+      "Live alarm editing is disabled until the Watch Fit 4 write path has been verified on real hardware",
+    );
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Edit<\/button>/);
+  });
+
+  it("keeps the simulator edit available in demo mode", () => {
+    const markup = render(DEVICE_WITH_SWITCH, { connection: CONNECTION, demo: DEMO });
+
+    expect(markup).not.toContain("Live alarm editing is disabled");
+    expect(markup).toContain("Every other alarm is kept as read");
+    expect(markup).not.toMatch(/<button[^>]*disabled[^>]*>Edit<\/button>/);
   });
 
   it("shows an empty state when the last read returned no groups", () => {

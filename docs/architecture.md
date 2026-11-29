@@ -157,8 +157,9 @@ advertises `25/04`, the same gate as the music-management screen. `WatchfaceMana
 (`docs/data/watchfaces.md` §1.5); the `28` upload and `27/05` stay out. `AlarmManage` allows exactly
 the `08/03` read (before and after the write) and `08/01` in both directions; the smart-alarm
 commands `08/02`/`08/04` stay out, and the session applies the verified-Fit-4, capability, stale and
-readback rules in `docs/data/other.md`, "Alarms". None of the write intents can read, upload or
-touch another service. All write intents never bind (no stored credential
+full-list readback rules in `docs/data/other.md`, "Alarms". Live editing stays behind a deliberately
+false hardware-verification constant; only the simulator writes until that run is complete. None of
+the write intents can read, upload or touch another service. All write intents never bind (no stored credential
 means `CredentialRequired`), and no `Fetch` intent can send their commands. `Diagnose` allows
 nothing because it never opens RFCOMM. Every outgoing command in the session and the CLI passes
 through `is_allowed` before it reaches the transport.

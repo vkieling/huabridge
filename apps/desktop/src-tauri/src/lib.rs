@@ -690,6 +690,16 @@ fn watch_write_confirmed(demo: bool, confirmed: bool) -> bool {
     demo || confirmed
 }
 
+/// Whether alarm editing may reach a real watch.
+///
+/// The simulator is available immediately; live editing waits for the hardware verification
+/// described in `docs/data/other.md`. There is no environment switch: flipping the session constant
+/// is a deliberate code change after that run.
+#[must_use]
+fn live_alarm_edit_allowed(demo: bool) -> bool {
+    demo || huabridge_session::areas::alarms::LIVE_ALARM_EDIT_VERIFIED
+}
+
 /// Message when the music area has never been read, so the local check has no capabilities.
 pub use huabridge_session::music_upload::MUSIC_NOT_READ;
 
@@ -2349,6 +2359,11 @@ async fn update_alarm(
     confirmed: bool,
 ) -> CommandResult<AlarmManageResult> {
     let demo = state.is_demo();
+    if !live_alarm_edit_allowed(demo) {
+        return Err(CommandError::Alarm(
+            huabridge_session::areas::alarms::LIVE_ALARM_EDIT_PENDING_NOTE.to_owned(),
+        ));
+    }
     if !watch_write_confirmed(demo, confirmed) {
         return Err(CommandError::AlarmConfirmationRequired);
     }
@@ -2414,6 +2429,7 @@ async fn update_alarm(
     let request = huabridge_session::areas::alarms::AlarmUpdateRequest {
         index: u64::from(index),
         expected: expected_state,
+        expected_name: (!target.name.trim().is_empty()).then(|| target.name.clone()),
         update: update_state,
     };
     let result = huabridge_session::areas::alarms::update_event_alarm(&mut session, &request).await;
@@ -3259,6 +3275,22 @@ mod tests {
         let finished = finish_watchface_manage(&cache, Ok(outcome)).expect("applied");
         assert_eq!(finished.result_code, Some(0));
         assert!(cache.read("watchfaces").expect("cache read").is_some());
+    }
+
+    #[test]
+    fn live_alarm_editing_stays_disabled_until_the_hardware_verification_flag() {
+        assert!(
+            !live_alarm_edit_allowed(false),
+            "live alarm editing must stay off until the Fit 4 run is complete"
+        );
+        assert!(
+            live_alarm_edit_allowed(true),
+            "the simulator stays editable"
+        );
+        assert!(
+            huabridge_session::areas::alarms::LIVE_ALARM_EDIT_PENDING_NOTE
+                .contains("verified on real hardware")
+        );
     }
 
     #[test]

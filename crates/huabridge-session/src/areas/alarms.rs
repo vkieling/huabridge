@@ -8,6 +8,7 @@
 //! that changed since the caller's read, sends one full-list `08/01` that preserves every other
 //! item byte for byte, and reads the list again before reporting success. There is no retry.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -32,6 +33,17 @@ pub const ALARM_OPERATION_TIMEOUT: Duration = Duration::from_secs(10);
 /// watch. It names the Huawei Health hypothesis and says that nothing retried.
 pub const UNREACHABLE_ALARM_NOTE: &str = "The watch did not answer the Bluetooth connection. If Huawei Health on your phone is connected to the watch, it may be holding the link: close Huawei Health or turn off Bluetooth on the phone, then try again. Nothing was changed, and there is no automatic retry.";
 
+/// Whether the live alarm write has been verified on the real Watch Fit 4.
+///
+/// Deliberately `false`: the Fit 4's `08/01` reply, list effect, item order and unknown-field
+/// handling have not been checked on hardware. The desktop backend refuses every live edit while
+/// this is false and still allows the in-process simulator. Flipping it is a deliberate code change
+/// after the runbook in `docs/data/other.md` has been completed, not an environment switch.
+pub const LIVE_ALARM_EDIT_VERIFIED: bool = false;
+
+/// The live refusal, shown by every live front end while [`LIVE_ALARM_EDIT_VERIFIED`] is false.
+pub const LIVE_ALARM_EDIT_PENDING_NOTE: &str = "Live alarm editing is disabled until the Watch Fit 4 write path has been verified on real hardware. Nothing was changed. Demo mode still edits the simulator, and the protocol code is ready for the verification run.";
+
 /// The alarm fields a caller may change and must compare before a write.
 ///
 /// The name is deliberately absent: this build does not rename alarms. Weekday numbers follow the
@@ -49,12 +61,18 @@ pub struct AlarmState {
 }
 
 /// One existing alarm to change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlarmUpdateRequest {
     /// Tag `03`: the slot index read from the watch.
     pub index: u64,
     /// The state the caller saw when it built the edit. A different fresh state is a stale edit.
     pub expected: AlarmState,
+    /// The non-empty name the caller observed, when the watch reported one.
+    ///
+    /// The name is not editable, but comparing it prevents editing a replaced slot that happens to
+    /// have the same schedule. `None` means "no name was observed"; the stale check then rests on
+    /// index, time, enabled flag and repeat mask only.
+    pub expected_name: Option<String>,
     /// The time, enabled flag and repeat mask to write.
     pub update: AlarmState,
 }
@@ -98,6 +116,9 @@ pub enum AlarmUpdateError {
         "The watch's alarm {0} has duplicate fields, so it cannot be rewritten without guessing. Nothing was sent."
     )]
     AmbiguousLayout(u64),
+    /// An item in the list (not necessarily the target) is not safe to carry through a rewrite.
+    #[error("The watch's event-alarm list is not safe to rewrite: {0}. Nothing was sent.")]
+    AmbiguousList(String),
     /// The caller's view is older than the watch's.
     #[error(
         "The alarm changed on the watch since it was read ({0}). Nothing was sent; read the alarms again and repeat the edit."
@@ -164,10 +185,10 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<AlarmsRead, Area
 /// Changes one existing event alarm on an authenticated session.
 ///
 /// The flow is: capability and model gate, fresh `08/03` read, stale check against
-/// [`AlarmUpdateRequest::expected`], one `08/01` full-list write, then another `08/03` read whose
-/// target must match the requested state. Every other item is copied from the fresh read, including
-/// unknown tags, so the whole-list replace does not touch it. A timeout or a readback that differs
-/// is [`AlarmUpdateError::Unconfirmed`]; this function never retries.
+/// [`AlarmUpdateRequest::expected`] and the observed name, one `08/01` full-list write, then another
+/// `08/03` read compared as a whole list. Every other item is copied from the fresh read, including
+/// unknown tags, so the whole-list replace does not touch it. A timeout or any differing readback
+/// (target or sibling) is [`AlarmUpdateError::Unconfirmed`]; this function never retries.
 ///
 /// # Errors
 ///
@@ -197,16 +218,28 @@ pub async fn update_event_alarm_with_timeout(
     validate_state(&request.update)?;
 
     let started = Instant::now();
-    let items = read_event_alarm_items(session, timeout).await?;
-    let (position, current) = target_state(&items, request.index)?;
+    let before = read_event_alarm_items(session, timeout).await?;
+    validate_alarm_list(&before)?;
+    let (position, current) = target_state(&before, request.index)?;
     if current != request.expected {
         return Err(AlarmUpdateError::Stale(describe_state(&current)));
+    }
+    if let Some(expected_name) = observed_name(request.expected_name.as_deref()) {
+        let observed = before
+            .get(position)
+            .and_then(|item| observed_name(item.alarm().name.as_deref()));
+        if observed.as_deref() != Some(expected_name.as_str()) {
+            return Err(AlarmUpdateError::Stale(format!(
+                "{}; its name differs",
+                describe_state(&current)
+            )));
+        }
     }
     if current == request.update {
         return Err(AlarmUpdateError::NoChange);
     }
 
-    let mut updated_item = items
+    let mut updated_item = before
         .get(position)
         .cloned()
         .ok_or(AlarmUpdateError::TargetMissing)?;
@@ -214,7 +247,7 @@ pub async fn update_event_alarm_with_timeout(
     updated_item.set_time(request.update.hour, request.update.minute)?;
     updated_item.set_repeat(u64::from(request.update.repeat))?;
 
-    let mut next_items = items;
+    let mut next_items = before.clone();
     if let Some(slot) = next_items.get_mut(position) {
         *slot = updated_item;
     }
@@ -251,6 +284,9 @@ pub async fn update_event_alarm_with_timeout(
         .map_err(|error| AlarmUpdateError::Unconfirmed {
             detail: format!("the readback failed: {error}"),
         })?;
+    validate_alarm_list(&readback).map_err(|error| AlarmUpdateError::Unconfirmed {
+        detail: format!("the readback list is ambiguous: {error}"),
+    })?;
     let (readback_position, after) =
         target_state(&readback, request.index).map_err(|error| AlarmUpdateError::Unconfirmed {
             detail: format!("the readback could not find the alarm: {error}"),
@@ -264,6 +300,7 @@ pub async fn update_event_alarm_with_timeout(
             ),
         });
     }
+    compare_readback(&before, &readback, request.index)?;
     let alarm = readback
         .get(readback_position)
         .map(EventAlarmItem::alarm)
@@ -375,6 +412,144 @@ fn target_state(
     Ok((position, state))
 }
 
+/// A non-empty observed alarm name, with surrounding whitespace removed.
+fn observed_name(name: Option<&str>) -> Option<String> {
+    let name = name?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Refuses a list that cannot be addressed by index or carried through unchanged.
+///
+/// A missing or repeated `03`, a repeated known tag inside one item, or a repeated index makes the
+/// whole-list rewrite unsafe, even when the duplicate is on a sibling this edit does not touch.
+fn validate_alarm_list(items: &[EventAlarmItem]) -> Result<(), AlarmUpdateError> {
+    let mut seen = BTreeSet::new();
+    for item in items {
+        let Some(index) = item.index() else {
+            return Err(AlarmUpdateError::AmbiguousList(
+                "an item has no readable index".to_owned(),
+            ));
+        };
+        if item.field_count(0x03) != 1 {
+            return Err(AlarmUpdateError::AmbiguousLayout(index));
+        }
+        for tag in [0x04_u8, 0x05, 0x06, 0x07] {
+            if item.field_count(tag) > 1 {
+                return Err(AlarmUpdateError::AmbiguousLayout(index));
+            }
+        }
+        if !seen.insert(index) {
+            return Err(AlarmUpdateError::DuplicateIndex(index));
+        }
+    }
+    Ok(())
+}
+
+/// The known fields of one item, normalized for a readback comparison.
+///
+/// Missing `04`/`06` use the reference client's defaults (`false`/once), an empty or absent name is
+/// the same value, and `05` keeps its presence as `Option`. That tolerates a watch that rewrites a
+/// default field with a shorter length or omits it, while a changed time, enabled flag, repeat mask
+/// or name still differs.
+#[derive(Debug, PartialEq, Eq)]
+struct KnownAlarmFields {
+    enabled: bool,
+    hour: Option<u64>,
+    minute: Option<u64>,
+    repeat: u64,
+    name: Option<String>,
+}
+
+fn known_fields(item: &EventAlarmItem) -> KnownAlarmFields {
+    let alarm = item.alarm();
+    KnownAlarmFields {
+        enabled: alarm.enabled.unwrap_or(false),
+        hour: alarm.hour,
+        minute: alarm.minute,
+        repeat: alarm.repeat.unwrap_or(0),
+        name: observed_name(alarm.name.as_deref()),
+    }
+}
+
+/// Every field this build does not understand, grouped by tag and compared as an order-free multiset.
+///
+/// The comparison is deliberately strict on values: a watch that adds, drops or changes an unknown
+/// field makes the readback unconfirmed. Only field order inside the item is normalized.
+fn unknown_fields(item: &EventAlarmItem) -> BTreeMap<u8, Vec<Vec<u8>>> {
+    let mut fields: BTreeMap<u8, Vec<Vec<u8>>> = BTreeMap::new();
+    for field in item.fields() {
+        if !(0x03..=0x07).contains(&field.tag) {
+            fields
+                .entry(field.tag)
+                .or_default()
+                .push(field.value.clone());
+        }
+    }
+    for values in fields.values_mut() {
+        values.sort();
+    }
+    fields
+}
+
+/// Index-addressed items; [`validate_alarm_list`] has already refused duplicates.
+fn indexed(items: &[EventAlarmItem]) -> BTreeMap<u64, &EventAlarmItem> {
+    items
+        .iter()
+        .filter_map(|item| item.index().map(|index| (index, item)))
+        .collect()
+}
+
+/// Compares the whole readback list, not just the edited target.
+///
+/// `08/01` replaces every item, so a target-only comparison could report success after the watch
+/// dropped or changed a sibling. Items are matched by index (order may change); siblings compare
+/// their known fields and unknown-field multiset, and the target compares the fields this edit was
+/// not allowed to touch (its name and unknown fields).
+fn compare_readback(
+    before: &[EventAlarmItem],
+    after: &[EventAlarmItem],
+    target: u64,
+) -> Result<(), AlarmUpdateError> {
+    let before = indexed(before);
+    let after = indexed(after);
+    for (index, before_item) in &before {
+        let Some(after_item) = after.get(index) else {
+            return Err(AlarmUpdateError::Unconfirmed {
+                detail: format!("alarm {index} is missing from the readback"),
+            });
+        };
+        if *index == target {
+            let before_fields = known_fields(before_item);
+            let after_fields = known_fields(after_item);
+            if before_fields.name != after_fields.name {
+                return Err(AlarmUpdateError::Unconfirmed {
+                    detail: "the changed alarm's name differs in the readback".to_owned(),
+                });
+            }
+            if unknown_fields(before_item) != unknown_fields(after_item) {
+                return Err(AlarmUpdateError::Unconfirmed {
+                    detail: "the changed alarm's preserved fields differ in the readback"
+                        .to_owned(),
+                });
+            }
+        } else if known_fields(before_item) != known_fields(after_item) {
+            return Err(AlarmUpdateError::Unconfirmed {
+                detail: format!("alarm {index} changed in the readback"),
+            });
+        } else if unknown_fields(before_item) != unknown_fields(after_item) {
+            return Err(AlarmUpdateError::Unconfirmed {
+                detail: format!("alarm {index}'s preserved fields changed in the readback"),
+            });
+        }
+    }
+    if let Some(index) = after.keys().find(|index| !before.contains_key(index)) {
+        return Err(AlarmUpdateError::Unconfirmed {
+            detail: format!("the readback added alarm {index}"),
+        });
+    }
+    Ok(())
+}
+
 /// Validates the caller's requested state before any read.
 fn validate_state(state: &AlarmState) -> Result<(), AlarmUpdateError> {
     if state.hour > 23 {
@@ -413,5 +588,101 @@ fn describe_state(state: &AlarmState) -> String {
 fn unconfirmed_after_send(error: ChannelError) -> AlarmUpdateError {
     AlarmUpdateError::Unconfirmed {
         detail: format!("the write reply was not received: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use huabridge_proto::tlv::{Tlv, TlvField};
+
+    fn item(fields: &[(u8, &[u8])]) -> EventAlarmItem {
+        EventAlarmItem::new(Tlv::from_fields(
+            fields
+                .iter()
+                .map(|(tag, value)| TlvField::new(*tag, *value)),
+        ))
+    }
+
+    fn target(name: &[u8], extra: &[u8]) -> EventAlarmItem {
+        item(&[
+            (0x03, &[0x00]),
+            (0x04, &[0x01]),
+            (0x05, &[0x07, 0x1e]),
+            (0x06, &[0x1f]),
+            (0x07, name),
+            (0x09, extra),
+        ])
+    }
+
+    fn sibling() -> EventAlarmItem {
+        item(&[
+            (0x03, &[0x01]),
+            (0x04, &[0x00]),
+            (0x05, &[0x08, 0x0a]),
+            (0x06, &[0x00]),
+            (0x07, b"Weekend"),
+        ])
+    }
+
+    #[test]
+    fn a_changed_target_name_or_unknown_field_is_unconfirmed() {
+        let before = [target(b"Weekdays", b"target-block"), sibling()];
+        let renamed = [target(b"Renamed", b"target-block"), sibling()];
+        assert!(matches!(
+            compare_readback(&before, &renamed, 0),
+            Err(AlarmUpdateError::Unconfirmed { .. })
+        ));
+
+        let changed = [target(b"Weekdays", b"other-block"), sibling()];
+        assert!(matches!(
+            compare_readback(&before, &changed, 0),
+            Err(AlarmUpdateError::Unconfirmed { .. })
+        ));
+    }
+
+    #[test]
+    fn normalized_sibling_defaults_and_field_order_are_accepted() {
+        let before = [target(b"Weekdays", b"target-block"), sibling()];
+        let after = [
+            item(&[(0x07, b"Weekend"), (0x05, &[0x08, 0x0a]), (0x03, &[0x01])]),
+            target(b"Weekdays", b"target-block"),
+        ];
+        assert!(compare_readback(&before, &after, 0).is_ok());
+    }
+
+    #[test]
+    fn an_added_or_removed_index_is_unconfirmed() {
+        let before = [target(b"Weekdays", b"target-block"), sibling()];
+        let removed = [target(b"Weekdays", b"target-block")];
+        assert!(matches!(
+            compare_readback(&before, &removed, 0),
+            Err(AlarmUpdateError::Unconfirmed { .. })
+        ));
+
+        let added = [
+            target(b"Weekdays", b"target-block"),
+            sibling(),
+            item(&[(0x03, &[0x02])]),
+        ];
+        assert!(matches!(
+            compare_readback(&before, &added, 0),
+            Err(AlarmUpdateError::Unconfirmed { .. })
+        ));
+    }
+
+    #[test]
+    fn duplicate_or_missing_indices_are_refused_before_a_write() {
+        let duplicate = [target(b"Weekdays", b"target-block"), sibling(), sibling()];
+        assert!(matches!(
+            validate_alarm_list(&duplicate),
+            Err(AlarmUpdateError::DuplicateIndex(1))
+        ));
+
+        let missing = [item(&[(0x04, &[0x01])])];
+        assert!(matches!(
+            validate_alarm_list(&missing),
+            Err(AlarmUpdateError::AmbiguousList(_))
+        ));
     }
 }
