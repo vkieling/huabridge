@@ -1,9 +1,5 @@
 //! Workout summaries, samples, pace, SpO2 and sections (`17`).
 //!
-//! Port of `HuaweiWorkoutReader` (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`);
-//! spec: `service/devices/huawei/HuaweiWorkoutSyncManager.java`,
-//! `service/devices/huawei/HuaweiWorkoutGbParser.java` and `devices/huawei/packets/Workout.java`.
-//!
 //! The functions here are pure request builders and response parsers. `HuaweiWorkoutReader.read`
 //! sequences them (`17/15` → `17/07` → per workout `17/08`, `17/0A`, `17/0C`, `17/14`, `17/16`);
 //! that loop belongs to Session-2.
@@ -39,10 +35,9 @@ pub const RESULT_OK: u32 = 100_000;
 
 /// The watch's "window too wide / nothing in this window" result for `17/07`.
 ///
-/// `docs/data/fit4-observed.md` quirk 3: the Fit 4 returns it for a very wide window. The Swift
-/// reader treats it as an empty result and splits the window; this module keeps it typed so
-/// Session-2 can make the same decision (Gadgetbridge `HuaweiWorkoutSyncManager` retries the swim
-/// segment page on the same code).
+/// `docs/data/fit4-observed.md` quirk 3: the Fit 4 returns it for a very wide window. It is kept
+/// typed so Session-2 can treat it as an empty result and split the window, and retry the swim
+/// segment page on the same code.
 pub const WINDOW_TOO_WIDE: u32 = 0x0001_e079;
 
 /// The tag carrying the nested response container.
@@ -50,8 +45,6 @@ const CONTAINER_TAG: u8 = 0x81;
 
 /// Error produced while building workout requests or parsing workout replies.
 ///
-/// Port of `HuaweiDataError` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`) for the
-/// workout subset.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum WorkoutError {
     /// The reply was not valid TLV.
@@ -93,8 +86,6 @@ pub enum NumberListReply {
 
 /// Counts the watch reports per workout in the `17/07` list (`85` entries).
 ///
-/// Port of `HuaweiWorkoutReader.WorkoutNumbers`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkoutNumbers {
@@ -119,9 +110,6 @@ pub struct WorkoutNumbers {
 
 /// A `17/08` workout summary. Every field is optional because the watch omits unused tags.
 ///
-/// Port of `HuaweiWorkoutReader.parseTotals`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutGbParser.updateSummary` and `packets/Workout.java` (`WorkoutSummary`).
 /// Keys match the Swift dictionary, including `startISO`, `endISO` and `maxMET`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -190,7 +178,7 @@ pub struct WorkoutSummary {
     #[serde(rename = "maxMET", skip_serializing_if = "Option::is_none")]
     pub max_met: Option<i64>,
     /// Tag `10`: `maxMET * 3.5 / 65536` ml/kg/min. A Fit 4 trace converts a recorded long run to a
-    /// plausible adult value (`docs/data/fit4-observed.md`); Gadgetbridge truncates it to an
+    /// plausible adult value (`docs/data/fit4-observed.md`); it is truncated to an
     /// integer, the Swift reader does not, and neither does this port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vo2_max_ml_kg_min: Option<f64>,
@@ -240,9 +228,6 @@ pub struct WorkoutSummary {
 
 /// One decoded `17/0A` sample. Only fields present in the bitmap are emitted.
 ///
-/// Port of `HuaweiWorkoutReader.decodeWorkoutSamples`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); the width and name tables follow
-/// `HuaweiWorkoutGbParser` and `docs/data/workouts.md`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkoutSample {
@@ -339,8 +324,6 @@ pub struct WorkoutSample {
 
 /// One `17/0A` page of samples.
 ///
-/// Port of the dictionary returned by `HuaweiWorkoutReader.data`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SamplePage {
@@ -358,8 +341,6 @@ pub struct SamplePage {
 
 /// One `17/0C` pace block (`83` entry).
 ///
-/// Port of `HuaweiWorkoutReader.pace`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PaceBlock {
@@ -382,8 +363,6 @@ pub struct PaceBlock {
 
 /// One `17/14` SpO2 block (`84` entry).
 ///
-/// Port of `HuaweiWorkoutReader.spo2`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Spo2Block {
@@ -397,8 +376,6 @@ pub struct Spo2Block {
 
 /// One `17/16` section (lap, interval or dive segment).
 ///
-/// Port of the `mapping` table in `HuaweiWorkoutReader.sections`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Section {
@@ -461,7 +438,7 @@ pub struct Section {
 /// A `17/16` reply: sections, the "no more" answer, or a page Swift skips.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SectionsReply {
-    /// The watch answered `7f = 0x0001e079` (Gadgetbridge documents it as "no more sections").
+    /// The watch answered `7f = 0x0001e079`, documented as "no more sections".
     /// The Swift reader skips the page instead of treating it as an error.
     NoMore,
     /// The watch answered some other non-success `7f` code. The Swift reader skips that page too
@@ -473,9 +450,6 @@ pub enum SectionsReply {
 
 /// Activity type names reported by `17/08` tag `14`.
 ///
-/// Port of `HuaweiWorkoutReader.activityTypes`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); names match
-/// `docs/data/workouts.md` and `HuaweiWorkoutGbParser` (`HuaweiUtil` type table).
 const ACTIVITY_TYPES: &[(u8, &str)] = &[
     (1, "running"),
     (2, "walking"),
@@ -558,14 +532,11 @@ const ACTIVITY_TYPES: &[(u8, &str)] = &[
 
 /// Outer sample bitmap widths; `-1` marks the inner block (bit 6).
 ///
-/// Port of `HuaweiWorkoutReader.outerWidths`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 const OUTER_WIDTHS: [i32; 10] = [1, 2, 1, 2, 2, 4, -1, 2, 2, 2];
 
 /// Inner sample bitmap widths, indexed by inner bit.
 ///
-/// Port of `HuaweiWorkoutReader.innerWidths`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). Only bits 0–19 are named; bits
+/// Only bits 0–19 are named; bits
 /// 20–22 have widths but no name, and the Swift reader never decodes them.
 const INNER_WIDTHS: [usize; 23] = [
     2, 2, 2, 1, 2, 1, 1, 1, 1, 2, 2, 1, 2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 2,
@@ -579,17 +550,12 @@ const MAX_PAGES: usize = 500;
 
 /// Builds the `17/15` capability request.
 ///
-/// Port of `HuaweiWorkoutReader.supportsNewSteps`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutSyncManager` capability query.
 pub fn supports_new_steps_request() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
 }
 
 /// Parses the `17/15` reply: bit `0x02` of tag `01` means new steps.
 ///
-/// Port of `HuaweiWorkoutReader.supportsNewSteps`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 pub fn parse_supports_new_steps(payload: &[u8]) -> Result<bool, WorkoutError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "17/15")?;
@@ -601,9 +567,6 @@ pub fn parse_supports_new_steps(payload: &[u8]) -> Result<bool, WorkoutError> {
 
 /// Builds the `17/07` count/list request for an epoch-second window.
 ///
-/// Port of `HuaweiWorkoutReader.count` and `numberList`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutSyncManager`/`Workout.CountRequest`.
 pub fn count_request(start: u32, end: u32) -> Vec<u8> {
     container(
         CONTAINER_TAG,
@@ -616,15 +579,12 @@ pub fn count_request(start: u32, end: u32) -> Vec<u8> {
 
 /// The `17/07` list request is byte-identical to the count request.
 ///
-/// Port of `HuaweiWorkoutReader.numberList`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 pub fn number_list_request(start: u32, end: u32) -> Vec<u8> {
     count_request(start, end)
 }
 
 /// Parses a `17/07` count reply.
 ///
-/// Port of `HuaweiWorkoutReader.count` (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 /// The Swift reader returns `0` for [`WINDOW_TOO_WIDE`]; this returns [`CountReply::WindowTooWide`]
 /// so Session-2 can split the window the same way it does on a thrown error.
 pub fn parse_count(payload: &[u8]) -> Result<CountReply, WorkoutError> {
@@ -642,8 +602,6 @@ pub fn parse_count(payload: &[u8]) -> Result<CountReply, WorkoutError> {
 
 /// Parses a `17/07` list reply into one entry per workout.
 ///
-/// Port of `HuaweiWorkoutReader.numberList`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 pub fn parse_number_list(payload: &[u8]) -> Result<NumberListReply, WorkoutError> {
     let tlv = Tlv::parse(payload)?;
     if watch_code(&tlv) == Some(WINDOW_TOO_WIDE) {
@@ -674,9 +632,6 @@ pub fn parse_number_list(payload: &[u8]) -> Result<NumberListReply, WorkoutError
 
 /// Builds a `17/08` totals request for one workout number.
 ///
-/// Port of `HuaweiWorkoutReader.totals`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `packets/Workout.java` (`WorkoutSummaryRequest`).
 pub fn totals_request(number: u16) -> Vec<u8> {
     container(
         CONTAINER_TAG,
@@ -686,8 +641,6 @@ pub fn totals_request(number: u16) -> Vec<u8> {
 
 /// Parses a `17/08` reply into a [`WorkoutSummary`].
 ///
-/// Port of `HuaweiWorkoutReader.totals`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 pub fn parse_totals(payload: &[u8]) -> Result<WorkoutSummary, WorkoutError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "17/08")?;
@@ -701,10 +654,6 @@ pub fn parse_totals(payload: &[u8]) -> Result<WorkoutSummary, WorkoutError> {
 
 /// Decodes the `17/08` summary container (also used by the offline fixtures).
 ///
-/// Port of `HuaweiWorkoutReader.parseTotals`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutGbParser` summary tags and `packets/Workout.java`. VO2max is
-/// `maxMET * 3.5 / 65536`, exactly as Swift (Gadgetbridge truncates to an integer).
 pub fn parse_totals_container(container: &Tlv) -> WorkoutSummary {
     let mut summary = WorkoutSummary::default();
     let int = |tag: u8| container.first(tag).and_then(read_int);
@@ -825,10 +774,6 @@ pub fn parse_totals_container(container: &Tlv) -> WorkoutSummary {
 
 /// Builds a `17/0A` sample-page request.
 ///
-/// Port of `HuaweiWorkoutReader.data`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutSyncManager` sample requests. `06 = 1` is sent only when the watch advertised
-/// `newSteps`.
 pub fn samples_request(number: u16, data_number: u16, new_steps: bool) -> Vec<u8> {
     let mut fields = vec![
         TlvField::new(0x02, number.to_be_bytes().to_vec()),
@@ -843,9 +788,6 @@ pub fn samples_request(number: u16, data_number: u16, new_steps: bool) -> Vec<u8
 
 /// Parses a `17/0A` reply into a [`SamplePage`].
 ///
-/// Port of `HuaweiWorkoutReader.data`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `data_number` is the page number
-/// that was requested and is used when the reply omits tag `03`.
 pub fn parse_sample_page(payload: &[u8], data_number: u16) -> Result<SamplePage, WorkoutError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "17/0A")?;
@@ -895,8 +837,7 @@ pub fn parse_sample_page(payload: &[u8], data_number: u16) -> Result<SamplePage,
 
 /// Decodes a `17/0A` raw sample series using the header's outer bitmap.
 ///
-/// Port of `HuaweiWorkoutReader.decodeWorkoutSamples`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). Decoding stops at the first
+/// Decoding stops at the first
 /// truncated sample and keeps the complete ones before it.
 ///
 /// `interval` is the header interval in seconds, `base` the header timestamp, `bitmap` the
@@ -973,8 +914,7 @@ pub fn decode_samples(
 
 /// Decodes the inner bitmap block of one sample into `sample`.
 ///
-/// Port of `HuaweiWorkoutReader.decodeInner`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `ap`, `vo`, `vr` are divided by
+/// `ap`, `vo`, `vr` are divided by
 /// ten and `gtb` by one hundred.
 fn decode_inner(bytes: &[u8], bitmap: u32, sample: &mut WorkoutSample) {
     let mut offset = 0usize;
@@ -1018,9 +958,6 @@ fn decode_inner(bytes: &[u8], bitmap: u32, sample: &mut WorkoutSample) {
 
 /// Builds a `17/0C` pace request.
 ///
-/// Port of `HuaweiWorkoutReader.pace`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutSyncManager` pace requests.
 pub fn pace_request(number: u16, pace_number: u16) -> Vec<u8> {
     container(
         CONTAINER_TAG,
@@ -1033,9 +970,6 @@ pub fn pace_request(number: u16, pace_number: u16) -> Vec<u8> {
 
 /// Parses a `17/0C` reply into pace blocks.
 ///
-/// Port of `HuaweiWorkoutReader.pace`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). A missing container yields an
-/// empty list, matching the Swift `continue`.
 pub fn parse_pace(payload: &[u8]) -> Result<Vec<PaceBlock>, WorkoutError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "17/0C")?;
@@ -1074,17 +1008,12 @@ pub fn parse_pace(payload: &[u8]) -> Result<Vec<PaceBlock>, WorkoutError> {
 
 /// The number of pace/SpO2/section pages the Swift reader will request.
 ///
-/// Port of the `min(count, 500)` guards in `HuaweiWorkoutReader`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 pub fn page_limit(count: i64) -> usize {
     usize::try_from(count.clamp(0, MAX_PAGES as i64)).unwrap_or(0)
 }
 
 /// Builds a `17/14` SpO2 request (top-level tags, not a container).
 ///
-/// Port of `HuaweiWorkoutReader.spo2`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutSyncManager` SpO2 requests.
 pub fn spo2_request(number: u16, index: u16) -> Vec<u8> {
     Tlv::encode(&[
         TlvField::new(0x01, number.to_be_bytes().to_vec()),
@@ -1095,8 +1024,6 @@ pub fn spo2_request(number: u16, index: u16) -> Vec<u8> {
 
 /// Parses a `17/14` reply into SpO2 blocks.
 ///
-/// Port of `HuaweiWorkoutReader.spo2`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 pub fn parse_spo2(payload: &[u8]) -> Result<Vec<Spo2Block>, WorkoutError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "17/14")?;
@@ -1118,9 +1045,6 @@ pub fn parse_spo2(payload: &[u8]) -> Result<Vec<Spo2Block>, WorkoutError> {
 
 /// Builds a `17/16` sections request (top-level tags, not a container).
 ///
-/// Port of `HuaweiWorkoutReader.sections`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-/// `HuaweiWorkoutSyncManager` sections requests.
 pub fn sections_request(number: u16, index: u16) -> Vec<u8> {
     Tlv::encode(&[
         TlvField::new(0x01, number.to_be_bytes().to_vec()),
@@ -1131,8 +1055,7 @@ pub fn sections_request(number: u16, index: u16) -> Vec<u8> {
 
 /// Parses a `17/16` reply into sections.
 ///
-/// Port of `HuaweiWorkoutReader.sections`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `7f = 0x0001e079` means "no more
+/// `7f = 0x0001e079` means "no more
 /// sections". Any other non-success `7f` code is skipped by the Swift reader (it `continue`s);
 /// both are reported without an error.
 pub fn parse_sections(payload: &[u8]) -> Result<SectionsReply, WorkoutError> {
@@ -1186,9 +1109,6 @@ pub fn parse_sections(payload: &[u8]) -> Result<SectionsReply, WorkoutError> {
 
 /// Maps a `17/08` activity type code to its name.
 ///
-/// Port of the lookup in `HuaweiWorkoutReader.parseTotals`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); unknown codes become
-/// `unknown(n)`, exactly like Swift.
 pub fn activity_type_name(code: i64) -> String {
     let Ok(code) = u8::try_from(code) else {
         return format!("unknown({code})");
@@ -1201,14 +1121,12 @@ pub fn activity_type_name(code: i64) -> String {
 
 /// Encodes one nested container: `tag { fields }`.
 ///
-/// Port of `HuaweiDataEncoding.container` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn container(tag: u8, fields: &[TlvField]) -> Vec<u8> {
     Tlv::encode(&[TlvField::new(tag, Tlv::encode(fields))])
 }
 
 /// Parses every value of `tag` as a nested TLV.
 ///
-/// Port of `HuaweiDataEncoding.nested` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, WorkoutError> {
     tlv.all(tag)
         .map(|value| Tlv::parse(value).map_err(WorkoutError::from))
@@ -1217,8 +1135,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, WorkoutError> {
 
 /// Reads a big-endian unsigned integer of at most eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`);
-/// empty or oversized values are ignored, as in Swift.
 fn read_uint(bytes: &[u8]) -> Option<u64> {
     if bytes.is_empty() || bytes.len() > 8 {
         return None;
@@ -1232,7 +1148,6 @@ fn read_uint(bytes: &[u8]) -> Option<u64> {
 
 /// Reads a big-endian signed integer of at most eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 /// Values above `i64::MAX` are dropped instead of trapping.
 fn read_int(bytes: &[u8]) -> Option<i64> {
     read_uint(bytes).and_then(|value| i64::try_from(value).ok())
@@ -1240,8 +1155,6 @@ fn read_int(bytes: &[u8]) -> Option<i64> {
 
 /// Returns the `7f` result code when present.
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn watch_code(tlv: &Tlv) -> Option<u32> {
     tlv.first(0x7f)
         .and_then(read_uint)
@@ -1250,8 +1163,6 @@ fn watch_code(tlv: &Tlv) -> Option<u32> {
 
 /// Rejects a reply whose `7f` code is present and not [`RESULT_OK`].
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn check_error(tlv: &Tlv, request: &'static str) -> Result<(), WorkoutError> {
     match watch_code(tlv) {
         Some(code) if code != RESULT_OK => Err(WorkoutError::Watch { request, code }),
@@ -1261,7 +1172,6 @@ fn check_error(tlv: &Tlv, request: &'static str) -> Result<(), WorkoutError> {
 
 /// Formats epoch seconds as the ISO-8601 UTC string `ISO8601DateFormatter` produces.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn iso(seconds: i64) -> String {
     chrono::DateTime::from_timestamp(seconds, 0)
         .map(|time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string())

@@ -36,8 +36,8 @@ export interface ProviderItem {
 }
 
 /**
- * The verified Fit 4's planning rate, rounded down from the 71.0 KiB/s seen in live desktop
- * progress after the helper stopped polling. It is only the fallback: a connected watch's
+ * The default planning rate for a watch without a measured rate, rounded down from the fastest
+ * live desktop progress seen (71.0 KiB/s). It is only the fallback: a connected watch's
  * `connection.model.uploadRateBytesPerSecond` is the value estimates use, and a model without a
  * measured rate falls back here only so a demo/offline screen can still show a number.
  */
@@ -67,7 +67,7 @@ export function musicUploadRateIsModel(): boolean {
   return connectedUploadRate !== null;
 }
 
-/** The rate an estimate should use: explicit, then the connected model, then the Fit 4 fallback. */
+/** The rate an estimate should use: explicit, then the connected model, then the default. */
 export function musicUploadRate(bytesPerSecond?: number | null): number {
   if (typeof bytesPerSecond === "number" && Number.isFinite(bytesPerSecond) && bytesPerSecond > 0) {
     return bytesPerSecond;

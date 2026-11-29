@@ -1,11 +1,5 @@
 //! Daily totals and per-minute activity records for fitness service `0x07`.
 //!
-//! Port of the codec parts of `HuaweiActivityReader`
-//! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); the read loop itself lives in
-//! `huabridge-session`. Spec: `devices/huawei/packets/FitnessData.java` (`FitnessTotals`,
-//! `MessageCount`, `MessageData`), `requests/GetFitnessTotalsRequest.java`,
-//! `GetStepDataCountRequest.java` and `GetStepDataRequest.java`.
-//!
 //! Request builders return a [`Message`] so the caller frames it; parsers take the reply payload
 //! only. Nothing here performs I/O or keeps a clock.
 
@@ -39,8 +33,6 @@ pub const RESULT_OK: i64 = 0x0001_86A0;
 
 /// Errors raised while encoding a `0x07` request or decoding a reply.
 ///
-/// Port of `HuaweiDataError` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`) with its
-/// `errorDescription` wording, so message text matches the Swift output.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ActivityError {
     /// A reply violates the documented layout.
@@ -61,9 +53,6 @@ pub enum ActivityError {
 
 /// Builds the `07/03` daily-totals request (a single empty tag `01`).
 ///
-/// Port of the `HuaweiActivityReader.totals` request
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`FitnessTotals.Request`).
 #[must_use]
 pub fn totals_request() -> Message {
     Message::new(SERVICE, TOTALS_COMMAND, Tlv::encode_empty_tags(&[0x01]))
@@ -71,8 +60,6 @@ pub fn totals_request() -> Message {
 
 /// Builds a record-count request: empty `81`, then `03` start and `04` end as siblings.
 ///
-/// Port of `HuaweiActivityReader.recordCount` (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`);
-/// spec: `devices/huawei/packets/FitnessData.java` (`MessageCount.Request`).
 #[must_use]
 pub fn record_count_request(command: u8, since: u32, until: u32) -> Message {
     let payload = Tlv::encode(&[
@@ -85,8 +72,6 @@ pub fn record_count_request(command: u8, since: u32, until: u32) -> Message {
 
 /// Builds the `07/0A` per-minute step record count request.
 ///
-/// Port of `HuaweiActivityReader.stepRecordCount`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 #[must_use]
 pub fn step_count_request(since: u32, until: u32) -> Message {
     record_count_request(STEP_COUNT_COMMAND, since, until)
@@ -94,8 +79,6 @@ pub fn step_count_request(since: u32, until: u32) -> Message {
 
 /// Builds the `07/0C` basic sleep record count request.
 ///
-/// Port of `HuaweiActivityReader.sleepRecordCount`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 #[must_use]
 pub fn sleep_count_request(since: u32, until: u32) -> Message {
     record_count_request(SLEEP_COUNT_COMMAND, since, until)
@@ -103,9 +86,6 @@ pub fn sleep_count_request(since: u32, until: u32) -> Message {
 
 /// Builds an indexed record request: `81 { 02 index }`.
 ///
-/// Port of the request loops in `HuaweiActivityReader.stepRecords`/`sleepRecords`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.Request`).
 #[must_use]
 pub fn index_request(command: u8, index: u16) -> Message {
     let container = Tlv::encode(&[TlvField::new(0x02, big_endian(u64::from(index), 2))]);
@@ -115,8 +95,6 @@ pub fn index_request(command: u8, index: u16) -> Message {
 
 /// Builds the `07/0B` request for the per-minute step record at `index`.
 ///
-/// Port of the request in `HuaweiActivityReader.stepRecords`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 #[must_use]
 pub fn step_record_request(index: u16) -> Message {
     index_request(STEP_DATA_COMMAND, index)
@@ -124,8 +102,6 @@ pub fn step_record_request(index: u16) -> Message {
 
 /// Daily totals summed over every `83` container of a `07/03` reply.
 ///
-/// Port of `HuaweiActivityReader.totals` (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`);
-/// spec: `devices/huawei/packets/FitnessData.java` (`FitnessTotals.Response`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyTotals {
@@ -139,8 +115,6 @@ pub struct DailyTotals {
 
 /// Parses a `07/03` reply.
 ///
-/// Port of `HuaweiActivityReader.totals` (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`);
-/// spec: `devices/huawei/packets/FitnessData.java` (`FitnessTotals.Response.parseTlv`).
 pub fn parse_totals(payload: &[u8]) -> Result<DailyTotals, ActivityError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "07/03")?;
@@ -163,9 +137,6 @@ pub fn parse_totals(payload: &[u8]) -> Result<DailyTotals, ActivityError> {
 
 /// Parses a `07/0A` or `07/0C` reply into the record count.
 ///
-/// Port of `HuaweiActivityReader.recordCount`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageCount.Response.parseTlv`).
 pub fn parse_record_count(payload: &[u8], command: u8) -> Result<u32, ActivityError> {
     let request = format!("07/{command:02X}");
     let tlv = Tlv::parse(payload)?;
@@ -181,24 +152,19 @@ pub fn parse_record_count(payload: &[u8], command: u8) -> Result<u32, ActivityEr
 
 /// Parses a `07/0A` reply.
 ///
-/// Port of `HuaweiActivityReader.stepRecordCount`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 pub fn parse_step_count(payload: &[u8]) -> Result<u32, ActivityError> {
     parse_record_count(payload, STEP_COUNT_COMMAND)
 }
 
 /// Parses a `07/0C` reply.
 ///
-/// Port of `HuaweiActivityReader.sleepRecordCount`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 pub fn parse_sleep_count(payload: &[u8]) -> Result<u32, ActivityError> {
     parse_record_count(payload, SLEEP_COUNT_COMMAND)
 }
 
 /// One per-minute activity record from a `07/0B` reply.
 ///
-/// Port of the record dictionary built by `HuaweiActivityReader.stepRecords`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`). JSON keys match the Swift output.
+/// JSON keys match the Swift output.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepRecord {
@@ -212,8 +178,7 @@ pub struct StepRecord {
 
 /// One per-minute sample decoded from the `06` bitmap block.
 ///
-/// Port of `HuaweiActivityReader.decodeStepSample` building the `sample` dictionary
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`). Fields are emitted only when
+/// Fields are emitted only when
 /// their bitmap bit is set, so the JSON stays sparse like the Swift output.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,7 +191,7 @@ pub struct StepSample {
     /// Bitmap 1 bit `0x04`: calories scaled from millicalories to kcal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kcal: Option<Kcal>,
-    /// Bitmap 1 bit `0x04`: the raw millicalorie value, as Gadgetbridge stores it.
+    /// Bitmap 1 bit `0x04`: the raw millicalorie value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kcal_raw: Option<u16>,
     /// Bitmap 1 bit `0x08`: distance in metres.
@@ -257,7 +222,7 @@ impl StepSample {
 /// Calories in kcal derived from the wire's millicalories.
 ///
 /// `HuaweiActivityReader.decodeStepSample` stores `Double(value) / 1_000`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), matching `docs/data/activity.md`
+///, matching `docs/data/activity.md`
 /// and the Fit 4 observation that a brisk-walking minute carries a four-digit millicalorie value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Kcal(f64);
@@ -284,9 +249,6 @@ impl Serialize for Kcal {
 
 /// Parses one `07/0B` reply into a single record.
 ///
-/// Port of the body of the `HuaweiActivityReader.stepRecords` loop
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.StepResponse.parseTlv`).
 pub fn parse_step_record(
     payload: &[u8],
     requested_index: u16,
@@ -323,10 +285,6 @@ pub fn parse_step_record(
 }
 
 /// Decodes the per-minute bitmap documented in `FitnessData.StepResponse.parseData`.
-///
-/// Port of `HuaweiActivityReader.decodeStepSample`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.StepResponse.parseData`).
 ///
 /// Both bitmaps are honoured: bitmap 2 is present when bitmap 1 has bit `0x80` set. Truncated
 /// blocks stop the decode after the last complete field, exactly like the Swift guard.
@@ -421,8 +379,6 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), ActivityError> {
 
 /// Parses every TLV value carried by `tag` as a nested container.
 ///
-/// Port of `HuaweiDataEncoding.nested` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`),
-/// which propagates a malformed container instead of skipping it.
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, ActivityError> {
     tlv.all(tag)
         .map(|value| Tlv::parse(value).map_err(ActivityError::from))
@@ -431,7 +387,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, ActivityError> {
 
 /// Reads a big-endian unsigned integer of up to eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 /// Values above `i64::MAX` are reported as missing instead of trapping as Swift's `Int(_:)` would.
 fn int(value: &[u8]) -> Option<i64> {
     if value.is_empty() || value.len() > 8 {
@@ -446,8 +401,6 @@ fn int(value: &[u8]) -> Option<i64> {
 
 /// Encodes the low `width` bytes of a big-endian integer.
 ///
-/// Port of `HuaweiDataEncoding.bigEndian(_:width:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn big_endian(value: u64, width: usize) -> Vec<u8> {
     let bytes = value.to_be_bytes();
     if width >= bytes.len() {

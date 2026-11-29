@@ -2,10 +2,8 @@
 //!
 //! A scenario changes the watch's behaviour without changing any request/response shape, so the
 //! client code under test follows the same path whether the virtual watch is healthy or faulty.
-//! The names come from the plan's simulator lane; the faults mirror the ones the Swift test peers
-//! play (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift` and
-//! `macos/Tests/HuaweiFitCLITests/AuthenticationCoordinatorTests.swift`) plus the live quirks in
-//! `docs/fit4-connection-flow.md`.
+//! The names come from the plan's simulator lane; the faults mirror the synthetic peers plus the
+//! live quirks in `docs/fit4-connection-flow.md`.
 //!
 //! Link-level faults live here rather than in the engine so the in-process transport and
 //! `huabridge-sim-helper` apply the same chunking and delay.

@@ -1,10 +1,7 @@
 //! Mock transport and discovery driven by scripted exchanges.
 //!
-//! Port of the scripted `InMemoryHuaweiTransport` / `MockHuaweiWatch` behaviour
-//! (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`), reduced to what unit tests in other
-//! crates need: an expected write, its canned reply, and a way to inject unsolicited pushes.
 //! Discovery is scripted the same way so `BluetoothDiscoveryTests` has an offline peer
-//! (`macos/Tests/HuaweiFitCLITests/BluetoothDiscoveryTests.swift`).
+//!.
 //!
 //! Mismatch errors report byte counts only, never payload bytes.
 

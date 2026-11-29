@@ -2,8 +2,8 @@
 //!
 //! The tables are allow-lists built from the real-watch flow in
 //! `docs/fit4-connection-flow.md`, the per-area byte layouts in `docs/data/*.md`, the Swift
-//! mocks' forbidden-command lists (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`)
-//! and Gadgetbridge's request classes. Anything not listed is refused, so time, settings,
+//! mocks' forbidden-command lists
+//! and the documented request shapes. Anything not listed is refused, so time, settings,
 //! sync, reset, account switch, OTA, uploads and live measurements can never be sent by
 //! accident. Every row cites its source.
 
@@ -32,7 +32,7 @@ pub enum Direction {
 }
 
 /// Data area a `Fetch` intent reads. Mirrors `HuaweiDataArea` in
-/// `macos/Sources/HuaweiWatchData/HuaweiWatchData.swift`.
+/// The data areas the front ends can fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Area {
     /// `01/02`, `01/03`, `01/37` capability discovery.
@@ -115,17 +115,15 @@ pub enum Intent {
     Fetch(Area),
     /// Authenticate with a stored credential and upload one music file (`upload-music`).
     ///
-    /// Its rows are exactly the commands Gadgetbridge's music upload sends
-    /// (`HuaweiSupportProvider.onInstallApp`, `AsynchronousResponse.handleFileUpload` and
-    /// `HuaweiMusicManager.uploadMusicInfo`); see `docs/data/music-upload.md`.
+    /// Its rows are exactly the commands a music upload sends: file info, hash, consult ack,
+    /// chunks, completion and the metadata exchange; see `docs/data/music-upload.md`.
     UploadMusic,
     /// Authenticate with a stored credential and delete watch playlists and songs
     /// (`delete-music`).
     ///
-    /// Its rows are exactly `25/08` in both directions, the `MusicOperation` command
-    /// (`devices/huawei/packets/MusicControl.java`, `MusicOperation`; the delete operations are
-    /// sent by `MusicManagerActivity.deletePlaylistFromDevice` and `deleteMusicFromDevice`). It
-    /// never sends a read or another write; see `docs/data/other.md`, "Music operations".
+    /// Its rows are exactly `25/08` in both directions, the `MusicOperation` command (only the
+    /// delete operations `1` and `4`). It never sends a read or another write; see
+    /// `docs/data/other.md`, "Music operations".
     MusicManage,
     /// Authenticate with a stored credential and activate or delete one installed watchface
     /// (`watchfaces activate|delete`).
@@ -139,12 +137,9 @@ pub enum Intent {
     WatchfaceManage,
 }
 
-/// Watch-initiated pushes Gadgetbridge routes to `AsynchronousResponse` and which this host
-/// skips instead of failing the session.
+/// Watch-initiated pushes that arrive between requests and which this host skips instead of
+/// failing the session.
 ///
-/// Port of `HuaweiCommandSession.ignorableUnsolicited`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`); observed in
-/// `docs/fit4-connection-flow.md` ("Unsolicited pushes arrive in the same read batch as replies").
 pub const IGNORABLE_UNSOLICITED: [[u8; 2]; 3] = [
     // 0x01/0x3D WearStatus, pushed right after the HiChain bind completes.
     [0x01, 0x3d],
@@ -176,12 +171,7 @@ const AUTH_RECONNECT: &[PolicyRow] = &[
     row(0x01, 0x16, HOST, "docs/fit4-connection-flow.md step 2"),
     row(0x01, 0x33, HOST, "docs/fit4-connection-flow.md step 3"),
     row(0x01, 0x28, HOST, "docs/fit4-connection-flow.md step 6"),
-    row(
-        0x01,
-        0x13,
-        HOST,
-        "macos/HuaweiWatchCore/HuaweiAuthentication.swift legacy auth",
-    ),
+    row(0x01, 0x13, HOST, "docs/fit4-connection-flow.md legacy auth"),
     row(
         0x01,
         0x01,
@@ -210,7 +200,7 @@ const AUTH_RECONNECT: &[PolicyRow] = &[
         0x01,
         0x13,
         WATCH,
-        "macos/HuaweiWatchCore/HuaweiAuthentication.swift legacy reply",
+        "docs/fit4-connection-flow.md legacy reply",
     ),
 ];
 
@@ -274,8 +264,7 @@ const CAPABILITIES: &[PolicyRow] = &[
 /// Account submission, sent by every authenticated intent.
 /// Source: `docs/fit4-connection-flow.md` step 8 and "Account submission on every connection".
 ///
-/// Gadgetbridge queues `SendExtendedAccountRequest` on **every** connection
-/// (`service/devices/huawei/HuaweiSupportProvider.java:1056`). The Fit 4 ended a connection about
+/// Every authenticated connection submits the account id. The Fit 4 ended a connection about
 /// 26 s after it opened until this host sent it too (`docs/data/fit4-observed.md` quirk 8), so
 /// `pair`, `fetch` and `upload-music` all carry the row. It is the account **submission**, not the
 /// switch: `1a/01`–`1a/04` and `1a/06` stay on [`DENIED`].
@@ -332,10 +321,7 @@ const PUSHES: &[PolicyRow] = &[
 
 /// Music upload over `28` and the `25/09` metadata reply.
 ///
-/// Sources: `service/devices/huawei/HuaweiSupportProvider.java` in a Gadgetbridge checkout
-/// (`onInstallApp`), `AsynchronousResponse.java` (`handleFileUpload` and the
-/// `UploadMusicFileInfo` branch), `packets/FileUpload.java` and `packets/MusicControl.java`.
-/// The sequence is written out in `docs/data/music-upload.md`.
+/// Sources: `docs/data/music-upload.md` (file info, hash, chunk and completion stages).
 const UPLOAD_MUSIC: &[PolicyRow] = &[
     // File info, hash, consult ack, one chunk per watch request, and the completion ack.
     row(0x28, 0x02, HOST, "docs/data/music-upload.md 1. File info"),
@@ -397,10 +383,8 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
 
 /// Music deletion over `25/08`.
 ///
-/// Sources: `devices/huawei/packets/MusicControl.java` in a Gadgetbridge checkout
-/// (`MusicOperation`), `service/devices/huawei/requests/SendMusicOperation.java` and
-/// `activities/musicmanager/MusicManagerActivity.java` (`deletePlaylistFromDevice` operation `1`,
-/// `deleteMusicFromDevice` operation `4`). One command, both directions; the layout is in
+/// Sources: `docs/data/other.md`, "Music operations" (operation `1` deletes a playlist and
+/// `4` deletes songs). One command, both directions; the layout is in
 /// `docs/data/other.md`, "Music operations". No other music command is needed to delete, so this
 /// table deliberately has no read rows: the screen reads the library with `fetch music` first.
 const MUSIC_MANAGE: &[PolicyRow] = &[
@@ -420,8 +404,7 @@ const MUSIC_MANAGE: &[PolicyRow] = &[
 
 /// The only `27/03` operation values this build can send.
 ///
-/// `Watchface.WatchfaceOperation.operationActive` is `1` and `operationDelete` is `2`
-/// (`devices/huawei/packets/Watchface.java`). The intent row alone cannot inspect the payload, so
+/// Operation `1` activates and `2` deletes. The intent row alone cannot inspect the payload, so
 /// [`is_allowed_watchface_operation`] is called by the session immediately before it builds the
 /// request; any other value is refused.
 pub const WATCHFACE_OPERATIONS: [u8; 2] = [1, 2];
@@ -439,9 +422,8 @@ pub fn is_allowed_watchface_operation(intent: Intent, operation: u8) -> bool {
 
 /// Watchface activate/delete over `27/03`, plus the reads needed before and after it.
 ///
-/// Sources: `devices/huawei/packets/Watchface.java` in a Gadgetbridge checkout
-/// (`WatchfaceOperation`), `service/devices/huawei/requests/SendWatchfaceOperation.java` and
-/// `HuaweiWatchfaceManager.setWatchface`/`deleteWatchface` (both re-read `27/02` afterwards). The
+/// Sources: `docs/data/watchfaces.md` §1 (operation `1` activates and `2` deletes, and both
+/// re-read `27/02` afterwards). The
 /// reads are the same `27/01`/`27/02`/`27/06` rows as [`area_rows`]'s `WATCHFACES`, repeated here
 /// so this intent stands on its own; the layout is in `docs/data/watchfaces.md` §1. No `28` upload
 /// row and no `27/05` confirmation: a plain activate/delete does not use either.
@@ -497,14 +479,14 @@ const WATCHFACE_MANAGE: &[PolicyRow] = &[
 ];
 
 /// Commands that are never sent, with the reason shown to callers.
-/// Sources: `docs/data/README.md` ("Not ported"), Gadgetbridge request classes, and
+/// Sources: `docs/data/README.md` ("Not ported"), the documented request shapes, and
 /// `AGENTS.md` live-watch rules.
 ///
 /// The one exception is [`EXPERIMENT_CONFIGURE`]: those rows (including `01/05` here) are allowed
 /// only when the caller passes [`Experiment::CONFIGURE`] to [`is_allowed_with`]. [`EXPERIMENT_MAIN_DEVICE`]
 /// is the second, for `01/3f` and `01/3e` and the phone-info exchange,
 /// [`EXPERIMENT_DATASYNC_REPLY`] the third, for the `37/01` DataSync reply, and
-/// [`EXPERIMENT_GB_INIT`] the fourth, for the rest of Gadgetbridge's init queue.
+/// [`EXPERIMENT_INIT_QUEUE`] the fourth, for the rest of the documented init queue.
 ///
 /// `1a/05` is **not** on this list: it is the account-submission row every authenticated intent
 /// carries ([`ACCOUNT`]), the same one `pair` uses. The account *switch* (`1a/01`–`1a/04`,
@@ -760,13 +742,9 @@ pub fn is_allowed(intent: Intent, service: u8, command: u8, direction: Direction
 
 /// Rows only the user-approved main-device experiment may send or accept.
 ///
-/// Gadgetbridge's `initializeDynamicServices` queues `SendReverseCapabilitiesRequest` (`01/3f`,
-/// `DeviceConfig.ReverseCapabilities`) and `SendSetUpDeviceStatusRequest` (`01/3e`,
-/// `DeviceConfig.SetUpDeviceStatusRequest`) after capability discovery
-/// (`service/devices/huawei/HuaweiSupportProvider.java:1059-1060`). The first is sent when expanded
-/// bit 182 is set (`HuaweiState.supportsReverseCapabilities`), the second when bit 109 is set
-/// (`HuaweiState.supportsMultiDevice`); the second declares this host the watch's main device
-/// with relationship `1`.
+/// `01/3f` (reverse capabilities) and `01/3e` (set-up device status) follow capability discovery.
+/// The first is sent when expanded bit 182 is set, the second when bit 109 is set; the second
+/// declares this host the watch's main device with relationship `1`.
 ///
 /// This host normally sends neither. The user approved both for one experiment on 2026-11-23,
 /// and the approval overrides the read-only policy for exactly these commands and their replies
@@ -783,13 +761,13 @@ pub const EXPERIMENT_MAIN_DEVICE: &[PolicyRow] = &[
         0x01,
         0x3f,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendReverseCapabilitiesRequest",
+        "experiment 2026-11-23 (user-approved): SendReverseCapabilitiesRequest",
     ),
     row(
         0x01,
         0x3e,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendSetUpDeviceStatusRequest relationship 1",
+        "experiment 2026-11-23 (user-approved): SendSetUpDeviceStatusRequest relationship 1",
     ),
     row(
         0x01,
@@ -825,11 +803,9 @@ pub const EXPERIMENT_MAIN_DEVICE: &[PolicyRow] = &[
 
 /// Rows only the user-approved post-auth configure experiment may send.
 ///
-/// Gadgetbridge queues `GetProductInformationRequest` (`01/07`), `SetTimeRequest` (`01/05`,
-/// built from `DeviceConfig.TimeRequest` and `HuaweiUtil.getTimeAndZoneId`) and
-/// `GetBatteryLevelRequest` (`01/08`) right after authentication and before capability discovery
-/// (`service/devices/huawei/HuaweiSupportProvider.java:830-834`, the `initRequestQueue` of
-/// `initializeDeviceConfigure`). This host normally sends none of them; `01/05` is on [`DENIED`]. The Fit 4
+/// `01/07` (product information), `01/05` (set time) and `01/08` (battery) right after
+/// authentication and before capability discovery. This host normally sends none of them;
+/// `01/05` is on [`DENIED`]. The Fit 4
 /// ends a data connection after about 26 s (timer) and the user approved one experiment on
 /// 2026-11-23 to test whether the missing step is the reason
 /// (`docs/fit4-connection-flow.md`, "Post-auth configure experiment").
@@ -841,19 +817,19 @@ pub const EXPERIMENT_CONFIGURE: &[PolicyRow] = &[
         0x01,
         0x07,
         HOST,
-        "experiment 2026-11-23: Gadgetbridge initializeDeviceConfigure product information",
+        "experiment 2026-11-23: post-auth configure product information",
     ),
     row(
         0x01,
         0x05,
         HOST,
-        "experiment 2026-11-23: Gadgetbridge initializeDeviceConfigure set time (user-approved once)",
+        "experiment 2026-11-23: post-auth configure set time (user-approved once)",
     ),
     row(
         0x01,
         0x08,
         HOST,
-        "experiment 2026-11-23: Gadgetbridge initializeDeviceConfigure battery level",
+        "experiment 2026-11-23: post-auth configure battery level",
     ),
 ];
 
@@ -862,13 +838,12 @@ pub const EXPERIMENT_CONFIGURE: &[PolicyRow] = &[
 /// The Fit 4 sends the same 214-byte `37/01` `DataSync.ConfigCommand` three times during fetch and
 /// upload sessions, about five seconds apart, and ends the connection about 11.5 s after the third
 /// copy (`docs/data/fit4-observed.md` quirk 13). This host skipped every copy
-/// ([`IGNORABLE_UNSOLICITED`]); Gadgetbridge answers only a `featureManager` action-2 request
-/// (`AsynchronousResponse.handleDataSyncCommands`, `HuaweiDataSyncFeatureManager.onConfigCommand`)
-/// and this experiment lets the host answer the watch's copy the same way.
+/// ([`IGNORABLE_UNSOLICITED`]); only a `featureManager` action-2 request has a defined answer,
+/// and this experiment lets the host answer the watch's copy that way.
 ///
 /// The user approved the reply on 2026-11-23, overriding this build's read-only policy for exactly
 /// this command (`docs/fit4-connection-flow.md`, "DataSync config reply experiment"). The request
-/// is a config **query**; the reply is either Gadgetbridge's feature answer or the generic success
+/// is a config **query**; the reply is either the feature answer or the generic success
 /// acknowledgement, never a settings write. Only the host-to-watch row is here: the
 /// watch-to-host copy is already accepted by every connecting intent as the skippable push above.
 ///
@@ -881,13 +856,12 @@ pub const EXPERIMENT_DATASYNC_REPLY: &[PolicyRow] = &[row(
     "experiment 2026-11-23 (user-approved): the answer to the watch's DataSync config request",
 )];
 
-/// Rows only the user-approved Gadgetbridge-init experiment may send or accept.
+/// Rows only the user-approved init-queue experiment may send or accept.
 ///
-/// Gadgetbridge's `initializeDynamicServices` queues the rest of its init chain after the account
-/// command (`service/devices/huawei/HuaweiSupportProvider.java:1055-1102`); this host normally
-/// sends none of it. The user authorised one experiment on 2026-11-23 that sends the queue in
-/// Gadgetbridge's order, gated exactly as Gadgetbridge gates each step
-/// (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue experiment").
+/// The rest of the init chain follows the account command; this host normally sends none of it.
+/// The user authorised one experiment on 2026-11-23 that sends the queue in its documented order,
+/// with each step behind the gate the watch's own capabilities impose
+/// (`docs/fit4-connection-flow.md`, "Init queue experiment").
 ///
 /// Only the **reads** and the session/handshake steps are listed. Every settings write in that
 /// queue (DND delete/add, lift-to-wake, wrist, rotate, notification state, wear-message push,
@@ -897,19 +871,19 @@ pub const EXPERIMENT_DATASYNC_REPLY: &[PolicyRow] = &[row(
 /// refused by [`DENIED`] or simply absent here, so the experiment cannot reach it.
 ///
 /// `01/3f`, `01/3e`, `01/10` and `37/02` are the main-device declaration the experiment shares
-/// with [`EXPERIMENT_MAIN_DEVICE`]: Gadgetbridge queues them in the middle of this chain, and a
+/// with [`EXPERIMENT_MAIN_DEVICE`]: they sit in the middle of this chain, and a
 /// watch that treats this host as its phone asks for phone information (`01/10`)
 /// (`docs/data/fit4-observed.md` quirk 11).
 ///
 /// Nothing here is reachable through [`is_allowed`]; only [`is_allowed_with`] with
-/// [`Experiment::GB_INIT`] grants these rows.
-pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
+/// [`Experiment::INIT_QUEUE`] grants these rows.
+pub const EXPERIMENT_INIT_QUEUE: &[PolicyRow] = &[
     // 01/3C GetDualChannel: gated on expanded bit 56, which the Fit 4 does not set.
     row(
         0x01,
         0x3c,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetDualChannelRequest",
+        "experiment 2026-11-23 (user-approved): GetDualChannelRequest",
     ),
     row(
         0x01,
@@ -924,7 +898,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x31,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetSettingRelatedRequest",
+        "experiment 2026-11-23 (user-approved): GetSettingRelatedRequest",
     ),
     row(
         0x01,
@@ -937,7 +911,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x30,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge AcceptAgreement.Request",
+        "experiment 2026-11-23 (user-approved): AcceptAgreement.Request",
     ),
     row(
         0x01,
@@ -950,13 +924,13 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x3f,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendReverseCapabilitiesRequest",
+        "experiment 2026-11-23 (user-approved): SendReverseCapabilitiesRequest",
     ),
     row(
         0x01,
         0x3e,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendSetUpDeviceStatusRequest relationship 1",
+        "experiment 2026-11-23 (user-approved): SendSetUpDeviceStatusRequest relationship 1",
     ),
     row(
         0x01,
@@ -994,7 +968,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x12,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetActivityTypeRequest",
+        "experiment 2026-11-23 (user-approved): GetActivityTypeRequest",
     ),
     row(
         0x01,
@@ -1007,7 +981,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x3d,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetWearStatusRequest",
+        "experiment 2026-11-23 (user-approved): GetWearStatusRequest",
     ),
     row(
         0x01,
@@ -1020,7 +994,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x35,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetConnectStatusRequest (connected = 1)",
+        "experiment 2026-11-23 (user-approved): GetConnectStatusRequest (connected = 1)",
     ),
     row(
         0x01,
@@ -1033,7 +1007,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x1d,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetDndLiftWristTypeRequest (read)",
+        "experiment 2026-11-23 (user-approved): GetDndLiftWristTypeRequest (read)",
     ),
     row(
         0x01,
@@ -1046,7 +1020,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x02,
         0x05,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetNotificationCapabilitiesRequest",
+        "experiment 2026-11-23 (user-approved): GetNotificationCapabilitiesRequest",
     ),
     row(
         0x02,
@@ -1058,7 +1032,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x02,
         0x02,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetNotificationConstraintsRequest",
+        "experiment 2026-11-23 (user-approved): GetNotificationConstraintsRequest",
     ),
     row(
         0x02,
@@ -1071,7 +1045,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x27,
         0x01,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetWatchfaceParams",
+        "experiment 2026-11-23 (user-approved): GetWatchfaceParams",
     ),
     row(
         0x27,
@@ -1083,7 +1057,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x2a,
         0x06,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetAppInfoParams",
+        "experiment 2026-11-23 (user-approved): GetAppInfoParams",
     ),
     row(
         0x2a,
@@ -1096,7 +1070,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x01,
         0x21,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge SendGetDefaultSwitch (read)",
+        "experiment 2026-11-23 (user-approved): SendGetDefaultSwitch (read)",
     ),
     row(
         0x01,
@@ -1109,7 +1083,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x25,
         0x04,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetMusicInfoParams",
+        "experiment 2026-11-23 (user-approved): GetMusicInfoParams",
     ),
     row(
         0x25,
@@ -1121,7 +1095,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x25,
         0x0d,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetExtendedMusicInfoParams",
+        "experiment 2026-11-23 (user-approved): GetExtendedMusicInfoParams",
     ),
     row(
         0x25,
@@ -1134,7 +1108,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x03,
         0x02,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetContactsCount",
+        "experiment 2026-11-23 (user-approved): GetContactsCount",
     ),
     row(
         0x03,
@@ -1147,7 +1121,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x09,
         0x15,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetOTAChangeLog",
+        "experiment 2026-11-23 (user-approved): GetOTAChangeLog",
     ),
     row(
         0x09,
@@ -1160,7 +1134,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x17,
         0x15,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetWorkoutCapability",
+        "experiment 2026-11-23 (user-approved): GetWorkoutCapability",
     ),
     row(
         0x17,
@@ -1173,7 +1147,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x08,
         0x03,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetEventAlarmList",
+        "experiment 2026-11-23 (user-approved): GetEventAlarmList",
     ),
     row(
         0x08,
@@ -1185,7 +1159,7 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
         0x08,
         0x04,
         HOST,
-        "experiment 2026-11-23 (user-approved): Gadgetbridge GetSmartAlarmList",
+        "experiment 2026-11-23 (user-approved): GetSmartAlarmList",
     ),
     row(
         0x08,
@@ -1198,26 +1172,26 @@ pub const EXPERIMENT_GB_INIT: &[PolicyRow] = &[
 /// Which reply the user-approved DataSync experiment sends to a watch `37/01`.
 ///
 /// The CLI flag `--experiment-datasync-reply` selects it once per connection through
-/// `huabridge_session::connect::ConnectOptions::with_experiment_datasync_reply`: `1` is
-/// Gadgetbridge's behaviour (`Gadgetbridge`), `ack` also answers packages Gadgetbridge has no
-/// callback for (`Ack`), and anything else keeps the old skip (`Off`).
+/// `huabridge_session::connect::ConnectOptions::with_experiment_datasync_reply`: `1` answers only
+/// the feature-manager request (`FeatureManager`), `ack` also answers packages the watch sends
+/// without a matching handler (`Ack`), and anything else keeps the old skip (`Off`).
 /// `docs/fit4-connection-flow.md`, "DataSync config reply experiment".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DataSyncReply {
     /// No reply: every `37/01` stays an ignorable push (the default).
     #[default]
     Off,
-    /// Answer as Gadgetbridge does: only a `featureManager` request with action `2` gets its
-    /// feature answer, everything else stays unanswered.
-    Gadgetbridge,
+    /// Answer only a `featureManager` request with action `2` with its feature payload;
+    /// everything else stays unanswered.
+    FeatureManager,
     /// Answer the `featureManager` case byte-for-byte and every other request with the generic
     /// success acknowledgement (`crate::codec::device::datasync_config_ack_payload`).
     Ack,
 }
 
 impl DataSyncReply {
-    /// The flag value that selects [`Self::Gadgetbridge`].
-    pub const FLAG_GADGETBRIDGE: &'static str = "1";
+    /// The flag value that selects [`Self::FeatureManager`].
+    pub const FLAG_FEATURE_MANAGER: &'static str = "1";
     /// The flag value that selects [`Self::Ack`].
     pub const FLAG_ACK: &'static str = "ack";
 
@@ -1225,7 +1199,7 @@ impl DataSyncReply {
     #[must_use]
     pub fn from_flag_value(value: &str) -> Self {
         match value.trim() {
-            Self::FLAG_GADGETBRIDGE => Self::Gadgetbridge,
+            Self::FLAG_FEATURE_MANAGER => Self::FeatureManager,
             Self::FLAG_ACK => Self::Ack,
             _ => Self::Off,
         }
@@ -1242,7 +1216,7 @@ impl DataSyncReply {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::Gadgetbridge => "gadgetbridge",
+            Self::FeatureManager => "feature-manager",
             Self::Ack => "ack",
         }
     }
@@ -1253,7 +1227,7 @@ impl DataSyncReply {
 /// A flag set, because the experiments are independent and may be on together:
 /// [`Self::CONFIGURE`] is `--experiment-configure`, [`Self::MAIN_DEVICE`] is
 /// `--experiment-main-device`, [`Self::DATASYNC_REPLY`] is
-/// `--experiment-datasync-reply` and [`Self::GB_INIT`] is `--experiment-gb-init`.
+/// `--experiment-datasync-reply` and [`Self::INIT_QUEUE`] is `--experiment-init-queue`.
 /// [`Self::OFF`] is the default everywhere; changing it needs an explicit decision and is
 /// documented in `docs/fit4-connection-flow.md`. The account submission is not an experiment: it
 /// is on for every authenticated connection (`--no-submit-account` only for diagnostics).
@@ -1263,7 +1237,7 @@ pub struct Experiment(u8);
 impl Experiment {
     /// No experiment: the intent tables and the deny-list decide.
     pub const OFF: Self = Self(0);
-    /// `--experiment-configure`: send Gadgetbridge's post-auth configure step.
+    /// `--experiment-configure`: send the post-auth configure step.
     pub const CONFIGURE: Self = Self(1 << 0);
     /// `--experiment-main-device`: declare this host the watch's main device (`01/3f`,
     /// then `01/3e`), approved by the user on 2026-11-23.
@@ -1271,9 +1245,9 @@ impl Experiment {
     /// `--experiment-datasync-reply`: answer the watch's repeated `37/01` DataSync config
     /// request, approved by the user on 2026-11-23.
     pub const DATASYNC_REPLY: Self = Self(1 << 2);
-    /// `--experiment-gb-init`: run the rest of Gadgetbridge's non-settings init queue,
+    /// `--experiment-init-queue`: run the rest of the non-settings init queue,
     /// approved by the user on 2026-11-23.
-    pub const GB_INIT: Self = Self(1 << 3);
+    pub const INIT_QUEUE: Self = Self(1 << 3);
 
     /// This set plus `other`.
     #[must_use]
@@ -1304,7 +1278,7 @@ impl Experiment {
         (self.contains(Self::CONFIGURE) && grants(EXPERIMENT_CONFIGURE))
             || (self.contains(Self::MAIN_DEVICE) && grants(EXPERIMENT_MAIN_DEVICE))
             || (self.contains(Self::DATASYNC_REPLY) && grants(EXPERIMENT_DATASYNC_REPLY))
-            || (self.contains(Self::GB_INIT) && grants(EXPERIMENT_GB_INIT))
+            || (self.contains(Self::INIT_QUEUE) && grants(EXPERIMENT_INIT_QUEUE))
     }
 }
 
@@ -2111,7 +2085,7 @@ mod tests {
         for operation in [0, 3, 4, 0x7f, 0xff] {
             assert!(
                 !is_allowed_watchface_operation(Intent::WatchfaceManage, operation),
-                "{operation} is not an operation Gadgetbridge defines"
+                "{operation} is not a documented operation"
             );
         }
         for intent in every_intent() {
@@ -2235,15 +2209,15 @@ mod tests {
     fn datasync_reply_parses_its_two_flag_values() {
         assert_eq!(
             DataSyncReply::from_flag_value("1"),
-            DataSyncReply::Gadgetbridge
+            DataSyncReply::FeatureManager
         );
         assert_eq!(
             DataSyncReply::from_flag_value(" 1\n"),
-            DataSyncReply::Gadgetbridge
+            DataSyncReply::FeatureManager
         );
         assert_eq!(DataSyncReply::from_flag_value("ack"), DataSyncReply::Ack);
         assert_eq!(DataSyncReply::from_flag_value(" ack\n"), DataSyncReply::Ack);
-        for value in ["", "0", "true", "gadgetbridge", "ACK", "2"] {
+        for value in ["", "0", "true", "feature-manager", "ACK", "2"] {
             assert_eq!(
                 DataSyncReply::from_flag_value(value),
                 DataSyncReply::Off,
@@ -2253,7 +2227,7 @@ mod tests {
         assert_eq!(DataSyncReply::default(), DataSyncReply::Off);
         assert!(DataSyncReply::Off.is_off());
         assert!(!DataSyncReply::Ack.is_off());
-        assert_eq!(DataSyncReply::Gadgetbridge.name(), "gadgetbridge");
+        assert_eq!(DataSyncReply::FeatureManager.name(), "feature-manager");
         assert_eq!(DataSyncReply::Ack.name(), "ack");
     }
 
@@ -2272,7 +2246,7 @@ mod tests {
         let every = Experiment::CONFIGURE
             .with(Experiment::MAIN_DEVICE)
             .with(Experiment::DATASYNC_REPLY)
-            .with(Experiment::GB_INIT);
+            .with(Experiment::INIT_QUEUE);
         for intent in every_intent() {
             for direction in [Direction::HostToWatch, Direction::WatchToHost] {
                 assert_eq!(
@@ -2295,8 +2269,8 @@ mod tests {
 
     /// The init-queue experiment: only reads and session steps, never a settings write.
     #[test]
-    fn the_gb_init_experiment_grants_reads_and_the_declaration_only() {
-        let host: Vec<(u8, u8)> = EXPERIMENT_GB_INIT
+    fn the_init_queue_experiment_grants_reads_and_the_declaration_only() {
+        let host: Vec<(u8, u8)> = EXPERIMENT_INIT_QUEUE
             .iter()
             .filter(|row| row.direction == Direction::HostToWatch)
             .map(|row| (row.service, row.command))
@@ -2327,7 +2301,7 @@ mod tests {
                 (0x08, 0x03),
                 (0x08, 0x04),
             ],
-            "the queue keeps Gadgetbridge's order"
+            "the queue keeps the documented order"
         );
 
         for intent in every_intent() {
@@ -2349,12 +2323,12 @@ mod tests {
                         service,
                         command,
                         Direction::HostToWatch,
-                        Experiment::GB_INIT
+                        Experiment::INIT_QUEUE
                     ),
                     "intent {intent:?} refused {service:02x}/{command:02x} with the experiment on"
                 );
             }
-            // The settings writes Gadgetbridge's queue also contains stay refused.
+            // The settings writes the same queue also contains stay refused.
             for (service, command) in [
                 (0x01, 0x04), // date format
                 (0x01, 0x05), // set time (the configure experiment's, not this one)
@@ -2388,7 +2362,13 @@ mod tests {
             ] {
                 for direction in [Direction::HostToWatch, Direction::WatchToHost] {
                     assert_eq!(
-                        is_allowed_with(intent, service, command, direction, Experiment::GB_INIT),
+                        is_allowed_with(
+                            intent,
+                            service,
+                            command,
+                            direction,
+                            Experiment::INIT_QUEUE
+                        ),
                         is_allowed(intent, service, command, direction),
                         "intent {intent:?} changed settings command {service:02x}/{command:02x} with the init experiment"
                     );
@@ -2400,7 +2380,7 @@ mod tests {
                 0x01,
                 0x05,
                 Direction::HostToWatch,
-                Experiment::GB_INIT
+                Experiment::INIT_QUEUE
             ));
         }
     }
@@ -2408,7 +2388,7 @@ mod tests {
     /// The init experiment carries the declaration, so a main-device session and a GB-init session
     /// agree on the rows they need.
     #[test]
-    fn the_gb_init_experiment_includes_the_main_device_declaration() {
+    fn the_init_queue_experiment_includes_the_main_device_declaration() {
         for (service, command) in [(0x01, 0x3f), (0x01, 0x3e), (0x01, 0x10), (0x37, 0x02)] {
             assert!(
                 EXPERIMENT_MAIN_DEVICE
@@ -2417,7 +2397,7 @@ mod tests {
                 "the declaration table lost {service:02x}/{command:02x}"
             );
             assert!(
-                EXPERIMENT_GB_INIT
+                EXPERIMENT_INIT_QUEUE
                     .iter()
                     .any(|row| { row.service == service && row.command == command }),
                 "the init table is missing {service:02x}/{command:02x}"
@@ -2431,12 +2411,12 @@ mod tests {
         let all = Experiment::CONFIGURE
             .with(Experiment::MAIN_DEVICE)
             .with(Experiment::DATASYNC_REPLY)
-            .with(Experiment::GB_INIT);
+            .with(Experiment::INIT_QUEUE);
         for flag in [
             Experiment::CONFIGURE,
             Experiment::MAIN_DEVICE,
             Experiment::DATASYNC_REPLY,
-            Experiment::GB_INIT,
+            Experiment::INIT_QUEUE,
         ] {
             assert!(all.contains(flag));
             assert!(!flag.is_off());

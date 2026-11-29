@@ -1,9 +1,5 @@
 //! App area (`2A/06`, `2A/03`): platform parameters and installed apps.
 //!
-//! Port of `HuaweiAppReader.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-//! `devices/huawei/packets/App.java` and `docs/data/other.md`.
-//!
 //! Parameters are best effort (`parametersError`), the app list is required. The gate is the app
 //! service: the observed Fit 4 advertises `2A/01` and `2A/06` only, yet answers `2A/03`, so a
 //! command-level gate would skip it.
@@ -14,9 +10,6 @@ use super::{AreaError, exchange};
 use crate::connect::AuthenticatedSession;
 
 /// Reads platform parameters and the installed app list.
-///
-/// Port of `HuaweiAppReader.read(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 ///
 /// # Errors
 ///

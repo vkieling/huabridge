@@ -1,9 +1,7 @@
 //! Event and smart alarms (`08/03`, `08/04`).
 //!
-//! Read-only port of `HuaweiAlarmReader`
-//! (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`); spec:
-//! `devices/huawei/packets/Alarms.java` (`EventAlarmsList`, `SmartAlarmList`) and
-//! `docs/data/other.md`. Write requests (`08/01`, `08/02`) and alarm changes stay out of scope.
+//! Read-only; the layouts are in `docs/data/other.md`. Write requests (`08/01`, `08/02`) and
+//! alarm changes stay out of scope.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -21,13 +19,12 @@ pub const EVENT_ALARMS: u8 = 0x03;
 /// Command id of the smart-alarm entry.
 pub const SMART_ALARM: u8 = 0x04;
 
-/// The `0x7f` result code that means "OK" (`Alarms.java` has no constant; `0x000186A0`).
+/// The `0x7f` result code that means "OK" (`0x000186A0`).
 const SUCCESS: u64 = 100_000;
 
 /// One event alarm from an `08/03` reply.
 ///
-/// Port of `HuaweiAlarmReader.eventAlarms` (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`);
-/// spec: `devices/huawei/packets/Alarms.java` (`EventAlarm`). A key is omitted from JSON when the
+/// A key is omitted from JSON when the
 /// watch did not send the tag, matching the Swift dictionary that only sets present keys.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,8 +51,6 @@ pub struct EventAlarm {
 
 /// The smart alarm from an `08/04` reply.
 ///
-/// Port of `HuaweiAlarmReader.smartAlarm` (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`);
-/// spec: `devices/huawei/packets/Alarms.java` (`SmartAlarm`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SmartAlarm {
@@ -78,8 +73,7 @@ pub struct SmartAlarm {
 
 /// Combined output of the alarms area.
 ///
-/// Port of the dictionary built by `HuaweiAlarmReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`). A sub-read the watch does not
+/// A sub-read the watch does not
 /// advertise leaves its key out, exactly like the Swift dictionary.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,9 +123,6 @@ impl AlarmsError {
 
 /// Builds the event-alarm list request, an empty `01` tag.
 ///
-/// Port of `EventAlarmsList.Request` (`devices/huawei/packets/Alarms.java`) as used by
-/// `HuaweiAlarmReader.eventAlarms`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`).
 #[must_use]
 pub fn event_alarms_request() -> Message {
     Message::new(SERVICE, EVENT_ALARMS, Tlv::encode_empty_tags(&[0x01]))
@@ -139,9 +130,6 @@ pub fn event_alarms_request() -> Message {
 
 /// Builds the smart-alarm request, an empty `01` tag.
 ///
-/// Port of `SmartAlarmList.Request` (`devices/huawei/packets/Alarms.java`) as used by
-/// `HuaweiAlarmReader.smartAlarm`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`).
 #[must_use]
 pub fn smart_alarm_request() -> Message {
     Message::new(SERVICE, SMART_ALARM, Tlv::encode_empty_tags(&[0x01]))
@@ -149,9 +137,6 @@ pub fn smart_alarm_request() -> Message {
 
 /// Parses an `08/03` reply into its list of event alarms, in wire order.
 ///
-/// Port of `HuaweiAlarmReader.eventAlarms`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`); spec:
-/// `devices/huawei/packets/Alarms.java` (`EventAlarmsList.Response`).
 pub fn parse_event_alarms(payload: &[u8]) -> Result<Vec<EventAlarm>, AlarmsError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "08/03")?;
@@ -184,10 +169,6 @@ pub fn parse_event_alarms(payload: &[u8]) -> Result<Vec<EventAlarm>, AlarmsError
 
 /// Parses an `08/04` reply, returning `None` when the watch sent no `81 { 82 { … } }` entry.
 ///
-/// Port of `HuaweiAlarmReader.smartAlarm`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`); spec:
-/// `devices/huawei/packets/Alarms.java` (`SmartAlarmList.Response`, which also allows a null
-/// smart alarm).
 pub fn parse_smart_alarm(payload: &[u8]) -> Result<Option<SmartAlarm>, AlarmsError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "08/04")?;
@@ -218,8 +199,7 @@ pub fn parse_smart_alarm(payload: &[u8]) -> Result<Option<SmartAlarm>, AlarmsErr
 
 /// Reads both alarm sub-areas that the watch advertises.
 ///
-/// Port of `HuaweiAlarmReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`). `supports(service, command)` is
+/// `supports(service, command)` is
 /// called exactly like `HuaweiCapabilities.supports(_:in:)`, including the `command == 0x01`
 /// form that only asks about the service. `request` sends one message and returns the decrypted
 /// reply payload; framing and encryption stay in the caller.
@@ -245,9 +225,6 @@ where
 
 /// Value of `0x7f`, rejecting anything but the documented success code.
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`); spec:
-/// `devices/huawei/packets/Alarms.java` (no explicit check, `0x000186A0` is success everywhere).
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), AlarmsError> {
     let Some(raw) = tlv.first(0x7f) else {
         return Ok(());
@@ -267,8 +244,6 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), AlarmsError> {
 
 /// Parses every `tag` value as its own TLV.
 ///
-/// Port of `HuaweiDataEncoding.nested`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, AlarmsError> {
     tlv.all(tag)
         .map(Tlv::parse)
@@ -278,8 +253,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, AlarmsError> {
 
 /// Big-endian unsigned integer, or `None` when empty or longer than eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_u64(value: &[u8]) -> Option<u64> {
     if value.is_empty() || value.len() > 8 {
         return None;
@@ -293,16 +266,12 @@ fn value_u64(value: &[u8]) -> Option<u64> {
 
 /// Boolean form of an integer tag.
 ///
-/// Port of `HuaweiDataEncoding.bool`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_bool(value: &[u8]) -> Option<bool> {
     value_u64(value).map(|number| number != 0)
 }
 
 /// UTF-8 string, or `None` when the bytes are not valid UTF-8.
 ///
-/// Port of `HuaweiDataEncoding.string`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_string(value: &[u8]) -> Option<String> {
     std::str::from_utf8(value).ok().map(str::to_owned)
 }
@@ -317,8 +286,8 @@ mod tests {
     }
 
     #[test]
-    fn requests_match_the_gadgetbridge_empty_tag_layout() {
-        // Alarms.java EventAlarmsList.Request / SmartAlarmList.Request: a single empty 0x01.
+    fn requests_match_the_documented_empty_tag_layout() {
+        // The event and smart alarm list requests: a single empty 0x01.
         let request = event_alarms_request();
         assert_eq!(request.service, 0x08);
         assert_eq!(request.command, 0x03);

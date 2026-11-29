@@ -25,7 +25,7 @@
         ]
       },
       "name" : "encode-empty-tags-01-02-03-04",
-      "source" : "ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout \/ HuaweiTLV.encodeEmptyTags"
+      "source" : "link-parameters request and empty-tag encoding"
     },
     {
       "expected" : {

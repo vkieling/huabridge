@@ -4,7 +4,7 @@ This runbook turns one registry row into a row with real-watch evidence. A row m
 three tiers (`Support` in `crates/huabridge-devices/src/profile.rs`):
 
 - `unverified`: no source states the model's behaviour. Read-only.
-- `experimental`: Gadgetbridge ships the model as experimental and its coordinator differs from a
+- `experimental`: the reference client ships the model as experimental and its coordinator differs from a
   verified model's only in presentation; the row borrows that model's quirks with
   `QuirksSource::InheritedFrom`. Writes need an explicit per-operation acknowledgement
   (`--experimental-ok` in the CLI, a warning dialog in the desktop).
@@ -13,9 +13,9 @@ three tiers (`Support` in `crates/huabridge-devices/src/profile.rs`):
 
 The first worked example is the **Honor MagicWatch 2** (`honor-magic-watch-2`), an `unverified`
 row: Bluetooth Classic, the **Huawei** SDP UUID (`HonorMagicWatch2Coordinator` extends
-`HuaweiBRCoordinator`), and Gadgetbridge's `isTransactionCrypted()` overridden to `false`. Its
+`HuaweiBRCoordinator`), and the reference client's `isTransactionCrypted()` overridden to `false`. Its
 authentication path is not in the registry (`authHint = unknown`); the session must select it
-from LinkParams, exactly as Gadgetbridge does.
+from LinkParams, exactly as the reference client does.
 
 The four **experimental HarmonyOS Watch Fit** rows (Fit 3, Fit 4 Pro, Fit 5, Fit 5 Pro) start
 from the Fit 4's behaviour with `quirksSource = inherited from watch-fit-4`. Their promotion run
@@ -35,13 +35,11 @@ authorization for the class of operation in this conversation, and run each step
 - The phone's Bluetooth is off, or Huawei Health is force-quit. A phone holding the Classic link
   is the leading explanation for `transport timed out` runs (`docs/debugging.md`, "Unreachable
   watch / Huawei Health holding the link").
-- You know which row is under test and what Gadgetbridge says about it:
+- You know which row is under test and what the reference client says about it:
   - model id and name patterns (`crates/huabridge-devices/src/registry.rs`);
   - transport and SDP UUID (`docs/devices/README.md`, "Transport and the SDP service");
-  - coordinator source under
-    `app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/` in a Gadgetbridge
-    checkout;
-  - `isTransactionCrypted()` and any `supportsHiChainPake()` override.
+  - the recorded source file for the row (the `source` field in the registry);
+  - `transactions_encrypted` and the authentication hint.
 - The account is configured: `huabridge-fit account status` prints the masked id and its source.
   Do not print `~/.config/huabridge/account.json` or `credentials.json`.
 - Build the live wrapper once: `scripts/build-cli-app.sh`. Every live example below uses
@@ -133,7 +131,7 @@ With the stored credential this opens **one read-only `fetch device` session** a
 - `session.status`, `pairingIntent`, `authenticationPath`;
 - `linkParameters.deviceSupportType`, `authenticationVersion`, `authenticationMode`;
 - `transactionsEncrypted.observed` and `.negotiatedMethod`, plus `.expected` and
-  `.expectedSource: "gadgetbridge"`;
+  `.expectedSource: "profile"`;
 - the capability map (`serviceCount`, ids, `commandCount`, `expandedCapabilityCount`);
 - `versions` (`hardwareVersion`, `softwareVersion`, `productModel`) and **never** the serial or
   device name;
@@ -142,7 +140,7 @@ With the stored credential this opens **one read-only `fetch device` session** a
 
 For the MagicWatch 2, check that:
 
-- the chosen `authenticationPath` matches the LinkParams support type by Gadgetbridge's
+- the chosen `authenticationPath` matches the LinkParams support type by the reference client's
   `isHiChain3` rule (4 → HiChain 3, 2/8 → HiChain Lite, 0/1/3 → HiChain/Legacy);
 - `expectedSdp` is `huawei`;
 - `transactionsEncrypted.expected` is `false` and comes from the profile's
@@ -194,7 +192,7 @@ summary.
 
 ## 7. Recording a deviation as a quirk
 
-A deviation is only a quirk when the trace shows it and Gadgetbridge does not already do the same
+A deviation is only a quirk when the trace shows it and the reference client does not already do the same
 thing. Record it in all four places, in this order:
 
 1. **`Quirks` field** (`crates/huabridge-devices/src/quirks.rs`): a named `bool` whose doc comment
@@ -203,7 +201,7 @@ thing. Record it in all four places, in this order:
 2. **Registry row**: add the flag to the model's own `Quirks` constant (only after verification);
    never copy `Quirks::WATCH_FIT_4`.
 3. **`docs/architecture.md`**, "Model quirks": one row with *Flag*, *Effect*, *Where it is applied*
-   and the *Gadgetbridge default*. A gated effect names the consumer that reads the flag; a
+   and the *the reference client default*. A gated effect names the consumer that reads the flag; a
    general tolerant superset says so and justifies why it is safe for every model.
 4. **Simulator and tests**: `huabridge-sim` reproduces the watch side without
    `huabridge_proto::{auth, codec}` (it may use `crc`, `frame`, `message`, `tlv`), and a session or
@@ -220,7 +218,7 @@ Flip the row to `Support::Verified` only when **all** of these hold:
 - SDP returns the UUID the registry row expects, with an RFCOMM channel.
 - One bind succeeded and a later run reconnected with the stored credential (the report shows
   `session.status: "ok"` and a sensible `pairingIntent`).
-- The chosen `authenticationPath` agrees with LinkParams and Gadgetbridge's selector.
+- The chosen `authenticationPath` agrees with LinkParams and the reference client's selector.
 - Every advertised area was read once; every unread area is `skipped` by a capability gate, not a
   timeout.
 - Every deviation has a `Quirks` flag, an architecture-table row, and a test or simulator case —
@@ -254,7 +252,7 @@ writes stay unconfirmed. The report from §5 prints `versions.productModel`; use
 never the Bluetooth name, in the alias.
 
 Then change the registry row (a dedicated constructor like `watch_fit_4()` when the row needs its
-own quirk set). Keep the Gadgetbridge source in `RegistryEntry::source`; the table stays
+own quirk set). Keep the the reference client source in `RegistryEntry::source`; the table stays
 reproducible. If any item above is missing, the row stays at its current tier (`untested` or
 `experimental`) and the evidence is attached to the open item.
 
@@ -269,14 +267,14 @@ the trace.
 - Date / region / firmware: <YYYY-MM-DD> / <region> / <softwareVersion from --report>
 - Registry row: support=<verified|experimental|unverified>, family=<harmonyFit|other>,
   quirksSource=<observed|inherited from watch-fit-4>
-- Registry row: transport=<classic|le>, SDP=<huawei|honor|none>, source=<Coordinator.java>
-- Gadgetbridge: isTransactionCrypted=<true|false>, supportsHiChainPake=<yes|no|absent>
+- Registry row: transport=<classic|le>, SDP=<huawei|honor|none>, source=<source file>
+- The reference client: isTransactionCrypted=<true|false>, supportsHiChainPake=<yes|no|absent>
 - SDP: expectedRecordFound=<bool>, rfcommChannelPresent=<bool>
 - Session: status=<ok|failed|skipped>, intent=<firstBind|resumeBind|reconnect>,
   authPath=<legacy|hiChainLite|hiChain>
 - LinkParams: supportType=<n>, authVersion=<n>, authMode=<n>
 - Encryption: observed=<bool>, negotiatedMethod=<aesCbc|aesGcm>,
-  expected=<bool> (gadgetbridge)
+  expected=<bool> (profile)
 - Capabilities: services=<n>, commands=<n>, expandedBits=<n>
 - Steps: <copy the Steps line from --report>
 - Account submission: <accountResponse>

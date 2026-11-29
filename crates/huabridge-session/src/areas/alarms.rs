@@ -1,10 +1,5 @@
 //! Alarms area (`08/03`, `08/04`).
 //!
-//! Port of `HuaweiAlarmReader.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`); spec:
-//! `devices/huawei/packets/Alarms.java` (`EventAlarmsList`, `SmartAlarmList`) and
-//! `docs/data/other.md`.
-//!
 //! The event-alarm list is only requested when `08/03` was advertised and the smart alarm only
 //! when `08/04` was; the Fit 4 advertises the former and not the latter
 //! (`docs/data/fit4-observed.md`). A read failure throws, exactly like the Swift reader.
@@ -15,9 +10,6 @@ use super::{AreaError, exchange};
 use crate::connect::AuthenticatedSession;
 
 /// Reads every alarm sub-area the watch advertises.
-///
-/// Port of `HuaweiAlarmReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiAlarmReader.swift`).
 ///
 /// # Errors
 ///

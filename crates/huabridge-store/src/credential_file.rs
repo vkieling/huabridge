@@ -1,10 +1,5 @@
 //! Swift-compatible credential file (`~/.config/huabridge/credentials.json`, mode 0600).
 //!
-//! Port of `FileHuaweiCredentialStore` and `HuaweiCredentialMigration`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`) plus the record format in
-//! `macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`. The format is documented in
-//! `docs/fit4-connection-flow.md` (Credentials).
-//!
 //! The file is a JSON object mapping `slot[:deviceAddress]` to a base64-encoded record. The record
 //! bytes themselves are opaque to the store; the typed helpers in this module only exist so a
 //! Swift-written file can be decoded and compared semantically (Swift's `JSONEncoder` key order is
@@ -25,8 +20,6 @@ use thiserror::Error;
 
 /// Environment variable that overrides the credential file location.
 ///
-/// Port of the `HUABRIDGE_CREDENTIALS_FILE` lookup in `FileHuaweiCredentialStore.defaultURL`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
 pub const CREDENTIALS_FILE_ENV: &str = "HUABRIDGE_CREDENTIALS_FILE";
 
 /// Pre-rename credential-file override, still accepted with one deprecation line.
@@ -43,8 +36,6 @@ static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub enum CredentialFileError {
     /// The root value is not a JSON object of base64 strings, or a value is not valid base64.
     ///
-    /// Port of `HuaweiCredentialStoreError.invalidFile`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`).
     #[error("The credentials file is not valid JSON; no pairing action was attempted.")]
     InvalidFile,
     /// The bytes are not JSON at all.
@@ -78,8 +69,7 @@ impl From<CredentialFileError> for CredentialError {
 
 /// Credentials on disk instead of Keychain, so rebuilding the ad-hoc-signed app never prompts.
 ///
-/// Port of `FileHuaweiCredentialStore`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`). Keys are
+/// Keys are
 /// `slot[:DEVICE_ADDRESS]` with the address upper-cased; values are base64 record bytes. Unknown
 /// keys are preserved on every write.
 #[derive(Debug, Clone)]
@@ -95,9 +85,6 @@ impl FileCredentialStore {
     }
 
     /// Builds the store from `HUABRIDGE_CREDENTIALS_FILE`, else the default location.
-    ///
-    /// Port of `FileHuaweiCredentialStore.defaultURL`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
     ///
     /// # Errors
     ///
@@ -115,7 +102,7 @@ impl FileCredentialStore {
 
     /// Reads every entry, keeping unknown keys.
     ///
-    /// Port of the private `load` method (`FileHuaweiCredentialStore.swift`). A missing or empty
+    /// A missing or empty
     /// file is an empty map, exactly as in Swift. Malformed JSON yields
     /// [`CredentialFileError::Parse`]; a valid document with the wrong shape yields
     /// [`CredentialFileError::InvalidFile`].
@@ -155,9 +142,6 @@ impl FileCredentialStore {
 
     /// Slot names present for a device, in `CredentialSlot::ALL` order.
     ///
-    /// Port of `FileHuaweiCredentialStore.presentSlots`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
-    ///
     /// # Errors
     ///
     /// Whatever [`FileCredentialStore::load_entries`] reports.
@@ -175,8 +159,6 @@ impl FileCredentialStore {
 
     /// Writes one record, creating the directory (0700) and file (0600) atomically.
     ///
-    /// Port of `FileHuaweiCredentialStore.write` and `save`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
     fn write_entry(
         &self,
         slot: CredentialSlot,
@@ -190,8 +172,6 @@ impl FileCredentialStore {
 
     /// Removes one record; deleting an absent record does not touch the file.
     ///
-    /// Port of `FileHuaweiCredentialStore.delete`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
     fn delete_entry(
         &self,
         slot: CredentialSlot,
@@ -282,8 +262,6 @@ impl FileCredentialStore {
 
     /// Serialises every entry with sorted keys and replaces the file atomically.
     ///
-    /// Port of the private `save` method (`FileHuaweiCredentialStore.swift`), which writes with
-    /// `JSONSerialization` sorted keys, `.atomic` and POSIX mode 0600.
     fn save(&self, entries: &BTreeMap<String, String>) -> Result<(), CredentialFileError> {
         let directory = self
             .url
@@ -385,8 +363,6 @@ fn backup_name(
 
 /// Outcome of a Keychain-to-file credential migration.
 ///
-/// Port of `HuaweiCredentialMigration.Result`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrationOutcome {
     /// Slot names copied, in `CredentialSlot::ALL` order.
@@ -396,11 +372,6 @@ pub enum MigrationOutcome {
 }
 
 /// Copies every slot that exists in `source` into `destination`, then removes it from `source`.
-///
-/// Port of `HuaweiCredentialMigration.migrate`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`). The copy happens before any
-/// delete, so an interrupted migration leaves the source records intact. Source delete failures
-/// are ignored, as in Swift (`try?`).
 ///
 /// # Errors
 ///
@@ -445,8 +416,6 @@ pub fn migrate_slots(
 
 /// The `slot` or `slot:DEVICE_ADDRESS` key used by the file.
 ///
-/// Port of the private `key` method (`FileHuaweiCredentialStore.swift`): an absent or empty
-/// address yields the plain slot name.
 #[must_use]
 pub fn entry_key(slot: CredentialSlot, device_address: Option<&str>) -> String {
     match device_address {
@@ -458,9 +427,6 @@ pub fn entry_key(slot: CredentialSlot, device_address: Option<&str>) -> String {
 }
 
 /// Default credential file location.
-///
-/// Port of `FileHuaweiCredentialStore.defaultURL`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiFileCredentialStore.swift`).
 ///
 /// # Errors
 ///
@@ -523,8 +489,6 @@ fn set_mode(_path: &Path, _mode: u32) {}
 
 /// The `client-identity` record stored by the Swift client.
 ///
-/// Port of `HuaweiClientIdentity` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`). Key
-/// names match `JSONEncoder`: `syntheticAddress`, `serial`, `androidID`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientIdentityRecord {
@@ -561,9 +525,6 @@ impl ClientIdentityRecord {
 
 /// Authentication mode stored beside a credential.
 ///
-/// Port of `HuaweiStoredAuthenticationMode`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`). `path` is the
-/// `HuaweiAuthenticationPath` raw value (`hiChain` or `legacy`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredAuthenticationMode {
@@ -577,8 +538,7 @@ pub struct StoredAuthenticationMode {
 
 /// A pending or persistent auth-credential record.
 ///
-/// Port of the private `HuaweiCredentialRecord`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`). Swift encodes `credential: Data` as
+/// Swift encodes `credential: Data` as
 /// a base64 string and omits a nil `authenticationMode`; both are reproduced here.
 ///
 /// `Debug` redacts the credential: it is the op-1 authToken and must never reach a log.
@@ -636,8 +596,7 @@ impl AuthCredentialRecord {
 
 /// Lower-case SHA-256 hex of the Huawei account id.
 ///
-/// Port of the digest half of `HuaweiCredentialLifecycle.fingerprint`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`). The account-id validity check lives
+/// The account-id validity check lives
 /// with the lifecycle in `huabridge-session`; this helper only fixes the on-disk fingerprint format.
 #[must_use]
 pub fn account_fingerprint(account_id: &str) -> String {

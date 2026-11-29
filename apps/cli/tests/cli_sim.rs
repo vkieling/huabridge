@@ -236,7 +236,7 @@ fn diagnose_report_is_privacy_safe_and_names_every_verification_fact() {
     assert_eq!(value["session"]["transactionsEncrypted"]["expected"], true);
     assert_eq!(
         value["session"]["transactionsEncrypted"]["expectedSource"],
-        "gadgetbridge"
+        "profile"
     );
     let services = value["session"]["capabilities"]["supportedServices"]
         .as_array()
@@ -319,7 +319,7 @@ fn magicwatch2_diagnose_report_shows_plaintext_transactions_and_the_unverified_r
     assert_eq!(value["session"]["transactionsEncrypted"]["expected"], false);
     assert_eq!(
         value["session"]["transactionsEncrypted"]["expectedSource"],
-        "gadgetbridge"
+        "profile"
     );
     let services = value["session"]["capabilities"]["supportedServices"]
         .as_array()
@@ -1740,7 +1740,7 @@ fn music_upload_prints_a_bounded_timing_summary_when_opted_in() {
         !stderr.contains("huawei frame"),
         "timing-only must not print per-frame trace: {stderr}"
     );
-    assert!(!stderr.contains("gb-init"), "{stderr}");
+    assert!(!stderr.contains("init-queue"), "{stderr}");
     assert!(!stderr.contains("connect stage"), "{stderr}");
     // The simulator transport does not report helper write samples; no all-write line is expected.
     assert!(

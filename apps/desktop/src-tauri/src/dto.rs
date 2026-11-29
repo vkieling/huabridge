@@ -158,7 +158,7 @@ pub struct LastSyncStatus {
 pub enum DeviceSupport {
     /// Real hardware confirmed the profile end to end.
     Verified,
-    /// Shipped by Gadgetbridge as experimental and modelled on a verified family member.
+    /// Shipped as experimental and modelled on a verified family member.
     Experimental,
     /// No source states the model's behaviour; watch writes stay blocked.
     Unverified,
@@ -955,10 +955,6 @@ pub struct WatchfaceInfo {
 }
 
 /// The two `27/03` operations the Watchfaces screen may send.
-///
-/// Port of `Watchface.WatchfaceOperation.operationActive`/`operationDelete`
-/// (`devices/huawei/packets/Watchface.java`); the user-confirmed `WatchfaceManage` policy intent
-/// is the only path that reaches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WatchfaceOperation {
@@ -1085,9 +1081,8 @@ pub struct PlaylistInfo {
 pub struct MusicTrackInfo {
     /// Index the watch assigned the track.
     ///
-    /// This is also the music id a delete sends: Gadgetbridge builds `GBDeviceMusic(index, …)` from
-    /// the `25/05` tag `04` value and sends `getId()` in `25/08` tag `04`
-    /// (`MusicManagerActivity.deleteMusicFromDevice`). A track without one cannot be deleted.
+    /// This is also the music id a delete sends: the `25/05` tag `04` value goes back in `25/08`
+    /// tag `04`. A track without one cannot be deleted.
     #[specta(type = Option<specta_typescript::Number>)]
     pub index: Option<i64>,
     /// Title.

@@ -1,10 +1,5 @@
 //! PIN response decryption and the [`Pin`] key type.
 //!
-//! Port of `HuaweiTransactionCrypto.decryptPIN` (`HuaweiTransactionCrypto.swift`) and
-//! `HuaweiAuthenticationExchanges.parsePinCode` (`HuaweiAuthenticationExchanges.swift`); spec:
-//! `HuaweiCrypto.decryptPinCode` (`devices/huawei/HuaweiCrypto.java`) and
-//! `requests/GetPincodeRequest.java`.
-//!
 //! The Fit 4 answers `01/2c` with an 80-byte AES-CBC ciphertext (tag `0x01`) and a 16-byte IV
 //! (tag `0x02`), encrypted with the authentication-version-1 digest secret
 //! (`docs/fit4-connection-flow.md`). The plaintext is the on-watch pairing PIN.
@@ -22,9 +17,8 @@ const PIN_IV_TAG: u8 = 0x02;
 
 /// The PIN exchange failed.
 ///
-/// The `MalformedPacket` message renders exactly like
-/// `HuaweiAuthenticationExchangeError.malformedPacket` in `HuaweiAuthenticationExchanges.swift`, so
-/// the auth layer can forward it unchanged and the crypto pin fixture matches verbatim.
+/// The `MalformedPacket` wording is the one the auth layer forwards, so the crypto pin fixture
+/// matches verbatim.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PinError {
     /// The payload was not the expected one-ciphertext/one-IV TLV, or decryption failed.
@@ -40,8 +34,8 @@ pub enum PinError {
 
 /// The on-watch pairing PIN.
 ///
-/// Redacts its `Debug` output and zeroes its bytes on drop. Port of the `pinCode` value in
-/// `HuaweiPairingCoordinator.swift`; the File CredentialStore never persists it.
+/// Redacts its `Debug` output and zeroes its bytes on drop. The File CredentialStore never
+/// persists it.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct Pin(Vec<u8>);
 
@@ -88,9 +82,6 @@ impl std::fmt::Debug for Pin {
 
 /// Decrypts a PIN ciphertext with the authentication-version digest secret.
 ///
-/// Port of `HuaweiTransactionCrypto.decryptPIN(ciphertext:iv:authVersion:method:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`).
-///
 /// # Errors
 ///
 /// [`PinError::Digest`] for an undefined authentication version, [`PinError::Crypto`] for a bad
@@ -109,8 +100,7 @@ pub fn decrypt_pin(
 
 /// Parses the `01/2c` PIN response and decrypts it.
 ///
-/// Port of `HuaweiAuthenticationExchanges.parsePinCode(_:authVersion:encryptionMethod:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiAuthenticationExchanges.swift`). Duplicate security tags
+/// Duplicate security tags
 /// are rejected before decryption; every decryption failure becomes the same message the Swift
 /// wrapper produces.
 ///

@@ -1,11 +1,5 @@
 //! Transaction-encryption envelope (`7C`/`7D`/`7E`) seal and open.
 //!
-//! Port of `HuaweiTransactionCrypto.encryptEnvelope`/`decryptEnvelope`/`nextIV`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`) and
-//! `HuaweiEnvelopeCipher` (`macos/Sources/HuaweiWatchCore/HuaweiEnvelopeCipher.swift`); spec:
-//! `HuaweiTLV.encryptRaw`/`decryptRaw` (`devices/huawei/HuaweiTLV.java`) and the IV/counter path in
-//! `HuaweiPacket.ParamsProvider.getIv` (`devices/huawei/HuaweiPacket.java`).
-//!
 //! The envelope is `7c` = marker `0x01`, `7d` = IV, `7e` = ciphertext. A device with support type
 //! `4` always uses AES-GCM, whatever the negotiated encryption method says; the Fit 4 is such a
 //! device (`docs/fit4-connection-flow.md`).
@@ -47,10 +41,6 @@ pub enum EnvelopeError {
 
 /// Builds an encrypted transaction envelope.
 ///
-/// Port of `HuaweiTransactionCrypto.encryptEnvelope(plaintext:key:method:iv:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`); spec:
-/// `HuaweiTLV.encryptRaw` (`devices/huawei/HuaweiTLV.java`).
-///
 /// # Errors
 ///
 /// [`EnvelopeError::Crypto`] for an unsupported method, key or IV length.
@@ -69,10 +59,6 @@ pub fn encrypt_envelope(
 }
 
 /// Opens an encrypted transaction envelope.
-///
-/// Port of `HuaweiTransactionCrypto.decryptEnvelope(payload:key:method:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`); spec:
-/// `HuaweiTLV.decryptRaw` (`devices/huawei/HuaweiTLV.java`).
 ///
 /// # Errors
 ///
@@ -100,19 +86,12 @@ pub fn decrypt_envelope(payload: &[u8], key: &[u8], method: u8) -> Result<Vec<u8
 
 /// True when a payload starts with the transaction-encryption marker `7c 01 01`.
 ///
-/// Port of `HuaweiEnvelopeCipher.isEncryptedEnvelope(_:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiEnvelopeCipher.swift`).
 #[must_use]
 pub fn is_encrypted_envelope(payload: &[u8]) -> bool {
     payload.starts_with(&[TAG_ENCRYPTION, ENCRYPTION_MARKER, ENCRYPTION_MARKER])
 }
 
 /// Produces the next transaction IV and counter.
-///
-/// Port of `HuaweiTransactionCrypto.nextIV(counter:supportType:random:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`); spec:
-/// `HuaweiCrypto.initializationVector` (`devices/huawei/HuaweiCrypto.java`) and
-/// `HuaweiPacket.ParamsProvider.getIv`.
 ///
 /// Support type `0x04` draws a fresh 16-byte IV and leaves the counter unchanged. Every other
 /// support type draws 12 random bytes, appends the next counter big-endian, and wraps `0xffffffff`
@@ -140,7 +119,7 @@ pub fn next_iv(
     if iv.len() != 12 {
         return Err(CryptoError::InvalidIvLength.into());
     }
-    // Gadgetbridge writes the low 32 bits of a long after the 12-byte random prefix, producing
+    // The wire format writes the low 32 bits of a long after the 12-byte random prefix, producing
     // [12 random bytes][4 counter bytes] (HuaweiPacket.ParamsProvider.getIv).
     iv.extend_from_slice(&next_counter.to_be_bytes());
     Ok((iv, next_counter))
@@ -148,7 +127,6 @@ pub fn next_iv(
 
 /// The transaction key state and counter used by the encrypted command and data channels.
 ///
-/// Port of `HuaweiEnvelopeCipher` (`macos/Sources/HuaweiWatchCore/HuaweiEnvelopeCipher.swift`).
 /// Holds the key in zeroing memory and never exposes it through `Debug`. Randomness is passed to
 /// [`EnvelopeCipher::seal`] by the caller, matching the Swift `random:` closure seam.
 pub struct EnvelopeCipher {
@@ -161,7 +139,6 @@ pub struct EnvelopeCipher {
 impl EnvelopeCipher {
     /// Creates a cipher, validating the key length and the encryption method.
     ///
-    /// Port of `HuaweiEnvelopeCipher.init(key:encryptionMethod:supportType:initialCounter:random:)`.
     ///
     /// # Errors
     ///
@@ -226,7 +203,6 @@ impl EnvelopeCipher {
 
     /// Encrypts one payload and advances the counter.
     ///
-    /// Port of `HuaweiEnvelopeCipher.seal(_:)`.
     ///
     /// # Errors
     ///
@@ -243,7 +219,6 @@ impl EnvelopeCipher {
 
     /// Decrypts one payload without changing the counter.
     ///
-    /// Port of `HuaweiEnvelopeCipher.open(_:)`.
     ///
     /// # Errors
     ///

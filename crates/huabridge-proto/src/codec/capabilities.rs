@@ -1,11 +1,5 @@
 //! Capability discovery (`01/02`, `01/03`, `01/37`) and the service/command table.
 //!
-//! Port of `HuaweiCapabilities`, `HuaweiCapabilityTable`, `HuaweiCapabilityDiscovery` and
-//! `HuaweiExpandedCapability` (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityTable.swift`,
-//! `HuaweiCapabilityDiscovery.swift`); spec:
-//! `devices/huawei/packets/DeviceConfig.java` (`SupportedServices.knownSupportedServices`,
-//! `SupportedCommands.commandsPerService`, `ExpandCapability`) and the request classes
-//! `requests/{GetSupportedServicesRequest,GetSupportedCommandsRequest,GetExpandCapabilityRequest}.java`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,35 +23,27 @@ pub const EXPANDED_CAPABILITIES_COMMAND: u8 = 0x37;
 /// Container tag wrapped around the service/command pairs in `01/03`.
 pub const COMMAND_CONTAINER_TAG: u8 = 0x81;
 
-/// Services Gadgetbridge asks about, in its fixed order.
+/// Services the `01/02` request asks about, in their fixed order.
 ///
-/// Port of `HuaweiCapabilityTable.knownServices`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityTable.swift`); spec:
-/// `devices/huawei/packets/DeviceConfig.java` (`SupportedServices.knownSupportedServices`).
-/// `0x01` is implicit; services mentioned only in comments there (`0x28`, `0x2c`, `0x31`) cannot be
-/// discovered this way.
+/// `0x01` is implicit; services the watch cannot answer for (`0x28`, `0x2c`, `0x31`) are not
+/// discoverable this way.
 pub const KNOWN_SERVICES: [u8; 43] = [
     0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11,
     0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1d, 0x20, 0x22, 0x23, 0x24, 0x25,
     0x26, 0x27, 0x2a, 0x2b, 0x2d, 0x2e, 0x30, 0x32, 0x33, 0x34, 0x35,
 ];
 
-/// Commands Gadgetbridge asks about for one service, in bitmap order.
+/// Commands the `01/03` request asks about for one service, in bitmap order.
 ///
-/// Port of `HuaweiCapabilityTable.knownCommandsByService`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityTable.swift`); spec:
-/// `devices/huawei/packets/DeviceConfig.java` (`SupportedCommands.commandsPerService`). The order is
-/// significant: bit `n` of the reply corresponds to element `n` here. Missing services are the
+/// The order is significant: bit `n` of the reply corresponds to element `n` here. Missing services are the
 /// documented gaps (`0x1c`, `0x1e`, `0x1f`, `0x21`, `0x28`, `0x29`, `0x2c`, `0x2f`, `0x31`) and
 /// `0x0e`, which appears in the service list without a command table.
 ///
-/// `0x25` asks only for `02`, `04` and `0e`, exactly like Gadgetbridge; `0x08`
-/// (`MusicOperation`) is deliberately absent because discovery is not where Gadgetbridge learns
-/// about music management. Its music-management UI is gated on `25/04`
-/// (`HuaweiState.supportsMusicUploading`) plus the music info parameters being read
-/// (`HuaweiCoordinator`), and this build's delete follows the same gate
-/// (`docs/data/other.md`, "Music operations"). Asking an extra command would change the `01/03`
-/// request on every authenticated connection.
+/// `0x25` asks only for `02`, `04` and `0e`; `0x08` (`MusicOperation`) is deliberately absent
+/// because discovery is not where music management availability is learned. The delete is gated
+/// on `25/04` plus the music info parameters being read (`docs/data/other.md`, "Music
+/// operations"). Asking an extra command would change the `01/03` request on every authenticated
+/// connection.
 #[must_use]
 pub fn known_commands(service: u8) -> Option<&'static [u8]> {
     match service {
@@ -119,8 +105,6 @@ pub fn known_commands(service: u8) -> Option<&'static [u8]> {
 
 /// Human-readable service names, for diagnostics only.
 ///
-/// Port of `HuaweiCapabilityTable.serviceNames`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityTable.swift`).
 #[must_use]
 pub fn service_name(service: u8) -> Option<&'static str> {
     match service {
@@ -177,8 +161,7 @@ pub fn service_name(service: u8) -> Option<&'static str> {
 
 /// Expanded-capability bit numbers used by the data readers.
 ///
-/// Port of `HuaweiExpandedCapability` (`HuaweiCapabilityTable.swift`), named after Gadgetbridge's
-/// `HuaweiState`/`HuaweiDeviceStateManager` gates and the table in `docs/data/capabilities.md`.
+/// Named after the capability gates in `docs/data/capabilities.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExpandedCapability;
 
@@ -205,13 +188,11 @@ impl ExpandedCapability {
     pub const EMOTION: u16 = 206;
     /// Bit 235: HRV (`p2p`).
     pub const HRV: u16 = 235;
-    /// Bit 109: multi-device; Gadgetbridge then sends `01/3e` set-up device status
-    /// (`HuaweiState.supportsMultiDevice`). This host sends it only in the main-device experiment
-    /// (`docs/fit4-connection-flow.md`).
+    /// Bit 109: multi-device; the gate for the `01/3e` set-up device status step. This host sends
+    /// it only in the main-device experiment (`docs/fit4-connection-flow.md`).
     pub const MULTI_DEVICE: u16 = 109;
-    /// Bit 182: reverse capabilities; Gadgetbridge then sends `01/3f`
-    /// (`HuaweiState.supportsReverseCapabilities`). This host sends it only in the main-device
-    /// experiment (`docs/fit4-connection-flow.md`).
+    /// Bit 182: reverse capabilities; the gate for the `01/3f` step. This host sends it only in
+    /// the main-device experiment (`docs/fit4-connection-flow.md`).
     pub const REVERSE_CAPABILITIES: u16 = 182;
     /// Bits 113, 168 and 255: the three arrhythmia gates.
     pub const ARRHYTHMIA: [u16; 3] = [113, 168, 255];
@@ -219,7 +200,6 @@ impl ExpandedCapability {
 
 /// Everything the watch advertised during capability discovery.
 ///
-/// Port of `HuaweiCapabilities` (`HuaweiCapabilityTable.swift`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Capabilities {
     /// Services advertised by `01/02`; `0x01` is always present.
@@ -255,7 +235,6 @@ impl Capabilities {
 
     /// True when the watch advertised `service`.
     ///
-    /// Port of `HuaweiCapabilities.supportsService(_:)` (`HuaweiCapabilityTable.swift`).
     #[must_use]
     pub fn supports_service(&self, service: u8) -> bool {
         self.supported_services.contains(&service)
@@ -263,7 +242,7 @@ impl Capabilities {
 
     /// True when the watch advertised `command` in `service`.
     ///
-    /// Port of `HuaweiCapabilities.supports(_:in:)` (`HuaweiCapabilityTable.swift`). Command `0x01`
+    /// Command `0x01`
     /// is the service's own presence query, so it follows [`Self::supports_service`].
     #[must_use]
     pub fn supports_command(&self, service: u8, command: u8) -> bool {
@@ -277,7 +256,6 @@ impl Capabilities {
 
     /// True when expanded capability `bit` was set.
     ///
-    /// Port of `HuaweiCapabilities.hasExpandedCapability(_:)` (`HuaweiCapabilityTable.swift`).
     #[must_use]
     pub fn has_bit(&self, bit: u16) -> bool {
         self.expanded_capability_ids.contains(&bit)
@@ -293,7 +271,6 @@ impl Capabilities {
 
     /// True when the watch advertises `1a/05`.
     ///
-    /// Port of `HuaweiCapabilities.supportsAccountJudgment` (`HuaweiCapabilityTable.swift`).
     #[must_use]
     pub fn supports_account_judgment(&self) -> bool {
         self.has_account_command(JUDGMENT_COMMAND)
@@ -301,7 +278,6 @@ impl Capabilities {
 
     /// True when the watch advertises `1a/06`.
     ///
-    /// Port of `HuaweiCapabilities.supportsAccountSwitch` (`HuaweiCapabilityTable.swift`).
     #[must_use]
     pub fn supports_account_switch(&self) -> bool {
         self.has_account_command(SWITCH_COMMAND)
@@ -309,8 +285,6 @@ impl Capabilities {
 
     /// True when expanded capability `0xac` is set.
     ///
-    /// Port of `HuaweiCapabilities.supportsDiffAccountPairingOptimization`
-    /// (`HuaweiCapabilityTable.swift`).
     #[must_use]
     pub fn supports_diff_account_pairing_optimization(&self) -> bool {
         self.expanded_capability_ids
@@ -319,7 +293,6 @@ impl Capabilities {
 
     /// True when both account commands are advertised.
     ///
-    /// Port of `HuaweiCapabilities.supportsSameAccountPairing` (`HuaweiCapabilityTable.swift`).
     #[must_use]
     pub fn supports_same_account_pairing(&self) -> bool {
         self.supports_account_judgment() && self.supports_account_switch()
@@ -328,7 +301,6 @@ impl Capabilities {
 
 /// The result of the three-way capability discovery.
 ///
-/// Port of `HuaweiDiscoveredCapabilities` (`HuaweiCapabilityDiscovery.swift`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredCapabilities {
     /// Services, commands and expanded bits the watch advertised.
@@ -339,7 +311,6 @@ pub struct DiscoveredCapabilities {
 
 /// Error produced by capability discovery.
 ///
-/// Port of `HuaweiCapabilityError` (`HuaweiCapabilityDiscovery.swift`).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CapabilityError {
     /// The underlying TLV was malformed.
@@ -370,9 +341,6 @@ pub enum CapabilityError {
 
 /// Builds the `01/02` request payload.
 ///
-/// Port of `HuaweiCapabilityDiscovery.supportedServicesRequestPayload()`
-/// (`HuaweiCapabilityDiscovery.swift`); spec:
-/// `service/devices/huawei/requests/GetSupportedServicesRequest.java`.
 #[must_use]
 pub fn supported_services_request_payload() -> Vec<u8> {
     Tlv::encode(&[TlvField::new(0x01, KNOWN_SERVICES.to_vec())])
@@ -380,9 +348,7 @@ pub fn supported_services_request_payload() -> Vec<u8> {
 
 /// Parses the `01/02` reply into the advertised service set.
 ///
-/// Port of `HuaweiCapabilityDiscovery.parseSupportedServices(_:)`
-/// (`HuaweiCapabilityDiscovery.swift`); spec: `DeviceConfig.SupportedServices.Response`.
-/// Service `0x01` is implicit, as Gadgetbridge treats DeviceConfig as always present.
+/// Service `0x01` is implicit: the device-config service is always present.
 pub fn parse_supported_services(payload: &[u8]) -> Result<BTreeSet<u8>, CapabilityError> {
     let tlv = Tlv::parse(payload)?;
     let mut values = tlv.all(0x02);
@@ -404,10 +370,7 @@ pub fn parse_supported_services(payload: &[u8]) -> Result<BTreeSet<u8>, Capabili
 
 /// Builds the `01/03` request payload for the given services.
 ///
-/// Port of `HuaweiCapabilityDiscovery.supportedCommandsRequestPayload(for:)`
-/// (`HuaweiCapabilityDiscovery.swift`); spec:
-/// `service/devices/huawei/requests/GetSupportedCommandsRequest.java` and
-/// `DeviceConfig.SupportedCommands.Request`. Each service contributes a `02` service tag followed
+/// Each service contributes a `02` service tag followed
 /// by a `03` list of command ids, all inside one `81` container.
 pub fn supported_commands_request_payload(services: &[u8]) -> Result<Vec<u8>, CapabilityError> {
     if services.is_empty() {
@@ -429,9 +392,6 @@ pub fn supported_commands_request_payload(services: &[u8]) -> Result<Vec<u8>, Ca
 }
 
 /// Parses the `01/03` reply into a service → commands map.
-///
-/// Port of `HuaweiCapabilityDiscovery.parseSupportedCommands(_:requestedServices:strict:)`
-/// (`HuaweiCapabilityDiscovery.swift`); spec: `DeviceConfig.SupportedCommands.Response`.
 ///
 /// `strict` mirrors the Swift flag: when true every requested service must have a bitmap. A service
 /// entry without a bitmap, or a stray tag, is always an error. Callers that probe several services
@@ -523,9 +483,6 @@ pub fn parse_supported_commands(
 
 /// Builds the `01/37` request payload.
 ///
-/// Port of `HuaweiCapabilityDiscovery.expandCapabilitiesRequestPayload()`
-/// (`HuaweiCapabilityDiscovery.swift`); spec:
-/// `service/devices/huawei/requests/GetExpandCapabilityRequest.java`.
 #[must_use]
 pub fn expanded_capabilities_request_payload() -> Vec<u8> {
     Tlv::encode_empty_tags(&[0x01])
@@ -533,9 +490,6 @@ pub fn expanded_capabilities_request_payload() -> Vec<u8> {
 
 /// Parses the `01/37` little-endian capability bitfield.
 ///
-/// Port of `HuaweiCapabilityDiscovery.parseExpandedCapabilities(_:)`
-/// (`HuaweiCapabilityDiscovery.swift`); bit `n` is `bytes[n / 8] & (1 << (n % 8))`, as documented
-/// in `docs/data/capabilities.md`.
 pub fn parse_expanded_capabilities(payload: &[u8]) -> Result<BTreeSet<u16>, CapabilityError> {
     let tlv = Tlv::parse(payload)?;
     let mut values = tlv.all(0x01);
@@ -560,8 +514,7 @@ pub fn parse_expanded_capabilities(payload: &[u8]) -> Result<BTreeSet<u16>, Capa
 
 /// Combines the three discovery replies.
 ///
-/// Port of `HuaweiCapabilityDiscovery.discover(servicePayload:commandPayload:expandedPayload:)`
-/// (`HuaweiCapabilityDiscovery.swift`). The account service must be advertised; commands are parsed
+/// The account service must be advertised; commands are parsed
 /// strictly for services `0x01` and `0x1a`; expanded capabilities are optional.
 pub fn discover(
     service_payload: &[u8],
@@ -601,7 +554,7 @@ mod tests {
         );
         assert_eq!(known_commands(0x0e), None);
         assert_eq!(known_commands(0x1c), None);
-        // Gadgetbridge's three and no MusicOperation: discovery is unchanged by music delete.
+        // Three commands and no MusicOperation: discovery is unchanged by music delete.
         assert_eq!(known_commands(0x25), Some([0x02, 0x04, 0x0e].as_slice()));
         assert_eq!(service_name(0x35), Some("connectStatus"));
         assert_eq!(service_name(0x00), None);
@@ -621,9 +574,8 @@ mod tests {
 
     #[test]
     fn the_music_delete_gate_does_not_change_the_discovery_request() {
-        // The `0x25` fragment of `01/03` is byte-for-byte Gadgetbridge's three commands; 25/08 is
-        // never queried. A watch therefore cannot advertise MusicOperation, and availability
-        // follows 25/04 like Gadgetbridge's music-management screen.
+        // The `0x25` fragment of `01/03` holds the same three commands; 25/08 is never queried.
+        // A watch therefore cannot advertise MusicOperation, and availability follows 25/04.
         assert_eq!(
             supported_commands_request_payload(&[0x25]).expect("known service"),
             vec![

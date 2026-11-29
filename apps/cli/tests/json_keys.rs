@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! `--json` key comparison against the Swift readers' dictionaries.
+//! `--json` key comparison against the documented dictionaries.
 //!
 //! One `fetch all --sim default --json` run produces every area at once. For each area the test
-//! compares the top-level key set with the dictionary `HuaweiWatchDataFetcher.describe` / the
-//! area readers build (`macos/Sources/HuaweiWatchData/*.swift`). The gate for each area is also
+//! compares the top-level key set with the documented area shape. The gate for each area is also
 //! checked against the simulator's ground-truth suite in `fixtures/sim/<area>.json`, which carries
 //! the `<area>-dataset` case every area has.
 

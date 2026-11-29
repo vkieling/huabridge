@@ -1,16 +1,11 @@
 //! Workout `<n>_gps.bin` track parser.
 //!
-//! Port of `HuaweiFileParsers.parseGPS` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`);
-//! spec: `devices/huawei/HuaweiGpsParser.java` (`parseHuaweiGps`) and
-//! `docs/data/files.md`. The file is little-endian throughout.
+//! The file is little-endian throughout.
 
 use serde::{Deserialize, Serialize};
 
-/// Earth radius Gadgetbridge uses for the delta offsets (Krassovsky 1940 ellipsoid).
+/// Earth radius used for the delta offsets (Krassovsky 1940 ellipsoid).
 ///
-/// Port of the `6378245.0d` constant in `HuaweiGpsParser.parseHuaweiGps`
-/// (`devices/huawei/HuaweiGpsParser.java`); the Java comment explains that the value is
-/// deliberate even though the code once used `6383807.0`.
 const EARTH_RADIUS: f64 = 6_378_245.0;
 
 /// Degrees-to-radians constant from `HuaweiFileParsers.parseGPS`.
@@ -21,8 +16,6 @@ const ALTITUDE_MASK: u8 = 0x03;
 
 /// One GPS point.
 ///
-/// Port of the dictionary built by `HuaweiFileParsers.parseGPS`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`) and `HuaweiGpsParser.GpsPoint`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GpsPoint {
@@ -59,10 +52,6 @@ pub struct GpsTrack {
 
 /// Parses a `<workout>_gps.bin` file.
 ///
-/// Port of `HuaweiFileParsers.parseGPS`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiGpsParser.java` (`parseHuaweiGps`).
-///
 /// The header is `[0x20 bytes][fileType u8][timestamp i32][longitude f64][latitude f64]`,
 /// optionally followed by `[altitude f64]`; records start at offset `62` (or `70` with altitude)
 /// and are 15 bytes (19 with altitude):
@@ -98,8 +87,7 @@ pub fn parse(data: &[u8]) -> GpsTrack {
     let mut lat = lat_start;
     let mut lon = lon_start;
     let mut points = Vec::new();
-    // Swift keeps a record when exactly `record_size` bytes remain; Gadgetbridge's
-    // `while (remaining > data_size)` drops such a last record. The fixture follows Swift.
+    // A record is kept when exactly `record_size` bytes remain. The fixture follows that rule.
     while data.len().saturating_sub(offset) >= record_size {
         let time_delta = i64::from(read_i16(data, offset));
         offset += 2;

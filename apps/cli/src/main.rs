@@ -1,7 +1,6 @@
 //! `huabridge-fit` command-line interface.
 //!
-//! Port of the Swift CLI (`macos/Sources/HuaweiFitCLI/CommandLine.swift`) plus the offline
-//! `--sim` switch. Commands, options, output shapes and safety prompts match the Swift reference;
+//! Commands, options, output shapes and safety prompts match the Swift reference;
 //! `fetch`, `pair`, `probe`, `services` and `diagnose` talk to a watch only through
 //! `huabridge_session` and `huabridge_transport`, so the simulator and the macOS helper run the same
 //! code path.
@@ -79,7 +78,7 @@ struct Cli {
     #[arg(long, global = true, value_name = "SECONDS")]
     timeout: Option<f64>,
 
-    /// Diagnostics only: send Gadgetbridge's post-auth `01/07`, `01/05` and `01/08` step.
+    /// Diagnostics only: send the post-auth `01/07`, `01/05` and `01/08` step.
     ///
     /// `01/05` sets the watch clock. The user approved this experiment for one live run on
     /// 2026-11-23; it is never a normal setting and is never read from the environment.
@@ -94,9 +93,9 @@ struct Cli {
     #[arg(long = "experiment-datasync-reply", global = true, value_name = "MODE")]
     experiment_datasync_reply: Option<String>,
 
-    /// Diagnostics only: run the rest of Gadgetbridge's non-settings init queue.
-    #[arg(long = "experiment-gb-init", global = true)]
-    experiment_gb_init: bool,
+    /// Diagnostics only: run the rest of the non-settings init queue.
+    #[arg(long = "experiment-init-queue", global = true)]
+    experiment_init_queue: bool,
 
     /// Diagnostics only: leave the `1a/05` account submission off this connection.
     #[arg(long = "no-submit-account", global = true)]
@@ -222,7 +221,7 @@ enum MusicCommand {
         /// Acknowledge that this writes to the watch's music storage.
         #[arg(long = "confirm-upload")]
         confirm_upload: bool,
-        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        /// Acknowledge that this model is experimental and uses a verified model's behaviour.
         #[arg(long = "experimental-ok")]
         experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
@@ -240,7 +239,7 @@ enum MusicCommand {
         /// Actually send the delete operations; without it nothing connects.
         #[arg(long)]
         yes: bool,
-        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        /// Acknowledge that this model is experimental and uses a verified model's behaviour.
         #[arg(long = "experimental-ok")]
         experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
@@ -256,7 +255,7 @@ enum WatchfacesCommand {
     Activate {
         /// File name from `fetch watchfaces`, or its display name.
         name: String,
-        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        /// Acknowledge that this model is experimental and uses a verified model's behaviour.
         #[arg(long = "experimental-ok")]
         experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
@@ -270,7 +269,7 @@ enum WatchfacesCommand {
         /// Acknowledge that this removes the face from the watch; it cannot be undone here.
         #[arg(long)]
         confirm: bool,
-        /// Acknowledge that this model is experimental and uses Watch Fit 4 behaviour.
+        /// Acknowledge that this model is experimental and uses a verified model's behaviour.
         #[arg(long = "experimental-ok")]
         experimental_ok: bool,
         /// Bluetooth address, for example AA:BB:CC:DD:EE:FF.
@@ -566,7 +565,7 @@ fn run_options(cli: &Cli) -> Result<RunOptions, CliError> {
         experiment_configure: cli.experiment_configure,
         experiment_main_device: cli.experiment_main_device,
         experiment_datasync_reply,
-        experiment_gb_init: cli.experiment_gb_init,
+        experiment_init_queue: cli.experiment_init_queue,
         submit_account: !cli.no_submit_account,
     };
     Ok(RunOptions {
@@ -974,7 +973,7 @@ mod tests {
             "--experiment-main-device",
             "--experiment-datasync-reply",
             "ack",
-            "--experiment-gb-init",
+            "--experiment-init-queue",
             "--no-submit-account",
         ])
         .expect("the diagnostic switches parse");
@@ -985,7 +984,7 @@ mod tests {
             options.switches.experiment_datasync_reply,
             huabridge_proto::policy::DataSyncReply::Ack
         );
-        assert!(options.switches.experiment_gb_init);
+        assert!(options.switches.experiment_init_queue);
         assert!(!options.switches.submit_account);
 
         let cli = parse(&[

@@ -1,8 +1,8 @@
 /**
  * Sleep: the night list on the left, the selected night on the right.
  *
- * Basic periods name only the two codes Gadgetbridge documents (6 light, 7 deep); a dictionary
- * night gets Gadgetbridge's names for the file's stage numbers. Each night says which source
+ * Basic periods name only the two documented codes (6 light, 7 deep); a dictionary night gets the
+ * documented names for the file's stage numbers. Each night says which source
  * answered — the dictionary file or the basic 07/0D periods — because the two do not carry the same
  * fields.
  */
@@ -280,7 +280,7 @@ function NightDetail({ night, nights }: { night: SleepNight; nights: SleepNight[
             {night.source === "dictionary" ? (
               <>
                 <strong>Stages come from the watch&rsquo;s detailed sleep file.</strong> The labels are
-                Gadgetbridge&rsquo;s names for the file&rsquo;s stage numbers: light, REM, deep, awake and nap.
+                documented names for the file&rsquo;s stage numbers: light, REM, deep, awake and nap.
               </>
             ) : (
               <>

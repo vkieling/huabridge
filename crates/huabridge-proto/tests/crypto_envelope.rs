@@ -1,7 +1,6 @@
 //! Fixture tests for `fixtures/crypto/envelope.json`.
 //!
-//! Every case is a vector exported from `TransactionCryptoTests.swift` and
-//! `HuaweiTransactionCrypto.swift` through `FixtureExport/CryptoFixtures.swift`.
+//! Every case is a vector from the shared crypto fixture set.
 
 use huabridge_proto::crypto::envelope::{
     EnvelopeError, decrypt_envelope, encrypt_envelope, is_encrypted_envelope,

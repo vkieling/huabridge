@@ -1,25 +1,19 @@
 //! Music deletion over `25/08` (`MusicOperation`).
 //!
-//! Port of the delete paths in Gadgetbridge's music manager:
-//! `MusicManagerActivity.deletePlaylistFromDevice` sends operation `1` with the playlist id, and
-//! `MusicManagerActivity.deleteMusicFromDevice` sends operation `4` with a list of music ids and
-//! the selected playlist id. Playlist id `0` is the local "All songs" pseudo-playlist
-//! (`initPlaylists`), so operation `4` with id `0` deletes the songs **from the watch**; any other
-//! id would only remove them from that playlist.
+//! Deleting a playlist sends operation `1` with the playlist id; deleting songs sends operation
+//! `4` with a list of music ids and the selected playlist id. Playlist id `0` is the "All songs"
+//! pseudo-playlist, so operation `4` with id `0` deletes the songs **from the watch**; any other id
+//! would only remove them from that playlist.
 //!
 //! This reader never fetches playlist membership (`25/07`), so this build offers only All-songs
-//! deletion and playlist deletion. One request carries every selected song id, exactly as
-//! Gadgetbridge builds tag `04`; several playlists are several sequential requests on the same
-//! session, and the first refusal stops the rest. Nothing is retried automatically.
+//! deletion and playlist deletion. One request carries every selected song id in tag `04`; several
+//! playlists are several sequential requests on the same session, and the first refusal stops the
+//! rest. Nothing is retried automatically.
 //!
-//! The watch's success code is `0x000186A0`, which `HuaweiMusicManager.onMusicOperationResponse`
-//! compares before it updates the local list (`GBDeviceMusicUpdate`). Availability follows the
-//! `25/04` music capability exactly as Gadgetbridge's music-management screen does:
-//! `HuaweiState.supportsMusicUploading()` is `supportsCommandForService(0x25, 0x04)`, and the
-//! coordinator exposes management after the music info parameters were read
-//! (`HuaweiCoordinator`). The desktop already has a music snapshot for the second half, so a watch
-//! without `25/04` is refused as unsupported. Discovery never asks for `25/08`, so the `01/03`
-//! request stays byte-identical to Gadgetbridge's. See `docs/data/other.md`, "Music operations".
+//! The watch's success code is `0x000186A0`. Availability follows the `25/04` music capability and
+//! the music info parameters having been read. The desktop already has a music snapshot for the
+//! second half, so a watch without `25/04` is refused as unsupported. Discovery never asks for
+//! `25/08`, so the `01/03` request stays unchanged. See `docs/data/other.md`, "Music operations".
 //! The Fit 4 accepted the one-song delete live on 2026-11-24 (`docs/data/fit4-observed.md` quirk 18):
 //! `7f` = 100000, the list lost the song, and the playlists stayed.
 
@@ -99,10 +93,9 @@ impl MusicDeleteOutcome {
 pub enum MusicManageError {
     /// The watch's capability map does not advertise `25/04` music storage.
     ///
-    /// Gadgetbridge gates its whole music-management screen on
-    /// `HuaweiState.supportsMusicUploading()` = `supportsCommandForService(0x25, 0x04)`, together
-    /// with the music info parameters having been read (`HuaweiCoordinator`). The desktop's cached
-    /// music snapshot is the second half; this check is the first. Discovery never queries
+    /// The whole music-management surface is gated on the watch advertising `25/04`, together with
+    /// the music info parameters having been read. The desktop's cached music snapshot is the
+    /// second half; this check is the first. Discovery never queries
     /// `25/08`, so a watch cannot advertise it there.
     #[error("This watch does not advertise music storage (25/04), so nothing was deleted.")]
     Unsupported,
@@ -130,7 +123,7 @@ pub enum MusicManageError {
     ///
     /// This is checked after the `7f` success code: a reply whose `02` playlist id or `04` music ids
     /// are present but name different items must not be reported as the requested delete. A reply
-    /// that omits `02`/`04` is accepted on the result code alone, as Gadgetbridge does.
+    /// that omits `02`/`04` is accepted on the result code alone.
     #[error(
         "The watch acknowledged different items than the delete request ({detail}). The watch's list may have changed; sync the watch's music to see what changed."
     )]
@@ -210,9 +203,8 @@ pub async fn delete_music(
             music_ids: track_ids.clone(),
         };
         let reply = run_operation(session, &operation, &outcome).await?;
-        // The reply's `04` is the confirmation. When it is absent the requested ids stand, as
-        // Gadgetbridge does; a present-but-different list is an `EchoMismatch` and never reaches
-        // here.
+        // The reply's `04` is the confirmation. When it is absent the requested ids stand; a
+        // present-but-different list is an `EchoMismatch` and never reaches here.
         outcome.deleted_track_ids = if reply.music_ids.is_empty() {
             track_ids
         } else {
@@ -283,9 +275,9 @@ async fn run_operation(
 
 /// Checks the reply's `02`/`04` echo against the request after a `7f` success.
 ///
-/// Gadgetbridge trusts the result code alone, so a missing `02`/`04` is accepted (and logged at
-/// debug). A field that is present must name the requested item: the request's ids are unique and
-/// order-insensitive, so the comparison is by set.
+/// A missing `02`/`04` is accepted on the result code alone (and logged at debug). A field that is
+/// present must name the requested item: the request's ids are unique and order-insensitive, so the
+/// comparison is by set.
 fn verify_echo(
     operation: &MusicOperation,
     reply: &music::MusicOperationReply,

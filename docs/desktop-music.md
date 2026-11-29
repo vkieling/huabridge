@@ -117,7 +117,7 @@ same one-connection rule and confirmation contract.
   tag `03` is the playlist id. The DTO carries both.
 - **One confirmation.** `MusicDeleteDialog` lists checked tracks by title/file and playlists by name,
   says the delete cannot be undone, and notes that deleting a playlist keeps its songs on the watch
-  (Gadgetbridge's operation `1` removes only the playlist). The destructive button reads
+  (the reference client's operation `1` removes only the playlist). The destructive button reads
   `Delete N items` and is the only place `confirmed: true` is set. Cancelling sends nothing.
 - **Progress and result.** The bar says `Deleting N items…` while it runs. Success names the
   acknowledged counts; failure shows the watch's message and leaves the list unchanged, with
@@ -132,7 +132,7 @@ same one-connection rule and confirmation contract.
   upload, so either refuses the delete and the delete refuses both. The webview exposes the in-flight
   delete as `manageBusy`; `Sync now` and every source tab's upload controls wait while it is set.
 
-Live behaviour is **NOT YET VERIFIED** on the Fit 4: availability follows `25/04` like Gadgetbridge's
+Live behaviour is **NOT YET VERIFIED** on the Fit 4: availability follows `25/04` like the reference client's
 music-management screen, and the request echo, success code and on-watch result are unobserved
 ([`data/other.md`](data/other.md), "Music operations").
 

@@ -1,12 +1,8 @@
 //! Watchface parameters, list, names and activate/delete (`27/01`, `27/02`, `27/06`, `27/03`).
-//!.
 //!
-//! Read port of `HuaweiWatchfaceReader`
-//! (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`) plus the operation request and
-//! reply of `Watchface.WatchfaceOperation` (`devices/huawei/packets/Watchface.java`) and
-//! `SendWatchfaceOperation` (`service/devices/huawei/requests/SendWatchfaceOperation.java`); spec:
-//! `docs/data/watchfaces.md` §1.5 and `docs/data/other.md`. Installing a `.hwt` (`28` type `1`)
-//! and the upload confirmation (`27/05`) stay out of scope.
+//! Read-only except the `27/03` operation; the layouts are in `docs/data/watchfaces.md` §1.5 and
+//! `docs/data/other.md`. Installing a `.hwt` (`28` type `1`) and the upload confirmation
+//! (`27/05`) stay out of scope.
 
 use std::collections::BTreeMap;
 
@@ -41,15 +37,12 @@ pub const OPERATION_SUCCESS: u32 = 100_000;
 /// The second `27/03` acknowledgement the Fit 4 sends.
 ///
 /// The live Fit 4 answered an activation with `7f = 0` on 2026-11-25 while the watch really
-/// switched face (`docs/data/watchfaces.md` §1.5). Gadgetbridge ignores the operation reply and
-/// re-reads `27/02`, so this client accepts zero as an acknowledgement too; the re-read decides
-/// whether the operation was applied.
+/// switched face (`docs/data/watchfaces.md` §1.5). The operation reply alone is not trusted:
+/// `27/02` is re-read, so this client accepts zero as an acknowledgement too and the re-read
+/// decides whether the operation was applied.
 pub const OPERATION_ACK_ZERO: u32 = 0;
 
-/// The only two `27/03` operations Gadgetbridge defines.
-///
-/// Port of `Watchface.WatchfaceOperation.operationActive` (`1`) and `operationDelete` (`2`)
-/// (`devices/huawei/packets/Watchface.java`).
+/// The only two `27/03` operations: activate (`1`) and delete (`2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WatchfaceOperation {
     /// Make the named face the watch's active face.
@@ -73,7 +66,7 @@ impl WatchfaceOperation {
         }
     }
 
-    /// Parses the wire byte; every other value is not an operation Gadgetbridge defines.
+    /// Parses the wire byte; every other value is not a documented operation.
     #[must_use]
     pub const fn from_code(code: u8) -> Option<Self> {
         match code {
@@ -95,10 +88,10 @@ impl WatchfaceOperation {
 
 /// The parsed reply to a `27/03` operation.
 ///
-/// Gadgetbridge has no `parseTlv` for `WatchfaceOperation.Response`: any TLV reply is accepted and
-/// the manager re-reads `27/02` to see the effect. This type keeps the optional `7f` result so a
-/// caller can report what the watch answered while still re-reading the list; a missing `7f` and
-/// the Fit 4's `0` acknowledgement both count as success.
+/// The reply has no documented body: any TLV reply is accepted and `27/02` is re-read to see the
+/// effect. This type keeps the optional `7f` result so a caller can report what the watch answered
+/// while still re-reading the list; a missing `7f` and the Fit 4's `0` acknowledgement both count
+/// as success.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WatchfaceOperationReply {
     /// The watch's `0x7f` result, when it sent one.
@@ -119,9 +112,6 @@ impl WatchfaceOperationReply {
 
 /// Watchface type bits and their names, in bit order.
 ///
-/// Port of `HuaweiWatchfaceReader.typeFlags`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-/// `devices/huawei/packets/Watchface.java` (`InstalledWatchfaceInfo` comments).
 pub const TYPE_FLAGS: [(u64, &str); 7] = [
     (1, "current"),
     (2, "factory"),
@@ -134,9 +124,6 @@ pub const TYPE_FLAGS: [(u64, &str); 7] = [
 
 /// Device parameters from a `27/01` reply.
 ///
-/// Port of `HuaweiWatchfaceReader.parameters`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-/// `devices/huawei/packets/Watchface.java` (`WatchfaceDeviceParams`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchfaceParameters {
@@ -162,9 +149,6 @@ pub struct WatchfaceParameters {
 
 /// One installed watchface from a `27/02` reply.
 ///
-/// Port of `HuaweiWatchfaceReader.installed`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-/// `devices/huawei/packets/Watchface.java` (`InstalledWatchfaceInfo`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchfaceFace {
@@ -187,8 +171,7 @@ pub struct WatchfaceFace {
 
 /// Combined output of the watchface area.
 ///
-/// Port of the dictionary built by `HuaweiWatchfaceReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`). The parameter read is allowed to
+/// The parameter read is allowed to
 /// fail (`parametersError`); the face list is required and names are best-effort.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -240,9 +223,6 @@ impl WatchfaceError {
 
 /// Builds the `27/01` request: empty tags `01`–`05`, `0e` and `0f`.
 ///
-/// Port of `WatchfaceParams.Request` (`devices/huawei/packets/Watchface.java`) as used by
-/// `HuaweiWatchfaceReader.parameters`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`).
 #[must_use]
 pub fn parameters_request() -> Message {
     Message::new(
@@ -254,9 +234,6 @@ pub fn parameters_request() -> Message {
 
 /// Builds the `27/02` request: empty `01` and `06 = 3` (overseas, non-test).
 ///
-/// Port of `DeviceWatchInfo.Request` (`devices/huawei/packets/Watchface.java`) as used by
-/// `HuaweiWatchfaceReader.installed`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`).
 #[must_use]
 pub fn installed_request() -> Message {
     Message::new(
@@ -271,9 +248,7 @@ pub fn installed_request() -> Message {
 
 /// Builds the `27/06` request that asks for the display name of every listed face.
 ///
-/// Port of `HuaweiWatchfaceReader.names` and `WatchfaceNameInfo.Request`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`,
-/// `devices/huawei/packets/Watchface.java`). Faces without a file name are skipped, like the
+/// Faces without a file name are skipped, like the
 /// Swift `compactMap`; the `82` container is always present, even when empty.
 #[must_use]
 pub fn names_request(faces: &[WatchfaceFace]) -> Message {
@@ -295,12 +270,8 @@ pub fn names_request(faces: &[WatchfaceFace]) -> Message {
 
 /// Builds a `27/03` activate/delete request.
 ///
-/// Port of `Watchface.WatchfaceOperation.Request`
-/// (`devices/huawei/packets/Watchface.java`) as used by `SendWatchfaceOperation`
-/// (`service/devices/huawei/requests/SendWatchfaceOperation.java`): tag `01` is the watch's file
-/// name, tag `02` its version and tag `03` the operation byte. Gadgetbridge builds both strings by
-/// splitting its `name_version` UUID label on `_`; this client already has the two `27/02` fields
-/// separately and sends them unchanged.
+/// Tag `01` is the watch's file name, tag `02` its version and tag `03` the operation byte. The
+/// two `27/02` fields are already known separately and are sent unchanged.
 #[must_use]
 pub fn operation_request(file_name: &str, version: &str, operation: WatchfaceOperation) -> Message {
     Message::new(
@@ -316,9 +287,8 @@ pub fn operation_request(file_name: &str, version: &str, operation: WatchfaceOpe
 
 /// Parses a `27/03` reply.
 ///
-/// Gadgetbridge's `WatchfaceOperation.Response` has no `parseTlv`, so the only documented field is
-/// the optional `0x7f` result. The caller must re-read `27/02`; the result code alone does not
-/// prove the operation happened (`docs/data/watchfaces.md` §1.5).
+/// The only documented field is the optional `0x7f` result. The caller must re-read `27/02`; the
+/// result code alone does not prove the operation happened (`docs/data/watchfaces.md` §1.5).
 ///
 /// # Errors
 ///
@@ -334,9 +304,6 @@ pub fn parse_operation_reply(payload: &[u8]) -> Result<WatchfaceOperationReply, 
 
 /// Parses a `27/01` reply.
 ///
-/// Port of `HuaweiWatchfaceReader.parameters`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-/// `devices/huawei/packets/Watchface.java` (`WatchfaceParams.Response`).
 pub fn parse_parameters(payload: &[u8]) -> Result<WatchfaceParameters, WatchfaceError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "27/01")?;
@@ -365,9 +332,6 @@ pub fn parse_parameters(payload: &[u8]) -> Result<WatchfaceParameters, Watchface
 
 /// Parses a `27/02` reply into the installed faces, in wire order.
 ///
-/// Port of `HuaweiWatchfaceReader.installed`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-/// `devices/huawei/packets/Watchface.java` (`DeviceWatchInfo.Response`).
 pub fn parse_installed(payload: &[u8]) -> Result<Vec<WatchfaceFace>, WatchfaceError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "27/02")?;
@@ -397,9 +361,7 @@ pub fn parse_installed(payload: &[u8]) -> Result<Vec<WatchfaceFace>, WatchfaceEr
 
 /// Parses a `27/06` reply into file name to display name.
 ///
-/// Port of `HuaweiWatchfaceReader.names`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`); spec:
-/// `devices/huawei/packets/Watchface.java` (`WatchfaceNameInfo.Response`). The Swift reader does
+/// The Swift reader does
 /// not check the `0x7f` result tag here, so this one does not either.
 pub fn parse_names(payload: &[u8]) -> Result<BTreeMap<String, String>, WatchfaceError> {
     let tlv = Tlv::parse(payload)?;
@@ -419,8 +381,6 @@ pub fn parse_names(payload: &[u8]) -> Result<BTreeMap<String, String>, Watchface
 
 /// Returns the names of the [`TYPE_FLAGS`] bits set in `face_type`.
 ///
-/// Port of the `typeFlags.filter` expression in `HuaweiWatchfaceReader.installed`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`).
 #[must_use]
 pub fn flags(face_type: u64) -> Vec<String> {
     TYPE_FLAGS
@@ -432,8 +392,7 @@ pub fn flags(face_type: u64) -> Vec<String> {
 
 /// Reads parameters, installed faces and their names.
 ///
-/// Port of `HuaweiWatchfaceReader.read(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchfaceReader.swift`). `request` sends one message and
+/// `request` sends one message and
 /// returns the decrypted reply payload; framing and encryption stay in the caller.
 pub fn read<F>(mut request: F) -> Result<WatchfacesRead, WatchfaceError>
 where
@@ -461,8 +420,6 @@ where
 
 /// Value of `0x7f`, rejecting anything but the documented success code.
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), WatchfaceError> {
     let Some(raw) = tlv.first(0x7f) else {
         return Ok(());
@@ -482,8 +439,6 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), WatchfaceError> {
 
 /// Parses every `tag` value as its own TLV.
 ///
-/// Port of `HuaweiDataEncoding.nested`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, WatchfaceError> {
     tlv.all(tag)
         .map(Tlv::parse)
@@ -493,8 +448,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, WatchfaceError> {
 
 /// Big-endian unsigned integer, or `None` when empty or longer than eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_u64(value: &[u8]) -> Option<u64> {
     if value.is_empty() || value.len() > 8 {
         return None;
@@ -508,8 +461,6 @@ fn value_u64(value: &[u8]) -> Option<u64> {
 
 /// UTF-8 string, or `None` when the bytes are not valid UTF-8.
 ///
-/// Port of `HuaweiDataEncoding.string`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn value_string(value: &[u8]) -> Option<String> {
     std::str::from_utf8(value).ok().map(str::to_owned)
 }
@@ -519,7 +470,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requests_match_the_gadgetbridge_layout() {
+    fn requests_match_the_documented_layout() {
         // WatchfaceParams.Request: empty 01..05, 0e, 0f.
         assert_eq!(
             parameters_request().payload,
@@ -549,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn operation_request_matches_the_gadgetbridge_layout() {
+    fn operation_request_matches_the_documented_layout() {
         // Watchface.WatchfaceOperation.Request: 01 file, 02 version, 03 operation.
         let message = operation_request("face002", "1.0", WatchfaceOperation::Activate);
         assert_eq!(message.service, 0x27);
@@ -585,7 +536,7 @@ mod tests {
     fn operation_reply_treats_a_missing_result_as_success() {
         assert!(
             parse_operation_reply(&[])
-                .expect("empty TLV is accepted, like Gadgetbridge")
+                .expect("empty TLV is accepted")
                 .succeeded()
         );
         let ok = Tlv::encode(&[TlvField::new(0x7f, 100_000_u32.to_be_bytes().to_vec())]);

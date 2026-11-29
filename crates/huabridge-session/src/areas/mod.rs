@@ -1,8 +1,7 @@
 //! Per-area read orchestration (capability gates, readers and error isolation). Session-2.
 //!
-//! One module per data area. Each `read` is the port of the matching
-//! `macos/Sources/HuaweiWatchData/*Reader.swift` loop: it checks the capability gate the Swift
-//! reader checks, sends the documented requests over the authenticated channel, parses the
+//! One module per data area. Each `read` checks the area's capability gate, sends the documented
+//! requests over the authenticated channel, parses the
 //! replies with the `huabridge_proto` codec and returns a typed, serialisable result.
 //!
 //! Readers never decide what a failure means for the run: they return [`AreaError`], and
@@ -44,7 +43,7 @@ use crate::channel::{ChannelError, EncryptedRequest};
 use crate::connect::AuthenticatedSession;
 
 /// Per-read switches from `HuaweiFetchOptions`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`).
+///.
 ///
 /// The window and the record cap travel separately (they are the [`crate::FetchWindow`] contract
 /// type); these are the two switches that only matter inside one area.
@@ -90,14 +89,12 @@ impl Default for ReaderOptions {
 
 /// A reader stopped; [`crate::fetch`] decides whether the area is skipped or failed.
 ///
-/// The Swift readers throw `HuaweiDataError` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`)
-/// or a codec error; the wording of every variant below matches the Swift
-/// `error.localizedDescription` the CLI prints.
+/// A reader throws a data error or a codec error; the wording of every variant below is what the
+/// CLI prints.
 #[derive(Debug, Error)]
 pub enum AreaError {
     /// The watch does not advertise the service, command or expanded bit this area needs.
     ///
-    /// Port of `HuaweiDataError.unsupported`; the fetcher reports the area as `skipped`.
     #[error("This watch does not advertise {0}.")]
     Unsupported(String),
     /// The watch refused further commands on this connection (`0x000186A4`).
@@ -313,8 +310,6 @@ pub(crate) async fn exchange(
 
 /// Clamps a timestamp to the unsigned 32-bit seconds the protocol uses.
 ///
-/// Port of `HuaweiDataEncoding.epoch` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`):
-/// dates outside `1970..2106` are clamped instead of trapping.
 #[must_use]
 pub(crate) fn epoch_seconds(time: DateTime<Utc>) -> u32 {
     let seconds = time.timestamp();
@@ -327,7 +322,6 @@ pub(crate) fn epoch_seconds(time: DateTime<Utc>) -> u32 {
 
 /// Formats a protocol timestamp as the readers do.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 #[must_use]
 pub(crate) fn iso(seconds: i64) -> String {
     huabridge_proto::codec::encoding::iso(seconds).unwrap_or_default()

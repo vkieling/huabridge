@@ -1,7 +1,5 @@
 //! Fixture tests for `fixtures/crypto/next-iv.json`.
 //!
-//! Port of `HuaweiTransactionCrypto.nextIV(counter:supportType:random:)`; the fixture replaces the
-//! random source with fixed bytes, exactly like the Swift test closure.
 
 use huabridge_proto::crypto::envelope::{EnvelopeError, next_iv};
 use huabridge_proto::crypto::primitives::CryptoError;

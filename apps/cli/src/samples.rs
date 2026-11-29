@@ -1,8 +1,6 @@
 //! Sample-run layout and the terminal summary.
 //!
-//! Port of `SampleStore` (`macos/Sources/HuaweiFitCLI/SampleStore.swift`): every fetch writes one
-//! self-contained run directory `<root>/<YYYYMMDD-HHmmss>/` with one pretty, key-sorted JSON file
-//! per area, the raw files below `raw/`, and `meta.json` last. The Swift formatter is POSIX in UTC
+//! The Swift formatter is POSIX in UTC
 //! and a second run in the same second gets a `-2`, `-3`, … suffix.
 
 use std::fs;
@@ -21,7 +19,6 @@ pub struct SampleStore {
 impl SampleStore {
     /// Creates the sample root if it does not exist.
     ///
-    /// Port of `SampleStore.init(root:)`.
     ///
     /// # Errors
     ///
@@ -34,8 +31,6 @@ impl SampleStore {
 
     /// Creates the next free `yyyyMMdd-HHmmss` (UTC) run directory.
     ///
-    /// Port of `SampleStore.makeRunDirectory(date:)`, including the `-2` suffix when a run already
-    /// exists for that second.
     ///
     /// # Errors
     ///
@@ -54,8 +49,6 @@ impl SampleStore {
 
     /// Writes one JSON file per area plus `meta.json`, skipping `meta` in the first loop.
     ///
-    /// Port of `SampleStore.write(_:to:)`: pretty-printed with sorted keys, like
-    /// `JSONSerialization`'s `.prettyPrinted, .sortedKeys`.
     ///
     /// # Errors
     ///
@@ -118,7 +111,7 @@ fn write_json(path: &Path, value: &Value) -> Result<(), io::Error> {
 
 /// Compact terminal summary: no identifiers, only shapes and counts.
 ///
-/// Port of `SampleStore.summary(_:)` (`macos/Sources/HuaweiFitCLI/SampleStore.swift`). Keys ending
+/// Keys ending
 /// in `ISO` are skipped (the raw number beside them already carries the date), arrays print their
 /// count, booleans print only when true, and nested objects print their key names. The Rust
 /// runner reports a capability-gated area as `skipped` where Swift would report only `error`; both

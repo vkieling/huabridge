@@ -1,9 +1,6 @@
 //! Simulator authentication peers.
 //!
-//! Watch-side ports of the synthetic peers in the frozen Swift reference:
-//! `MockClassicHiChainPeer` (`macos/Tests/HuaweiFitCLITests/HiChainClassicTests.swift`),
-//! `MockHuaweiHiChainLitePeer` (`macos/Tests/HuaweiFitCLITests/AuthenticationCoordinatorTests.swift`)
-//! and `MockHuaweiWatch` (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`).
+//! Watch-side implementations of the synthetic peers: classic HiChain, HiChain Lite and legacy.
 //!
 //! The peers are deliberately independent of the client state machines in
 //! `huabridge_proto::auth`: this crate only uses `huabridge_proto::{tlv, message, frame, crc, crypto}`,
@@ -68,11 +65,6 @@ pub const WEAR_STATUS_PAYLOAD: [u8; 3] = [0x01, 0x01, 0x00];
 
 /// The parameters the watch reports in the `01/01` reply.
 ///
-/// Port of the reply built by `MockHuaweiWatch` (`Support/MockWatch.swift`) and
-/// `MockHuaweiHiChainLitePeer` (`AuthenticationCoordinatorTests.swift`), plus the verified Fit 4
-/// values from `docs/fit4-connection-flow.md`: protocol 2, slice 1022, MTU 666, authentication
-/// version 1, support type 4, bond state 0, and no tags `08` (authentication algorithm) or `0c`
-/// (encryption method), both of which default to `0x00`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkParametersReply {
     /// Tag `0x01`: link protocol version.
@@ -111,8 +103,8 @@ impl LinkParametersReply {
 
     /// The virtual Honor MagicWatch 2 reply.
     ///
-    /// Support type `0x01` is Gadgetbridge's older classic-HiChain family: `isHiChain()` accepts
-    /// it, and the `01/33` reply carries tag `01 = 01` with no tag `02`, which
+    /// Support type `0x01` is the older classic-HiChain family: it is accepted as HiChain, and
+    /// the `01/33` reply carries tag `01 = 01` with no tag `02`, which
     /// `DeviceConfig.SecurityNegotiation.Response` maps to `0x0186a0`. The remaining values keep
     /// the Fit 4's documented link shape (protocol 2, slice 1022, MTU 666, auth version 1) because
     /// the two devices share the Classic protocol; no MagicWatch 2 link trace exists yet, so
@@ -156,8 +148,6 @@ impl LinkParametersReply {
 
     /// Encodes the reply body with tags in ascending order.
     ///
-    /// Port of the field list in `MockHuaweiWatch.receive` (`Support/MockWatch.swift`, command
-    /// `0x01`), sorted by tag as the Swift peers sort it before `HuaweiTLV.encode`.
     fn encode(&self, server_nonce: &[u8; 16]) -> Vec<u8> {
         let mut authentication = vec![0x00, self.authentication_version];
         authentication.extend_from_slice(server_nonce);
@@ -221,8 +211,6 @@ impl PeerCommon {
 
     /// Answers `01/01`.
     ///
-    /// Port of the `(0x01, .awaitingLinkParameters)` branch of `MockHuaweiWatch.receive`
-    /// (`Support/MockWatch.swift`): the request must be tags `01`–`04`, each empty.
     fn link_parameters_reply(
         &mut self,
         request: &Message,
@@ -245,9 +233,6 @@ impl PeerCommon {
 
     /// Answers `01/16`.
     ///
-    /// Port of the `(0x16, .awaitingDeviceStatus)` branch of `MockHuaweiWatch.receive`
-    /// (`Support/MockWatch.swift`): the request is a single empty tag `0x01`, the reply is a
-    /// single tag `0x01` holding the device status byte.
     fn device_status_reply(&self, request: &Message) -> Result<Message, SimError> {
         let tlv = Tlv::parse(&request.payload).map_err(|_| SimError::MalformedRequest)?;
         let empty_single_tag =
@@ -264,9 +249,7 @@ impl PeerCommon {
 
     /// Answers `01/33`.
     ///
-    /// Port of the `case 0x33` branch of `MockHuaweiHiChainLitePeer.receive`
-    /// (`AuthenticationCoordinatorTests.swift`): tag `0x01` is the one-byte auth mode and tag
-    /// `0x05` the 32-byte client secret-negotiation value. The Fit 4 sends auth mode `0x04`
+    /// The Fit 4 sends auth mode `0x04`
     /// (support type 4) and a HiChain Lite client sends `0x02`
     /// (`HuaweiSecurityNegotiation.requestPayload`, `docs/fit4-connection-flow.md` step 3). The
     /// reply is tag `0x02` with `0x01` before a verified bind and `0x02` afterwards.
@@ -286,12 +269,12 @@ impl PeerCommon {
         } else {
             NEGOTIATION_UNBOUND
         };
-        // The Fit 4 echoes auth mode 4 in tag 0x01; Gadgetbridge's `isHiChain3` XOR rule
-        // (tag 0x02 ^ 0x04) then selects classic HiChain (docs/fit4-connection-flow.md step 3).
+        // The Fit 4 echoes auth mode 4 in tag 0x01; the HiChain3 XOR rule (tag 0x02 ^ 0x04) then
+        // selects classic HiChain (docs/fit4-connection-flow.md step 3).
         //
-        // A support-type-1 watch (the virtual MagicWatch 2) sends tag 0x01 = 0x01 and no tag 0x02:
-        // `DeviceConfig.SecurityNegotiation.Response` maps that to 0x0186a0, Gadgetbridge's
-        // classic-HiChain value. Do not add tag 0x02 there: it would overwrite the value and
+        // A support-type-1 watch (the virtual MagicWatch 2) sends tag 0x01 = 0x01 and no tag 0x02,
+        // which maps to 0x0186a0, the classic-HiChain value. Do not add tag 0x02 there: it would
+        // overwrite the value and
         // select HiChain Lite. Every other support type keeps the Swift mock's tag 0x02 shape.
         let mut fields = Vec::with_capacity(2);
         if self.link.support_type == 0x01 {
@@ -346,7 +329,6 @@ pub(crate) fn random_bytes(random: &dyn SecureRandom, count: usize) -> Result<Ve
 
 /// Parses a hex string field out of a HiChain JSON payload.
 ///
-/// Port of `MockClassicHiChainPeer.decodeHex` (`HiChainClassicTests.swift`).
 pub(crate) fn hex_field(payload: &Value, key: &str) -> Result<Vec<u8>, SimError> {
     let text = payload
         .get(key)
@@ -363,9 +345,6 @@ pub(crate) fn hex_array<const N: usize>(payload: &Value, key: &str) -> Result<[u
 
 /// One HiChain classic request, decoded from its TLV envelope.
 ///
-/// Port of the request envelope checks at the top of `MockClassicHiChainPeer.receive`
-/// (`HiChainClassicTests.swift`): tag `0x01` is the JSON object, tag `0x02` the one-byte operation
-/// code and tag `0x03` the eight-byte request ID.
 pub(crate) struct HiChainRequest {
     /// `message` from the JSON object.
     pub(crate) message: u64,
@@ -386,8 +365,6 @@ impl HiChainRequest {
 
 /// Parses a `01/28` payload, stripping the trailing NUL bytes the Fit 4 appends.
 ///
-/// Port of `MockClassicHiChainPeer.receive` (`HiChainClassicTests.swift`) plus the NUL rule in
-/// `docs/fit4-connection-flow.md` ("HiChain JSON is NUL-terminated").
 pub(crate) fn parse_hichain_request(payload: &[u8]) -> Result<HiChainRequest, SimError> {
     let tlv = Tlv::parse(payload).map_err(|_| SimError::MalformedRequest)?;
     let json_bytes = tlv.first(0x01).ok_or(SimError::MalformedRequest)?;
@@ -418,9 +395,6 @@ pub(crate) fn parse_hichain_request(payload: &[u8]) -> Result<HiChainRequest, Si
 
 /// Builds a HiChain step reply (`type` `0`, framing tag `0x04` = `0x00`).
 ///
-/// Port of `MockClassicHiChainPeer.jsonResponse(requestID:type:message:body:)`
-/// (`HiChainClassicTests.swift`): the JSON is serialised with sorted keys, NUL-terminated, and
-/// wrapped in tags `03` (request ID), `01` (JSON) and `04` (result type).
 pub(crate) fn json_step_response(
     request_id: [u8; 8],
     message: u64,
@@ -446,8 +420,6 @@ pub(crate) fn json_step_response(
 
 /// Builds a HiChain result frame (`type` `1`, framing tag `0x04` = `0x01`).
 ///
-/// Port of the `type != 0` branch of `MockClassicHiChainPeer.jsonResponse`
-/// (`HiChainClassicTests.swift`): an empty JSON object and no payload.
 pub(crate) fn json_result_response(request_id: [u8; 8]) -> Message {
     Message::new(
         SERVICE,
@@ -477,9 +449,6 @@ pub(crate) struct BondRequest {
 
 /// Validates the `01/0f` bond-parameters request.
 ///
-/// Port of the `(0x0f, .awaitingBondParameters)` branch of `MockHuaweiWatch.receive`
-/// (`Support/MockWatch.swift`): tag `0x03` is the six-byte serial, tag `0x04` the authentication
-/// mode `0x02`, tag `0x07` the 17-byte syntactically-masked Bluetooth address.
 pub(crate) fn validate_bond_parameters_request(payload: &[u8]) -> Result<(), SimError> {
     let tlv = Tlv::parse(payload).map_err(|_| SimError::MalformedRequest)?;
     let serial = tlv.first(0x03).ok_or(SimError::MalformedRequest)?;
@@ -493,8 +462,6 @@ pub(crate) fn validate_bond_parameters_request(payload: &[u8]) -> Result<(), Sim
 
 /// Encodes the `01/0f` reply: status and the next encryption counter.
 ///
-/// Port of the reply at the end of the `(0x0f, .awaitingBondParameters)` branch of
-/// `MockHuaweiWatch.receive` (`Support/MockWatch.swift`).
 pub(crate) fn bond_parameters_reply(status: u8, counter: u32) -> Vec<u8> {
     Tlv::encode(&[
         TlvField::new(0x01, vec![status]),
@@ -504,9 +471,6 @@ pub(crate) fn bond_parameters_reply(status: u8, counter: u32) -> Vec<u8> {
 
 /// Validates the `01/0e` bond request and returns its ciphertext and IV.
 ///
-/// Port of the `(0x0e, .awaitingBond)` guard in `MockHuaweiWatch.receive`
-/// (`Support/MockWatch.swift`): tag `0x03` is `0x00`, tag `0x05` the six-byte serial, tag `0x06`
-/// a non-empty encrypted credential and tag `0x07` a 16-byte IV.
 pub(crate) fn parse_bond_request(payload: &[u8]) -> Result<BondRequest, SimError> {
     let tlv = Tlv::parse(payload).map_err(|_| SimError::MalformedRequest)?;
     let request_type = tlv.first(0x03).ok_or(SimError::MalformedRequest)?;

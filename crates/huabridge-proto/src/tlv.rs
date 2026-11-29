@@ -4,8 +4,6 @@ use crate::error::ProtoError;
 
 /// Largest TLV value accepted when parsing unless the caller sets another limit.
 ///
-/// Port of the `maximumValueLength` default in `HuaweiTLV.parse`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
 pub const MAXIMUM_VALUE_LENGTH: usize = 1_048_576;
 
 /// Longest varint length field accepted; ports the five-byte guard in `decodeVarInt`.
@@ -32,8 +30,6 @@ impl TlvField {
 
 /// An ordered list of TLV fields. Duplicate tags and their order are preserved.
 ///
-/// Port of `HuaweiTLV` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`); spec:
-/// `devices/huawei/HuaweiTLV.java`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tlv {
     fields: Vec<TlvField>,
@@ -69,8 +65,6 @@ impl Tlv {
 
     /// Value of the first field with `tag`.
     ///
-    /// Port of `HuaweiTLV.firstValue(for:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     pub fn first(&self, tag: u8) -> Option<&[u8]> {
         self.fields
             .iter()
@@ -80,8 +74,6 @@ impl Tlv {
 
     /// Values of every field with `tag`, in wire order.
     ///
-    /// Port of `HuaweiTLV.allValues(for:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     pub fn all(&self, tag: u8) -> impl Iterator<Item = &[u8]> {
         self.fields
             .iter()
@@ -91,17 +83,12 @@ impl Tlv {
 
     /// Parses a payload with the default maximum value length.
     ///
-    /// Port of `HuaweiTLV.parse(_:maximumValueLength:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`); spec:
-    /// `devices/huawei/HuaweiTLV.java` (`parse`).
     pub fn parse(data: &[u8]) -> Result<Self, ProtoError> {
         Self::parse_with_limit(data, MAXIMUM_VALUE_LENGTH)
     }
 
     /// Parses a payload, rejecting values longer than `maximum_value_length`.
     ///
-    /// Port of `HuaweiTLV.parse(_:maximumValueLength:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     pub fn parse_with_limit(data: &[u8], maximum_value_length: usize) -> Result<Self, ProtoError> {
         let mut fields = Vec::new();
         let mut offset = 0usize;
@@ -129,9 +116,6 @@ impl Tlv {
 
     /// Encodes the given fields.
     ///
-    /// Port of `HuaweiTLV.encode(_:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`); spec:
-    /// `devices/huawei/HuaweiTLV.java` (`serialize`).
     pub fn encode(fields: &[TlvField]) -> Vec<u8> {
         let mut data = Vec::new();
         for field in fields {
@@ -144,8 +128,6 @@ impl Tlv {
 
     /// Encodes empty fields for each tag, preserving order.
     ///
-    /// Port of `HuaweiTLV.encodeEmptyTags(_:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     pub fn encode_empty_tags(tags: &[u8]) -> Vec<u8> {
         Self::encode(
             &tags
@@ -157,8 +139,6 @@ impl Tlv {
 
     /// Encodes a UTF-8 string value. The caller supplies the tag when building the field.
     ///
-    /// Port of `HuaweiTLV.encodeString(_:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     pub fn encode_string(value: &str) -> Vec<u8> {
         value.as_bytes().to_vec()
     }
@@ -166,8 +146,6 @@ impl Tlv {
 
 /// Encodes a varint-length field: big-endian seven-bit groups, high bit set while more follow.
 ///
-/// Port of `HuaweiTLV.encodeLength` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`);
-/// spec: `devices/huawei/HuaweiTLV.java` (`serialize`).
 fn encode_length(length: usize) -> Vec<u8> {
     let mut remainder = length;
     let mut bytes = vec![(remainder & 0x7f) as u8];
@@ -188,7 +166,6 @@ fn encode_length(length: usize) -> Vec<u8> {
 
 /// Decodes one varint length, advancing `offset`.
 ///
-/// Port of `HuaweiTLV.decodeVarInt` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
 fn decode_varint(data: &[u8], offset: &mut usize) -> Result<usize, ProtoError> {
     let mut value: u64 = 0;
     let mut count = 0usize;
@@ -265,8 +242,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_empty_tags_matches_gadgetbridge_link_parameters_request() {
-        // ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout encodes 01..04.
+    fn encode_empty_tags_matches_the_link_parameters_request() {
+        // The link-parameters request encodes tags 01..04.
         assert_eq!(
             Tlv::encode_empty_tags(&[0x01, 0x02, 0x03, 0x04]),
             vec![0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00]

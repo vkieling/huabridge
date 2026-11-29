@@ -1,13 +1,5 @@
 //! Files area (`2C` new sync and `0A` old sync): TruSleep, stress, ECG and workout tracks.
 //!
-//! Port of `HuaweiFileReader.read`, `readDictionarySleep`, `readLegacyTruSleep`, `readStress`,
-//! `readECG` and `readWorkoutFiles` (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`) plus
-//! `HuaweiFileDownloader.download`/`downloadLegacy`
-//! (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`); spec:
-//! `service/devices/huawei/HuaweiFileDownloadManager.java`,
-//! `devices/huawei/packets/FileDownloadService2C.java`, `FileDownloadService0A.java` and
-//! `docs/data/files.md`.
-//!
 //! Fit 4 behaviour reproduced here:
 //!
 //! - quirk 2: every `sequence_data` block request repeats the dictionary id `04 = 700013`; without
@@ -247,8 +239,7 @@ impl TransferStats {
 
 /// A sub-read that can be parsed, skipped by its gate, or failed.
 ///
-/// Port of the three dictionary shapes the Swift file reader assigns: a parsed value,
-/// `["error": …]` and `["skipped": …]` (`HuaweiFileReader.swift`). Serialized untagged so the JSON
+/// Serialized untagged so the JSON
 /// has exactly those keys.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -287,8 +278,6 @@ impl<T> SubRead<T> {
 
 /// Result of the files area.
 ///
-/// Port of the dictionary `HuaweiFileReader.read` builds
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilesRead {
@@ -303,8 +292,8 @@ pub struct FilesRead {
     pub sleep: SubRead<LegacyOrDictionarySleep>,
     /// `sleepLegacy`: the legacy file read when the dictionary was empty.
     ///
-    /// The Swift reader adds this next to the dictionary's "empty file" error instead of replacing
-    /// it (`HuaweiFileReader.swift`), so recent nights are still reachable.
+    /// It sits next to the dictionary's "empty file" error instead of replacing it, so recent
+    /// nights are still reachable.
     #[serde(rename = "sleepLegacy", skip_serializing_if = "Option::is_none")]
     pub sleep_legacy: Option<SubRead<LegacySleep>>,
     /// Stress (`rrisqi_data.bin`, new or old sync).
@@ -317,8 +306,6 @@ pub struct FilesRead {
 
 /// The TruSleep dictionary (`sequence_data`, dictionary 700013).
 ///
-/// Port of `HuaweiFileReader.readDictionarySleep`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DictionarySleep {
     /// Source marker printed by the Swift reader.
@@ -404,8 +391,6 @@ pub enum LegacyOrDictionarySleep {
 
 /// The stress result: the new-sync parser output or the old-sync entry list.
 ///
-/// Port of the two shapes `HuaweiFileReader.readStress` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum StressResult {
     /// New sync: `HuaweiFileParsers.parseStress`'s dictionary.
@@ -433,8 +418,6 @@ impl Serialize for StressResult {
 
 /// One workout's GPS and PDR tracks.
 ///
-/// Port of one element of `HuaweiFileReader.readWorkoutFiles`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkoutFiles {
@@ -511,8 +494,7 @@ impl FilesResume {
 
 /// Reads the files areas inside the window.
 ///
-/// Port of `HuaweiFileReader.read(using:capabilities:options:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`). The workout numbers can be passed in
+/// The workout numbers can be passed in
 /// (the `fetch` run already read them in the workouts area); without them the reader lists them on
 /// this connection, as the Swift `readWorkoutFiles` does.
 ///
@@ -875,10 +857,7 @@ fn assemble(window: &FetchWindow, state: &FilesResume) -> FilesRead {
 
 /// The dictionary TruSleep read, plus whether the legacy fallback is still needed.
 ///
-/// Port of `HuaweiFileReader.readDictionarySleep` and the `sleepLegacy` branch of
-/// `HuaweiFileReader.read` (`HuaweiFileReader.swift`): an "empty file"/"0 of" dictionary transfer
-/// leaves the dictionary's error in `sleep` and asks the caller to add the legacy file as
-/// `sleepLegacy`. Any other non-transport failure is returned as the dictionary's `error` and
+/// Any other non-transport failure is returned as the dictionary's `error` and
 /// needs no fallback; a transport failure stops the area.
 async fn read_dictionary_sleep(
     transfer: &mut Transfer<'_>,
@@ -978,9 +957,6 @@ fn is_empty_dictionary(error: &AreaError) -> bool {
 
 /// The legacy `sleep_state.bin` read.
 ///
-/// Port of `HuaweiFileReader.readLegacyTruSleep`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`): little-endian 16-byte records with a
-/// start/end pair, only for names containing `sleep_state`.
 async fn read_legacy_sleep(
     transfer: &mut Transfer<'_>,
     progress: &mut dyn FetchProgressSink,
@@ -1040,8 +1016,6 @@ async fn read_legacy_sleep(
 
 /// New-sync stress (`rrisqi_data.bin`).
 ///
-/// Port of the `newSync` branch of `HuaweiFileReader.readStress`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 async fn read_stress_new(
     transfer: &mut Transfer<'_>,
     progress: &mut dyn FetchProgressSink,
@@ -1064,8 +1038,6 @@ async fn read_stress_new(
 
 /// Old-sync stress: every named file, merged into one entry list.
 ///
-/// Port of the old-sync branch of `HuaweiFileReader.readStress`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 async fn read_stress_legacy(
     transfer: &mut Transfer<'_>,
     progress: &mut dyn FetchProgressSink,
@@ -1092,8 +1064,6 @@ async fn read_stress_legacy(
 
 /// `ecg_analysis_data.bin`, only when expanded bit 106 is set.
 ///
-/// Port of `HuaweiFileReader.readECG`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`).
 async fn read_ecg(
     transfer: &mut Transfer<'_>,
     options: ReaderOptions,
@@ -1120,8 +1090,7 @@ async fn read_ecg(
 
 /// GPS and PDR tracks for every workout that announced a trajectory file.
 ///
-/// Port of `HuaweiFileReader.readWorkoutFiles`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileReader.swift`). A failed file is reported in its
+/// A failed file is reported in its
 /// `gpsError`/`pdrError` entry so the other suffix still downloads (Fit 4 quirk 7). Finished
 /// entries stay in `state`; a resumable error leaves the current entry at the file that failed.
 #[allow(clippy::too_many_arguments)]
@@ -1228,8 +1197,6 @@ struct Transfer<'a> {
 impl Transfer<'_> {
     /// New-sync download: init, info, blocks and the `file complete` reply.
     ///
-    /// Port of `HuaweiFileDownloader.download`
-    /// (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`).
     async fn download(
         &mut self,
         name: &str,
@@ -1327,7 +1294,7 @@ impl Transfer<'_> {
                     )?;
                     continue;
                 }
-                // Every push restarts the inactivity timeout in Gadgetbridge.
+                // Every push restarts the inactivity timeout.
                 deadline = Instant::now() + timeout;
                 if let ReassemblyProgress::Complete(bytes) = reassembly.push(&message.payload)? {
                     debug_assert_eq!(bytes.len(), reassembly.expected_size());
@@ -1377,8 +1344,6 @@ impl Transfer<'_> {
 
     /// Old-sync download: init, params, per-file info and blocks, `file complete` per file.
     ///
-    /// Port of `HuaweiFileDownloader.downloadLegacy`
-    /// (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`).
     async fn download_legacy(
         &mut self,
         file_type: FileType,

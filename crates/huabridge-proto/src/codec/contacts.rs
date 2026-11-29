@@ -1,9 +1,7 @@
 //! Contact capacity (`03/02`).
 //!
-//! Read-only port of `HuaweiContactsReader`
-//! (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-//! `devices/huawei/packets/Contacts.java` (`ContactsCount`) and `docs/data/other.md`. Rendering
-//! contacts (`03/01`) is a write path in Gadgetbridge and is not ported.
+//! Read-only: only the count is read (`docs/data/other.md`). Rendering contacts (`03/01`) is a
+//! write path and is not implemented.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -23,9 +21,6 @@ const SUCCESS: u64 = 100_000;
 
 /// Contact capacity reported by `03/02`.
 ///
-/// Port of `HuaweiContactsReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/Contacts.java` (`ContactsCount.Response`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactCapacity {
@@ -71,9 +66,6 @@ impl ContactsError {
 
 /// Builds the `03/02` request: empty `01` and `02` tags.
 ///
-/// Port of `ContactsCount.Request` (`devices/huawei/packets/Contacts.java`) as used by
-/// `HuaweiContactsReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 #[must_use]
 pub fn request() -> Message {
     Message::new(
@@ -88,9 +80,6 @@ pub fn request() -> Message {
 
 /// Parses a `03/02` reply into the contact capacity.
 ///
-/// Port of `HuaweiContactsReader.read`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-/// `devices/huawei/packets/Contacts.java` (`ContactsCount.Response`).
 pub fn parse(payload: &[u8]) -> Result<ContactCapacity, ContactsError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "03/02")?;
@@ -104,8 +93,7 @@ pub fn parse(payload: &[u8]) -> Result<ContactCapacity, ContactsError> {
 
 /// Reads the contact capacity when the watch advertises `03/02`.
 ///
-/// Port of `HuaweiContactsReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`). `supports(service, command)` is
+/// `supports(service, command)` is
 /// called exactly like `HuaweiCapabilities.supports(_:in:)`; `request` sends one message and
 /// returns the decrypted reply payload, leaving framing and encryption to the caller.
 pub fn read<F>(
@@ -127,8 +115,6 @@ where
 
 /// Value of `0x7f`, rejecting anything but the documented success code.
 ///
-/// Port of `HuaweiDataEncoding.checkError`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), ContactsError> {
     let Some(raw) = tlv.first(0x7f) else {
         return Ok(());
@@ -148,10 +134,8 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), ContactsError> {
 
 /// Big-endian unsigned integer, or `None` when empty or longer than eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int`
-/// (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`). The Swift reader uses this helper,
-/// so a two-byte capacity such as `00 64` reads as 100 even though `Contacts.java` only reads one
-/// byte.
+/// A two-byte capacity such as `00 64` reads as 100 even though the wire field is documented as
+/// one byte.
 fn value_u64(value: &[u8]) -> Option<u64> {
     if value.is_empty() || value.len() > 8 {
         return None;
@@ -169,8 +153,8 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn request_matches_the_gadgetbridge_layout() {
-        // Contacts.java ContactsCount.Request: empty 01 and 02.
+    fn request_matches_the_documented_layout() {
+        // The contact-count request: empty 01 and 02.
         let request = request();
         assert_eq!(request.service, 0x03);
         assert_eq!(request.command, 0x02);

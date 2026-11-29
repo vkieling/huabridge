@@ -1,11 +1,5 @@
 //! Sleep area (`07/0C`, `07/0D`): the basic sleep records and their periods.
 //!
-//! Port of `HuaweiActivityReader.readSleep`, `sleepRecordCount` and `sleepRecords`
-//! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-//! `devices/huawei/packets/FitnessData.java` (`MessageData.SleepResponse`) and
-//! `docs/data/sleep.md`. TruSleep's `sequence_data` dictionary stays in the files area; the Fit 4
-//! keeps recent nights in these records only (`docs/data/fit4-observed.md` quirk 4).
-//!
 //! Long reads resume across connections: [`read_resuming`] keeps the completed records
 //! in a [`SleepResume`] and continues at the first record that was not read. `07/0C` is re-sent on
 //! every connection because the watch indexes `07/0D` inside its window.
@@ -39,9 +33,6 @@ impl SleepResume {
 }
 
 /// Reads the basic sleep records inside the window.
-///
-/// Port of `HuaweiActivityReader.readSleep(using:options:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 ///
 /// # Errors
 ///
@@ -105,9 +96,8 @@ pub async fn read_resuming(
 /// Adds `isSleep` to every period of a finished read.
 ///
 /// The raw `typeCode` stays on every period, so the document keeps whatever the watch reported.
-/// Only codes 6 and 7 are sleep; Gadgetbridge normalises every other code to
-/// `ActivityKind.UNKNOWN` (`devices/huawei/HuaweiSampleProvider.java`, `normalizeType`), and the
-/// Fit 4's 1/2/3 are short daytime spans (`docs/data/fit4-observed.md` quirk 5).
+/// Only codes 6 and 7 are sleep; every other code stays unknown, and the Fit 4's 1/2/3 are short
+/// daytime spans (`docs/data/fit4-observed.md` quirk 5).
 fn classify_periods(read: &mut SleepRead) {
     for period in read
         .records
@@ -120,9 +110,6 @@ fn classify_periods(read: &mut SleepRead) {
 }
 
 /// `07/0C`: how many sleep records the watch holds in the window.
-///
-/// Port of `HuaweiActivityReader.sleepRecordCount(using:since:until:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 ///
 /// # Errors
 ///
@@ -144,9 +131,6 @@ pub async fn sleep_record_count(
 }
 
 /// `07/0D` for every index up to `count` and `max_records`.
-///
-/// Port of `HuaweiActivityReader.sleepRecords(using:count:maxRecords:progress:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 ///
 /// # Errors
 ///

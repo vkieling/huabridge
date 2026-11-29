@@ -254,7 +254,7 @@ fn exported_request_shapes_match_the_client() {
         Some([0, 0x0a, 0xae, 0x6d].as_slice())
     );
 
-    // P2P: the sequence is a two-byte short (P2P.java, docs/data/p2p.md).
+    // P2P: the sequence is a two-byte short (docs/data/p2p.md).
     let p2p = suite("p2p.json");
     let ping = request(&case(&p2p, "p2p-ping"));
     let ping_tlv = Tlv::parse(&ping).expect("ping TLV");

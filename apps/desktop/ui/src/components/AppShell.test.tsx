@@ -221,7 +221,7 @@ describe("AppShell model scope", () => {
     expect(markup).toContain("Experimental support.");
     expect(markup).toContain("Huawei Watch Fit 3 hasn");
     expect(markup).toContain("been tested with this app");
-    expect(markup).toContain("Watch Fit 4 behaviour");
+    expect(markup).toContain("borrows a verified model");
     expect(markup).toContain("docs/devices/verification.md");
     expect(markup).toContain('class="notice notice-warning"');
     expect(markup).not.toContain("Unverified model");

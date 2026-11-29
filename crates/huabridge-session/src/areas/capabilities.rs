@@ -1,7 +1,6 @@
 //! Capability summary for the `capabilities` area.
 //!
-//! Port of `HuaweiWatchDataFetcher.describe` and `HuaweiWatchDataFetcher.availability`
-//! (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`). No request is sent: the session
+//! No request is sent: the session
 //! already discovered the map in `crate::capabilities::discover_all`, and this area only shapes it
 //! the way `fetch capabilities --json` prints it. Keys and formatting match the Swift output.
 
@@ -36,8 +35,6 @@ pub struct AreaAvailability {
 
 /// Machine-readable capability summary (`fetch capabilities`).
 ///
-/// Port of the dictionary `HuaweiWatchDataFetcher.describe` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilitiesSummary {
@@ -53,8 +50,6 @@ pub struct CapabilitiesSummary {
 
 /// Builds the summary from the session's discovered capabilities.
 ///
-/// Port of `HuaweiWatchDataFetcher.describe` (`HuaweiWatchDataFetcher.swift`), including the
-/// `arrhythmia` entry that is true only when all three gates are set.
 #[must_use]
 pub fn summarize(capabilities: &SessionCapabilities) -> CapabilitiesSummary {
     let map = &capabilities.capabilities;

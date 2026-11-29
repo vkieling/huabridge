@@ -5,8 +5,7 @@ import IOBluetooth
 
 /// IOBluetooth implementation of `BluetoothBackend`.
 ///
-/// Port of the transport and discovery calls in
-/// `macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`. Receive, write and close events come
+/// Receive, write and close events come
 /// from the session's IOBluetooth callbacks; this backend owns no polling. No Huawei protocol
 /// knowledge lives here: it moves bytes and connection state only.
 ///
@@ -32,19 +31,14 @@ final class IOBluetoothBackend: BluetoothBackend {
         session?.isOpen == true
     }
 
-    /// Port of `BluetoothClient.diagnose` (BluetoothClient.swift); reads only state macOS already
-    /// holds, never radio traffic.
     func diagnose(address: String) -> [String: Any] {
         BluetoothClient.diagnose(address: address)
     }
 
-    /// Port of `BluetoothClient.listPairedDevices`; `IOBluetoothDevice.pairedDevices()` is the
-    /// Classic pairing list, so every entry reports `kind: classic`.
     func pairedDevices() throws -> [HelperDevice] {
         BluetoothClient.listPairedDevices().map(Self.helperDevice)
     }
 
-    /// Port of `BluetoothClient.scan` (InquiryScanner).
     func scan(timeout: TimeInterval) throws -> [HelperDevice] {
         do {
             return try BluetoothClient.scan(timeout: timeout).devices.map(Self.helperDevice)
@@ -57,8 +51,6 @@ final class IOBluetoothBackend: BluetoothBackend {
     /// Fit 4 documented quirk: a fresh SDP query from this process may never complete); only an
     /// empty cache triggers the all-services query, which is polled to its timeout.
     ///
-    /// Port of the cached-first policy in `HuaweiBluetoothSession.discoverHuaweiRFCOMMChannel`
-    /// plus `IOBluetoothDevice.services`.
     func services(address: String, timeout: TimeInterval) throws -> [HelperService] {
         do {
             let device = try BluetoothClient.resolveDevice(address)
@@ -72,7 +64,7 @@ final class IOBluetoothBackend: BluetoothBackend {
 
     /// Opens the RFCOMM channel and reports its MTU.
     ///
-    /// Port of `BluetoothClient.openSession` / `HuaweiBluetoothSession.connect`. A supplied
+    /// A supplied
     /// `channel` skips SDP; otherwise the Huawei UUID keeps the CLI's cached-first discovery and
     /// any other UUID uses the same cached-first discovery for that service.
     func open(address: String, serviceUUIDBytes: [UInt8], channel: UInt8?, timeout: TimeInterval) throws -> Int {

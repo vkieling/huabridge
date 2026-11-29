@@ -1,9 +1,5 @@
 //! Music area (`25/04`, `25/05`, `25/06`): stored tracks and playlists.
 //!
-//! Port of `HuaweiMusicReader.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-//! `devices/huawei/packets/MusicControl.java` and `docs/data/other.md`.
-//!
 //! This is the music stored on the watch, not phone playback. The page cap follows the Swift
 //! expression `min(frameCount, expandedCapability122 ? 250 : frameCount, 2000)` (shared with the
 //! codec as [`music::page_limit`], which also reports when the announcement exceeds the cap), and
@@ -82,9 +78,6 @@ fn page_reply_matches(
 /// Each `25/05` request is keyed by its page ordinal and its reply is matched by the ordinal the
 /// watch echoes in top-level tag `01`; see [`TrackPageMatcher`] and `docs/data/other.md`,
 /// "Page correlation".
-///
-/// Port of `HuaweiMusicReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 ///
 /// # Errors
 ///

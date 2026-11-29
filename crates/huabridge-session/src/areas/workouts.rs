@@ -1,17 +1,11 @@
 //! Workout area (`17`): summaries, sample pages, pace, SpO₂ and sections.
 //!
-//! Port of `HuaweiWorkoutReader.read`, `count`, `numberList`, `workouts`, `totals`, `data`, `pace`,
-//! `spo2` and `sections` (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`); spec:
-//! `service/devices/huawei/HuaweiWorkoutSyncManager.java`,
-//! `service/devices/huawei/HuaweiWorkoutGbParser.java`, `devices/huawei/packets/Workout.java` and
-//! `docs/data/workouts.md`.
-//!
 //! Fit 4 quirk 3 (`docs/data/fit4-observed.md`): a wide `17/07` window is answered with
 //! `0x0001E079`; the reader splits the window and retries, at most five levels deep. The Swift
 //! `count` splits; `numberList` does not, but `docs/data/fit4-observed.md` says the list reader
-//! splits too and resumability requires it, so both do here. Gadgetbridge does the same on a count
-//! error (`HuaweiWorkoutSyncManager.syncSmallerTimeslot`), so the split is general behaviour, not a
-//! gated quirk: an unverified model gets the same retry instead of a false empty result.
+//! splits too and resumability requires it, so both do here. The same split is the documented
+//! recovery for a count error, so it is general behaviour, not a gated quirk: an unverified model
+//! gets the same retry instead of a false empty result.
 //!
 //! Long reads resume across connections: [`read_resuming`] keeps the `17/15` answer, the
 //! count, the list and each completed workout in a [`WorkoutsResume`], plus the stage and page of
@@ -56,8 +50,6 @@ fn session_too_long(payload: &[u8]) -> Option<AreaError> {
 
 /// Result of the workout area.
 ///
-/// Port of the dictionary `HuaweiWorkoutReader.read` builds
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkoutsRead {
@@ -78,8 +70,7 @@ pub struct WorkoutsRead {
 
 /// One workout with its summary and optional series.
 ///
-/// Port of one element of `HuaweiWorkoutReader.workouts`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). A failing summary is reported as
+/// A failing summary is reported as
 /// `summaryError`, a failing series page is dropped, exactly like the Swift `try?` calls.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,9 +191,6 @@ fn new_partial(numbers: &WorkoutNumbers) -> PartialWorkout {
 }
 
 /// Reads the workouts inside the window.
-///
-/// Port of `HuaweiWorkoutReader.read(using:capabilities:options:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
 ///
 /// # Errors
 ///
@@ -442,9 +430,6 @@ async fn read_partial(
 
 /// `17/15`: bit `0x02` of tag `01` means the sample requests carry `06 = 1`.
 ///
-/// Port of `HuaweiWorkoutReader.supportsNewSteps(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
-///
 /// # Errors
 ///
 /// Any channel failure or a rejection of `17/15`.
@@ -462,8 +447,6 @@ pub async fn supports_new_steps(session: &mut AuthenticatedSession) -> Result<bo
 
 /// The workout numbers in `window`, splitting on [`CountReply::WindowTooWide`].
 ///
-/// Port of `HuaweiWorkoutReader.numberList` (`HuaweiWorkoutReader.swift`) plus the window split of
-/// `count`; see the module note about the Swift list reader.
 ///
 /// # Errors
 ///
@@ -494,9 +477,6 @@ pub async fn number_list(
 
 /// The number of workouts in `window`, splitting on [`CountReply::WindowTooWide`].
 ///
-/// Port of `HuaweiWorkoutReader.count(using:since:until:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`), including the `depth <= 5` guard
-/// and the `end > start` check.
 ///
 /// # Errors
 ///
@@ -536,9 +516,6 @@ fn push_split(pending: &mut VecDeque<(u32, u32, u8)>, start: u32, end: u32, dept
 
 /// `17/08`: the summary container for one workout.
 ///
-/// Port of `HuaweiWorkoutReader.totals(using:number:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`).
-///
 /// # Errors
 ///
 /// Any channel failure or a rejection of `17/08`.
@@ -554,8 +531,7 @@ pub async fn totals(
 
 /// `17/0C`: every pace page from `next`, appending into `blocks` up to 500.
 ///
-/// Port of `HuaweiWorkoutReader.pace(using:number:count:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `next` is advanced as pages
+/// `next` is advanced as pages
 /// complete, so a resumable error leaves it at the failed page.
 ///
 /// # Errors
@@ -604,8 +580,7 @@ pub async fn pace(
 
 /// `17/14`: every SpO₂ page from `next`, appending into `blocks` up to 500.
 ///
-/// Port of `HuaweiWorkoutReader.spo2(using:number:count:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). `next` is advanced as pages
+/// `next` is advanced as pages
 /// complete, so a resumable error leaves it at the failed page.
 ///
 /// # Errors
@@ -653,8 +628,7 @@ pub async fn spo2(
 
 /// `17/16`: every sections page from `next`, appending into `sections` up to 500.
 ///
-/// Port of `HuaweiWorkoutReader.sections(using:number:count:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`). The documented "no more sections"
+/// The documented "no more sections"
 /// answer is a skipped page, not an error. `next` is advanced as pages complete, so a resumable
 /// error leaves it at the failed page.
 ///

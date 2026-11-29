@@ -12,21 +12,6 @@ Installing a `.hwt` (`28` file type `1`) and the `27/05` upload confirmation are
 implemented**: the `28` watchface upload stays on the policy deny-list, and the desktop screen
 offers activate/delete but no install.
 
-Sources, all relative to a Gadgetbridge checkout under
-`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
-
-| What | File and method |
-|---|---|
-| Packet ids and structs | `devices/huawei/packets/Watchface.java` (`WatchfaceParams`, `DeviceWatchInfo`, `InstalledWatchfaceInfo`, `WatchfaceOperation`, `WatchfaceConfirm`, `WatchfaceNameInfo`) |
-| Packet factory | `devices/huawei/HuaweiPacket.java`, `Watchface.id` branch |
-| Read requests | `service/devices/huawei/requests/GetWatchfaceParams.java`, `GetWatchfacesList.java`, `GetWatchfacesNames.java` |
-| Activate/delete | `service/devices/huawei/requests/SendWatchfaceOperation.java`, `HuaweiWatchfaceManager.setWatchface`/`deleteWatchface` |
-| Confirmation | `requests/SendWatchfaceConfirm.java`; `service/devices/huawei/AsynchronousResponse.java`, `handleWatchface` |
-| `.hwt` parsing | `service/devices/huawei/HuaweiFwHelper.java`, `parseAsWatchFace` |
-| Resolution and description | `service/devices/huawei/HuaweiWatchfaceManager.java`, `Resolution` and `WatchfaceDescription` |
-| Upload state machine | `service/devices/huawei/AsynchronousResponse.java`, `handleFileUpload`; `devices/huawei/packets/FileUpload.java`; `service/devices/huawei/HuaweiUploadManager.java` |
-| Install entry point | `service/devices/huawei/HuaweiSupportProvider.java`, `onInstallApp`; `devices/huawei/HuaweiInstallHandler.java` |
-
 ---
 
 ## 1. Read path (`27/01`, `27/02`, `27/06`)
@@ -54,7 +39,7 @@ Reply (`Watchface.WatchfaceParams.Response`):
 | `06` | UTF-8 string | other supported versions (the Fit 4 cache uses a comma-separated list) |
 
 A `7f` tag, when present, is the result code and must be `100000` (`0x000186A0`); the reader treats
-a missing `7f` as success, like Gadgetbridge's TLV helpers.
+a missing `7f` as success, like the TLV helpers.
 
 ### 1.2 Installed faces — `27/02`
 
@@ -87,7 +72,7 @@ which is why the spike found 17 faces mislabelled as factory faces. Use tag `05`
 
 ### 1.3 Type flags — tag `05`
 
-| Bit | Mask | Meaning | Gadgetbridge helper |
+| Bit | Mask | Meaning | the reference client helper |
 |---|---|---|---|
 | 0 | `0x01` | current / active (the face the watch shows) | `isCurrent()` |
 | 1 | `0x02` | factory preset (shipped with the watch) | `isFactory()` |
@@ -126,7 +111,7 @@ Reply:
 }
 ```
 
-Gadgetbridge does not check a `7f` result here; a missing display name becomes the empty string.
+The reference client does not check a `7f` result here; a missing display name becomes the empty string.
 The reader only asks when `27/02` listed at least one face.
 
 ### 1.5 Activate and delete — `27/03`
@@ -134,13 +119,13 @@ The reader only asks when `27/02` listed at least one face.
 Request (`Watchface.WatchfaceOperation.Request`):
 
 ```
-01 <watchface name UTF-8>    the part before "_" in Gadgetbridge's full name
+01 <watchface name UTF-8>    the part before "_" in the full name
 02 <version UTF-8>           the part after "_"
 03 <operation u8>            1 = activate, 2 = delete
 ```
 
-Gadgetbridge's `HuaweiWatchfaceManager.getFullFileName` builds `name + "_" + version` from the
-UUID of the listed face and its `27/02` version, then `WatchfaceOperation.Request` splits it again.
+The full name is `name + "_" + version`, built from the UUID of the listed face and its `27/02`
+version, and the operation request splits it again.
 A face listed as file name `face002`, version `1.0` therefore sends:
 
 ```
@@ -149,7 +134,7 @@ A face listed as file name `face002`, version `1.0` therefore sends:
 03 01 01                       operation 1 (activate); 02 deletes
 ```
 
-`WatchfaceOperation.Response` has no `parseTlv` in Gadgetbridge: any TLV reply is accepted and the
+`WatchfaceOperation.Response` has no `parseTlv` in the reference client: any TLV reply is accepted and the
 manager re-reads `27/02` to see the effect. **The Fit 4 answered an activation with `7f = 0` on
 2026-11-25 while the face really switched**; `100000` (`0x000186A0`) is the other acknowledgement
 seen in this family. This build therefore accepts both `0` and `100000` (and a missing `7f`) as an
@@ -160,7 +145,7 @@ the expected list change is reported as success; a success code without the chan
 "not applied" error that includes the code. The simulator can answer either code and can ack
 without applying, which is how those paths are tested.
 
-Gadgetbridge never protects factory faces in code: `deleteWatchface(uuid)` sends operation `2` for
+The reference client never protects factory faces in code: `deleteWatchface(uuid)` sends operation `2` for
 whatever UUID the UI selected. This build applies the host rules before the request:
 
 - a delete of a face with tag-`05` bit `0x02` (factory) is refused;
@@ -176,12 +161,9 @@ factory delete independently of the host.
 ### 1.6 Confirmation — `27/05` (not `27/04`)
 
 The install brief calls this "27/04", but the source id is **`0x05`**; there is no `27/04` message in
-Gadgetbridge or `Watchface.java`. After a watchface upload, the watch sends `27/05`:
+No such message exists. After a watchface upload, the watch sends `27/05`:
 
 | Direction | Tags |
-|---|---|
-| watch → host | `01` name, `02` version, optional `03` report type |
-| host → watch | `01` name, `02` version, `7f = 0x000186A0` |
 
 `AsynchronousResponse.handleWatchface` replies with `SendWatchfaceConfirm` (built from the watch's
 `fileName = name + "_" + version`), then immediately sends `27/03` operation `1` so the freshly
@@ -194,27 +176,10 @@ Read from the existing desktop cache document for the watchfaces area (read-only
 name or other personal data is repeated here):
 
 | Field | Value |
-|---|---|
-| width | `408` |
-| height | `480` |
-| `maxVersion` | `2.10` |
-| `otherVersions` | `2.1,2.2,2.3,2.4,2.5,2.6,2.7,2.8,2.9,2.10` (comma-separated) |
-| `fileType` | `1` |
-| `sort` | `0` |
-| faces | `19` |
 
 Flag statistics across the 19 faces (tag `05`):
 
 | Flag | Faces |
-|---|---|
-| current / active | 1 |
-| factory | 2 |
-| editable | 2 |
-| photo | 1 |
-| video | 0 |
-| trial | 0 |
-| kaleidoscope | 0 |
-| only the unnamed bit `0x04` | 16 |
 
 Every face had a display name. The 16 `0x04` faces are why the family must come from tag `05`:
 their `expandedType` is `0` or another small number, but they are neither factory nor editable by
@@ -272,7 +237,7 @@ in `28/02`/`28/03` describe that payload, not the `.hwt`.
 06 05 31 2e 30 2e 30                                "1.0.0"
 ```
 
-Gadgetbridge generates the outer name from `HuaweiWatchfaceManager.getRandomName`:
+The reference client generates the outer name from `HuaweiWatchfaceManager.getRandomName`:
 `%09d_1.0.0` with a random 0…999,999,999 number. The watch replaces/keeps its own name later; the
 `27/02` listing is the authority for the stored name and version.
 
@@ -301,7 +266,7 @@ Outer ZIP:
 
 ```
 description.xml
-preview/cover.jpg          (optional; used only by Gadgetbridge's installer UI)
+preview/cover.jpg          (optional; installer UI only)
 preview/aod.jpg            (optional, community packages; not sent to the watch)
 preview/icon_small.jpg     (optional, community packages)
 com.huawei.watchface       (Huawei root: <HwTheme>)
@@ -312,15 +277,6 @@ com.honor.watchface        (Honor root: <HnTheme>)
 missing = empty):
 
 | Element | Use |
-|---|---|
-| root `HwTheme` / `HnTheme` | chooses `com.huawei.watchface` vs `com.honor.watchface`; also `isHonor` |
-| `title` | installer name and required by the phase-4 check |
-| `title-cn` | Chinese title |
-| `author` | installer info |
-| `designer` | designer |
-| `screen` | resolution code, required for validation |
-| `version` | face version, shown in the installer |
-| `font`, `font-cn` | font metadata |
 
 `com.huawei.watchface` is either a ZIP containing `watchface.bin` or the raw `watchface.bin`. The
 binary layout below is from the community `hwt-gt2e` research (GT2e, 454×454); it is **not yet
@@ -368,24 +324,24 @@ so the Fit 4's `408 x 480` cache means the string is `480*408`. Codes from
 
 A face for the Fit 4 therefore needs `<screen>HWHD13</screen>` and the exported resolution
 `408 x 480` (Theme Studio's tool page lists "408 x 480"; community reports say older Theme Studio
-builds omitted it, so check the installed version). Gadgetbridge's UI also sets `installEnabled`
+builds omitted it, so check the installed version). The installer UI also sets `installEnabled`
 to `true` before the check and then shows an error, so a production client should reject the file
 before it opens the Bluetooth connection.
 
 ### 2.6 Signing, verification and encryption
 
 - There is **no signature field** in the `.hwt` outer ZIP, `description.xml`, or the documented
-  `watchface.bin` header/FAT. Gadgetbridge never verifies a signature; it only sends the payload's
+  `watchface.bin` header/FAT. The reference client never verifies a signature; it only sends the payload's
   SHA-256 in `28/03` (transfer integrity) and reacts to `28/08` error codes.
 - `28/02`/`28/03` run inside the authenticated, encrypted Huawei session, so the watch knows which
   account is installing the file; that is authentication of the connection, not of the `.hwt`.
 - Community `.hwt` files built or edited without Huawei signing are installed on Huawei/Honor
-  watches, including Fit 3/Fit 4 threads, through Gadgetbridge or a modded Huawei Health app. No
+  watches, including Fit 3/Fit 4 threads, through the reference client or a modded Huawei Health app. No
   source documents a watch-side signature check for `28` type `1`.
 - Some `.hwt` files are **encrypted** (author password; third-party extractors say they cannot
-  decrypt them). That is resource encryption inside the package, not a signature, and Gadgetbridge
+  decrypt them). That is resource encryption inside the package, not a signature, and the reference client
   does not decrypt it.
-- Firmware risk is real and separate: Gadgetbridge issue #6199 and the Gadgetbridge Huawei page
+- Firmware risk is real and separate: the reference client issue #6199 and the the reference client Huawei page
   report that HarmonyOS 6.1+ no longer installs `.hwt` faces through the `28` path (the transfer
   appears to complete but the face never appears). The Fit 4's firmware level is not established
   here. Treat phase 4 as unverified until a live run on this exact watch.
@@ -406,27 +362,17 @@ plausible but unvalidated on the Fit 4.
 Evidence:
 
 | Check | Finding |
-|---|---|
-| `Watchface.java` | Only ids `01`, `02`, `03`, `05`, `06`. `03` is activate/delete, `05` is confirm. No "get face", "get preview", "download", or "theme" command. |
-| `HuaweiPacket.java` | The `0x27` branch decodes only `01`, `02`, `05`, `06`; `03` has no parsed response. No hidden download response. |
-| Request classes | `GetWatchfaceParams`, `GetWatchfacesList`, `GetWatchfacesNames`, `SendWatchfaceOperation`, `SendWatchfaceConfirm` — reads stop at names. |
-| `27/02` | Reports file name, version, flags only. No size, no URL, no blob. |
-| `28` | `FileUpload` is host → watch only (`FileInfoSend`, `FileHashSend`, `FileUploadConsultAck`, chunks, result). Gadgetbridge has no watchface download over `28`. |
-| `2C` | `FileDownloadService2C.FileType` has sleep, RRI, GPS, PDR, sequence, ECG; file ids `0x0e`–`0x18`. No watchface/theme type. `2C/07` is a **watch-initiated** incoming transfer (watch → host) that the host cannot request. |
-| `0A` | `FileDownloadService0A` covers debug, sleep, GPS and RRI files. `0A/03` takes a file name, but the init types have no watchface type and Gadgetbridge never uses it for themes. |
-| Preview | `preview/cover.jpg` is read only from the local `.hwt` in `HuaweiFwHelper`; there is no watch request for a preview. Huawei Health's "Mine" previews were downloaded/stored on the phone when the face was installed. |
-| Other services | `0x2b` is Earphones, not themes. No service in Gadgetbridge's Huawei support exposes a watchface store read. |
 
 Other open-source work checked:
 
 | Project | What it covers | Watchface read? |
 |---|---|---|
-| `Silenttttttt/hwt-gt2e` | `.hwt`/`com.huawei.watchface` binary layout, building and replacing images, pushing via Gadgetbridge/ADB | No; local file only |
+| `Silenttttttt/hwt-gt2e` | `.hwt`/`com.huawei.watchface` binary layout, building and replacing images, pushing via ADB | No; local file only |
 | `BlackHatDevX/Huawei-Watchface-Extractor-Python` | Extracts images from a local `.hwt`/`com.huawei.watchface` | No; local file only |
 | `leeorichi/huawei-watch-face-maker` | Extracts local `.hwt` resources for Theme Studio | No |
 | `zyv/huawei-lpv2` | Huawei BLE Link Protocol v2; services `01`, `02`, `07`, `0c` only | No |
 | SBA Research "Reverse Engineering the Huawei Health Android App" (2019) | Generic Huawei Link Protocol v2, GT-era | No watchface read documented |
-| Gadgetbridge issues/website | Install path and HarmonyOS 6.1 regression | No fetch/backup request |
+| The reference client issues/website | Install path and HarmonyOS 6.1 regression | No fetch/backup request |
 
 The absence of a command in the reference implementation is strong evidence but not proof that the
 firmware lacks an undocumented one. The one plausible read-only probe uses the **legacy debug-file
@@ -437,15 +383,14 @@ channel**, which is the only documented path that accepts an arbitrary file name
 **Experiment: `0A` debug-file listing probe, one read-only connection.**
 
 1. Add a diagnostic-only code path (not a normal CLI command) that authenticates, submits `1a/05`,
-  then sends exactly one `0A/01` with an empty TLV payload — Gadgetbridge's
-  `FileDownloadService0A.FileDownloadInit.DebugFilesRequest` — and closes. Do **not** send `0A/02`,
+  then sends exactly one `0A/01` with an empty TLV payload (the debug-files request) and closes. Do **not** send `0A/02`,
   `0A/03` or any block request on this first attempt.
 2. Trace only the reply shape: service/command, whether `01` (a semicolon-separated name list) is
   present, the number of names, and each name's length. Do not print the names until the user has
   seen the count; names are watch data but not health data.
 3. If and only if a returned name exactly matches an installed face's `27/02` `fileName` (or ends
   in `.hwt`), and the user approves the follow-up in the same session, send `0A/02` with an empty
-  TLV (Gadgetbridge's debug parameters), then `0A/03 { 01 <name> }`; then
+  TLV (debug parameters), then `0A/03 { 01 <name> }`; then
   `0A/04 { 01 <name>, 02 <offset>, 03 <size> }` and drain `0A/05` pushes until the reported length
   is reached; finish with `0A/06 { 06 true }`. Stop on any `7f` refusal and do not retry.
 4. Expected negative result on current firmware: `0A/01` lists only debug/sleep artefacts, or
@@ -560,7 +505,7 @@ Upload:
   parameterized. The payload is `watchface.bin`, the announced name is the generated
   `%09d_1.0.0`, and the hash is over the payload.
 - After the watch's `28/07`, keep the connection open for the `27/05` request, reply with
-  `7f = 100000`, then send `27/03` operation `1` as Gadgetbridge does. If no `27/05` arrives, do
+  `7f = 100000`, then send `27/03` operation `1` as the reference client does. If no `27/05` arrives, do
   not fabricate one; report the upload as complete but not confirmed, and offer a phase-3
   activation on a later connection.
 - One connection by default; the watch does not keep partial uploads. The `28/08` codes

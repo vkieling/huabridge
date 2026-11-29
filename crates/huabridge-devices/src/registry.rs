@@ -1,34 +1,30 @@
 //! Model registry: table of Huawei and Honor watches and bands.
 //!
-//! One row per Gadgetbridge watch or band coordinator under
-//! `devices/huawei/<model>/<Model>Coordinator.java` (headphones — FreeBuds, FreeClip, FreeArc —
-//! are deliberately absent). A row carries the contract [`DeviceProfile`] plus the two facts the
-//! contract type has no field for: the Gadgetbridge file it was read from and the SDP service the
-//! model's support class registers.
+//! One row per watch or band model (headphones — FreeBuds, FreeClip, FreeArc — are deliberately
+//! absent). A row carries the contract [`DeviceProfile`] plus the two facts the contract type has
+//! no field for: the source file it was read from and the SDP service the model's support class
+//! registers.
 //!
 //! # How names are matched
 //!
-//! Gadgetbridge compiles `getSupportedDeviceName()` from `HuaweiConstants` as
-//! `Pattern.compile(<prefix> + ".*", CASE_INSENSITIVE)` and matches it against the whole
-//! Bluetooth name (`AbstractDeviceCoordinator.supports`). The registry stores only `<prefix>`,
-//! trailing dash included, and matches it as a case-insensitive substring
-//! ([`DeviceProfile::matches_name`]), so a real name has to contain the prefix but may carry any
-//! suffix. That is the same set of names Gadgetbridge accepts; it also means a bare
-//! `HUAWEI WATCH FIT 3` (no dash and serial) does *not* match, exactly as in Gadgetbridge.
+//! A model advertises its Bluetooth name as `<prefix><serial>`, so the registry stores only
+//! `<prefix>`, trailing dash included, and matches it as a case-insensitive substring
+//! ([`DeviceProfile::matches_name`]): a real name has to contain the prefix but may carry any
+//! suffix. A bare `HUAWEI WATCH FIT 3` (no dash and serial) therefore does *not* match.
 //!
-//! Several coordinators own prefixes that are prefixes of each other (`huawei watch fit-` and
+//! Several models own prefixes that are prefixes of each other (`huawei watch fit-` and
 //! `huawei watch fit 2-`, `honor watch 5-` and `honor watch 5 pro-`). [`Registry::lookup`]
-//! therefore returns the *longest* matching pattern, which is the same model Gadgetbridge's
-//! full-name match selects; a plain first-match scan would report the older model.
+//! therefore returns the *longest* matching pattern, the same model a full-name match selects; a
+//! plain first-match scan would report the older model.
 //!
 //! # Support tiers
 //!
 //! The Watch Fit 4 is the only [`Support::Verified`] row: it is the only model with real-watch
 //! traces (`docs/fit4-connection-flow.md`, `docs/data/fit4-observed.md`,
 //! `docs/data/music-upload.md`). The rest of the HarmonyOS Watch Fit line — Fit 3, Fit 4 Pro,
-//! Fit 5 and Fit 5 Pro — is [`Support::Experimental`]: Gadgetbridge ships those coordinators as
-//! experimental, and each one differs from the Fit 4 coordinator only in presentation
-//! (`isExperimental`, the name pattern, the name resource, emoji support and `DeviceKind`). Those
+//! Fit 5 and Fit 5 Pro — is [`Support::Experimental`]: those models ship as experimental, and
+//! each differs from the Fit 4 only in presentation (the experimental marker, the name pattern,
+//! the name resource, emoji support and the device kind). Those
 //! rows therefore inherit `Quirks::WATCH_FIT_4` with a [`QuirksSource::InheritedFrom`] record
 //! rather than claiming their own observations. Every remaining row is [`Support::Unverified`]
 //! with `Quirks::NONE` until a trace says otherwise.
@@ -42,13 +38,13 @@ use crate::quirks::Quirks;
 
 /// SDP service UUID registered by `HuaweiBRSupport.addSupportedService`.
 ///
-/// Source: `devices/huawei/HuaweiConstants.java` (`UUID_SERVICE_HUAWEI_SDP`);
+/// Source: `docs/helper-protocol.md` (the Huawei SDP service).
 /// `docs/fit4-connection-flow.md` records it for the Watch Fit 4.
 pub const HUAWEI_SDP_SERVICE_UUID: &str = "82FF3820-8411-400C-B85A-55BDB32CF060";
 
 /// SDP service UUID registered by `HonorBRSupport.addSupportedService`.
 ///
-/// Source: `devices/huawei/HuaweiConstants.java` (`UUID_SERVICE_HONOR_SDP`).
+/// Source: `docs/helper-protocol.md` (the Honor SDP service).
 pub const HONOR_SDP_SERVICE_UUID: &str = "C9770A18-4C3D-453A-8AAF-D7EC7BBD2785";
 
 /// Identifier used by [`Registry::unknown`] payloads and in `--json` output.
@@ -81,10 +77,9 @@ impl SdpService {
     }
 }
 
-/// Gadgetbridge coordinator superclass a model belongs to.
+/// Model family a row belongs to.
 ///
-/// This is the only per-model fact that is not in the coordinator subclass itself: the
-/// superclass fixes the transport and the support class (hence the SDP service). It is not the
+/// The family fixes the transport and the support class (hence the SDP service). It is not the
 /// public [`ModelFamily`], which groups models expected to share protocol behaviour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CoordinatorFamily {
@@ -97,8 +92,7 @@ enum CoordinatorFamily {
 }
 
 impl CoordinatorFamily {
-    /// Source: `devices/huawei/HuaweiBRCoordinator.java`, `HonorBRCoordinator.java`,
-    /// `HuaweiLECoordinator.java` (`getConnectionType`).
+    /// Huawei and Honor Classic families use RFCOMM; the LE family uses GATT.
     const fn transport(self) -> TransportKind {
         match self {
             CoordinatorFamily::HuaweiBr | CoordinatorFamily::HonorBr => TransportKind::Classic,
@@ -106,8 +100,7 @@ impl CoordinatorFamily {
         }
     }
 
-    /// Source: `service/devices/huawei/HuaweiBRSupport.java`,
-    /// `service/devices/huawei/HonorBRSupport.java`.
+    /// Source: `docs/helper-protocol.md` (the registered SDP services).
     const fn sdp(self) -> SdpService {
         match self {
             CoordinatorFamily::HuaweiBr => SdpService::Huawei,
@@ -122,8 +115,7 @@ impl CoordinatorFamily {
 pub struct RegistryEntry {
     /// What the app, session and simulator use.
     pub profile: DeviceProfile,
-    /// Gadgetbridge coordinator this row was read from, relative to the Java source root
-    /// (`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`).
+    /// Source file this row was read from, relative to the source root.
     pub source: &'static str,
     /// SDP service the model's support class registers.
     pub sdp: SdpService,
@@ -671,7 +663,7 @@ impl Registry {
     }
 }
 
-/// The table's profile constructor. Every unverified Gadgetbridge watch/band row is declared with
+/// The table's profile constructor. Every unverified watch/band row is declared with
 /// it, so `support`, `quirks` and the transport are derived in exactly one place.
 ///
 /// Source: the coordinator file named in `source` plus the superclass in `family`.
@@ -737,7 +729,7 @@ fn experimental_fit(
             name_patterns: vec![pattern.to_owned()],
             family: ModelFamily::HarmonyFit,
             transport: TransportKind::Classic,
-            // Gadgetbridge negotiates the path from LinkParams for every one of these models.
+            // The path is negotiated from LinkParams for every one of these models.
             auth_hint: AuthHint::Unknown,
             quirks: Quirks::WATCH_FIT_4,
             quirks_source: QuirksSource::InheritedFrom(watch_fit_4().profile.id),
@@ -757,13 +749,11 @@ fn experimental_fit(
     }
 }
 
-/// The models whose Gadgetbridge coordinator overrides `isTransactionCrypted()` with `false`.
+/// The models whose profile disables the transaction envelope.
 ///
-/// Source: every `isTransactionCrypted()` override under
-/// `devices/huawei/*/*Coordinator.java`. Ten overrides exist: these eight registry rows plus
-/// `HuaweiTalkBandB7Coordinator` and `HuaweiBandA2Coordinator`, which have no registry row yet, and
-/// `HuaweiFreebudsCoordinator`, which is a headphone and deliberately absent. The base
-/// `HuaweiCoordinator` returns `true`, which is also the registry default.
+/// These eight rows are the ones known to send plaintext post-auth payloads. Two more models
+/// (talk band B7, band A2) have no registry row yet, and headphones are deliberately absent. The
+/// registry default is `true`.
 const PLAINTEXT_TRANSACTION_MODELS: [&str; 8] = [
     "honor-magic-watch-2",
     "honor-watch-4",
@@ -782,20 +772,15 @@ fn transactions_encrypted(id: &str) -> bool {
 
 /// `AuthHint` has no PAKE variant, so the Honor PAKE models (Watch 5, Watch 5 Pro, Watch 6)
 /// report `Unknown` instead of wrongly claiming classic HiChain.
-///
-/// Source: `HuaweiCoordinator.supportsHiChainPake()` and the three coordinators that override it;
-/// `service/devices/huawei/HuaweiSupportProvider.java` `finalizeSecurityNegotiationPake`.
 const PAKE_AUTH_HINT: AuthHint = AuthHint::Unknown;
 
 /// The one verified model.
 ///
-/// Source: `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` (one
-/// coordinator covers the Fit 4 and the Fit 4 Pro), `docs/fit4-connection-flow.md` (transport,
-/// SDP UUID, HiChain 3) and `docs/data/fit4-observed.md` (the quirk set). The Fit 4 Pro has its
-/// own experimental row; the shared coordinator is why both rows name the same source file.
+/// Source: `docs/fit4-connection-flow.md` (transport, SDP UUID, HiChain 3) and
+/// `docs/data/fit4-observed.md` (the quirk set). The Fit 4 Pro has its own experimental row.
 ///
-/// The pattern keeps Gadgetbridge's required trailing dash, so it cannot claim the Fit, Fit 2,
-/// Fit 3 or Fit 5 names.
+/// The pattern keeps the required trailing dash, so it cannot claim the Fit, Fit 2, Fit 3 or
+/// Fit 5 names.
 fn watch_fit_4() -> RegistryEntry {
     RegistryEntry {
         profile: DeviceProfile::watch_fit_4(),

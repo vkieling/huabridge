@@ -1,9 +1,5 @@
 //! Alarms, watchfaces, apps, music and contacts responders.
 //!
-//! Port of `HuaweiAlarmReader`, `HuaweiWatchfaceReader`, `HuaweiSimpleReaders`
-//! (`macos/Sources/HuaweiWatchData/`); spec: `devices/huawei/packets/Alarm.java`,
-//! `Watchface.java`, `App.java`, `Music.java`, `Contacts.java` and `docs/data/other.md`.
-//!
 //! Values reproduce `docs/data/fit4-observed.md`: no event alarms and no smart alarm, 19 installed
 //! watchfaces with display names, 2 applications with platform parameters, no music stored
 //! (`frameCount = 0`, one empty playlist) and no contacts service (`0x03` is absent, so `03/02`
@@ -69,8 +65,7 @@ pub const APP_BUILD_TYPE: &str = "user";
 
 /// Music frames the observed Fit 4 reports: nothing is stored (`docs/data/fit4-observed.md`).
 pub const MUSIC_FRAME_COUNT: u16 = 0;
-/// Free music space reported by `25/04`, in megabytes (the tag `02` unit Gadgetbridge prints with
-/// `music_huawei_device_info`, "Watch storage: %2$d MB").
+/// Free music space reported by `25/04`, in megabytes.
 pub const MUSIC_AVAILABLE_SPACE: u32 = 4_198;
 /// Format bits reported by `25/04`: mp3, aac, wav and flac.
 pub const MUSIC_FORMAT_BITS: u8 = 0x0f;
@@ -118,8 +113,7 @@ pub struct MusicPlaylistModel {
 pub struct MusicLibraryModel {
     /// Tag `01` of `25/04`: number of track pages.
     pub frame_count: u16,
-    /// Tag `05` of `25/04`: the count the watch reports (Gadgetbridge calls it
-    /// `currentMusicCount` and marks it as not fully understood).
+    /// Tag `05` of `25/04`: the count the watch reports (its meaning is not fully understood).
     pub current_music_count: u16,
     /// Tracks returned in the `25/05` page.
     pub tracks: Vec<MusicTrackModel>,
@@ -181,7 +175,7 @@ pub const UPLOAD_CHUNK_SIZE: u32 = 4_096;
 pub const UPLOAD_SONG_INDEX: u16 = 1;
 /// Error code the synthetic watch reports for an invalid or mismatched upload.
 pub const UPLOAD_ERROR_GENERIC: u32 = 140_009;
-/// Error code Gadgetbridge names "file already exists" (`28/08`, `HuaweiSupportProvider`).
+/// Error code for "file already exists" (`28/08`).
 pub const UPLOAD_ERROR_EXISTS: u32 = 140_008;
 /// `7f` code in the synthetic cut-off burst.
 ///
@@ -268,7 +262,7 @@ impl WatchfaceOperationModel {
 ///
 /// The default is the documented behaviour: the reply carries `7f` and repeats the operation, the
 /// playlist id and the music ids. [`Self::ResultCodeOnly`] models a watch that omits the `02`/`04`
-/// echo, which the client accepts on the result code alone (Gadgetbridge does). [`Self::Different`]
+/// echo, which the client accepts on the result code alone. [`Self::Different`]
 /// names an item the request did not: the client must not report the requested delete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MusicOperationEcho {
@@ -678,12 +672,11 @@ impl Responder for OtherResponder {
             (0x25, 0x06) => self.playlists(),
             // The extended music parameters are a read; the observed watch answers with its
             // capabilities and this host only logs whether it answered, so the virtual watch
-            // sends the generic OK (`docs/fit4-connection-flow.md`, "Gadgetbridge init queue
-            // experiment").
+            // sends the generic OK (`docs/fit4-connection-flow.md`, "Init queue experiment").
             (0x25, 0x0d) => error_reply(request, RESULT_OK),
             // Notification capabilities and constraints: reads whose contents this host does not
             // parse yet. The capabilities reply's tag `01` is a bitmap whose bit 1 stays clear,
-            // which is the state Gadgetbridge's `supportsPromptPushMessage()` expects.
+            // which is the state a host without prompt-push support expects.
             (0x02, 0x05) => Message::new(0x02, 0x05, Tlv::encode(&[TlvField::new(0x01, [0x00])])),
             (0x02, 0x02) => error_reply(request, RESULT_OK),
             (0x03, 0x02) => contact_capacity(),
@@ -701,7 +694,7 @@ impl OtherResponder {
 
     /// Answers one `28` message from the watch's side, with every follow-up the request triggers.
     ///
-    /// The order follows Gadgetbridge's asynchronous handlers: a file info creates the upload and
+    /// The order follows the documented upload: a file info creates the upload and
     /// asks for the hash, the hash reply triggers the consult (and the metadata request when the
     /// armed timing asks for it early), the consult ack triggers the first chunk request, each
     /// chunk triggers the next request until the file is complete, and the completion is followed
@@ -1072,8 +1065,8 @@ impl OtherResponder {
             .and_then(|value| std::str::from_utf8(value).ok())
             .unwrap_or_default();
         let operation = tlv.first(0x03).and_then(be_int).unwrap_or(0);
-        // A host may send the listed file name unchanged (`face002.hwt`) or Gadgetbridge's
-        // extensionless identity (`face002`); the virtual watch stored the listed name.
+        // A host may send the listed file name unchanged (`face002.hwt`) or the extensionless
+        // identity (`face002`); the virtual watch stored the listed name.
         let index = self.faces.iter().position(|face| {
             (name == face.file_name || face_identity(face) == name)
                 && (version.is_empty() || face.version == version)
@@ -1145,8 +1138,6 @@ fn next_chunk_request(sent: u32, remaining: u32) -> Message {
 
 /// `25/09`: the watch asks for the title and artist of the file it stored.
 ///
-/// Port of `MusicControl.UploadMusicFileInfo.UploadMusicFileInfoRequest`: tag `01` is the song
-/// index, tag `02` the name the watch stored the file under.
 fn music_metadata_request(stored_name: &str) -> Message {
     Message::new(
         0x25,

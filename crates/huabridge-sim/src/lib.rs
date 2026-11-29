@@ -126,9 +126,7 @@ pub trait Responder {
 
 /// The simulator's authentication state machine.
 ///
-/// Mirrors the Swift test peer `MockHuaweiWatch`
-/// (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`) but is written independently of the
-/// production auth code.
+/// Written independently of the production auth code.
 pub trait AuthPeer {
     /// Handles one authentication request (`01/01`, `01/16`, `01/33`, `01/13`, `01/28`, `01/2C`,
     /// `01/0E`, `01/0F`), returning the replies it produced.

@@ -5,9 +5,7 @@
 //! and the simulator both speak the same `Transport`/`Discovery` traits, so every command body is
 //! written once.
 //!
-//! The live paths are the Rust port of `WatchConnection.open` / `BluetoothClient`
-//! (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`,
-//! `macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`) behind `huabridge_transport`'s helper
+//! The live paths open the watch through `huabridge_transport`'s helper
 //! client. The `--sim` paths use `huabridge_sim` (`docs/sim.md`).
 
 use std::future::Future;
@@ -63,8 +61,8 @@ pub struct ConnectSwitches {
     pub experiment_main_device: bool,
     /// `--experiment-datasync-reply`.
     pub experiment_datasync_reply: DataSyncReply,
-    /// `--experiment-gb-init`.
-    pub experiment_gb_init: bool,
+    /// `--experiment-init-queue`.
+    pub experiment_init_queue: bool,
     /// The per-connection `1a/05` submission; `--no-submit-account` leaves it off.
     pub submit_account: bool,
 }
@@ -75,7 +73,7 @@ impl Default for ConnectSwitches {
             experiment_configure: false,
             experiment_main_device: false,
             experiment_datasync_reply: DataSyncReply::Off,
-            experiment_gb_init: false,
+            experiment_init_queue: false,
             submit_account: true,
         }
     }
@@ -88,7 +86,7 @@ impl ConnectSwitches {
             .with_experiment_configure(self.experiment_configure)
             .with_experiment_main_device(self.experiment_main_device)
             .with_experiment_datasync_reply(self.experiment_datasync_reply)
-            .with_experiment_gb_init(self.experiment_gb_init)
+            .with_experiment_init_queue(self.experiment_init_queue)
             .with_submit_account(self.submit_account)
     }
 }
@@ -1117,8 +1115,6 @@ fn sim_diagnosis(scenario: Scenario) -> Map<String, Value> {
 
 /// Converts an aligned progress event to the Swift CLI's `… stage` line.
 ///
-/// Port of the `progress: (String) -> Void` closures in `CommandLine.swift` and
-/// `PairingClient.swift`: redacted stage names only.
 pub fn describe_progress(event: &ProgressEvent) -> Option<String> {
     match event {
         ProgressEvent::Started(stage) => Some(format!("… {}", stage.as_str())),

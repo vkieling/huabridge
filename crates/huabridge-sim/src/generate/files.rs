@@ -1,9 +1,7 @@
 //! Raw file generator for the simulator's file transfers.
 //!
 //! Byte layouts come from `docs/data/files.md` (stress, ECG, GPS, PDR) and `docs/data/sleep.md`
-//! (TruSleep container); parser behaviour from `HuaweiFileParsers`
-//! (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); values from the [`SimDataset`]
-//! ground truth.
+//! (TruSleep container); values come from the [`SimDataset`] ground truth.
 //!
 //! Every generator is deterministic: the same dataset produces byte-identical files. The Fit 4
 //! quirks are part of the content:
@@ -96,7 +94,7 @@ pub const GPS_ALTITUDE_HEADER_LEN: usize = 70;
 /// GPS file-type byte bit meaning "altitude column present".
 const GPS_ALTITUDE_FLAG: u8 = 0x03;
 
-/// Krassovsky radius Gadgetbridge uses to turn radian deltas into metres.
+/// Krassovsky radius used to turn radian deltas into metres.
 pub const KRASSOVSKY_RADIUS_M: f64 = 6_378_245.0;
 
 /// PDR header length: prefix, timestamp, two unknown bytes (`HuaweiFileParsers.parsePDR`).
@@ -104,8 +102,7 @@ pub const PDR_HEADER_LEN: usize = 0x26;
 
 /// Encodes the stale TruSleep dictionary file (`sequence_data`, dictionary 700013).
 ///
-/// Port of the container in `docs/data/sleep.md`; reader `HuaweiFileParsers.parseSequence` and
-/// `sleepStages`. Stage durations are rounded up to whole minutes because the details records are
+/// Stage durations are rounded up to whole minutes because the details records are
 /// `[durationSeconds u32][stage u8][3 reserved]` and the client only accepts multiples of 60.
 #[must_use]
 pub fn sequence_data(dataset: &SimDataset) -> Vec<u8> {
@@ -145,8 +142,6 @@ pub fn sequence_data(dataset: &SimDataset) -> Vec<u8> {
 
 /// Encodes `rrisqi_data.bin` with version 3584, which the client reports but does not parse.
 ///
-/// Port of the header and entry layout in `docs/data/files.md`; reader
-/// `HuaweiFileParsers.parseStress`.
 #[must_use]
 pub fn stress(dataset: &SimDataset) -> Vec<u8> {
     let now = epoch_seconds(dataset);
@@ -177,7 +172,6 @@ pub fn stress(dataset: &SimDataset) -> Vec<u8> {
 
 /// Encodes the legacy `sleep_state.bin`: 16-byte little-endian `start`/`end` records.
 ///
-/// Port of `docs/data/sleep.md` ("Legacy TruSleep"); reader `HuaweiFileReader.readLegacyTruSleep`.
 #[must_use]
 pub fn sleep_state(dataset: &SimDataset) -> Vec<u8> {
     let mut file = Vec::with_capacity(dataset.tru_sleep.records.len() * SLEEP_STATE_RECORD_LEN);
@@ -192,8 +186,8 @@ pub fn sleep_state(dataset: &SimDataset) -> Vec<u8> {
 
 /// Encodes a stable stand-in for `sleep_data.bin`.
 ///
-/// The client stores this file raw and never analyses it (`docs/data/sleep.md`: Gadgetbridge's
-/// PPG/ACC analysis is a FIXME), so the simulator only owes the transfer a deterministic blob.
+/// The client stores this file raw and never analyses it (`docs/data/sleep.md`: its PPG/ACC
+/// analysis is open), so the simulator only owes the transfer a deterministic blob.
 #[must_use]
 pub fn sleep_data(dataset: &SimDataset) -> Vec<u8> {
     let mut file = Vec::with_capacity(4 + SLEEP_DATA_SAMPLES * 2);
@@ -211,8 +205,7 @@ pub fn sleep_data(dataset: &SimDataset) -> Vec<u8> {
 
 /// Encodes `ecg_analysis_data.bin` for a scenario that advertises ECG.
 ///
-/// Port of the header and record layout in `docs/data/files.md`; reader
-/// `HuaweiFileParsers.parseECG`. The observed Fit 4 has no ECG service, so this file is only
+/// The observed Fit 4 has no ECG service, so this file is only
 /// generated when the files responder is explicitly told to serve it.
 #[must_use]
 pub fn ecg(dataset: &SimDataset) -> Vec<u8> {
@@ -252,9 +245,7 @@ pub fn ecg(dataset: &SimDataset) -> Vec<u8> {
 
 /// Encodes `<number>_gps.bin` from a workout's GPS track.
 ///
-/// Port of `docs/data/files.md` ("little-endian: skip `0x20`, file type (bit `0x03` = altitude),
-/// base timestamp, longitude, latitude, [altitude], then 15/19-byte deltas"); writer side of
-/// `HuaweiFileParsers.parseGPS`. The first track point is the header origin, so the records
+/// The first track point is the header origin, so the records
 /// describe `track[1..]`.
 #[must_use]
 pub fn gps(workout: &WorkoutTruth) -> Vec<u8> {
@@ -339,9 +330,7 @@ fn append_gps_record(
 
 /// Encodes `<number>_pdr.bin` from a workout's PDR track.
 ///
-/// Port of `docs/data/files.md` ("skip `0x20`, timestamp, 2 bytes, then 6-byte records
-/// `[dt i16][yaw u16 ×0.01°][distance u8 ×0.1 m][quality u8]`"); writer side of
-/// `HuaweiFileParsers.parsePDR`. The first track point supplies the header timestamp, so the
+/// The first track point supplies the header timestamp, so the
 /// records describe `track[1..]`.
 #[must_use]
 pub fn pdr(workout: &WorkoutTruth) -> Vec<u8> {

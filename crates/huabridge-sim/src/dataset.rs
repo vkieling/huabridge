@@ -8,10 +8,8 @@
 //!
 //! - counts, ranges and quirks: `docs/data/fit4-observed.md`;
 //! - byte layouts: `docs/data/{activity,sleep,workouts}.md`;
-//! - reader behaviour: `macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift` and
-//!   `HuaweiWorkoutReader.swift`;
-//! - capability table: `devices/huawei/packets/DeviceConfig.java` (`knownSupportedServices`,
-//!   `commandsPerService`), duplicated here because the simulator must not use `huabridge_proto::codec`.
+//! - capability table: duplicated from the documented service and command tables because the
+//!   simulator must not use `huabridge_proto::codec`.
 //!
 //! The file generator encodes the `sequence_data` file and the GPS/PDR tracks from the truth
 //! stored here.
@@ -50,11 +48,7 @@ pub const OBSERVED_SERVICES: [u8; 27] = [
     0x1b, 0x20, 0x25, 0x27, 0x2a, 0x2b, 0x2e, 0x30, 0x32, 0x34, 0x35,
 ];
 
-/// The 43 service ids `01/02` asks about, in Gadgetbridge's fixed order.
-///
-/// Port of `DeviceConfig.SupportedServices.knownSupportedServices`
-/// (`devices/huawei/packets/DeviceConfig.java`); the same list as
-/// `HuaweiCapabilityTable.knownServices` in the Swift reference. `0x01` is implicit.
+/// The 43 service ids `01/02` asks about, in their fixed order. `0x01` is implicit.
 pub const KNOWN_SERVICES: [u8; 43] = [
     0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11,
     0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1d, 0x20, 0x22, 0x23, 0x24, 0x25,
@@ -82,8 +76,7 @@ pub const SIM_BATTERY_PERCENT: u8 = 93;
 
 /// Fake Bluetooth name of the virtual Honor MagicWatch 2.
 ///
-/// Matches Gadgetbridge's `HO_MAGICWATCH2_NAME` prefix (`honor magicwatch 2-`, case-insensitive)
-/// with an obviously fake suffix.
+/// Matches the `honor magicwatch 2-` prefix (case-insensitive) with an obviously fake suffix.
 pub const MAGICWATCH2_DEVICE_NAME: &str = "HONOR MagicWatch 2-XX11";
 /// Fake `01/07` name of the virtual Honor MagicWatch 2.
 pub const MAGICWATCH2_SIM_DEVICE_NAME: &str = "SIM MagicWatch 2";
@@ -100,8 +93,7 @@ pub const MAGICWATCH2_BATTERY_PERCENT: u8 = 71;
 
 /// Fake Bluetooth name of the virtual Watch Fit 3.
 ///
-/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_3_NAME` prefix
-/// (`huawei watch fit 3-`, case-insensitive) with an obviously fake suffix.
+/// Matches the `huawei watch fit 3-` prefix (case-insensitive) with an obviously fake suffix.
 pub const FIT3_DEVICE_NAME: &str = "HUAWEI WATCH FIT 3-XX31";
 /// Fake `01/07` name of the virtual Watch Fit 3.
 pub const FIT3_SIM_DEVICE_NAME: &str = "SIM Fit 3";
@@ -118,8 +110,8 @@ pub const FIT3_BATTERY_PERCENT: u8 = 88;
 
 /// Fake Bluetooth name of the virtual Watch Fit 4 Pro.
 ///
-/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_4_PRO_NAME` prefix
-/// (`huawei watch fit 4 pro-`, case-insensitive) with an obviously fake suffix.
+/// Matches the `huawei watch fit 4 pro-` prefix (case-insensitive) with an obviously fake
+/// suffix.
 pub const FIT4PRO_DEVICE_NAME: &str = "HUAWEI WATCH FIT 4 Pro-XX41";
 /// Fake `01/07` name of the virtual Watch Fit 4 Pro.
 pub const FIT4PRO_SIM_DEVICE_NAME: &str = "SIM Fit 4 Pro";
@@ -136,8 +128,7 @@ pub const FIT4PRO_BATTERY_PERCENT: u8 = 90;
 
 /// Fake Bluetooth name of the virtual Watch Fit 5.
 ///
-/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_5_NAME` prefix
-/// (`huawei watch fit 5-`, case-insensitive) with an obviously fake suffix.
+/// Matches the `huawei watch fit 5-` prefix (case-insensitive) with an obviously fake suffix.
 pub const FIT5_DEVICE_NAME: &str = "HUAWEI WATCH FIT 5-XX51";
 /// Fake `01/07` name of the virtual Watch Fit 5.
 pub const FIT5_SIM_DEVICE_NAME: &str = "SIM Fit 5";
@@ -154,8 +145,8 @@ pub const FIT5_BATTERY_PERCENT: u8 = 86;
 
 /// Fake Bluetooth name of the virtual Watch Fit 5 Pro.
 ///
-/// Matches Gadgetbridge's `HuaweiConstants.HUAWEI_WATCH_FIT_5_PRO_NAME` prefix
-/// (`huawei watch fit 5 pro-`, case-insensitive) with an obviously fake suffix.
+/// Matches the `huawei watch fit 5 pro-` prefix (case-insensitive) with an obviously fake
+/// suffix.
 pub const FIT5PRO_DEVICE_NAME: &str = "HUAWEI WATCH FIT 5 Pro-XX52";
 /// Fake `01/07` name of the virtual Watch Fit 5 Pro.
 pub const FIT5PRO_SIM_DEVICE_NAME: &str = "SIM Fit 5 Pro";
@@ -211,8 +202,6 @@ pub struct SimDataset {
 impl SimDataset {
     /// Builds the deterministic dataset for `seed`, dated relative to `now`.
     ///
-    /// Port of the dataset described in `docs/data/fit4-observed.md`; the values sit inside the
-    /// observed ranges rather than being copies of the development watch's real records.
     pub fn generate(seed: u64, now: DateTime<Utc>) -> Self {
         let mut builder = Builder {
             rng: ChaCha20Rng::seed_from_u64(seed),
@@ -497,9 +486,9 @@ impl SleepRecordTruth {
 
 /// One sleep period (`07/0D` tag `83`).
 ///
-/// Night-time periods carry `0x06` (light) and `0x07` (deep), the only codes Gadgetbridge names as
-/// sleep; a few daytime periods carry 1/2/3 so the consumer's filter is exercised. Only the raw
-/// code is carried.
+/// Night-time periods carry `0x06` (light) and `0x07` (deep), the only codes named as sleep; a
+/// few daytime periods carry 1/2/3 so the consumer's filter is exercised. Only the raw code is
+/// carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SleepPeriodTruth {
     /// Raw stage code (`0x04`).
@@ -775,9 +764,7 @@ pub fn overlaps(start: u32, end: u32, since: u32, until: u32) -> bool {
     start < until && end > since
 }
 
-/// Commands Gadgetbridge asks about for a service, from `DeviceConfig.SupportedCommands`.
-///
-/// Port of `commandsPerService` (`devices/huawei/packets/DeviceConfig.java`); duplicated here
+/// Commands the `01/03` request asks about for a service, in bitmap order. Duplicated here
 /// because the simulator is an independent implementation of the watch side.
 #[must_use]
 pub fn known_commands(service: u8) -> Option<&'static [u8]> {
@@ -1063,8 +1050,7 @@ impl Builder {
                 });
             }
             // Daytime watch states a Fit 4 also reports through `07/0D`: short spans with codes
-            // 1/2/3 that Gadgetbridge normalises to `ActivityKind.UNKNOWN`
-            // (`devices/huawei/HuaweiSampleProvider.java`, `normalizeType`). They are the noise the
+            // 1/2/3 that are normalised to "unknown". They are the noise the
             // sleep filter must drop (`docs/data/fit4-observed.md` quirk 5).
             let noise = [(12, 30, 1, 8), (15, 10, 3, 5), (18, 40, 2, 3)]
                 .into_iter()
@@ -1091,8 +1077,8 @@ impl Builder {
 
     /// Night-time stage codes: light (`0x06`) dominates, with some deep (`0x07`).
     ///
-    /// Gadgetbridge names only these two codes as sleep (`HuaweiSampleProvider.RawTypes`); keeping
-    /// the generator's single random draw leaves the rest of the synthetic history unchanged.
+    /// Only these two codes count as sleep; keeping the generator's single random draw leaves the
+    /// rest of the synthetic history unchanged.
     fn sleep_stage(&mut self) -> u8 {
         if self.rng.random_range(0..100_u32) < 80 {
             0x06

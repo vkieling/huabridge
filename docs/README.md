@@ -15,7 +15,7 @@ the repository root. The top-level [`README.md`](../README.md) is the short tour
 
 | Document | What it covers |
 |---|---|
-| [`fit4-connection-flow.md`](fit4-connection-flow.md) | The Fit 4's observed discover → pair → authenticate → account sequence, its quirks versus Gadgetbridge, and the credential lifecycle. |
+| [`fit4-connection-flow.md`](fit4-connection-flow.md) | The Fit 4's observed discover → pair → authenticate → account sequence, its quirks versus the reference client, and the credential lifecycle. |
 | [`helper-protocol.md`](helper-protocol.md) | The NDJSON protocol spoken by the macOS Bluetooth helper and by `huabridge-sim-helper`. |
 | [`sim.md`](sim.md) | The virtual watch: scenarios, dataset, replay files and what it deliberately does not implement. |
 | [`debugging.md`](debugging.md) | Diagnostic tools (`diagnose`, trace, PacketLogger, `bluetoothd` logs) and how each failure stage presents. |

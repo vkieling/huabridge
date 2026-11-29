@@ -1,10 +1,5 @@
 //! Workouts-area responder.
 //!
-//! Port of `HuaweiWorkoutReader` (`macos/Sources/HuaweiWatchData/HuaweiWorkoutReader.swift`);
-//! spec: `devices/huawei/packets/Workout.java` (`WorkoutCount`, `WorkoutTotals`, `WorkoutData`,
-//! `WorkoutPace`, `WorkoutSpO2`, `WorkoutSections`, `WorkoutCapability`) and
-//! `docs/data/workouts.md`.
-//!
 //! Fit 4 quirk 3 (`docs/data/fit4-observed.md`): a very wide `17/07` window is answered with
 //! `0x0001E079`; the reader treats that as "no workouts" and splits the window. The exact width
 //! the firmware rejects is undocumented, so [`WORKOUT_WINDOW_LIMIT_SECONDS`] is a synthetic limit

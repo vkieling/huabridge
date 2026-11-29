@@ -20,8 +20,8 @@ documented test PINs (`123456`, `246810`). No watch data, real nonce, token or k
   (`fixtures/sim`), with any sample data redacted per `AGENTS.md`.
 
 Do not edit a fixture by hand. If Rust disagrees with a fixture, the Rust code is wrong unless the
-Swift and Java sources (recoverable from git history and a Gadgetbridge checkout) show the fixture
-itself is wrong; report that instead of editing it.
+old reference sources (recoverable from git history) show the fixture itself is wrong; report that
+instead of editing it.
 
 ## Format
 

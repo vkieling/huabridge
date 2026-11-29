@@ -1,9 +1,6 @@
 //! In-memory link used by tests and the simulator.
 //!
-//! Port of `InMemoryHuaweiTransport` (`macos/Tests/HuaweiFitCLITests/Support/MockWatch.swift`):
-//! writes are queued for the peer, optionally split into chunks that become readable after a
-//! per-chunk delay, so a slow RFCOMM link can be simulated deterministically under
-//! `tokio::time::pause`. [`MemoryLinkConfig::drop_after`] adds the "watch vanished mid-file"
+//! [`MemoryLinkConfig::drop_after`] adds the "watch vanished mid-file"
 //! fault the simulator scenarios need.
 //!
 //! The link carries raw bytes only; framing and replies are the caller's job.

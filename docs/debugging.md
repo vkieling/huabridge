@@ -52,7 +52,7 @@ How to read a failure:
 |---|---|
 | nothing after `opening RFCOMM` | RFCOMM/SDP problem, see §4 |
 | `send` with no matching `recv`, then timeout | watch silent, or our matcher discarded the reply (compare request IDs on `01/28`) |
-| `recv x/y` then "unexpected Huawei message x/y" | unsolicited push. Check Gadgetbridge's `AsynchronousResponse`; add to `ignorableUnsolicited` only if it is a harmless notification |
+| `recv x/y` then "unexpected Huawei message x/y" | unsolicited push. Check the async handler; add to `ignorableUnsolicited` only if it is a harmless notification |
 | Foundation "data couldn't be read…" | JSON parse failure; look for `json(INVALID…)` on the last `recv` |
 | `peerProofRejected` | crypto/PSK mismatch: wrong base key, salt order, or encoding |
 
@@ -60,8 +60,8 @@ How to read a failure:
 
 The watch treats a host that never submitted the account as an unverified peer and ends the session
 on a timer (`docs/data/fit4-observed.md` quirk 8). Every connection must send `1a/05` after
-capability discovery, as Gadgetbridge does. With `HUABRIDGE_TRACE=1` look for
-`gb-init step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
+capability discovery, as the reference client does. With `HUABRIDGE_TRACE=1` look for
+`init-queue step=1a/05 ok=true` right after the `01/02`, `01/03` and `01/37` lines:
 
 - no `1a/05` line at all: `--no-submit-account` was passed, or the watch does not advertise both
   `1a/05` and `1a/06` (the step then logs `ok=false` with the codec's gate message). Release builds

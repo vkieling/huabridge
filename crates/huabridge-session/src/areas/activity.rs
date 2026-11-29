@@ -1,9 +1,5 @@
 //! Activity area (`07`): daily totals and per-minute records.
 //!
-//! Port of `HuaweiActivityReader.read`, `totals`, `stepRecordCount` and `stepRecords`
-//! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-//! `devices/huawei/packets/FitnessData.java` and `docs/data/activity.md`.
-//!
 //! The codec in `huabridge_proto::codec::activity` owns the request/reply byte layouts; this module
 //! runs the loop the Swift reader runs: totals first (best effort), then the record count, then
 //! one indexed `07/0B` request per record, capped by `max_records`.
@@ -26,9 +22,6 @@ use crate::fetch::{FetchEvent, FetchProgressSink, FetchWindow};
 
 /// Result of the activity area.
 ///
-/// Port of the dictionary `HuaweiActivityReader.read` builds
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`): the totals failure is carried as
-/// `totalsError` instead of aborting the read.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityRead {
@@ -72,9 +65,6 @@ impl ActivityResume {
 }
 
 /// Reads daily totals and the per-minute records inside the window.
-///
-/// Port of `HuaweiActivityReader.read(using:options:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 ///
 /// # Errors
 ///
@@ -156,9 +146,6 @@ pub async fn read_resuming(
 
 /// `07/03`: total steps, calories and distance for the current day.
 ///
-/// Port of `HuaweiActivityReader.totals(using:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
-///
 /// # Errors
 ///
 /// Any channel failure or a `0x7f` rejection.
@@ -175,9 +162,6 @@ pub async fn totals(session: &mut AuthenticatedSession) -> Result<DailyTotals, A
 }
 
 /// `07/0A`: how many per-minute records the watch holds in the window.
-///
-/// Port of `HuaweiActivityReader.stepRecordCount(using:since:until:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`).
 ///
 /// # Errors
 ///
@@ -200,8 +184,7 @@ pub async fn step_record_count(
 
 /// `07/0B` for every index up to `count` and `max_records`.
 ///
-/// Port of `HuaweiActivityReader.stepRecords(using:count:maxRecords:progress:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`). The simulator (like the watch)
+/// The simulator (like the watch)
 /// indexes records inside the window of the last `07/0A`, so the count request must precede this.
 ///
 /// # Errors

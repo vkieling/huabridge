@@ -338,7 +338,7 @@ fn dictionary_classes_carry_their_gate_and_value_names() {
 
 #[test]
 fn packet_accepts_a_single_byte_code() {
-    // The watch sends tag 08 as one byte; Gadgetbridge parses it as an integer.
+    // The watch sends tag 08 as one byte; it is read as an integer.
     let payload = Tlv::encode(&[
         TlvField::new(0x01, vec![0x03]),
         TlvField::new(0x02, vec![0x00, 0x01]),

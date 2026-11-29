@@ -122,7 +122,7 @@ CARGO_TARGET_DIR=$(mktemp -d)/target scripts/check.sh
 ## Adding a device
 
 1. Read `docs/devices/README.md` and the promotion runbook in `docs/devices/verification.md`.
-2. Add the registry row (transport, auth hint, quirks) with a source: the Gadgetbridge
+2. Add the registry row (transport, auth hint, quirks) with a source: the reference
    coordinator file, published specifications, or real-watch evidence.
 3. Keep the row `unverified` until the section 8 checklist in `verification.md` is satisfied;
    `experimental` needs a documented reason and an explicit acknowledgement for writes.

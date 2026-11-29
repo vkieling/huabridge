@@ -202,7 +202,7 @@ describe("UploadDialog", () => {
 
     renderDialog({ experimental: true, modelName: "Huawei Watch Fit 3" });
     expect(document.body.textContent).toContain(
-      "Experimental support: Huawei Watch Fit 3 hasn't been tested with this app; it uses Watch Fit 4 behaviour. Continue?",
+      "Experimental support: Huawei Watch Fit 3 hasn't been tested with this app; it uses a verified model's protocol behaviour. Continue?",
     );
     expect(document.body.textContent).toContain("docs/devices/verification.md");
     // Uploading still needs the confirmation; the warning adds a sentence, not a second step.

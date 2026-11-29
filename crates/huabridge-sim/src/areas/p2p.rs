@@ -1,9 +1,5 @@
 //! P2P data-dictionary responder.
 //!
-//! Port of `HuaweiP2PReader` (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`); spec:
-//! `service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`,
-//! `devices/huawei/packets/P2P.java` and `docs/data/p2p.md`.
-//!
 //! Fit 4 quirk 6 (`docs/data/fit4-observed.md`): the watch answers a dictionary request with
 //! `cmd 3` code `0xCF` and no data, so HRV, emotion and sleep apnea all read as `empty`. Skin
 //! temperature is never requested because expanded bit 29 is not advertised (the capabilities
@@ -21,7 +17,7 @@ pub const COMMAND_PING: u8 = 0x01;
 pub const COMMAND_DATA: u8 = 0x02;
 /// Frame command: acknowledgement / response.
 pub const COMMAND_ACK: u8 = 0x03;
-/// Frame command: get version (defined by `P2P.java`, never sent by the CLI).
+/// Frame command: get version (never sent by the CLI).
 pub const COMMAND_VERSION: u8 = 0x04;
 
 /// Code the watch must return for the ping (`docs/data/p2p.md` step 1).
@@ -57,7 +53,7 @@ struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
-    /// Parses the tags every frame must carry (`P2P.java`).
+    /// Parses the tags every frame must carry.
     fn parse(tlv: &'a Tlv) -> Option<Self> {
         Some(Self {
             command: u8::try_from(tlv.first(0x01).and_then(be_int)?).ok()?,

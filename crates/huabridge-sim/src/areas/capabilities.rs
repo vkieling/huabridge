@@ -1,10 +1,5 @@
 //! Capability-discovery responder.
 //!
-//! Port of `HuaweiCapabilityDiscovery` request/response shapes
-//! (`macos/Sources/HuaweiWatchCore/HuaweiCapabilityDiscovery.swift`); spec:
-//! `devices/huawei/packets/DeviceConfig.java` (`SupportedServices`, `SupportedCommands`,
-//! `ExpandCapabilities`) and `docs/data/capabilities.md`.
-//!
 //! The observations themselves come from `docs/data/fit4-observed.md`: 27 services, every known
 //! command for them except the account service (only `05` and `06`), and eight expanded bits.
 

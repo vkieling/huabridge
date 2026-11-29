@@ -2,7 +2,7 @@
 //!
 //! Every flag names the Fit 4 behaviour recorded in `docs/data/fit4-observed.md` or
 //! `docs/fit4-connection-flow.md`. Flags stay off for models where the behaviour was not
-//! observed; Gadgetbridge stays the spec until a real-watch trace says otherwise.
+//! observed; the documented behaviour stays the spec until a real-watch trace says otherwise.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct Quirks {
     // --- docs/fit4-connection-flow.md -------------------------------------------------------
     /// LinkParams replies omit tags `08` (authentication algorithm) and `0c` (encryption
-    /// method); both must default to `0x00` as Gadgetbridge's `DeviceConfig.LinkParams` does.
+    /// method); both must default to `0x00`.
     pub missing_link_parameter_security_tags: bool,
     /// HiChain JSON payloads are NUL-terminated. The trailing zeros must be stripped before
     /// parsing, unlike Android's `org.json`.
@@ -33,7 +33,7 @@ pub struct Quirks {
     pub wide_workout_window_returns_error: bool,
     /// The dictionary sleep file can be stale; recent nights may only exist in `07/0D`.
     pub dictionary_sleep_file_can_be_stale: bool,
-    /// Basic `07/0D` records carry codes other than Gadgetbridge's sleep codes `6/7` (observed:
+    /// Basic `07/0D` records carry codes other than the sleep codes `6/7` (observed:
     /// `0–4`, short daytime periods). Only `6/7` count as sleep (`codec::sleep::is_sleep`); the
     /// other codes are kept as raw `typeCode` and never shown as sleep (2026-11-22).
     pub basic_sleep_stage_codes_differ: bool,
@@ -47,12 +47,12 @@ pub struct Quirks {
     // --- docs/data/music-upload.md ----------------------------------------------------------
     /// The watch can ask for a track's metadata under a different file name (its stored UUID)
     /// than the one announced in `28/02`; the host answers it because exactly one upload is in
-    /// flight. Gadgetbridge only answers when the names match.
+    /// flight. The strict rule only answers when the names match.
     pub music_metadata_name_can_differ: bool,
 }
 
 impl Quirks {
-    /// No documented deviations: Gadgetbridge behaviour applies unchanged.
+    /// No documented deviations: the documented behaviour applies unchanged.
     pub const NONE: Quirks = Quirks {
         missing_link_parameter_security_tags: false,
         hichain_json_nul_terminated: false,

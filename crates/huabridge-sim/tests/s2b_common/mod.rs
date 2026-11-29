@@ -2,10 +2,9 @@
 //!
 //! Two kinds of helper live here:
 //!
-//! - the drivers that speak the *client* side of `2C`/`0A` and the P2P dictionary, ported from
-//!   `HuaweiFileDownloader.swift`, `HuaweiFileReader.swift` and `HuaweiP2PReader.swift` so the
-//!   responder tests can drive the simulator exactly like the CLI does (and so the fixture
-//!   scripts can be replayed against the same drivers);
+//! - the drivers that speak the *client* side of `2C`/`0A` and the P2P dictionary, written from
+//!   the documented layouts so the responder tests can drive the simulator exactly like the CLI
+//!   does (and so the fixture scripts can be replayed against the same drivers);
 //! - small TLV/JSON helpers.
 //!
 //! None of these decoders is imported by the simulator itself; they are written from
@@ -209,8 +208,6 @@ pub struct NewSyncDownload {
     pub completed: bool,
 }
 
-/// Port of `HuaweiFileDownloader.download` (`HuaweiFileDownloader.swift`).
-///
 /// Init `2C/01` → info `2C/03` → repeated `2C/04` block requests answered by `2C/05` pushes →
 /// `2C/06`. The dictionary id is repeated in every block request only for `sequence_data`, as the
 /// Swift client does.
@@ -340,8 +337,6 @@ pub struct OldSyncDownload {
     pub block_size: u32,
 }
 
-/// Port of `HuaweiFileDownloader.downloadLegacy` (`HuaweiFileDownloader.swift`).
-///
 /// Init `0A/01` → params `0A/02` → per file info `0A/03` → blocks `0A/04` answered by `0A/05`
 /// pushes → `0A/06`. Packet numbers are accepted as-is on the first push of a file and must then
 /// follow consecutively across blocks, exactly like the Swift reader; a watch that restarts them
@@ -493,7 +488,7 @@ pub fn to_fields(fields: &[(u8, Vec<u8>)]) -> Vec<TlvField> {
 // ---------------------------------------------------------------------------------------------
 // P2P
 
-/// One decoded P2P frame (`P2P.java`).
+/// One decoded P2P frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct P2pPacket {
     /// Frame command (`01`).
@@ -624,7 +619,6 @@ pub const P2P_CLASSES: [(u32, &str, Option<u16>); 4] = [
     (500_002, "sleepApnea", Some(107)),
 ];
 
-/// Port of `HuaweiP2PReader.read` (`HuaweiP2PReader.swift`): ping, then one sync per class.
 ///
 /// The exchange is synchronous: a peer answers a request with its messages, and an ack without
 /// data (`cmd 3`) for a data request is treated as the timeout the Swift reader sees, which lands
@@ -764,7 +758,6 @@ enum ClassOutcome {
     Empty,
 }
 
-/// Port of `HuaweiP2PReader.sync`: pages until a response has no records.
 fn sync_class(
     peer: &mut dyn Peer,
     sequence: &mut u16,

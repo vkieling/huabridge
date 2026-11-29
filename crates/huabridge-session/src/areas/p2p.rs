@@ -1,10 +1,5 @@
 //! P2P area (`34/01`): the data dictionary for skin temperature, HRV, emotion and sleep apnea.
 //!
-//! Port of `HuaweiP2PReader.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`); spec:
-//! `service/devices/huawei/p2p/HuaweiP2PDataDictionarySyncService.java`,
-//! `devices/huawei/packets/P2P.java` and `docs/data/p2p.md`.
-//!
 //! The sans-IO page loop lives in `huabridge_proto::codec::p2p::P2pReader`; this module only pumps it
 //! over the authenticated channel: send every queued `34/01` frame, feed every `34/01` reply back,
 //! and report a timeout through the reader so a missing ping fails and a missing page becomes an
@@ -29,9 +24,6 @@ pub const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAXIMUM_MESSAGES: usize = 4_096;
 
 /// Reads the P2P data dictionary for the window.
-///
-/// Port of `HuaweiP2PReader.read(using:capabilities:options:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiP2PReader.swift`).
 ///
 /// # Errors
 ///

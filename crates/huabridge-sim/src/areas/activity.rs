@@ -1,9 +1,5 @@
 //! Activity-area responder.
 //!
-//! Port of `HuaweiActivityReader` (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`);
-//! spec: `devices/huawei/packets/FitnessData.java` (`FitnessTotals`, `MessageCount`,
-//! `MessageData.StepResponse`) and `docs/data/activity.md`.
-//!
 //! Responses are encoded from the documented bitmap, independently of the client's
 //! `huabridge_proto::codec::activity` reader. Every sample uses bitmap 1 = `0xCE`
 //! (steps, calories, distance, heart rate, second bitmap) and bitmap 2 = `0x03` (SpO₂, resting
@@ -136,8 +132,6 @@ pub(crate) fn window_or_all(
 
 /// `07/03`: one `0x83` container with steps, calories and distance.
 ///
-/// Port of `FitnessData.FitnessTotals.Response.parseTlv`; the reader sums every `0x83` container,
-/// so a single container carrying the whole day is valid.
 fn totals(dataset: &SimDataset) -> Message {
     let totals = dataset.activity.totals;
     let item = container(

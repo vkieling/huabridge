@@ -1,9 +1,7 @@
 //! HiChain 3 classic peer (`01/28` JSON steps).
 //!
-//! Port of `MockClassicHiChainPeer` (`macos/Tests/HuaweiFitCLITests/HiChainClassicTests.swift`),
-//! checked against the client half in `HuaweiHiChainClassic.swift` and Gadgetbridge's
-//! `GetHiChainRequest` / `HiChainPakeUtils`
-//! (`service/devices/huawei/`). The peer runs the two operations the Fit 4 exposes:
+//! The watch side of the classic HiChain exchange. The peer runs the two operations the Fit 4
+//! exposes:
 //!
 //! - op `0x01` (first bind, messages 1–4): PSK base is `SHA-256(uppercase-hex(PIN))`; step 3
 //!   returns the 32-byte `authToken` the client persists as its long-term credential.
@@ -212,8 +210,7 @@ impl HiChainClassicPeer {
 
     /// The 32-byte transaction key produced by op 2 (`hichain_return_key`), once bound.
     ///
-    /// This is the key Gadgetbridge installs with `paramsProvider.setSecretKey` and the Swift
-    /// `HuaweiAuthenticatedConnection.transactionKey` uses for the envelope. The [`AuthPeer`]
+    /// This is the key the client installs for the envelope. The [`AuthPeer`]
     /// contract originally carried a fixed 16-byte [`SessionKey`], so the full key is also exposed here
     /// instead; this is a known gap in the shared peer contract.
     #[must_use]
@@ -305,8 +302,6 @@ impl HiChainClassicPeer {
 
     /// Step 1 (messages 1 and 17): verify nothing, derive the PSK and answer with the peer proof.
     ///
-    /// Port of the `messageID == 1 || messageID == 17` branch of `MockClassicHiChainPeer.receive`
-    /// (`HiChainClassicTests.swift`).
     fn receive_step_one(
         &mut self,
         request: &super::HiChainRequest,
@@ -383,8 +378,6 @@ impl HiChainClassicPeer {
 
     /// Step 2 (messages 2 and 18): verify the client proof and answer with `returnCodeMac`.
     ///
-    /// Port of the `case 2, 18` branch of `MockClassicHiChainPeer.receive`
-    /// (`HiChainClassicTests.swift`).
     fn receive_step_two(
         &mut self,
         request: &super::HiChainRequest,
@@ -427,8 +420,6 @@ impl HiChainClassicPeer {
 
     /// Step 3 (message 3, op 1 only): open the exchange cipher and return the auth token.
     ///
-    /// Port of the `case 3` branch of `MockClassicHiChainPeer.receive`
-    /// (`HiChainClassicTests.swift`).
     fn receive_step_three(
         &mut self,
         request: &super::HiChainRequest,
@@ -474,8 +465,7 @@ impl HiChainClassicPeer {
 
     /// Step 4 (messages 4, 19 and 20): verify the result cipher and emit the result frame.
     ///
-    /// Port of the `case 4, 19, 20` branch of `MockClassicHiChainPeer.receive`
-    /// (`HiChainClassicTests.swift`). Op 2 additionally derives `hichain_return_key`, which is the
+    /// Op 2 additionally derives `hichain_return_key`, which is the
     /// session's transaction key.
     fn receive_step_four(
         &mut self,

@@ -17,7 +17,7 @@ Event alarms (`08/03`, request empty `01`):
 
 `05` packs hour and minute as one u16 (`hour << 8 | minute`); `06` is the repeat bitmask.
 Smart alarm (`08/04`, request empty `01`): `81 { 82 { 04 enabled, 05 time, 06 repeat,
-07 aheadMinutes } }`. Gadgetbridge allows both requests to fail without aborting its init; the
+07 aheadMinutes } }`. The reference client allows both requests to fail without aborting its init; the
 CLI reports the failure per sub-read.
 
 ## Watchfaces — `27`
@@ -55,11 +55,11 @@ the active one; the `current` flag identifies it.
 This is the music stored **on the watch**, not the phone's library or playback state.
 
 - `25/04`: capabilities `{ frameCount, availableSpace, format bits, maxMusicCount,
-  currentMusicCount }`. `availableSpace` is **megabytes, not bytes**: Gadgetbridge prints the raw
+  currentMusicCount }`. `availableSpace` is **megabytes, not bytes**: the reference client prints the raw
   `02` value with the `music_huawei_device_info` string, "Watch storage: %2$d MB"
   (`app/src/main/res/values/strings.xml`), and keeps it as an `int`
   (`HuaweiMusicUtils.MusicCapabilities.availableSpace`). A realistic Fit 4 value is four digits.
-  Format bits follow Gadgetbridge `HuaweiMusicUtils.parseFormatBits`: byte 0
+  Format bits follow the reference client `HuaweiMusicUtils.parseFormatBits`: byte 0
   is `mp3, wav, aac, sbc, msbc, hwa, cvsd`, byte 1 is `pcm, ape, m4a, flac, opus, ogg, butt`, and
   byte 2 is `amr, imy`; parsing stops after the first byte whose high bit is clear.
 - `25/05`: paged track list. Request `01 = startFrame u16`, `04 = endIndex u16` (initially
@@ -69,7 +69,7 @@ This is the music stored **on the watch**, not the phone's library or playback s
   The reply's top-level `01`, top-level `04` and each item's nested `04` are three different
   fields; see "Page correlation" below.
 - `25/06`: playlists `81 { 82 { 03 id, 04 name, 05 frameCount } }`. Playlist membership
-  (`25/07`) is not fetched: Gadgetbridge syncs it for transfer, not for reading.
+  (`25/07`) is not fetched: the reference client syncs it for transfer, not for reading.
 
 ### Page correlation — `25/05`
 
@@ -77,7 +77,7 @@ This is the music stored **on the watch**, not the phone's library or playback s
 `MusicControl.MusicList.Response.parseTlv` reads the reply's top-level `01` as `startFrame` and
 its top-level `04` as `endIndex`. The top-level `01` is therefore the page ordinal the request
 sent; it is **not** the item index (each item's nested `83/04`) and it is **not** the end index
-(top-level `04`, which feeds the next cursor rather than echoing the request's `04`). Gadgetbridge
+(top-level `04`, which feeds the next cursor rather than echoing the request's `04`). The reference client
 keeps reading pages with `currentFrame++` and uses the top-level `04`/second item's id only for
 the next `endIndex`; it does not compare `startFrame`. This port keeps that cursor rule exactly
 (second item's index when a page has two items) and adds the correlation check the wire otherwise
@@ -102,7 +102,7 @@ lacks:
   always-on duplicate-request guard for every other command is unchanged. There is no retry, no
   global `allowsRepeatedRequests`, and no reconnect.
 
-**Evidence and limits.** Gadgetbridge parses the top-level `01` as `startFrame` but never uses
+**Evidence and limits.** the reference client parses the top-level `01` as `startFrame` but never uses
 the value, and a tagged reply has **not yet been verified on the Fit 4**. The historical data
 fixture predates the field. The failed live attempt reached the duplicate-request guard on the
 second `25/05` request, so the first `25/05` exchange completed, but it captured no tagged reply
@@ -115,11 +115,11 @@ there is no other safe discriminator in the documented reply, and the upload gat
 
 ### Music operations — `25/08`
 
-`25/08` is `MusicControl.MusicOperation`, the command behind Gadgetbridge's music-manager
-actions. Only the two delete operations are implemented here; create (`0`), rename (`2`) and
+`25/08` carries the music operations behind the music-manager actions. Only the two delete
+operations are implemented here; create (`0`), rename (`2`) and
 add-to-playlist (`3`) stay unsent.
 
-Request (Gadgetbridge `MusicControl.MusicOperation.Request`, `MusicControl.java:425-446`):
+Request:
 
 ```
 01  <operation>            u8
@@ -128,44 +128,31 @@ Request (Gadgetbridge `MusicControl.MusicOperation.Request`, `MusicControl.java:
 04  <music ids>            consecutive u16 BE, operations 3 and 4 only
 ```
 
-The music id is the `25/05` tag `04` track index: Gadgetbridge builds
-`GBDeviceMusic(index, …)` from it (`MusicList.Response.parseTlv`) and sends `getId()` back in tag
-`04` (`MusicManagerActivity.deleteMusicFromDevice`); it is not the row's position. The playlist id
+The music id is the `25/05` tag `04` track index and goes back in tag `04`; it is not the row's
+position. The playlist id
 is `25/06` tag `03`.
 
 | Operation | Meaning | Tags | What it does |
 |---|---|---|---|
 | `1` | delete playlist | `01`, `02` | Removes the playlist only; its songs stay on the watch |
-| `4` | delete songs | `01`, `02`, `04` | With playlist `0` (Gadgetbridge's local "All songs", `initPlaylists`) removes them from the watch |
+| `4` | delete songs | `01`, `02`, `04` | With playlist `0` ("All songs") removes them from the watch |
 
-Reply (`MusicControl.MusicOperation.Response`, `MusicControl.java:448-501`): `7f` result code,
+Reply: `7f` result code,
 `01` operation, `02` playlist id, `03` playlist name, `04` music ids as consecutive big-endian
-`u16`. The success code is `0x000186A0` (100000), the one
-`HuaweiMusicManager.onMusicOperationResponse` compares before it updates Gadgetbridge's local list
+`u16`. The success code is `0x000186A0` (100000), compared before the local list is updated
 (operation `1` removes the playlist from `playlists`; operation `4` with id `0` removes the tracks
 from `allMusic` and `musicList`).
 
-Sources, all relative to a Gadgetbridge checkout under
-`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
-
-| What | File and method |
-|---|---|
-| Request and reply tags | `devices/huawei/packets/MusicControl.java`, `MusicControl.MusicOperation` |
-| The operation ids the UI sends | `activities/musicmanager/MusicManagerActivity.java`, `deletePlaylistFromDevice` (1) and `deleteMusicFromDevice` (4) |
-| Request class | `service/devices/huawei/requests/SendMusicOperation.java` |
-| Success handling and local update | `service/devices/huawei/HuaweiMusicManager.java`, `onMusicOperationResponse`; `deviceevents/GBDeviceMusicUpdate.java`; `MusicManagerActivity.musicOperationResponse` |
-| The "All songs" pseudo-playlist | `MusicManagerActivity.initPlaylists` (`id = 0`) |
-
 Only All-songs deletion is offered: the reader never fetches playlist membership (`25/07`), so the
 screen cannot show which songs a non-zero playlist contains. Deleting a playlist keeps its songs,
-which is what Gadgetbridge's operation `1` and its local update do.
+which is what operation `1` and the local update do.
 
-Availability follows the same rule as Gadgetbridge's music-management screen: the music service
+Availability follows the same rule as the music-management gate: the music service
 must advertise `25/04` (`HuaweiState.supportsMusicUploading()` =
 `supportsCommandForService(0x25, 0x04)`) and the music info parameters must have been read
 (`HuaweiCoordinator`); the desktop's cached music snapshot is that second half. Anything else is
 refused as unsupported. `25/08` is **not** queried during capability discovery — the `01/03`
-request for service `0x25` stays exactly Gadgetbridge's `02`, `04` and `0e` — so no additional
+request for service `0x25` stays exactly `02`, `04` and `0e` — so no additional
 command is sent on any connection. The delete path is **verified live on the Fit 4 for its reply and
 its list effect (2026-11-24)**: a one-song operation `4` was acknowledged with `7f` = 100000 and the
 watch's track list lost exactly that song, while the playlists stayed unchanged. The on-watch Music
@@ -178,7 +165,7 @@ The CLI command and the desktop both call `huabridge_session::music_manage::dele
 with tags `01`, `02`, `04`, and its reply 17 bytes with tags `01`, `02`, `04`, `7f`. The session also
 logs the operation, playlist id, music-id count and `7f` code. After a success code the client
 compares a present `02`/`04` echo with the request; a different echo is a typed failure, while a
-missing echo is accepted on the result code alone as Gadgetbridge does.
+missing echo is accepted on the result code alone as the reference client does.
 
 In the desktop app, music is one of the standard sync areas, so the top bar's `Sync now` and the
 first sync after pairing read it along with device, activity, sleep, workouts and files. Asking for
@@ -208,14 +195,13 @@ The write paths are one uploaded file (`28/02`–`28/08` and `25/09`, in
 ## Contacts — `03`
 
 Only the capacity is readable: `03/02` (request `01`, `02` empty) → `01` = max contact count.
-Rendering contacts (`03/01`) is a write path in Gadgetbridge and is not implemented.
+Rendering contacts (`03/01`) is a write path and is not implemented.
 
 ## DataSync config — `37`
 
 DataSync is the watch's package-addressed config channel. Only `37/01` `ConfigCommand` matters for
 sessions: the Fit 4 sends it three times during a fetch or upload and cuts the connection when it
-goes unanswered (`fit4-observed.md` quirk 13). Layout (`DataSync.ConfigCommand.Request`,
-`devices/huawei/packets/DataSync.java`; parsed by `HuaweiDataSyncCommon.ConfigCommandData`):
+goes unanswered (`fit4-observed.md` quirk 13). Layout:
 
 ```
 01  <source package>        UTF-8       the package that sent the command
@@ -228,7 +214,7 @@ goes unanswered (`fit4-observed.md` quirk 13). Layout (`DataSync.ConfigCommand.R
 7f  <code u32>              success is 100000 (0x000186A0); absent also means success
 ```
 
-- Gadgetbridge routes a watch `37/01` by **source package**
+- The reference client routes a watch `37/01` by **source package**
   (`AsynchronousResponse.handleDataSyncCommands` → `HuaweiDataSyncManager`): only a registered
   callback sees it, and an unregistered package gets no answer at all.
 - Only `HuaweiDataSyncFeatureManager.onConfigCommand` replies: a `featureManager` source whose

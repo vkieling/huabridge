@@ -168,7 +168,7 @@ export function ModelNotice({ model }: { model: DeviceModel | null }) {
           ) : support === "experimental" ? (
             <>
               <strong>Experimental support.</strong> {model.displayName} hasn't been tested with
-              this app; it borrows Watch Fit 4 behaviour. Watch writes ask for a confirmation
+              this app; it borrows a verified model's protocol behaviour. Watch writes ask for a confirmation
               first. See docs/devices/verification.md for what verification means and how a model
               is promoted.
               {limit}

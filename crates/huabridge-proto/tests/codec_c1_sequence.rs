@@ -119,7 +119,7 @@ fn an_unknown_dictionary_id_is_unmapped_and_unsigned_valid_data_stays_positive()
     );
 
     // `validData` is decoded as an unsigned integer, so the negative-value correction in
-    // Gadgetbridge's `correctSummary` is unreachable; the Swift cast has the same result.
+    // The negative-`validData` branch is unreachable; the cast has the same result.
     let mut raw_valid = summary_for(700_013_786, &[0xff, 0xff, 0xff, 0xff]);
     raw_valid.extend_from_slice(&summary_for(700_013_245, &[0x00, 0x00, 0x00, 0x58]));
     let parsed = sleep_summary(&raw_valid).expect("valid summary");

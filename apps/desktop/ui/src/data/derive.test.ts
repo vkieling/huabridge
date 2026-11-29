@@ -294,7 +294,7 @@ describe("sleep stage naming", () => {
     expect(stageLabel(1, "basic")).toBe("Stage 1");
   });
 
-  it("names the dictionary stages the way Gadgetbridge does", () => {
+  it("names the dictionary stages from their documented numbers", () => {
     expect(stageLabel(1, "truSleep")).toBe("Light");
     expect(stageLabel(2, "truSleep")).toBe("REM");
     expect(stageLabel(3, "truSleep")).toBe("Deep");

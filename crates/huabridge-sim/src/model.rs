@@ -2,17 +2,14 @@
 //!
 //! [`SimModel::WatchFit4`] is the verified development watch and keeps the exported dataset,
 //! quirks and encrypted transaction envelope unchanged. [`SimModel::MagicWatch2`] is the first
-//! second model: a Classic Honor watch whose Gadgetbridge coordinator
-//! (`devices/huawei/honormagicwatch2/HonorMagicWatch2Coordinator.java`) reports plaintext
-//! transactions, with no Fit 4 quirks and a smaller capability set.
+//! second model: a Classic Honor watch with plaintext transactions, no Fit 4 quirks and a smaller
+//! capability set.
 //!
 //! The four Fit family variants — [`SimModel::WatchFit3`], [`SimModel::WatchFit4Pro`],
 //! [`SimModel::WatchFit5`] and [`SimModel::WatchFit5Pro`] — are experimental, best-effort models.
-//! Gadgetbridge's `HuaweiWatchFit3Coordinator`, `HuaweiWatchFit4ProCoordinator` (shared with the
-//! Fit 4) and `HuaweiWatchFit5(Pro)Coordinator` only extend `HuaweiBRCoordinator` and change the
-//! name prefix (`HuaweiConstants.HUAWEI_WATCH_FIT_{3,4,4_PRO,5,5_PRO}_NAME`); no coordinator
-//! override changes the transaction envelope, the authentication path or the capability set. The
-//! variants therefore reuse the Fit 4's protocol behaviour exactly and differ only in identity and
+//! Those variants differ from the Fit 4 only in the name prefix; no override changes the
+//! transaction envelope, the authentication path or the capability set. The variants therefore
+//! reuse the Fit 4's protocol behaviour exactly and differ only in identity and
 //! the published screen resolution. Nothing about them is verified against a real watch.
 //!
 //! Model selection is *not* a scenario: a scenario scripts a fault on a healthy watch, while a
@@ -122,10 +119,9 @@ impl SimModel {
 
     /// Bluetooth name and `01/07` identity the virtual watch advertises.
     ///
-    /// Each experimental variant carries the lower-cased Gadgetbridge
-    /// `HuaweiConstants.HUAWEI_WATCH_FIT_*_NAME` prefix with an obviously fake suffix. The
-    /// MagicWatch 2 suffix matches `HuaweiConstants.HO_MAGICWATCH2_NAME`
-    /// (`HONOR MagicWatch 2-`, case-insensitive).
+    /// Each experimental variant carries the lower-cased `huawei watch fit …` prefix with an
+    /// obviously fake suffix. The MagicWatch 2 suffix uses `HONOR MagicWatch 2-`
+    /// (case-insensitive).
     #[must_use]
     pub const fn device_name(self) -> &'static str {
         match self {
@@ -155,12 +151,11 @@ impl SimModel {
     ///
     /// The Fit family keeps the Fit 4's support type `0x04`, so the same HiChain 3 negotiation
     /// and AES-GCM envelope run for every variant. The MagicWatch 2 reports support type `0x01`.
-    /// Gadgetbridge's `HuaweiSupportProvider.isHiChain()` treats `1 || 3` as HiChain and, because
-    /// the type is not `4`, sends auth mode `2`; the watch's `01/33` reply then carries tag
-    /// `01 = 01`, which `DeviceConfig.SecurityNegotiation.Response` maps to `0x0186a0`, i.e.
-    /// classic HiChain. This is the older-LiteOS path best supported by the Gadgetbridge source;
-    /// no MagicWatch 2 trace exists in the workspace, so `docs/sim.md` records it as an
-    /// assumption and the first live `diagnose --report` is what confirms it.
+    /// Support types `1` and `3` both mean HiChain, and because the type is not `4` the host
+    /// sends auth mode `2`; the watch's `01/33` reply then carries tag `01 = 01`, which maps to
+    /// `0x0186a0`, i.e. classic HiChain. No MagicWatch 2 trace exists in the workspace, so
+    /// `docs/sim.md` records it as an assumption and the first live `diagnose --report` is what
+    /// confirms it.
     #[must_use]
     pub fn link_parameters(self) -> LinkParametersReply {
         match self {

@@ -1,9 +1,5 @@
 //! Shared codec helpers (big-endian reads, ordered-map lookups).
 //!
-//! Port of the TLV helpers in `HuaweiDataEncoding`
-//! (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`); the unified `0x7f` result
-//! tag is specified by `docs/data/capabilities.md` ("`0x7f` in a response is the unified
-//! error/result code; `0x000186A0` (100000) is OK").
 
 use std::fmt;
 
@@ -14,8 +10,6 @@ use crate::tlv::{Tlv, TlvField};
 
 /// Tag carrying the unified error/result code in watch replies.
 ///
-/// Port of `HuaweiDataEncoding.checkError` (`HuaweiDataEncoding.swift`); the tag is documented
-/// in `docs/data/capabilities.md`.
 pub const RESULT_TAG: u8 = 0x7f;
 
 /// Result code that means "OK" (`0x000186A0`, 100000).
@@ -65,7 +59,6 @@ impl fmt::Display for WatchError {
 
 /// Error produced by the data-encoding helpers.
 ///
-/// Port of `HuaweiDataError.watchError` (`HuaweiDataEncoding.swift`).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum EncodingError {
     /// The watch answered with a non-OK `0x7f` result code.
@@ -80,8 +73,6 @@ pub enum EncodingError {
 
 /// Encodes the low `width` bytes of an unsigned integer, big-endian.
 ///
-/// Port of `HuaweiDataEncoding.bigEndian(_:width:)` (`HuaweiDataEncoding.swift`). Widths above
-/// eight yield all eight bytes; a width of zero yields nothing, matching Swift's `suffix(width)`.
 #[must_use]
 pub fn big_endian(value: u64, width: usize) -> Vec<u8> {
     let bytes = value.to_be_bytes();
@@ -91,7 +82,7 @@ pub fn big_endian(value: u64, width: usize) -> Vec<u8> {
 
 /// Reads a big-endian unsigned integer of up to eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int(_:)` (`HuaweiDataEncoding.swift`). The Swift version converts
+/// The Swift version converts
 /// the accumulated `UInt64` to `Int`, which traps for values above `Int.max`; returning `u64`
 /// keeps the helper panic-free without changing any value that occurs on the wire.
 #[must_use]
@@ -108,7 +99,6 @@ pub fn int(bytes: &[u8]) -> Option<u64> {
 
 /// Reads a big-endian signed 32-bit integer from the first `width` bytes.
 ///
-/// Port of `HuaweiDataEncoding.signedInt(_:width:)` (`HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn signed_int(bytes: &[u8], width: usize) -> Option<i32> {
     if width > 4 || bytes.len() < width {
@@ -126,7 +116,6 @@ pub fn signed_int(bytes: &[u8], width: usize) -> Option<i32> {
 
 /// Reads a big-endian IEEE-754 double from exactly eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.double(_:)` (`HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn double(bytes: &[u8]) -> Option<f64> {
     let value = int(bytes)?;
@@ -138,7 +127,6 @@ pub fn double(bytes: &[u8]) -> Option<f64> {
 
 /// Decodes a UTF-8 string value.
 ///
-/// Port of `HuaweiDataEncoding.string(_:)` (`HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn string(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(bytes).ok()
@@ -146,7 +134,6 @@ pub fn string(bytes: &[u8]) -> Option<&str> {
 
 /// Decodes a boolean: any non-zero integer is true.
 ///
-/// Port of `HuaweiDataEncoding.bool(_:)` (`HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn bool(bytes: &[u8]) -> Option<bool> {
     int(bytes).map(|value| value != 0)
@@ -154,7 +141,7 @@ pub fn bool(bytes: &[u8]) -> Option<bool> {
 
 /// Parses every value of `tag` as a nested TLV container.
 ///
-/// Port of `HuaweiDataEncoding.nested(_:tag:)` (`HuaweiDataEncoding.swift`). The reply is a list
+/// The reply is a list
 /// because a reply may carry several containers with the same tag.
 pub fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, ProtoError> {
     tlv.all(tag).map(Tlv::parse).collect()
@@ -162,7 +149,6 @@ pub fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, ProtoError> {
 
 /// Wraps already-encoded `fields` in one container field.
 ///
-/// Port of `HuaweiDataEncoding.container(_:_:)` (`HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn container(tag: u8, fields: &[TlvField]) -> Vec<u8> {
     Tlv::encode(&[TlvField::new(tag, Tlv::encode(fields))])
@@ -170,7 +156,7 @@ pub fn container(tag: u8, fields: &[TlvField]) -> Vec<u8> {
 
 /// Checks the unified `0x7f` result tag, if present.
 ///
-/// Port of `HuaweiDataEncoding.checkError(_:request:)` (`HuaweiDataEncoding.swift`). A missing
+/// A missing
 /// tag or a value that is not a 1–8 byte integer is not an error, exactly like the Swift guard.
 pub fn check_error(tlv: &Tlv, request: &str) -> Result<(), EncodingError> {
     let Some(raw) = tlv.first(RESULT_TAG) else {
@@ -193,7 +179,7 @@ pub fn check_error(tlv: &Tlv, request: &str) -> Result<(), EncodingError> {
 
 /// Formats a protocol timestamp as ISO-8601 UTC, as the readers print it.
 ///
-/// Port of `HuaweiDataEncoding.iso(_:)` (`HuaweiDataEncoding.swift`). Swift's
+/// Swift's
 /// `ISO8601DateFormatter` produces `2023-11-14T22:13:20Z`; `None` means the value is outside the
 /// range `chrono` can represent.
 #[must_use]

@@ -2,16 +2,13 @@
 
 /// Calculates the Huawei CRC16 with an initial value of zero.
 ///
-/// Port of `HuaweiCRC16.calculate` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`);
-/// matches Gadgetbridge `CheckSums.getCRC16(data, 0x0000)`.
+/// The CRC-16/ARC variant with a zero initial value.
 pub fn crc16(bytes: &[u8]) -> u16 {
     crc16_with_initial(bytes, 0)
 }
 
 /// Calculates the Huawei CRC16 starting from `initial`.
 ///
-/// Port of `HuaweiCRC16.calculate(_:initialValue:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
 pub fn crc16_with_initial(bytes: &[u8], initial: u16) -> u16 {
     let mut crc = u32::from(initial);
     for &byte in bytes {

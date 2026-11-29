@@ -110,7 +110,6 @@ fn little_double(bytes: &[u8], offset: usize) -> f64 {
     f64::from_bits(bits)
 }
 
-/// Port of `HuaweiFileParsers.parseSequence`.
 fn decode_sequence(bytes: &[u8]) -> Result<(SequenceHeader, Vec<SequenceRecord>), String> {
     if bytes.len() < 32 {
         return Err("sequence file is shorter than its header".to_owned());
@@ -161,7 +160,6 @@ fn decode_sequence(bytes: &[u8]) -> Result<(SequenceHeader, Vec<SequenceRecord>)
     Ok((header, records))
 }
 
-/// Port of `HuaweiFileParsers.parseSequenceSummary` plus `sequenceValue`.
 fn decode_summary(summary: &[u8]) -> Result<Vec<(u32, DictionaryValue)>, String> {
     let outer = huabridge_proto::tlv::Tlv::parse(summary).map_err(|error| error.to_string())?;
     let mut values = Vec::new();
@@ -193,8 +191,6 @@ fn decode_summary(summary: &[u8]) -> Result<Vec<(u32, DictionaryValue)>, String>
     Ok(values)
 }
 
-/// Port of `HuaweiFileParsers.sequenceValue`: 1/2/4 int, 3 long, 5 string, 6 double bits, and
-/// `0xBF800000` means missing.
 fn dictionary_value(data_type: u32, value: &[u8]) -> Option<DictionaryValue> {
     if value == [0xbf, 0x80, 0x00, 0x00] {
         return None;
@@ -261,7 +257,6 @@ fn sleep_name(id: u32) -> Option<&'static str> {
     })
 }
 
-/// Port of `HuaweiFileParsers.sleepSummary`.
 fn sleep_summary(summary: &[u8]) -> Result<DecodedSummary, String> {
     let mut decoded = DecodedSummary::default();
     for (id, value) in decode_summary(summary)? {
@@ -277,8 +272,6 @@ fn sleep_summary(summary: &[u8]) -> Result<DecodedSummary, String> {
     Ok(decoded)
 }
 
-/// Port of `HuaweiFileParsers.sleepStages`: 8-byte little-endian records, one stage per minute,
-/// consecutive equal statuses merged.
 fn decode_stages(details: &[u8], start: u32) -> Vec<Stage> {
     if details.is_empty() || !details.len().is_multiple_of(4) {
         return Vec::new();
@@ -503,7 +496,6 @@ struct GpsPoint {
     pause: bool,
 }
 
-/// Port of `HuaweiFileParsers.parseGPS`.
 fn decode_gps(bytes: &[u8]) -> Result<(bool, Vec<GpsPoint>), String> {
     if bytes.len() <= 0x20 {
         return Err("GPS file is too short".to_owned());
@@ -573,7 +565,6 @@ struct PdrPoint {
     quality: u8,
 }
 
-/// Port of `HuaweiFileParsers.parsePDR`.
 fn decode_pdr(bytes: &[u8]) -> Result<Vec<PdrPoint>, String> {
     if bytes.len() <= 0x26 {
         return Err("PDR file is too short".to_owned());
@@ -714,8 +705,6 @@ struct StressFile {
     entries: Vec<StressEntry>,
 }
 
-/// Port of `HuaweiFileParsers.parseStress`; entries are decoded structurally even for versions the
-/// client refuses, because the file generator's ground truth still needs checking.
 fn decode_stress(bytes: &[u8]) -> Result<StressFile, String> {
     if bytes.len() < 48 {
         return Err("stress file is shorter than its header".to_owned());
@@ -871,7 +860,6 @@ struct EcgFile {
     records: Vec<EcgRecord>,
 }
 
-/// Port of `HuaweiFileParsers.parseECG`; an unsupported version is reported, not parsed.
 fn decode_ecg(bytes: &[u8]) -> Result<Result<EcgFile, u16>, String> {
     if bytes.len() < 32 {
         return Err("ECG file is shorter than its header".to_owned());

@@ -119,7 +119,7 @@ pub enum CommandError {
     /// The message names the model; it is the same sentence every front end shows. The payload is
     /// the model's display name, never an address or another identifier.
     #[error(
-        "Experimental support: {0} hasn't been tested with this app; it uses Watch Fit 4 behaviour. Continue?"
+        "Experimental support: {0} hasn't been tested with this app; it uses a verified model's protocol behaviour. Continue?"
     )]
     ExperimentalModelConfirmationRequired(String),
     /// Pairing is unavailable in demo mode.

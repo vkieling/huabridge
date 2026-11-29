@@ -6,7 +6,7 @@ together. It never touches Bluetooth and never reads a real credential. Everythi
 synthetic, including the device name, serial number, PIN and session keys.
 
 It plays six models. `watch-fit-4` is the default and the verified development watch; `magicwatch2`
-is the Honor MagicWatch 2, whose Gadgetbridge coordinator says its post-authentication transactions
+is the Honor MagicWatch 2, whose the reference client coordinator says its post-authentication transactions
 are plaintext. `fit3`, `fit4pro`, `fit5` and `fit5pro` are experimental Fit family variants that
 reuse the Fit 4 protocol under each model's identity. The next section explains what each model
 changes; `SimModel` in `crates/huabridge-sim/src/model.rs` is the single switch.
@@ -44,7 +44,7 @@ machines therefore cannot make a replay test pass twice (`docs/architecture.md`)
   the `1a/05` batch (`areas::other::account_pushes`).
 - **Policy.** Every incoming host-to-watch command is checked with
   `huabridge_proto::policy::is_allowed_with` (the caller's experiments are `SimConfig::experiment_configure`,
-  `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_gb_init`, all off
+  `SimConfig::main_device`, `SimConfig::datasync_config` and `SimConfig::experiment_init_queue`, all off
   by default; the `1a/05` account submission needs no flag and is allowed for every authenticated
   intent). A refused command is recorded in
   `SimWatch::violations()` and closes the link, so
@@ -84,14 +84,14 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
   Huawei SDP UUID) and overrides `isTransactionCrypted()` to `false`. The registry row is
   `honor-magic-watch-2`: `verified: false`, `Quirks::NONE`, `transactions_encrypted: false`
   (`docs/devices/README.md`).
-- **Authentication path.** Gadgetbridge never chooses a path from the coordinator alone: it reads
+- **Authentication path.** the reference client never chooses a path from the coordinator alone: it reads
   LinkParams tag `07` and `01/33`. `HuaweiSupportProvider.isHiChain()` accepts support types
   `1 || 3` as HiChain, `2` as HiChain Lite, and `4` as HiChain 3; when the support type is not `4`
   it sends auth mode `2`. `DeviceConfig.SecurityNegotiation.Response` maps a reply of tag
   `01 = 01` with no tag `02` to `0x0186a0`, which is classic HiChain. The simulator models that
   older-LiteOS combination: support type `1`, auth mode `2`, a `01/33` reply of tag `01 = 01`, and
   the existing classic peer with its PIN/op-1/op-2 exchange. **Uncertainty:** no MagicWatch 2
-  link-params or `01/33` trace exists in this workspace. Gadgetbridge's dispatch is what the choice
+  link-params or `01/33` trace exists in this workspace. The reference client's dispatch is what the choice
   rests on; the first live `diagnose --report` must confirm support type `1` and auth path
   `hiChain`. If the watch reports support type `2`, the same profile would take the HiChain Lite
   branch, which the simulator still cannot reach through the engine (`docs/sim.md`, known gaps).
@@ -117,15 +117,14 @@ test that needs another link shape sets `SimConfig::link_parameters` afterwards.
 ### Fit family: evidence and uncertainty
 
 `fit3`, `fit4pro`, `fit5` and `fit5pro` are **experimental**. They are modelled on the verified
-Fit 4 because Gadgetbridge has no model-specific code for them:
+Fit 4 because the reference client has no model-specific code for them:
 
 - **Coordinators.** `HuaweiWatchFit3Coordinator` (Fit 3 support `f2c360ae8a`, SpO₂ chart fix
   `2a1dc9fca3`), `HuaweiWatchFit4ProCoordinator` (shared with the Fit 4, `dcb6f6fa59`) and
   `HuaweiWatchFit5Coordinator`/`HuaweiWatchFit5ProCoordinator` (coordinator only, `a6a1188a11`) all
   extend `HuaweiBRCoordinator`. None overrides `isTransactionCrypted()`, `supportsHiChainPake()`,
   the authentication path, the quirks or the capability table.
-- **Names.** The name prefixes are `HuaweiConstants.HUAWEI_WATCH_FIT_{3,4,4_PRO,5,5_PRO}_NAME`
-  (`devices/../HuaweiConstants.java:110-114`): `huawei watch fit 3-`, `huawei watch fit 4-`,
+- **Names.** The name prefixes are `huawei watch fit 3-`, `huawei watch fit 4-`,
   `huawei watch fit 4 pro-`, `huawei watch fit 5-` and `huawei watch fit 5 pro-`, matched
   case-insensitively. The simulator advertises the uppercase form with an obviously fake suffix.
 - **Protocol.** Every variant keeps the Fit 4's `0x04` support type, HiChain 3/auth mode 4
@@ -154,7 +153,7 @@ Fit 4 because Gadgetbridge has no model-specific code for them:
   stay disabled at every front end until a real-watch run promotes the row
   ([`devices/verification.md`](devices/verification.md)).
 - **Evidence gaps.** No Fit 3, Fit 4 Pro, Fit 5 or Fit 5 Pro link-params or `01/33` trace exists in
-  this workspace. The shared Fit 4 protocol is the best-supported reading of the Gadgetbridge
+  this workspace. The shared Fit 4 protocol is the best-supported reading of the the reference client
   source; the first live `diagnose --report` per model must confirm transport, support type, auth
   path and every quirk before the model is called verified.
 
@@ -256,7 +255,7 @@ keep describing the observed watch.
 
 Nothing here changes the fixture export while the model is off (`SimConfig::default()`).
 
-### Account judgment and init queue (`SimConfig::with_session_limit`, `with_experiment_gb_init`)
+### Account judgment and init queue (`SimConfig::with_session_limit`, `with_experiment_init_queue`)
 
 **`SimConfig::with_session_limit(commands)`** models the Fit 4's account judgment
 (`docs/data/fit4-observed.md` quirk 8). Without the `1a/05` account submission the live watch ended
@@ -273,7 +272,7 @@ no clock, so the live timer becomes a count of served post-authentication comman
   default scenario is also the fixture export and conformance path. Tests arm the model with
   `with_session_limit`.
 
-`with_experiment_gb_init(true)` accepts the init queue's reads and session steps. The virtual watch
+`with_experiment_init_queue(true)` accepts the init queue's reads and session steps. The virtual watch
 answers the new commands minimally and records them in `served_commands()`: `01/12`, `01/21` and
 `01/30` with the generic OK, `01/1D` with a two-byte tag `01`, `02/05` with the capabilities byte
 `0x00` (bit 1 clear), and `02/02` and `25/0D` with the generic OK. `with_main_device` arms the
@@ -364,7 +363,7 @@ suite has `schema: 1`, `suite: "sim.<area>"` and:
 2. one case per request with the **decrypted** request payload (`input.payloadHex`), the
    service/command and the **decrypted** reply batch (`expected.services`, `expected.commands`,
    `expected.payloadsHex`). The payloads are byte-identical to what the Swift readers and
-   Gadgetbridge's packet classes send, so the conformance suite compares requests as well as
+   the documented packets send, so the conformance suite compares requests as well as
    replies.
 
 The file suite drives complete transfers instead of isolated requests, because each step depends
@@ -384,7 +383,7 @@ on the previous reply:
 `27/06` asks one `83/04` name per installed face; `25/05` asks frame 0 with end index `0xffff`
 and its reply echoes the page ordinal in top-level `01`
 ([`data/other.md`](data/other.md), "Page correlation"); and the P2P sequence is a two-byte short
-(`P2P.java`). The dataset has no P2P `cmd 2` data page, so
+. The dataset has no P2P `cmd 2` data page, so
 no data case is exported and the dictionary request is answered with the documented empty ack.
 
 Output is byte-identical for the same seed and clock; a different seed or clock changes the

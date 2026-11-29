@@ -2,36 +2,23 @@
 
 This is the write path for one audio file to the watch's own music storage. It is not phone
 playback control and it does not add the track to a playlist. Everything below is taken from
-Gadgetbridge; one upload has been observed live (2026-11-23: an 880,266-byte file completed in one
+The reference client; one upload has been observed live (2026-11-23: an 880,266-byte file completed in one
 48.2 s connection, but the track got no title or artist because the host closed before the watch
 asked for them, see "Track metadata"). The read side reports `frameCount = 0`, 0 tracks and 1
 playlist on a fresh watch (`fit4-observed.md`).
-
-Sources, all relative to a Gadgetbridge checkout under
-`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/`:
-
-| What | File and method |
-|---|---|
-| Picking the file and starting the install | `service/devices/huawei/HuaweiSupportProvider.java`, `onInstallApp` |
-| Reading title/artist and validating the format | `util/audio/MusicUtils.java`, `audioInfoFromUri`; `devices/huawei/HuaweiInstallHandler.java`, `checkMediaCompatibility` |
-| The upload state machine | `service/devices/huawei/AsynchronousResponse.java`, `handleFileUpload` and the `MusicControl.UploadMusicFileInfo` branch |
-| The chunk framing and inner encryption | `devices/huawei/HuaweiPacket.java`, `serializeFileChunk` |
-| The messages and tags | `devices/huawei/packets/FileUpload.java`, `devices/huawei/packets/MusicControl.java` |
-| The request classes | `service/devices/huawei/requests/SendFileUploadInfo.java`, `SendFileUploadHash.java`, `SendFileUploadAck.java`, `SendFileUploadChunk.java`, `SendFileUploadComplete.java`, `SendUploadMusicFileInfoResponse.java` |
-| The watch-side metadata handler | `service/devices/huawei/HuaweiMusicManager.java`, `uploadMusicInfo` |
 
 ## Gate
 
 - Service `0x25` (`MusicControl.id`) must advertise command `0x04`:
   `HuaweiState.supportsMusicUploading()` returns `supportsCommandForService(0x25, 0x04)`.
 - The file type is `FileUpload.Filetype.music = 2`.
-- Gadgetbridge validates the file extension against the `25/04` format bitmap and checks the
+- The reference client validates the file extension against the `25/04` format bitmap and checks the
   channel count against the per-format restriction before it opens the upload
   (`HuaweiInstallHandler.checkMediaCompatibility`). An unsupported extension never reaches the
   watch.
-- The desktop adds a size check Gadgetbridge does not have: it refuses a file larger than the
+- The desktop adds a size check the reference client does not have: it refuses a file larger than the
   reported music free space (`25/04` tag `02`) or a watch already at `maxMusicCount`. Tag `02` is
-  **megabytes**: Gadgetbridge prints it with `music_huawei_device_info`, "Watch storage: %2$d MB"
+  **megabytes**: the reference client prints it with `music_huawei_device_info`, "Watch storage: %2$d MB"
   (`app/src/main/res/values/strings.xml`), and stores it as an `int`
   (`HuaweiMusicUtils.MusicCapabilities.availableSpace`). Compare against
   `availableSpace * 1024 * 1024` bytes, never against the raw value as bytes.
@@ -97,11 +84,11 @@ The watch sends `28/03` first with tag `01` = the file id it assigned.
 
 The host stores the parameters and `SendFileUploadAck` answers with `7f = 0x000186a0`,
 `01` = the file id, and `09 = 01` when the watch's `09` was `1` (`FileUploadConsultAck.Request`).
-Gadgetbridge's constructor parameter is named `fileType`, but the call site
+The reference client's constructor parameter is named `fileType`, but the call site
 (`AsynchronousResponse.handleFileUpload`) passes the file id, and the request writes tag `01`; the
 wire field is the file id.
 
-Gadgetbridge parses `06` and `07` but does not use them: it honours only the watch's
+The reference client parses `06` and `07` but does not use them: it honours only the watch's
 `28/05` chunk size and the consult's `unit_size`. It also ignores `08` (the bytes the watch already
 has) and starts from the first chunk request. This port logs `08` on every connection and lets the
 watch's first `28/05` offset decide where the next chunk starts ("Cut-off and resume").
@@ -141,7 +128,7 @@ replies only when the file name equals the selected file's name. The reply is
 
 `MusicUtils.audioInfoFromUri` fills the metadata from Android's `MediaMetadataRetriever`; an empty
 title becomes the file name without its extension and an empty artist becomes the localized
-"unknown" string. Gadgetbridge refuses to start when either is empty
+"unknown" string. The reference client refuses to start when either is empty
 (`HuaweiInstallHandler.validateInstallation`).
 
 There is no format, size or hash tag in `25/09`: format is the file extension checked against
@@ -158,17 +145,15 @@ command=9`, decimal 37 = `0x25`, never appears). The following `fetch music` lis
 it never got ours.
 
 That is consistent with the request coming **after** the completion, once the host had already
-gone; it does not prove that the window is exactly there. The sources agree that a late request is
-answerable:
+gone; it does not prove that the window is exactly there. The exchange supports a late request:
 
-- `AsynchronousResponse.handleFileUpload` (`AsynchronousResponse.java:466`) clears the **file
-  upload** state on `28/07` (`setFileUploadInfo(null)`, `:539-556`), but
-- `HuaweiMusicManager.currentMusicInfo` (`HuaweiMusicManager.java:49,57-59`) is only replaced by the
-  next `addUploadMusic`, so `uploadMusicInfo` (`:61-74`) still has the title and artist;
-- `handleMusicControls` (`AsynchronousResponse.java:279`) answers a `25/09` in its own branch
-  (`:382-388`) and calls `uploadMusicInfo` for every request, whatever the file-upload state is.
+- the **file upload** state is cleared on `28/07`, but
+- the announced track is only replaced by the next upload announcement, so the title and artist
+  survive;
+- the `25/09` handler runs in its own branch and answers every request, whatever the file-upload
+  state is.
 
-Gadgetbridge's connection also stays open after the completion, so it answers a `25/09` that
+The reference client's connection also stays open after the completion, so it answers a `25/09` that
 arrives after `28/07`. Our host closed at once, which is why the track has no metadata. The upload
 therefore keeps the connection open for `UPLOAD_METADATA_WAIT` (10 s) after its `28/07` ack, answers
 `25/09` whenever it comes (before or after the completion), skips pushes, answers `01/10` through
@@ -176,23 +161,19 @@ the channel hook when the main-device experiment is on, and closes afterwards. I
 arrives, the upload still finishes successfully with `metadata_sent: false`, and the CLI and the
 desktop say the watch did not ask for the title and artist.
 
-#### The file name in `28/02`, and Gadgetbridge's match
+#### The file name in `28/02`, and the name match
 
-Gadgetbridge sends the **original display name** of the picked file in `28/02`
-(`HuaweiFwHelper.parseAsMusic` sets `fileName = musicInfo.getFileName()` at
-`HuaweiFwHelper.java:254`; `AudioInfo.fileName` is Android's `OpenableColumns.DISPLAY_NAME` read by
-`MusicUtils.audioInfoFromUri`), and `currentMusicInfo.getFileName()` is the same string, so its
-`uploadMusicInfo` name match compares the original name with the name in `25/09`. For watchfaces it
-generates a random name (`getRandomName`), but music keeps the original name.
+The **original display name** of the picked file goes in `28/02`, and the same string is used for
+the `25/09` name match. Watchfaces get a generated random name instead; music keeps the original.
 
 A watch that reports the UUID it stored (`fetch music`, 2026-11-23) would make that match fail:
-Gadgetbridge logs "Upload file info does not exist." and never sends the metadata. It is not known
+The reference client logs "Upload file info does not exist." and never sends the metadata. It is not known
 whether the `25/09` request carries the announced name or the stored UUID name, because the live run
 received none. This host answers **either**: it has exactly one upload in flight (one file per
 session, announced once per connection), so a `25/09` can only be about that file. The name from the
 request is recorded (`watch_file_name` in the outcome, `watchFileName` in the desktop result) and
-logged by length, never enforced. This is the one deliberate difference from Gadgetbridge, gated by
-`Quirks::music_metadata_name_can_differ` so an unverified model keeps Gadgetbridge's strict match,
+logged by length, never enforced. This is the one deliberate difference from the reference client, gated by
+`Quirks::music_metadata_name_can_differ` so an unverified model keeps the reference client's strict match,
 and it is what makes the Fit 4's rename harmless.
 
 ### 6. Completion (`28/07`)
@@ -223,7 +204,7 @@ the same table as [`other.md`](other.md):
 | 1 | `pcm`, `ape`, `m4a`, `flac`, `opus`, `ogg`, `butt` |
 | 2 | `amr`, `imy` |
 
-Gadgetbridge stops reading the bitmap after the first byte whose bit 7 is clear
+The reference client stops reading the bitmap after the first byte whose bit 7 is clear
 (`parseFormatBits`). It compares the lower-case file extension against that list and rejects the
 file when the extension is absent. `25/0d` may additionally advertise per-format restrictions
 (bitrate, sample rates, channels, encoding); `checkMediaCompatibility` checks only the channel
@@ -277,7 +258,7 @@ to fit.
 The cut below was real, but it was the watch's **account judgment**, not a firmware limit. With
 `1a/05` submitted after capability discovery (now the default on every connection,
 `--no-submit-account` turns it off), the same 880,266-byte file uploaded **completely in
-one 48.2 s connection at 17.8 KB/s**, and the trace showed `gb-init step=1a/05 ok=true`. Gadgetbridge
+one 48.2 s connection at 17.8 KB/s**, and the trace showed `init-queue step=1a/05 ok=true`. The reference client
 sends that command on every connection (`HuaweiSupportProvider.initializeDynamicServices`); this
 host sent it only in `pair`, which is why the watch treated the upload connection as an unverified
 peer. `docs/fit4-observed.md` quirk 8 and
@@ -322,12 +303,11 @@ The earlier candidates are settled:
 - `28/04` tag `06` `max_apply_data_size` = `7480` = 8 × 935 is the **per-request** size, not a
   whole-upload budget; it cannot explain the cut.
 - `28/04` tag `03` `app_wait_time` = `30`: in the sibling upload protocol (`0x1C`
-  EphemerisFileUpload) the same position is called `timeOut`
-  (`devices/huawei/packets/EphemerisFileUpload.java`), which suggests seconds and would be *longer*
-  than the cut, so it is not the limit. Gadgetbridge stores and never uses it
-  (`HuaweiEphemerisManager.UploadParameters`), as it ignores `28/04` tags `03`, `06` and `07`.
+  EphemerisFileUpload) the same position is called `timeOut`, which suggests seconds and would be
+  *longer* than the cut, so it is not the limit. The value is stored and never used, like `28/04`
+  tags `03`, `06` and `07`.
 - `bitmap_enable` = `0`: the Fit 4 offers no bitmap/ack mode, so there is no missing-chunk
-  retransmission negotiation to use, and ours is the same path Gadgetbridge takes.
+  retransmission negotiation to use, and ours is the same path the reference client takes.
 - The timer was the same one `fetch` hit (`fit4-observed.md` quirk 8): reads and uploads both died
   about 26 s after the connection opened. The cause was the missing account submission (above), not
   any 28/04 field or a size ceiling; with `1a/05` the connection stays up and the file finishes.
@@ -349,7 +329,7 @@ after the `28/04` ack and before the first chunk. It is diagnostic only, never a
 
 ### The post-auth configure experiment (`--experiment-configure`) — tested, not the cause
 
-Gadgetbridge sends `01/07` (product information), `01/05` (set time) and `01/08` (battery) right
+The reference client sends `01/07` (product information), `01/05` (set time) and `01/08` (battery) right
 after authentication, before capability discovery
 (`HuaweiSupportProvider.initializeDeviceConfigure`); this host normally sends none of them. The user
 approved one experiment on 2026-11-23 to see whether that missing step was why the watch ended the
@@ -368,7 +348,7 @@ then the upload's `28/02` and the usual rounds. See
 
 ### The main-device declaration (`--experiment-main-device`) — tested, not the cause
 
-The second approved experiment (2026-11-23) sends Gadgetbridge's `01/3f` reverse capabilities and
+The second approved experiment (2026-11-23) sends the reference client's `01/3f` reverse capabilities and
 `01/3e` set-up device status with relationship `1` ("main device") after capability discovery and
 before `28/02`. It was another candidate for the cut: the Fit 4 advertises the two gates (expanded
 bits 182 and 109) and a multi-device watch may end a session whose host never declares itself. The
@@ -390,7 +370,7 @@ user-approved 2026-11-23)", and `docs/data/fit4-observed.md` quirk 11.
 The third approved experiment (2026-11-23) answers the watch's repeated `37/01` DataSync config
 request instead of skipping it. The Fit 4 sends the same 214-byte copy three times about 5 s apart
 and ended the connection about 11.5 s after the third (`fit4-observed.md` quirk 13). `=1` answers
-only Gadgetbridge's `featureManager` case; `=ack` also sends the generic success acknowledgement to
+only the reference client's `featureManager` case; `=ack` also sends the generic success acknowledgement to
 an unknown package. The reply is allowed only through
 `huabridge_proto::policy::Experiment::DATASYNC_REPLY`. The live `=ack` run sent the copies again and
 still cut at about 26 s, so it was not the cause. Read
@@ -605,13 +585,13 @@ procedure and its sanitized metric sheet are in
 `28/04` carries `09 no_encrypt`. The host holds it as `UploadParams::no_encrypt` (a boolean: tag
 `09 = 1`), answers `28/04` with `09 = 01` only when the watch set it
 (`consult_ack_request`), and seals `28/06` chunks only when it is false — the same rule as
-Gadgetbridge's `SendFileUploadAck(…, no_encrypt, …)` and
+The reference client's `SendFileUploadAck(…, no_encrypt, …)` and
 `isEncrypted = getEncrypt() && areTransactionsCrypted()` (`getEncrypt()` is `no_encrypt == 0`).
 The live watch's value was not visible in the redacted trace; the new debug field prints it. If it
 sends `no_encrypt = 1` while the host still encrypts, or the reverse, the log will show it before
 any code change.
 
-### Gadgetbridge, for comparison
+### The reference client, for comparison
 
 `HuaweiUploadManager.FileUploadInfo` keeps only the current offset and chunk size, and
 `setUploadData` resets both. `SendFileUploadInfo` carries only name, size and type — no offset or
@@ -635,20 +615,18 @@ These are gaps in the sources, not guessed behaviour:
   fix is the submission every connection now sends (see "Cut-off and resume" and
   `fit4-observed.md` quirk 8). The four experiments approved on 2026-11-23 were tested and none was
   the cause.
-- **No alternative host→watch bulk path exists in the sources.** Every Gadgetbridge upload uses
-  `28` on the main RFCOMM socket: watchfaces, apps and background images (`onInstallApp`,
-  `HuaweiSupportProvider.java`), and P2P map files, which announce over P2P `34` and then transfer
-  with `28` (`HuaweiP2PMapkitService.uploadMapToDevice`). The dual channel `01/3C` cannot carry it
-  (`alwaysMainChannelServices = {0x28, 0x2C}`, `DeviceConfig.java`; `HuaweiDualChannelHelper
-  .useExtraChannel`). The only other bulk services are `0x1C` EphemerisFileUpload (GNSS files) and
+- **No alternative host→watch bulk path exists in the sources.** Every the reference client upload uses
+  `28` on the main RFCOMM socket: watchfaces, apps, background images and P2P map files, which
+  announce over P2P `34` and then transfer with `28`. The dual channel `01/3C` cannot carry it
+  (`alwaysMainChannelServices = {0x28, 0x2C}`; the dual-channel helper leaves those on the main
+  socket). The only other bulk services are `0x1C` EphemerisFileUpload (GNSS files) and
   `0x09` OTA (firmware), neither of which is a music path and neither of which this build may send.
-- **`bitmap_enable` = 0** means the Fit 4 does not offer the bitmap/ack window that OTA uses
-  (`HuaweiOTAManager.decodeBitmap`, `serializeOTAChunk(..., bitmap)`), so there is no missing-chunk
-  retransmission to negotiate.
-- **Hash mismatch has no named error code.** Gadgetbridge compares nothing after the transfer; it
+- **`bitmap_enable` = 0** means the Fit 4 does not offer the bitmap/ack window that OTA uses, so
+  there is no missing-chunk retransmission to negotiate.
+- **Hash mismatch has no named error code.** The client compares nothing after the transfer; it
   only reacts to `28/08`. A watch that rejects a bad hash reports some `28/08` code, but the code
   is not documented.
-- **`max_apply_data_size`, `app_wait_time` and `interval` are parsed and ignored** by Gadgetbridge
+- **`max_apply_data_size`, `app_wait_time` and `interval` are parsed and ignored** by the reference client
   (and by this port). The Fit 4 values are recorded above.
 - **`received_file_size` is logged but never trusted over `28/05`**: the chunk request is the only
   authority for the offset. The Fit 4 always reported `0` (2026-11-23), so it never resumes.

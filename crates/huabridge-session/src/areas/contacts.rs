@@ -1,9 +1,7 @@
 //! Contacts area (`03/02`): the watch only exposes its contact capacity.
 //!
-//! Port of `HuaweiContactsReader.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`); spec:
-//! `devices/huawei/packets/Contacts.java` (`ContactsCount`) and `docs/data/other.md`. Writing
-//! contacts (`03/01`) is a Gadgetbridge write path and is not ported.
+//! Reads the contact count only (`docs/data/other.md`). Writing contacts (`03/01`) is a write
+//! path and is not implemented.
 //!
 //! The observed Fit 4 does not advertise service `0x03`, so this area is normally skipped.
 
@@ -13,9 +11,6 @@ use super::{AreaError, exchange};
 use crate::connect::AuthenticatedSession;
 
 /// Reads the contact capacity when the watch advertises `03/02`.
-///
-/// Port of `HuaweiContactsReader.read(using:capabilities:)`
-/// (`macos/Sources/HuaweiWatchData/HuaweiSimpleReaders.swift`).
 ///
 /// # Errors
 ///

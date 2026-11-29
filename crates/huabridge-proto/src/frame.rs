@@ -26,10 +26,6 @@ const MAXIMUM_FRAGMENTS: usize = 256;
 
 /// Encodes one message into one or more wire frames.
 ///
-/// Port of `HuaweiFrameEncoder.encode(serviceID:commandID:payload:sliceSize:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`); spec:
-/// `devices/huawei/HuaweiPacket.java` (`serialize`).
-///
 /// The body (`service`, `command`, payload) becomes one frame when it fits `slice_size`;
 /// otherwise it is split into fragments flagged `0x01`, `0x02`…, `0x03`.
 pub fn encode(message: &Message, slice_size: u16) -> Result<Vec<Vec<u8>>, ProtoError> {
@@ -76,8 +72,6 @@ pub fn encode(message: &Message, slice_size: u16) -> Result<Vec<Vec<u8>>, ProtoE
 
 /// Builds one frame and appends its CRC16.
 ///
-/// Port of `HuaweiFrameEncoder.frame(marker:flag:content:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
 fn frame(marker: u8, flag: Option<u8>, content: &[u8]) -> Result<Vec<u8>, ProtoError> {
     let declared_length = 1 + usize::from(flag.is_some()) + content.len();
     if declared_length > usize::from(u16::MAX) {
@@ -103,8 +97,6 @@ fn frame(marker: u8, flag: Option<u8>, content: &[u8]) -> Result<Vec<u8>, ProtoE
 
 /// Streaming frame decoder that reassembles fragmented messages.
 ///
-/// Port of `HuaweiFrameDecoder` (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift'`);
-/// spec: `devices/huawei/HuaweiPacket.java` (frame parsing).
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
     input: Vec<u8>,
@@ -120,8 +112,7 @@ impl FrameDecoder {
 
     /// Appends received bytes and returns every message that completed.
     ///
-    /// Port of `HuaweiFrameDecoder.append(_:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`). Partial frames stay buffered;
+    /// Partial frames stay buffered;
     /// a malformed frame or a bad CRC drops the buffered stream and returns an error.
     pub fn push(&mut self, incoming: &[u8]) -> Result<Vec<Message>, ProtoError> {
         if self.input.len() + incoming.len() > MAXIMUM_FRAME_LENGTH * 2 {
@@ -162,8 +153,6 @@ impl FrameDecoder {
 
     /// Decodes one complete frame, updating fragment state.
     ///
-    /// Port of `HuaweiFrameDecoder.decodeFrame(_:)`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     fn decode_frame(&mut self, frame: &[u8]) -> Result<Vec<Message>, ProtoError> {
         if frame.len() < 7 {
             return Err(ProtoError::Malformed(
@@ -254,8 +243,6 @@ impl FrameDecoder {
 
     /// Enforces the reassembled-message size limit, dropping the partial message on failure.
     ///
-    /// Port of `HuaweiFrameDecoder.checkFragmentLimit()`
-    /// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
     fn check_fragment_limit(&mut self) -> Result<(), ProtoError> {
         let too_large = self
             .fragment_payload
@@ -273,8 +260,6 @@ impl FrameDecoder {
 
 /// Splits a frame/content body into a message.
 ///
-/// Port of `HuaweiFrameDecoder.makeMessage(content:wireData:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiProtocol.swift`).
 fn make_message(content: &[u8]) -> Result<Message, ProtoError> {
     if content.len() < 2 {
         return Err(ProtoError::Malformed(
@@ -290,7 +275,7 @@ mod tests {
 
     /// The LinkParams request frame, byte for byte.
     ///
-    /// ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout.
+    /// The link-parameters fixture covers the same layout.
     fn link_parameters_request() -> Vec<u8> {
         encode(
             &Message::new(
@@ -323,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn link_parameters_request_matches_gadgetbridge_frame_layout() {
+    fn link_parameters_request_matches_the_documented_frame_layout() {
         assert_eq!(
             link_parameters_request(),
             vec![

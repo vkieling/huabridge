@@ -1,11 +1,8 @@
 //! The `fetch` orchestrator: one authenticated connection per area, typed results per area.
 //!
-//! Port of `HuaweiWatchDataFetcher.fetch` and `HuaweiWatchDataFetcher.read`
-//! (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`), with the Rust-side rule from
-//! `docs/data/README.md`: `fetch` opens one authenticated connection per area.
 //!
-//! Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge
-//! does; that is what keeps the Fit 4 from ending the connection about 26 s after it opens
+//! Every connection submits the account (`1a/05`) after capability discovery; that is what keeps
+//! the Fit 4 from ending the connection about 26 s after it opens
 //! (`docs/data/fit4-observed.md` quirk 8). A live run therefore opens one connection per area with
 //! no host-imposed time budget. Activity, sleep, workouts and files keep a resume state anyway: a
 //! genuine link drop — or a diagnostic budget passed through
@@ -105,8 +102,8 @@ const MAX_CONNECTIONS_PER_AREA: usize = 40;
 /// Pause between two area connections.
 ///
 /// The real watch needs a moment to accept a new link and refuses commands after a long session
-/// (`0x000186A4`). 1.5 s is what the Swift CLI waited between areas against the real Fit 4
-/// (`CommandLine.swift`); keep it until a live trace shows a shorter pause is safe. Tests pass
+/// (`0x000186A4`). 1.5 s is what the live Fit 4 runs waited between areas; keep it until a trace
+/// shows a shorter pause is safe. Tests pass
 /// [`Duration::ZERO`].
 pub const DEFAULT_PAUSE_BETWEEN_AREAS: Duration = Duration::from_millis(1500);
 
@@ -141,8 +138,6 @@ pub const UNREACHABLE_AREA_SKIP: &str = "Not read: the watch did not accept a co
 
 /// Time window and record cap for one `fetch` run.
 ///
-/// Port of `HuaweiFetchOptions` (`macos/Sources/HuaweiWatchData/HuaweiWatchData.swift`); the raw
-/// output directory and the sample switches stay in the caller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FetchWindow {
@@ -188,8 +183,6 @@ pub enum FetchWindowError {
 
 /// Result of one area read. One failing area never stops the rest of a run.
 ///
-/// Port of the per-area `error`/`skipped` entries in `HuaweiWatchDataFetcher`
-/// (`macos/Sources/HuaweiWatchData/HuaweiWatchDataFetcher.swift`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", content = "detail", rename_all = "camelCase")]
 pub enum AreaOutcome<T> {
@@ -239,8 +232,6 @@ pub enum AreaStatus {
 
 /// One progress event for the CLI and the desktop app.
 ///
-/// Port of the `progress: (String) -> Void` closure `HuaweiFetchOptions` carries, made explicit so
-/// both front ends can forward the area boundaries and the Swift reader's per-record lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchEvent {
     /// An area started; the CLI prints "reading <area>".
@@ -312,8 +303,6 @@ impl AreaCheckpoint for NullAreaCheckpoint {
 
 /// Everything one `fetch` run needs.
 ///
-/// Port of `HuaweiFetchOptions` without the raw-output directory (the CLI owns the sample store)
-/// and with the per-area pause the live watch needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchOptions {
     /// Window and record cap.
@@ -808,7 +797,6 @@ pub const FETCH_ORDER: [Area; 12] = [
 
 /// Runs every area, `files` last.
 ///
-/// Port of `HuaweiWatchDataFetcher.fetch` for `HuaweiDataArea.all`.
 ///
 /// # Errors
 ///
@@ -822,11 +810,6 @@ pub async fn fetch_all<O: SessionOpener>(
 }
 
 /// Runs the requested areas, in the order given but with `files` last.
-///
-/// Port of `HuaweiWatchDataFetcher.fetch` (`HuaweiWatchDataFetcher.swift`). The workout list is
-/// cached for the files area, so `fetch all` does not ask for it twice; a `fetch files` run opens
-/// one extra read-only workouts connection to list the trajectories, because the files intent may
-/// not send `17/07` (`huabridge_proto::policy`).
 ///
 /// With [`FetchOptions::capture_capabilities`] on and `capabilities` absent from `areas`, the
 /// `device` session's already-discovered map is added to the report under `capabilities` without

@@ -2,7 +2,7 @@
 
 //! The experimental Fit family models over the in-process transport.
 //!
-//! Gadgetbridge's Fit 3, Fit 4 Pro and Fit 5/5 Pro coordinators only extend `HuaweiBRCoordinator`
+//! The Fit 3, Fit 4 Pro and Fit 5/5 Pro profiles only extend the shared Fit family behaviour
 //! and change the advertised name prefix; no override changes the transaction envelope, the
 //! authentication path or the capability set. These tests prove the simulator plays exactly the
 //! Fit 4 protocol for each variant and differs only in identity, screen and generated values.

@@ -1,11 +1,5 @@
 //! AES-CBC, AES-GCM, HMAC-SHA256, SHA-256, PBKDF2 and HKDF wrappers.
 //!
-//! Port of the `crypt`, `encrypt` and `decrypt` entry points of `HuaweiTransactionCrypto`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`) plus the digest and PBKDF2
-//! helpers of `HuaweiLegacyAuthentication`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiAuthentication.swift`); spec:
-//! `devices/huawei/HuaweiCrypto.java` and `util/CryptoUtils.java`.
-//!
 //! No function here logs or formats key material. [`SessionKey`] and [`AuthToken`] redact their
 //! `Debug` output and zero their bytes on drop.
 
@@ -30,8 +24,7 @@ pub const METHOD_AES_GCM: u8 = 0x01;
 
 /// A crypto primitive rejected its inputs.
 ///
-/// Port of `HuaweiTransactionCryptoError`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`). Messages match the Swift
+/// Messages match the Swift
 /// `errorDescription` strings because the crypto fixtures record them verbatim.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CryptoError {
@@ -57,8 +50,7 @@ pub enum CryptoError {
 
 /// A 16/24/32-byte session or transaction key.
 ///
-/// Port of the `sessionKey` value in `HuaweiHiChainClassic.swift` and the derived transaction key
-/// in `HuaweiTransactionCrypto.swift`. Not a client identity: it is never serialised or logged.
+/// Not a client identity: it is never serialised or logged.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct SessionKey(Vec<u8>);
 
@@ -105,7 +97,7 @@ impl std::fmt::Debug for SessionKey {
 
 /// A credential issued by the watch (the HiChain `authToken`), never a session key.
 ///
-/// Port of the token in `HuaweiHiChainClassic.swift` and `HuaweiCredentials.swift`. Redacted and
+/// Redacted and
 /// zeroised like [`SessionKey`].
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct AuthToken(Vec<u8>);
@@ -159,17 +151,12 @@ impl std::fmt::Debug for AuthToken {
 
 /// SHA-256 digest.
 ///
-/// Port of `CryptoUtils.digest` (`util/CryptoUtils.java`) and `SHA256.hash(data:)` in
-/// `HuaweiAuthentication.swift`.
 #[must_use]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
 /// HMAC-SHA256.
-///
-/// Port of `CryptoUtils.calcHmacSha256` (`util/CryptoUtils.java`) and the private `hmac` helper in
-/// `HuaweiAuthentication.swift`.
 ///
 /// # Errors
 ///
@@ -184,9 +171,6 @@ pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Result<[u8; 32], CryptoError> 
 
 /// PBKDF2-HMAC-SHA256.
 ///
-/// Port of `HuaweiLegacyAuthentication.pbkdf2SHA256` (`HuaweiAuthentication.swift`); spec:
-/// `CryptoUtils.pbkdf2Sha256` (`util/CryptoUtils.java`), where Java passes the output length in
-/// bits and Swift in bytes.
 ///
 /// # Errors
 ///
@@ -207,10 +191,6 @@ pub fn pbkdf2_hmac_sha256(
 
 /// HKDF-SHA256 extract-and-expand.
 ///
-/// Port of `HuaweiHiChainClassic.deriveSessionKey`/`deriveReturnedCredential`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiHiChainClassic.swift`); spec:
-/// `CryptoUtils.hkdfSha256` (`util/CryptoUtils.java`).
-///
 /// # Errors
 ///
 /// [`CryptoError::InvalidHkdfLength`] when `output_length` exceeds the HKDF limit of 255 hashes
@@ -230,8 +210,6 @@ pub fn hkdf_sha256(
 
 /// Constant-time byte comparison.
 ///
-/// Port of `HuaweiAuthExchange.constantTimeEqual` (`HuaweiAuthentication.swift`); uses the
-/// `subtle` crate instead of a hand-written XOR loop.
 #[must_use]
 pub fn constant_time_eq(lhs: &[u8], rhs: &[u8]) -> bool {
     if lhs.len() != rhs.len() {
@@ -241,9 +219,6 @@ pub fn constant_time_eq(lhs: &[u8], rhs: &[u8]) -> bool {
 }
 
 /// Encrypts with the Huawei method byte.
-///
-/// Port of `HuaweiTransactionCrypto.encrypt(_:key:method:iv:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`).
 ///
 /// # Errors
 ///
@@ -261,9 +236,6 @@ pub fn encrypt(
 
 /// Decrypts with the Huawei method byte.
 ///
-/// Port of `HuaweiTransactionCrypto.decrypt(_:key:method:iv:)`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiTransactionCrypto.swift`).
-///
 /// # Errors
 ///
 /// As [`encrypt`]; authentication or padding failures never return partial plaintext.
@@ -277,9 +249,6 @@ pub fn decrypt(
 }
 
 /// AES-CBC with PKCS#7 padding.
-///
-/// Port of the `CCCrypt` branch of `HuaweiTransactionCrypto.crypt`; spec:
-/// `CryptoUtils.encryptAES_CBC_Pad` (`util/CryptoUtils.java`).
 ///
 /// # Errors
 ///
@@ -342,8 +311,7 @@ pub fn aes_cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Vec<u
 
 /// AES-GCM without associated data, returning ciphertext followed by the 16-byte tag.
 ///
-/// Port of the `AES.GCM.seal` branch of `HuaweiTransactionCrypto.crypt`; spec:
-/// `CryptoUtils.encryptAES_GCM_NoPad` (`util/CryptoUtils.java`). CryptoKit accepts a 12- or
+/// CryptoKit accepts a 12- or
 /// 16-byte nonce, and both are supported here.
 ///
 /// # Errors

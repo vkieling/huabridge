@@ -1,9 +1,6 @@
 //! Classic HiChain 3 authentication (`01/28` JSON steps).
 //!
-//! Port of `HuaweiHiChainClassicExchange` and `HuaweiHiChainClassicFlow`
-//! (`macos/Sources/HuaweiWatchCore/HuaweiHiChainClassic.swift`); spec:
-//! `service/devices/huawei/requests/GetHiChainRequest.java` and
-//! `devices/huawei/packets/DeviceConfig.java` (`HiChain`). The documented Fit 4 quirks in
+//! The documented Fit 4 quirks in
 //! `docs/fit4-connection-flow.md` are implemented here:
 //!
 //! - HiChain JSON is NUL-terminated; trailing `0x00` bytes are stripped before parsing.
@@ -42,12 +39,12 @@ use super::path::{AuthEvent, PairingIntent};
 pub const SERVICE: u8 = 0x01;
 /// Command id of the classic HiChain operation (`01/28`).
 pub const COMMAND: u8 = 0x28;
-/// Gadgetbridge's `HuaweiConstants.GROUP_ID`.
+/// Group id of the classic HiChain exchange.
 pub const GROUP_ID: &str = "7B0BC0CBCE474F6C238D9661C63400B797B166EA7849B3A370FC73A9A236E989";
 
 /// Classic HiChain rejected its inputs or a peer response.
 ///
-/// Port of `HuaweiHiChainClassicError` (`HuaweiHiChainClassic.swift`). Descriptions match the
+/// Descriptions match the
 /// Swift `errorDescription` strings because the auth fixtures record them verbatim.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ClassicError {
@@ -168,11 +165,10 @@ struct ParsedResponse {
 }
 
 impl ParsedResponse {
-    /// Port of `HuaweiHiChainResponse.correlates(requestID:operationCode:)`.
     ///
-    /// Gadgetbridge never correlates by request id. JSON steps keep the strict echo check; the
-    /// final non-JSON result frame is matched by operation code instead, because the Watch Fit 4's
-    /// op-2 result frame does not echo the request id (`docs/fit4-connection-flow.md`).
+    /// JSON steps keep the strict echo check; the final non-JSON result frame is matched by
+    /// operation code instead, because the Watch Fit 4's op-2 result frame does not echo the
+    /// request id (`docs/fit4-connection-flow.md`).
     fn correlates(&self, request_id: u64, operation_code: u8) -> bool {
         if self.is_result_frame {
             return self
@@ -186,8 +182,7 @@ impl ParsedResponse {
 
 /// Parses a HiChain watch reply payload.
 ///
-/// Port of `HuaweiHiChainClassicExchange.parseResponse(_:)` (`HuaweiHiChainClassic.swift`); spec:
-/// `DeviceConfig.HiChain.Response.parseTlv` and Gadgetbridge's `GetHiChainRequest.processResponse`.
+/// Reads tags `01`–`04` and classifies the frame.
 fn parse_response(payload: &[u8]) -> Result<ParsedKind, ClassicError> {
     let tlv =
         Tlv::parse(payload).map_err(|error| ClassicError::MalformedResponse(error.to_string()))?;
@@ -230,8 +225,8 @@ fn parse_response(payload: &[u8]) -> Result<ParsedKind, ClassicError> {
         }));
     }
 
-    // The Watch Fit 4 NUL-terminates the JSON string (observed). Android's org.json, used by
-    // Gadgetbridge, ignores trailing bytes; Foundation's JSONSerialization does not.
+    // The Watch Fit 4 NUL-terminates the JSON string (observed). Trailing bytes are ignored;
+    // Foundation's JSONSerialization did not.
     let raw_json = unique_value(&tlv, 0x01)?
         .ok_or_else(|| ClassicError::MalformedResponse("missing JSON payload".to_owned()))?;
     let json = json_payload(raw_json)?;
@@ -400,7 +395,6 @@ fn hex_field(body: &Map<String, Value>, key: &str) -> Result<Vec<u8>, ClassicErr
     decode_hex(text)
 }
 
-/// Port of `HuaweiHiChainClassicExchange.decodeHex(_:)`.
 fn decode_hex(value: &str) -> Result<Vec<u8>, ClassicError> {
     let bytes = value.as_bytes();
     if !bytes.len().is_multiple_of(2) {
@@ -452,7 +446,7 @@ fn unique_value(tlv: &Tlv, tag: u8) -> Result<Option<&[u8]>, ClassicError> {
 
 /// One request the exchange wants to send on the shared byte session.
 ///
-/// Port of `HuaweiHiChainOutboundRequest` (`HuaweiHiChainClassic.swift`). The session correlates
+/// The session correlates
 /// the reply with [`Self::matches`], then feeds the payload into
 /// [`ClassicExchange::receive`].
 #[derive(Clone)]
@@ -502,7 +496,6 @@ impl OutboundRequest {
         Message::new(SERVICE, COMMAND, self.payload.clone())
     }
 
-    /// Port of `HuaweiHiChainOutboundRequest.matches(_:)`.
     ///
     /// # Errors
     ///
@@ -539,7 +532,7 @@ impl fmt::Debug for OutboundRequest {
 
 /// What the exchange wants next.
 ///
-/// Port of `HuaweiHiChainClassicProgress` (`HuaweiHiChainClassic.swift`). `issued_credential` is
+/// `issued_credential` is
 /// the auth token the moment op 1 step 3 yields it; the caller persists it *before* sending the
 /// returned request.
 #[derive(Debug)]
@@ -554,7 +547,7 @@ pub enum Progress {
 
 /// Stateful classic HiChain operation.
 ///
-/// Port of `HuaweiHiChainClassicExchange` (`HuaweiHiChainClassic.swift`). Randomness comes only
+/// Randomness comes only
 /// from the injected [`SecureRandom`], exactly like Swift's `random:` closure. The exchange never
 /// handles I/O and never logs key material.
 pub struct ClassicExchange<'a> {
@@ -580,8 +573,6 @@ pub struct ClassicExchange<'a> {
 impl<'a> ClassicExchange<'a> {
     /// Derives the op-1 PSK base from the on-watch PIN.
     ///
-    /// Port of `HuaweiHiChainClassicExchange.initialBindBaseKey(pinCode:)`; spec:
-    /// `GetHiChainRequest` (`CryptoUtils.digest` over the uppercase hex PIN text).
     ///
     /// # Errors
     ///
@@ -602,7 +593,6 @@ impl<'a> ClassicExchange<'a> {
 
     /// Creates an exchange and draws its seed and self salt.
     ///
-    /// Port of `HuaweiHiChainClassicExchange.init(operationCode:requestID:selfAuthID:baseKey:random:)`.
     ///
     /// # Errors
     ///
@@ -683,7 +673,7 @@ impl<'a> ClassicExchange<'a> {
 
     /// Consumes one correlated watch reply.
     ///
-    /// Port of `HuaweiHiChainClassicExchange.receive(_:)`. Proof mismatches surface as
+    /// Proof mismatches surface as
     /// [`ClassicError::PeerProofRejected`] and leave the state unusable, so the caller must not
     /// promote anything.
     ///
@@ -737,7 +727,7 @@ impl<'a> ClassicExchange<'a> {
                     self.expected_response = ResponseStep::Three;
                     Ok(Progress::Send(request, None))
                 } else {
-                    // Gadgetbridge skips request message 0x13 on reconnect and sends the result
+                    // A reconnect skips request message 0x13 and sends the result
                     // message using messageID 3 while the internal protocol step advances to 4.
                     self.step = 4;
                     let request = self.make_step_four(3)?;
@@ -1032,8 +1022,6 @@ impl<'a> ClassicExchange<'a> {
 
     /// AES-GCM with associated data, returning ciphertext followed by the 16-byte tag.
     ///
-    /// Port of `HuaweiHiChainClassicExchange.sealGCM`; spec: `CryptoUtils.encryptAES_GCM_NoPad`'s
-    /// Android `Cipher.updateAAD` path used by `GetHiChainRequest`.
     fn seal_gcm(
         &self,
         plaintext: &[u8],
@@ -1056,7 +1044,6 @@ impl<'a> ClassicExchange<'a> {
             .map_err(|_| ClassicError::MalformedResponse("AES-GCM encryption failed".to_owned()))
     }
 
-    /// Port of `HuaweiHiChainClassicExchange.openGCM`; a failed tag is a rejected peer proof.
     fn open_gcm(
         &self,
         sealed: &[u8],
@@ -1110,9 +1097,6 @@ pub enum ClassicProgress {
 
 /// The classic HiChain intent flow: op 1 then op 2, resume op 2, or reconnect op 2.
 ///
-/// Port of `HuaweiHiChainClassicFlow.bindOrReconnect` (`HuaweiHiChainClassic.swift`), minus the
-/// credential store and the transport: the caller supplies the stored token and applies the
-/// returned [`AuthEvent`]s.
 pub struct ClassicFlow<'a> {
     intent: PairingIntent,
     self_auth_id: Vec<u8>,
@@ -1124,7 +1108,7 @@ pub struct ClassicFlow<'a> {
 impl<'a> ClassicFlow<'a> {
     /// Prepares the flow and draws its first exchange's seed and salt.
     ///
-    /// Port of the intent switch in `HuaweiHiChainClassicFlow.bindOrReconnect`. Session-1 checks
+    /// Session-1 checks
     /// the credential lifecycle beforehand (no verified credential for a bind, a pending one for a
     /// resume, a verified one for a reconnect).
     ///

@@ -60,9 +60,6 @@ pub enum TransportError {
 
 /// One open, byte-oriented link to a watch.
 ///
-/// Port of `HuaweiByteTransport` (`macos/Sources/HuaweiWatchCore/HuaweiCommandSession.swift`),
-/// adapted to async: `read` returns `None` when the link is closed, while a deadline maps to
-/// [`TransportError::Timeout`].
 pub trait Transport: Send {
     /// Writes all bytes to the link.
     fn write<'a>(
@@ -145,8 +142,7 @@ pub enum DeviceKind {
 
 /// A device seen through discovery.
 ///
-/// Mirrors the fields the Swift CLI prints for `devices`/`scan`
-/// (`macos/Sources/HuaBridgeMacBT/BluetoothClient.swift`).
+/// The fields `devices`/`scan` print.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRef {
     /// Colons-separated address, normalised to upper case by the transport.

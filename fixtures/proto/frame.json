@@ -13,7 +13,7 @@
         "sliceSize" : 244
       },
       "name" : "encode-link-parameters-request",
-      "source" : "ProtocolTests.testLinkParametersRequestMatchesGadgetbridgeFrameLayout"
+      "source" : "link-parameters frame layout"
     },
     {
       "expected" : {

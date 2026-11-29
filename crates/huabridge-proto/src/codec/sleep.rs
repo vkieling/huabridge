@@ -1,15 +1,11 @@
 //! Basic sleep records for fitness service `0x07` (`07/0C`/`07/0D`).
 //!
-//! Port of `HuaweiActivityReader.readSleep`, `sleepRecordCount` and `sleepRecords`
-//! (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-//! `devices/huawei/packets/FitnessData.java` (`MessageCount`, `MessageData.SleepResponse`) and
-//! `docs/data/sleep.md`. TruSleep's `sequence_data` file lives in [`crate::parsers::sequence`].
+//! The layout is in `docs/data/sleep.md`. TruSleep's `sequence_data` file lives in
+//! [`crate::parsers::sequence`].
 //!
-//! Stage codes stay raw in `typeCode`: Gadgetbridge names only `0x06` (light) and `0x07` (deep) as
-//! sleep and maps every other code to `ActivityKind.UNKNOWN`
-//! (`devices/huawei/HuaweiSampleProvider.java`, `RawTypes` and `normalizeType`). The Fit 4's 1/2/3
-//! are therefore daytime watch states, not sleep; see [`is_sleep`] and
-//! `docs/data/fit4-observed.md` quirk 5.
+//! Stage codes stay raw in `typeCode`: only `0x06` (light) and `0x07` (deep) are named as sleep
+//! and every other code stays unknown. The Fit 4's 1/2/3 are therefore daytime watch states, not
+//! sleep; see [`is_sleep`] and `docs/data/fit4-observed.md` quirk 5.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -24,18 +20,14 @@ use super::activity::{self, SLEEP_COUNT_COMMAND, SLEEP_DATA_COMMAND};
 /// The `0x7F` result code the watch sends when a request succeeded.
 const RESULT_OK: i64 = 0x0001_86A0;
 
-/// Names Gadgetbridge gives the two documented sleep stage codes.
+/// Names of the two documented sleep stage codes.
 ///
-/// Port of `HuaweiSampleProvider.RawTypes` and `normalizeType`
-/// (`devices/huawei/HuaweiSampleProvider.java`): only `0x06` is `LIGHT_SLEEP` and only `0x07` is
-/// `DEEP_SLEEP`. `normalizeType` maps every other raw kind to `ActivityKind.UNKNOWN`, so the Fit 4's
+/// `normalizeType` maps every other raw kind to `ActivityKind.UNKNOWN`, so the Fit 4's
 /// 1/2/3/5 codes are watch states rather than sleep stages.
 pub const SLEEP_TYPES: [(i64, &str); 2] = [(0x06, "light"), (0x07, "deep")];
 
 /// Errors raised while encoding a sleep request or decoding a reply.
 ///
-/// Port of `HuaweiDataError` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`) with its
-/// `errorDescription` wording.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SleepError {
     /// A reply violates the documented layout.
@@ -56,9 +48,6 @@ pub enum SleepError {
 
 /// Builds the `07/0C` basic sleep record count request.
 ///
-/// Port of `HuaweiActivityReader.sleepRecordCount`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageCount.Request`).
 #[must_use]
 pub fn count_request(since: u32, until: u32) -> Message {
     activity::record_count_request(SLEEP_COUNT_COMMAND, since, until)
@@ -66,9 +55,6 @@ pub fn count_request(since: u32, until: u32) -> Message {
 
 /// Builds the `07/0D` request for the basic sleep record at `index`.
 ///
-/// Port of the request in `HuaweiActivityReader.sleepRecords`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.Request`).
 #[must_use]
 pub fn record_request(index: u16) -> Message {
     activity::index_request(SLEEP_DATA_COMMAND, index)
@@ -76,14 +62,11 @@ pub fn record_request(index: u16) -> Message {
 
 /// One light/deep span of a `07/0D` reply.
 ///
-/// Port of the period dictionary built by `HuaweiActivityReader.parseSleepContainer`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.SleepResponse.parseTlv`) and
-/// `docs/data/sleep.md`. JSON keys match the Swift output.
+/// JSON keys match the Swift output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SleepPeriod {
-    /// `light`, `deep`, or `unknown` for every code Gadgetbridge does not name.
+    /// `light`, `deep`, or `unknown` for every other code.
     #[serde(rename = "type")]
     pub type_name: String,
     /// The raw `04` code, kept because the Fit 4 uses undocumented values.
@@ -111,8 +94,7 @@ pub struct SleepPeriod {
 
 /// One indexed `07/0D` record with its periods.
 ///
-/// Port of the record dictionary built by `HuaweiActivityReader.sleepRecords`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`). The `index` is the requested
+/// The `index` is the requested
 /// index, exactly as the Swift loop reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,9 +107,6 @@ pub struct SleepRecord {
 
 /// The `sleep` area document assembled from a count reply and its records.
 ///
-/// Port of the dictionary `HuaweiActivityReader.readSleep` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`), without the read loop: the
-/// caller fetches the replies, this type keeps the JSON shape the CLI and fixtures expect.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SleepRead {
@@ -147,9 +126,6 @@ pub struct SleepRead {
 
 /// Assembles the `sleep` document from the replies the caller fetched.
 ///
-/// Port of the record-count and flattening parts of `HuaweiActivityReader.readSleep`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`): `recordsTruncated` compares the
-/// watch's count with `max_records`, and `periods` repeats every period in record order.
 #[must_use]
 pub fn assemble(
     since: i64,
@@ -175,9 +151,6 @@ pub fn assemble(
 
 /// Parses one `07/0D` reply.
 ///
-/// Port of the body of the `HuaweiActivityReader.sleepRecords` loop
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.SleepResponse.parseTlv`).
 pub fn parse_sleep_record(payload: &[u8], index: i64) -> Result<SleepRecord, SleepError> {
     let tlv = Tlv::parse(payload)?;
     check_error(&tlv, "07/0D")?;
@@ -192,10 +165,6 @@ pub fn parse_sleep_record(payload: &[u8], index: i64) -> Result<SleepRecord, Sle
 }
 
 /// Decodes the `83` sub-containers of a `07/0D` reply.
-///
-/// Port of `HuaweiActivityReader.parseSleepContainer`
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`); spec:
-/// `devices/huawei/packets/FitnessData.java` (`MessageData.SleepResponse.parseTlv`).
 ///
 /// A sub-container needs `04` (type) and a six-byte `05` (`[start u32][minutes u16]`); anything
 /// else is skipped, and a malformed `83` value ends the decode with whatever was already read,
@@ -239,8 +208,7 @@ pub fn parse_sleep_periods(container: &Tlv) -> Vec<SleepPeriod> {
 
 /// Names a raw stage code the way `HuaweiActivityReader.sleepTypes` does.
 ///
-/// Port of the `sleepTypes[UInt8(type)] ?? "unknown"` lookup
-/// (`macos/Sources/HuaweiWatchData/HuaweiActivityReader.swift`). Codes that do not fit a byte are
+/// Codes that do not fit a byte are
 /// reported as `unknown` instead of trapping like Swift's `UInt8(_:)` initialiser.
 #[must_use]
 pub fn sleep_type_name(type_code: i64) -> &'static str {
@@ -253,10 +221,9 @@ pub fn sleep_type_name(type_code: i64) -> &'static str {
         .unwrap_or("unknown")
 }
 
-/// True only for the two stage codes Gadgetbridge treats as sleep.
+/// True only for the two stage codes that count as sleep (`docs/data/sleep.md`).
 ///
-/// Source: `HuaweiSampleProvider.RawTypes` and `normalizeType`
-/// (`devices/huawei/HuaweiSampleProvider.java`): `0x06` is light sleep and `0x07` deep sleep;
+/// `0x06` is light sleep and `0x07` deep sleep;
 /// every other raw kind normalises to `ActivityKind.UNKNOWN`. The Fit 4 sends 1/2/3 for short
 /// daytime spans (`docs/data/fit4-observed.md` quirk 5), and those are not sleep.
 #[must_use]
@@ -266,7 +233,6 @@ pub fn is_sleep(type_code: i64) -> bool {
 
 /// Formats epoch seconds as `ISO8601DateFormatter` does with its default options.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 /// Returns `None` for instants chrono cannot represent; callers skip the ISO key in that case.
 #[must_use]
 pub fn iso_timestamp(seconds: i64) -> Option<String> {
@@ -276,7 +242,6 @@ pub fn iso_timestamp(seconds: i64) -> Option<String> {
 
 /// Checks the `0x7F` result tag.
 ///
-/// Port of `HuaweiDataEncoding.checkError` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), SleepError> {
     let Some(raw) = tlv.first(0x7f) else {
         return Ok(());
@@ -298,7 +263,6 @@ fn check_error(tlv: &Tlv, request: &str) -> Result<(), SleepError> {
 
 /// Parses every TLV value carried by `tag` as a nested container.
 ///
-/// Port of `HuaweiDataEncoding.nested` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, SleepError> {
     tlv.all(tag)
         .map(|value| Tlv::parse(value).map_err(SleepError::from))
@@ -307,7 +271,6 @@ fn nested(tlv: &Tlv, tag: u8) -> Result<Vec<Tlv>, SleepError> {
 
 /// Reads a big-endian unsigned integer of up to eight bytes.
 ///
-/// Port of `HuaweiDataEncoding.int` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 /// Values above `i64::MAX` are reported as missing instead of trapping as Swift's `Int(_:)` would.
 fn int(value: &[u8]) -> Option<i64> {
     if value.is_empty() || value.len() > 8 {
@@ -368,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_gadgetbridge_sleep_codes_count_as_sleep() {
+    fn only_the_documented_sleep_codes_count_as_sleep() {
         assert!(is_sleep(0x06), "0x06 is light sleep");
         assert!(is_sleep(0x07), "0x07 is deep sleep");
         for code in [0, 1, 2, 3, 4, 5, 8, -1, 0x5656, 0x5658, 0x5659] {

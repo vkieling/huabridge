@@ -1,10 +1,8 @@
 //! File download init/info/block/complete for `2C` and `0A`.
 //!
-//! The new-sync (`0x2C`) messages and the old-sync (`0x0A`) messages are ports of
-//! `HuaweiFileDownloader` (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`) and the
-//! packet classes in `devices/huawei/packets/FileDownloadService2C.java` /
-//! `FileDownloadService0A.java`. The transfer loops live in the session layer; this module only
-//! builds requests, parses replies and reassembles pushed blocks.
+//! The new-sync (`0x2C`) and old-sync (`0x0A`) message layouts are in `docs/data/files.md`. The
+//! transfer loops live in the session layer; this module only builds requests, parses replies and
+//! reassembles pushed blocks.
 //!
 //! Everything here is sans-IO: a caller sends the [`Message`] built here and feeds the reply
 //! payload or pushed body back into the matching parser.
@@ -51,8 +49,6 @@ const MAXIMUM_BLOCKS: usize = 10_000;
 
 /// File types shared by both download services.
 ///
-/// Port of `HuaweiFileType` (`HuaweiFileDownloader.swift`) and `FileDownloadService2C.FileType`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FileType {
@@ -75,8 +71,6 @@ pub enum FileType {
 impl FileType {
     /// Maps a wire file type to its enum case; unknown bytes stay unknown.
     ///
-    /// Port of `FileDownloadService2C.FileType.byteToFileType`
-    /// (`devices/huawei/packets/FileDownloadService2C.java`).
     #[must_use]
     pub fn from_id(id: u8) -> Option<Self> {
         match id {
@@ -93,8 +87,6 @@ impl FileType {
 
     /// The one-byte wire id.
     ///
-    /// Port of `FileDownloadService2C.FileType.fileTypeToByte`
-    /// (`devices/huawei/packets/FileDownloadService2C.java`).
     #[must_use]
     pub fn id(self) -> u8 {
         self as u8
@@ -109,9 +101,6 @@ impl FileType {
 
 /// File-transfer failure.
 ///
-/// Port of `HuaweiFileDownloadError` (`HuaweiFileDownloader.swift`), with the malformed-payload
-/// cases from `HuaweiDataError` (`HuaweiWatchData.swift`) and the packet-number mismatch that
-/// Swift reports as `fileMismatch` split into its own variant.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum FileTransferError {
     /// The watch rejected the request with a `0x7f` result code other than success.
@@ -205,9 +194,7 @@ pub enum FileTransferError {
 
 /// Decoded `2C/01` reply.
 ///
-/// Port of `FileDownloadService2C.FileDownloadInit.Response`
-/// (`devices/huawei/packets/FileDownloadService2C.java`) and the init guard in
-/// `HuaweiFileDownloader.download` (`HuaweiFileDownloader.swift`). A reply without a file id is
+/// A reply without a file id is
 /// Fit 4 quirk 7.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitResponse {
@@ -225,9 +212,6 @@ pub struct InitResponse {
 
 /// Builds the `2C/01` init request.
 ///
-/// Port of `HuaweiFileDownloader.download` init fields (`HuaweiFileDownloader.swift`); spec:
-/// `FileDownloadService2C.FileDownloadInit.Request`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
 pub fn init_request(
     name: &str,
     file_type: FileType,
@@ -248,10 +232,6 @@ pub fn init_request(
 }
 
 /// Parses a `2C/01` reply.
-///
-/// Port of the init-response guards in `HuaweiFileDownloader.download`
-/// (`HuaweiFileDownloader.swift`); spec: `FileDownloadService2C.FileDownloadInit.Response`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
 ///
 /// # Errors
 ///
@@ -295,9 +275,6 @@ pub fn parse_init_response(payload: &[u8]) -> Result<InitResponse, FileTransferE
 
 /// Builds the `2C/03` info request: the file id plus empty tags `02`–`05`.
 ///
-/// Port of `HuaweiFileDownloader.download` info fields (`HuaweiFileDownloader.swift`); spec:
-/// `FileDownloadService2C.FileInfo.Request`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
 pub fn info_request(file_id: u8) -> Message {
     Message::new(
         SERVICE_NEW_SYNC,
@@ -314,9 +291,6 @@ pub fn info_request(file_id: u8) -> Message {
 
 /// Decoded `2C/03` reply, with the defaults and minimums the Swift downloader applies.
 ///
-/// Port of the info block of `HuaweiFileDownloader.download` (`HuaweiFileDownloader.swift`);
-/// spec: `FileDownloadService2C.FileInfo.Response`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfoResponse {
     /// Tag `01`: file id echoed by the watch.
@@ -332,8 +306,6 @@ pub struct InfoResponse {
 }
 
 /// Parses a `2C/03` reply.
-///
-/// Port of the info block of `HuaweiFileDownloader.download` (`HuaweiFileDownloader.swift`).
 ///
 /// # Errors
 ///
@@ -381,9 +353,6 @@ pub fn parse_info_response(payload: &[u8]) -> Result<InfoResponse, FileTransferE
 /// `HuaweiFileDownloader.download`, not on the per-transfer file id the watch allocated in
 /// `2C/01`. Plain files never carry the tag.
 ///
-/// Port of the block-request fields in `HuaweiFileDownloader.download`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileDownloader.swift`); spec:
-/// `FileDownloadService2C.RequestBlock` (`devices/huawei/packets/FileDownloadService2C.java`).
 pub fn block_request(
     file_id: u8,
     file_type: FileType,
@@ -405,9 +374,7 @@ pub fn block_request(
 /// One `2C/05` pushed block.
 ///
 /// The payload layout is `[fileId u8][offset u32][unknown u8][data…]`.
-/// Port of `FileDownloadService2C.BlockResponse.parseTlv`
-/// (`devices/huawei/packets/FileDownloadService2C.java`) as read by
-/// `HuaweiFileDownloader.download` (`HuaweiFileDownloader.swift`). A `7C 01 01` encrypted
+/// A `7C 01 01` encrypted
 /// envelope must already be unwrapped by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataBlock {
@@ -451,9 +418,6 @@ pub fn parse_data_block(payload: &[u8]) -> Result<DataBlock, FileTransferError> 
 
 /// Builds the `2C/06` file-complete acknowledgement.
 ///
-/// Port of the completion `send` in `HuaweiFileDownloader.download`
-/// (`HuaweiFileDownloader.swift`); spec: `FileDownloadService2C.FileDownloadCompleteRequest`
-/// (`devices/huawei/packets/FileDownloadService2C.java`).
 pub fn complete_request(file_id: u8) -> Message {
     Message::new(
         SERVICE_NEW_SYNC,
@@ -475,10 +439,6 @@ pub enum ReassemblyProgress {
 }
 
 /// Sans-IO reassembly for a `2C` transfer.
-///
-/// Port of the block loop in `HuaweiFileDownloader.download` (`HuaweiFileDownloader.swift`) and
-/// the file-id guard in `HuaweiFileDownloadManager.handleFileData`
-/// (`service/devices/huawei/HuaweiFileDownloadManager.java`).
 ///
 /// The Swift loop reads pushes one at a time, so it never sees a gap or a duplicate. This type
 /// is fed blocks from any order and therefore also checks the declared offset: a block that
@@ -566,9 +526,6 @@ impl Reassembly {
     /// Returns the collected file, or [`FileTransferError::Incomplete`] when the driver stopped
     /// early.
     ///
-    /// Port of the completeness guard in `HuaweiFileDownloader.download`
-    /// (`HuaweiFileDownloader.swift`).
-    ///
     /// # Errors
     ///
     /// [`FileTransferError::Incomplete`] while fewer than the announced bytes arrived.
@@ -628,8 +585,6 @@ impl Reassembly {
 
 /// File kind for the `0A/02` parameters request.
 ///
-/// Port of the `fileType` byte in `FileDownloadService0A.FileParameters.Request`
-/// (`devices/huawei/packets/FileDownloadService0A.java`) and the row in `docs/data/files.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum LegacyFileKind {
@@ -650,10 +605,6 @@ impl LegacyFileKind {
 }
 
 /// Builds the `0A/01` old-sync init request for the sleep and RRI files.
-///
-/// Port of `HuaweiFileDownloader.downloadLegacy` init fields (`HuaweiFileDownloader.swift`);
-/// spec: `FileDownloadService0A.FileDownloadInit.SleepFilesRequest` and `RriFileRequest`
-/// (`devices/huawei/packets/FileDownloadService0A.java`).
 ///
 /// # Errors
 ///
@@ -696,9 +647,6 @@ pub fn legacy_init_request(
 
 /// Parses the `0A/01` reply into the `;`-separated file-name list.
 ///
-/// Port of the init-response branch of `HuaweiFileDownloader.downloadLegacy`
-/// (`HuaweiFileDownloader.swift`); spec: `FileDownloadService0A.FileDownloadInit.Response`
-/// (`devices/huawei/packets/FileDownloadService0A.java`).
 pub fn parse_legacy_init_response(payload: &[u8]) -> Result<Vec<String>, FileTransferError> {
     let tlv = parse_tlv(SERVICE_OLD_SYNC, COMMAND_INIT, payload)?;
     check_error(&tlv, "0A/01")?;
@@ -712,10 +660,6 @@ pub fn parse_legacy_init_response(payload: &[u8]) -> Result<Vec<String>, FileTra
 
 /// Builds the `0A/02` file-parameters request.
 ///
-/// Port of `HuaweiFileDownloader.downloadLegacy` params fields (`HuaweiFileDownloader.swift`);
-/// spec: `FileDownloadService0A.FileParameters.Request`
-/// (`devices/huawei/packets/FileDownloadService0A.java`). GPS adds `07 = 3` as documented in
-/// `docs/data/files.md`.
 pub fn legacy_params_request(kind: LegacyFileKind) -> Message {
     let mut fields = vec![TlvField::new(0x06, vec![kind.id()])];
     if kind == LegacyFileKind::Gps {
@@ -726,9 +670,6 @@ pub fn legacy_params_request(kind: LegacyFileKind) -> Message {
 
 /// Decoded `0A/02` reply, with the Swift defaults and minimum.
 ///
-/// Port of the params block of `HuaweiFileDownloader.downloadLegacy`
-/// (`HuaweiFileDownloader.swift`); spec: `FileDownloadService0A.FileParameters.Response`
-/// (`devices/huawei/packets/FileDownloadService0A.java`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LegacyParams {
     /// Tag `04`: largest block per `0A/04`.
@@ -739,8 +680,6 @@ pub struct LegacyParams {
 
 /// Parses a `0A/02` reply.
 ///
-/// Port of the params block of `HuaweiFileDownloader.downloadLegacy`
-/// (`HuaweiFileDownloader.swift`).
 pub fn parse_legacy_params_response(payload: &[u8]) -> Result<LegacyParams, FileTransferError> {
     let tlv = parse_tlv(SERVICE_OLD_SYNC, COMMAND_PARAMS, payload)?;
     check_error(&tlv, "0A/02")?;
@@ -759,9 +698,6 @@ pub fn parse_legacy_params_response(payload: &[u8]) -> Result<LegacyParams, File
 
 /// Builds the `0A/03` file-info request.
 ///
-/// Port of `HuaweiFileDownloader.downloadLegacy` info fields (`HuaweiFileDownloader.swift`);
-/// spec: `FileDownloadService0A.FileInfo.Request`
-/// (`devices/huawei/packets/FileDownloadService0A.java`).
 pub fn legacy_info_request(name: &str) -> Message {
     Message::new(
         SERVICE_OLD_SYNC,
@@ -772,8 +708,6 @@ pub fn legacy_info_request(name: &str) -> Message {
 
 /// Parses the `0A/03` reply into the announced file length (tag `02`, zero when absent).
 ///
-/// Port of the info branch of `HuaweiFileDownloader.downloadLegacy`
-/// (`HuaweiFileDownloader.swift`).
 pub fn parse_legacy_info_response(payload: &[u8]) -> Result<u32, FileTransferError> {
     let tlv = parse_tlv(SERVICE_OLD_SYNC, COMMAND_INFO, payload)?;
     check_error(&tlv, "0A/03")?;
@@ -785,9 +719,6 @@ pub fn parse_legacy_info_response(payload: &[u8]) -> Result<u32, FileTransferErr
 
 /// Builds an `0A/04` block request.
 ///
-/// Port of `HuaweiFileDownloader.downloadLegacy` block fields (`HuaweiFileDownloader.swift`);
-/// spec: `FileDownloadService0A.RequestBlock.Request`
-/// (`devices/huawei/packets/FileDownloadService0A.java`).
 pub fn legacy_block_request(name: &str, offset: u32, size: u32) -> Message {
     Message::new(
         SERVICE_OLD_SYNC,
@@ -802,9 +733,6 @@ pub fn legacy_block_request(name: &str, offset: u32, size: u32) -> Message {
 
 /// Builds the `0A/06` file-complete acknowledgement (`06 = true`).
 ///
-/// Port of `HuaweiFileDownloader.downloadLegacy` completion send
-/// (`HuaweiFileDownloader.swift`); spec: `FileDownloadService0A.FileDownloadCompleteRequest`
-/// (`devices/huawei/packets/FileDownloadService0A.java`).
 pub fn legacy_complete_request() -> Message {
     Message::new(
         SERVICE_OLD_SYNC,
@@ -815,13 +743,9 @@ pub fn legacy_complete_request() -> Message {
 
 /// Sans-IO reassembly for one old-sync file.
 ///
-/// Port of the block loop in `HuaweiFileDownloader.downloadLegacy`
-/// (`HuaweiFileDownloader.swift`); spec: the packet-number check in
-/// `HuaweiFileDownloadManager.handleFileData` (`service/devices/huawei/HuaweiFileDownloadManager.java`).
-///
-/// The Swift loop accepts the first `0A/05` packet number as-is (some firmware starts at `1`) and
-/// then requires consecutive numbers. Unlike the Gadgetbridge manager it does *not* reset the
-/// expectation for every block request; this type keeps the Swift behaviour. The Fit 4
+/// The first `0A/05` packet number is accepted as-is (some firmware starts at `1`) and every
+/// following number must be consecutive. The expectation is *not* reset on every block request.
+/// The Fit 4
 /// `sleep_state.bin` failure is exactly a packet number that does not follow, reported by the
 /// development watch as a file-id mismatch in `docs/data/fit4-observed.md`.
 #[derive(Debug, Clone)]
@@ -920,8 +844,6 @@ impl LegacyReassembly {
 
 /// Checks the unified `0x7f` result tag in a parsed `2C`/`0A` reply.
 ///
-/// Port of `HuaweiDataEncoding.checkError` (`HuaweiDataEncoding.swift`), shared through
-/// [`huabridge_proto::codec::encoding::check_error`]; a reply without the tag is not a rejection.
 fn check_error(tlv: &Tlv, request: &str) -> Result<(), FileTransferError> {
     encoding::check_error(tlv, request).map_err(|error| match error {
         EncodingError::Watch { code, request } => FileTransferError::WatchError {

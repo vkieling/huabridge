@@ -1,7 +1,6 @@
 //! Fixture tests for `fixtures/crypto/pin.json`.
 //!
-//! Vectors exported from `AuthenticationExchangeTests.swift` and `HuaweiTransactionCrypto.swift`
-//! through `FixtureExport/CryptoFixtures.swift`. The payload is the `01/2c` reply: tag `0x01`
+//! Vectors from the shared crypto fixture set. The payload is the `01/2c` reply: tag `0x01`
 //! ciphertext and tag `0x02` IV.
 
 use huabridge_proto::crypto::pin::{PinError, parse_pin_code};

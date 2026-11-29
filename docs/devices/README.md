@@ -1,17 +1,16 @@
 # Device registry
 
-`crates/huabridge-devices/src/registry.rs` is a table of every Huawei and Honor watch and band that
-Gadgetbridge has a coordinator for, so the app can recognise a device by its Bluetooth name and
-know its transport and likely authentication mode. The code keeps this table and
+`crates/huabridge-devices/src/registry.rs` is a table of every Huawei and Honor watch and band
+this build knows about, so the app can recognise a device by its Bluetooth name and know its
+transport and likely authentication mode. The code keeps this table and
 `crates/huabridge-devices/tests/registry.rs` keeps it honest (one test fails if this page and the
 table disagree).
 
-Sources: the coordinator files under
-`app/src/main/java/nodomain/freeyourgadget/gadgetbridge/devices/huawei/` in a Gadgetbridge
-checkout (paths in the table are relative to that root) and, for the Watch Fit 4 only,
+Sources: the documented behaviour of each model and, for the Watch Fit 4 only,
 [`docs/fit4-connection-flow.md`](../fit4-connection-flow.md) plus
-[`docs/data/fit4-observed.md`](../data/fit4-observed.md). Where Gadgetbridge and the Fit 4 traces
-disagree, the traces win for the Fit 4; Gadgetbridge is the spec for every other model.
+[`docs/data/fit4-observed.md`](../data/fit4-observed.md). Where the documented behaviour and the
+Fit 4 traces disagree, the traces win for the Fit 4; the documentation is the spec for every other
+model.
 
 ## Support tiers and the HarmonyOS Watch Fit family
 
@@ -20,25 +19,21 @@ Every row has one of three [`Support`](../../crates/huabridge-devices/src/profil
 | Tier | Meaning | Watch writes |
 |---|---|---|
 | `verified` | Real hardware confirmed the profile end to end (`verification.md` §8). | allowed |
-| `experimental` | Gadgetbridge ships the model as experimental, and its coordinator differs from a verified model's only in presentation. The row borrows that model's behaviour and has no trace of its own. | allowed only after a one-time-per-operation warning confirmation |
+| `experimental` | The model ships as experimental and its behaviour differs from a verified model's only in presentation. The row borrows that model's behaviour and has no trace of its own. | allowed only after a one-time-per-operation warning confirmation |
 | `unverified` | No source states the model's protocol behaviour. | blocked |
 
 `ModelFamily::HarmonyFit` groups the HarmonyOS Watch Fit line: **Fit 3, Fit 4, Fit 4 Pro, Fit 5
-and Fit 5 Pro**. Gadgetbridge's four coordinators
-(`HuaweiWatchFit3Coordinator`, `HuaweiWatchFit4ProCoordinator` — which serves both the Fit 4 and
-the Fit 4 Pro — `HuaweiWatchFit5Coordinator` and `HuaweiWatchFit5ProCoordinator`) all extend
-`HuaweiBRCoordinator` and override only presentation hooks: `isExperimental()` returns `true`,
-each supplies its name pattern and name resource, `supportsUnicodeEmojis()` returns `true` and
-`getDeviceKind()` returns `WATCH`. None overrides `isTransactionCrypted()` (base default `true`),
-the authentication path or a capability. Gadgetbridge also has no model-specific branches for
-these watches elsewhere: the transport comes from the superclass, the auth path from LinkParams
-and the features from the capability exchange.
+and Fit 5 Pro**. The five models differ only in presentation: the experimental marker, the name
+pattern and name resource, emoji support and the device kind. None changes the transaction
+envelope (it stays on), the authentication path or a capability. There are no model-specific
+branches for these watches elsewhere: the transport comes from the family, the auth path from
+LinkParams and the features from the capability exchange.
 
 The four experimental rows therefore record:
 
 - `quirks: Quirks::WATCH_FIT_4` with `quirks_source:
   QuirksSource::InheritedFrom("watch-fit-4")` — the behaviour is borrowed, not observed;
-- `transactions_encrypted: true` (the base coordinator default);
+- `transactions_encrypted: true` (the family default);
 - `auth_hint: Unknown` (the path is negotiated per connection);
 - `upload_rate_hint: None` and `connection_time_limit: None` — the Fit 4's measured 71 KiB/s and
   its resolved connection budget are never copied;
@@ -51,48 +46,37 @@ The four experimental rows therefore record:
   still comes from `27/01`; a published-spec mismatch is a finding for `verification.md`, not a
   reason to override the watch's answer.
 
-The four Gadgetbridge commits that added these coordinators are
-`f2c360ae8a` ("Add Huawei Watch Fit 3 gadget"), `dcb6f6fa59` ("Fit 4 / 4 Pro: Experimental
-support") and `a6a1188a11` ("Fit 5 / 5 Pro: Initial support"); `b595a1ad96` only enables emoji
-(notification presentation) for the Fit 3 and `2a1dc9fca3` fixes a generic HuaweiBR SpO2 chart.
-None documents a protocol deviation, so inheriting the Fit 4 profile is the evidence-based
-default and the tier stays `experimental` until a real-watch run in `verification.md`.
+No source documents a protocol deviation for these models, so inheriting the Fit 4 profile is
+the evidence-based default and the tier stays `experimental` until a real-watch run in
+`verification.md`.
 
 ## How a name is matched
 
-Gadgetbridge builds its matcher from `HuaweiConstants`:
-
-```java
-Pattern.compile(HuaweiConstants.HU_WATCHFIT4_NAME + "|" + … + ".*", Pattern.CASE_INSENSITIVE)
-```
-
-and `AbstractDeviceCoordinator.supports` requires the pattern to match the **whole** Bluetooth
-name. The registry stores only the prefix, trailing dash included (`huawei watch fit 4-`), and
-matches it as a case-insensitive substring. That accepts the same names Gadgetbridge accepts and
-nothing more: a watch advertising `HUAWEI WATCH FIT 3` without a serial suffix is **not**
-recognised, exactly as in Gadgetbridge.
+A model advertises its Bluetooth name as its prefix plus a serial, so the matcher is
+case-insensitive and the prefix must appear in the whole name. The registry stores only the
+prefix, trailing dash included (`huawei watch fit 4-`), and matches it as a case-insensitive
+substring: a watch advertising `HUAWEI WATCH FIT 3` without a serial suffix is **not** recognised.
 
 Some prefixes contain others (`huawei watch fit-` vs `huawei watch fit 2-`, `honor watch 5-` vs
 `honor watch 5 pro-`). `Registry::lookup` returns the entry with the **longest** matching pattern,
-which selects the same model Gadgetbridge's full-name match does.
+which selects the more specific model.
 
 `HUAWEI FreeBuds …`, `HUAWEI FreeClip …` and `HUAWEI FreeArc` are headphones and are deliberately
 absent, so they stay unknown.
 
 ## Transport and the SDP service
 
-The coordinator's superclass, not the individual model, decides both:
+The model family, not the individual model, decides both:
 
-| Gadgetbridge superclass | Support class | Transport | SDP service UUID |
-|---|---|---|---|
-| `HuaweiBRCoordinator` | `HuaweiBRSupport` | Bluetooth Classic | `82FF3820-8411-400C-B85A-55BDB32CF060` |
-| `HonorBRCoordinator` | `HonorBRSupport` | Bluetooth Classic | `C9770A18-4C3D-453A-8AAF-D7EC7BBD2785` |
-| `HuaweiLECoordinator` | `HuaweiLESupport` | Bluetooth Low Energy | — (no RFCOMM) |
+| Family | Transport | SDP service UUID |
+|---|---|---|
+| Huawei Classic | Bluetooth Classic | `82FF3820-8411-400C-B85A-55BDB32CF060` |
+| Honor Classic | Bluetooth Classic | `C9770A18-4C3D-453A-8AAF-D7EC7BBD2785` |
+| Huawei LE | Bluetooth Low Energy | — (no RFCOMM) |
 
-`HonorMagicWatch2Coordinator`, `HonorWatchGS3Coordinator` and `HonorWatchGSProCoordinator` extend
-`HuaweiBRCoordinator`, so they use the **Huawei** UUID despite the Honor name; only `HonorWatch4`,
-`HonorWatch5`, `HonorWatch5Pro` and `HonorWatch6` extend `HonorBRCoordinator`. `HonorMagicWatch`
-(first generation) is an LE model in Gadgetbridge, not a Classic one.
+The MagicWatch 2, Watch GS 3 and Watch GS Pro use the **Huawei** UUID despite the Honor name; only
+the Honor Watch 4, Watch 5, Watch 5 Pro and Watch 6 use the Honor UUID. The first-generation Honor
+MagicWatch is an LE model, not a Classic one.
 
 The RFCOMM channel is not part of the registry: it comes from the SDP record at connect time (16
 on the development Watch Fit 4, see the connection-flow document).
@@ -102,22 +86,20 @@ on the development Watch Fit 4, see the connection-flow document).
 `auth_hint` is set only where a source states the mode:
 
 - **Watch Fit 4** — `HiChainClassic`. `01/33` SecurityNegotiation returns auth type `0x02` once
-  bound and `0x01` before, and both select HiChain 3 via Gadgetbridge's `isHiChain3` rule.
-- **Honor Watch 5, Watch 5 Pro, Watch 6** — these three coordinators override
-  `supportsHiChainPake()`, so Gadgetbridge always runs the Honor PAKE/STS stack for them. The
-  contract `AuthHint` has no PAKE variant, so the table reports `Unknown` rather than wrongly
-  claiming classic HiChain. Adding a variant would be a deliberate change to the shared contract.
+  bound and `0x01` before, and both select HiChain 3 through the XOR rule.
+- **Honor Watch 5, Watch 5 Pro, Watch 6** — these three models always run the Honor PAKE/STS
+  stack. The contract `AuthHint` has no PAKE variant, so the table reports `Unknown` rather than
+  wrongly claiming classic HiChain. Adding a variant would be a deliberate change to the shared
+  contract.
 - **Every other model** — `Unknown`, which is accurate: the mode is negotiated per connection
   from LinkParams' device support type (4 → HiChain 3, 2/8 → HiChain Lite, 0/1/3 → HiChain).
 
 ## Transaction encryption and the other profile fields
 
-`transactions_encrypted` comes from each coordinator's `isTransactionCrypted()`: the base
-`HuaweiCoordinator` returns `true`, and eight registry rows override it to `false`
+`transactions_encrypted` defaults to `true`; eight registry rows set it to `false`
 (`HonorMagicWatch2`, `HonorWatch4`, `HonorWatch5`, `HonorWatch5Pro`, `HonorWatch6`,
-`HonorWatchGS3`, `HonorWatchGSPro`, `HuaweiTalkBandB6`). Two more overrides
-(`HuaweiTalkBandB7`, `HuaweiBandA2`) have no registry row yet, and `HuaweiFreebudsCoordinator` is a
-headphone and deliberately absent. A plaintext model still authenticates and keeps the session
+`HonorWatchGS3`, `HonorWatchGSPro`, `HuaweiTalkBandB6`). Two more models (talk band B7, band A2)
+have no registry row yet, and headphones are deliberately absent. A plaintext model still authenticates and keeps the session
 key; only the post-auth envelope is skipped (`docs/architecture.md`, "Behaviour carried by the
 profile").
 
@@ -129,7 +111,7 @@ The Honor MagicWatch 2 is the second row the simulator can play (`docs/sim.md`, 
 the offline test for a plaintext coordinator: Classic transport, support type 1 on a classic
 HiChain path, `transactions_encrypted: false`, `Quirks::NONE` and `Support::Unverified`. Its capability
 map drops music and watchface management, so those areas are skipped from the watch's own answer.
-The auth choice is an inference from Gadgetbridge's LinkParams dispatch, not a captured MagicWatch 2
+The auth choice is an inference from the LinkParams dispatch, not a captured MagicWatch 2
 trace; the row stays `untested` until a live `diagnose --report` confirms the support type and path.
 
 ## Quirks and verification
@@ -137,18 +119,17 @@ trace; the row stays `untested` until a live `diagnose --report` confirms the su
 Only the **Watch Fit 4** is `verified` and carries observed quirks (all twelve documented in the
 two Fit 4 documents and `docs/data/music-upload.md`). The four experimental Fit rows carry the same
 `Quirks::WATCH_FIT_4` set but mark `quirks_source` as `inherited from watch-fit-4`. Every other row
-is `unverified` with `Quirks::NONE`; a quirk stays off until a trace of that model shows it.
-Gadgetbridge has per-model capability overrides in `HuaweiCoordinator`, but capability gating in
-this workspace comes from the watch itself (`01/02`, `01/03`, `01/37`), so the registry does not
-repeat them.
+is `unverified` with `Quirks::NONE`; a quirk stays off until a trace of that model shows it. Some
+models have per-model capability overrides, but capability gating in this workspace comes from the
+watch itself (`01/02`, `01/03`, `01/37`), so the registry does not repeat them.
 
 Watch writes (music upload/delete and watchface activation/deletion) follow the tier in the
 backend and in the CLI:
 
 - `verified` writes normally;
 - `experimental` needs a one-time-per-operation acknowledgement. The desktop shows the warning
-  "Experimental support: <model> hasn't been tested with this app; it uses Watch Fit 4 behaviour.
-  Continue?" in the confirmation dialog; the CLI requires `--experimental-ok` and otherwise prints
+  "Experimental support: <model> hasn't been tested with this app; it uses a verified model's
+  protocol behaviour. Continue?" in the confirmation dialog; the CLI requires `--experimental-ok` and otherwise prints
   the same sentence with the re-run instruction. The backend enforces the flag, so a UI that
   skips the dialog still cannot write;
 - `unverified` is refused: "This model isn't verified yet; changes to the watch are disabled."
@@ -182,7 +163,7 @@ Status is `verified` only for hardware with real traces, `experimental` for the 
 Watch Fit rows and `untested` for everything else. The Fit 4 keeps the contract profile id
 `watch-fit-4` (from `DeviceProfile::watch_fit_4()`); every other id is the kebab-case model name.
 
-| Model | id | Transport | SDP | Gadgetbridge source | Status |
+| Model | id | Transport | SDP | Source file | Status |
 |---|---|---|---|---|---|
 | HUAWEI WATCH FIT 4 | `watch-fit-4` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | verified |
 | Huawei Watch Fit 4 Pro | `huawei-watch-fit-4-pro` | Classic | Huawei | `devices/huawei/huaweiwatchfit4pro/HuaweiWatchFit4ProCoordinator.java` | experimental |

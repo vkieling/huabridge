@@ -1,10 +1,5 @@
 //! HiChain Lite peer.
 //!
-//! Port of `MockHuaweiHiChainLitePeer` (`macos/Tests/HuaweiFitCLITests/AuthenticationCoordinatorTests.swift`)
-//! and the HiChain Lite branch of `HuaweiAuthenticationCoordinator` /
-//! `HuaweiLegacyAuthentication.hiChainLiteDigest` (`macos/Sources/HuaweiWatchCore/`); spec:
-//! `HuaweiCrypto.computeDigestHiChainLite` (`devices/huawei/HuaweiCrypto.java`).
-//!
 //! The exchange is the legacy challenge/response (`01/13`) with the PIN-hashed digest secret, a
 //! PIN fetch (`01/2c`) first, and the bond handshake (`01/0f`, `01/0e`). The client's 16-byte
 //! credential, encrypted with the digest's first key, is the session's transaction key.
@@ -123,9 +118,6 @@ impl HiChainLitePeer {
 
     /// Answers `01/13` with the HiChain Lite response proof.
     ///
-    /// Port of `MockHuaweiHiChainLitePeer.validateAuthRequest` and `expectedAuthResponse`
-    /// (`AuthenticationCoordinatorTests.swift`): tags `01`–`03` in that order, an 18-byte nonce
-    /// field `[0x00, authVersion, clientNonce]` and the HMAC algorithm byte.
     fn handle_auth(&mut self, request: &Message) -> Result<Vec<Message>, SimError> {
         if self.state == PeerState::Rejected {
             return Err(SimError::CommandOutOfOrder);
@@ -195,8 +187,6 @@ impl HiChainLitePeer {
 
     /// Answers `01/0e`: decrypt the client credential with the digest first key.
     ///
-    /// Port of the `case 0x0e` branch of `MockHuaweiHiChainLitePeer.receive`
-    /// (`AuthenticationCoordinatorTests.swift`), which decrypts with `expectedFirstKey`.
     fn handle_bond(&mut self, request: &Message) -> Result<Vec<Message>, SimError> {
         if !self.bond_parameters_received || self.state == PeerState::Rejected {
             return Err(SimError::CommandOutOfOrder);

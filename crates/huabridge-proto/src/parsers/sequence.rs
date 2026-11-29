@@ -1,12 +1,5 @@
 //! TruSleep `sequence_data` dictionary container parser.
 //!
-//! Port of the `sequence_data` parts of `HuaweiFileParsers`
-//! (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-//! `devices/huawei/HuaweiSequenceDataFileParser.java`,
-//! `devices/huawei/HuaweiSequenceDataParserBase.java` and
-//! `devices/huawei/HuaweiTrueSleepSequenceDataParser.java`, with the layout in
-//! `docs/data/sleep.md`.
-//!
 //! The container is big-endian; the sleep stage records inside `details` are little-endian.
 
 use std::collections::BTreeMap;
@@ -32,9 +25,6 @@ const MISSING_FLOAT: [u8; 4] = [0xbf, 0x80, 0x00, 0x00];
 
 /// Errors raised while parsing a `sequence_data` file.
 ///
-/// Port of the throws from `HuaweiFileParsers.parseSequence`/`sleepSummary`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); the `malformed` wording is
-/// `HuaweiDataError.malformed`'s (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SequenceError {
     /// The container is shorter than its header or otherwise violates the layout.
@@ -47,9 +37,6 @@ pub enum SequenceError {
 
 /// The `sequence_data` file header.
 ///
-/// Port of `HuaweiFileParsers.SequenceHeader`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiSequenceDataFileParser.java` (`parseSequenceFileData`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SequenceHeader {
     /// Declared payload size.
@@ -66,9 +53,6 @@ pub struct SequenceHeader {
 
 /// One summary/details record of a `sequence_data` file.
 ///
-/// Port of `HuaweiFileParsers.SequenceRecord`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiSequenceDataFileParser.java` (`parseSequenceData`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SequenceRecord {
     /// Start of the recorded window, epoch seconds.
@@ -87,8 +71,6 @@ pub struct SequenceRecord {
 
 /// A parsed `sequence_data` file.
 ///
-/// Port of the tuple `HuaweiFileParsers.parseSequence` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SequenceFile {
     /// The file header.
@@ -99,9 +81,6 @@ pub struct SequenceFile {
 
 /// One `03`/`04`/`05` triple from a summary's nested containers.
 ///
-/// Port of the tuples `HuaweiFileParsers.parseSequenceSummary` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiSequenceDataParserBase.parseTLVData`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummaryEntry {
     /// `03`: dictionary id.
@@ -114,9 +93,6 @@ pub struct SummaryEntry {
 
 /// One named (or unmapped) summary value.
 ///
-/// Port of the `Any` values `HuaweiFileParsers.sleepSummary` builds for JSON
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`). Integral floats serialize as
-/// integers so the JSON matches Foundation's `JSONSerialization`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SequenceValue {
     /// Types 1, 2, 3 and 4.
@@ -131,9 +107,6 @@ pub enum SequenceValue {
 
 /// The named values of a sleep summary, plus any unmapped dictionary ids.
 ///
-/// Port of the dictionary `HuaweiFileParsers.sleepSummary` returns
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiTrueSleepSequenceDataParser` and the dictionary table in `docs/data/sleep.md`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct SleepSummary(BTreeMap<String, SequenceValue>);
@@ -196,10 +169,6 @@ impl SleepSummary {
 
 /// One merged sleep stage from a `details` block.
 ///
-/// Port of the stage dictionaries `HuaweiFileParsers.sleepStages` builds
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiTrueSleepSequenceDataParser.parseSleepDetails`, with the merge documented in
-/// `docs/data/sleep.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SleepStage {
@@ -215,11 +184,6 @@ pub struct SleepStage {
 }
 
 /// Parses a `sequence_data` container.
-///
-/// Port of `HuaweiFileParsers.parseSequence`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiSequenceDataFileParser.java` (`parseSequenceFileData`,
-/// `parseSequenceData`).
 ///
 /// A record is only emitted when its whole summary and detail blocks are present, so a truncated
 /// trailing block stops the loop and keeps the earlier records, as in Swift.
@@ -282,9 +246,7 @@ pub fn parse_sequence(data: &[u8]) -> Result<SequenceFile, SequenceError> {
 
 /// Parses the `03`/`04`/`05` triples of a summary block.
 ///
-/// Port of `HuaweiFileParsers.parseSequenceSummary`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiSequenceDataParserBase.parseTLVData`. Containers are identified by the high bit of
+/// Containers are identified by the high bit of
 /// their tag; unparseable inner containers and triples without `03`, `04` and `05` are skipped.
 pub fn parse_summary(summary: &[u8]) -> Result<Vec<SummaryEntry>, SequenceError> {
     let outer = Tlv::parse(summary)?;
@@ -316,9 +278,6 @@ pub fn parse_summary(summary: &[u8]) -> Result<Vec<SummaryEntry>, SequenceError>
 
 /// Decodes one summary value.
 ///
-/// Port of `HuaweiFileParsers.sequenceValue`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiSequenceDataParserBase.getValueAsLong` (`readAsInteger` rejects the float `-1`).
 /// Returns `None` for unknown types, malformed lengths and the `0xBF800000` missing marker.
 #[must_use]
 pub fn sequence_value(data_type: i64, value: &[u8]) -> Option<SequenceValue> {
@@ -343,10 +302,7 @@ pub fn sequence_value(data_type: i64, value: &[u8]) -> Option<SequenceValue> {
 
 /// Decodes a sleep summary block into named values.
 ///
-/// Port of `HuaweiFileParsers.sleepSummary`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiTrueSleepSequenceDataParser.fillData`/`correctSummary` and the dictionary table in
-/// `docs/data/sleep.md`. Unknown dictionary ids go to `unmapped`; the five time fields gain an
+/// Unknown dictionary ids go to `unmapped`; the five time fields gain an
 /// `…ISO` companion when positive.
 pub fn sleep_summary(summary: &[u8]) -> Result<SleepSummary, SequenceError> {
     let mut values = BTreeMap::new();
@@ -365,7 +321,7 @@ pub fn sleep_summary(summary: &[u8]) -> Result<SleepSummary, SequenceError> {
         }
     }
 
-    // Gadgetbridge's `correctSummary`: a negative `validData` means the times and scores are
+    // A negative `validData` means the times and scores are
     // placeholders. `sequence_value` rejects the `0xBF800000` float -1 and never yields a negative
     // integer, so this branch is unreachable with the current decoders; it is kept because the
     // Swift reference applies it and a future decoder change must not silently drop it.
@@ -413,11 +369,6 @@ pub fn sleep_summary(summary: &[u8]) -> Result<SleepSummary, SequenceError> {
 
 /// Expands a `details` block into merged sleep stages.
 ///
-/// Port of `HuaweiFileParsers.sleepStages`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiTrueSleepSequenceDataParser.parseSleepDetails`, with the per-minute expansion and the
-/// merge of consecutive equal stages documented in `docs/data/sleep.md`.
-///
 /// Records are eight bytes: `[durationSeconds u32 little-endian][stage u8][3 reserved]`.
 /// Durations of zero, durations not whole minutes, zero stages and spans over a day are skipped.
 #[must_use]
@@ -464,9 +415,6 @@ pub fn sleep_stages(details: &[u8], start: i64) -> Vec<SleepStage> {
 
 /// Looks up a dictionary id in `HuaweiFileParsers.sleepDictionaryNames`.
 ///
-/// Port of the table in `HuaweiFileParsers.sleepDictionaryNames`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `HuaweiTrueSleepSequenceDataParser.fillData`.
 #[must_use]
 pub fn sleep_dictionary_name(dict_id: i64) -> Option<&'static str> {
     Some(match dict_id {
@@ -515,7 +463,6 @@ pub fn sleep_dictionary_name(dict_id: i64) -> Option<&'static str> {
 
 /// Formats epoch seconds as `ISO8601DateFormatter` does with its default options.
 ///
-/// Port of `HuaweiDataEncoding.iso` (`macos/Sources/HuaweiWatchData/HuaweiDataEncoding.swift`).
 #[must_use]
 pub fn iso_timestamp(seconds: i64) -> Option<String> {
     DateTime::<Utc>::from_timestamp(seconds, 0)
@@ -532,8 +479,7 @@ fn integer_value(values: &BTreeMap<String, SequenceValue>, name: &str) -> Option
 
 /// Reads a big-endian unsigned integer of up to eight bytes.
 ///
-/// Port of `HuaweiFileParsers.int` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`),
-/// which reads up to 8 bytes. Values above `i64::MAX` are reported as missing instead of trapping
+/// Values above `i64::MAX` are reported as missing instead of trapping
 /// as Swift's `Int(_:)` would.
 fn int(value: &[u8]) -> Option<i64> {
     if value.is_empty() || value.len() > 8 {

@@ -1,7 +1,6 @@
 # P2P data dictionary — service `0x34`
 
-Implementation: `HuaweiP2PReader.swift`; reference `HuaweiP2PDataDictionarySyncService.java`,
-`HuaweiBaseP2PService.java`, `P2P.java`.
+Implementation: `huabridge_proto::codec::p2p` and `huabridge_session::areas::p2p`.
 
 This is the only source for skin temperature, HRV (RMSSD), emotion and sleep-apnea values.
 All packets travel as service `0x34`, command `0x01`, with the P2P frame in the payload TLV.
@@ -44,7 +43,7 @@ All packets travel as service `0x34`, command `0x01`, with the P2P frame in the 
 | 500031 | emotion | 500031195 status, 500031347 valence, 500031160 origin, 500031842 arousal | bit 206 |
 | 500002 | sleep apnea | 500002847 level | bit 107 |
 
-Gadgetbridge also defines arterial stiffness (400017), altitude (200003), blood pressure (10002)
+The reference client also defines arterial stiffness (400017), altitude (200003), blood pressure (10002)
 and AMS (500006) but leaves them disabled ("not fully discovered"). The CLI reports them as
 not supported rather than guessing.
 

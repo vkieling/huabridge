@@ -347,8 +347,8 @@ fn area_requests(area: Area, dataset: &SimDataset) -> Vec<AreaRequest> {
 
 /// `01/02`, `01/03` and `01/37` exactly as `HuaweiCapabilityProbe.discoverAll` sends them.
 ///
-/// Gadgetbridge's `DeviceConfig.SupportedCommands.Request.serialize` puts every requested service
-/// inside one `0x81`; the export used to open one container per service.
+/// Every requested service goes inside one `0x81`; the export used to open one container per
+/// service.
 fn capabilities_requests(dataset: &SimDataset) -> Vec<AreaRequest> {
     let mut command_fields = Vec::new();
     let services =
@@ -571,9 +571,9 @@ fn watchface_requests() -> Vec<AreaRequest> {
     ]
 }
 
-/// P2P ping and one dictionary request, in the shape `HuaweiP2PReader` sends.
+/// P2P ping and one dictionary request, in the documented shape.
 ///
-/// `P2P.java` (and `docs/data/p2p.md`) put the sequence in a two-byte short; the exported ping
+/// `docs/data/p2p.md` puts the sequence in a two-byte short; the exported ping
 /// used to send four bytes. The watch's ack echoes the request sequence, so the reply is two bytes
 /// wide too. The dataset has no `cmd 2` data pages, so the dictionary request is answered with an
 /// empty ack (Fit 4 quirk 6) and no data case is exported.
@@ -1151,8 +1151,8 @@ fn device_truth(dataset: &SimDataset) -> Value {
         "componentLevels": device.component_levels,
         "componentStatus": device.component_status,
         // `01/31` (docs/data/files.md): bit 1 truSleep, bit 2 RRI, bit 3 GPS; tag 03 is the
-        // firmware version. `01/3D` and `01/35` are the raw TLVs the CLI reports because
-        // Gadgetbridge does not decode them.
+        // firmware version. `01/3D` and `01/35` are the raw TLVs the CLI reports because they are
+        // not decoded.
         "fileSyncFlags": 0x0e,
         "smartWatchVersion": device.firmware_version,
         "wearStatus": [

@@ -1,19 +1,5 @@
 //! Credential slots, the storage trait and the account-scoped credential lifecycle.
 //!
-//! Port of `HuaweiCredentialSlot`, `HuaweiCredentialStore`, `HuaweiClientIdentity` and
-//! `HuaweiCredentialLifecycle` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`), plus the
-//! `clientIdentity`/`saveClientIdentity` extension on the store. The record format is the one
-//! `FileHuaweiCredentialStore` writes (`fixtures/credentials/file-store.json`) and the auth
-//! fixtures record (`fixtures/auth/*.json`, `credentialEvents`):
-//!
-//! ```json
-//! {"version":1,"accountFingerprint":"<sha256 hex>","credential":"<base64>",
-//!  "authenticationMode":{"path":"hiChain","supportType":4,"authenticationMode":4}}
-//! ```
-//!
-//! The record codec, the fingerprint and every pending/persistent rule live here rather than in
-//! `huabridge-store`, so the session can run without a database (a deliberate layering choice; the
-//! store implements only the byte-level [`CredentialStore`]).
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -37,7 +23,6 @@ pub const CREDENTIAL_RECORD_VERSION: u32 = 1;
 
 /// One credential record slot.
 ///
-/// Port of `HuaweiCredentialSlot` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`).
 /// The string values are part of the on-disk format
 /// (`~/.config/huabridge/credentials.json`, documented in `docs/fit4-connection-flow.md`), so
 /// they must not change.
@@ -82,7 +67,6 @@ impl CredentialSlot {
 
 /// Storage for credential records, keyed by slot and an optional device address.
 ///
-/// Port of `HuaweiCredentialStore` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`).
 /// `device_address` is `None` for global records and `Some("AA:BB:CC:DD:EE:FF")` for per-watch
 /// records. Credential values are opaque bytes; callers never log them.
 pub trait CredentialStore: Send + Sync {
@@ -124,7 +108,6 @@ pub trait CredentialStore: Send + Sync {
 
 /// Errors from a credential store.
 ///
-/// Port of `HuaweiCredentialStoreError` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`).
 /// The lifecycle mistakes live in [`CredentialLifecycleError`], as in Swift.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum CredentialError {
@@ -144,8 +127,7 @@ pub enum CredentialError {
 
 /// A credential lifecycle rule was violated.
 ///
-/// Port of `HuaweiCredentialLifecycleError`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`). The descriptions match the Swift
+/// The descriptions match the Swift
 /// `errorDescription` strings.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum CredentialLifecycleError {
@@ -199,8 +181,7 @@ pub enum CredentialLifecycleError {
 
 /// The proof that lets a pending credential become the verified one.
 ///
-/// Port of `HuaweiCredentialPromotionEvidence`
-/// (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`). Only the classic HiChain op-2
+/// Only the classic HiChain op-2
 /// exchange produces it, and only after both peer proofs verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromotionEvidence {
@@ -210,12 +191,11 @@ pub enum PromotionEvidence {
 
 /// The synthetic identity this host presents to the watch.
 ///
-/// Port of `HuaweiClientIdentity` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`).
 /// Encoded with the Swift property names, so a file written by either implementation decodes in
 /// the other.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientIdentity {
-    /// `FF:FF:FF:xx:xx:xx`, the address Gadgetbridge pretends to be bonded to.
+    /// `FF:FF:FF:xx:xx:xx`, the synthetic address the watch treats as bonded.
     #[serde(rename = "syntheticAddress")]
     pub synthetic_address: String,
     /// The six ASCII hex digits that follow the prefix.
@@ -239,8 +219,6 @@ impl std::fmt::Debug for ClientIdentity {
 impl ClientIdentity {
     /// Draws a fresh identity from `random`.
     ///
-    /// Port of `HuaweiClientIdentity.generate()`; the 3-byte address suffix and the 16-byte
-    /// Android ID are drawn in that order, as Swift does.
     ///
     /// # Errors
     ///
@@ -254,7 +232,6 @@ impl ClientIdentity {
 
     /// Builds an identity from its random parts.
     ///
-    /// Port of `HuaweiClientIdentity.make(addressSuffix:androidIDBytes:)`.
     ///
     /// # Errors
     ///
@@ -278,7 +255,6 @@ impl ClientIdentity {
 
     /// The `01/33` device UUID: the Android ID's ASCII bytes.
     ///
-    /// Port of `HuaweiClientIdentity.securityNegotiationUUID`.
     #[must_use]
     pub fn security_negotiation_uuid(&self) -> Vec<u8> {
         self.android_id.clone().into_bytes()
@@ -292,7 +268,6 @@ impl ClientIdentity {
 
     /// The `01/0e` bond address: the synthetic Bluetooth address as ASCII.
     ///
-    /// Port of `HuaweiClientIdentity.bondAddress`.
     #[must_use]
     pub fn bond_address(&self) -> Vec<u8> {
         self.synthetic_address.clone().into_bytes()
@@ -300,7 +275,6 @@ impl ClientIdentity {
 
     /// The `01/0e` bond serial as ASCII.
     ///
-    /// Port of `HuaweiClientIdentity.bondSerial`.
     #[must_use]
     pub fn bond_serial(&self) -> Vec<u8> {
         self.serial.clone().into_bytes()
@@ -308,7 +282,6 @@ impl ClientIdentity {
 
     /// Checks the shape and the serial/address agreement.
     ///
-    /// Port of `HuaweiClientIdentity.validate()`.
     ///
     /// # Errors
     ///
@@ -334,7 +307,6 @@ impl ClientIdentity {
 
 /// Account-scoped credential lifecycle over the injected store.
 ///
-/// Port of `HuaweiCredentialLifecycle` (`macos/Sources/HuaweiWatchCore/HuaweiCredentials.swift`).
 /// Verified credentials are never overwritten at bind start; a pending record survives an
 /// interruption until it is explicitly promoted.
 pub struct CredentialLifecycle<'a> {
@@ -350,7 +322,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// The verified auth token, or `None` when this watch has none.
     ///
-    /// Port of `verifiedCredential(accountID:deviceAddress:)`.
     ///
     /// # Errors
     ///
@@ -374,7 +345,7 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// Registers a fresh credential as pending.
     ///
-    /// Port of `beginRegistration(credential:accountID:deviceAddress:authenticationMode:)`. Called
+    /// Called
     /// the moment HiChain op 1 yields the auth token, before the next message is sent.
     ///
     /// # Errors
@@ -428,7 +399,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// Replaces the credential inside an existing pending record.
     ///
-    /// Port of `replacePending(credential:accountID:deviceAddress:)`.
     ///
     /// # Errors
     ///
@@ -467,7 +437,7 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// Promotes the pending credential to the verified one and deletes the pending record.
     ///
-    /// Port of `promotePending(accountID:deviceAddress:evidence:)`. Only called after
+    /// Only called after
     /// [`PromotionEvidence::ClassicHiChainBindProofsVerified`].
     ///
     /// # Errors
@@ -539,7 +509,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// The pending auth token, or `None`.
     ///
-    /// Port of `pendingCredential(accountID:deviceAddress:)`.
     ///
     /// # Errors
     ///
@@ -562,7 +531,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// The mode the pending credential was registered with.
     ///
-    /// Port of `pendingAuthenticationMode(accountID:deviceAddress:)`.
     ///
     /// # Errors
     ///
@@ -585,7 +553,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// The mode the verified credential was registered with.
     ///
-    /// Port of `verifiedAuthenticationMode(accountID:deviceAddress:)`.
     ///
     /// # Errors
     ///
@@ -608,7 +575,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// The stored client identity, if any.
     ///
-    /// Port of the `clientIdentity(deviceAddress:)` store extension.
     ///
     /// # Errors
     ///
@@ -632,7 +598,6 @@ impl<'a> CredentialLifecycle<'a> {
 
     /// Saves a validated client identity.
     ///
-    /// Port of the `saveClientIdentity(_:deviceAddress:)` store extension.
     ///
     /// # Errors
     ///
@@ -651,8 +616,6 @@ impl<'a> CredentialLifecycle<'a> {
     }
 
     /// The stored client identity, or a freshly generated and saved one.
-    ///
-    /// Port of the branch in `WatchConnection.open` (`macos/Sources/HuaweiFitCLI/WatchConnection.swift`).
     ///
     /// # Errors
     ///
@@ -687,7 +650,7 @@ impl<'a> CredentialLifecycle<'a> {
 
 /// The stored credential record.
 ///
-/// Port of the private `HuaweiCredentialRecord` (`HuaweiCredentials.swift`). Swift encodes
+/// Swift encodes
 /// `credential: Data` as standard base64 and omits a `nil` authentication mode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CredentialRecord {
@@ -712,7 +675,6 @@ impl CredentialRecord {
 
 /// Decodes one credential record and applies the shape checks.
 ///
-/// Port of the private `decode` method of `HuaweiCredentialLifecycle`.
 fn decode_record(encoded: &[u8]) -> Result<CredentialRecord, CredentialLifecycleError> {
     let record: CredentialRecord =
         serde_json::from_slice(encoded).map_err(|_| CredentialLifecycleError::InvalidRecord)?;
@@ -988,8 +950,8 @@ mod tests {
     }
 
     #[test]
-    fn client_identity_matches_the_gadgetbridge_wire_values() {
-        // AuthenticationAndAccountTests.testClientIdentityMatchesGadgetbridgeWireRepresentations.
+    fn client_identity_matches_the_documented_wire_values() {
+        // The documented synthetic-address representation.
         let identity = ClientIdentity::make(&[0x12, 0xab, 0xff], &(0..16_u8).collect::<Vec<_>>())
             .expect("valid identity");
         assert_eq!(identity.synthetic_address, "FF:FF:FF:12:AB:FF");

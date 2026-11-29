@@ -1,7 +1,6 @@
 //! GPX and CSV export.
 //!
-//! The Swift CLI wrote JSON samples (`macos/Sources/HuaweiFitCLI/SampleStore.swift`,
-//! `docs/data/samples.md`); this module adds the two interchange formats the desktop app offers.
+//! The Swift CLI wrote JSON samples; this module adds the two interchange formats the desktop app offers.
 //! GPX 1.1 follows the schema at `http://www.topografix.com/GPX/1/1`; CSV is one file per metric
 //! so a spreadsheet can chart it without parsing JSON.
 

@@ -88,11 +88,19 @@ function pairingLabel(status: PairingStatus | undefined): string {
   }
 }
 
-/** The model id shown in a quirk-inheritance note, or null when the quirks are its own. */
+/** A registry id rendered as words, e.g. `watch-fit-4-pro` becomes "Watch Fit 4 Pro". */
+function modelLabelFromId(id: string): string {
+  return id
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+/** The model shown in a quirk-inheritance note, or null when the quirks are its own. */
 function inheritedQuirksFrom(model: DeviceModel | null | undefined): string | null {
   const from = model?.quirksInheritedFrom;
-  if (!from) return null;
-  return from === "watch-fit-4" ? "Watch Fit 4" : from;
+  return from ? modelLabelFromId(from) : null;
 }
 
 /** The Device capability note, driven by the model's transaction-envelope behaviour. */
@@ -147,8 +155,8 @@ export default function Device() {
 
   const model = connection.data?.model;
   const quirkSource = inheritedQuirksFrom(model);
-  // The capability note comes from the model's own quirk, not from the Fit 4 default. An
-  // experimental row inherits the quirk from the Watch Fit 4, so the note says so.
+  // The capability note comes from the profile's quirk. An experimental row inherits the quirk
+  // from a verified model, so the note names it.
   const rows = (capabilities.data?.rows ?? []).map((row) =>
     row.id === "device" ? { ...row, note: deviceReadNote(model) } : row,
   );

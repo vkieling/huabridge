@@ -715,11 +715,9 @@ fn upload_capabilities(
     }
 }
 
-/// The local pre-upload check Gadgetbridge performs before it opens a transfer.
+/// The local pre-upload check performed before a transfer opens.
 ///
-/// Port of `HuaweiInstallHandler.checkMediaCompatibility` and the `valid` test in
-/// `validateInstallation`: the file extension must be in the `25/04` format list, the file must fit
-/// the reported free space and the watch must have a free track slot. The free-space check is this
+/// The free-space check is this
 /// port's own addition: `25/04` tag `02` is megabytes (`music_huawei_device_info`,
 /// "Watch storage: %2$d MB"), so the comparison scales it to bytes.
 #[must_use]
@@ -754,7 +752,7 @@ fn upload_size_problem(len: usize) -> Option<String> {
 ///
 /// The webview has no native file-dialog plugin in this app, so the screen passes the selected
 /// file's bytes rather than a path. `title` and `artist` fall back to the file stem and
-/// "Unknown artist", which is what Gadgetbridge does when a file has no tags.
+/// "Unknown artist", which is the fallback when a file has no tags.
 ///
 /// A real watch needs `confirmed` from the screen's "This writes to your watch" dialog. Demo mode
 /// targets the in-process simulator and needs no confirmation. This command is never run against a

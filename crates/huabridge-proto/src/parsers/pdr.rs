@@ -1,16 +1,12 @@
 //! Workout `<n>_pdr.bin` track parser.
 //!
-//! Port of `HuaweiFileParsers.parsePDR` (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`);
-//! spec: `devices/huawei/HuaweiPdrParser.java` (`parseHuaweiPdr`) and `docs/data/files.md`.
 
 use serde::{Deserialize, Serialize};
 
 /// One PDR point.
 ///
-/// Port of the dictionary built by `HuaweiFileParsers.parsePDR`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`). Gadgetbridge also derives `x`, `y`
-/// and `speed` from the yaw and distance; the Swift reader deliberately keeps the raw values
-/// (`docs/data/files.md`), and this port matches Swift.
+/// `x`, `y` and `speed` could be derived from the yaw and distance, but the raw values are kept
+/// (`docs/data/files.md`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PdrPoint {
@@ -38,10 +34,6 @@ pub struct PdrTrack {
 
 /// Parses a `<workout>_pdr.bin` file.
 ///
-/// Port of `HuaweiFileParsers.parsePDR`
-/// (`macos/Sources/HuaweiWatchData/HuaweiFileParsers.swift`); spec:
-/// `devices/huawei/HuaweiPdrParser.java` (`parseHuaweiPdr`).
-///
 /// Layout: `[0x20 bytes][timestamp i32][unknown u8][unknown u8]`, then six-byte records
 /// `[dt i16][yaw u16, 0.01°][distance u8, 0.1 m][quality u8]`, all little-endian. A trailing
 /// partial record is ignored.
@@ -56,7 +48,7 @@ pub fn parse(data: &[u8]) -> PdrTrack {
     let mut timestamp = i64::from(read_i32(data, 0x20));
     let mut offset = 0x26;
     let mut points = Vec::new();
-    // Swift uses `>= 6`; Gadgetbridge's `while (remaining > 6)` drops a final exact record.
+    // A final exact record is kept (`>= 6`, not `> 6`).
     // The fixture follows Swift.
     while data.len().saturating_sub(offset) >= 6 {
         let delta = i64::from(read_i16(data, offset));

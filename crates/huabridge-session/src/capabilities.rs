@@ -1,9 +1,6 @@
 //! Capability discovery: the pairing subset and the full `fetch` probe.
 //!
-//! Port of `HuaweiCapabilityProbe.discoverAll` and
-//! `HuaweiSameAccountPairingFlow.discoverCapabilities` (`HuaweiDataChannel.swift`,
-//! `HuaweiPairingCoordinator.swift`), over the lane-A codecs in
-//! `huabridge_proto::codec::capabilities`. Discovery results are paired with the device profile's
+//! Discovery results are paired with the device profile's
 //! documented quirks, so callers get one value that says what the watch supports and which
 //! deviations apply.
 
@@ -50,8 +47,6 @@ impl SessionCapabilities {
 
 /// Capability discovery failed.
 ///
-/// Port of `HuaweiCapabilityError` as seen through the session: the codec errors keep their
-/// descriptions, and the transport failures arrive as [`ChannelError`].
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum DiscoveryError {
     /// The channel or the transport failed.
@@ -64,7 +59,7 @@ pub enum DiscoveryError {
 
 /// The discovery `pair` performs: services, the commands of `0x01` and `0x1a`, expanded bits.
 ///
-/// Port of `HuaweiSameAccountPairingFlow.discoverCapabilities`. Every reply is required, the
+/// Every reply is required, the
 /// account service must be advertised, and the expanded query runs when the watch advertises it.
 /// `connect` uses [`discover_all`] instead, because the Swift CLI's `pair` path goes through
 /// `WatchConnection.open`; this entry point serves the desktop pairing flow and its tests.
@@ -113,7 +108,7 @@ pub async fn discover_for_pairing(
 
 /// The discovery `fetch` performs: every known service, then the expanded bits when offered.
 ///
-/// Port of `HuaweiCapabilityProbe.discoverAll`. Services the watch does not advertise are skipped,
+/// Services the watch does not advertise are skipped,
 /// unknown answers are tolerated, and a failed expanded query falls back to no bits. The requested
 /// list is `[0x01]` followed by every advertised known service, in table order, exactly like the
 /// Swift expression (`0x01` is not part of the known-service table, so it appears once).

@@ -1,10 +1,5 @@
 //! File-transfer responder.
 //!
-//! Port of `HuaweiFileDownloader` and `HuaweiFileReader`
-//! (`macos/Sources/HuaweiWatchData/`); spec: `HuaweiFileDownloadManager.java`,
-//! `devices/huawei/packets/FileDownloadService2C.java`, `FileDownloadService0A.java` and
-//! `docs/data/files.md`.
-//!
 //! Fit 4 behaviour reproduced here:
 //!
 //! - quirk 2 (`docs/data/fit4-observed.md`): a `2C/04` block request for `sequence_data` must
