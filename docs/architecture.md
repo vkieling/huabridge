@@ -121,14 +121,14 @@ pub fn crc16(bytes: &[u8]) -> u16;
 ```
 
 `huabridge_proto::codec::link` holds the `01/01` exchange: `request()` builds the exact
-Gadgetbridge frame, `parse()` returns a serialisable summary that reports the server-nonce
+The reference client frame, `parse()` returns a serialisable summary that reports the server-nonce
 length but never the nonce, and `parse_typed()` returns the authentication inputs, defaulting
 absent Fit 4 tags `08`/`0c` to `0x00`.
 
 `encode` returns one frame when the body fits `slice_size` (244 by default, 1022 on the Fit 4)
 and otherwise a `0x01`, `0x02`…, `0x03` fragment sequence of at most 256 frames.
 `FrameDecoder` buffers partial reads, validates every CRC and reassembles fragments strictly in
-sequence. Both are ports of `HuaweiProtocol.swift`.
+sequence.
 
 ### Command policy (`huabridge-proto::policy`)
 
@@ -163,7 +163,7 @@ are refused for every intent. `UploadMusic` allows exactly the
 `28/02`–`28/08` music file transfer and the `25/09` metadata exchange
 (`docs/data/music-upload.md`); `MusicManage` allows exactly `25/08` in both directions and
 nothing else (`docs/data/other.md`, "Music operations"), and is offered only when the watch
-advertises `25/04`, like Gadgetbridge's music-management screen. `WatchfaceManage` allows the
+advertises `25/04`, the same gate as the music-management screen. `WatchfaceManage` allows the
 `27/01`, `27/02` and `27/06` reads plus `27/03` in both directions, and only for operation `1`
 (activate) or `2` (delete) through `is_allowed_watchface_operation`
 (`docs/data/watchfaces.md` §1.5); the `28` upload and `27/05` stay out. None of the write intents
@@ -173,7 +173,7 @@ nothing because it never opens RFCOMM. Every outgoing command in the session and
 through `is_allowed` before it reaches the transport.
 
 Every authenticated intent (`Pair`, `Fetch`, `UploadMusic`, `MusicManage`, `WatchfaceManage`)
-carries the `1a/05` account submission and its reply. It is not an experiment and not an account switch: Gadgetbridge sends it
+carries the `1a/05` account submission and its reply. It is not an experiment and not an account switch: the reference client sends it
 on every connection, and its absence was the Fit 4's ~26 s connection cut
 (`docs/data/fit4-observed.md` quirk 8). The CLI's diagnostics-only `--no-submit-account` flag turns
 the step off for one invocation without changing the policy; no environment variable can.
@@ -187,7 +187,7 @@ never changes a setting and is not an experiment.
 combined with `with`: `CONFIGURE` adds `01/07`, `01/05` and `01/08` (`EXPERIMENT_CONFIGURE`) on top
 of any intent (`docs/fit4-connection-flow.md`); `MAIN_DEVICE` adds `01/3f`, `01/3e` and the
 phone-info exchange; `DATASYNC_REPLY` adds the `37/01` answer; `GB_INIT` adds the rest of
-Gadgetbridge's non-settings init queue. The deny-list reason for `01/05` still stands with
+The reference client's non-settings init queue. The deny-list reason for `01/05` still stands with
 `CONFIGURE` off.
 
 ### Trace (`huabridge-proto::trace`)
@@ -262,7 +262,7 @@ pub struct Quirks { /* 11 documented flags */ }
 
 `DeviceProfile::verified()` is the compatibility helper for callers that only need the
 verified/not split; the full tier is `support`. `ModelFamily::HarmonyFit` groups the five
-HarmonyOS Watch Fit models (Fit 3, Fit 4, Fit 4 Pro, Fit 5, Fit 5 Pro). Gadgetbridge's four
+HarmonyOS Watch Fit models (Fit 3, Fit 4, Fit 4 Pro, Fit 5, Fit 5 Pro). The reference client's four
 coordinators for that line differ only in presentation, so the four non-Fit-4 rows are
 `Support::Experimental` and record `QuirksSource::InheritedFrom("watch-fit-4")`; see
 [`devices/README.md`](devices/README.md), "Support tiers and the HarmonyOS Watch Fit family".
@@ -279,23 +279,23 @@ cannot match (see [Selection at the front ends](#selection-at-the-front-ends)).
 
 A quirk is a per-model protocol deviation. `Quirks::WATCH_FIT_4` enables every row below;
 `Quirks::NONE` (every unverified registry row and `Registry::resolve`'s unrecognised device)
-keeps Gadgetbridge's behaviour. The four experimental Watch Fit rows also enable every row, but
+keeps the documented behaviour. The four experimental Watch Fit rows also enable every row, but
 their profile records `InheritedFrom("watch-fit-4")` so a reader can tell an assumption from an
 observation. Only the rows marked **gated** make the consumer read the flag. The
 others are either
-exactly what Gadgetbridge does or a tolerant superset that is harmless for every model, and the
+exactly what the reference client does or a tolerant superset that is harmless for every model, and the
 flag documents the observation that proved it. Keeping a strict-superset behaviour general avoids
 weakening an unverified model for no benefit.
 
-| Flag | Effect | Where it is applied | Gadgetbridge default |
+| Flag | Effect | Where it is applied | the reference client default |
 |---|---|---|---|
 | `missing_link_parameter_security_tags` | Absent `08`/`0c` default to `0x00` | general: `huabridge_proto::codec::link::parse_typed` | Same: `DeviceConfig.LinkParams.Response` defaults both to `0x00` |
 | `hichain_json_nul_terminated` | Trailing NUL bytes are stripped before JSON parsing | general: `huabridge_proto::auth::hichain_classic::json_payload` | Android `org.json` ignores trailing bytes, so the effect matches |
-| `hichain_op2_result_zero_request_id` | A non-JSON result frame is matched by tag-`02` operation code | general: `ParsedResponse::correlates`, `OutboundRequest::matches` | Gadgetbridge never checks request IDs |
-| `unsolicited_pushes_share_read_batch` | A push in the reply's read batch is skipped, not fatal | general: `huabridge_session::channel` request loop | Gadgetbridge routes pushes from a dedicated read thread |
+| `hichain_op2_result_zero_request_id` | A non-JSON result frame is matched by tag-`02` operation code | general: `ParsedResponse::correlates`, `OutboundRequest::matches` | the reference client never checks request IDs |
+| `unsolicited_pushes_share_read_batch` | A push in the reply's read batch is skipped, not fatal | general: `huabridge_session::channel` request loop | the reference client routes pushes from a dedicated read thread |
 | `sequence_data_block_needs_dictionary_id` | `2C/04` repeats tag `04 = 700013` for `sequence_data` | general: `huabridge_proto::codec::file_transfer::block_request` | Same: `FileDownloadService2C.RequestBlock` adds tag `04` for `dictId > 0` and file id `0x16` |
 | `wide_workout_window_returns_error` | `17/07` `0x0001E079` splits the window and retries | general: `huabridge_session::areas::workouts::{count_window, number_list}` | Same: `HuaweiWorkoutSyncManager.syncSmallerTimeslot` halves the window on a count error |
-| `dictionary_sleep_file_can_be_stale` | Both the dictionary and the `07/0D`/legacy sleep sources are kept | general: `huabridge_session::areas::{files,sleep}` | Gadgetbridge reads basic sleep and the TruSleep file independently |
+| `dictionary_sleep_file_can_be_stale` | Both the dictionary and the `07/0D`/legacy sleep sources are kept | general: `huabridge_session::areas::{files,sleep}` | the reference client reads basic sleep and the TruSleep file independently |
 | `basic_sleep_stage_codes_differ` | Only codes `6`/`7` count as sleep; other codes stay raw `typeCode` | general: `huabridge_proto::codec::sleep::is_sleep`, `huabridge-store` normalisation | Same: `HuaweiSampleProvider.normalizeType` maps every other code to `UNKNOWN` |
 | `p2p_ack_is_not_data` | A `cmd 3` code `0xCF` without data is `empty`, not an error | general: `huabridge_proto::codec::p2p::P2pReader` | Same acknowledgement semantics |
 | `pdr_reply_without_file_id` | Reserved: no workaround remains. A `2C/01` reply without tag `03` is `MissingFileId` | none: `huabridge_proto::codec::file_transfer::parse_init_response` still errors | Also requires tag `03`; the observation was not reproduced after 2026-11-22 |
@@ -306,22 +306,20 @@ Plumbing rule: `huabridge-proto` does not depend on `huabridge-devices` (the gra
 `Copy` `Quirks` value, or the boolean it needs, from `SessionCapabilities` to the consumer. The
 gated site above reads `session.capabilities().quirks`; the general sites take no flag.
 
-### Packet encryption (session versus Gadgetbridge)
+### Packet encryption
 
-Gadgetbridge's `HuaweiPacket.isEncrypted` defaults to `true` (`devices/huawei/HuaweiPacket.java:274`)
-and a packet is sealed whenever `ParamsProvider.areTransactionsCrypted()` is set (`:295`). Only the
-packets listed as `isEncrypted = false` bypass it. That is a per-**packet** decision, not a
-per-model one: `01/07` and `01/08` are ordinary encrypted requests, and the `isEncrypted = false`
-at `DeviceConfig.java:472`/`:717` belongs to their `Response` classes, not to their requests.
-`transactions_encrypted` (Gadgetbridge's per-model coordinator `isTransactionCrypted()`) only
-switches the whole layer off for a model such as the MagicWatch 2.
+Encryption is per **packet**, not per model: a packet is sealed whenever the profile's
+`transactions_encrypted` is set, and only packets whose reply class bypasses the envelope stay
+plaintext. `01/07` and `01/08` are ordinary encrypted requests; their replies are the ones that
+bypass it. `transactions_encrypted` only switches the whole layer off for a model such as the
+MagicWatch 2.
 
 The session follows the same split. Pre-auth handshake packets are written on the framing
 `Channel`, which has no envelope; everything after authentication goes through `EncryptedChannel`
 and is sealed iff `transactions_encrypted`. `device::read_request` no longer exists: `01/07` and
 `01/08` use `EncryptedRequest` like every other read.
 
-| Commands sent | Gadgetbridge `isEncrypted` | This host |
+| Commands sent | the reference client `isEncrypted` | This host |
 |---|---|---|
 | `01/01` LinkParams, `01/16` device status, `01/33` security negotiation, `01/28` HiChain, `01/13` legacy auth, `01/2c` PIN, `01/0e` bond, `01/0f` bond params | `false` (the `Request`/`Response` classes of each) | Plaintext on the framing `Channel`, before the session key exists |
 | `01/02` supported services, `01/03` supported commands, `01/37` expanded capabilities | `true` (default) | Sealed iff `transactions_encrypted` |
@@ -339,9 +337,9 @@ and is sealed iff `transactions_encrypted`. `device::read_request` no longer exi
 | `0a/01`–`0a/06` legacy files | `true` (default) | Sealed iff `transactions_encrypted` |
 | `28/02`, `28/03`, `28/04`, `28/06`, `28/07` music upload | `true` (default); the consult ack and chunk writes carry the consult's `no_encrypt` flag | Same: `EncryptedChannel::send(..., encrypted)` honours that flag |
 
-No other packet we send has an `isEncrypted = false` in Gadgetbridge. The 2026-11-26 audit that
+No other packet we send has an `isEncrypted = false` in the reference client. The 2026-11-26 audit that
 produced this table is why the Fit 4's `7F = 0x000186AA` on a plaintext `01/07` is a **Fit 4**
-reaction to a request Gadgetbridge also encrypts, not a Fit 4 deviation from it.
+reaction to a request the reference client also encrypts, not a Fit 4 deviation from it.
 
 ### Behaviour carried by the profile, not by constants
 
@@ -353,7 +351,7 @@ and verification, it carries:
   only when this is true, exactly as `HuaweiPacket.serialize`/`attemptDecrypt` honour
   `areTransactionsCrypted`; `01/07` and `01/08` follow the same switch as every other request. The
   session key and the envelope layer still exist on a plaintext model, because a sealed push still
-  has to be opened, exactly like Gadgetbridge keeps its secret key while skipping
+  has to be opened, exactly like the reference client keeps its secret key while skipping
   `HuaweiTLV.encrypt`. The channel's own watch-request answers (`01/10`, `37/01`) follow the same
   switch.
 - `upload_rate_hint` (bytes per second). The verified Fit 4 records 70 KiB/s, rounded down from the
@@ -444,7 +442,7 @@ end necessarily connects with when the name cannot be resolved.
   `SIM_PRODUCT_MODEL`); tests that rely on a quirk build sessions with
   `DeviceProfile::watch_fit_4()`. `SimModel::WatchFit3`, `WatchFit4Pro`, `WatchFit5` and
   `WatchFit5Pro` are the
-  experimental Fit family variants: their Gadgetbridge coordinators only change the name prefix,
+  experimental Fit family variants: their the reference client coordinators only change the name prefix,
   so they reuse the Fit 4's support type 4, classic HiChain, envelope, pushes, capability map and
   quirks, and differ in identity, published `408 × 480` screen and a per-model dataset seed
   (`docs/sim.md`, "Fit family"). `SimModel::MagicWatch2` plays the registry's plaintext Honor row:
@@ -468,7 +466,7 @@ end necessarily connects with when the name cannot be resolved.
   only when no model rate is known); the Fit 4 illustration catalog and demo mock copy; and
   generated/comment text in `bindings.ts` and the mock data.
 - **Verification.** A registry row starts with `Support::Unverified` and `Quirks::NONE`. A row
-  may be promoted to `Support::Experimental` when Gadgetbridge ships the same coordinator
+  may be promoted to `Support::Experimental` when the reference client ships the same coordinator
   behaviour as a verified model and no source documents a deviation; the four experimental Watch
   Fit rows do this with `QuirksSource::InheritedFrom("watch-fit-4")`. Promoting to
   `Support::Verified` means a real-watch trace for the transport, auth path, capability gates and

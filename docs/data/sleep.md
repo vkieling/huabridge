@@ -8,9 +8,9 @@ Two independent sources:
 
 `fetch sleep` never sends a file request; `fetch files` never sends `07/0D`.
 
-**Only type codes `0x06` and `0x07` are sleep.** Gadgetbridge maps `0x06` to light sleep and `0x07`
+**Only type codes `0x06` and `0x07` are sleep.** the reference client maps `0x06` to light sleep and `0x07`
 to deep sleep and every other raw type to `ActivityKind.UNKNOWN`
-(`devices/huawei/HuaweiSampleProvider.java`, `RawTypes` and `normalizeType`). The development Fit 4
+through the raw-type mapping. The development Fit 4
 reports codes 1/2/3 as short daytime watch states that never start between 00:00 and 06:00
 ([fit4-observed.md](fit4-observed.md) quirk 5); the real nights on that watch are the TruSleep
 dictionary entries below. Everything that computes a night, a total or the last sleep uses only 6/7
@@ -100,7 +100,7 @@ Dictionary ids decoded (`HuaweiTrueSleepSequenceDataParser`):
 | 700013821 | prepareSleepTime | 700013925 | wakeUpFeeling |
 | 700013697 | sleepVersion | | |
 
-Unknown ids are emitted under `unmapped`. Gadgetbridge's `correctSummary` is applied: when
+Unknown ids are emitted under `unmapped`. The reference client's `correctSummary` is applied: when
 `validData` is negative, bed/rising times become 0 and the scores become −1.
 
 ### Stages
@@ -111,7 +111,7 @@ records with the same stage:
 
 - start = `bedTime` when expanded capability **199** is set and `validData != -1`, otherwise
   `fallAsleepTime`, floored to the minute;
-- stage values stay raw in the JSON. Gadgetbridge names them in
+- stage values stay raw in the JSON. The reference client names them in
   `HuaweiSleepSessionProvider.sleepStageToActivityKind`
   (`devices/huawei/HuaweiSleepSessionProvider.kt`), and the desktop app uses the same names:
 
@@ -131,4 +131,4 @@ returned a `0A/05` file-id mismatch, so no source covers recent nights: the basi
 are daytime watch states, not sleep ([fit4-observed.md](fit4-observed.md) quirk 5). Init returns a
 `;`-separated list (`sleep_state.bin;sleep_data.bin`). Each `sleep_state.bin` record is 16 bytes
 little-endian: `start u32`, `end u32`, three unknown bytes, five padding bytes. `sleep_data.bin`
-is downloaded and stored raw; its PPG/ACC analysis is a FIXME in Gadgetbridge and is not decoded.
+is downloaded and stored raw; its PPG/ACC analysis is a FIXME in the reference client and is not decoded.

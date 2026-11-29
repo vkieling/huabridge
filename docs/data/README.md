@@ -6,24 +6,24 @@ writes are the protocol acknowledgements the watch requires (see [files.md](file
 [p2p.md](p2p.md)) and the two explicit music writes, one upload and one delete, described in
 [music-upload.md](music-upload.md) and [other.md](other.md).
 
-The implementation lives in `crates/huabridge-proto/src/codec` and
-`crates/huabridge-session/src/areas`. The table keeps the retired Swift readers those ports came
-from (removed in commit `e8412f6`, recoverable with `git show e8412f6^:macos/Sources/...`).
+The implementation lives in `crates/huabridge-proto/src/codec` (parsing) and
+`crates/huabridge-session/src/areas` (orchestration). Each page below is the contract those
+modules implement.
 
-| File | Protocol | Purpose |
+| Module | Protocol | Purpose |
 |---|---|---|
-| `HuaweiDataEncoding.swift` | — | TLV/big-endian helpers, `0x7f` error handling |
-| `HuaweiDeviceReader.swift` | `01` | product info, battery, sync flags, wear/connect status |
-| `HuaweiActivityReader.swift` | `07` | daily totals, per-minute activity, basic sleep |
-| `HuaweiWorkoutReader.swift` | `17` | workout summaries, samples, pace, SpO2, sections, VO₂max |
-| `HuaweiAlarmReader.swift` | `08` | event and smart alarms |
-| `HuaweiWatchfaceReader.swift` | `27` | watchface parameters, installed faces, names |
-| `HuaweiSimpleReaders.swift` | `2A`, `25`, `03` | apps, watch music, contact capacity |
-| `HuaweiFileDownloader.swift` | `2C`/`0A` | chunked file transfer |
-| `HuaweiFileParsers.swift` | — | `sequence_data`, stress, ECG, GPS, PDR parsers |
-| `HuaweiFileReader.swift` | `2C`/`0A` | sleep/stress/ECG/workout-file orchestration |
-| `HuaweiP2PReader.swift` | `34` | data dictionary (temperature, HRV, emotion, apnea) |
-| the data fetcher (retired Swift reader) | — | area dispatch, capability summary |
+| `codec::encoding`, `tlv` | — | TLV/big-endian helpers, `0x7f` error handling |
+| `areas::device`, `codec::device` | `01` | product info, battery, sync flags, wear/connect status |
+| `areas::activity`, `codec::activity` | `07` | daily totals, per-minute activity, basic sleep |
+| `areas::workouts`, `codec::workout` | `17` | workout summaries, samples, pace, SpO2, sections, VO₂max |
+| `areas::alarms`, `codec::alarms` | `08` | event and smart alarms |
+| `areas::watchface`, `codec::watchface` | `27` | watchface parameters, installed faces, names |
+| `areas::{apps,music,contacts}` | `2A`, `25`, `03` | apps, watch music, contact capacity |
+| `codec::file_transfer` | `2C`/`0A` | chunked file transfer |
+| `parsers::{sequence,stress,ecg,gps,pdr}` | — | `sequence_data`, stress, ECG, GPS, PDR parsers |
+| `areas::files` | `2C`/`0A` | sleep/stress/ECG/workout-file orchestration |
+| `areas::p2p`, `codec::p2p` | `34` | data dictionary (temperature, HRV, emotion, apnea) |
+| `session::fetch` | — | area dispatch, capability summary |
 
 ## Command
 
@@ -39,7 +39,7 @@ huabridge-fit fetch all --device AA:BB:CC:DD:EE:FF --since 30d --out samples
 ```
 
 `fetch` uses the verified credential from `~/.config/huabridge/credentials.json` and never binds.
-Every connection submits the account (`1a/05`) after capability discovery, as Gadgetbridge does;
+Every connection submits the account (`1a/05`) after capability discovery, as the reference client does;
 that is what keeps the Fit 4 from ending it after about 26 s (`fit4-observed.md` quirk 8). It
 requires `pair` to have succeeded once. Live commands must run through the app bundle:
 
@@ -123,9 +123,9 @@ one feeds. The menu's checkboxes are saved immediately as the default on this Ma
 report from the request. See [`../desktop.md`](../desktop.md), "Sync selection" for the
 model, the UX decisions and the tests.
 
-## What Gadgetbridge covers, and what is missing
+## What the reference client covers, and what is missing
 
-Gadgetbridge is the reference implementation (`HuaweiSupportProvider`, `HuaweiWorkoutSyncManager`,
+The reference client is the reference implementation (`HuaweiSupportProvider`, `HuaweiWorkoutSyncManager`,
 `HuaweiFileDownloadManager`, `HuaweiP2PDataDictionarySyncService`). The CLI ports the read paths
 and the parsers. Not ported:
 
@@ -133,7 +133,7 @@ and the parsers. Not ported:
 - live RR-interval measurement (`19/01`), which starts a measurement on the watch;
 - the dual RFCOMM channel (`01/3C`); the Fit 4 answers `2C` on the main channel while dual
   channel is inactive;
-- sleep analysis from `sleep_data.bin` PPG/ACC streams (Gadgetbridge leaves it as a FIXME).
+- sleep analysis from `sleep_data.bin` PPG/ACC streams (the reference client leaves it as a FIXME).
 
 Music upload is implemented separately from `fetch`, behind `Intent::UploadMusic`; its wire
 sequence and its open points are in [music-upload.md](music-upload.md). Music deletion is the

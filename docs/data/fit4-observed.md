@@ -19,7 +19,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 |---|---|
 | `device` | Product info and battery read **only when sent encrypted** (see quirks); battery level, firmware/model/serial/region present |
 | `activity` | Per-minute records covering a week; steps, heart rate and SpO₂ are in plausible adult ranges. Calories arrive in millicalories (a brisk-walking minute carries a plausible calorie count) and are scaled to kcal |
-| `sleep` | Basic records over 30 days, but they are not sleep: the type codes are short daytime watch states, none starts in the small hours, and nearly all are under 30 minutes. Gadgetbridge names only 6/7 as sleep. The real nights are the sleep dictionary entries in `files`, all older entries |
+| `sleep` | Basic records over 30 days, but they are not sleep: the type codes are short daytime watch states, none starts in the small hours, and nearly all are under 30 minutes. The reference client names only 6/7 as sleep. The real nights are the sleep dictionary entries in `files`, all older entries |
 | `workouts` | A few weeks of workouts, `newSteps = true`. A recorded long run's `maxMET` maps to a plausible **VO₂max** for an adult |
 | `alarms` | 0 event alarms; smart alarm not advertised |
 | `watchfaces` | 19 installed faces plus display names |
@@ -29,16 +29,15 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 | `files` | `sequence_data` is a small dictionary of older sleep entries; recent sleep is not in the dictionary. The legacy `sleep_state.bin` fallback also fails (the `0A/05` packet number does not match the requested file). A later 2026-11-22 run with a 30-day window was answered with `7F = 0x00023281` (the watch has no data for the window); the rejection is reported in `sleep` and the legacy fallback still runs. Stress file uses an unparsed version (3584). GPS and PDR tracks parse for one run |
 | `p2p` | ping `0xCA`; HRV, emotion and sleep apnea acknowledged but empty; skin temperature skipped |
 
-## Quirks versus Gadgetbridge
+## Quirks and the reference behaviour
 
 1. **`01/07` and `01/08` must be encrypted.** Sent plaintext they return `7F = 0x000186AA`
-   (100010). This matches Gadgetbridge, whose `HuaweiPacket.isEncrypted` defaults to `true`: it
-   seals them like every other packet once `areTransactionsCrypted()` is set (the Fit 4's
-   coordinator returns `true`). Both are sent with the transaction envelope here, and the replies
-   are accepted either way. Not a deviation; kept as an observation because a plaintext request is
-   refused outright.
+   (100010). Encrypting is the default for every packet once transactions are encrypted (the
+   Fit 4's profile returns `true`), so both are sent with the transaction envelope here and the
+   replies are accepted either way. Not a deviation; kept as an observation because a plaintext
+   request is refused outright.
 2. **`sequence_data` block requests need the dictionary id.** `2C/04` must include `04 = 700013`
-   (Gadgetbridge's `RequestBlock` does this for file id `0x16`). Without it the watch sends no
+   (the reference flow does this for file id `0x16`). Without it the watch sends no
    data for the sleep dictionary. Plain `2C` files (RRI, GPS, PDR) do not include it.
 3. **`17/07` for a very wide window returns `0x0001E079`.** Treated as "no workouts" and windows
    are split for the count; the list reader splits too.
@@ -48,10 +47,9 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    data sources are still kept.
 5. **Only type codes 6 and 7 are sleep.** The basic `07/0D` records on this firmware carry type
    codes that are not 6 or 7 over the window. None of them starts in the small hours and nearly all
-   are under 30 minutes, so they are short daytime watch states, not sleep stages. Gadgetbridge
-   names only `0x06` (`LIGHT_SLEEP`) and `0x07` (`DEEP_SLEEP`) and maps
-   every other raw type to `ActivityKind.UNKNOWN` (`devices/huawei/HuaweiSampleProvider.java`,
-   `RawTypes` and `normalizeType`). The real nights are the TruSleep dictionary entries in `files`,
+   are under 30 minutes, so they are short daytime watch states, not sleep stages. Only `0x06`
+   (light) and `0x07` (deep) count as sleep and every other raw type stays unknown. The real nights
+   are the TruSleep dictionary entries in `files`,
    all older entries, which is what Huawei Health shows as the last tracked sleep. The JSON keeps every
    period with its raw `typeCode`, but every sleep total, night and "last sleep" uses only 6/7
    (`huabridge_proto::codec::sleep::is_sleep`).
@@ -77,10 +75,8 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    the link; the host's next read timed out. A second connection for the same file reported `28/04`
    received `0` and first `28/05` offset `0` (2026-11-23), so a multi-connection upload restarted
    from zero.
-   **The fix (2026-11-23, user-approved live run):** Gadgetbridge queues
-   `SendExtendedAccountRequest` (`1a/05`) on **every** connection
-   (`HuaweiSupportProvider.initializeDynamicServices`, `HuaweiSupportProvider.java:1056`); this host
-   sent it only in `pair`. With the then-experiment `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` (the account
+   **The fix (2026-11-23, user-approved live run):** the documented flow sends `1a/05` on
+   **every** connection; this host sent it only in `pair`. With the then-experiment `HUAWEI_FIT_EXPERIMENT_ACCOUNT=1` (the account
    submission is now the default; `--no-submit-account` turns it off) the 880,266-byte MP3
    uploaded **completely in one connection, in 48.2 s at 17.8 KB/s**, and the trace showed
    `init-queue step=1a/05 ok=true`. The cut
@@ -92,9 +88,9 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
    The four hypotheses tested the same day and refuted as the cause are recorded here for the
    record: the post-auth configure step (`--experiment-configure`), the main-device
    declaration (`--experiment-main-device`, quirk 11), the `37/01` DataSync reply
-   (`--experiment-datasync-reply`, quirk 13) and the rest of Gadgetbridge's init queue
+   (`--experiment-datasync-reply`, quirk 13) and the rest of the reference client's init queue
    (`--experiment-init-queue`). The **account submission was the cause**: the dedicated
-   account experiment isolated it (Gadgetbridge's init queue also sends `1a/05`, so the init-queue
+   account experiment isolated it (the reference client's init queue also sends `1a/05`, so the init-queue
    run was not independent of that step). See
    [`../fit4-connection-flow.md`](../fit4-connection-flow.md), "Account submission on every
    connection".
@@ -125,7 +121,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     request), then `37/01` (124 B) and `37/02` (110 B, a DataSync event). Waiting for a `01/3E` reply
     was wrong: after the experiment's 5 s step timeout the channel closed the link itself
     ("request failed; closing the channel service=1 command=62") and the upload failed with
-    "transport is closed" — the watch never had a chance to cut us. Gadgetbridge never waits either
+    "transport is closed" — the watch never had a chance to cut us. The reference client never waits either
     (its init chain moves on after `initTimeout` = 2000 ms), so `01/3E` is fire-and-forget here and a
     late reply, if any, is skipped like a push. The `01/10` request must be answered
     (`AsynchronousResponse.handlePhoneInfo`); an ack-only `01/10` (`7f = 0x000186A0`) is not.
@@ -133,7 +129,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     missing `1a/05` account submission was. The experiment stays available but off.
 
 12. **A DataSync event `37/02` follows the declaration.** The 110-byte `37/02` push arrived in the
-    same burst as the phone-info request and is not a reply to anything. Gadgetbridge only routes it
+    same burst as the phone-info request and is not a reply to anything. The reference client only routes it
     to `HuaweiDataSyncManager.handleEventCommandResponse`; it needs no answer. With the experiment
     on, a main-device session skips it (`huabridge_session::channel`, `is_ignorable`); the default
     session is unchanged.
@@ -168,14 +164,14 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
 
     Package names, ids and actions are protocol identifiers; the data bytes are never decoded into
     a printable value. The first live upload with the trace on shows which package the 214-byte
-    request names and whether the three copies are identical, which decides between Gadgetbridge's
+    request names and whether the three copies are identical, which decides between the reference client's
     `featureManager` answer and the generic acknowledgement (see the experiment section in
     [`../fit4-connection-flow.md`](../fit4-connection-flow.md)).
 
     **Result (2026-11-23): it is WeChat's config request, and answering it does not help.** The
     trace named the source package `com.tencent.wechatrtos` (the on-watch WeChat app) in all six
     copies of the six runs; the config id and action identify a WeChat config query, not
-    Gadgetbridge's `featureManager` exchange. One upload ran with
+    the reference client's `featureManager` exchange. One upload ran with
     `--experiment-datasync-reply ack`, which answers every package with the DataSync
     success acknowledgement: the watch sent the three copies again (`copy=1`, `2`, `3`) and the
     connection still ended about 26 s after it opened. The unanswered request is therefore **not**
@@ -186,9 +182,8 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     interleaved four `37/02` (107 B) and two `37/01` (139 and 366 B) pushes **between HiChain
     steps**, before the session key existed; the area failed with "Huawei transaction encryption or
     authentication failed". With the account submitted the watch treats this Mac as its phone and
-    starts pushing DataSync from the connection start. Gadgetbridge ignores every asynchronous
-    message while its secret key is null (`AsynchronousResponse.handleResponse`, around line 108);
-    the host now does the same: during link parameters and authentication, a message that is not
+    starts pushing DataSync from the connection start. The reference client ignores every asynchronous
+    message while its secret key is null; the host now does the same: during link parameters and authentication, a message that is not
     the awaited reply is skipped — including one that fails to decrypt or parse — counted in
     `Channel::ignored_pushes`/`ignored_undecodable` and never fatal, with the 64-message skip limit
     intact. After the key exists an undecryptable push is skipped and logged as well; only an
@@ -248,7 +243,7 @@ Supported areas: device, activity, sleep, workouts, alarms, watchfaces, apps, mu
     (`7c`, `7d`, `7e`); the reply's sealed envelope was 56 bytes and the decrypted reply 17 bytes
     with tags `01, 02, 04, 7f`. The session log read
     `operation=4 playlist_id=0 music_ids=1 code=Some(100000)`, so the `7f` success code is 100000 and
-    the echoed operation and playlist id matched. The reply put `7f` **last**, unlike Gadgetbridge's
+    the echoed operation and playlist id matched. The reply put `7f` **last**, unlike the reference client's
     `7f`-first request builder; the parser is order-independent. A read more than 15 s later
     reported two tracks (down from three), the UUID copy gone, `sample-55s.mp3` ("Sample 55s" by
     "Fit Reader test") still present, and the same single playlist that was there before. The

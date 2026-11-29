@@ -1,14 +1,14 @@
 # Capability discovery
 
 `fetch capabilities` connects, authenticates with the stored credential and asks three questions
-before any data reader runs. Gadgetbridge's gates (`HuaweiState`) depend on these answers, so the
+before any data reader runs. The reference client's gates (`HuaweiState`) depend on these answers, so the
 Fit 4's map is the authority on which readers apply.
 
 ## 1. Supported services — `01/02`
 
-Request: `01` = the 43 known service IDs, in Gadgetbridge's fixed order
+Request: `01` = the 43 known service IDs, in the fixed order below
 (`HuaweiCapabilityTable.knownServices`). Response: `02` = one byte per requested service, `1`
-means supported. Service `0x01` is implicit. A service Gadgetbridge only mentions in comments
+means supported. Service `0x01` is implicit. A service the reference client only mentions in comments
 (`0x28`, `0x2C`, `0x31`) cannot be discovered this way; the CLI tries those requests directly.
 
 ## 2. Supported commands — `01/03`
@@ -16,13 +16,13 @@ means supported. Service `0x01` is implicit. A service Gadgetbridge only mention
 Request: `81 { 02: service, 03: command-ids …, … }`. Response: `81 { 02: service, 04: bitmap }`
 with one bit per command in the same order as the request. The CLI asks about every discovered
 service that has a known command table and tolerates a service the watch does not answer
-(Gadgetbridge's init fails the whole chain there; the CLI records it as absent).
+(an init chain fails there; the CLI records it as absent).
 
 `0x7f` in a response is the unified error/result code; `0x000186A0` (100000) is OK.
 
-Service `0x25` asks only for `02`, `04` and `0e`, exactly like Gadgetbridge; `0x08`
+Service `0x25` asks only for `02`, `04` and `0e`, exactly like the reference client; `0x08`
 (`MusicOperation`) is never queried. Music delete therefore follows the same availability rule as
-Gadgetbridge's music-management screen: `25/04` is advertised
+The reference client's music-management screen: `25/04` is advertised
 (`HuaweiState.supportsMusicUploading()` = `supportsCommandForService(0x25, 0x04)`) and the music
 info parameters were read (`HuaweiCoordinator`); see `docs/data/other.md`, "Music operations".
 

@@ -1,7 +1,7 @@
 # Activity data — service `0x07`
 
-Implementation: `HuaweiActivityReader.swift`; reference `FitnessData.java`,
-`HuaweiSupportProvider.fetchActivityData`. All requests are encrypted.
+Implementation: `huabridge_proto::codec::activity` and `huabridge_session::areas::activity`. All
+requests are encrypted.
 
 Sequence: `07/03` totals (optional), `07/0A` count → `07/0B` per index for activity;
 `07/0C` count → `07/0D` per index for basic sleep (see [sleep.md](sleep.md)).
@@ -14,7 +14,7 @@ Request: empty `01`.
 Response: 81 { 83 { 05 steps u32, 06 calories u16, 07 distance u32 } … }
 ```
 
-Values from all `83` containers are summed, as Gadgetbridge does. The calories unit is not
+Values from all `83` containers are summed, as the reference client does. The calories unit is not
 documented upstream; it is reported as `calories` unchanged.
 
 ## Activity records
@@ -58,17 +58,17 @@ when their bit is set, so the JSON stays sparse. The Fit 4 reports calories in m
 (a minute of brisk walking carries a four-digit value that divides to a plausible kcal count), so
 `kcal` is scaled and `kcalRaw` keeps the wire value;
 
-Gadgetbridge stores the raw number without scaling.
+The reference client stores the raw number without scaling.
 
 The resting heart rate is a sentinel field: the watch writes `0` in almost every minute it has no
-resting value for, and a plausible reading is roughly 35–100 bpm. Gadgetbridge's heart-rate views
-count a resting value only when it is above zero (`activities/charts/HeartRatePeriodFragment.java`),
+resting value for, and a plausible reading is roughly 35–100 bpm. The reference client's heart-rate views
+count a resting value only when it is above zero,
 so the decoder reports the byte as it came off the wire (the fixtures pin `rhr: 0`) and the store
 keeps `0` as `NULL`. Every mean skips a missing value, and a day without a resting reading is
 `null`, never `0` (`crates/huabridge-store/src/records.rs`, `schema.rs`).
 
 SpO₂ has no sentinel byte: when the watch has no reading for a minute it leaves bitmap 2 bit `0x01`
-unset, so the sample simply has no `spo2` key (Gadgetbridge's `HuaweiSpo2SampleProvider` skips the
+unset, so the sample simply has no `spo2` key (the reference client's `HuaweiSpo2SampleProvider` skips the
 `-1` it keeps for an absent bit). The live Fit 4 store has no `0` and no `0xFF` in the column. The
 store accepts only 1–100 %, so an impossible byte is kept as `NULL` like an absent bit, and a day
 without a reading is `null`, never `0 %`.

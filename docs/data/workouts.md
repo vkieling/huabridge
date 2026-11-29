@@ -1,7 +1,7 @@
 # Workouts and VO₂max — service `0x17`
 
-Implementation: `HuaweiWorkoutReader.swift`; reference `HuaweiWorkoutSyncManager.java`,
-`Workout.java`, `HuaweiWorkoutGbParser.java`. All requests are encrypted.
+Implementation: `huabridge_proto::codec::workout` and `huabridge_session::areas::workouts`. All
+requests are encrypted.
 
 ## Sequence
 
@@ -12,7 +12,7 @@ Implementation: `HuaweiWorkoutReader.swift`; reference `HuaweiWorkoutSyncManager
    `81 { 02 count u16, 85… { 06 number u16, 07 dataCount, 08 paceCount, 09 segmentsCount?,
    0C spO2Count?, 0D sectionsCount?, 0E trajectories u8, 0F diving u8 } }`.
    `0E = 1` means a GPS and/or PDR file exists.
-   On an error Gadgetbridge splits the window in half (depth 5); the CLI does the same, and also
+   On an error the reference client splits the window in half (depth 5); the CLI does the same, and also
    splits the list request. `0x0001E079` is treated as "no workouts in this window".
 3. For each workout: `17/08` totals, `17/0A` × dataCount, `17/0C` × paceCount,
    `17/14` × spO2Count, `17/16` × sectionsCount.
@@ -47,9 +47,9 @@ Request: `81 { 02 number u16 }`. Response: `81 { … }` with:
 | `66` | recovery heart rates | bytes |
 | `E7… { 68 key u32, 69 value str }` | extra values (water type, depth, posture) | |
 
-**VO₂max:** Gadgetbridge derives it from each workout's `maxMET`. There is no standalone VO₂max
+**VO₂max:** the reference client derives it from each workout's `maxMET`. There is no standalone VO₂max
 request. The CLI also emits `maxMET`, so the raw value is visible. The value is shown as a
-floating-point result; Gadgetbridge truncates it to an integer.
+floating-point result; the reference client truncates it to an integer.
 
 ### Activity types (u8 → name)
 

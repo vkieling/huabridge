@@ -1,8 +1,7 @@
 # File downloads — `0x2C` (new) and `0x0A` (old)
 
-Implementation: `HuaweiFileDownloader.swift`, `HuaweiFileReader.swift`,
-`HuaweiFileParsers.swift`; reference `HuaweiFileDownloadManager.java`,
-`FileDownloadService2C.java`, `FileDownloadService0A.java`.
+Implementation: `huabridge_proto::codec::file_transfer`, `huabridge_proto::parsers` and
+`huabridge_session::areas::files`.
 
 ## Which files exist
 
@@ -51,7 +50,7 @@ Notes:
   treats a rejection as resumable.
 - `noEncrypt = 1` means the block request and the pushed body are plaintext. Otherwise the
   request uses the transaction envelope and the pushed body may itself be an envelope.
-- Gadgetbridge verifies a SHA-256 for watch-initiated files (`2C/02`, `2C/07`); the CLI does not
+- The reference client verifies a SHA-256 for watch-initiated files (`2C/02`, `2C/07`); the CLI does not
   request hashes and does not accept watch-initiated uploads.
 - The Watch Fit 4 silently ignores `2C` on the main socket **while the dual RFCOMM channel is
   active**. The CLI never negotiates `01/3C`, so this does not apply.
@@ -77,7 +76,7 @@ Exactly three kinds, all protocol replies:
    was not finished (an interrupted file restarts);
 3. nothing else (no time, settings, goals).
 
-Gadgetbridge does not say whether `file complete` marks the data as consumed on the watch. The
+The reference client does not say whether `file complete` marks the data as consumed on the watch. The
 data is requested by time window and the CLI never deletes anything, so re-reading the same
 window should return it again. Check Huawei Health after the first `fetch files` run.
 
@@ -92,10 +91,10 @@ window should return it again. Check Huawei Health after the first `fetch files`
   [userSymptoms u32]` + `dataLen / 4` float32 samples. Samples are omitted from JSON unless
   `--ecg-samples`; `sampleCount` is always reported.
 - `<n>_gps.bin` (little-endian): skip `0x20`, file type (bit `0x03` = altitude), base timestamp,
-  longitude, latitude, [altitude], then 15/19-byte deltas. Gadgetbridge's deltas are applied to
+  longitude, latitude, [altitude], then 15/19-byte deltas. The reference client's deltas are applied to
   the base in radians with the Krassovsky radius 6 378 245; the last partial record is ignored.
 - `<n>_pdr.bin` (little-endian): skip `0x20`, timestamp, 2 bytes, then 6-byte records
-  `[dt i16][yaw u16 ×0.01°][distance u8 ×0.1 m][quality u8]`. Gadgetbridge never requests PDR;
+  `[dt i16][yaw u16 ×0.01°][distance u8 ×0.1 m][quality u8]`. The reference client never requests PDR;
   the CLI does when the flag is set.
 
 Raw files are written under `<out>/<timestamp>/raw/` when `--out` is used (default `samples/`).
