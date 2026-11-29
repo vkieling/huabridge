@@ -2130,7 +2130,8 @@ pub fn profile_for_model(model: &str) -> Option<huabridge_devices::DeviceProfile
     }
     // Only documented hardware aliases belong here. `SYA-B19` is the Fit 4's product model in
     // `persist.rs`; it is the one real-watch product code this build has seen.
-    const PRODUCT_MODEL_ALIASES: &[(&str, &str)] = &[("SYA-B19", "watch-fit-4")];
+    const PRODUCT_MODEL_ALIASES: &[(&str, &str)] =
+        &[("SYA-B19", "watch-fit-4"), ("Seiya-B19F", "watch-fit-4")];
     PRODUCT_MODEL_ALIASES
         .iter()
         .find(|(alias, _)| alias.eq_ignore_ascii_case(model))

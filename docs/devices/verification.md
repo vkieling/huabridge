@@ -241,7 +241,7 @@ the session with `ConnectOptions::with_identity_check`, read `01/07` tag `0a` an
 device-reported product model with the selected row through `huabridge_devices::registry::write_identity`. The
 comparison can keep or lower the tier, never raise it:
 
-- the same row (the Fit 4's `SYA-B19` alias, or the simulator identity) keeps its tier;
+- the same row (the Fit 4 reports `Seiya-B19F`; `SYA-B19` is its hardware code), or the simulator identity keeps its tier;
 - a different known row uses the weaker tier, so an experimental model still needs
   `--experimental-ok`/the warning dialog;
 - an unrecognised or missing model blocks a `Verified` write with an explicit reason.

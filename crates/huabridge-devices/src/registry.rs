@@ -801,7 +801,7 @@ fn longest_pattern(profile: &DeviceProfile, name: &str) -> Option<usize> {
 
 /// `01/07` tag `0a` product-model strings that positively identify a registry row.
 ///
-/// The Fit 4's `SYA-B19` is the one real-watch code this build has seen
+/// The Fit 4 reports `Seiya-B19F` in `01/07`; its device document names the hardware `SYA-B19`
 /// (`apps/desktop/src-tauri/src/persist.rs` and `docs/data/device.md`). The `SIM` entries are the
 /// identities `crates/huabridge-sim` reports for its models; the desktop demo and the offline tests
 /// use them, so they must resolve to the same row as the model they stand in for.
@@ -810,6 +810,7 @@ fn longest_pattern(profile: &DeviceProfile, name: &str) -> Option<usize> {
 /// not a name-pattern match: an unexpected string resolves to `None` and the front ends keep
 /// writes off ([`write_identity`]).
 pub const PRODUCT_MODEL_ALIASES: &[(&str, &str)] = &[
+    ("Seiya-B19F", "watch-fit-4"),
     ("SYA-B19", "watch-fit-4"),
     ("Watch Fit 4 SIM", "watch-fit-4"),
     ("Watch Fit 3 SIM", "huawei-watch-fit-3"),
@@ -1012,7 +1013,12 @@ mod tests {
     #[test]
     fn a_matching_reported_model_keeps_the_verified_tier() {
         let selected = DeviceProfile::watch_fit_4();
-        for reported in [Some("SYA-B19"), Some("Watch Fit 4 SIM")] {
+        for reported in [
+            Some("Seiya-B19F"),
+            Some("SEIYA-B19F"),
+            Some("SYA-B19"),
+            Some("Watch Fit 4 SIM"),
+        ] {
             let identity = write_identity(&selected, reported);
             assert_eq!(identity.support, Support::Verified);
             assert_eq!(identity.display_name, "HUAWEI WATCH FIT 4");

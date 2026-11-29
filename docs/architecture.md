@@ -399,7 +399,7 @@ end necessarily connects with when the name cannot be resolved.
   **Write identity.** A Bluetooth name is a hint, not proof: any device can advertise a Fit 4-like
   name. Every write session therefore enables `ConnectOptions::with_identity_check`, reads `01/07`
   and passes tag `0a` (the product model) to `huabridge_devices::registry::write_identity`. The name-selected
-  profile is kept only when the reported model names the same row (the Fit 4's documented `SYA-B19`
+  profile is kept only when the reported model names the same row (the Fit 4 reports `Seiya-B19F`; `SYA-B19`
   alias, or a simulator identity). A different known row lowers the tier to the weaker of the two,
   so a spoofed Fit 4 name that reports a Fit 3 gets experimental treatment and the existing
   acknowledgement. An unrecognised or missing model lowers a `Verified` selection to `Unverified`
