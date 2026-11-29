@@ -347,8 +347,9 @@ function StressEmptyState({ status }: { status?: SourceStatus }) {
       );
     case "failed":
       return (
-        <EmptyState title="The stress read failed">
-          The last stress file read did not finish. Diagnostics names its last successful read.
+        <EmptyState title="No complete stress file">
+          The last stress file was not usable as a complete series. Diagnostics names its last
+          successful read.
         </EmptyState>
       );
     case "notSynced":

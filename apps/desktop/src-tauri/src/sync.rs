@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 
+use huabridge_proto::parsers::stress::StressCompleteness;
 use huabridge_proto::policy::Area;
 use huabridge_session::areas::files::RawFile;
 use huabridge_session::fetch::{
@@ -953,20 +954,19 @@ fn window_evidence(records: &[serde_json::Value], window: &FetchWindow) -> Windo
     }
 }
 
-/// True when a parsed version-3 stress document is missing part of its announced file.
+/// Read the parser's completeness metadata from a Files stress document.
 ///
-/// The parser keeps every complete 66-byte entry and drops a trailing fragment, as the reference
-/// does. `fileSize` is zero in some reference outputs, so it is only trusted when it carries a
-/// header-sized value; otherwise the payload is not labelled complete or incomplete from it.
-fn stress_is_incomplete(document: &serde_json::Value) -> bool {
-    let Some(file_size) = document.get("fileSize").and_then(serde_json::Value::as_u64) else {
-        return false;
-    };
-    if file_size < huabridge_proto::parsers::stress::HEADER_LENGTH as u64 {
-        return false;
+/// The parser owns the actual-length comparison; this only maps its explicit string into the enum.
+/// A document without the key (an older cache) is `Unknown`, never assumed complete.
+fn stress_completeness(document: &serde_json::Value) -> StressCompleteness {
+    match document
+        .get("completeness")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("complete") => StressCompleteness::Complete,
+        Some("incomplete") => StressCompleteness::Incomplete,
+        _ => StressCompleteness::Unknown,
     }
-    let record_bytes = file_size - huabridge_proto::parsers::stress::HEADER_LENGTH as u64;
-    !record_bytes.is_multiple_of(huabridge_proto::parsers::stress::ENTRY_LENGTH as u64)
 }
 
 /// The Files sources a parsed document covers.
@@ -994,7 +994,7 @@ fn files_covered_sources(value: &serde_json::Value, window: &FetchWindow) -> Vec
     // window.
     if let Some(stress) = value.get("stress")
         && let Some(entries) = stress.get("entries").and_then(serde_json::Value::as_array)
-        && !stress_is_incomplete(stress)
+        && stress_completeness(stress) == StressCompleteness::Complete
         && !matches!(
             window_evidence(entries, window),
             WindowEvidence::Stale | WindowEvidence::Unknown
@@ -1306,14 +1306,26 @@ fn files_stress_status(
         .get("entries")
         .and_then(serde_json::Value::as_array)
     {
-        if stress_is_incomplete(document) {
-            return status_update(
-                SourceState::Failed,
-                Some("The stress file ended before its last record; the series is incomplete."),
-                None,
-                window,
-                attempted_at,
-            );
+        match stress_completeness(document) {
+            StressCompleteness::Complete => {}
+            StressCompleteness::Incomplete => {
+                return status_update(
+                    SourceState::Failed,
+                    Some("The stress file ended before its last record; the series is incomplete."),
+                    None,
+                    window,
+                    attempted_at,
+                );
+            }
+            StressCompleteness::Unknown => {
+                return status_update(
+                    SourceState::Failed,
+                    Some("The stress file did not report enough to prove it is complete."),
+                    None,
+                    window,
+                    attempted_at,
+                );
+            }
         }
         let origin = if document.get("version").is_some() {
             "rrisqi_data.bin"
@@ -3156,7 +3168,7 @@ mod tests {
             "sleep": { "source": "sequence_data", "sleeps": [
                 { "start": 1_600_000_000, "end": 1_600_028_800 }
             ] },
-            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
                 { "start": 1_600_000_000, "end": 1_600_003_600 }
             ] },
             "workoutFiles": []
@@ -3172,7 +3184,7 @@ mod tests {
             "sleep": { "source": "sequence_data", "sleeps": [
                 { "start": 1_700_010_000, "end": 1_700_030_000 }
             ] },
-            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
                 { "start": 1_700_010_000, "end": 1_700_012_000 }
             ] },
             "workoutFiles": []
@@ -3188,7 +3200,7 @@ mod tests {
             "sleep": { "source": "sequence_data", "sleeps": [
                 { "start": 1_700_010_000, "end": 1_700_030_000 }
             ] },
-            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "completeness": "incomplete", "entries": [
                 { "start": 1_700_010_000, "end": 1_700_012_000 }
             ] },
             "workoutFiles": []
@@ -3197,6 +3209,21 @@ mod tests {
             covered_sources(Area::Files, &AreaOutcome::Ok(incomplete), &window),
             vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
             "a partially parsed stress series must not advance stress coverage"
+        );
+
+        // Unknown completeness (a zero declared size) is not proof either, even when the actual
+        // length happens to be aligned.
+        let unknown = serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "completeness": "unknown", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        });
+        assert_eq!(
+            covered_sources(Area::Files, &AreaOutcome::Ok(unknown), &window),
+            vec![SOURCE_FILES_SLEEP, SOURCE_TRAJECTORIES],
+            "unknown stress completeness must not advance stress coverage"
         );
 
         assert!(
@@ -3232,7 +3259,7 @@ mod tests {
             "sleep": { "source": "sequence_data", "sleeps": [
                 { "start": 1_600_000_000, "end": 1_600_028_800 }
             ] },
-            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
                 { "start": 1_600_000_000, "end": 1_600_003_600 }
             ] },
             "workoutFiles": []
@@ -3263,7 +3290,7 @@ mod tests {
 
         let partial = AreaOutcome::Ok(serde_json::json!({
             "sleep": { "source": "sequence_data", "sleeps": [] },
-            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "completeness": "incomplete", "entries": [
                 { "start": 1_700_010_000, "end": 1_700_012_000 }
             ] },
             "workoutFiles": []
@@ -3283,6 +3310,23 @@ mod tests {
                 .expect("stress")
                 .is_none(),
             "a partial stress series must not cover the requested window"
+        );
+
+        let unknown = AreaOutcome::Ok(serde_json::json!({
+            "sleep": { "source": "sequence_data", "sleeps": [] },
+            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "completeness": "unknown", "entries": [
+                { "start": 1_700_010_000, "end": 1_700_012_000 }
+            ] },
+            "workoutFiles": []
+        }));
+        record_area_coverage(&database, DEVICE, Area::Files, &unknown, &window, 3)
+            .expect("unknown coverage");
+        assert!(
+            database
+                .coverage(DEVICE, SOURCE_STRESS)
+                .expect("stress")
+                .is_none(),
+            "unknown stress completeness must not cover the requested window"
         );
     }
 
@@ -3368,7 +3412,7 @@ mod tests {
         // successful reads, not failures and not zero values.
         let empty = files(serde_json::json!({
             "sleep": { "source": "sequence_data", "sleeps": [] },
-            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "entries": [] },
+            "stress": { "version": 3, "fileSize": 48, "bitmap": 0, "completeness": "complete", "entries": [] },
             "workoutFiles": []
         }));
         assert_eq!(empty[0].0, SOURCE_FILES_SLEEP);
@@ -3383,7 +3427,7 @@ mod tests {
             "sleep": { "source": "sequence_data", "sleeps": [
                 { "start": 1_700_010_000, "end": 1_700_030_000 }
             ] },
-            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
                 { "start": 1_700_010_000, "end": 1_700_012_000 }
             ] },
             "workoutFiles": []
@@ -3397,7 +3441,7 @@ mod tests {
             "sleep": { "source": "sequence_data", "sleeps": [
                 { "start": 1_600_000_000, "end": 1_600_028_800 }
             ] },
-            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 114, "bitmap": 0, "completeness": "complete", "entries": [
                 { "start": 1_600_000_000, "end": 1_600_003_600 }
             ] },
             "workoutFiles": []
@@ -3411,23 +3455,30 @@ mod tests {
         assert_eq!(stale[1].1.state, SourceState::Stale);
         assert!(!stale[1].1.state.is_success());
 
-        // The reference fixture's `fileSize: 0` means the header did not carry a usable size; it
-        // must not be mistaken for a partial file.
+        // The reference fixture's `fileSize: 0` means the header did not carry a usable size.
+        // It is unknown, not complete; the entries stay in the store but the source earns no
+        // successful status or coverage from it.
         let fixture_shape = files(serde_json::json!({
             "sleep": { "source": "sequence_data", "sleeps": [] },
-            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 0, "bitmap": 0, "completeness": "unknown", "entries": [
                 { "start": 1_600_000_000, "end": 1_600_003_600 }
             ] },
             "workoutFiles": []
         }));
-        assert_eq!(fixture_shape[1].1.state, SourceState::Stale);
-        assert_ne!(fixture_shape[1].1.state, SourceState::Failed);
+        assert_eq!(fixture_shape[1].1.state, SourceState::Failed);
+        assert!(
+            fixture_shape[1]
+                .1
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("prove it is complete"))
+        );
 
         // A version-3 file whose header announces a trailing fragment is a partial series, even
         // when one complete entry parsed. It must not be reported as a complete stress read.
         let partial_stress = files(serde_json::json!({
             "sleep": { "source": "sequence_data", "sleeps": [] },
-            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "entries": [
+            "stress": { "version": 3, "fileSize": 124, "bitmap": 0, "completeness": "incomplete", "entries": [
                 { "start": 1_700_010_000, "end": 1_700_012_000 }
             ] },
             "workoutFiles": []
@@ -3453,7 +3504,7 @@ mod tests {
         let legacy = files(serde_json::json!({
             "sleep": { "error": "The watch reported an empty file." },
             "sleepLegacy": { "source": "sleep_state.bin", "periods": [], "files": ["sleep_state.bin"] },
-            "stress": { "entries": [] },
+            "stress": { "completeness": "complete", "entries": [] },
             "workoutFiles": []
         }));
         assert_eq!(legacy[0].1.state, SourceState::Empty);

@@ -116,8 +116,8 @@ export function sourceStatusReason(status: SourceStatus, now: IsoInstant): strin
       return "The watch’s file uses a format this app does not decode.";
     case "failed":
       return status.lastSuccessAt
-        ? `The last read did not finish; the last successful read was ${formatRelative(status.lastSuccessAt, now)}.`
-        : "The last read did not finish; this source has never been read successfully.";
+        ? `The last read did not produce a complete answer; the last successful read was ${formatRelative(status.lastSuccessAt, now)}.`
+        : "The last read did not produce a complete answer; this source has never been read successfully.";
     case "notSynced":
       return status.lastSuccessAt
         ? `Not read in the last run; the last successful read was ${formatRelative(status.lastSuccessAt, now)}.`

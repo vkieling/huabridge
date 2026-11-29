@@ -405,11 +405,23 @@ pub enum StressResult {
 impl Serialize for StressResult {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Parsed(parse) => parse.serialize(serializer),
+            Self::Parsed(parse) => {
+                let mut value = serde_json::to_value(parse).map_err(serde::ser::Error::custom)?;
+                if let Some(object) = value.as_object_mut() {
+                    object.insert(
+                        "completeness".to_owned(),
+                        serde_json::Value::String(parse.completeness().as_str().to_owned()),
+                    );
+                }
+                value.serialize(serializer)
+            }
             Self::Legacy { entries } => {
                 use serde::ser::SerializeStruct;
-                let mut state = serializer.serialize_struct("LegacyStress", 1)?;
+                // Old-sync files are transferred completely before they are parsed, so the merged
+                // entry list is complete by construction.
+                let mut state = serializer.serialize_struct("LegacyStress", 2)?;
                 state.serialize_field("entries", entries)?;
+                state.serialize_field("completeness", "complete")?;
                 state.end()
             }
         }
@@ -1524,6 +1536,35 @@ mod tests {
         assert!(!is_empty_dictionary(&AreaError::Transfer(
             FileTransferError::MissingFileId
         )));
+    }
+
+    #[test]
+    fn a_parsed_stress_document_carries_its_completeness_and_no_raw_bytes() {
+        // Actual data has one whole entry plus a trailing fragment; declared size is zero.
+        let mut bytes = vec![0u8; stress::HEADER_LENGTH + stress::ENTRY_LENGTH + 10];
+        bytes[12..14].copy_from_slice(&stress::SUPPORTED_VERSION.to_be_bytes());
+        let offset = stress::HEADER_LENGTH;
+        bytes[offset..offset + 4].copy_from_slice(&1_u32.to_be_bytes());
+        bytes[offset + 4..offset + 8].copy_from_slice(&2_u32.to_be_bytes());
+
+        let value = serde_json::to_value(StressResult::Parsed(stress::parse(&bytes)))
+            .expect("stress document serializes");
+        assert_eq!(value["completeness"], "incomplete");
+        assert_eq!(value["entries"].as_array().map(Vec::len), Some(1));
+        assert!(
+            !serde_json::to_string(&value)
+                .expect("document string")
+                .contains("payloadHex"),
+            "the status document carries metadata, not the raw payload"
+        );
+
+        // A normal complete read still says so after the session adds the metadata.
+        let complete_len = stress::HEADER_LENGTH + stress::ENTRY_LENGTH;
+        let mut complete = bytes[..complete_len].to_vec();
+        complete[0..8].copy_from_slice(&(complete_len as u64).to_be_bytes());
+        let value = serde_json::to_value(StressResult::Parsed(stress::parse(&complete)))
+            .expect("complete stress document serializes");
+        assert_eq!(value["completeness"], "complete");
     }
 
     #[test]

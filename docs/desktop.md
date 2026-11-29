@@ -495,7 +495,7 @@ A missing row is `notSynced`. The other states are deliberately distinct:
 | `stale` | records were parsed, but every one falls outside the requested window; the read is not proof of this window and does not update the last successful read |
 | `unsupported` | the watch does not advertise the service, command, expanded bit or file |
 | `unrecognized` | the file or document format is not one this app decodes |
-| `failed` | the transfer, parse or read was interrupted, or the report was truncated |
+| `failed` | the transfer, parse or read was interrupted, the report was truncated, or a stress series is incomplete/unknown |
 | `notSynced` | the source was not attempted in the latest run (a dead link, a cancelled run or an excluded area) |
 
 `empty` never becomes `0`, `0 min` or "no activity". It says the watch answered for that window and
@@ -509,8 +509,10 @@ Basic sleep uses only codes `0x06` and `0x07`; a successful read of the Fit 4's 
 `empty`, not a zero-hour night. Detailed sleep is `ok` only when a parsed record overlaps the
 requested window; an empty list is `empty`, and old-only records are `stale`. A legacy fallback is
 named by its origin. Stress is `unrecognized` for the Fit 4's version 3584 because no decoder is
-documented for that layout; a version-3 file whose announced size leaves a trailing partial record
-is `failed`, not a complete series. The raw file stays in the store; neither state is coverage.
+documented for that layout. A version-3 stress series is `failed` unless the actual downloaded
+length is whole 66-byte entries and a credible nonzero declared size agrees; trailing bytes, a
+declared size that disagrees with the download, or a zero declared size are incomplete or unknown
+and never earn stress coverage. The raw file stays in the store.
 
 Sleep shows the basic and detailed states beside the night list and uses them for its empty state.
 Trends shows the stress state above or instead of the stress chart. Diagnostics lists all three
