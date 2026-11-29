@@ -47,12 +47,22 @@ const DEVICE: DeviceInfo = {
 
 const DEVICE_WITH_SWITCH: DeviceInfo = {
   ...DEVICE,
+  alarms: [
+    {
+      index: 0,
+      enabled: true,
+      hour: 6,
+      minute: 45,
+      repeatDays: [1, 2, 3, 4, 5],
+      name: "Morning alarm",
+    },
+  ],
   settings: [
     {
       id: "alarms",
       title: "Alarms",
       description: "What the watch reports.",
-      rows: [{ label: "Morning alarm", value: "On", hint: "07:30" }],
+      rows: [{ label: "Morning alarm", value: "On", hint: "06:45, weekdays" }],
     },
   ],
 };
@@ -93,9 +103,19 @@ describe("Watch settings", () => {
     const markup = render(DEVICE_WITH_SWITCH);
 
     expect(markup).toContain("Morning alarm");
-    expect(markup).toMatch(/aria-label="Morning alarm"[^>]*disabled/);
+    expect(markup).toContain("06:45 · weekdays");
+    expect(markup).toMatch(/aria-label="Morning alarm enabled"[^>]*disabled/);
     expect(markup).toContain('aria-checked="true"');
-    expect(markup).toMatch(/<fieldset[^>]*disabled/);
+    // Editing needs the verified Fit 4 connection; this fixture has no connection snapshot.
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Edit<\/button>/);
+  });
+
+  it("shows the repeat-aware next alarm instead of assuming tomorrow", () => {
+    const markup = render(DEVICE_WITH_SWITCH);
+
+    expect(markup).toContain("Next alarm");
+    expect(markup).toContain("06:45");
+    expect(markup).toContain("Mon 23 Nov");
   });
 
   it("shows an empty state when the last read returned no groups", () => {

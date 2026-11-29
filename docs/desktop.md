@@ -321,6 +321,14 @@ chevron opens the area menu.
 | `watchfaces` | off | Watchfaces screen; Watch settings count |
 | `apps` | off | Watch settings: installed apps |
 
+Watch settings shows each event alarm's time, enabled flag and repeat days, and a next-alarm line
+computed from the repeat mask rather than assuming tomorrow. A one-shot alarm has no date in the
+watch's data, so the screen says that instead of inventing one. The alarm editor changes exactly one
+existing event alarm's time, enabled flag and repeat days on the verified Watch Fit 4 only; it asks
+for confirmation, sends one full-list `08/01` with every sibling preserved, reads the list back, and
+reports success only on a matching readback. The backend enforces the model/capability/stale gates
+and returns an unconfirmed error for a timeout or mismatch; see `docs/data/other.md`, "Alarms".
+
 `p2p` is deliberately absent: it returns temperature, HRV, emotion and apnea, but no desktop screen
 renders those, so offering it would only add a connection. `contacts` is not selectable either; Watch
 settings shows its capacity from the reads it already has. The six standard areas are the old

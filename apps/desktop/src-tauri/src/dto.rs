@@ -1019,6 +1019,35 @@ pub struct AlarmInfo {
     pub name: String,
 }
 
+/// The editable part of one event alarm.
+///
+/// Weekday numbers are 1 = Monday … 7 = Sunday, matching [`AlarmInfo::repeat_days`]; an empty list
+/// means once. The name is not editable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmSettings {
+    /// Enabled flag.
+    pub enabled: bool,
+    /// Hour, 0–23.
+    pub hour: u32,
+    /// Minute, 0–59.
+    pub minute: u32,
+    /// Weekday numbers, 1 = Monday … 7 = Sunday. Empty means once.
+    pub repeat_days: Vec<u32>,
+}
+
+/// The result of one confirmed alarm update.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AlarmManageResult {
+    /// The changed alarm after the readback.
+    pub alarm: AlarmInfo,
+    /// Every event alarm after the readback, in watch order.
+    pub alarms: Vec<AlarmInfo>,
+    /// Time from the fresh read to the readback, in milliseconds.
+    pub elapsed_ms: u32,
+}
+
 /// One read-only setting row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

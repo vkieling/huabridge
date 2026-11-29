@@ -125,6 +125,13 @@ pub enum Intent {
     /// delete operations `1` and `4`). It never sends a read or another write; see
     /// `docs/data/other.md`, "Music operations".
     MusicManage,
+    /// Authenticate with a stored credential and change one existing event alarm (`08/01`).
+    ///
+    /// Its rows are the fresh `08/03` read and the post-write `08/03` readback, plus `08/01` in
+    /// both directions. The reference client's `Alarms.EventAlarmsRequest` replaces the whole
+    /// event-alarm list, so the intent needs the read even though only one item changes. The
+    /// smart-alarm commands `08/02`/`08/04` stay out; see `docs/data/other.md`, "Alarms".
+    AlarmManage,
     /// Authenticate with a stored credential and activate or delete one installed watchface
     /// (`watchfaces activate|delete`).
     ///
@@ -429,6 +436,39 @@ pub const WATCHFACE_OPERATIONS: [u8; 2] = [1, 2];
 pub fn is_allowed_watchface_operation(intent: Intent, operation: u8) -> bool {
     intent == Intent::WatchfaceManage && WATCHFACE_OPERATIONS.contains(&operation)
 }
+
+/// Event-alarm change over `08/01`, plus the fresh read and post-write readback.
+///
+/// Sources: `docs/data/other.md`, "Alarms" (the `08/01` item layout and the `08/03` read) and the
+/// reference client's `Alarms.EventAlarmsRequest`, which re-encodes every event alarm on each
+/// change and therefore makes `08/01` a whole-list replace. No smart-alarm row is present:
+/// `08/02` and `08/04` are never sent by this intent.
+const ALARM_MANAGE: &[PolicyRow] = &[
+    row(
+        0x08,
+        0x03,
+        HOST,
+        "docs/data/other.md event alarms (fresh read)",
+    ),
+    row(
+        0x08,
+        0x01,
+        HOST,
+        "docs/data/other.md event alarms (full-list write)",
+    ),
+    row(
+        0x08,
+        0x03,
+        WATCH,
+        "docs/data/other.md event alarms reply / readback",
+    ),
+    row(
+        0x08,
+        0x01,
+        WATCH,
+        "docs/data/other.md event alarms write reply",
+    ),
+];
 
 /// Watchface activate/delete over `27/03`, plus the reads needed before and after it.
 ///
@@ -807,6 +847,13 @@ pub fn allowed_commands(intent: Intent) -> impl Iterator<Item = PolicyRow> {
             push(WATCHFACE_MANAGE);
             push(PUSHES);
         }
+        Intent::AlarmManage => {
+            push(AUTH_RECONNECT);
+            push(CAPABILITIES);
+            push(ACCOUNT);
+            push(ALARM_MANAGE);
+            push(PUSHES);
+        }
     }
 
     rows.into_iter()
@@ -851,6 +898,7 @@ mod tests {
             Intent::UploadMusic,
             Intent::MusicManage,
             Intent::WatchfaceManage,
+            Intent::AlarmManage,
         ];
         intents.extend(Area::ALL.into_iter().map(Intent::Fetch));
         intents
@@ -971,6 +1019,7 @@ mod tests {
             Intent::UploadMusic,
             Intent::MusicManage,
             Intent::WatchfaceManage,
+            Intent::AlarmManage,
         ]) {
             assert!(
                 is_allowed(intent, 0x1a, 0x05, Direction::HostToWatch),
@@ -1303,6 +1352,52 @@ mod tests {
     }
 
     #[test]
+    fn alarm_manage_allows_only_the_event_alarm_read_and_write() {
+        let manage = Intent::AlarmManage;
+        for (service, command) in [(0x08, 0x01), (0x08, 0x03)] {
+            assert!(
+                is_allowed(manage, service, command, Direction::HostToWatch),
+                "alarm manage should send {service:02x}/{command:02x}"
+            );
+            assert!(
+                is_allowed(manage, service, command, Direction::WatchToHost),
+                "alarm manage should accept {service:02x}/{command:02x}"
+            );
+        }
+        assert!(is_allowed(manage, 0x1a, 0x05, Direction::HostToWatch));
+
+        // The smart alarm is read and written by separate commands this intent never sends.
+        for (service, command) in [(0x08, 0x02), (0x08, 0x04)] {
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(manage, service, command, direction),
+                    "alarm manage must not use {service:02x}/{command:02x}"
+                );
+            }
+        }
+
+        // Every other intent refuses the event-alarm write in both directions.
+        for intent in every_intent() {
+            if intent == Intent::AlarmManage {
+                continue;
+            }
+            for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+                assert!(
+                    !is_allowed(intent, 0x08, 0x01, direction),
+                    "intent {intent:?} must not use 08/01"
+                );
+            }
+        }
+        assert_eq!(deny_reason(0x08, 0x01), None);
+        assert!(!is_allowed(
+            Intent::Fetch(Area::Alarms),
+            0x08,
+            0x01,
+            Direction::HostToWatch
+        ));
+    }
+
+    #[test]
     fn watchface_operations_allow_only_activate_and_delete_in_the_manage_intent() {
         assert_eq!(WATCHFACE_OPERATIONS, [1, 2]);
         for operation in WATCHFACE_OPERATIONS {
@@ -1338,6 +1433,7 @@ mod tests {
             Intent::UploadMusic,
             Intent::MusicManage,
             Intent::WatchfaceManage,
+            Intent::AlarmManage,
         ]
         .into_iter()
         .chain(Area::ALL.into_iter().map(Intent::Fetch))
@@ -1372,6 +1468,7 @@ mod tests {
                         | Intent::UploadMusic
                         | Intent::MusicManage
                         | Intent::WatchfaceManage
+                        | Intent::AlarmManage
                         | Intent::Fetch(_)
                 ),
                 "intent {intent:?} has the wrong account submission rule"

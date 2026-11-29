@@ -263,6 +263,36 @@ impl WatchOpener {
         }
     }
 
+    /// Opens one event-alarm update session: the simulator restricted to
+    /// `Intent::AlarmManage`, or the helper.
+    ///
+    /// # Errors
+    ///
+    /// [`ConnectError`] from the transport, the credential check or the handshake.
+    pub async fn open_alarm_manage(&mut self) -> Result<AuthenticatedSession, ConnectError> {
+        match self.setup.mode {
+            Mode::Demo => {
+                let mut config = huabridge_sim::engine::SimConfig::for_scenario(
+                    huabridge_sim::Scenario::Default,
+                )
+                .with_model(self.setup.sim_model)
+                .with_intent(huabridge_proto::policy::Intent::AlarmManage);
+                if let Some(now) = self.setup.demo_now {
+                    config = config.with_now(now);
+                }
+                let (transport, _watch) = SimTransport::start(config)?;
+                self.connect(transport, SessionIntent::AlarmManage, Area::Alarms)
+                    .await
+            }
+            Mode::Live => {
+                let transport =
+                    open_helper_transport(&self.setup.device_address, LIVE_TIMEOUT).await?;
+                self.connect(transport, SessionIntent::AlarmManage, Area::Alarms)
+                    .await
+            }
+        }
+    }
+
     /// Runs the shared connect sequence and keeps its progress lines.
     async fn connect<T: Transport + 'static>(
         &mut self,
