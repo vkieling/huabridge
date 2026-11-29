@@ -22,6 +22,8 @@ import type {
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
+  ExportFile,
+  ExportFormat,
   IsoDate,
   IsoInstant,
   LibrarySummary,
@@ -139,6 +141,18 @@ export interface DataSource {
 
   workouts(): Promise<WorkoutSummary[]>;
   workout(id: string): Promise<WorkoutDetail>;
+  /**
+   * Saves one workout to HuaBridge's private exports folder. The command chooses the folder;
+   * the screen never supplies a path. GPX rejects a workout without usable GPS points.
+   */
+  exportWorkout(id: string, format: ExportFormat): Promise<ExportFile>;
+  /**
+   * Saves the daily rows for `from`..`to` inclusive (the same query the Trends chart reads).
+   * Missing measurements are empty CSV cells, and every header names its unit.
+   */
+  exportDailyMetrics(from: IsoDate, to: IsoDate): Promise<ExportFile>;
+  /** Reveals the one backend-chosen exports folder in the system file manager. */
+  revealExports(): Promise<void>;
 
   /* watch */
   deviceInfo(): Promise<DeviceInfo>;

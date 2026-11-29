@@ -472,3 +472,30 @@ commands, deadlines, pauses and cancellation are unchanged (`sync_timing_does_no
 The ignored simulator benchmarks (`sync_timing_benchmark`,
 `sync_timing_desktop_benchmark` in `crates/huabridge-session/tests/session2_fetch.rs`) check
 accounting offline and prove no Bluetooth throughput.
+
+## Workout and daily export
+
+The workout screen exports one stored session as GPX 1.1 or TCX 2.0, and Trends exports its selected
+week, month or year as one daily CSV. Both commands read only the local store; they never connect to
+the watch or make a network request. The **Export** / **Export CSV** button opens a dialog with the
+format (for a workout), the range, the privacy note, **Save** and **Cancel**. Closing or cancelling
+writes nothing.
+
+The command chooses the destination; the webview never sends a filesystem path. Files land in
+`<store data directory>/exports` (the directory is 0700 and each file 0600 on Unix), and the success
+panel names the exact path and offers **Reveal in Finder**. This is the app-local save path because
+the desktop bundle has no file-dialog plugin; opening an arbitrary path is deliberately not exposed.
+
+- **GPX** is offered only when the stored route has at least one usable GPS point. It carries the
+  position, optional altitude and time; the pause byte is not a GPX concept.
+- **TCX** also handles an indoor workout. It writes the summary start and duration, the watch's
+  sections as laps, heart-rate and cadence samples, and the GPS position when one exists. A field the
+  watch did not record is omitted instead of written as zero; TCX's required `Intensity` and
+  `TriggerMethod` use their neutral values.
+- **Daily CSV** is one row per local day for the exact inclusive `from`/`to` window the Trends chart
+  requested, from the same `daily_metrics` query. The header names every unit (`caloriesKcal`,
+  `distanceMeters`, `heartRateBpm`, `spo2Percent`, …). A missing measurement is an empty cell; a
+  recorded zero stays `0`.
+
+All three files contain personal health data (a GPS export also contains the recorded route). They are
+never written to the trace, the log or an error message, and should be shared deliberately.

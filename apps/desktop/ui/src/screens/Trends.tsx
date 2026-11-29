@@ -7,7 +7,7 @@
  * brief asks for them by name.
  */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
@@ -31,6 +31,7 @@ import { areaStyle } from "../components/areas";
 import { BarChart, type BarDatum } from "../components/charts/BarChart";
 import { LineChart, type LineDatum } from "../components/charts/LineChart";
 import { SleepWindowChart } from "../components/charts/SleepWindowChart";
+import ExportDialog from "../components/ExportDialog";
 import {
   EmptyState,
   ErrorBlock,
@@ -135,6 +136,7 @@ export default function Trends() {
   const [search, setSearch] = useSearchParams();
   const metric: MetricId = isMetric(params.metric) ? params.metric : "steps";
   const range: RangeKey = isRange(search.get("range")) ? (search.get("range") as RangeKey) : "month";
+  const [exportOpen, setExportOpen] = useState(false);
 
   // `dataSource.now` is the Tauri source's `localNow` (the clock `metricSeries` already used) and
   // the mock's fixed today, so the window and the demo rows agree.
@@ -182,7 +184,12 @@ export default function Trends() {
         title="Trends"
         subtitle={`One measure at a time, with the 30-day mean beside it. ${rangeLabel.toLowerCase()}, read from the watch's per-day records.`}
         actions={
-          <Segmented label="Time range" value={range} options={RANGE_OPTIONS} onChange={setRange} />
+          <>
+            <button type="button" className="btn" onClick={() => setExportOpen(true)}>
+              Export CSV
+            </button>
+            <Segmented label="Time range" value={range} options={RANGE_OPTIONS} onChange={setRange} />
+          </>
         }
       />
 
@@ -301,6 +308,22 @@ export default function Trends() {
           )}
         </Panel>
       </div>
+
+      <ExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        title="Export daily CSV"
+        description={`${rangeFrom(today, range)} to ${today} · one row per day`}
+        note="The same daily rows this screen reads, with every measure in its own column. A day without a reading leaves that cell empty; a recorded zero stays zero."
+        privacy={
+          <>
+            <strong>This file contains personal health data.</strong> It stays local and is written
+            with owner-only permissions inside HuaBridge’s private exports folder; share it deliberately.
+          </>
+        }
+        onSave={() => dataSource.exportDailyMetrics(rangeFrom(today, range), today)}
+        onReveal={() => dataSource.revealExports()}
+      />
     </>
   );
 }

@@ -715,6 +715,31 @@ pub struct Spo2Range {
     pub avg: i64,
 }
 
+/* ------------------------------------------------------------------ exports */
+
+/// The file format a workout export writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportFormat {
+    /// GPX 1.1, for a workout with a usable GPS track.
+    Gpx,
+    /// TCX 2.0, for a GPS or indoor workout.
+    Tcx,
+}
+
+/// One file the export commands wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportFile {
+    /// Absolute path in HuaBridge's private exports folder.
+    pub path: String,
+    /// Base name the save dialog and the success message show.
+    pub file_name: String,
+    /// File size in bytes.
+    #[specta(type = specta_typescript::Number)]
+    pub byte_count: u64,
+}
+
 /* ------------------------------------------------------------------ workouts */
 
 /// The activity kind the screens colour and filter by.

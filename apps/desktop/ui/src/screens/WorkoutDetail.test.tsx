@@ -66,6 +66,13 @@ function render(detail: WorkoutDetail): string {
   );
 }
 
+describe("WorkoutDetail export action", () => {
+  it("offers the local export from a stored workout", () => {
+    const markup = render(DETAIL);
+    expect(markup).toContain(">Export</button>");
+  });
+});
+
 describe("WorkoutDetail colour cues", () => {
   it("puts an area cue before each summary label", () => {
     const markup = render(DETAIL);

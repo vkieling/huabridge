@@ -27,6 +27,8 @@ import type {
   DemoStatus,
   DeviceInfo,
   DeviceSummary,
+  ExportFile,
+  ExportFormat,
   IsoDate,
   IsoInstant,
   LibrarySummary,
@@ -320,6 +322,18 @@ export const tauriSource: DataSource = {
 
   async workouts(): Promise<WorkoutSummary[]> {
     return call(commands.workouts());
+  },
+
+  async exportWorkout(id: string, format: ExportFormat): Promise<ExportFile> {
+    return call(commands.exportWorkout(id, format));
+  },
+
+  async exportDailyMetrics(from: IsoDate, to: IsoDate): Promise<ExportFile> {
+    return call(commands.exportDailyMetrics(from, to));
+  },
+
+  async revealExports(): Promise<void> {
+    await call(commands.revealExports());
   },
 
   async workout(id: string): Promise<WorkoutDetail> {

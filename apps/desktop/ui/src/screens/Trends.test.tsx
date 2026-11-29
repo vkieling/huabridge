@@ -201,6 +201,7 @@ describe("Trends daily reads", () => {
 
     expect(markup).toContain("10,366");
     expect(markup).toContain("Steps, per day");
+    expect(markup).toContain("Export CSV");
     expect(markup).toContain("Resting heart rate for the last 30 days");
     expect(markup).not.toContain("This read failed");
   });

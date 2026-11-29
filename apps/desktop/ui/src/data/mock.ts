@@ -2969,6 +2969,28 @@ export const mockSource: DataSource = {
     return found.detail;
   },
 
+  async exportWorkout(id, format) {
+    await latency();
+    failIfAsked("The workout export");
+    const found = WORKOUTS.find((workout) => workout.summary.id === id);
+    const date = found?.summary.start.slice(0, 10) ?? MOCK_TODAY;
+    const kind = found?.summary.kind ?? "workout";
+    const number = found?.summary.number ?? 0;
+    const fileName = `${date}-${kind}-${number}.${format}`;
+    return { path: `/demo/exports/${fileName}`, fileName, byteCount: 4_096 };
+  },
+
+  async exportDailyMetrics(from, to) {
+    await latency();
+    failIfAsked("The daily export");
+    const fileName = `huabridge-daily-${from}-to-${to}.csv`;
+    return { path: `/demo/exports/${fileName}`, fileName, byteCount: 2_048 };
+  },
+
+  async revealExports() {
+    await latency();
+  },
+
   async deviceInfo() {
     await latency();
     failIfAsked("Device information");

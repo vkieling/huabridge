@@ -360,6 +360,18 @@ export interface SleepNight extends SleepNightSummary {
   notes: string[];
 }
 
+/* ----------------------------------------------------------------- exports */
+
+/** Workout interchange format. GPX needs a GPS track; TCX also handles an indoor session. */
+export type ExportFormat = "gpx" | "tcx";
+
+/** One file written to HuaBridge's private exports folder. */
+export interface ExportFile {
+  path: string;
+  fileName: string;
+  byteCount: number;
+}
+
 /* ---------------------------------------------------------------- workouts */
 
 export type WorkoutKind =

@@ -174,6 +174,9 @@ pub enum CommandError {
     /// The watch has no sleep record for that night.
     #[error("No sleep record was stored for {0}.")]
     SleepNightNotFound(String),
+    /// A local export could not be rendered or written.
+    #[error("The export could not be written: {0}")]
+    Export(String),
 }
 
 impl From<huabridge_store::schema::StoreError> for CommandError {
