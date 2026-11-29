@@ -20,6 +20,18 @@ equally. `CONTRIBUTING.md` is normative for humans.
 - Watch credentials live in `~/.config/huabridge/credentials.json` (mode 0600), the only source;
   rebuilding never prompts.
 
+## Tests
+
+A test earns its place by protecting behaviour a user, the watch or the protocol depends on:
+parsing and encoding, `huabridge_proto::policy`, redaction, data completeness, sync ordering,
+simulator end-to-end flows and fixes for real bugs. If you cannot name the failure it catches, do
+not add it.
+
+- Never restate a constant, `Debug`/`Default`, a getter or a re-export.
+- Never pin exact CSS classes, layout declarations or copy that is not a contract.
+- Never re-test a library or language behaviour, or assert that a mock echoes its input.
+- Fold near-identical table rows into one parameterized test instead of a second test.
+
 ## Layout and contracts
 
 - `crates/*/src/lib.rs` and every `mod.rs` declare all modules up front: edit implementation files,
