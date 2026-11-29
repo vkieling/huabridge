@@ -169,6 +169,12 @@ In-process tests can also inject unsolicited `37/01` pushes into a music upload 
 between chunks, before `25/09`, while the host waits) or `with_upload_push_flood` (more than the
 skip limit). Both are off by default, so exported fixtures are unchanged.
 
+`SimConfig::with_upload_round(UploadRound::FIT_4)` makes the virtual watch ask for the live Fit 4's
+shape: 935-byte `28/06` sub-packets and 7,480-byte `28/05` rounds (eight sub-packets). It replies
+with the next `28/05` only once the whole requested range is stored, which is what makes a round
+one batch on the host side. The default stays the synthetic 4,096-byte unit and request, so
+exported fixtures do not change.
+
 ### Authentication pushes (`SimConfig::with_auth_pushes`)
 
 `SimConfig::with_auth_pushes(AuthPushes)` models the watch that sends DataSync pushes before the

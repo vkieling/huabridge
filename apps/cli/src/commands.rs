@@ -30,7 +30,7 @@ use huabridge_session::fetch::{
     fetch_areas,
 };
 use huabridge_session::music_manage::{DeleteMusicRequest, UNREACHABLE_DELETE_NOTE};
-use huabridge_session::music_upload::{UPLOAD_METADATA_WAIT, UploadOptions, UploadSessions};
+use huabridge_session::music_upload::{UploadOptions, UploadSessions};
 use huabridge_session::watchface_manage::{UNREACHABLE_MANAGE_NOTE, WatchfaceManageRequest};
 use huabridge_store::credential_file::FileCredentialStore;
 
@@ -672,18 +672,7 @@ pub async fn music_upload(
 
     let profile = backend.prepare_session().await?;
     require_write_support(&profile, args.experimental_ok)?;
-    let capabilities = read_capabilities(backend, &resolved.account, &profile).await?;
     let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
-    if let Some(problem) =
-        huabridge_session::music_upload::upload_problem(&file_name, size, &capabilities)
-    {
-        return Err(CliError::failure(problem));
-    }
-
-    eprintln!(
-        "This writes to your watch: uploads {file_name} ({} KB).",
-        size.saturating_add(1023) / 1024
-    );
     let started = std::time::Instant::now();
     // With the account submitted on every connection a full song fits one connection for the Fit
     // 4 (`docs/data/fit4-observed.md` quirk 8). A model whose profile documents a connection limit
@@ -701,6 +690,29 @@ pub async fn music_upload(
         current: first,
         previous: Vec::new(),
     };
+    // The pre-upload check reads `25/04`/`25/05` on the connection the upload then uses, so a
+    // successful upload opens one connection instead of a read-only one plus the upload.
+    let capabilities =
+        match huabridge_session::music_upload::read_upload_capabilities(sessions.session()).await {
+            Ok(capabilities) => capabilities,
+            Err(error) => {
+                sessions.session().close().await;
+                return Err(CliError::failure(format!(
+                    "the watch's music capabilities could not be read: {error}"
+                )));
+            }
+        };
+    if let Some(problem) =
+        huabridge_session::music_upload::upload_problem(&file_name, size, &capabilities)
+    {
+        sessions.session().close().await;
+        return Err(CliError::failure(problem));
+    }
+
+    eprintln!(
+        "This writes to your watch: uploads {file_name} ({} KB).",
+        size.saturating_add(1023) / 1024
+    );
     let metadata = huabridge_session::music_upload::MusicUploadMetadata {
         file_name: file_name.clone(),
         title: title.clone(),
@@ -784,9 +796,8 @@ pub async fn music_upload(
             }
         } else {
             println!(
-                "The watch did not ask for the title and artist within {} s, so it keeps its own \
-                 name for the track.",
-                UPLOAD_METADATA_WAIT.as_secs()
+                "The watch did not ask for the title and artist before the host closed the \
+                 connection, so it keeps its own name for the track."
             );
         }
         println!(
@@ -1195,28 +1206,6 @@ impl UploadSessions for BackendSessions<'_> {
         self.previous.push(previous);
         Ok(())
     }
-}
-
-/// Reads the `25/04` capabilities and stored tracks on a fresh read-only session.
-async fn read_capabilities(
-    backend: &Backend,
-    account: &huabridge_session::account::Account,
-    profile: &huabridge_devices::profile::DeviceProfile,
-) -> Result<huabridge_session::music_upload::UploadCapabilities, CliError> {
-    let mut opener = backend.opener(account.clone(), profile.clone())?;
-    let mut session = opener
-        .open(Area::Music)
-        .await
-        .map_err(|error| CliError::failure(error.to_string()))?;
-    let capabilities =
-        huabridge_session::music_upload::read_upload_capabilities(&mut session).await;
-    session.close().await;
-    check_sim_policy(&opener)?;
-    capabilities.map_err(|error| {
-        CliError::failure(format!(
-            "the watch's music capabilities could not be read: {error}"
-        ))
-    })
 }
 
 /// Fails when the simulator refused a host command the intent does not allow.

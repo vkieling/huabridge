@@ -110,6 +110,36 @@ pub enum UploadCutoff {
     AfterBytes(u32),
 }
 
+/// Size of one `28/06` sub-packet and of one `28/05` request, as the virtual watch asks them.
+///
+/// The default is the synthetic watch's own 4,096-byte unit and request. [`UploadRound::FIT_4`] is
+/// the live Fit 4's pair: 935-byte sub-packets, eight per round (`7480 = 8 × 935`). It exists so
+/// the batching path can be exercised with the round shape the live measurement will use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadRound {
+    /// `28/04` tag `05`, the largest bytes in one `28/06` sub-packet.
+    pub unit_size: u32,
+    /// `28/05` tag `03`, the largest bytes one request asks for (`8 × 935` on the Fit 4).
+    pub chunk_size: u32,
+}
+
+impl UploadRound {
+    /// The live Fit 4's observed round.
+    pub const FIT_4: Self = Self {
+        unit_size: 935,
+        chunk_size: 7_480,
+    };
+}
+
+impl Default for UploadRound {
+    fn default() -> Self {
+        Self {
+            unit_size: crate::areas::other::UPLOAD_UNIT_SIZE,
+            chunk_size: crate::areas::other::UPLOAD_CHUNK_SIZE,
+        }
+    }
+}
+
 /// What a virtual watch does with a `28/02` for a file an earlier connection left unfinished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadResumeMode {
@@ -407,6 +437,11 @@ pub struct SimConfig {
     /// How a second `28/02` for a cut upload is answered; `None` behaves like a watch that
     /// forgot the partial file.
     pub upload_resume: Option<UploadResume>,
+    /// `28/04` unit size and `28/05` request size the virtual watch uses.
+    ///
+    /// `None` keeps the synthetic 4,096-byte pair; [`UploadRound::FIT_4`] asks for 8 × 935 like the
+    /// live Fit 4, so a test can compare the batched and sequential writes on the real round shape.
+    pub upload_round: Option<UploadRound>,
     /// When the watch asks for the uploaded track's metadata (`25/09`).
     ///
     /// [MusicMetadataTiming::AfterCompletion] is the 2026-11-23 live observation; a test that wants
@@ -486,6 +521,7 @@ impl Default for SimConfig {
             upload_pushes: None,
             upload_cutoff: None,
             upload_resume: None,
+            upload_round: None,
             music_metadata_timing: MusicMetadataTiming::default(),
             music_stored_name: MusicStoredName::default(),
             music_library: crate::areas::other::MusicLibraryModel::default(),
@@ -517,6 +553,7 @@ impl std::fmt::Debug for SimConfig {
             .field("upload_pushes", &self.upload_pushes)
             .field("upload_cutoff", &self.upload_cutoff)
             .field("upload_resume", &self.upload_resume)
+            .field("upload_round", &self.upload_round)
             .field("music_metadata_timing", &self.music_metadata_timing)
             .field("music_stored_name", &self.music_stored_name)
             .field("music_library", &self.music_library)
@@ -635,6 +672,16 @@ impl SimConfig {
     #[must_use]
     pub fn with_upload_resume(mut self, resume: UploadResume) -> Self {
         self.upload_resume = Some(resume);
+        self
+    }
+
+    /// Sets the `28/04` unit size and `28/05` request size, see [`UploadRound`].
+    ///
+    /// [`UploadRound::FIT_4`] makes the virtual watch ask for 8 × 935-byte rounds like the live
+    /// Fit 4; the default stays the synthetic 4,096-byte pair so existing fixtures do not change.
+    #[must_use]
+    pub const fn with_upload_round(mut self, round: UploadRound) -> Self {
+        self.upload_round = Some(round);
         self
     }
 
@@ -1563,6 +1610,7 @@ fn responders(
         P2pResponder::new(),
         OtherResponder::new(dataset)
             .with_upload(config.upload_cutoff, config.upload_resume.clone())
+            .with_upload_round(config.upload_round.unwrap_or_default())
             .with_music_metadata(config.music_metadata_timing, config.music_stored_name)
             .with_music_library(config.music_library.clone())
             .with_music_operation_echo(config.music_operation_echo)

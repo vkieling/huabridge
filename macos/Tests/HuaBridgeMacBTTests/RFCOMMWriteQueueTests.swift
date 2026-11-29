@@ -28,6 +28,129 @@ final class RFCOMMWriteQueueTests: XCTestCase {
         XCTAssertEqual(harness.writer.maximumOutstanding, 1)
     }
 
+    func testTheShippedWindowIsOneAndTheEnvironmentIsClamped() {
+        XCTAssertEqual(RFCOMMWriteWindow.resolved(nil), 1)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved(""), 1)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved("0"), 1)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved("-3"), 1)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved("abc"), 1)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved("1"), 1)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved("2"), 2)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved(" 4 "), 4)
+        XCTAssertEqual(RFCOMMWriteWindow.resolved("99"), 4, "a typo cannot open an unbounded window")
+        XCTAssertEqual(RFCOMMWriteWindow.environmentVariable, "HUABRIDGE_HELPER_WRITE_WINDOW")
+
+        let harness = QueueHarness(mtu: 2)
+        _ = harness.write(Data([0, 1, 2, 3]), timeout: 5)
+        XCTAssertEqual(
+            harness.writer.maximumOutstanding,
+            1,
+            "the default is still one fragment at a time"
+        )
+    }
+
+    /// A window overlaps submissions but consumes completions in submission order.
+    func testAWindowOverlapsSubmissionsAndKeepsByteOrder() {
+        let harness = QueueHarness(mtu: 2, window: 2)
+        let completion = harness.write(Data([0, 1, 2, 3, 4]), timeout: 5)
+
+        XCTAssertEqual(harness.writer.submitted, [Data([0, 1]), Data([2, 3])])
+        XCTAssertEqual(harness.writer.maximumOutstanding, 2)
+        XCTAssertEqual(completion.count, 0)
+
+        // The second fragment completes first. Nothing may advance past the missing prefix.
+        harness.writer.complete(1)
+        XCTAssertEqual(completion.count, 0)
+        XCTAssertEqual(harness.writer.submitted.count, 2, "the window stays full")
+
+        harness.writer.complete(0)
+        XCTAssertEqual(
+            harness.writer.submitted,
+            [Data([0, 1]), Data([2, 3]), Data([4])],
+            "two completions free the window for the next fragment"
+        )
+        XCTAssertEqual(completion.count, 0)
+
+        harness.writer.complete(2)
+        XCTAssertEqual(completion.count, 1)
+        XCTAssertTrue(completion[0].isSuccess)
+    }
+
+    /// `kIOReturnNoResources` is backpressure: the fragment is retried when a completion arrives.
+    func testNoResourcesIsRetriedOnTheNextCompletionAndNeverPoisones() {
+        let harness = QueueHarness(mtu: 2, window: 2)
+        harness.writer.noResourcesAt = [2]
+        let completion = harness.write(Data([0, 1, 2, 3, 4]), timeout: 5)
+
+        XCTAssertEqual(harness.writer.submitted, [Data([0, 1])], "the second submission was refused")
+        XCTAssertEqual(completion.count, 0, "backpressure is not a failure")
+
+        harness.writer.complete(0)
+        XCTAssertEqual(
+            harness.writer.submitted,
+            [Data([0, 1]), Data([2, 3]), Data([4])],
+            "the refused fragment is retried in order and the window refills"
+        )
+        harness.writer.complete(1)
+        harness.writer.complete(2)
+
+        XCTAssertEqual(completion.count, 1)
+        XCTAssertTrue(completion[0].isSuccess)
+        XCTAssertEqual(harness.queue.lastStatistics?.fragments, 3)
+    }
+
+    /// With nothing outstanding, no completion can wake a retry: the write fails, stream usable.
+    func testNoResourcesWithNothingOutstandingFailsWithoutPoisoning() {
+        let harness = QueueHarness(mtu: 2)
+        harness.writer.noResourcesAt = [1]
+        let first = harness.write(Data([0, 1]), timeout: 5)
+
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(first[0].failureValue?.error, .channel(kIOReturnNoResources))
+        XCTAssertEqual(first[0].failureValue?.streamUsable, true)
+        XCTAssertTrue(harness.writer.submitted.isEmpty)
+
+        harness.writer.noResourcesAt = []
+        let second = harness.write(Data([2, 3]), timeout: 5)
+        harness.writer.complete(0)
+        XCTAssertTrue(second[0].isSuccess, "the stream was never poisoned")
+    }
+
+    /// A failure after any accepted fragment poisons the stream, whatever the window.
+    func testAWindowedFailurePoisonsTheStreamAndStopsSubmitting() {
+        let harness = QueueHarness(mtu: 2, window: 2)
+        let completion = harness.write(Data([0, 1, 2, 3, 4]), timeout: 5)
+
+        harness.writer.complete(1, status: kIOReturnError)
+        XCTAssertEqual(completion.count, 0, "the prefix is still outstanding")
+        harness.writer.complete(0)
+
+        XCTAssertEqual(completion.count, 1)
+        XCTAssertEqual(completion[0].failureValue?.error, .channel(kIOReturnError))
+        XCTAssertEqual(completion[0].failureValue?.streamUsable, false)
+        XCTAssertEqual(harness.writer.submitted.count, 2, "no fragment after the failure")
+
+        let later = harness.write(Data([9]), timeout: 5)
+        XCTAssertEqual(later[0].failureValue?.error, .closed)
+    }
+
+    /// The one deadline still covers a windowed command and poisons after a partial write.
+    func testAWindowedWriteKeepsTheSingleDeadlineAndPoisonsOnTimeout() {
+        let harness = QueueHarness(mtu: 2, window: 2)
+        let completion = harness.write(Data([0, 1, 2, 3, 4]), timeout: 5)
+
+        harness.scheduler.now = 106
+        harness.scheduler.fire(0)
+
+        XCTAssertEqual(completion.count, 1)
+        XCTAssertEqual(completion[0].failureValue?.error, .timeout)
+        XCTAssertEqual(completion[0].failureValue?.streamUsable, false)
+        XCTAssertEqual(harness.scheduler.scheduled.count, 1, "one deadline for the whole command")
+
+        harness.writer.complete(0)
+        XCTAssertEqual(completion.count, 1, "a late callback does not complete twice")
+    }
+
     func testTheDeadlineIsScheduledOnceForTheWholeWriteAndNeverPerFragment() {
         let harness = QueueHarness(mtu: 2)
         _ = harness.write(Data([0, 1, 2, 3]), timeout: 7)
@@ -267,11 +390,11 @@ private final class QueueHarness {
     let writer = ManualFragmentWriter()
     let queue: RFCOMMWriteQueue
 
-    init(mtu: Int) {
+    init(mtu: Int, window: Int = 1) {
         writer.mtu = mtu
         let scheduler = self.scheduler
         let writer = self.writer
-        queue = RFCOMMWriteQueue(mtu: mtu, scheduler: scheduler) { bytes, completion in
+        queue = RFCOMMWriteQueue(mtu: mtu, scheduler: scheduler, window: window) { bytes, completion in
             writer.submit(bytes, completion: completion)
         }
     }
@@ -286,12 +409,19 @@ private final class QueueHarness {
 private final class ManualFragmentWriter {
     var mtu = 2
     var immediateStatuses: [IOReturn] = []
+    /// Submission ordinals (1-based) that return `kIOReturnNoResources` without a completion.
+    var noResourcesAt: Set<Int> = []
     private(set) var submitted: [Data] = []
     private(set) var maximumOutstanding = 0
     private var outstanding = 0
+    private var submissions = 0
     private var completions: [(IOReturn) -> Void] = []
 
     func submit(_ bytes: Data, completion: @escaping (IOReturn) -> Void) -> IOReturn {
+        submissions += 1
+        if noResourcesAt.contains(submissions) {
+            return kIOReturnNoResources
+        }
         if !immediateStatuses.isEmpty {
             return immediateStatuses.removeFirst()
         }

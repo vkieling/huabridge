@@ -68,13 +68,23 @@ receive limit exceeded before the result fails the `open` with `io`.
 
 ## Write acknowledgement
 
-One `write` request is one command. The helper splits it at the negotiated RFCOMM MTU, submits one
-fragment at a time and advances on the IOBluetooth write callback. The `result` is written only
+One `write` request is one command. The helper splits it at the negotiated RFCOMM MTU, submits
+fragments in order and advances on the IOBluetooth write callbacks. The `result` is written only
 after the last fragment completes, so the frame is on the wire before the client sends the next one.
 The request's `timeout_ms` (default 12000) is one deadline for the whole command; fragments do not
 get fresh deadlines. The monotonic deadline is checked before each fragment and again when its
 completion arrives, so a late final callback cannot turn an expired command into a success even if
 the wake-up timer has not run yet.
+
+**In-flight window.** `HUABRIDGE_HELPER_WRITE_WINDOW` sets how many fragments one write may keep in
+flight: `1` (the shipped default, and exactly the one-at-a-time behaviour above), `2`, `3` or `4`.
+Anything unset, non-numeric or out of range stays at 1. With a window, fragments are still submitted
+in byte order and completions are accounted in submission order, so a window never changes the byte
+stream, the one deadline or the poison rule. `kIOReturnNoResources` from IOBluetooth is
+**backpressure**, not a failure: that fragment was not accepted, no byte of it is on the stream, and
+it is retried, in order, when the next completion arrives. With no fragment outstanding nothing
+could deliver that completion, so the write fails with `io` and leaves the stream usable. A window
+above 1 is an experiment (`docs/desktop-music.md`, "Upload speed A/B"), not a default.
 
 If a fragment fails or the deadline passes after any fragment was queued, the command may have left
 a prefix on the stream. The helper reports that one `result` (and, when the stream is torn down,

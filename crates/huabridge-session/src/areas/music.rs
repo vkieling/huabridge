@@ -84,6 +84,27 @@ fn page_reply_matches(
 /// [`AreaError::Unsupported`] when neither `0x25` nor `0x10` is advertised, a channel failure, or a
 /// rejection of the capabilities, a track page or the playlist list.
 pub async fn read(session: &mut AuthenticatedSession) -> Result<MusicRead, AreaError> {
+    let mut read = read_upload_view(session).await?;
+    let request = music::playlists_request();
+    let payload = exchange(session, request.service, request.command, &request.payload).await?;
+    read.playlists = music::parse_playlists(&payload)?
+        .into_iter()
+        .take(music::MAX_PLAYLISTS)
+        .collect();
+    Ok(read)
+}
+
+/// Reads only what a pre-upload check needs: the `25/04` capabilities and the `25/05` track list.
+///
+/// The playlist list (`25/06`) is not part of an upload, so a caller that runs this on the upload
+/// connection never sends it. The result's `playlists` is empty and every other field is the same
+/// as [`read`] produces for the same watch.
+///
+/// # Errors
+///
+/// [`AreaError::Unsupported`] when neither `0x25` nor `0x10` is advertised, a channel failure, or a
+/// rejection of the capabilities or a track page.
+pub async fn read_upload_view(session: &mut AuthenticatedSession) -> Result<MusicRead, AreaError> {
     let capabilities = &session.capabilities().capabilities;
     if !(capabilities.supports_service(0x25) || capabilities.supports_service(0x10)) {
         return Err(AreaError::Unsupported("service 0x25/0x10".to_owned()));
@@ -128,18 +149,11 @@ pub async fn read(session: &mut AuthenticatedSession) -> Result<MusicRead, AreaE
         frame += 1;
     }
 
-    let request = music::playlists_request();
-    let payload = exchange(session, request.service, request.command, &request.payload).await?;
-    let playlists = music::parse_playlists(&payload)?
-        .into_iter()
-        .take(music::MAX_PLAYLISTS)
-        .collect();
-
     Ok(MusicRead {
         capabilities,
         frame_count,
         tracks,
-        playlists,
+        playlists: Vec::new(),
         pages_truncated,
     })
 }

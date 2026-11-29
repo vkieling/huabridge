@@ -21,7 +21,7 @@ use super::{
 };
 use crate::dataset::SimDataset;
 use crate::engine::{
-    MusicMetadataTiming, MusicStoredName, UploadCutoff, UploadResume, UploadResumeMode,
+    MusicMetadataTiming, MusicStoredName, UploadCutoff, UploadResume, UploadResumeMode, UploadRound,
 };
 use crate::{Responder, SimContext};
 
@@ -300,6 +300,8 @@ pub struct OtherResponder {
     cutoff: Option<UploadCutoff>,
     /// What a second `28/02` for a cut upload does, and where the bytes are kept.
     resume: Option<UploadResume>,
+    /// `28/04` unit size and `28/05` request size this watch asks for.
+    round: UploadRound,
     /// When this watch asks for the track metadata (`25/09`).
     metadata_timing: MusicMetadataTiming,
     /// What this watch calls the file it stored.
@@ -341,6 +343,13 @@ struct UploadState {
     stalled: bool,
     /// Bytes already stored when this connection announced the file.
     connection_start: usize,
+    /// End offset of the range the last `28/05` asked for.
+    ///
+    /// The host answers one request with `ceil(request / unit_size)` sub-packets, so the next
+    /// request goes out only once this range is stored. With unit 4,096 and a 4,096 request that
+    /// is every single chunk; with the Fit 4's 935-byte unit and 7,480-byte range it is every
+    /// eighth sub-packet.
+    round_end: usize,
 }
 
 /// One music file the synthetic watch received, kept for the tests to compare.
@@ -374,6 +383,7 @@ impl OtherResponder {
             uploaded: None,
             cutoff: None,
             resume: None,
+            round: UploadRound::default(),
             metadata_timing: MusicMetadataTiming::default(),
             stored_name: MusicStoredName::default(),
             music_library: MusicLibraryModel::default(),
@@ -395,6 +405,16 @@ impl OtherResponder {
     ) -> Self {
         self.cutoff = cutoff;
         self.resume = resume;
+        self
+    }
+
+    /// Sets the `28/04` unit size and `28/05` request size this watch asks for.
+    ///
+    /// The default is the synthetic 4,096-byte pair; [`UploadRound::FIT_4`] plays the live watch's
+    /// eight 935-byte sub-packets per request.
+    #[must_use]
+    pub const fn with_upload_round(mut self, round: UploadRound) -> Self {
+        self.round = round;
         self
     }
 
@@ -734,6 +754,7 @@ impl OtherResponder {
             awaiting_metadata: false,
             stalled: false,
             connection_start: bytes_len,
+            round_end: bytes_len,
         });
         vec![
             Message::new(
@@ -752,6 +773,7 @@ impl OtherResponder {
     /// `28/03`: store the hash, send the consult parameters and, when the armed timing asks before
     /// the completion, the metadata request.
     fn upload_hash(&mut self, request: &Message) -> Vec<Message> {
+        let round = self.round;
         let Some(tlv) = request_tlv(request) else {
             return vec![upload_error(0)];
         };
@@ -777,8 +799,8 @@ impl OtherResponder {
                 TlvField::new(0x02, UPLOAD_PROTOCOL_VERSION.as_bytes().to_vec()),
                 TlvField::new(0x03, be32(0)),
                 TlvField::new(0x04, be32(0)),
-                TlvField::new(0x05, be32(UPLOAD_UNIT_SIZE)),
-                TlvField::new(0x06, be32(UPLOAD_MAX_APPLY_DATA_SIZE)),
+                TlvField::new(0x05, be32(round.unit_size)),
+                TlvField::new(0x06, be32(round.chunk_size)),
                 TlvField::new(0x07, be32(UPLOAD_INTERVAL)),
                 TlvField::new(
                     0x08,
@@ -797,16 +819,26 @@ impl OtherResponder {
         if tlv.first(0x7f).and_then(be_int) != Some(0x0001_86a0) {
             return vec![upload_error(UPLOAD_FILE_ID)];
         }
-        let Some(upload) = self.upload.as_ref() else {
+        let Some((stored, stored_len, declared)) = self.upload.as_ref().map(|upload| {
+            (
+                u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX),
+                upload.bytes.len(),
+                upload.declared_size,
+            )
+        }) else {
             return Vec::new();
         };
-        let stored = u32::try_from(upload.bytes.len()).unwrap_or(u32::MAX);
         if self.cutoff == Some(UploadCutoff::BeforeFirstChunk) {
             return self.cut_off();
         }
+        let wanted = declared.saturating_sub(stored).min(self.round.chunk_size);
+        if let Some(upload) = self.upload.as_mut() {
+            upload.round_end = stored_len + wanted as usize;
+        }
         vec![next_chunk_request(
             stored,
-            upload.declared_size.saturating_sub(stored),
+            declared.saturating_sub(stored),
+            self.round.chunk_size,
         )]
     }
 
@@ -836,6 +868,7 @@ impl OtherResponder {
 
     /// `28/06`: store one raw chunk and ask for the next, or finish when the size is reached.
     fn upload_chunk(&mut self, request: &Message) -> Vec<Message> {
+        let round = self.round;
         let Some(chunk) = decode_chunk(&request.payload) else {
             return vec![upload_error(UPLOAD_FILE_ID)];
         };
@@ -881,9 +914,21 @@ impl OtherResponder {
             ) {
                 return self.cut_off();
             }
+            // A round that asked for more than one sub-packet is filled sub-packet by sub-packet
+            // before the next request; with unit == chunk (the synthetic default) every chunk
+            // completes its round, so this never defers.
+            if round.chunk_size > round.unit_size && upload.bytes.len() < upload.round_end {
+                return Vec::new();
+            }
+            let wanted = upload
+                .declared_size
+                .saturating_sub(stored)
+                .min(round.chunk_size);
+            upload.round_end = upload.bytes.len() + wanted as usize;
             return vec![next_chunk_request(
                 stored,
                 upload.declared_size.saturating_sub(stored),
+                round.chunk_size,
             )];
         }
         let Some(expected) = upload.expected_hash else {
@@ -1071,13 +1116,13 @@ impl OtherResponder {
 }
 
 /// `28/05`: ask the host for the bytes from `sent` up to `remaining`.
-fn next_chunk_request(sent: u32, remaining: u32) -> Message {
+fn next_chunk_request(sent: u32, remaining: u32, chunk_size: u32) -> Message {
     Message::new(
         0x28,
         0x05,
         Tlv::encode(&[
             TlvField::new(0x02, be32(sent)),
-            TlvField::new(0x03, be32(remaining.min(UPLOAD_CHUNK_SIZE))),
+            TlvField::new(0x03, be32(remaining.min(chunk_size))),
         ]),
     )
 }

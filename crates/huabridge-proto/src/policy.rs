@@ -114,7 +114,9 @@ pub enum Intent {
     /// Authenticate with a stored credential and upload one music file (`upload-music`).
     ///
     /// Its rows are exactly the commands a music upload sends: file info, hash, consult ack,
-    /// chunks, completion and the metadata exchange; see `docs/data/music-upload.md`.
+    /// chunks, completion and the metadata exchange, plus the `25/04`/`25/05` pre-upload check the
+    /// CLI now reads on the upload connection instead of opening a second one; see
+    /// `docs/data/music-upload.md`.
     UploadMusic,
     /// Authenticate with a stored credential and delete watch playlists and songs
     /// (`delete-music`).
@@ -297,6 +299,10 @@ const PUSHES: &[PolicyRow] = &[
 /// Music upload over `28` and the `25/09` metadata reply.
 ///
 /// Sources: `docs/data/music-upload.md` (file info, hash, chunk and completion stages).
+///
+/// The two music reads are the pre-upload check the CLI runs on the **upload connection** before
+/// `28/02` (free space, format bitmap, stored-track count). They replace the separate capability
+/// connection; the playlist list (`25/06`) stays out because an upload never needs it.
 const UPLOAD_MUSIC: &[PolicyRow] = &[
     // File info, hash, consult ack, one chunk per watch request, and the completion ack.
     row(0x28, 0x02, HOST, "docs/data/music-upload.md 1. File info"),
@@ -304,6 +310,26 @@ const UPLOAD_MUSIC: &[PolicyRow] = &[
     row(0x28, 0x04, HOST, "docs/data/music-upload.md 3. Consult ack"),
     row(0x28, 0x06, HOST, "docs/data/music-upload.md 4. Chunks"),
     row(0x28, 0x07, HOST, "docs/data/music-upload.md 6. Completion"),
+    // The pre-upload check, read on the same connection as the upload.
+    row(
+        0x25,
+        0x04,
+        HOST,
+        "docs/data/music-upload.md One connection: pre-upload check",
+    ),
+    row(
+        0x25,
+        0x05,
+        HOST,
+        "docs/data/music-upload.md One connection: pre-upload check",
+    ),
+    row(
+        0x25,
+        0x04,
+        WATCH,
+        "docs/data/other.md music capabilities reply",
+    ),
+    row(0x25, 0x05, WATCH, "docs/data/other.md track list reply"),
     // The watch asks for the title and artist when it starts the upload.
     row(
         0x25,
@@ -1089,20 +1115,28 @@ mod tests {
             );
         }
         assert!(is_allowed(upload, 0x25, 0x09, Direction::HostToWatch));
+        // The pre-upload check runs on the upload connection: `25/04` and `25/05` in both
+        // directions, and nothing else from the music read.
+        for direction in [Direction::HostToWatch, Direction::WatchToHost] {
+            for (service, command) in [(0x25, 0x04), (0x25, 0x05)] {
+                assert!(
+                    is_allowed(upload, service, command, direction),
+                    "upload should exchange {service:02x}/{command:02x} {direction}"
+                );
+            }
+        }
         // The watch drives every step; the client never sends its own chunk request, and it never
         // sends the device-error reply.
         assert!(!is_allowed(upload, 0x28, 0x05, Direction::HostToWatch));
         assert!(!is_allowed(upload, 0x28, 0x08, Direction::HostToWatch));
-        // Reading music is not part of the write intent, and playback/write commands stay out.
-        for (service, command) in [
-            (0x25, 0x04),
-            (0x25, 0x05),
-            (0x25, 0x06),
-            (0x25, 0x01),
-            (0x27, 0x03),
+        // Playlists are not part of an upload, and playback/write commands stay out.
+        for (service, command, direction) in [
+            (0x25, 0x06, Direction::HostToWatch),
+            (0x25, 0x01, Direction::HostToWatch),
+            (0x27, 0x03, Direction::HostToWatch),
         ] {
             assert!(
-                !is_allowed(upload, service, command, Direction::HostToWatch),
+                !is_allowed(upload, service, command, direction),
                 "upload must not send {service:02x}/{command:02x}"
             );
         }

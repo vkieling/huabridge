@@ -909,6 +909,56 @@ provider request or cleanup. Read [`data/music-upload.md`](data/music-upload.md)
 remaining bottleneck"), [`helper-protocol.md`](helper-protocol.md) and this page's source sections
 first.
 
+### Upload speed A/B: round batching and the RFCOMM window
+
+This measures the two changes that touch how one `28/05` round reaches the radio. It is a separate
+approved run from the helper-boundary pair below and uses the same rules: one build, one fixture
+family, one attempt per arm, `HUABRIDGE_UPLOAD_TIMING=1` only, no trace and no stall switch.
+
+| Arm | Command switch | What changes |
+|---|---|---|
+| 1 baseline | `HUABRIDGE_UPLOAD_BATCH=0` | one transport write per `28/06` message (the old path) |
+| 2 batched | *(batching is the default)* | the round's messages in one write; same frames, order and bytes |
+| 3 window 2 | `HUABRIDGE_HELPER_WRITE_WINDOW=2` | batched, two RFCOMM fragments in flight |
+| 4 window 4 | `HUABRIDGE_HELPER_WRITE_WINDOW=4` | batched, four RFCOMM fragments in flight |
+
+The helper window ships at **1** (`RFCOMMWriteWindow.default`): arm 3/4 alone change the helper, and
+an out-of-range or non-numeric value stays at 1. `HUABRIDGE_UPLOAD_METADATA_WAIT_MS=10000` reproduces
+the old post-completion wait when a comparison against an earlier log is needed.
+
+Prepare offline (two fixture runs, four distinct names), build once, then run the four printed lines.
+`scripts/music-verify.sh ab` prints exactly these commands and runs nothing:
+
+```sh
+scripts/music-verify.sh fixture
+scripts/music-verify.sh fixture "$FIXTURES" -r2
+scripts/build-cli-app.sh
+scripts/music-verify.sh ab "$FIXTURES" AA:BB:CC:DD:EE:FF
+# arms write arm1-baseline.log … arm4-window4.log next to the fixtures
+scripts/music-verify.sh summary "$FIXTURES"/arm*-*.log
+```
+
+Each arm is a different file name on the watch, so no `140008` refusal is expected; never reuse a name
+within the run. Run the arms in the order printed (baseline first), then the same order reversed only
+in a second, separately approved pair. A failed arm contributes no phase metric: record the last safe
+stage and stop; do not retry.
+
+Read `data_ms` and `rate_kib_s` first. Batching should move time from `chunk_send_total_ms` into
+`gap_total_ms`/`local_residual_ms` if the helper's per-write overhead was the limit, or into
+`helper_command_total_ms`/`helper_fragment_total_ms` if IPC was; `writes` must read one per round when
+batched (eight frames on the Fit 4) and one per message in the baseline. The window arms are only
+meaningful when `helper_samples == rust_ok`; a window of 2–4 that raises `rust_failed`, cuts the
+upload, or leaves `data_ms` unchanged is a failed experiment, so keep the default at 1. `metadata_ms`
+must stay below `metadata_wait_ms`, and an early `25/09` prints `metadata_ms=before` with a zero wait.
+A difference under about 10 %, or a single repetition, is inconclusive.
+
+Sanitized row per arm (raw logs stay local): `utc_date commit arm order fixture_bytes
+fixture_sha256_12 data_ms rate_kib_s rounds frames bytes writes chunk_send_total_ms gap_total_ms
+final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max connections outcome metadata_ms
+metadata_wait_ms metadata_sent json_elapsed_ms helper_samples helper_command_total_ms
+helper_fragment_total_ms helper_fragments rust_ok rust_ok_await_total_ms`. Keep addresses, account
+ids, titles, file names and raw logs out of the report.
+
 ### Helper-boundary timing A/B
 
 Compare the same upload through the event-driven helper and the last polling helper (`3ba9029`, parent
@@ -946,7 +996,8 @@ event-driven arm first; reverse the order for an approved second pair.
 
 `summary` keeps only the allowlisted fields, rebuilt in a fixed order: upload `conn outcome data_ms
 rounds frames bytes rate_kib_s chunk_send_total_ms chunk_send_max_ms gap_total_ms gap_max_ms gaps
-final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max`; write `helper_samples
+final_wait_ms local_residual_ms unit_size req_bytes_min req_bytes_max writes metadata_ms
+metadata_wait_ms`; write `helper_samples
 helper_command_total_ms helper_command_max_ms helper_fragment_total_ms helper_fragments rust_writes
 rust_ok rust_failed rust_ok_await_total_ms rust_ok_await_max_ms`. Unknown fields are counted on stderr
 only. `scripts/music-verify.sh selftest` proves the parser. Expect one upload line per arm and one
@@ -968,7 +1019,8 @@ conditions fixture_bytes fixture_sha256_12 data_ms rate_kib_s chunk_send_total_m
 final_wait_ms local_residual_ms rounds frames unit_size req_bytes_min req_bytes_max connections
 outcome metadata_sent json_elapsed_ms helper_samples helper_command_total_ms helper_fragment_total_ms
 rust_ok rust_ok_await_total_ms`. Use `-` for helper fields on polling. `json_elapsed_ms` is end-to-end
-and not comparable with `data_ms`; `metadata_sent=false` includes the 10 s wait. Never include an
+and not comparable with `data_ms`; `metadata_sent=false` includes the post-completion wait (3 s
+unless `HUABRIDGE_UPLOAD_METADATA_WAIT_MS` overrides it). Never include an
 address, account, PIN, token, session key, credential path, raw log, real file name, provider link,
 video id, track title, serial or health value.
 
