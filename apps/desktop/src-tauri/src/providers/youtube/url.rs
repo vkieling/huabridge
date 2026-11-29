@@ -1,7 +1,7 @@
 //! Link validation for the YouTube source (lane **Y1**).
 //!
 //! The URL is the only untrusted input the source accepts, so it is parsed here before any process
-//! is started. The rules in `docs/desktop-youtube-source.md`:
+//! is started. The rules in `docs/desktop-music.md`:
 //!
 //! - https only (http and arbitrary schemes are refused);
 //! - hosts allowed exactly: `youtube.com`, `www.youtube.com`, `m.youtube.com`,

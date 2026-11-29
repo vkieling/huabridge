@@ -168,7 +168,7 @@ account, discovers capabilities and closes the link. It never pairs, reads an ar
 socket. Connect at launch is **opt-in for newly remembered watches**; turn it on in App settings if
 you want the check. A manual recovery button can always run one check, and a failed check leaves the
 saved pairing, the last sync and every cached screen in place. See
-[`docs/desktop-startup-reconnect.md`](docs/desktop-startup-reconnect.md).
+[`docs/desktop.md`](docs/desktop.md#startup-restore-and-the-one-check).
 
 ### Music sources and provider terms
 

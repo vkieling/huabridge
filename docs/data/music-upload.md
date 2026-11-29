@@ -598,7 +598,7 @@ The live benchmark stays a separate, explicitly approved run with the same file 
 measurement; it is not part of the offline gate. Record both lines (`upload timing` and, when the Swift helper is
 bundled, `write timing`) before deciding the next experiment. The reproducible helper-boundary A/B
 procedure and its sanitized metric sheet are in
-[`../music-verification.md`](../music-verification.md).
+[`../desktop-music.md`](../desktop-music.md#live-verification).
 
 ### no_encrypt and speed
 
@@ -665,8 +665,8 @@ These are gaps in the sources, not guessed behaviour:
 
 - `apps/desktop/src-tauri/src/providers/` holds the Pocket Casts client, the consent/token store,
   the download guard and the demo fixtures. `upload_provider_episode` ends in the same
-  `perform_music_upload` body as `upload_music`; see [`../desktop-music-sources.md`](../desktop-music-sources.md),
-  "Pocket Casts (proof of concept)".
+  `perform_music_upload` body as `upload_music`; see [`../desktop-music.md`](../desktop-music.md),
+  "Pocket Casts".
 - `crates/huabridge-proto/src/codec/music_upload.rs`: builders and parsers for every tag above.
 - `crates/huabridge-session/src/music_upload.rs`: the watch-driven loop, the one-connection live
   default and the opt-in resume path (`UploadSessions`, `UploadOptions`), the shared pre-upload
@@ -695,6 +695,6 @@ These are gaps in the sources, not guessed behaviour:
   to the same ring a sync uses. The upload never opens a second connection afterwards; the Music
   screen reports that the list predates the file until a later successful music read, and points to
   the top bar's `Sync now`, whose standard areas include music (see [`other.md`](other.md)).
-  [`../desktop-music-sources.md`](../desktop-music-sources.md) covers the screen's tabs, provider
+  [`../desktop-music.md`](../desktop-music.md) covers the screen's tabs, provider
   registry, compatibility check, sequential transfer queue and current transfer estimate. The
   17.8 KiB/s connection average above predates the event-driven macOS helper.

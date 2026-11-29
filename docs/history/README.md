@@ -11,16 +11,15 @@ and 2026 it was ported to the Rust workspace in phases and parallel workstreams 
 a small group of files per lane, with a coordinator owning the shared contracts and the merge
 order. The phases created the workspace skeleton and the synthetic fixtures; the lanes then
 filled in the codecs, crypto, authentication, readers, transport, store, simulator, CLI and
-desktop shell. [`lane-ownership.md`](lane-ownership.md) is the original ownership table.
-[`porting-map.md`](porting-map.md) maps every Swift file to its Rust module and the Gadgetbridge
-Java files that specify it. [`data-reader-plan.md`](data-reader-plan.md) is the executed plan that
-turned the pairing tool into a data reader. [`investigation-2026-11.md`](investigation-2026-11.md)
-is the chronological record of the November 2026 SDP and pairing investigation.
+desktop shell. The data-reader phase turned the pairing tool into a reader for every area
+Gadgetbridge reads. [`investigation-2026-11.md`](investigation-2026-11.md) is the chronological
+record of the November 2026 SDP and pairing investigation.
+
+The original lane ownership table and the Swift-to-Rust porting map were removed with the Swift CLI.
+Lane and phase names occasionally survive in test module names and comments; treat them as
+historical labels, not as current ownership.
 
 The Swift CLI was removed in commit `e8412f6` ("Retire the Swift CLI and keep only the Bluetooth
 helper") once the Rust implementation reached parity on a real watch. Its sources stay recoverable
 from git history with `git show e8412f6^:macos/...`. Only the Bluetooth Classic helper
 (`macos/HuaweiWatchMacBT` and the `HuaweiBTHelper` process) remains in the tree.
-
-Lane and phase names occasionally survive in test module names and comments; treat them as
-historical labels, not as current ownership.

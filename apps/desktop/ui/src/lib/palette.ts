@@ -9,7 +9,7 @@
  *
  * Rules of the palette: neutral surfaces and ink stay grey. Colour is a small cue — an icon, a
  * chart series, a thin marker, a soft tint behind a selectable or status element. A primary button
- * stays near-black. See `docs/desktop-colour.md`.
+ * stays near-black. See `docs/desktop.md`.
  */
 
 import type { MetricId, WorkoutKind } from "../data/types";

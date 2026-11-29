@@ -9,7 +9,7 @@
  * is complete: a partial or stale list must never be the basis of a delete. The confirmation
  * dialog is the only place `confirmed` becomes true, one command sends every checked song and
  * playlist, and the screen removes the acknowledged rows from the cached list afterwards without
- * opening a second connection (`docs/desktop-music-sources.md`, "On watch management").
+ * opening a second connection (`docs/desktop-music.md`, "On watch management").
  */
 
 import { useEffect, useRef, useState } from "react";

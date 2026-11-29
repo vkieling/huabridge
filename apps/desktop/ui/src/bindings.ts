@@ -1556,7 +1556,7 @@ export type LibraryTrack = {
  *  What one successful music delete did.
  *
  *  The screen uses the acknowledged ids to remove exactly those rows from its cached list; the
- *  watch is not re-read on a second connection (`docs/desktop-music-sources.md`, "On watch
+ *  watch is not re-read on a second connection (`docs/desktop-music.md`, "On watch
  *  management").
  */
 export type MusicDeleteResult = {
