@@ -935,10 +935,16 @@ mod tests {
                 .backend(command, None, false)
                 .expect("sim needs no address");
         }
-        // Without --sim the same commands do not need an address either.
+        // Without --sim the same commands do not need an address either. Outside macOS the only
+        // error left is that live Bluetooth is unsupported, never a missing --device.
         let cli = parse(&["huabridge-fit", "doctor"]).expect("parses");
         let options = run_options(&cli).expect("options");
-        assert!(options.backend("doctor", None, false).is_ok());
+        if let Err(error) = options.backend("doctor", None, false) {
+            assert!(
+                error.to_string().contains("Bluetooth is not yet supported"),
+                "a missing --device must not be the error: {error}"
+            );
+        }
     }
 
     #[test]
